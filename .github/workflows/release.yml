@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 env:
-  NODE_MAJOR: "20"
+  NODE_MAJOR: "26"
 
 jobs:
   build:
