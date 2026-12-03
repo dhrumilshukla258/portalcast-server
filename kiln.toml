@@ -1,0 +1,36 @@
+# kiln.toml for portalcast-server: built offline on the kiln Linux worker (VM 104).
+# Node, every npm tarball and sqlite3's native prebuild come from the kiln vault.
+# Reference: docs/kiln-toml.md in the kiln repo ("npm" section).
+
+[project]
+name = "portalcast-server"
+
+[toolchains]
+node = "26.14.0-1"                # per host: node-26.14.0-1-<host triple> (nodejs.org, SHASUMS256-checked)
+portalcast-server-npm = "1"       # every tarball in package-lock.json (linux x64 glibc), as npm's cache
+sqlite3-napi6 = "6.0.1"           # sqlite3-v6.0.1-napi-v6-linux-x64.tar.gz (GitHub release, sha256 = its published digest)
+
+[platform.linux]
+needs = ["linux"]
+toolchains = ["node", "portalcast-server-npm", "sqlite3-napi6"]
+path = ["${toolchain.node}/bin"]
+build = [
+  "npm ci --offline --ignore-scripts",
+  # sqlite3's install script would download this prebuild; it comes from the vault instead
+  # (steps have no shell, so the copy is one node word).
+  "node -e require('fs').cpSync(process.argv[1],'node_modules/sqlite3/build',{recursive:true}) ${toolchain.sqlite3-napi6}/build",
+  "npm run build",
+]
+outputs = ["dist/**"]
+
+[platform.linux.env]
+npm_config_cache = "${toolchain.portalcast-server-npm}"
+npm_config_offline = "true"
+npm_config_registry = "http://127.0.0.1:9"
+npm_config_logs_max = "0"
+npm_config_update_notifier = "false"
+npm_config_audit = "false"
+npm_config_fund = "false"
+
+# A new package-lock.json needs portalcast-server-npm-2; a new sqlite3 version needs its
+# napi-v6 linux-x64 prebuild vaulted. Ask rumble.
