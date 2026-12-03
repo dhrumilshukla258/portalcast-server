@@ -21,6 +21,7 @@ build = [
   "node -e require('fs').cpSync(process.argv[1],'node_modules/sqlite3/build',{recursive:true}) ${toolchain.sqlite3-napi6}/build",
   "npm run build",
 ]
+test.host = "npm test"           # node --test test/*.test.ts (50 files); DB and secret.key in a fresh os.tmpdir() folder
 outputs = ["dist/**"]
 
 [platform.linux.env]
