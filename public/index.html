@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <script>if (!(window.Iterator && Iterator.prototype && Iterator.prototype.toArray && Set.prototype.union && window.structuredClone && Array.prototype.findLast)) document.write('<script type="module" crossorigin src="./assets/polyfills-BRXUv0_f.js"><\/script>');</script>
+    <script>if (!(window.Iterator && Iterator.prototype && Iterator.prototype.toArray && Set.prototype.union && window.structuredClone && Array.prototype.findLast)) document.write('<script type="module" crossorigin src="./assets/polyfills-DxPcsmmV.js"><\/script>');</script>
 
     <meta charset="UTF-8" />
     <script>
@@ -55,6 +55,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PortalCast</title>
     <meta name="theme-color" content="#111827" />
+    <script>
+      // The theme saved on this device (src/themes/theme.ts, which also sets this bar's colour),
+      // before the first frame, so the intro below and the page start in it.
+      // Only known themes; the TV apps (as theme.ts) keep data-theme classic and take the
+      // theme's colours through data-tv-theme. Its stylesheet loads with the app (theme.ts).
+      try {
+        var savedTheme = localStorage.getItem('theme');
+        if (savedTheme !== 'minimal' && savedTheme !== 'console') savedTheme = 'classic';
+        var ua = navigator.userAgent;
+        var onTv = !!(window.tizen || window.PalmSystem || window.webOSSystem) ||
+          /\bWeb0S\b|\bwebOS\b/.test(ua) || (/SMART-TV/i.test(ua) && /Tizen/i.test(ua));
+        document.documentElement.setAttribute('data-theme', onTv ? 'classic' : savedTheme);
+        if (onTv) document.documentElement.setAttribute('data-tv-theme', savedTheme);
+        if (savedTheme === 'minimal') document.querySelector('meta[name="theme-color"]').content = '#000000';
+      } catch (e) {}
+    </script>
     <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon-180x180.png" />
     <script>
       if (window.tizen) {
@@ -65,8 +81,8 @@
       href="https://fonts.googleapis.com/icon?family=Material+Icons"
       rel="stylesheet"
     />
-    <link rel="modulepreload" crossorigin href="./assets/index-PlRXmoO6.js"><script>window.__pcStartApp = function () { if (window.__pcAppStarted) return; window.__pcAppStarted = 1; var s = document.createElement('script'); s.type = 'module'; s.crossOrigin = ''; s.src = './assets/index-PlRXmoO6.js'; document.head.appendChild(s); };</script>
-    <link rel="stylesheet" crossorigin href="./assets/index-HMSQFOdq.css">
+    <link rel="modulepreload" crossorigin href="./assets/index-DASuAYTF.js"><script>window.__pcStartApp = function () { if (window.__pcAppStarted) return; window.__pcAppStarted = 1; var s = document.createElement('script'); s.type = 'module'; s.crossOrigin = ''; s.src = './assets/index-DASuAYTF.js'; document.head.appendChild(s); };</script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DEz42EGf.css">
   <link rel="manifest" href="./manifest.webmanifest"><script id="vite-plugin-pwa:register-sw" src="./registerSW.js"></script></head>
 
   <body>
@@ -116,6 +132,16 @@
       @keyframes pci-in { from { opacity: 0; } to { opacity: 1; } }
       @keyframes pci-arc { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
       @keyframes pci-out { to { opacity: 0; visibility: hidden; } }
+      /* The Minimal theme (src/themes/minimal): black, the logo in white, as in its header. */
+      html[data-theme='minimal'] #pc-intro, html[data-theme='minimal'] #pc-intro .strip,
+      html[data-tv-theme='minimal'] #pc-intro, html[data-tv-theme='minimal'] #pc-intro .strip { background: #000; }
+      html[data-theme='minimal'] #pc-intro g[stroke], html[data-tv-theme='minimal'] #pc-intro g[stroke] { stroke: #f5f5f7; }
+      html[data-theme='minimal'] #pc-intro stop, html[data-tv-theme='minimal'] #pc-intro stop { stop-color: #f5f5f7; }
+      html[data-theme='minimal'] #pc-intro circle, html[data-tv-theme='minimal'] #pc-intro circle { fill: #000; }
+      html[data-theme='console'] #pc-intro, html[data-theme='console'] #pc-intro .strip { background: #071121; }
+      html[data-theme='console'] #pc-intro stop { stop-color: #f4f7ff; }
+      html[data-theme='console'] #pc-intro g[stroke] { stroke: #90caff; }
+      html[data-theme='console'] #pc-intro circle { fill: #071121; }
     </style>
     <div id="pc-intro" aria-hidden="true">
       <div class="box">
