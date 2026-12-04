@@ -1,0 +1,1866 @@
+{
+ "secret": "test-secret-for-the-parity-cases-only-0123456789",
+ "ip": "127.0.0.1",
+ "cases": [
+  {
+   "name": "no body fields",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {},
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing email or password"
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "events": []
+  },
+  {
+   "name": "no password",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "anna@example.org"
+   },
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing email or password"
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "events": []
+  },
+  {
+   "name": "empty password",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "anna@example.org",
+    "password": ""
+   },
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing email or password"
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "events": []
+  },
+  {
+   "name": "zero email",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": 0,
+    "password": "x"
+   },
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing email or password"
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "events": []
+  },
+  {
+   "name": "unknown account",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "nobody@example.org",
+    "password": "x"
+   },
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid email or password"
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": null,
+     "path": "/api/auth/login",
+     "detail": "unknown account nobody@example.org"
+    }
+   ]
+  },
+  {
+   "name": "wrong password",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "anna@example.org",
+    "password": "wrong"
+   },
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid email or password"
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": 1,
+     "path": "/api/auth/login",
+     "detail": "wrong password"
+    }
+   ]
+  },
+  {
+   "name": "right password",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "anna@example.org",
+    "password": "right-horse"
+   },
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "user",
+      "avatarUrl": "https://img.example.org/a.png"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "spaces and capitals",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "  Anna@Example.ORG \t",
+    "password": "right-horse",
+    "clientType": "web"
+   },
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "user",
+      "avatarUrl": "https://img.example.org/a.png"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "tv sign-in",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "anna@example.org",
+    "password": "right-horse",
+    "clientType": "tv"
+   },
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "tv",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 15552000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "user",
+      "avatarUrl": "https://img.example.org/a.png"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "new",
+     "clientType": "tv",
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 15552000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "empty client type",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "anna@example.org",
+    "password": "right-horse",
+    "clientType": ""
+   },
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "user",
+      "avatarUrl": "https://img.example.org/a.png"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "legacy hash",
+   "config": {},
+   "users": [
+    {
+     "id": 4,
+     "email": "old@example.org",
+     "name": "Old",
+     "role": "user",
+     "isActive": true,
+     "pw": {
+      "password": "legacy-pass",
+      "salt": "5a1t11",
+      "iterations": 1000,
+      "legacy": true
+     }
+    }
+   ],
+   "body": {
+    "email": "old@example.org",
+    "password": "legacy-pass"
+   },
+   "hashSha256": {
+    "4": "f2bd036c662d29623d241085f10734ff647652b80d7fcb4e043f861a83b8e2f2"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 4,
+       "email": "old@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 4,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 4,
+      "email": "old@example.org",
+      "name": "Old",
+      "role": "user",
+      "avatarUrl": null
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 4,
+     "email": "old@example.org",
+     "name": "Old",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": null,
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 4,
+     "family": "new",
+     "clientType": "web",
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "broken hash",
+   "config": {},
+   "users": [
+    {
+     "id": 5,
+     "email": "broken@example.org",
+     "name": "Broken",
+     "role": "user",
+     "isActive": true,
+     "pw": {
+      "password": "x",
+      "salt": "s",
+      "iterations": 1,
+      "raw": "abc$00ff"
+     }
+    }
+   ],
+   "body": {
+    "email": "broken@example.org",
+    "password": "x"
+   },
+   "hashSha256": {
+    "5": "2e6223460146d62606b1e54c60b558dfd27d6c2a85ed5d39462e46c196b1f247"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid email or password"
+    }
+   },
+   "users_after": [
+    {
+     "id": 5,
+     "email": "broken@example.org",
+     "name": "Broken",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "s",
+     "avatarUrl": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": 5,
+     "path": "/api/auth/login",
+     "detail": "wrong password"
+    }
+   ]
+  },
+  {
+   "name": "disabled",
+   "config": {},
+   "users": [
+    {
+     "id": 2,
+     "email": "ben@example.org",
+     "name": "Ben",
+     "role": "user",
+     "isActive": false,
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "ben@example.org",
+    "password": "right-horse"
+   },
+   "hashSha256": {
+    "2": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 403,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Your account is disabled. Please contact the administrator."
+    }
+   },
+   "users_after": [
+    {
+     "id": 2,
+     "email": "ben@example.org",
+     "name": "Ben",
+     "role": "user",
+     "isActive": 0,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "events": [
+    {
+     "kind": "login_disabled",
+     "userId": 2,
+     "path": "/api/auth/login",
+     "detail": null
+    }
+   ]
+  },
+  {
+   "name": "google only",
+   "config": {},
+   "users": [
+    {
+     "id": 3,
+     "email": "g@example.org",
+     "name": "G",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "body": {
+    "email": "g@example.org",
+    "password": "x"
+   },
+   "hashSha256": {},
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Please log in using Google Sign-In"
+    }
+   },
+   "users_after": [
+    {
+     "id": 3,
+     "email": "g@example.org",
+     "name": "G",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": null,
+     "salt": null,
+     "avatarUrl": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "events": []
+  },
+  {
+   "name": "admin creates the account",
+   "config": {
+    "adminEmail": "Root@Example.org",
+    "adminPassword": "admin-pass-for-the-cases"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "root@example.org",
+    "password": "admin-pass-for-the-cases"
+   },
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 2,
+       "email": "root@example.org",
+       "role": "admin"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 2,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role"
+      ],
+      "id": 2,
+      "email": "root@example.org",
+      "name": "Administrator",
+      "role": "admin"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "id": 2,
+     "email": "root@example.org",
+     "name": "Administrator",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": null,
+     "salt": null,
+     "avatarUrl": null,
+     "lastLogin": "now",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 2,
+     "family": "new",
+     "clientType": "web",
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "admin restores a demoted account",
+   "config": {
+    "adminEmail": "boss@example.org",
+    "adminPassword": "admin-pass-for-the-cases"
+   },
+   "users": [
+    {
+     "id": 6,
+     "email": "boss@example.org",
+     "name": "Boss",
+     "role": "user",
+     "isActive": false,
+     "pw": {
+      "password": "own-pass",
+      "salt": "5a1t8",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "boss@example.org",
+    "password": "admin-pass-for-the-cases",
+    "clientType": "tv"
+   },
+   "hashSha256": {
+    "6": "04d21b4f0495c261fc8c815422383088f5c9a0eea61ede6b15f56222087db399"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 6,
+       "email": "boss@example.org",
+       "role": "admin"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 6,
+       "type": "refresh",
+       "clientType": "tv",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 15552000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 6,
+      "email": "boss@example.org",
+      "name": "Boss",
+      "role": "admin",
+      "avatarUrl": null
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 6,
+     "email": "boss@example.org",
+     "name": "Boss",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t8",
+     "avatarUrl": null,
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 6,
+     "family": "new",
+     "clientType": "tv",
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 15552000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "admin email with its own password",
+   "config": {
+    "adminEmail": "boss@example.org",
+    "adminPassword": "admin-pass-for-the-cases"
+   },
+   "users": [
+    {
+     "id": 6,
+     "email": "boss@example.org",
+     "name": "Boss",
+     "role": "user",
+     "isActive": true,
+     "pw": {
+      "password": "own-pass",
+      "salt": "5a1t8",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "boss@example.org",
+    "password": "own-pass"
+   },
+   "hashSha256": {
+    "6": "04d21b4f0495c261fc8c815422383088f5c9a0eea61ede6b15f56222087db399"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 6,
+       "email": "boss@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 6,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 6,
+      "email": "boss@example.org",
+      "name": "Boss",
+      "role": "user",
+      "avatarUrl": null
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 6,
+     "email": "boss@example.org",
+     "name": "Boss",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t8",
+     "avatarUrl": null,
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 6,
+     "family": "new",
+     "clientType": "web",
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "admin password for another email",
+   "config": {
+    "adminEmail": "boss@example.org",
+    "adminPassword": "admin-pass-for-the-cases"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "anna@example.org",
+    "password": "admin-pass-for-the-cases"
+   },
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid email or password"
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": 1,
+     "path": "/api/auth/login",
+     "detail": "wrong password"
+    }
+   ]
+  },
+  {
+   "name": "more admin emails",
+   "config": {
+    "adminEmails": "x@example.org, anna@example.org",
+    "adminPassword": "admin-pass-for-the-cases"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "anna@example.org",
+    "password": "admin-pass-for-the-cases"
+   },
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "admin"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "admin",
+      "avatarUrl": "https://img.example.org/a.png"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "bootstrap without admin emails",
+   "config": {
+    "adminPassword": "admin-pass-for-the-cases"
+   },
+   "users": [],
+   "body": {
+    "email": "first@example.org",
+    "password": "admin-pass-for-the-cases"
+   },
+   "hashSha256": {},
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "first@example.org",
+       "role": "admin"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role"
+      ],
+      "id": 1,
+      "email": "first@example.org",
+      "name": "Administrator",
+      "role": "admin"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "first@example.org",
+     "name": "Administrator",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": null,
+     "salt": null,
+     "avatarUrl": null,
+     "lastLogin": "now",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "admin password not set",
+   "config": {
+    "adminEmail": "anna@example.org"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png",
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "anna@example.org",
+    "password": "right-horse"
+   },
+   "hashSha256": {
+    "1": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "user",
+      "avatarUrl": "https://img.example.org/a.png"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": "https://img.example.org/a.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  }
+ ]
+}

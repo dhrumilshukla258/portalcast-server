@@ -11,6 +11,7 @@ use std::collections::HashMap;
 enum Kind {
     Number,
     Text,
+    List,
 }
 
 struct Def {
@@ -25,6 +26,7 @@ struct Def {
 pub enum Value {
     Number(f64),
     Text(String),
+    List(Vec<String>),
 }
 
 /// Only the settings an area moved to Rust reads; each keeps Node's key, variable and default.
@@ -38,7 +40,17 @@ const fn number(key: &'static str, env: Option<&'static str>, default: f64) -> D
     }
 }
 
-fn defs() -> [Def; 7] {
+const fn text(key: &'static str, env: Option<&'static str>) -> Def {
+    Def {
+        key,
+        env,
+        kind: Kind::Text,
+        default: Value::Text(String::new()),
+        env_wins: false,
+    }
+}
+
+fn defs() -> [Def; 9] {
     [
         Def {
             key: "trustedProxies",
@@ -61,6 +73,14 @@ fn defs() -> [Def; 7] {
         ),
         number("banAfterFailures", Some("SECURITY_BAN_AFTER"), 20.0),
         number("banMinutes", Some("SECURITY_BAN_MINUTES"), 60.0),
+        text("adminEmail", Some("ADMIN_EMAIL")),
+        Def {
+            key: "adminEmails",
+            env: Some("ADMIN_EMAILS"),
+            kind: Kind::List,
+            default: Value::List(Vec::new()),
+            env_wins: false,
+        },
     ]
 }
 
@@ -81,7 +101,50 @@ fn parse(kind: Kind, raw: &serde_json::Value) -> Option<Value> {
         (Kind::Number, other) => js_number(&other.to_string()).map(Value::Number),
         (Kind::Text, serde_json::Value::String(s)) => Some(Value::Text(s.clone())),
         (Kind::Text, other) => Some(Value::Text(other.to_string())),
+        // An array's items, or a comma-separated string; trimmed, empty ones dropped.
+        (Kind::List, raw) => {
+            let items: Vec<String> = match raw {
+                serde_json::Value::Array(items) => items.iter().map(js_string).collect(),
+                other => js_string(other).split(',').map(String::from).collect(),
+            };
+            Some(Value::List(
+                items
+                    .iter()
+                    .map(|s| js_trim(s).to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect(),
+            ))
+        }
     }
+}
+
+/// `String(value)` for what a setting holds.
+fn js_string(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Array(items) => {
+            items.iter().map(js_string).collect::<Vec<_>>().join(",")
+        }
+        serde_json::Value::Object(_) => "[object Object]".into(),
+        other => other.to_string(),
+    }
+}
+
+/// JavaScript's String.prototype.trim (its whitespace and line terminators).
+pub fn js_trim(s: &str) -> &str {
+    s.trim_matches(|c: char| {
+        matches!(
+            c,
+            '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+                ..='\u{200a}'
+                    | '\u{2028}'
+                    | '\u{2029}'
+                    | '\u{202f}'
+                    | '\u{205f}'
+                    | '\u{3000}'
+                    | '\u{feff}'
+        )
+    })
 }
 
 fn env_value(def: &Def) -> Option<Value> {
@@ -156,6 +219,13 @@ impl Settings {
             _ => "",
         }
     }
+
+    pub fn list(&self, key: &str) -> &[String] {
+        match self.values.get(key) {
+            Some(Value::List(items)) => items,
+            _ => &[],
+        }
+    }
 }
 
 #[cfg(test)]
@@ -194,6 +264,19 @@ mod tests {
         assert_eq!(s.number("rateLimitMax"), 300.0);
         assert_eq!(s.number("banAfterFailures"), 7.0);
         assert_eq!(s.number("banMinutes"), 60.0);
+    }
+
+    #[test]
+    fn lists_and_text_parse_as_node_parses_them() {
+        let s = with_rows(&[
+            ("setting:adminEmails", r#"{"v":" a@x.org, ,b@x.org "}"#),
+            ("setting:adminEmail", r#"{"v":"Boss@X.org"}"#),
+        ]);
+        assert_eq!(s.list("adminEmails"), ["a@x.org", "b@x.org"]);
+        assert_eq!(s.text("adminEmail"), "Boss@X.org");
+        let s = with_rows(&[("setting:adminEmails", r#"{"v":["  c@x.org", "", 5]}"#)]);
+        assert_eq!(s.list("adminEmails"), ["c@x.org", "5"]);
+        assert_eq!(js_trim("\u{feff}\u{b} a \u{a0}"), "a");
     }
 
     #[test]

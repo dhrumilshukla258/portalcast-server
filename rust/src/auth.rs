@@ -8,8 +8,14 @@
 //! revokes its whole family (stolen). Tokens from before records existed (no `jti`) are
 //! accepted until they expire and get a family on first use. Sign-out revokes the family.
 //!
+//! POST /api/auth/login (rust/tests/cases/auth-login.json): the admin password (ADMIN_PASSWORD)
+//! for an admin email, or for any email while none is configured (a fresh install), makes or
+//! restores that admin account; otherwise the account's own password. Each sign-in is a new
+//! refresh token family (30 days, 180 for TVs).
+//!
 //! Anything these do not handle exactly as Node does (a user id that is not a whole number, a
-//! token whose expiry is not a whole number) is left to Node (`None`).
+//! token whose expiry is not a whole number, an email that is not plain ASCII, a password that
+//! is not text) is left to Node (`None`).
 
 use crate::api::{error, object};
 use crate::route_gate::js_truthy;
@@ -257,6 +263,262 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
     }))
 }
 
+/// The sign-in settings, read for each request (Admin › Settings, the environment).
+pub struct LoginConfig {
+    pub admin_email: String,
+    pub admin_emails: Vec<String>,
+    /// ADMIN_PASSWORD; None when unset or empty.
+    pub admin_password: Option<String>,
+}
+
+impl LoginConfig {
+    pub fn from(settings: &crate::settings::Settings) -> Self {
+        LoginConfig {
+            admin_email: settings.text("adminEmail").to_string(),
+            admin_emails: settings.list("adminEmails").to_vec(),
+            admin_password: std::env::var("ADMIN_PASSWORD")
+                .ok()
+                .filter(|p| !p.is_empty()),
+        }
+    }
+}
+
+const TV_TTL_S: u64 = 6 * 30 * 24 * 3600;
+const WEB_TTL_S: u64 = 30 * 24 * 3600;
+
+/// RefreshTokens.ts issueRefreshToken: a new session family. Returns the token.
+fn issue_refresh_token(
+    conn: &Connection,
+    ctx: &Context,
+    user_id: i64,
+    client_type: &str,
+) -> rusqlite::Result<String> {
+    let ttl = if client_type == "tv" {
+        TV_TTL_S
+    } else {
+        WEB_TTL_S
+    };
+    let family = random_uuid();
+    let token = ctx.secret.sign(
+        &[
+            ("userId", user_id.into()),
+            ("type", "refresh".into()),
+            ("clientType", client_type.into()),
+            ("jti", random_uuid().into()),
+            ("fam", family.as_str().into()),
+        ],
+        ttl,
+        ctx.now_ms / 1000,
+    );
+    let now = sequelize_date(ctx.now_ms);
+    conn.execute(
+        "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, ip, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+        params![token_hash(&token), user_id, family, client_type, sequelize_date(ctx.now_ms + ttl * 1000), ctx.ip, now],
+    )?;
+    Ok(token)
+}
+
+/// JavaScript's toLowerCase().trim() for a plain-ASCII email; None for any other (left to Node).
+fn normalized_email(raw: &str) -> Option<String> {
+    raw.is_ascii()
+        .then(|| crate::settings::js_trim(raw).to_ascii_lowercase())
+}
+
+/// A user as the sign-in reads it.
+struct Account {
+    id: i64,
+    email: rusqlite::types::Value,
+    name: rusqlite::types::Value,
+    role: rusqlite::types::Value,
+    active: bool,
+    password_hash: Option<String>,
+    salt: Option<String>,
+    avatar_url: rusqlite::types::Value,
+}
+
+fn account_by_email(conn: &Connection, email: &str) -> rusqlite::Result<Option<Account>> {
+    conn.query_row(
+        "SELECT id, email, name, role, isActive, passwordHash, salt, avatarUrl FROM users WHERE email = ?1",
+        [email],
+        |r| {
+            Ok(Account {
+                id: r.get(0)?,
+                email: r.get(1)?,
+                name: r.get(2)?,
+                role: r.get(3)?,
+                active: js_truthy(&r.get(4)?),
+                password_hash: r.get::<_, Option<String>>(5)?.filter(|s| !s.is_empty()),
+                salt: r.get::<_, Option<String>>(6)?.filter(|s| !s.is_empty()),
+                avatar_url: r.get(7)?,
+            })
+        },
+    )
+    .optional()
+}
+
+/// The signed-in answer: tokens and the user (avatarUrl left out for an account made just now,
+/// as Sequelize's new instance has none).
+fn signed_in(ctx: &Context, user: &Account, refresh: String, with_avatar: bool) -> String {
+    let role = json_of(user.role.clone());
+    let access = ctx.secret.sign(
+        &[
+            ("userId", user.id.into()),
+            ("email", json_of(user.email.clone())),
+            ("role", role.clone()),
+        ],
+        3600,
+        ctx.now_ms / 1000,
+    );
+    let user_json = object(&[
+        ("id", Some(user.id.into())),
+        ("email", Some(json_of(user.email.clone()))),
+        ("name", Some(json_of(user.name.clone()))),
+        ("role", Some(role)),
+        (
+            "avatarUrl",
+            with_avatar.then(|| json_of(user.avatar_url.clone())),
+        ),
+    ]);
+    let tokens = object(&[
+        ("accessToken", Some(access.into())),
+        ("refreshToken", Some(refresh.into())),
+    ]);
+    // The user object is already JSON text: put it in as written.
+    format!("{},\"user\":{user_json}}}", &tokens[..tokens.len() - 1])
+}
+
+/// POST /api/auth/login with this JSON body. The database lock is held only around reads and
+/// writes, not while a password is checked (PBKDF2, a fifth of a second).
+pub fn login(
+    db: &std::sync::Mutex<Connection>,
+    ctx: &Context,
+    config: &LoginConfig,
+    body: &Value,
+) -> Option<Outcome> {
+    let lock = || db.lock().unwrap_or_else(|e| e.into_inner());
+    let email = body.get("email").unwrap_or(&Value::Null);
+    let password = body.get("password").unwrap_or(&Value::Null);
+    if !truthy(email) || !truthy(password) {
+        return Some(reply(
+            StatusCode::BAD_REQUEST,
+            error("Missing email or password"),
+        ));
+    }
+    let email = normalized_email(email.as_str()?)?;
+    let password = password.as_str()?;
+    let client_type = match body.get("clientType") {
+        Some(v) if truthy(v) => v.as_str()?.to_string(),
+        _ => "web".to_string(),
+    };
+    let failed = |e: rusqlite::Error| {
+        crate::front::log(
+            serde_json::json!({ "event": "login_failed_internally", "error": e.to_string() }),
+        );
+        reply(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            error("Internal Server Error"),
+        )
+    };
+    let now = sequelize_date(ctx.now_ms);
+
+    let admin_email = crate::settings::js_trim(&config.admin_email).to_lowercase();
+    let admin_emails: Vec<String> = config
+        .admin_emails
+        .iter()
+        .map(|e| e.to_lowercase())
+        .collect();
+    let no_admin_email = admin_email.is_empty() && admin_emails.is_empty();
+    let is_admin_email = email == admin_email || admin_emails.contains(&email) || no_admin_email;
+    if is_admin_email
+        && let Some(admin_password) = &config.admin_password
+        && crate::password::secure_compare(password, admin_password)
+    {
+        let conn = lock();
+        let run = || -> rusqlite::Result<String> {
+            let (user, created) = match account_by_email(&conn, &email)? {
+                None => {
+                    conn.execute(
+                        "INSERT INTO users (email, name, role, isActive, preferences, createdAt, updatedAt) VALUES (?1, 'Administrator', 'admin', 1, ?2, ?3, ?3)",
+                        params![email, r#"{"preferredContentType":"movie","favorites":[],"recentChannels":[]}"#, now],
+                    )?;
+                    (
+                        account_by_email(&conn, &email)?
+                            .ok_or(rusqlite::Error::QueryReturnedNoRows)?,
+                        true,
+                    )
+                }
+                Some(mut user) => {
+                    if json_of(user.role.clone()) != "admin" || !user.active {
+                        conn.execute("UPDATE users SET role = 'admin', isActive = 1, updatedAt = ?1 WHERE id = ?2", params![now, user.id])?;
+                        user.role = rusqlite::types::Value::Text("admin".into());
+                        user.active = true;
+                    }
+                    (user, false)
+                }
+            };
+            conn.execute(
+                "UPDATE users SET lastLogin = ?1, updatedAt = ?1 WHERE id = ?2",
+                params![now, user.id],
+            )?;
+            let refresh = issue_refresh_token(&conn, ctx, user.id, &client_type)?;
+            Ok(signed_in(ctx, &user, refresh, !created))
+        };
+        return Some(match run() {
+            Ok(json) => reply(StatusCode::OK, json),
+            Err(e) => failed(e),
+        });
+    }
+
+    let user = match account_by_email(&lock(), &email) {
+        Ok(user) => user,
+        Err(e) => return Some(failed(e)),
+    };
+    let Some(user) = user else {
+        let detail: String = format!("unknown account {email}")
+            .chars()
+            .take("unknown account ".len() + 80)
+            .collect();
+        return Some(Outcome {
+            status: StatusCode::UNAUTHORIZED,
+            json: error("Invalid email or password"),
+            event: Some(("login_failed", Some(detail), None)),
+        });
+    };
+    if !user.active {
+        return Some(Outcome {
+            status: StatusCode::FORBIDDEN,
+            json: error("Your account is disabled. Please contact the administrator."),
+            event: Some(("login_disabled", None, Some(user.id))),
+        });
+    }
+    let (Some(hash), Some(salt)) = (&user.password_hash, &user.salt) else {
+        return Some(reply(
+            StatusCode::BAD_REQUEST,
+            error("Please log in using Google Sign-In"),
+        ));
+    };
+    if !crate::password::verify(password, hash, salt)? {
+        return Some(Outcome {
+            status: StatusCode::UNAUTHORIZED,
+            json: error("Invalid email or password"),
+            event: Some(("login_failed", Some("wrong password".into()), Some(user.id))),
+        });
+    }
+    let conn = lock();
+    let run = || -> rusqlite::Result<String> {
+        conn.execute(
+            "UPDATE users SET lastLogin = ?1, updatedAt = ?1 WHERE id = ?2",
+            params![now, user.id],
+        )?;
+        let refresh = issue_refresh_token(&conn, ctx, user.id, &client_type)?;
+        Ok(signed_in(ctx, &user, refresh, true))
+    };
+    Some(match run() {
+        Ok(json) => reply(StatusCode::OK, json),
+        Err(e) => failed(e),
+    })
+}
+
 /// POST /api/auth/logout with this JSON body: revokes the token's family; never fails.
 pub fn logout(conn: &Connection, ctx: &Context, body: &Value) -> Outcome {
     if let Some(token) = body
@@ -464,6 +726,164 @@ mod tests {
                 .event
                 .iter()
                 .map(|(kind, detail, user)| serde_json::json!({ "kind": kind, "userId": user, "path": case["path"], "detail": detail }))
+                .collect();
+            assert_eq!(Value::Array(events), case["events"], "{name}");
+        }
+    }
+
+    /// Every case in rust/tests/cases/auth-login.json (Node's own outcomes, gen-auth-login.ts).
+    #[test]
+    fn login_matches_node() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let data: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("auth-login.json")).unwrap())
+                .unwrap();
+        let secret = Secret::from_value(data["secret"].as_str().unwrap());
+        let ip = data["ip"].as_str().unwrap();
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        for case in data["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(include_str!("../schema/schema.sql"))
+                .unwrap();
+            let now_ms = crate::time::now_ms();
+            let now_s = now_ms / 1000;
+            let at = sequelize_date(now_ms - 5000);
+            for u in case["users"].as_array().unwrap() {
+                let id = u["id"].as_i64().unwrap();
+                let (hash, salt) = match u.get("pw") {
+                    Some(pw) => {
+                        let hash = match pw.get("raw").and_then(Value::as_str) {
+                            Some(raw) => raw.to_string(),
+                            None => {
+                                let n = pw["iterations"].as_u64().unwrap() as u32;
+                                let h = hex(&crate::password::pbkdf2_sha512(
+                                    pw["password"].as_str().unwrap().as_bytes(),
+                                    pw["salt"].as_str().unwrap().as_bytes(),
+                                    n,
+                                ));
+                                if pw.get("legacy").and_then(Value::as_bool) == Some(true) {
+                                    h
+                                } else {
+                                    format!("{n}${h}")
+                                }
+                            }
+                        };
+                        // Node's hash for the same recipe.
+                        assert_eq!(
+                            token_hash(&hash),
+                            case["hashSha256"][id.to_string()].as_str().unwrap(),
+                            "{name}"
+                        );
+                        (Some(hash), pw["salt"].as_str().map(String::from))
+                    }
+                    None => (None, None),
+                };
+                let active = match &u["isActive"] {
+                    Value::Null => None,
+                    v => Some(v.as_bool().unwrap() as i64),
+                };
+                conn.execute(
+                    "INSERT INTO users (id, email, name, role, isActive, avatarUrl, passwordHash, salt, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+                    params![id, u["email"].as_str(), u["name"].as_str(), u["role"].as_str(), active, u.get("avatarUrl").and_then(Value::as_str), hash, salt, at],
+                )
+                .unwrap();
+            }
+            let cfg = &case["config"];
+            let config = LoginConfig {
+                admin_email: cfg
+                    .get("adminEmail")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                admin_emails: cfg
+                    .get("adminEmails")
+                    .and_then(Value::as_str)
+                    .map(|s| {
+                        s.split(',')
+                            .map(|x| x.trim().to_string())
+                            .filter(|x| !x.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                admin_password: cfg
+                    .get("adminPassword")
+                    .and_then(Value::as_str)
+                    .map(String::from),
+            };
+            let db = std::sync::Mutex::new(conn);
+            let ctx = Context {
+                secret: &secret,
+                now_ms,
+                ip,
+            };
+            let outcome = login(&db, &ctx, &config, &case["body"]).expect(name);
+            let want = &case["answer"];
+            assert_eq!(
+                outcome.status.as_u16() as u64,
+                want["status"].as_u64().unwrap(),
+                "{name}"
+            );
+            let parsed: serde_json::Map<String, Value> =
+                serde_json::from_str(&outcome.json).unwrap();
+            let order = |text: &str, map: &serde_json::Map<String, Value>| {
+                let mut keys: Vec<String> = map.keys().cloned().collect();
+                keys.sort_by_key(|k| text.find(&format!("\"{k}\":")).unwrap());
+                keys
+            };
+            let mut body = serde_json::Map::new();
+            body.insert("keys".into(), order(&outcome.json, &parsed).into());
+            for (k, v) in &parsed {
+                let n = match v {
+                    Value::String(t) if k.ends_with("Token") => normalize_token(t, &secret, now_s),
+                    Value::Object(user) if k == "user" => {
+                        let text = &outcome.json[outcome.json.find("\"user\":").unwrap()..];
+                        let mut m = user.clone();
+                        m.insert("keys".into(), order(text, user).into());
+                        Value::Object(m)
+                    }
+                    other => other.clone(),
+                };
+                body.insert(k.clone(), n);
+            }
+            assert_eq!(Value::Object(body), want["body"], "{name}");
+
+            let conn = db.into_inner().unwrap();
+            let when = |d: Option<String>| d.map(|d| if d == at { "before" } else { "now" });
+            let users: Vec<Value> = conn
+                .prepare("SELECT id, email, name, role, isActive, preferences, passwordHash, salt, avatarUrl, lastLogin, createdAt, updatedAt FROM users ORDER BY id")
+                .unwrap()
+                .query_map([], |r| {
+                    Ok(serde_json::json!({
+                        "id": r.get::<_, i64>(0)?, "email": r.get::<_, Option<String>>(1)?, "name": r.get::<_, Option<String>>(2)?,
+                        "role": r.get::<_, Option<String>>(3)?, "isActive": r.get::<_, Option<i64>>(4)?, "preferences": r.get::<_, Option<String>>(5)?,
+                        "passwordHash": r.get::<_, Option<String>>(6)?.map(|_| "set"), "salt": r.get::<_, Option<String>>(7)?,
+                        "avatarUrl": r.get::<_, Option<String>>(8)?, "lastLogin": when(r.get(9)?), "createdAt": when(r.get(10)?), "updatedAt": when(r.get(11)?),
+                    }))
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert_eq!(Value::Array(users), case["users_after"], "{name}");
+            let tokens: Vec<Value> = conn
+                .prepare("SELECT userId, clientType, expiresAt, lastUsedAt, revokedAt, revokedReason, ip, createdAt, updatedAt FROM refresh_tokens ORDER BY rowid")
+                .unwrap()
+                .query_map([], |r| {
+                    Ok(serde_json::json!({
+                        "userId": r.get::<_, i64>(0)?, "family": "new", "clientType": r.get::<_, Option<String>>(1)?,
+                        "expiresIn": ((parse_date(&r.get::<_, String>(2)?) - now_s as i64) as f64 / 10.0).round() as i64 * 10,
+                        "lastUsedAt": when(r.get(3)?), "revokedAt": when(r.get(4)?), "revokedReason": r.get::<_, Option<String>>(5)?,
+                        "ip": r.get::<_, Option<String>>(6)?, "createdAt": when(r.get(7)?), "updatedAt": when(r.get(8)?),
+                    }))
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert_eq!(Value::Array(tokens), case["tokens"], "{name}");
+            let events: Vec<Value> = outcome
+                .event
+                .iter()
+                .map(|(kind, detail, user)| serde_json::json!({ "kind": kind, "userId": user, "path": "/api/auth/login", "detail": detail }))
                 .collect();
             assert_eq!(Value::Array(events), case["events"], "{name}");
         }

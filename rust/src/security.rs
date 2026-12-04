@@ -185,6 +185,11 @@ impl Security {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The settings now (environment, Admin › Settings).
+    pub fn settings(&self) -> Settings {
+        self.config().settings.clone()
+    }
+
     /// New settings (Admin › Settings saved, or the periodic re-read).
     pub fn set_settings(&self, settings: Settings) {
         let trusted = TrustedProxies::parse(settings.text("trustedProxies"));

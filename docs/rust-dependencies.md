@@ -38,4 +38,5 @@ Shared cases: where Rust ports a Node rule, a case file generated from the Node 
 upgrading hapi/inert; `jwt.json` from `gen-jwt.ts`, after changing jwt.ts; `route-gate.json` from
 `gen-route-gate.ts`, after changing auth/routeGate.ts; `api-envelope.json` from
 `gen-api-envelope.ts`, after changing CORS or security headers; `auth-refresh.json` from
-`gen-auth-refresh.ts`, after changing auth.ts refresh/logout or RefreshTokens.ts).
+`gen-auth-refresh.ts`, after changing auth.ts refresh/logout or RefreshTokens.ts;
+`auth-login.json` from `gen-auth-login.ts`, after changing login or password.ts).

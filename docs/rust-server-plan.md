@@ -305,5 +305,18 @@ query, from a caller without a valid token (a signed-in caller's Home version is
 Node), once Node's stamp has arrived. Anything else (another content type, a body hapi would
 read differently, prototype keys, a user id that is not a whole number) still goes to Node.
 
-Next in Phase 2: sign-in (password, admin password, Google, Jellyfin), device pairing, then
-users, profiles and user management.
+## Phase 2, step 3: password sign-in answered by Rust (done, 2026-12-04)
+
+POST /api/auth/login (rust/src/auth.rs login, rust/src/password.rs): the account's own
+password (PBKDF2-HMAC-SHA512 in Node's `iterations$hex` format, and the older bare-hex hashes),
+and the admin password (ADMIN_PASSWORD) for an admin email, or for any email while none is set,
+which makes or restores that admin account. Checked against 21 situations recorded from the real
+Node handler (gen-auth-login.ts: answers, users and refresh_tokens rows, events). The password
+check runs without holding the database lock. Settings adminEmail / adminEmails are now read
+by Rust too.
+
+Left to Node: an email that is not plain ASCII (JavaScript's lower-casing differs), a password
+or client type that is not text.
+
+Next in Phase 2: Google and Jellyfin sign-in, device pairing, then users, profiles and user
+management.

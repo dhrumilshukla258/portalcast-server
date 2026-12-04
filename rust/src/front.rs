@@ -687,7 +687,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
 /// The largest body a route answered here reads (the sign-in routes' bodies are small); a
 /// bigger one goes to Node untouched.
 const MAX_ANSWERED_BODY: usize = 64 * 1024;
-const ANSWERED: [&str; 2] = ["/api/auth/refresh", "/api/auth/logout"];
+const ANSWERED: [&str; 3] = ["/api/auth/login", "/api/auth/refresh", "/api/auth/logout"];
 
 /// Whether this request goes to a route answered here: a POST to one of them with a JSON body
 /// of known, small length, from a caller without a valid token (whose Home version only Node
@@ -756,13 +756,18 @@ async fn answer_here(
     let path = parts.uri.path().to_string();
     let ip = seen.ip.clone();
     let now_ms = crate::time::now_ms();
+    let login_config = crate::auth::LoginConfig::from(&state.security.settings());
     let outcome = tokio::task::spawn_blocking(move || {
-        let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = crate::auth::Context {
             secret: &secret,
             now_ms,
             ip: &ip,
         };
+        if path == "/api/auth/login" {
+            // It locks the database itself, and not while the password is checked.
+            return crate::auth::login(&db, &ctx, &login_config, &body);
+        }
+        let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
         if path == "/api/auth/refresh" {
             crate::auth::refresh(&mut conn, &ctx, &body)
         } else {

@@ -562,3 +562,80 @@ fn the_sign_in_routes_are_answered_here_with_nodes_stamp() {
         .unwrap();
     assert_eq!(open, 0);
 }
+
+#[test]
+fn password_sign_in_is_answered_here() {
+    use hmac::{KeyInit, Mac};
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).unwrap();
+    let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let front = start_with(&[("JWT_SECRET", secret.as_str())]);
+    // A stored hash as password.ts writes it ("iterations$hex"), at a low count for the test.
+    let salt = "e2e-salt";
+    let pbkdf2 = |password: &str, n: u32| {
+        let prf = hmac::Hmac::<sha2::Sha512>::new_from_slice(password.as_bytes()).unwrap();
+        let mut m = prf.clone();
+        m.update(salt.as_bytes());
+        m.update(&1u32.to_be_bytes());
+        let mut u: Vec<u8> = m.finalize().into_bytes().to_vec();
+        let mut out = u.clone();
+        for _ in 1..n {
+            let mut m = prf.clone();
+            m.update(&u);
+            u = m.finalize().into_bytes().to_vec();
+            out.iter_mut().zip(&u).for_each(|(o, x)| *o ^= x);
+        }
+        out.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    };
+    let conn = rusqlite::Connection::open(front.data.join("database.db")).unwrap();
+    conn.execute(
+        "INSERT INTO users (id, email, name, role, isActive, passwordHash, salt, createdAt, updatedAt) VALUES (1, 'a@example.com', 'A', 'user', 1, ?1, ?2, '', '')",
+        [format!("1500${}", pbkdf2("e2e password", 1500)), salt.to_string()],
+    )
+    .unwrap();
+    assert_eq!(
+        json_body(&exchange(front.port, "GET /test/stamp HTTP/1.1\r\n", ""))["status"],
+        204
+    );
+    let login = |body: &str| {
+        exchange(
+            front.port,
+            "POST /api/auth/login HTTP/1.1\r\nContent-Type: application/json\r\n",
+            body,
+        )
+    };
+
+    let wrong = login(r#"{"email":"a@example.com","password":"nope"}"#);
+    assert!(
+        wrong.starts_with("HTTP/1.1 401") && !wrong.contains("x-from: fake-node"),
+        "{wrong}"
+    );
+    let right = login(r#"{"email":" A@Example.com ","password":"e2e password","clientType":"tv"}"#);
+    assert!(
+        right.starts_with("HTTP/1.1 200") && !right.contains("x-from: fake-node"),
+        "{right}"
+    );
+    assert!(right.contains("x-iptv: online"));
+    let answer = json_body(&right);
+    assert_eq!(
+        answer["user"],
+        serde_json::json!({ "id": 1, "email": "a@example.com", "name": "A", "role": "user", "avatarUrl": null })
+    );
+    let (client, last): (String, Option<String>) = conn
+        .query_row("SELECT t.clientType, u.lastLogin FROM refresh_tokens t JOIN users u ON u.id = t.userId", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap();
+    assert_eq!(client, "tv");
+    assert!(last.is_some());
+    // The new session refreshes here too.
+    let refreshed = exchange(
+        front.port,
+        "POST /api/auth/refresh HTTP/1.1\r\nContent-Type: application/json\r\n",
+        &format!(
+            r#"{{"refreshToken":"{}"}}"#,
+            answer["refreshToken"].as_str().unwrap()
+        ),
+    );
+    assert!(refreshed.starts_with("HTTP/1.1 200"), "{refreshed}");
+    // A non-ASCII email is left to Node.
+    assert!(login(r#"{"email":"ä@example.com","password":"x"}"#).contains("x-from: fake-node"));
+}
