@@ -12,9 +12,10 @@
 // Without PORTALCAST_FRONT_TOKEN (native packages, `npm start`) nothing here does anything.
 
 import crypto from "crypto";
+import http from "http";
 import net from "net";
 import type { IncomingMessage } from "http";
-import type { Server } from "@hapi/hapi";
+import type { Request, Server } from "@hapi/hapi";
 
 const TOKEN = process.env.PORTALCAST_FRONT_TOKEN || "";
 const TOKEN_BUF = Buffer.from(TOKEN);
@@ -28,6 +29,18 @@ export const frontDoorTls = behindFrontDoor && process.env.PORTALCAST_FRONT_TLS 
 /** The Unix socket the front door told us to listen on (null: a loopback port, Windows). */
 export const frontDoorSocket = (behindFrontDoor && process.env.PORTALCAST_LISTEN_SOCKET) || null;
 
+/** The front door's control socket (rust/src/control.rs), or its loopback port on Windows. */
+const CONTROL_SOCKET = (behindFrontDoor && process.env.PORTALCAST_CONTROL_SOCKET) || null;
+const CONTROL_PORT = behindFrontDoor ? Number(process.env.PORTALCAST_CONTROL_PORT) || null : null;
+
+/**
+ * What the front door's request gate decided (rust/src/security.rs). It owns bans, request
+ * hygiene and rate limits now; a refused request still comes here so the answer stays the one
+ * clients always got, and this server neither checks nor records it again.
+ */
+export type FrontDoorGate = "banned" | "suspicious" | "throttled";
+const GATES: ReadonlySet<string> = new Set(["banned", "suspicious", "throttled"]);
+
 /** A Unix socket connection has no address; a loopback port has 127.0.0.1 / ::1. */
 function fromFrontDoorSide(ip: string | undefined): boolean {
   return !ip || ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
@@ -39,26 +52,80 @@ function header(req: IncomingMessage, name: string): string {
 }
 
 /**
- * The client address the front door saw for this request, or null when the request did not
- * come through it. Strips the front door's headers from the request in every case.
+ * What the front door says about this request (null when it did not come through it): the
+ * client address it saw and its gate's decision. Strips the front door's headers from the
+ * request in every case, so a client can send neither.
  */
-export function frontDoorPeer(req: IncomingMessage): string | null {
+export function frontDoorRequest(req: IncomingMessage): { peer: string; gate: FrontDoorGate | null } | null {
   const token = header(req, "x-portalcast-front");
   const peer = header(req, "x-portalcast-peer").trim();
+  const gate = header(req, "x-portalcast-gate").trim();
   delete req.headers["x-portalcast-front"];
   delete req.headers["x-portalcast-peer"];
+  delete req.headers["x-portalcast-gate"];
   if (!behindFrontDoor || !token || !fromFrontDoorSide(req.socket?.remoteAddress)) return null;
   const got = Buffer.from(token);
   if (got.length !== TOKEN_BUF.length || !crypto.timingSafeEqual(got, TOKEN_BUF)) return null;
-  return net.isIP(peer) ? peer : null;
+  if (!net.isIP(peer)) return null;
+  return { peer, gate: GATES.has(gate) ? (gate as FrontDoorGate) : null };
+}
+
+/** The client address the front door saw (see frontDoorRequest). */
+export function frontDoorPeer(req: IncomingMessage): string | null {
+  return frontDoorRequest(req)?.peer ?? null;
+}
+
+const gates = new WeakMap<object, FrontDoorGate | null>();
+
+/** The gate's decision for a request that came through the front door. */
+export function frontDoorGate(request: Request): FrontDoorGate | null {
+  return gates.get(request) ?? null;
 }
 
 /** First onRequest step: the request's remoteAddress becomes the front door's peer. */
 export function registerFrontDoor(server: Server): void {
   server.ext("onRequest", (request, h) => {
-    const peer = frontDoorPeer(request.raw.req);
-    if (peer) Object.defineProperty(request.info, "remoteAddress", { value: peer, configurable: true });
+    const seen = frontDoorRequest(request.raw.req);
+    if (seen) {
+      Object.defineProperty(request.info, "remoteAddress", { value: seen.peer, configurable: true });
+      gates.set(request, seen.gate);
+    }
     return h.continue;
+  });
+}
+
+/**
+ * One request to the front door's control socket. Resolves with the parsed JSON answer (null
+ * for an empty one); rejects when the front door cannot be reached or refuses.
+ */
+export function frontDoorCall(method: "GET" | "POST", path: string, body?: unknown): Promise<any> {
+  return new Promise((resolve, reject) => {
+    if (!CONTROL_SOCKET && !CONTROL_PORT) return reject(new Error("no front door control socket"));
+    const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+    const req = http.request(
+      {
+        ...(CONTROL_SOCKET ? { socketPath: CONTROL_SOCKET } : { host: "127.0.0.1", port: CONTROL_PORT! }),
+        method,
+        path,
+        headers: {
+          "x-portalcast-front": TOKEN,
+          ...(payload ? { "content-type": "application/json", "content-length": payload.length } : {}),
+        },
+        timeout: 5000,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          if ((res.statusCode ?? 500) >= 300) return reject(new Error(`front door ${method} ${path}: ${res.statusCode}`));
+          const text = Buffer.concat(chunks).toString("utf8");
+          try { resolve(text ? JSON.parse(text) : null); } catch (e) { reject(e); }
+        });
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error(`front door ${method} ${path}: timed out`)));
+    req.on("error", reject);
+    req.end(payload);
   });
 }
 

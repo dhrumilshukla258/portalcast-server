@@ -32,7 +32,7 @@ export const securityRoutes: ServerRoute[] = [
     path: "/api/admin/security/bans",
     handler: async (request, h) => {
       if (!requireAdmin(request)) return h.response({ error: "Forbidden" }).code(403);
-      return { items: listBans() };
+      return { items: await listBans() };
     },
   },
   {
@@ -45,8 +45,8 @@ export const securityRoutes: ServerRoute[] = [
       if (!net.isIP(ip)) return h.response({ error: "Invalid IP address" }).code(400);
       if (isTrustedProxy(ip)) return h.response({ error: "That address is a trusted proxy" }).code(400);
       const minutes = Math.min(24 * 60 * 30, Math.max(1, Number(body?.minutes) || 60));
-      ban(ip, `manual (admin)`, minutes * 60 * 1000);
-      return { success: true, items: listBans() };
+      await ban(ip, `manual (admin)`, minutes * 60 * 1000);
+      return { success: true, items: await listBans() };
     },
   },
   {
@@ -55,7 +55,7 @@ export const securityRoutes: ServerRoute[] = [
     handler: async (request, h) => {
       if (!requireAdmin(request)) return h.response({ error: "Forbidden" }).code(403);
       const ip = normalizeIp(decodeURIComponent(String(request.params.ip)));
-      return { success: unban(ip), items: listBans() };
+      return { success: await unban(ip), items: await listBans() };
     },
   },
   {

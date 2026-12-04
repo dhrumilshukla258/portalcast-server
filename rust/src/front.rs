@@ -9,10 +9,18 @@
 //! two headers are removed from what clients send, so nobody can choose their own address.
 //! WebSocket upgrades (socket.io) are passed through as a byte pipe.
 //!
+//! Before forwarding, the request gate (security.rs) decides: bans, request hygiene and rate
+//! limits. A refused request still goes to Node, with the decision in `x-portalcast-gate`, and
+//! Node answers it exactly as before. Node reports its own security events back over the
+//! control socket (control.rs).
+//!
 //! With `TLS_CERT_PATH` and `TLS_KEY_PATH` set, Node still serves HTTPS on the public port
 //! itself and this binary only starts it, until TLS moves to Rust.
 
 use crate::body::{self, Body, BoxError};
+use crate::control::{Control, Listener};
+use crate::security::{Gate, Security};
+use crate::settings::Settings;
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
@@ -26,6 +34,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::process::{Child, Command};
+use tokio::sync::Notify;
 
 /// Node's default header limit and header timeout, so clients see the same limits as before.
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -38,6 +47,7 @@ const NODE_WAIT_LOG: Duration = Duration::from_secs(30);
 
 const FRONT: HeaderName = HeaderName::from_static("x-portalcast-front");
 const PEER: HeaderName = HeaderName::from_static("x-portalcast-peer");
+const GATE: HeaderName = HeaderName::from_static("x-portalcast-gate");
 
 /// Where the Node server listens.
 #[derive(Clone, Debug)]
@@ -51,6 +61,15 @@ pub enum Upstream {
 struct State {
     upstream: Upstream,
     token: HeaderValue,
+    security: Arc<Security>,
+}
+
+/// Where Node and the control socket listen.
+struct Sockets {
+    upstream: Upstream,
+    control: Listener,
+    /// The environment that tells Node both.
+    env: Vec<(&'static str, String)>,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -94,16 +113,38 @@ async fn serve() -> ExitCode {
         Ok(token) => token,
         Err(error) => return fail("token", &error),
     };
-    let (mut child, upstream) = match start_node(&token) {
-        Ok(started) => started,
+    let token_value = match HeaderValue::from_str(&token) {
+        Ok(value) => value,
+        Err(error) => return fail("token", &error.to_string()),
+    };
+    let sockets = match sockets().await {
+        Ok(sockets) => sockets,
+        Err(error) => return fail("sockets", &error),
+    };
+    // The gate starts with environment and default settings; the saved ones are read once Node
+    // has the database ready. Events Node reports meanwhile wait in memory.
+    let security = Arc::new(Security::new(Settings::defaults()));
+    let settings_changed = Arc::new(Notify::new());
+    let control = Arc::new(Control {
+        security: security.clone(),
+        token: token_value.clone(),
+        settings_changed: settings_changed.clone(),
+    });
+    tokio::spawn(sockets.control.serve(control));
+
+    let mut child = match start_node(&token, &sockets.env) {
+        Ok(child) => child,
         Err(error) => return fail("node_start", &error),
     };
+    let upstream = sockets.upstream;
     // Held here: tokio's `wait` closes a child's stdin, and Node stops when this pipe closes.
     let pipe = child.stdin.take();
     if let Err(error) = wait_healthy(&upstream, &mut child).await {
         let _ = child.kill().await;
         return fail("node_health", &error);
     }
+    open_database(&security).await;
+    spawn_upkeep(security.clone(), settings_changed);
     let listener = match TcpListener::bind(("0.0.0.0", port)).await {
         Ok(listener) => listener,
         Err(error) => {
@@ -115,10 +156,8 @@ async fn serve() -> ExitCode {
 
     let state = Arc::new(State {
         upstream,
-        token: match HeaderValue::from_str(&token) {
-            Ok(value) => value,
-            Err(error) => return fail("token", &error.to_string()),
-        },
+        token: token_value,
+        security: security.clone(),
     });
     let code = tokio::select! {
         status = child.wait() => {
@@ -129,6 +168,9 @@ async fn serve() -> ExitCode {
         () = shutdown_signal() => ExitCode::SUCCESS,
     };
     drop(pipe);
+    // The last events before stopping.
+    let last = security.clone();
+    let _ = tokio::task::spawn_blocking(move || last.flush()).await;
     if tokio::time::timeout(NODE_STOP_TIMEOUT, child.wait())
         .await
         .is_err()
@@ -139,8 +181,81 @@ async fn serve() -> ExitCode {
     {
         let Upstream::Socket(path) = &state.upstream;
         let _ = std::fs::remove_file(path);
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_file(dir.join("control.sock"));
+        }
     }
     code
+}
+
+/// Opens the database Node set up and reads the saved settings into the gate.
+async fn open_database(security: &Arc<Security>) {
+    let security = security.clone();
+    let opened = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let path = crate::db::database_path();
+        let conn = crate::db::open(&path).map_err(|e| e.to_string())?;
+        let settings = Settings::load(&conn).map_err(|e| e.to_string())?;
+        security.set_settings(settings);
+        security.attach_db(conn);
+        Ok(())
+    })
+    .await;
+    match opened {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            log(serde_json::json!({ "event": "database_unavailable", "error": error }))
+        }
+        Err(error) => {
+            log(serde_json::json!({ "event": "database_unavailable", "error": error.to_string() }))
+        }
+    }
+}
+
+/// Background upkeep: events written every 2 s, counters swept every minute, settings read
+/// again when Node says they changed (and every 30 s), old events purged daily.
+fn spawn_upkeep(security: Arc<Security>, settings_changed: Arc<Notify>) {
+    let s = security.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(2));
+        loop {
+            tick.tick().await;
+            let s = s.clone();
+            let _ = tokio::task::spawn_blocking(move || s.flush()).await;
+        }
+    });
+    let s = security.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            s.sweep();
+        }
+    });
+    let s = security.clone();
+    tokio::spawn(async move {
+        loop {
+            let _ =
+                tokio::time::timeout(Duration::from_secs(30), settings_changed.notified()).await;
+            let s = s.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let Some(db) = s.db() else { return };
+                let loaded = Settings::load(&db.lock().unwrap_or_else(|e| e.into_inner()));
+                match loaded {
+                    Ok(settings) => s.set_settings(settings),
+                    Err(error) => log(serde_json::json!({ "event": "settings_unreadable", "error": error.to_string() })),
+                }
+            })
+            .await;
+        }
+    });
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(24 * 3600));
+        loop {
+            tick.tick().await;
+            let s = security.clone();
+            let _ = tokio::task::spawn_blocking(move || s.purge_old()).await;
+        }
+    });
 }
 
 /// HTTPS installs: Node keeps the public port and serves TLS itself, as before the front door.
@@ -287,10 +402,15 @@ fn upstream_headers(
     token: &HeaderValue,
     peer: IpAddr,
     upgrade: Option<HeaderValue>,
+    gate: Gate,
 ) {
     strip_hop_by_hop(headers);
     headers.remove(&FRONT);
     headers.remove(&PEER);
+    headers.remove(&GATE);
+    if let Some(decision) = gate.header() {
+        headers.insert(GATE, HeaderValue::from_static(decision));
+    }
     if let Some(protocol) = upgrade {
         headers.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
         headers.insert(header::UPGRADE, protocol);
@@ -301,11 +421,51 @@ fn upstream_headers(
     }
 }
 
+/// The path and `?query` as hapi's `request.url` holds them: the WHATWG URL parser's form of
+/// the request target (dot segments resolved, non-ASCII percent-encoded). None for targets the
+/// gate leaves to Node (not a plain path).
+fn parsed_target(target: &str) -> Option<(String, String)> {
+    if !target.starts_with('/') || target.starts_with("//") {
+        return None;
+    }
+    let base = url::Url::parse("http://localhost/").ok()?;
+    let url = base.join(target).ok()?;
+    let path = url.path().to_string();
+    let raw = match url.query() {
+        Some(q) if !q.is_empty() => format!("{path}?{q}"),
+        _ => path.clone(),
+    };
+    Some((path, raw))
+}
+
+/// The gate's decision for one request. socket.io's requests never reached hapi's checks
+/// (engine.io answers them first), so they pass here too.
+fn decide(request: &Request<Incoming>, security: &Security, peer: IpAddr) -> Gate {
+    let target = request.uri().path_and_query().map_or("/", |p| p.as_str());
+    let Some((path, raw)) = parsed_target(target) else {
+        return Gate::Pass;
+    };
+    if path.starts_with("/socket.io/") {
+        return Gate::Pass;
+    }
+    let headers = request.headers();
+    let forwarded = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok());
+    let ip = security.client_ip(&peer.to_string(), forwarded);
+    let agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok());
+    security.gate(request.method().as_str(), &path, &raw, agent, &ip)
+}
+
 async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) -> Response<Body> {
+    let gate = decide(&request, &state.security, peer);
     let upgrade = upgrade_of(request.headers());
     let client_side = upgrade.as_ref().map(|_| hyper::upgrade::on(&mut request));
     let (mut parts, incoming) = request.into_parts();
-    upstream_headers(&mut parts.headers, &state.token, peer, upgrade);
+    upstream_headers(&mut parts.headers, &state.token, peer, upgrade, gate);
     let target = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     parts.uri = match target.parse() {
         Ok(uri) => uri,
@@ -402,36 +562,65 @@ fn private_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn start_node(token: &str) -> Result<(Child, Upstream), String> {
+/// Node's socket and the control socket, in the private folder (loopback ports on Windows).
+#[cfg(unix)]
+async fn sockets() -> Result<Sockets, String> {
+    let dir = private_dir()?;
+    let node = dir.join("node.sock");
+    let control = dir.join("control.sock");
+    let _ = std::fs::remove_file(&node);
+    let _ = std::fs::remove_file(&control);
+    let listener = tokio::net::UnixListener::bind(&control).map_err(|e| e.to_string())?;
+    Ok(Sockets {
+        env: vec![
+            (
+                "PORTALCAST_LISTEN_SOCKET",
+                node.to_string_lossy().into_owned(),
+            ),
+            (
+                "PORTALCAST_CONTROL_SOCKET",
+                control.to_string_lossy().into_owned(),
+            ),
+        ],
+        upstream: Upstream::Socket(node),
+        control: Listener::Unix(listener),
+    })
+}
+
+#[cfg(not(unix))]
+async fn sockets() -> Result<Sockets, String> {
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let address = probe.local_addr().map_err(|e| e.to_string())?;
+    drop(probe);
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| e.to_string())?;
+    let control_port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    Ok(Sockets {
+        env: vec![
+            ("PORT", address.port().to_string()),
+            ("PORTALCAST_CONTROL_PORT", control_port.to_string()),
+        ],
+        upstream: Upstream::Tcp(address),
+        control: Listener::Tcp(listener),
+    })
+}
+
+fn start_node(token: &str, env: &[(&'static str, String)]) -> Result<Child, String> {
     let mut command = Command::new(node_binary());
     command
         .arg(node_entry())
         .env("PORTALCAST_FRONT_TOKEN", token)
         // Node stops when this pipe closes, so it never outlives the front door, even after a crash.
         .env("PORTALCAST_PARENT_STDIN", "1")
+        .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
         .stdin(Stdio::piped())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .kill_on_drop(true);
-    #[cfg(unix)]
-    let upstream = {
-        let path = private_dir()?.join("node.sock");
-        let _ = std::fs::remove_file(&path);
-        command.env("PORTALCAST_LISTEN_SOCKET", &path);
-        Upstream::Socket(path)
-    };
-    #[cfg(not(unix))]
-    let upstream = {
-        let probe = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-        let address = probe.local_addr().map_err(|e| e.to_string())?;
-        drop(probe);
-        command.env("PORT", address.port().to_string());
-        Upstream::Tcp(address)
-    };
-    let child = command
+    command
         .spawn()
-        .map_err(|e| format!("cannot start Node: {e}"))?;
-    Ok((child, upstream))
+        .map_err(|e| format!("cannot start Node: {e}"))
 }
 
 async fn wait_healthy(upstream: &Upstream, child: &mut Child) -> Result<(), String> {
@@ -499,7 +688,13 @@ mod tests {
             ("x-portalcast-peer", "10.0.0.1"),
         ]);
         let token = HeaderValue::from_static("t0ken");
-        upstream_headers(&mut map, &token, "203.0.113.9".parse().unwrap(), None);
+        upstream_headers(
+            &mut map,
+            &token,
+            "203.0.113.9".parse().unwrap(),
+            None,
+            Gate::Pass,
+        );
         assert_eq!(map.get_all("x-portalcast-front").iter().count(), 1);
         assert_eq!(map["x-portalcast-front"], "t0ken");
         assert_eq!(map.get_all("x-portalcast-peer").iter().count(), 1);
@@ -522,9 +717,46 @@ mod tests {
             &HeaderValue::from_static("t"),
             "::1".parse().unwrap(),
             upgrade,
+            Gate::Pass,
         );
         assert_eq!(map["connection"], "upgrade");
         assert_eq!(map["upgrade"], "websocket");
+    }
+
+    #[test]
+    fn the_gate_decision_reaches_node_and_a_client_cannot_send_one() {
+        let mut map = headers(&[("x-portalcast-gate", "banned")]);
+        upstream_headers(
+            &mut map,
+            &HeaderValue::from_static("t"),
+            "203.0.113.9".parse().unwrap(),
+            None,
+            Gate::Pass,
+        );
+        assert!(map.get("x-portalcast-gate").is_none());
+        upstream_headers(
+            &mut map,
+            &HeaderValue::from_static("t"),
+            "203.0.113.9".parse().unwrap(),
+            None,
+            Gate::Suspicious,
+        );
+        assert_eq!(map["x-portalcast-gate"], "suspicious");
+    }
+
+    #[test]
+    fn targets_read_as_hapi_reads_them() {
+        assert_eq!(
+            parsed_target("/api/v2/movies?page=2"),
+            Some(("/api/v2/movies".into(), "/api/v2/movies?page=2".into()))
+        );
+        assert_eq!(parsed_target("/a/../b?"), Some(("/b".into(), "/b".into())));
+        assert_eq!(
+            parsed_target("/caf\u{e9}"),
+            Some(("/caf%C3%A9".into(), "/caf%C3%A9".into()))
+        );
+        assert_eq!(parsed_target("//evil.example/x"), None);
+        assert_eq!(parsed_target("http://x/y"), None);
     }
 
     #[test]

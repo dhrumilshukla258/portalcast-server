@@ -8,6 +8,11 @@
 // Addresses come from infra/clientIp.ts. Behind a reverse proxy WITHOUT TRUSTED_PROXIES
 // every request shares the proxy's address, so auto-bans are disabled in that case (they
 // would lock everyone out); events are still recorded.
+//
+// Behind the Rust front door (infra/frontDoor.ts) it owns all of this (rust/src/security.rs):
+// events, failure counts and bans go to it over its control socket, its gate refuses banned
+// addresses, and it writes and purges the security_events rows. This module then only
+// forwards; Admin › Security still reads the rows from the database here.
 
 import { setting } from "@/config/settings";
 import { Op } from "sequelize";
@@ -15,6 +20,7 @@ import type { Request } from "@hapi/hapi";
 import { SecurityEvent } from "@/models/SecurityEvent";
 import { clientIp, isTrustedProxy, trustedProxiesConfigured, normalizeIp } from "@/infra/clientIp";
 import { logger } from "@/infra/logger";
+import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 
 export type SecurityKind =
   | "login_failed"           // wrong password / unknown account
@@ -100,6 +106,11 @@ function isPrivateOrLoopback(ip: string): boolean {
 }
 
 export function record(event: SecurityEventInput): void {
+  if (behindFrontDoor) {
+    frontDoorCall("POST", "/security/event", { ...event, ip: normalizeIp(event.ip || "unknown") })
+      .catch((e) => logger.error(`[security] event not passed to the front door: ${e?.message ?? e}`));
+    return;
+  }
   const at = Date.now();
   const e = { ...event, ip: normalizeIp(event.ip || "unknown"), at };
   pending.push(e);
@@ -112,7 +123,7 @@ export function record(event: SecurityEventInput): void {
     list.push(at);
     failures.set(e.ip, list);
     if (list.length >= BAN_AFTER_FAILURES() && !isBanned(e.ip)) {
-      ban(e.ip, `${list.length} failures in ${FAIL_WINDOW_MS / 60000} min (last: ${e.kind})`);
+      void ban(e.ip, `${list.length} failures in ${FAIL_WINDOW_MS / 60000} min (last: ${e.kind})`);
       failures.delete(e.ip);
     }
   }
@@ -127,14 +138,19 @@ export function recordFromRequest(request: Request, kind: SecurityKind, detail?:
   });
 }
 
-export function ban(ip: string, reason: string, ms: number = BAN_MS()): void {
+export async function ban(ip: string, reason: string, ms: number = BAN_MS()): Promise<void> {
+  if (behindFrontDoor) {
+    await frontDoorCall("POST", "/security/ban", { ip, reason, ms });
+    return;
+  }
   const until = Date.now() + ms;
   bans.set(normalizeIp(ip), { until, reason });
   logger.warn(`[security] banned ${ip} for ${Math.round(ms / 60000)} min: ${reason}`);
   record({ kind: "ip_banned", ip, detail: reason });
 }
 
-export function unban(ip: string): boolean {
+export async function unban(ip: string): Promise<boolean> {
+  if (behindFrontDoor) return Boolean((await frontDoorCall("POST", "/security/unban", { ip }))?.had);
   const had = bans.delete(normalizeIp(ip));
   failures.delete(normalizeIp(ip));
   if (had) record({ kind: "ip_unbanned", ip });
@@ -142,13 +158,15 @@ export function unban(ip: string): boolean {
 }
 
 export function isBanned(ip: string): boolean {
+  if (behindFrontDoor) return false; // the front door's gate refuses banned addresses
   const b = bans.get(normalizeIp(ip));
   if (!b) return false;
   if (b.until <= Date.now()) { bans.delete(normalizeIp(ip)); return false; }
   return true;
 }
 
-export function listBans(): { ip: string; until: string; reason: string }[] {
+export async function listBans(): Promise<{ ip: string; until: string; reason: string }[]> {
+  if (behindFrontDoor) return (await frontDoorCall("GET", "/security/bans")) ?? [];
   const now = Date.now();
   return [...bans].filter(([, b]) => b.until > now).map(([ip, b]) => ({ ip, until: new Date(b.until).toISOString(), reason: b.reason }));
 }
@@ -169,10 +187,11 @@ export async function summary(hours = 24) {
   const byIp: Record<string, number> = {};
   for (const r of rows) { byKind[r.kind] = (byKind[r.kind] ?? 0) + 1; byIp[r.ip] = (byIp[r.ip] ?? 0) + 1; }
   const topIps = Object.entries(byIp).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([ip, count]) => ({ ip, count }));
-  return { hours, total: rows.length, byKind, topIps, bans: listBans(), autoBan: { enabled: true, afterFailures: BAN_AFTER_FAILURES(), windowMinutes: FAIL_WINDOW_MS / 60000, banMinutes: BAN_MS() / 60000, trustedProxiesConfigured: trustedProxiesConfigured() } };
+  return { hours, total: rows.length, byKind, topIps, bans: await listBans(), autoBan: { enabled: true, afterFailures: BAN_AFTER_FAILURES(), windowMinutes: FAIL_WINDOW_MS / 60000, banMinutes: BAN_MS() / 60000, trustedProxiesConfigured: trustedProxiesConfigured() } };
 }
 
 export async function purgeOld(): Promise<number> {
+  if (behindFrontDoor) return 0; // the front door purges the rows it writes
   return SecurityEvent.destroy({ where: { createdAt: { [Op.lt]: new Date(Date.now() - RETENTION_DAYS * 86400 * 1000) } } });
 }
 

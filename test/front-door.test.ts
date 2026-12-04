@@ -7,7 +7,7 @@ import type { IncomingMessage } from "http";
 const TOKEN = "a".repeat(64);
 process.env.PORTALCAST_FRONT_TOKEN = TOKEN;
 // Required after the token is set: the module reads it once when it loads.
-const { frontDoorPeer, behindFrontDoor } = require("../src/infra/frontDoor") as typeof import("../src/infra/frontDoor");
+const { frontDoorPeer, frontDoorRequest, behindFrontDoor } = require("../src/infra/frontDoor") as typeof import("../src/infra/frontDoor");
 
 function req(headers: Record<string, string>, remoteAddress: string | undefined): IncomingMessage {
   return { headers: { ...headers }, socket: { remoteAddress } } as unknown as IncomingMessage;
@@ -39,4 +39,16 @@ test("the headers are dropped even when not believed", () => {
   frontDoorPeer(r);
   assert.equal(r.headers["x-portalcast-front"], undefined);
   assert.equal(r.headers["x-portalcast-peer"], undefined);
+});
+
+test("the gate's decision is read only with the token, and only known decisions", () => {
+  const gated = (gate: string, token = TOKEN) => frontDoorRequest(req({ "x-portalcast-front": token, "x-portalcast-peer": "203.0.113.9", "x-portalcast-gate": gate }, undefined));
+  assert.deepEqual(gated("banned"), { peer: "203.0.113.9", gate: "banned" });
+  assert.deepEqual(gated("suspicious"), { peer: "203.0.113.9", gate: "suspicious" });
+  assert.deepEqual(gated("throttled"), { peer: "203.0.113.9", gate: "throttled" });
+  assert.deepEqual(gated("whatever"), { peer: "203.0.113.9", gate: null });
+  assert.equal(gated("banned", "b".repeat(64)), null);
+  const r = req({ "x-portalcast-gate": "banned" }, "192.168.1.5");
+  assert.equal(frontDoorRequest(r), null);
+  assert.equal(r.headers["x-portalcast-gate"], undefined);
 });

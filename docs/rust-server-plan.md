@@ -155,5 +155,23 @@ Total: roughly 35-40k lines of Rust, close to today's size.
   headers, bodies, streaming, upgrade); test/front-door.test.ts checks Node's side.
 - To measure on the NAS beta: added time per request, front door memory (Coplan's: 7 MiB).
 
-Next in Phase 0: the web app files served by Rust (Coplan's public_web.rs is the model), checked
-side by side against Node; then Phase 1.
+## The request gate (done, 2026-12-04)
+
+Before any route can be answered in Rust, the checks every request passes must live there,
+or a Rust answer would skip them. They moved first (rust/src/security.rs, control.rs,
+client_ip.rs, hygiene.rs, settings.rs):
+
+- Rust finds the client address (`TRUSTED_PROXIES`, X-Forwarded-For, as clientIp.ts), owns the
+  failure counts and bans, runs request hygiene (cases generated from requestHygiene.ts) and the
+  sign-in and stream rate limits, and writes and purges `security_events`.
+- It only decides: a refused request goes to Node with `x-portalcast-gate`
+  (banned / suspicious / throttled), and Node answers it exactly as before (same status, body
+  and headers: X-IPTV, CORS...), without checking or recording again.
+- Node's routes report their events (wrong password, bad token, forbidden...) over the control
+  socket; Admin › Security reads bans from Rust and events from the database as before.
+- Settings: Rust reads the saved ones (`system_config`) after Node has set up the database,
+  again whenever Node saves a setting, and every 30 s.
+- Node run alone (native packages, `npm start`) keeps its own gate, unchanged.
+
+Next: the web app files served by Rust (Coplan's public_web.rs is the model), compared with
+Node's answers; then Phase 1 (database and settings owned by Rust), then accounts.

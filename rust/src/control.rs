@@ -1,0 +1,153 @@
+//! The control socket: how the Node server talks to Rust about the areas Rust now owns.
+//! A Unix socket beside Node's own, in the front door's private folder (a loopback port on
+//! Windows); every request must carry this start's token in `x-portalcast-front`.
+//!
+//!   POST /security/event    {kind, ip, userId?, path?, detail?, userAgent?}   -> 204
+//!   POST /security/ban      {ip, reason, ms}                                  -> 204
+//!   POST /security/unban    {ip}                                              -> {"had": bool}
+//!   GET  /security/bans                                                       -> [{ip, until, reason}]
+//!   POST /settings/changed  (Admin › Settings saved: read them again)         -> 204
+
+use crate::body::{self, Body};
+use crate::security::{Event, Security};
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::Incoming;
+use hyper::header::{self, HeaderValue};
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use std::sync::Arc;
+use tokio::sync::Notify;
+
+const MAX_BODY: usize = 64 * 1024;
+
+pub struct Control {
+    pub security: Arc<Security>,
+    pub token: HeaderValue,
+    /// Woken when Node says a setting changed.
+    pub settings_changed: Arc<Notify>,
+}
+
+/// Where Node reaches the control socket.
+pub enum Listener {
+    #[cfg(unix)]
+    Unix(tokio::net::UnixListener),
+    #[cfg(not(unix))]
+    Tcp(tokio::net::TcpListener),
+}
+
+impl Listener {
+    pub async fn serve(self, control: Arc<Control>) {
+        loop {
+            #[cfg(unix)]
+            let stream = match &self {
+                Listener::Unix(l) => l.accept().await.map(|(s, _)| s),
+            };
+            #[cfg(not(unix))]
+            let stream = match &self {
+                Listener::Tcp(l) => l.accept().await.map(|(s, _)| s),
+            };
+            let Ok(stream) = stream else {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                continue;
+            };
+            let control = control.clone();
+            tokio::spawn(async move {
+                let service = service_fn(move |request| {
+                    let control = control.clone();
+                    async move { Ok::<_, std::convert::Infallible>(handle(request, &control).await) }
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await;
+            });
+        }
+    }
+}
+
+fn status(code: StatusCode) -> Response<Body> {
+    let mut response = Response::new(body::empty());
+    *response.status_mut() = code;
+    response
+}
+
+fn json(value: &serde_json::Value) -> Response<Body> {
+    let mut response = Response::new(
+        Full::new(Bytes::from(value.to_string()))
+            .map_err(|never| match never {})
+            .boxed_unsync(),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    response
+}
+
+fn text(value: &serde_json::Value, key: &str) -> Option<String> {
+    value.get(key).and_then(|v| v.as_str()).map(String::from)
+}
+
+async fn read_json(request: Request<Incoming>) -> Option<serde_json::Value> {
+    let bytes = Limited::new(request.into_body(), MAX_BODY)
+        .collect()
+        .await
+        .ok()?
+        .to_bytes();
+    serde_json::from_slice(&bytes).ok()
+}
+
+async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body> {
+    if request.headers().get("x-portalcast-front") != Some(&control.token) {
+        return status(StatusCode::FORBIDDEN);
+    }
+    let security = &control.security;
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+    match (method, path.as_str()) {
+        (Method::POST, "/security/event") => {
+            let Some(v) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            let Some(kind) = text(&v, "kind") else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            security.record(Event {
+                kind,
+                ip: text(&v, "ip").unwrap_or_default(),
+                user_id: v.get("userId").and_then(|u| u.as_i64()),
+                path: text(&v, "path"),
+                detail: text(&v, "detail"),
+                user_agent: text(&v, "userAgent"),
+            });
+            status(StatusCode::NO_CONTENT)
+        }
+        (Method::POST, "/security/ban") => {
+            let Some(v) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            let (Some(ip), Some(reason), Some(ms)) = (
+                text(&v, "ip"),
+                text(&v, "reason"),
+                v.get("ms").and_then(|m| m.as_f64()),
+            ) else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            security.ban(&ip, &reason, ms);
+            status(StatusCode::NO_CONTENT)
+        }
+        (Method::POST, "/security/unban") => {
+            let Some(ip) = read_json(request).await.and_then(|v| text(&v, "ip")) else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            json(&serde_json::json!({ "had": security.unban(&ip) }))
+        }
+        (Method::GET, "/security/bans") => json(&security.list_bans()),
+        (Method::POST, "/settings/changed") => {
+            control.settings_changed.notify_one();
+            status(StatusCode::NO_CONTENT)
+        }
+        _ => status(StatusCode::NOT_FOUND),
+    }
+}

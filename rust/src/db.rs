@@ -1,0 +1,39 @@
+//! The database the Node server set up (src/infra/paths.ts, src/db/index.ts). Node still owns
+//! the schema; Rust opens the same file with the same connection settings and writes only the
+//! tables whose area has moved here (today: security_events).
+
+use rusqlite::Connection;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The database file, resolved as src/infra/paths.ts does: `SQLITE_DB_PATH` (a file, or a
+/// folder holding database.db), else an existing database.db / database.sqlite in the working
+/// folder, else database.db there.
+pub fn database_path() -> PathBuf {
+    if let Some(raw) = std::env::var_os("SQLITE_DB_PATH").filter(|v| !v.is_empty()) {
+        let resolved = std::path::absolute(Path::new(&raw)).unwrap_or_else(|_| PathBuf::from(&raw));
+        if resolved.is_dir() {
+            return resolved.join("database.db");
+        }
+        return resolved;
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    for name in ["database.db", "database.sqlite"] {
+        let candidate = cwd.join(name);
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    cwd.join("database.db")
+}
+
+/// Opens the database with Node's per-connection settings: a 5 s busy wait (Node writes too),
+/// a 32 MB page cache, a 256 MB memory map, NORMAL sync under WAL and in-memory temp tables.
+pub fn open(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.execute_batch(
+        "PRAGMA cache_size=-32768; PRAGMA mmap_size=268435456; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;",
+    )?;
+    Ok(conn)
+}

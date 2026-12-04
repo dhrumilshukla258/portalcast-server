@@ -2,10 +2,48 @@
 // (PORTALCAST_LISTEN_SOCKET, else 127.0.0.1:PORT), answers /api/health, echoes each request's
 // method, path and headers as JSON, streams /stream in three parts, accepts any upgrade and
 // echoes its bytes, and exits when its stdin closes, as src/infra/frontDoor.ts does.
+// /test/report and /test/bans talk to the front door's control socket as Node's
+// SecurityEvents.ts does.
 import http from "node:http";
+
+function control(method, path, body) {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+    const sock = process.env.PORTALCAST_CONTROL_SOCKET;
+    const req = http.request(
+      {
+        ...(sock ? { socketPath: sock } : { host: "127.0.0.1", port: Number(process.env.PORTALCAST_CONTROL_PORT) }),
+        method,
+        path,
+        headers: { "x-portalcast-front": process.env.PORTALCAST_FRONT_TOKEN, ...(payload ? { "content-type": "application/json" } : {}) },
+      },
+      (res) => {
+        let text = "";
+        res.on("data", (c) => (text += c));
+        res.on("end", () => resolve({ status: res.statusCode, text }));
+      },
+    );
+    req.on("error", reject);
+    req.end(payload);
+  });
+}
 
 const server = http.createServer((req, res) => {
   if (req.url === "/api/health") return res.writeHead(200, { "content-type": "application/json" }).end('{"status":"ok"}');
+  if (req.url?.startsWith("/test/report")) {
+    const ip = new URL(req.url, "http://x").searchParams.get("ip");
+    (async () => {
+      for (let i = 0; i < 20; i++) await control("POST", "/security/event", { kind: "login_failed", ip, path: "/api/auth/login" });
+      const forged = await fetchForged();
+      const out = `reported ${forged}`;
+      res.writeHead(200, { "content-type": "text/plain", "content-length": out.length }).end(out);
+    })();
+    return;
+  }
+  if (req.url === "/test/bans") {
+    control("GET", "/security/bans").then((r) => res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(r.text) }).end(r.text));
+    return;
+  }
   if (req.url === "/stream") {
     res.writeHead(200, { "content-type": "text/plain" });
     let n = 0;
@@ -23,6 +61,13 @@ const server = http.createServer((req, res) => {
     res.end(out);
   });
 });
+
+// The control socket refuses a caller without this start's token.
+async function fetchForged() {
+  const saved = process.env.PORTALCAST_FRONT_TOKEN;
+  process.env.PORTALCAST_FRONT_TOKEN = "wrong";
+  try { return (await control("GET", "/security/bans")).status; } finally { process.env.PORTALCAST_FRONT_TOKEN = saved; }
+}
 
 server.on("upgrade", (req, socket) => {
   socket.write(

@@ -19,6 +19,10 @@ impl Drop for Front {
 }
 
 fn start() -> Front {
+    start_with(&[])
+}
+
+fn start_with(env: &[(&str, &str)]) -> Front {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
         .expect("free port")
@@ -33,17 +37,23 @@ fn start() -> Front {
         .env("PORTALCAST_NODE_ENTRY", entry)
         .env_remove("TLS_CERT_PATH")
         .env_remove("TLS_KEY_PATH")
+        .env_remove("TRUSTED_PROXIES")
+        .env(
+            "SQLITE_DB_PATH",
+            std::env::temp_dir().join(format!("pc-front-{port}")),
+        )
+        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn()
         .expect("start the front door");
     let front = Front { child, port };
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while TcpStream::connect(("127.0.0.1", port)).is_err() {
         assert!(
             Instant::now() < deadline,
-            "the front door did not listen within 30 s"
+            "the front door did not listen within 60 s"
         );
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -145,4 +155,77 @@ fn websocket_upgrades_become_a_byte_pipe() {
     let mut echo = [0u8; 4];
     stream.read_exact(&mut echo).unwrap();
     assert_eq!(&echo, b"ping");
+}
+
+#[test]
+fn the_gate_marks_hostile_requests_and_bans_after_reported_failures() {
+    // Behind a trusted proxy (loopback here), the forwarded address is the client's.
+    let front = start_with(&[("TRUSTED_PROXIES", "private")]);
+    let get = |path: &str| {
+        exchange(
+            front.port,
+            &format!(
+                "GET {path} HTTP/1.1
+X-Forwarded-For: 203.0.113.9
+"
+            ),
+            "",
+        )
+    };
+
+    let echo = json_body(&get("/wp-login.php"));
+    assert_eq!(echo["headers"]["x-portalcast-gate"], "suspicious");
+    let echo = json_body(&get("/api/v2/movies"));
+    assert!(echo["headers"].get("x-portalcast-gate").is_none(), "{echo}");
+
+    // Node reports 20 failed sign-ins from that address (one already counted: the scanner path).
+    let answer = get("/test/report?ip=203.0.113.9");
+    assert!(
+        answer.ends_with("reported 403"),
+        "a forged control call must be refused: {answer}"
+    );
+    let echo = json_body(&get("/api/v2/movies"));
+    assert_eq!(echo["headers"]["x-portalcast-gate"], "banned");
+    // Bans cover the API only; another address is not affected.
+    let echo = json_body(&get("/"));
+    assert!(echo["headers"].get("x-portalcast-gate").is_none(), "{echo}");
+    let other = exchange(
+        front.port,
+        "GET /api/v2/movies HTTP/1.1
+X-Forwarded-For: 198.51.100.4
+",
+        "",
+    );
+    assert!(
+        json_body(&other)["headers"]
+            .get("x-portalcast-gate")
+            .is_none()
+    );
+
+    let bans: serde_json::Value = json_body(&get("/test/bans"));
+    assert_eq!(bans[0]["ip"], "203.0.113.9");
+    assert!(
+        bans[0]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("20 failures in 15 min"),
+        "{bans}"
+    );
+}
+
+#[test]
+fn a_client_cannot_send_its_own_gate_decision() {
+    let front = start();
+    let answer = exchange(
+        front.port,
+        "GET /api/v2/movies HTTP/1.1
+X-Portalcast-Gate: banned
+",
+        "",
+    );
+    assert!(
+        json_body(&answer)["headers"]
+            .get("x-portalcast-gate")
+            .is_none()
+    );
 }

@@ -10,8 +10,11 @@ The `portalcast` binary (rust/src):
 - **tokio:** the async runtime, child process, signals and timers of the front door.
 - **hyper, hyper-util:** the HTTP/1.1 server on the public port and the client to Node, with upgrades for socket.io's WebSocket.
 - **http-body-util, bytes:** response bodies streamed from Node without copying.
-- **serde_json:** the front door's JSON log lines; the test reads the stand-in's echoes with it.
+- **serde_json:** JSON log lines, the control socket's bodies, saved settings (`{"v": ...}`); the tests read the stand-in's echoes and the shared case files with it.
 - **getrandom:** the per-start token that vouches for the client address sent to Node.
+- **rusqlite** (bundled SQLite, the version Coplan's server uses): the same database file as Node, with Node's connection settings; the saved settings and the security_events rows.
+- **url:** the request target read as the WHATWG URL parser reads it (hapi's `request.url`), so the gate sees the path Node's checks saw.
+- **regex** (no default features: std, perf, Unicode case and classes): request hygiene's patterns, the same as requestHygiene.ts.
 
 Release builds, as Coplan's: no cross-crate LTO, 16 codegen units and incremental compilation, so
 a small change rebuilds quickly; `panic = "abort"` and stripped symbols keep the static binary small
@@ -23,3 +26,7 @@ build output stay under `F:\Projects\portalcast\.cache\rust`. Before committing:
 `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`,
 `cargo-zigbuild clippy --locked --target x86_64-unknown-linux-musl --all-targets -- -D warnings`
 (the Unix-only code) and `cargo test --locked` (needs `node` on PATH).
+
+Shared cases: where Rust ports a Node rule, a case file generated from the Node code itself sits in
+`rust/tests/cases/` and the Rust test checks every case (`hygiene.json` from
+`gen-hygiene.ts`: run `npx tsx rust/tests/cases/gen-hygiene.ts` after changing requestHygiene.ts).
