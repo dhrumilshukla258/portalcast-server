@@ -826,6 +826,36 @@ fn a_tv_gets_its_pairing_code_here() {
     let polled = json_body(&poll);
     assert_eq!(polled["status"], "authorized", "{poll}");
     assert!(polled["accessToken"].is_string(), "{poll}");
+    // Their profile is answered here too (GET), with their own Home version.
+    conn.execute_batch(
+        r#"UPDATE users SET name = 'A', preferences = '{"b":1,"2":[1]}' WHERE id = 1;"#,
+    )
+    .unwrap();
+    let profile = exchange(
+        front.port,
+        &format!("GET /api/user/profile HTTP/1.1\r\nAuthorization: Bearer {access}\r\n"),
+        "",
+    );
+    assert!(
+        profile.starts_with("HTTP/1.1 200") && !profile.contains("x-from: fake-node"),
+        "{profile}"
+    );
+    assert!(
+        profile.contains("x-home-version: boot.7.0.0.1.2.5.0.1.0.20426.1.c"),
+        "{profile}"
+    );
+    assert!(profile.contains("cache-control: no-cache"), "{profile}");
+    assert_eq!(
+        profile.split_once("\r\n\r\n").unwrap().1,
+        r#"{"id":1,"email":"a@example.com","name":"A","role":"user","avatarUrl":null,"preferences":{"2":[1],"b":1}}"#
+    );
+    // With a query, or signed out: Node.
+    let odd = exchange(
+        front.port,
+        &format!("GET /api/user/profile?x=1 HTTP/1.1\r\nAuthorization: Bearer {access}\r\n"),
+        "",
+    );
+    assert!(odd.contains("x-from: fake-node"), "{odd}");
     // The same code again: already used.
     let again = approve(&format!("Authorization: Bearer {access}\r\n"));
     assert!(again.starts_with("HTTP/1.1 400"), "{again}");

@@ -3,6 +3,7 @@
 //! move from Node to Rust one at a time behind it.
 
 mod access_log;
+mod account;
 mod api;
 mod auth;
 mod backup;
@@ -16,6 +17,7 @@ mod google;
 mod http_out;
 mod hygiene;
 mod jellyfin;
+mod js_json;
 mod password;
 mod route_gate;
 mod schema;

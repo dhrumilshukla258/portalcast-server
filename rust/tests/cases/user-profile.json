@@ -1,0 +1,593 @@
+{
+ "cases": [
+  {
+   "name": "preferences 0: null",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": null
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{}}"
+   }
+  },
+  {
+   "name": "preferences 1: {}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{}}"
+   }
+  },
+  {
+   "name": "preferences 2: null",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "null"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{}}"
+   }
+  },
+  {
+   "name": "preferences 3: false",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "false"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{}}"
+   }
+  },
+  {
+   "name": "preferences 4: 0",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "0"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{}}"
+   }
+  },
+  {
+   "name": "preferences 5: \"\"",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "\"\""
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{}}"
+   }
+  },
+  {
+   "name": "preferences 6: \"text\"",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "\"text\""
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":\"text\"}"
+   }
+  },
+  {
+   "name": "preferences 7: [1,2]",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "[1,2]"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":[1,2]}"
+   }
+  },
+  {
+   "name": "preferences 8: true",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "true"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":true}"
+   }
+  },
+  {
+   "name": "preferences 9: {\"theme\":\"minimal\",\"favorites\":[\"a\",\"b\"],\"videoFitMode\":\"cover\"}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"theme\":\"minimal\",\"favorites\":[\"a\",\"b\"],\"videoFitMode\":\"cover\"}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"theme\":\"minimal\",\"favorites\":[\"a\",\"b\"],\"videoFitMode\":\"cover\"}}"
+   }
+  },
+  {
+   "name": "preferences 10: {\"lastSelectedCategory\":{\"movie\":\"12\",\"series\":\"7\"},\"recentSearches\":[\"x\"]}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"lastSelectedCategory\":{\"movie\":\"12\",\"series\":\"7\"},\"recentSearches\":[\"x\"]}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"lastSelectedCategory\":{\"movie\":\"12\",\"series\":\"7\"},\"recentSearches\":[\"x\"]}}"
+   }
+  },
+  {
+   "name": "preferences 11: {\"b\":1,\"10\":2,\"2\":3,\"01\":4}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"b\":1,\"10\":2,\"2\":3,\"01\":4}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"2\":3,\"10\":2,\"b\":1,\"01\":4}}"
+   }
+  },
+  {
+   "name": "preferences 12: {\"4294967295\":1,\"4294967294\":2}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"4294967295\":1,\"4294967294\":2}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"4294967294\":2,\"4294967295\":1}}"
+   }
+  },
+  {
+   "name": "preferences 13:  { \"a\" : [ 1 , 2 ] } ",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": " { \"a\" : [ 1 , 2 ] } "
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"a\":[1,2]}}"
+   }
+  },
+  {
+   "name": "preferences 14: {\"a\":1.5}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"a\":1.5}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"a\":1.5}}"
+   }
+  },
+  {
+   "name": "preferences 15: {\"a\":1e3}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"a\":1e3}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"a\":1000}}"
+   }
+  },
+  {
+   "name": "preferences 16: {\"a\":-0}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"a\":-0}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"a\":0}}"
+   }
+  },
+  {
+   "name": "preferences 17: {\"a\":9007199254740993}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"a\":9007199254740993}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"a\":9007199254740992}}"
+   }
+  },
+  {
+   "name": "preferences 18: {\"a\":\"\\/x\"}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"a\":\"\\/x\"}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"a\":\"/x\"}}"
+   }
+  },
+  {
+   "name": "preferences 19: {\"a\":\"\\u0041\"}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"a\":\"\\u0041\"}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"a\":\"A\"}}"
+   }
+  },
+  {
+   "name": "preferences 20: {\"a\":\"é\\u0001\\n\"}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"a\":\"é\\u0001\\n\"}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"a\":\"é\\u0001\\n\"}}"
+   }
+  },
+  {
+   "name": "preferences 21: {\"a\":\"\\ud800\"}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"a\":\"\\ud800\"}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"a\":\"\\ud800\"}}"
+   }
+  },
+  {
+   "name": "preferences 22: {\"a\":1,\"a\":2}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"a\":1,\"a\":2}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"a\":2}}"
+   }
+  },
+  {
+   "name": "preferences 23: {\"__proto__\":{\"x\":1}}",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "{\"__proto__\":{\"x\":1}}"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{\"__proto__\":{\"x\":1}}}"
+   }
+  },
+  {
+   "name": "preferences 24: not json",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": "not json"
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 500,
+    "body": "{\"error\":\"Internal Server Error\"}"
+   }
+  },
+  {
+   "name": "admin with avatar",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "admin",
+     "isActive": 1,
+     "avatarUrl": "https://example.org/a.png",
+     "preferences": null
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Anna\",\"role\":\"admin\",\"avatarUrl\":\"https://example.org/a.png\",\"preferences\":{}}"
+   }
+  },
+  {
+   "name": "nulls",
+   "users": [
+    {
+     "id": 1,
+     "email": null,
+     "name": null,
+     "role": null,
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": null
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":null,\"name\":null,\"role\":null,\"avatarUrl\":null,\"preferences\":{}}"
+   }
+  },
+  {
+   "name": "odd name",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Zoë \"Q\" </script> 日本",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": null
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 200,
+    "body": "{\"id\":1,\"email\":\"anna@example.org\",\"name\":\"Zoë \\\"Q\\\" </script> 日本\",\"role\":\"user\",\"avatarUrl\":null,\"preferences\":{}}"
+   }
+  },
+  {
+   "name": "inactive",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 0,
+     "avatarUrl": null,
+     "preferences": null
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"User inactive or not found\"}"
+   }
+  },
+  {
+   "name": "isActive null",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": null,
+     "avatarUrl": null,
+     "preferences": null
+    }
+   ],
+   "asUser": 1,
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"User inactive or not found\"}"
+   }
+  },
+  {
+   "name": "no such user",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "avatarUrl": null,
+     "preferences": null
+    }
+   ],
+   "asUser": 2,
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"User inactive or not found\"}"
+   }
+  }
+ ]
+}

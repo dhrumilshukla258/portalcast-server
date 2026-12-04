@@ -44,7 +44,7 @@ pub struct Outcome {
     pub event: Option<Event>,
 }
 
-fn reply(status: StatusCode, json: String) -> Outcome {
+pub fn reply(status: StatusCode, json: String) -> Outcome {
     Outcome {
         status,
         json,

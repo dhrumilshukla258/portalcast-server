@@ -384,3 +384,16 @@ reads it, the first pending match approved for the token's user, an expired, use
 code refused and recorded (pairing_code_invalid). Like Node, it checks the token's signature and
 expiry and not the account. 9 more recorded situations (gen-auth-pairing.ts, 32 in all). Left to
 Node: no valid token, a user id that is not a whole number, a code that is not plain ASCII text.
+
+## Phase 2, step 8: the viewer's profile answered by Rust (done, 2026-12-04)
+
+GET /api/user/profile (rust/src/account.rs profile): the first GET answered here, for a
+signed-in viewer the gate let through. users.preferences is a JSON column Node reads and writes
+back with JSON.stringify; rust/src/js_json.rs writes the stored text exactly as that would
+(whole-number keys first, as JavaScript orders them) and leaves to Node anything it cannot
+(fractions and exponents, numbers past 2^53, a key given twice, escapes JavaScript writes
+another way, text that is not JSON). 31 situations recorded from Node (gen-user-profile.ts).
+Left to Node: a query string, a body, HEAD.
+
+Not yet: routes Node caches with an ETag and max-age (httpCaching.ts RULES; this one has no
+rule), and routes that write viewing history, which Node keeps in memory with its counters.

@@ -623,11 +623,18 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 .get("userId")?
                 .as_i64()
         })
+    } else if let Some(Decision::Allowed { user }) = &access {
+        // The gate checked the token and that the account is live.
+        user.get("userId").and_then(serde_json::Value::as_i64)
     } else {
         None
     };
-    let gate_ok = matches!(access, Some(Decision::Open))
-        && (parts.uri.path() != "/api/auth/device/authorize" || signed_in_as.is_some());
+    let gate_ok = if ANSWERED_GET.contains(&parts.uri.path()) {
+        matches!(access, Some(Decision::Allowed { .. })) && signed_in_as.is_some()
+    } else {
+        matches!(access, Some(Decision::Open))
+            && (parts.uri.path() != "/api/auth/device/authorize" || signed_in_as.is_some())
+    };
     if let (true, Some(seen)) = (gate_ok, &seen)
         && answers_here(&parts, state)
     {
@@ -719,6 +726,8 @@ const ANSWERED: [&str; 8] = [
     "/api/auth/google",
     "/api/auth/jellyfin",
 ];
+/// GET routes answered here for a signed-in viewer the gate let through (a live account).
+const ANSWERED_GET: [&str; 1] = ["/api/user/profile"];
 /// Routes that take no body: the TV's apps post them empty.
 const ANSWERED_EMPTY: [&str; 1] = ["/api/auth/device/code"];
 
@@ -726,6 +735,19 @@ const ANSWERED_EMPTY: [&str; 1] = ["/api/auth/device/code"];
 /// of known, small length, from a caller without a valid token (whose Home version only Node
 /// knows), once Node has sent its answer stamp and the database and secret are open.
 fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
+    if parts.method == hyper::Method::GET {
+        let h = &parts.headers;
+        return ANSWERED_GET.contains(&parts.uri.path())
+            && parts.uri.query().is_none()
+            && h.get(header::CONTENT_LENGTH)
+                .is_none_or(|v| v.as_bytes() == b"0")
+            && !h.contains_key(header::TRANSFER_ENCODING)
+            && h.get(header::AUTHORIZATION)
+                .is_some_and(|v| v.to_str().is_ok())
+            && state.secret.get().is_some()
+            && state.stamps.get().is_some()
+            && state.security.db().is_some();
+    }
     if parts.method != hyper::Method::POST
         || !ANSWERED.contains(&parts.uri.path())
         || parts.uri.query().is_some()
@@ -850,7 +872,9 @@ async fn answer_here(
             return crate::auth::google(&db, &ctx, &login_config, &body, &verify);
         }
         let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
-        if path == "/api/auth/device/authorize" {
+        if path == "/api/user/profile" {
+            crate::account::profile(&conn, signed_in_as?)
+        } else if path == "/api/auth/device/authorize" {
             crate::auth::authorize(&conn, &ctx, signed_in_as?, &body)
         } else if path == "/api/auth/refresh" {
             crate::auth::refresh(&mut conn, &ctx, &body)
