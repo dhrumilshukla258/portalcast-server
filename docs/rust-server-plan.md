@@ -121,6 +121,23 @@ phase is one or more beta cycles tested on the NAS and the TV before main.
 
 Total: roughly 35-40k lines of Rust, close to today's size.
 
+### Guide fixes that go with Phase 4 (owner, 2026-12-04)
+
+The provider's guide is wrong for some channels; the guide's move to Rust fixes these instead
+of copying them:
+
+- **A channel's guide is another channel's.** "AMC 4K cc" plays The Walking Dead while its guide
+  lists AMC's movies (Evan Almighty); "AMC+ 4K"'s guide is the Walking Dead marathon. Admin gets
+  "use the guide of channel X" per channel (or "no guide"), applied to Live TV, the guide and
+  Sports alike.
+- **Two channels' guides merged into one.** ZEE BUSINESS's guide holds its own programmes and,
+  at the same times, a sports channel's (cricket, volleyball), so Sports listed it for cricket.
+  Today the fix is Admin > Settings > Sports, "channels not used". Detecting it automatically
+  needs care: 515 of 2,070 channels with a guide have overlapping programmes (movie and Nat Geo
+  channels too, and Sportsnet+), so overlap alone cannot be the rule. Candidates, measured on
+  the owner's guide before choosing: a track of the guide that matches another channel's guide
+  exactly; a news or business group never hosting a match.
+
 ## After Node is gone: "More like this" (owner, 2026-12-04)
 
 Plot-based recommendations (the idea of Karpathy's 2023 awesome-movies demo), built for
