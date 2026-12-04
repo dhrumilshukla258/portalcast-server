@@ -14,15 +14,21 @@ sqlite3-napi6 = "6.0.1"           # sqlite3-v6.0.1-napi-v6-linux-x64.tar.gz (Git
 needs = ["linux"]
 toolchains = ["node", "portalcast-server-npm", "sqlite3-napi6"]
 path = ["${toolchain.node}/bin"]
-build = [
+build = "npm run build"
+test.host = "npm test"           # node --test test/*.test.ts (50 files); DB and secret.key in a fresh os.tmpdir() folder
+outputs = ["dist/**"]
+
+# node_modules (with the sqlite3 prebuild in it) stays on the worker between jobs; this
+# runs again only when package-lock.json, a toolchain or the env changes (kiln 0.6.23).
+[platform.linux.install]
+run = [
   "npm ci --offline --ignore-scripts",
   # sqlite3's install script would download this prebuild; it comes from the vault instead
   # (steps have no shell, so the copy is one node word).
   "node -e require('fs').cpSync(process.argv[1],'node_modules/sqlite3/build',{recursive:true}) ${toolchain.sqlite3-napi6}/build",
-  "npm run build",
 ]
-test.host = "npm test"           # node --test test/*.test.ts (50 files); DB and secret.key in a fresh os.tmpdir() folder
-outputs = ["dist/**"]
+keep = ["node_modules"]
+key = ["package-lock.json"]
 
 [platform.linux.env]
 npm_config_cache = "${toolchain.portalcast-server-npm}"
