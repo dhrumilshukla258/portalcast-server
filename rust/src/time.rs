@@ -35,6 +35,42 @@ pub fn sequelize_date(ms: u64) -> String {
     format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}.{ml:03} +00:00")
 }
 
+/// Milliseconds since 1970 for a date in exactly the form sequelize_date writes; None for any
+/// other text (left to Node, whose Date parsing is wider).
+pub fn parse_sequelize_date(text: &str) -> Option<u64> {
+    let b = text.as_bytes();
+    if b.len() != 30 || !text.is_ascii() || &text[23..] != " +00:00" {
+        return None;
+    }
+    let shape_ok = b.iter().enumerate().all(|(i, c)| match i {
+        4 | 7 => *c == b'-',
+        10 => *c == b' ',
+        13 | 16 => *c == b':',
+        19 => *c == b'.',
+        0..=22 => c.is_ascii_digit(),
+        _ => true,
+    });
+    if !shape_ok {
+        return None;
+    }
+    let n = |a: usize, z: usize| text[a..z].parse::<i64>().ok();
+    let (y, m, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
+    let (h, mi, s, ms) = (n(11, 13)?, n(14, 16)?, n(17, 19)?, n(20, 23)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 59 {
+        return None;
+    }
+    // Howard Hinnant's days-from-civil.
+    let (y2, m2) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + (153 * m2 + 2) / 5 + d - 1;
+    let days = era * 146_097 + doe - 719_468;
+    let total = ((days * 86_400 + h * 3600 + mi * 60 + s) * 1000) + ms;
+    let back = u64::try_from(total).ok()?;
+    // A day that does not exist (31 November) would not read back the same.
+    (sequelize_date(back) == text).then_some(back)
+}
+
 /// JavaScript's `Date.prototype.toISOString()`: `2026-12-04T16:49:03.123Z`.
 pub fn iso(ms: u64) -> String {
     let (y, mo, d, h, mi, s, ml) = civil(ms);
@@ -44,6 +80,16 @@ pub fn iso(ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sequelize_dates_read_back() {
+        for ms in [0, 1_733_331_143_123, 4_102_444_800_000] {
+            assert_eq!(parse_sequelize_date(&sequelize_date(ms)), Some(ms));
+        }
+        assert_eq!(parse_sequelize_date("2026-11-31 10:00:00.000 +00:00"), None);
+        assert_eq!(parse_sequelize_date("2026-12-04T10:00:00.000Z"), None);
+        assert_eq!(parse_sequelize_date("2026-12-04 10:00:00.000 +01:00"), None);
+    }
 
     #[test]
     fn dates_read_as_node_writes_them() {

@@ -318,5 +318,15 @@ by Rust too.
 Left to Node: an email that is not plain ASCII (JavaScript's lower-casing differs), a password
 or client type that is not text.
 
-Next in Phase 2: Google and Jellyfin sign-in, device pairing, then users, profiles and user
-management.
+## Phase 2, step 4: the TV's pairing poll answered by Rust (done, 2026-12-04)
+
+POST /api/auth/device/poll (rust/src/auth.rs poll): pending, expired (marked so once), and an
+approved code giving the TV its tokens (a 180-day TV session) and being used up, in one
+transaction. Checked against 13 situations recorded from Node (gen-auth-pairing.ts). A stored
+date not in Sequelize's own form, or a non-text device code, goes to Node.
+
+Still in Node: making a code (POST /api/auth/device/code, which builds the public address the
+TV shows) and approving one (/api/auth/device/authorize, signed-in).
+
+Next in Phase 2: Google and Jellyfin sign-in, the other two pairing routes, then users, profiles
+and user management.

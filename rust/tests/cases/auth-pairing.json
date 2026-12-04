@@ -1,0 +1,562 @@
+{
+ "secret": "test-secret-for-the-parity-cases-only-0123456789",
+ "ip": "127.0.0.1",
+ "cases": [
+  {
+   "name": "poll without a code",
+   "path": "/api/auth/device/poll",
+   "users": [],
+   "codes": [],
+   "body": {},
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing deviceCode"
+    }
+   },
+   "codesAfter": [],
+   "tokensAfter": []
+  },
+  {
+   "name": "poll with an empty code",
+   "path": "/api/auth/device/poll",
+   "users": [],
+   "codes": [],
+   "body": {
+    "deviceCode": ""
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing deviceCode"
+    }
+   },
+   "codesAfter": [],
+   "tokensAfter": []
+  },
+  {
+   "name": "poll unknown",
+   "path": "/api/auth/device/poll",
+   "users": [],
+   "codes": [],
+   "body": {
+    "deviceCode": "nope"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "status"
+     ],
+     "status": "expired"
+    }
+   },
+   "codesAfter": [],
+   "tokensAfter": []
+  },
+  {
+   "name": "poll pending",
+   "path": "/api/auth/device/poll",
+   "users": [],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "deviceCode": "dev-1"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "status"
+     ],
+     "status": "pending"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "poll past expiry",
+   "path": "/api/auth/device/poll",
+   "users": [],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": -5
+    }
+   ],
+   "body": {
+    "deviceCode": "dev-1"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "status"
+     ],
+     "status": "expired"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "expired",
+     "createdAt": "before",
+     "updatedAt": "now",
+     "expiresIn": 0
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "poll authorized past expiry",
+   "path": "/api/auth/device/poll",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": 1,
+     "status": "authorized",
+     "expiresIn": -5
+    }
+   ],
+   "body": {
+    "deviceCode": "dev-1"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "status"
+     ],
+     "status": "expired"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": 1,
+     "status": "expired",
+     "createdAt": "before",
+     "updatedAt": "now",
+     "expiresIn": 0
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "poll authorized",
+   "path": "/api/auth/device/poll",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": 1,
+     "status": "authorized",
+     "expiresIn": 200
+    },
+    {
+     "deviceCode": "dev-2",
+     "userCode": "GHJKLM",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "deviceCode": "dev-1"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "status",
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "status": "authorized",
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "tv",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 15552000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "user",
+      "avatarUrl": null
+     }
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-2",
+     "userCode": "GHJKLM",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "tv",
+     "ip": "127.0.0.1",
+     "expiresIn": 15552000
+    }
+   ]
+  },
+  {
+   "name": "poll authorized, user disabled",
+   "path": "/api/auth/device/poll",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    },
+    {
+     "id": 2,
+     "email": "ben@example.org",
+     "name": "Ben",
+     "role": "user",
+     "isActive": false
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": 2,
+     "status": "authorized",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "deviceCode": "dev-1"
+   },
+   "answer": {
+    "status": 403,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Authorized user is inactive or deleted"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": 2,
+     "status": "authorized",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "poll authorized, user deleted",
+   "path": "/api/auth/device/poll",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": 9,
+     "status": "authorized",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "deviceCode": "dev-1"
+   },
+   "answer": {
+    "status": 403,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Authorized user is inactive or deleted"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": 9,
+     "status": "authorized",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "poll authorized without a user",
+   "path": "/api/auth/device/poll",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "authorized",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "deviceCode": "dev-1"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "status"
+     ],
+     "status": "authorized"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "authorized",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "poll marked expired",
+   "path": "/api/auth/device/poll",
+   "users": [],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "expired",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "deviceCode": "dev-1"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "status"
+     ],
+     "status": "expired"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "expired",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "poll other status",
+   "path": "/api/auth/device/poll",
+   "users": [],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "odd",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "deviceCode": "dev-1"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "status"
+     ],
+     "status": "odd"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "odd",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "poll null expiry",
+   "path": "/api/auth/device/poll",
+   "users": [],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": null
+    }
+   ],
+   "body": {
+    "deviceCode": "dev-1"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "status"
+     ],
+     "status": "expired"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "expired",
+     "createdAt": "before",
+     "updatedAt": "now",
+     "expiresIn": null
+    }
+   ],
+   "tokensAfter": []
+  }
+ ]
+}

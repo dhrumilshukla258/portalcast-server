@@ -687,7 +687,12 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
 /// The largest body a route answered here reads (the sign-in routes' bodies are small); a
 /// bigger one goes to Node untouched.
 const MAX_ANSWERED_BODY: usize = 64 * 1024;
-const ANSWERED: [&str; 3] = ["/api/auth/login", "/api/auth/refresh", "/api/auth/logout"];
+const ANSWERED: [&str; 4] = [
+    "/api/auth/login",
+    "/api/auth/refresh",
+    "/api/auth/logout",
+    "/api/auth/device/poll",
+];
 
 /// Whether this request goes to a route answered here: a POST to one of them with a JSON body
 /// of known, small length, from a caller without a valid token (whose Home version only Node
@@ -770,6 +775,8 @@ async fn answer_here(
         let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
         if path == "/api/auth/refresh" {
             crate::auth::refresh(&mut conn, &ctx, &body)
+        } else if path == "/api/auth/device/poll" {
+            crate::auth::poll(&mut conn, &ctx, &body)
         } else {
             Some(crate::auth::logout(&conn, &ctx, &body))
         }

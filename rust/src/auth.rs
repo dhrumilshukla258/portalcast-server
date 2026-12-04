@@ -337,9 +337,17 @@ struct Account {
 }
 
 fn account_by_email(conn: &Connection, email: &str) -> rusqlite::Result<Option<Account>> {
+    account_where(conn, "email", &email)
+}
+
+fn account_where(
+    conn: &Connection,
+    column: &str,
+    value: &dyn rusqlite::ToSql,
+) -> rusqlite::Result<Option<Account>> {
     conn.query_row(
-        "SELECT id, email, name, role, isActive, passwordHash, salt, avatarUrl FROM users WHERE email = ?1",
-        [email],
+        &format!("SELECT id, email, name, role, isActive, passwordHash, salt, avatarUrl FROM users WHERE {column} = ?1"),
+        [value],
         |r| {
             Ok(Account {
                 id: r.get(0)?,
@@ -517,6 +525,82 @@ pub fn login(
         Ok(json) => reply(StatusCode::OK, json),
         Err(e) => failed(e),
     })
+}
+
+/// POST /api/auth/device/poll with this JSON body: the TV asking whether its pairing code was
+/// approved. Once it is, the TV gets its tokens (a TV session) and the code is used up.
+pub fn poll(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Outcome> {
+    let device_code = body.get("deviceCode").unwrap_or(&Value::Null);
+    if !truthy(device_code) {
+        return Some(reply(StatusCode::BAD_REQUEST, error("Missing deviceCode")));
+    }
+    let device_code = device_code.as_str()?;
+    let status_only = |status: Value| reply(StatusCode::OK, object(&[("status", Some(status))]));
+    let tx = conn.transaction().ok()?;
+    let record = tx
+        .query_row(
+            "SELECT userId, status, expiresAt FROM device_codes WHERE deviceCode = ?1",
+            [device_code],
+            |r| {
+                Ok((
+                    r.get::<_, rusqlite::types::Value>(0)?,
+                    r.get::<_, rusqlite::types::Value>(1)?,
+                    r.get::<_, rusqlite::types::Value>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .ok()?;
+    let Some((user_id, status, expires_at)) = record else {
+        return Some(status_only("expired".into()));
+    };
+    // `new Date() > record.expiresAt`: a missing date counts as long past.
+    let expires_ms = match &expires_at {
+        rusqlite::types::Value::Null => 0,
+        rusqlite::types::Value::Text(t) => crate::time::parse_sequelize_date(t)?,
+        _ => return None,
+    };
+    let status = json_of(status);
+    if ctx.now_ms > expires_ms {
+        // Sequelize writes only a change.
+        if status != "expired" {
+            tx.execute(
+                "UPDATE device_codes SET status = 'expired', updatedAt = ?1 WHERE deviceCode = ?2",
+                params![sequelize_date(ctx.now_ms), device_code],
+            )
+            .ok()?;
+            tx.commit().ok()?;
+        }
+        return Some(status_only("expired".into()));
+    }
+    if status == "pending" {
+        return Some(status_only(status));
+    }
+    if status == "authorized" && js_truthy(&user_id) {
+        let rusqlite::types::Value::Integer(user_id) = user_id else {
+            return None;
+        };
+        let user = account_where(&tx, "id", &user_id).ok()?;
+        let Some(user) = user.filter(|u| u.active) else {
+            return Some(reply(
+                StatusCode::FORBIDDEN,
+                error("Authorized user is inactive or deleted"),
+            ));
+        };
+        let refresh = issue_refresh_token(&tx, ctx, user.id, "tv").ok()?;
+        tx.execute(
+            "DELETE FROM device_codes WHERE deviceCode = ?1",
+            [device_code],
+        )
+        .ok()?;
+        tx.commit().ok()?;
+        let signed = signed_in(ctx, &user, refresh, true);
+        return Some(reply(
+            StatusCode::OK,
+            format!("{{\"status\":\"authorized\",{}", &signed[1..]),
+        ));
+    }
+    Some(status_only(status))
 }
 
 /// POST /api/auth/logout with this JSON body: revokes the token's family; never fails.
@@ -871,7 +955,7 @@ mod tests {
                 .query_map([], |r| {
                     Ok(serde_json::json!({
                         "userId": r.get::<_, i64>(0)?, "family": "new", "clientType": r.get::<_, Option<String>>(1)?,
-                        "expiresIn": ((parse_date(&r.get::<_, String>(2)?) - now_s as i64) as f64 / 10.0).round() as i64 * 10,
+                        "expiresIn": ((parse_date(&r.get::<_, String>(2)?) - now_s as i64) as f64 / 10.0 + 0.5).floor() as i64 * 10,
                         "lastUsedAt": when(r.get(3)?), "revokedAt": when(r.get(4)?), "revokedReason": r.get::<_, Option<String>>(5)?,
                         "ip": r.get::<_, Option<String>>(6)?, "createdAt": when(r.get(7)?), "updatedAt": when(r.get(8)?),
                     }))
@@ -886,6 +970,110 @@ mod tests {
                 .map(|(kind, detail, user)| serde_json::json!({ "kind": kind, "userId": user, "path": "/api/auth/login", "detail": detail }))
                 .collect();
             assert_eq!(Value::Array(events), case["events"], "{name}");
+        }
+    }
+
+    /// Every case in rust/tests/cases/auth-pairing.json (gen-auth-pairing.ts).
+    #[test]
+    fn pairing_poll_matches_node() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let data: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("auth-pairing.json")).unwrap())
+                .unwrap();
+        let secret = Secret::from_value(data["secret"].as_str().unwrap());
+        let ip = data["ip"].as_str().unwrap();
+        for case in data["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let mut conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(include_str!("../schema/schema.sql"))
+                .unwrap();
+            let now_ms = crate::time::now_ms();
+            let now_s = now_ms / 1000;
+            let at = sequelize_date(now_ms - 5000);
+            for u in case["users"].as_array().unwrap() {
+                conn.execute(
+                    "INSERT INTO users (id, email, name, role, isActive, avatarUrl, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                    params![u["id"].as_i64(), u["email"].as_str(), u["name"].as_str(), u["role"].as_str(), u["isActive"].as_bool().map(i64::from), u.get("avatarUrl").and_then(Value::as_str), at],
+                )
+                .unwrap();
+            }
+            for c in case["codes"].as_array().unwrap() {
+                let expires = c["expiresIn"]
+                    .as_i64()
+                    .map(|s| sequelize_date((now_ms as i64 + s * 1000) as u64));
+                conn.execute(
+                    "INSERT INTO device_codes (deviceCode, userCode, userId, status, expiresAt, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+                    params![c["deviceCode"].as_str(), c["userCode"].as_str(), c["userId"].as_i64(), c["status"].as_str(), expires, at],
+                )
+                .unwrap();
+            }
+            let ctx = Context {
+                secret: &secret,
+                now_ms,
+                ip,
+            };
+            let outcome = poll(&mut conn, &ctx, &case["body"]).expect(name);
+            let want = &case["answer"];
+            assert_eq!(
+                outcome.status.as_u16() as u64,
+                want["status"].as_u64().unwrap(),
+                "{name}"
+            );
+            let parsed: serde_json::Map<String, Value> =
+                serde_json::from_str(&outcome.json).unwrap();
+            let order = |text: &str, map: &serde_json::Map<String, Value>| {
+                let mut keys: Vec<String> = map.keys().cloned().collect();
+                keys.sort_by_key(|k| text.find(&format!("\"{k}\":")).unwrap());
+                keys
+            };
+            let mut body = serde_json::Map::new();
+            body.insert("keys".into(), order(&outcome.json, &parsed).into());
+            for (k, v) in &parsed {
+                let n = match v {
+                    Value::String(t) if k.ends_with("Token") => normalize_token(t, &secret, now_s),
+                    Value::Object(user) if k == "user" => {
+                        let text = &outcome.json[outcome.json.find("\"user\":").unwrap()..];
+                        let mut m = user.clone();
+                        m.insert("keys".into(), order(text, user).into());
+                        Value::Object(m)
+                    }
+                    other => other.clone(),
+                };
+                body.insert(k.clone(), n);
+            }
+            assert_eq!(Value::Object(body), want["body"], "{name}");
+            let when = |d: Option<String>| d.map(|d| if d == at { "before" } else { "now" });
+            let secs = |d: Option<String>| {
+                d.map(|d| ((parse_date(&d) - now_s as i64) as f64 / 10.0 + 0.5).floor() as i64 * 10)
+            };
+            let codes: Vec<Value> = conn
+                .prepare("SELECT deviceCode, userCode, userId, status, expiresAt, createdAt, updatedAt FROM device_codes ORDER BY rowid")
+                .unwrap()
+                .query_map([], |r| {
+                    Ok(serde_json::json!({
+                        "deviceCode": r.get::<_, String>(0)?, "userCode": r.get::<_, Option<String>>(1)?, "userId": r.get::<_, Option<i64>>(2)?,
+                        "status": r.get::<_, Option<String>>(3)?, "expiresIn": secs(r.get(4)?), "createdAt": when(r.get(5)?), "updatedAt": when(r.get(6)?),
+                    }))
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert_eq!(Value::Array(codes), case["codesAfter"], "{name}");
+            let tokens: Vec<Value> = conn
+                .prepare(
+                    "SELECT userId, clientType, expiresAt, ip FROM refresh_tokens ORDER BY rowid",
+                )
+                .unwrap()
+                .query_map([], |r| {
+                    Ok(serde_json::json!({
+                        "userId": r.get::<_, i64>(0)?, "clientType": r.get::<_, Option<String>>(1)?,
+                        "ip": r.get::<_, Option<String>>(3)?, "expiresIn": secs(r.get(2)?),
+                    }))
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert_eq!(Value::Array(tokens), case["tokensAfter"], "{name}");
         }
     }
 

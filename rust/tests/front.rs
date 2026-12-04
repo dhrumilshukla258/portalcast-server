@@ -639,3 +639,90 @@ fn password_sign_in_is_answered_here() {
     // A non-ASCII email is left to Node.
     assert!(login(r#"{"email":"ä@example.com","password":"x"}"#).contains("x-from: fake-node"));
 }
+
+#[test]
+fn the_tv_pairing_poll_is_answered_here() {
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).unwrap();
+    let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let front = start_with(&[("JWT_SECRET", secret.as_str())]);
+    let conn = rusqlite::Connection::open(front.data.join("database.db")).unwrap();
+    conn.execute(
+        "INSERT INTO users (id, email, name, role, isActive, createdAt, updatedAt) VALUES (1, 'a@example.com', 'A', 'user', 1, '', '')",
+        [],
+    )
+    .unwrap();
+    let soon = portalcast_date(60_000);
+    for (code, status, user) in [
+        ("waiting", "pending", None),
+        ("approved", "authorized", Some(1)),
+    ] {
+        conn.execute(
+            "INSERT INTO device_codes (deviceCode, userCode, userId, status, expiresAt, createdAt, updatedAt) VALUES (?1, 'ABCDEF', ?2, ?3, ?4, '', '')",
+            rusqlite::params![code, user, status, soon],
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        json_body(&exchange(front.port, "GET /test/stamp HTTP/1.1\r\n", ""))["status"],
+        204
+    );
+    let poll = |code: &str| {
+        exchange(
+            front.port,
+            "POST /api/auth/device/poll HTTP/1.1\r\nContent-Type: application/json\r\n",
+            &format!(r#"{{"deviceCode":"{code}"}}"#),
+        )
+    };
+    let waiting = poll("waiting");
+    assert!(
+        waiting.starts_with("HTTP/1.1 200") && !waiting.contains("x-from: fake-node"),
+        "{waiting}"
+    );
+    assert_eq!(
+        json_body(&waiting),
+        serde_json::json!({ "status": "pending" })
+    );
+    let approved = poll("approved");
+    assert!(!approved.contains("x-from: fake-node"), "{approved}");
+    let answer = json_body(&approved);
+    assert_eq!(answer["status"], "authorized");
+    assert!(answer["accessToken"].is_string() && answer["refreshToken"].is_string());
+    // The code is used up; the TV's session is a TV one.
+    assert_eq!(
+        json_body(&poll("approved")),
+        serde_json::json!({ "status": "expired" })
+    );
+    let client: String = conn
+        .query_row("SELECT clientType FROM refresh_tokens", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(client, "tv");
+}
+
+/// A date as Sequelize writes it, this many milliseconds from now.
+fn portalcast_date(from_now_ms: u64) -> String {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        + from_now_ms;
+    let secs = (ms / 1000) as i64;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}.{:03} +00:00",
+        rem / 3600,
+        rem / 60 % 60,
+        rem % 60,
+        ms % 1000
+    )
+}
