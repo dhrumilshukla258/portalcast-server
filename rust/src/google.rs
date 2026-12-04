@@ -8,10 +8,9 @@
 //! not in our copy, an encoding Node reads more loosely, the keys out of reach) is `Unsure` and
 //! the request goes to Node.
 
-use http_body_util::BodyExt;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const CLOCK_SKEW_S: f64 = 300.0;
@@ -152,83 +151,27 @@ fn max_age(cache_control: Option<&str>) -> u64 {
         .unwrap_or(0)
 }
 
-fn tls_config() -> Option<Arc<rustls::ClientConfig>> {
-    static CONFIG: OnceLock<Option<Arc<rustls::ClientConfig>>> = OnceLock::new();
-    CONFIG
-        .get_or_init(|| {
-            let mut roots = rustls::RootCertStore::empty();
-            for cert in rustls_native_certs::load_native_certs().certs {
-                let _ = roots.add(cert);
-            }
-            if roots.is_empty() {
-                crate::front::log(serde_json::json!({ "event": "tls_no_root_certificates" }));
-                return None;
-            }
-            // ring, as Coplan's server: rustls 0.23.48 deprecates it for lacking post-quantum key
-            // exchange, which would protect secrecy; Google's keys are public, so integrity
-            // (certificates, signatures) is what counts here. aws-lc would add a C/CMake build.
-            #[expect(deprecated)]
-            let provider = rustls::crypto::ring::default_provider();
-            let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
-                .with_safe_default_protocol_versions()
-                .ok()?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
-            Some(Arc::new(config))
-        })
-        .clone()
-}
-
 /// GET Google's keys: the keys and how long they hold (ms).
 async fn fetch() -> Result<(Keys, u64), String> {
-    let config = tls_config().ok_or("no root certificates")?;
-    let tcp = tokio::time::timeout(
-        Duration::from_secs(5),
-        tokio::net::TcpStream::connect((KEYS_HOST, 443)),
+    let answer = crate::http_out::request(
+        &format!("https://{KEYS_HOST}{KEYS_PATH}"),
+        hyper::Method::GET,
+        &[("user-agent", "portalcast")],
+        None,
+        Duration::from_secs(10),
+        MAX_KEYS_BODY,
     )
-    .await
-    .map_err(|_| "connect timed out".to_string())?
-    .map_err(|e| e.to_string())?;
-    let name = rustls::pki_types::ServerName::try_from(KEYS_HOST).map_err(|e| e.to_string())?;
-    let tls = tokio::time::timeout(
-        Duration::from_secs(5),
-        tokio_rustls::TlsConnector::from(config).connect(name, tcp),
-    )
-    .await
-    .map_err(|_| "TLS timed out".to_string())?
-    .map_err(|e| e.to_string())?;
-    let (mut sender, connection) =
-        hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tls))
-            .await
-            .map_err(|e| e.to_string())?;
-    tokio::spawn(connection);
-    let request = hyper::Request::get(KEYS_PATH)
-        .header(hyper::header::HOST, KEYS_HOST)
-        .header(hyper::header::USER_AGENT, "portalcast")
-        .body(http_body_util::Empty::<bytes::Bytes>::new())
-        .map_err(|e| e.to_string())?;
-    let response = tokio::time::timeout(Duration::from_secs(10), sender.send_request(request))
-        .await
-        .map_err(|_| "request timed out".to_string())?
-        .map_err(|e| e.to_string())?;
-    if response.status() != hyper::StatusCode::OK {
-        return Err(format!("status {}", response.status()));
+    .await?;
+    if answer.status != 200 {
+        return Err(format!("status {}", answer.status));
     }
     let age = max_age(
-        response
-            .headers()
+        answer
+            .headers
             .get(hyper::header::CACHE_CONTROL)
             .and_then(|v| v.to_str().ok()),
     );
-    let body = tokio::time::timeout(
-        Duration::from_secs(10),
-        http_body_util::Limited::new(response.into_body(), MAX_KEYS_BODY).collect(),
-    )
-    .await
-    .map_err(|_| "body timed out".to_string())?
-    .map_err(|e| e.to_string())?
-    .to_bytes();
-    let keys = parse_keys(&body).ok_or("no keys in the answer")?;
+    let keys = parse_keys(&answer.body).ok_or("no keys in the answer")?;
     Ok((keys, age * 1000))
 }
 

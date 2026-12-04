@@ -1,0 +1,29 @@
+{
+ "secret": "test-secret-for-the-parity-cases-only-0123456789",
+ "cases": [
+  {
+   "plaintext": "",
+   "encrypted": "baLdPV6jG0c2LKYUUdYYwe0GsWcfCXgnDMXfpg=="
+  },
+  {
+   "plaintext": "x",
+   "encrypted": "ye+nz0QnEVEOI5tLw45SUpyBSz2JFd4v/Dt71x0="
+  },
+  {
+   "plaintext": "a test value",
+   "encrypted": "B9+v44e0FuxcOKyQ5hx4pHJo6l7Q5wUDmHvzJA0M3GJcx+u12FZFmQ=="
+  },
+  {
+   "plaintext": "\"a saved setting\"",
+   "encrypted": "ZyQpPmUj/ZQXPuv9u3i1F/yLyvQS7AuTCf69VzpF9lAuU3IdQorT/AB8GxHw"
+  },
+  {
+   "plaintext": "ünïcødé ✓ 𝄞",
+   "encrypted": "Ws5uOSqBSnhf2AWPx/l+10vuRV5wBxTXpHPSdV+iuo2yO4xxykKw0AIo02j49E3L"
+  },
+  {
+   "plaintext": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+   "encrypted": "8Uj/4yBwDTmtJuEthIqS74IwbgG8uRGBc19N8n9TkztaOZGiZLByY3Zc5TtmFjpsz0nL+EFACJ6+pLK//bguvKCtX7TjlBRw3/YK/eXgSjOexWxX9JXe91W4N+xEgIXy5943wM8BHQg6Ts98CfuIHnCnhqMjDbePklcQmkhIYUYu1UxGdpxNru0l8R9wTebgSmTTlZ2G2IfSkEGYp3l/BxpMSUnUGZCWFZFtHseE4XStf+i8RsvjFApL8ehGI7RiBtoyqMCA4vU8heZlIi7/L+ckj9tYrEXk5dO8+8/yOhXcd+iz"
+  }
+ ]
+}

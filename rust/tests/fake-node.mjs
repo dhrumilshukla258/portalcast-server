@@ -60,6 +60,14 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  // Admin › Settings saved (src/config/settings.ts tells the front door).
+  if (req.url === "/test/settings-changed") {
+    control("POST", "/settings/changed").then((r) => {
+      const out = JSON.stringify({ status: r.status });
+      res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    });
+    return;
+  }
   if (req.url === "/test/bans") {
     control("GET", "/security/bans").then((r) => res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(r.text) }).end(r.text));
     return;

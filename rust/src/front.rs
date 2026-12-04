@@ -167,7 +167,7 @@ async fn serve() -> ExitCode {
         let _ = child.kill().await;
         return fail("node_health", &error);
     }
-    spawn_upkeep(security.clone(), settings_changed);
+    spawn_upkeep(security.clone(), settings_changed, secret.clone());
     let listener = match TcpListener::bind(("0.0.0.0", port)).await {
         Ok(listener) => listener,
         Err(error) => {
@@ -245,7 +245,8 @@ async fn open_database(security: &Arc<Security>, secret_slot: &Arc<OnceLock<Secr
                 Err(error) => log(serde_json::json!({ "event": "secret_failed", "error": error })),
             }
         }
-        let settings = Settings::load(&conn).map_err(|e| e.to_string())?;
+        let key = secret_slot.get().map(crate::secret::Secret::encryption_key);
+        let settings = Settings::load(&conn, key.as_ref()).map_err(|e| e.to_string())?;
         security.set_settings(settings);
         security.attach_db(conn);
         Ok(())
@@ -264,7 +265,11 @@ async fn open_database(security: &Arc<Security>, secret_slot: &Arc<OnceLock<Secr
 
 /// Background upkeep: events written every 2 s, counters swept every minute, settings read
 /// again when Node says they changed (and every 30 s), old events purged daily.
-fn spawn_upkeep(security: Arc<Security>, settings_changed: Arc<Notify>) {
+fn spawn_upkeep(
+    security: Arc<Security>,
+    settings_changed: Arc<Notify>,
+    secret: Arc<OnceLock<crate::secret::Secret>>,
+) {
     let s = security.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(2));
@@ -288,9 +293,10 @@ fn spawn_upkeep(security: Arc<Security>, settings_changed: Arc<Notify>) {
             let _ =
                 tokio::time::timeout(Duration::from_secs(30), settings_changed.notified()).await;
             let s = s.clone();
+            let key = secret.get().map(crate::secret::Secret::encryption_key);
             let _ = tokio::task::spawn_blocking(move || {
                 let Some(db) = s.db() else { return };
-                let loaded = Settings::load(&db.lock().unwrap_or_else(|e| e.into_inner()));
+                let loaded = Settings::load(&db.lock().unwrap_or_else(|e| e.into_inner()), key.as_ref());
                 match loaded {
                     Ok(settings) => s.set_settings(settings),
                     Err(error) => log(serde_json::json!({ "event": "settings_unreadable", "error": error.to_string() })),
@@ -689,13 +695,14 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
 /// The largest body a route answered here reads (the sign-in routes' bodies are small); a
 /// bigger one goes to Node untouched.
 const MAX_ANSWERED_BODY: usize = 64 * 1024;
-const ANSWERED: [&str; 6] = [
+const ANSWERED: [&str; 7] = [
     "/api/auth/login",
     "/api/auth/refresh",
     "/api/auth/logout",
     "/api/auth/device/poll",
     "/api/auth/device/code",
     "/api/auth/google",
+    "/api/auth/jellyfin",
 ];
 /// Routes that take no body: the TV's apps post them empty.
 const ANSWERED_EMPTY: [&str; 1] = ["/api/auth/device/code"];
@@ -783,6 +790,27 @@ async fn answer_here(
         // The address comes from the request then: Node works it out.
         return None;
     }
+    // Jellyfin is asked first (its answer can take seconds); the database part follows.
+    let jellyfin_config = crate::auth::JellyfinConfig::from(&settings);
+    let jellyfin = if path == "/api/auth/jellyfin" {
+        Some(
+            match crate::auth::jellyfin_start(&jellyfin_config, &body)? {
+                Err(outcome) => Err(outcome),
+                Ok(start) => {
+                    let answer = crate::jellyfin::authenticate(
+                        &start.base,
+                        &start.username,
+                        &start.password,
+                        start.client_type,
+                    )
+                    .await;
+                    Ok((start, answer))
+                }
+            },
+        )
+    } else {
+        None
+    };
     // Google's keys (fetched over HTTPS when stale); without them Node answers.
     let google_keys = if path == "/api/auth/google" {
         Some(state.google.get().await?)
@@ -798,6 +826,14 @@ async fn answer_here(
         if path == "/api/auth/login" {
             // It locks the database itself, and not while the password is checked.
             return crate::auth::login(&db, &ctx, &login_config, &body);
+        }
+        if let Some(jellyfin) = jellyfin {
+            return match jellyfin {
+                Err(outcome) => Some(outcome),
+                Ok((start, answer)) => {
+                    crate::auth::jellyfin_finish(&db, &ctx, &jellyfin_config, &start, answer)
+                }
+            };
         }
         if let Some(keys) = &google_keys {
             let audience = login_config.google_client_id.clone();

@@ -802,3 +802,114 @@ fn without_a_public_address_node_makes_the_pairing_code() {
     );
     assert!(got.contains("x-from: fake-node"), "{got}");
 }
+
+#[test]
+fn jellyfin_sign_in_is_answered_here() {
+    use std::io::{Read, Write};
+    // A stand-in Jellyfin: one sign-in, answered as Jellyfin answers it.
+    let jellyfin = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let jellyfin_port = jellyfin.local_addr().unwrap().port();
+    let asked = std::thread::spawn(move || {
+        let (mut stream, _) = jellyfin.accept().unwrap();
+        let mut seen = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = stream.read(&mut buf).unwrap();
+            seen.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&seen).to_string();
+            if let Some(end) = text.find("\r\n\r\n") {
+                let length: usize = text
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse().unwrap())
+                    })
+                    .unwrap_or(0);
+                if seen.len() >= end + 4 + length {
+                    break;
+                }
+            }
+        }
+        let body = r#"{"User":{"Id":"0123456789abcdef0123456789abcdef","Name":"Jelly","Policy":{"IsAdministrator":false,"IsDisabled":false}},"AccessToken":"jf-token"}"#;
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        String::from_utf8(seen).unwrap()
+    });
+
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).unwrap();
+    let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let front = start_with(&[("JWT_SECRET", secret.as_str())]);
+    let conn = rusqlite::Connection::open(front.data.join("database.db")).unwrap();
+    for (key, value) in [
+        ("jellyfinSignIn", serde_json::json!(true)),
+        (
+            "jellyfinUrl",
+            serde_json::json!(format!("http://127.0.0.1:{jellyfin_port}/")),
+        ),
+        ("jellyfinApiKey", serde_json::json!("an-api-key")),
+        ("jellyfinNewUsers", serde_json::json!("allow")),
+    ] {
+        conn.execute(
+            "INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES (?1, ?2, '', '')",
+            [
+                format!("setting:{key}"),
+                serde_json::json!({ "v": value }).to_string(),
+            ],
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        json_body(&exchange(front.port, "GET /test/stamp HTTP/1.1\r\n", ""))["status"],
+        204
+    );
+    assert_eq!(
+        json_body(&exchange(
+            front.port,
+            "GET /test/settings-changed HTTP/1.1\r\n",
+            ""
+        ))["status"],
+        204
+    );
+    let sign_in = || {
+        exchange(
+            front.port,
+            "POST /api/auth/jellyfin HTTP/1.1\r\nContent-Type: application/json\r\n",
+            r#"{"username":" jelly ","password":"pw","clientType":"tv"}"#,
+        )
+    };
+    // The settings are read again in the background.
+    let mut got = sign_in();
+    for _ in 0..40 {
+        if !got.contains("not turned on") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        got = sign_in();
+    }
+    assert!(
+        got.starts_with("HTTP/1.1 200") && !got.contains("x-from: fake-node"),
+        "{got}"
+    );
+    let answer = json_body(&got);
+    assert_eq!(
+        answer["user"]["email"],
+        "0123456789abcdef0123456789abcdef@jellyfin.invalid"
+    );
+    assert_eq!(answer["user"]["name"], "Jelly");
+    let sent = asked.join().unwrap();
+    assert!(
+        sent.starts_with("POST /Users/AuthenticateByName HTTP/1.1"),
+        "{sent}"
+    );
+    assert!(
+        sent.ends_with(r#"{"Username":"jelly","Pw":"pw"}"#),
+        "{sent}"
+    );
+    let (client, stored): (String, String) = conn
+        .query_row("SELECT t.clientType, u.jellyfinTokenEnc FROM refresh_tokens t JOIN users u ON u.id = t.userId", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap();
+    assert_eq!(client, "tv");
+    // Stored encrypted, never as given.
+    assert!(!stored.contains("jf-token"));
+}

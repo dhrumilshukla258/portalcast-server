@@ -18,8 +18,8 @@ The `portalcast` binary (rust/src):
 - **sha1:** the web app files' ETags, the content's SHA-1 as inert makes them.
 - **httpdate:** Last-Modified and If-Modified-Since dates.
 - **hmac + sha2** (the versions Coplan's server uses): HS256 login tokens, as src/auth/jwt.ts signs them.
-- **rustls, tokio-rustls, rustls-native-certs** (the ring backend and versions Coplan's server uses, with the system's CA certificates): HTTPS out, so far only to fetch Google's public sign-in keys. rustls 0.23.48 deprecates its ring backend for lacking post-quantum key exchange, which protects secrecy; those keys are public, so certificate and signature checks are what count, and aws-lc would add a C/CMake build.
-- **ring:** RS256 signature checks on Google ID tokens (google-auth-library's verifyIdToken).
+- **rustls, tokio-rustls, rustls-native-certs** (the ring backend and versions Coplan's server uses, with the system's CA certificates): HTTPS out (rust/src/http_out.rs): Google's public sign-in keys and the owner's Jellyfin. rustls 0.23.48 deprecates its ring backend for lacking post-quantum key exchange, which protects secrecy; those keys are public, so certificate and signature checks are what count, and aws-lc would add a C/CMake build.
+- **ring:** RS256 signature checks on Google ID tokens (google-auth-library's verifyIdToken), and AES-256-GCM for stored secrets as auth/crypto.ts writes them.
 - **regex** (no default features: std, perf, Unicode case and classes): request hygiene's patterns, the same as requestHygiene.ts.
 
 Release builds, as Coplan's: no cross-crate LTO, 16 codegen units and incremental compilation, so
@@ -44,4 +44,5 @@ upgrading hapi/inert; `jwt.json` from `gen-jwt.ts`, after changing jwt.ts; `rout
 `auth-login.json` from `gen-auth-login.ts`, after changing login or password.ts;
 `auth-pairing.json` from `gen-auth-pairing.ts`, after changing the device code or poll;
 `auth-google.json` from `gen-auth-google.ts`, after changing Google sign-in or upgrading
-google-auth-library).
+google-auth-library; `auth-jellyfin.json` from `gen-auth-jellyfin.ts`, after changing Jellyfin
+sign-in; `crypto.json` from `gen-crypto.ts`, after changing auth/crypto.ts).

@@ -7,7 +7,7 @@
 //!   the signature text matches (compared in constant time) and `exp`, when set, is not past.
 
 use hmac::{Hmac, KeyInit, Mac};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::path::Path;
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -106,6 +106,11 @@ impl Secret {
         }
     }
 
+    /// auth/crypto.ts KEY: the SHA-256 of the secret, for encrypted secrets (crypto.rs).
+    pub fn encryption_key(&self) -> [u8; 32] {
+        Sha256::digest(self.value.as_bytes()).into()
+    }
+
     fn mac(&self, signed: &str) -> String {
         let mut mac = Hmac::<Sha256>::new_from_slice(self.value.as_bytes())
             .expect("HMAC takes any key length");
@@ -189,7 +194,6 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha2::Digest;
 
     #[test]
     fn base64url_round_trips_as_node_encodes() {

@@ -12,6 +12,7 @@ enum Kind {
     Number,
     Text,
     List,
+    Bool,
 }
 
 struct Def {
@@ -27,6 +28,7 @@ pub enum Value {
     Number(f64),
     Text(String),
     List(Vec<String>),
+    Bool(bool),
 }
 
 /// Only the settings an area moved to Rust reads; each keeps Node's key, variable and default.
@@ -50,7 +52,17 @@ const fn text(key: &'static str, env: Option<&'static str>) -> Def {
     }
 }
 
-fn defs() -> [Def; 11] {
+const fn flag(key: &'static str, default: bool) -> Def {
+    Def {
+        key,
+        env: None,
+        kind: Kind::Bool,
+        default: Value::Bool(default),
+        env_wins: false,
+    }
+}
+
+fn defs() -> [Def; 16] {
     [
         Def {
             key: "trustedProxies",
@@ -76,6 +88,17 @@ fn defs() -> [Def; 11] {
         text("adminEmail", Some("ADMIN_EMAIL")),
         text("publicBaseUrl", Some("PUBLIC_BASE_URL")),
         text("googleClientId", Some("GOOGLE_CLIENT_ID")),
+        text("jellyfinUrl", Some("JELLYFIN_URL")),
+        text("jellyfinApiKey", Some("JELLYFIN_API_KEY")),
+        flag("jellyfinSignIn", false),
+        Def {
+            key: "jellyfinNewUsers",
+            env: None,
+            kind: Kind::Text,
+            default: Value::Text("approve".into()),
+            env_wins: false,
+        },
+        flag("jellyfinAdmins", false),
         Def {
             key: "adminEmails",
             env: Some("ADMIN_EMAILS"),
@@ -101,6 +124,11 @@ fn parse(kind: Kind, raw: &serde_json::Value) -> Option<Value> {
         (Kind::Number, serde_json::Value::Number(n)) => n.as_f64().map(Value::Number),
         (Kind::Number, serde_json::Value::String(s)) => js_number(s).map(Value::Number),
         (Kind::Number, other) => js_number(&other.to_string()).map(Value::Number),
+        // `typeof raw === "boolean" ? raw : String(raw).trim().toLowerCase() === "true"`
+        (Kind::Bool, serde_json::Value::Bool(b)) => Some(Value::Bool(*b)),
+        (Kind::Bool, other) => Some(Value::Bool(
+            js_trim(&js_string(other)).to_lowercase() == "true",
+        )),
         (Kind::Text, serde_json::Value::String(s)) => Some(Value::Text(s.clone())),
         (Kind::Text, other) => Some(Value::Text(other.to_string())),
         // An array's items, or a comma-separated string; trimmed, empty ones dropped.
@@ -121,7 +149,7 @@ fn parse(kind: Kind, raw: &serde_json::Value) -> Option<Value> {
 }
 
 /// `String(value)` for what a setting holds.
-fn js_string(value: &serde_json::Value) -> String {
+pub fn js_string(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::String(s) => s.clone(),
         serde_json::Value::Array(items) => {
@@ -182,8 +210,10 @@ impl Settings {
     }
 
     /// The saved rows (`setting:<key>`), parsed as Node parses them. A row that is not JSON or
-    /// not a known key is skipped, as Node skips it.
-    pub fn load(conn: &Connection) -> rusqlite::Result<Self> {
+    /// not a known key is skipped, as Node skips it. A secret is saved encrypted
+    /// (`{"enc": ...}`, crypto.rs) and opened with the server secret's key; one that does not
+    /// open is skipped (Node: "JWT_SECRET changed?").
+    pub fn load(conn: &Connection, secret_key: Option<&[u8; 32]>) -> rusqlite::Result<Self> {
         let mut statement =
             conn.prepare_cached("SELECT key, value FROM system_config WHERE key LIKE 'setting:%'")?;
         let rows = statement.query_map([], |row| {
@@ -200,6 +230,16 @@ impl Settings {
             let Some(json) = value.and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
             else {
                 continue;
+            };
+            let json = match json.get("enc").and_then(serde_json::Value::as_str) {
+                Some(enc) => {
+                    let opened = secret_key
+                        .and_then(|k| crate::crypto::decrypt(k, enc))
+                        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+                    let Some(value) = opened else { continue };
+                    serde_json::json!({ "v": value })
+                }
+                None => json,
             };
             if let Some(parsed) = json.get("v").and_then(|v| parse(*kind, v)) {
                 saved.insert(key, parsed);
@@ -220,6 +260,10 @@ impl Settings {
             Some(Value::Text(s)) => s,
             _ => "",
         }
+    }
+
+    pub fn flag(&self, key: &str) -> bool {
+        matches!(self.values.get(key), Some(Value::Bool(true)))
     }
 
     pub fn list(&self, key: &str) -> &[String] {
@@ -245,7 +289,7 @@ mod tests {
             )
             .unwrap();
         }
-        Settings::load(&conn).unwrap()
+        Settings::load(&conn, None).unwrap()
     }
 
     #[test]
@@ -279,6 +323,36 @@ mod tests {
         let s = with_rows(&[("setting:adminEmails", r#"{"v":["  c@x.org", "", 5]}"#)]);
         assert_eq!(s.list("adminEmails"), ["c@x.org", "5"]);
         assert_eq!(js_trim("\u{feff}\u{b} a \u{a0}"), "a");
+    }
+
+    #[test]
+    fn flags_and_secrets_read_as_node_reads_them() {
+        let s = with_rows(&[
+            ("setting:jellyfinSignIn", r#"{"v":" TRUE "}"#),
+            ("setting:jellyfinAdmins", r#"{"v":1}"#),
+        ]);
+        assert!(s.flag("jellyfinSignIn"));
+        assert!(!s.flag("jellyfinAdmins"));
+        let key = crate::secret::Secret::from_value("k").encryption_key();
+        let enc = crate::crypto::encrypt(&key, r#""a-key""#);
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE system_config (key VARCHAR(255) PRIMARY KEY, value JSON, createdAt DATETIME, updatedAt DATETIME);").unwrap();
+        conn.execute(
+            "INSERT INTO system_config (key, value) VALUES ('setting:jellyfinApiKey', ?1)",
+            [serde_json::json!({ "enc": enc }).to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            Settings::load(&conn, Some(&key))
+                .unwrap()
+                .text("jellyfinApiKey"),
+            "a-key"
+        );
+        // Without the right key it is as if unsaved.
+        assert_eq!(
+            Settings::load(&conn, None).unwrap().text("jellyfinApiKey"),
+            ""
+        );
     }
 
     #[test]

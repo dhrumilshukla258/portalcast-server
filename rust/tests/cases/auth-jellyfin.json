@@ -1,0 +1,1548 @@
+{
+ "secret": "test-secret-for-the-parity-cases-only-0123456789",
+ "ip": "127.0.0.1",
+ "cases": [
+  {
+   "name": "sign-in off",
+   "config": {
+    "signIn": false,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "sent": null,
+   "answer": {
+    "status": 404,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Signing in with Jellyfin is not turned on"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "no jellyfin address",
+   "config": {
+    "signIn": true,
+    "url": "",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "sent": null,
+   "answer": {
+    "status": 404,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Signing in with Jellyfin is not turned on"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "no api key",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "  "
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "sent": null,
+   "answer": {
+    "status": 404,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Signing in with Jellyfin is not turned on"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "address not http",
+   "config": {
+    "signIn": true,
+    "url": "ftp://jellyfin.example",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "sent": null,
+   "answer": {
+    "status": 404,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Signing in with Jellyfin is not turned on"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "no username",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "password": "pw"
+   },
+   "sent": null,
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Enter your Jellyfin username"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "blank username",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "   ",
+    "password": "pw"
+   },
+   "sent": null,
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Enter your Jellyfin username"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "wrong password",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": " anna ",
+    "password": "nope"
+   },
+   "jellyfin": {
+    "status": 401,
+    "body": ""
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"nope\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Wrong Jellyfin username or password"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": null,
+     "detail": "jellyfin anna"
+    }
+   ]
+  },
+  {
+   "name": "jellyfin says 400",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 400,
+    "body": "bad"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Wrong Jellyfin username or password"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": null,
+     "detail": "jellyfin anna"
+    }
+   ]
+  },
+  {
+   "name": "jellyfin says 403",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 403,
+    "body": ""
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Wrong Jellyfin username or password"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": null,
+     "detail": "jellyfin anna"
+    }
+   ]
+  },
+  {
+   "name": "jellyfin fails",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 500,
+    "body": "oops"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 502,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Jellyfin is not reachable right now"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "jellyfin redirects",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 302,
+    "body": ""
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 502,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Jellyfin is not reachable right now"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "jellyfin answers not json",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 200,
+    "body": "<html>"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 502,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Jellyfin is not reachable right now"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "no access token",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 200,
+    "body": "{\"User\":{\"Id\":\"0123456789abcdef0123456789abcdef\",\"Name\":\"Jelly Anna\",\"Policy\":{\"IsAdministrator\":false,\"IsDisabled\":false}},\"AccessToken\":null,\"ServerId\":\"srv\"}"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Wrong Jellyfin username or password"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": null,
+     "detail": "jellyfin anna"
+    }
+   ]
+  },
+  {
+   "name": "no user id",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 200,
+    "body": "{\"User\":{\"Id\":null,\"Name\":\"Jelly Anna\",\"Policy\":{\"IsAdministrator\":false,\"IsDisabled\":false}},\"AccessToken\":\"jf-access-token-1\",\"ServerId\":\"srv\"}"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Wrong Jellyfin username or password"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": null,
+     "detail": "jellyfin anna"
+    }
+   ]
+  },
+  {
+   "name": "disabled in jellyfin",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 200,
+    "body": "{\"User\":{\"Id\":\"0123456789abcdef0123456789abcdef\",\"Name\":\"Jelly Anna\",\"Policy\":{\"IsAdministrator\":false,\"IsDisabled\":true}},\"AccessToken\":\"jf-access-token-1\",\"ServerId\":\"srv\"}"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Wrong Jellyfin username or password"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": null,
+     "detail": "jellyfin anna"
+    }
+   ]
+  },
+  {
+   "name": "new, waiting for approval",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 200,
+    "body": "{\"User\":{\"Id\":\"0123456789abcdef0123456789abcdef\",\"Name\":\"Jelly Anna\",\"Policy\":{\"IsAdministrator\":false,\"IsDisabled\":false}},\"AccessToken\":\"jf-access-token-1\",\"ServerId\":\"srv\"}"
+   },
+   "leftToNode": true,
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 403,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Your request for access has been sent. An administrator will let you in."
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "Jelly Anna",
+     "role": "user",
+     "isActive": 0,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "avatarUrl": null,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef",
+     "jellyfinTokenEnc": "opens to jf-access-token-1",
+     "lastLogin": null,
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "new, everyone allowed",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases",
+    "newUsers": "allow"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw",
+    "clientType": "tv"
+   },
+   "jellyfin": {
+    "status": 200,
+    "body": "{\"User\":{\"Id\":\"0123456789abcdef0123456789abcdef\",\"Name\":\"Jelly Anna\",\"Policy\":{\"IsAdministrator\":false,\"IsDisabled\":false}},\"AccessToken\":\"jf-access-token-1\",\"ServerId\":\"srv\"}"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"2de896b554f4479f6bb1c239aea9e9e9\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "tv",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 15552000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role"
+      ],
+      "id": 1,
+      "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+      "name": "Jelly Anna",
+      "role": "user"
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "Jelly Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "avatarUrl": null,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef",
+     "jellyfinTokenEnc": "opens to jf-access-token-1",
+     "lastLogin": "now",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "tv",
+     "ip": "127.0.0.1",
+     "expiresIn": 15552000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "new jellyfin admin",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases",
+    "admins": true
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 200,
+    "body": "{\"User\":{\"Id\":\"0123456789abcdef0123456789abcdef\",\"Name\":\"Jelly Anna\",\"Policy\":{\"IsAdministrator\":true,\"IsDisabled\":false}},\"AccessToken\":\"jf-access-token-1\",\"ServerId\":\"srv\"}"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+       "role": "admin"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role"
+      ],
+      "id": 1,
+      "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+      "name": "Jelly Anna",
+      "role": "admin"
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "Jelly Anna",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "avatarUrl": null,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef",
+     "jellyfinTokenEnc": "opens to jf-access-token-1",
+     "lastLogin": "now",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "linked, active",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "Old Name",
+     "role": "user",
+     "isActive": true,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef"
+    }
+   ],
+   "body": {
+    "username": "anna",
+    "password": "pw",
+    "clientType": "phone"
+   },
+   "jellyfin": {
+    "status": 200,
+    "body": "{\"User\":{\"Id\":\"0123456789abcdef0123456789abcdef\",\"Name\":\"Jelly Anna\",\"Policy\":{\"IsAdministrator\":false,\"IsDisabled\":false}},\"AccessToken\":\"jf-access-token-1\",\"ServerId\":\"srv\"}"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+      "name": "Jelly Anna",
+      "role": "user",
+      "avatarUrl": null
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "Jelly Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": null,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef",
+     "jellyfinTokenEnc": "opens to jf-access-token-1",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "linked, same name",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "Jelly Anna",
+     "role": "user",
+     "isActive": true,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef"
+    }
+   ],
+   "body": {
+    "username": "anna"
+   },
+   "jellyfin": {
+    "status": 200,
+    "body": "{\"User\":{\"Id\":\"0123456789abcdef0123456789abcdef\",\"Name\":\"Jelly Anna\",\"Policy\":{\"IsAdministrator\":false,\"IsDisabled\":false}},\"AccessToken\":\"jf-access-token-1\",\"ServerId\":\"srv\"}"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+      "name": "Jelly Anna",
+      "role": "user",
+      "avatarUrl": null
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "Jelly Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": null,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef",
+     "jellyfinTokenEnc": "opens to jf-access-token-1",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "linked, promoted",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases",
+    "admins": true
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "Old Name",
+     "role": "user",
+     "isActive": true,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef"
+    }
+   ],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 200,
+    "body": "{\"User\":{\"Id\":\"0123456789abcdef0123456789abcdef\",\"Name\":\"Jelly Anna\",\"Policy\":{\"IsAdministrator\":true,\"IsDisabled\":false}},\"AccessToken\":\"jf-access-token-1\",\"ServerId\":\"srv\"}"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+       "role": "admin"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+      "name": "Jelly Anna",
+      "role": "admin",
+      "avatarUrl": null
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "Jelly Anna",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": null,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef",
+     "jellyfinTokenEnc": "opens to jf-access-token-1",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "linked, admin but setting off",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "Old Name",
+     "role": "user",
+     "isActive": true,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef"
+    }
+   ],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 200,
+    "body": "{\"User\":{\"Id\":\"0123456789abcdef0123456789abcdef\",\"Name\":\"Jelly Anna\",\"Policy\":{\"IsAdministrator\":true,\"IsDisabled\":false}},\"AccessToken\":\"jf-access-token-1\",\"ServerId\":\"srv\"}"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+      "name": "Jelly Anna",
+      "role": "user",
+      "avatarUrl": null
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "Jelly Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": null,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef",
+     "jellyfinTokenEnc": "opens to jf-access-token-1",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "linked, waiting",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "Old Name",
+     "role": "user",
+     "isActive": false,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef"
+    }
+   ],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 200,
+    "body": "{\"User\":{\"Id\":\"0123456789abcdef0123456789abcdef\",\"Name\":\"Jelly Anna\",\"Policy\":{\"IsAdministrator\":false,\"IsDisabled\":false}},\"AccessToken\":\"jf-access-token-1\",\"ServerId\":\"srv\"}"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 403,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Your account is waiting for an administrator or is turned off."
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "Old Name",
+     "role": "user",
+     "isActive": 0,
+     "preferences": null,
+     "avatarUrl": null,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef",
+     "jellyfinTokenEnc": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "login_disabled",
+     "userId": 1,
+     "detail": null
+    }
+   ]
+  },
+  {
+   "name": "no name from jellyfin",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases",
+    "newUsers": "allow"
+   },
+   "users": [],
+   "body": {
+    "username": "anna",
+    "password": "pw"
+   },
+   "jellyfin": {
+    "status": 200,
+    "body": "{\"User\":{\"Id\":\"0123456789abcdef0123456789abcdef\",\"Name\":\"\",\"Policy\":{\"IsAdministrator\":false,\"IsDisabled\":false}},\"AccessToken\":\"jf-access-token-1\",\"ServerId\":\"srv\"}"
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"388f3775640ea73e7fde59edf1dac1cd\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"anna\",\"Pw\":\"pw\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role"
+      ],
+      "id": 1,
+      "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+      "name": "anna",
+      "role": "user"
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "0123456789abcdef0123456789abcdef@jellyfin.invalid",
+     "name": "anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "avatarUrl": null,
+     "jellyfinUserId": "0123456789abcdef0123456789abcdef",
+     "jellyfinTokenEnc": "opens to jf-access-token-1",
+     "lastLogin": "now",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "long username",
+   "config": {
+    "signIn": true,
+    "url": "http://jellyfin.example:8096/",
+    "key": "api-key-for-cases"
+   },
+   "users": [],
+   "body": {
+    "username": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+    "password": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+   },
+   "jellyfin": {
+    "status": 401,
+    "body": ""
+   },
+   "sent": {
+    "url": "http://jellyfin.example:8096/Users/AuthenticateByName",
+    "method": "POST",
+    "headers": {
+     "Authorization": "MediaBrowser Client=\"PortalCast\", Device=\"PortalCast\", DeviceId=\"5b3d4c93633926040ef8b1d0899a43f6\", Version=\"1\"",
+     "Content-Type": "application/json",
+     "Accept": "application/json"
+    },
+    "body": "{\"Username\":\"uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu\",\"Pw\":\"pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\"}",
+    "redirect": "error"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Wrong Jellyfin username or password"
+    }
+   },
+   "usersAfter": [],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": null,
+     "detail": "jellyfin uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu"
+    }
+   ]
+  }
+ ]
+}

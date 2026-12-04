@@ -78,7 +78,7 @@ pub fn random_uuid() -> String {
 }
 
 /// `!!value` for a JSON value.
-fn truthy(v: &Value) -> bool {
+pub fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
         Value::Bool(b) => *b,
@@ -635,6 +635,182 @@ pub fn google(
             )
         }
     })
+}
+
+/// Settings › Jellyfin, as the sign-in reads them.
+pub struct JellyfinConfig {
+    /// "Sign in with Jellyfin" is on and Jellyfin is set up: the server's address.
+    pub base: Option<String>,
+    /// New Jellyfin sign-ins may come in at once ("allow"), else they wait for an admin.
+    pub allow_new: bool,
+    /// Jellyfin administrators are admins here.
+    pub admins: bool,
+}
+
+impl JellyfinConfig {
+    pub fn from(settings: &crate::settings::Settings) -> Self {
+        let base = crate::jellyfin::base_url(
+            settings.text("jellyfinUrl"),
+            settings.text("jellyfinApiKey"),
+        );
+        JellyfinConfig {
+            base: base.filter(|_| settings.flag("jellyfinSignIn")),
+            allow_new: settings.text("jellyfinNewUsers") == "allow",
+            admins: settings.flag("jellyfinAdmins"),
+        }
+    }
+}
+
+/// A Jellyfin sign-in to ask Jellyfin about.
+pub struct JellyfinStart {
+    pub base: String,
+    pub username: String,
+    pub password: String,
+    pub client_type: &'static str,
+}
+
+/// `String(value ?? "").slice(0, n)` for text (or nothing); None for other values, or text
+/// whose cut would fall inside a character JavaScript counts as two (left to Node).
+fn js_text_prefix(value: Option<&Value>, n: usize, trim: bool) -> Option<String> {
+    let text = match value {
+        None | Some(Value::Null) => "",
+        Some(Value::String(s)) => s.as_str(),
+        Some(_) => return None,
+    };
+    let text = if trim {
+        crate::settings::js_trim(text)
+    } else {
+        text
+    };
+    if text.encode_utf16().count() <= n {
+        Some(text.to_string())
+    } else if text.is_ascii() {
+        Some(text[..n].to_string())
+    } else {
+        None
+    }
+}
+
+/// POST /api/auth/jellyfin, before Jellyfin is asked: Err(answer) when it ends here (off, no
+/// username); None to leave it to Node.
+pub fn jellyfin_start(
+    config: &JellyfinConfig,
+    body: &Value,
+) -> Option<Result<JellyfinStart, Outcome>> {
+    let Some(base) = &config.base else {
+        return Some(Err(reply(
+            StatusCode::NOT_FOUND,
+            error("Signing in with Jellyfin is not turned on"),
+        )));
+    };
+    let username = js_text_prefix(body.get("username"), 128, true)?;
+    let password = js_text_prefix(body.get("password"), 512, false)?;
+    let client_type = if body.get("clientType").and_then(Value::as_str) == Some("tv") {
+        "tv"
+    } else {
+        "web"
+    };
+    if username.is_empty() {
+        return Some(Err(reply(
+            StatusCode::BAD_REQUEST,
+            error("Enter your Jellyfin username"),
+        )));
+    }
+    Some(Ok(JellyfinStart {
+        base: base.clone(),
+        username,
+        password,
+        client_type,
+    }))
+}
+
+/// POST /api/auth/jellyfin once Jellyfin has answered. A new account that must wait for an
+/// admin is left to Node (None), which creates it and emails the admin.
+pub fn jellyfin_finish(
+    db: &std::sync::Mutex<Connection>,
+    ctx: &Context,
+    config: &JellyfinConfig,
+    start: &JellyfinStart,
+    answer: Result<Option<crate::jellyfin::SignIn>, String>,
+) -> Option<Outcome> {
+    let jf = match answer {
+        Err(problem) => {
+            crate::front::log(
+                serde_json::json!({ "event": "jellyfin_sign_in_unreachable", "error": problem }),
+            );
+            return Some(reply(
+                StatusCode::BAD_GATEWAY,
+                error("Jellyfin is not reachable right now"),
+            ));
+        }
+        Ok(None) => {
+            let shown: String = start.username.chars().take(80).collect();
+            return Some(Outcome {
+                status: StatusCode::UNAUTHORIZED,
+                json: error("Wrong Jellyfin username or password"),
+                event: Some(("login_failed", Some(format!("jellyfin {shown}")), None)),
+            });
+        }
+        Ok(Some(jf)) => jf,
+    };
+    let make_admin = jf.is_admin && config.admins;
+    let token_enc = crate::crypto::encrypt(&ctx.secret.encryption_key(), &jf.token);
+    let conn = db.lock().unwrap_or_else(|e| e.into_inner());
+    let now = sequelize_date(ctx.now_ms);
+    let found = account_where(&conn, "jellyfinUserId", &jf.user_id).ok()?;
+    let run = || -> rusqlite::Result<Option<Outcome>> {
+        let (user, created) = match found {
+            None => {
+                if !(config.allow_new || make_admin) {
+                    return Ok(None);
+                }
+                let email = format!("{}@jellyfin.invalid", jf.user_id);
+                conn.execute(
+                    "INSERT INTO users (email, name, role, isActive, jellyfinUserId, jellyfinTokenEnc, preferences, lastLogin, createdAt, updatedAt) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7, ?7, ?7)",
+                    params![email, jf.name, if make_admin { "admin" } else { "user" }, jf.user_id, token_enc, r#"{"preferredContentType":"movie","favorites":[],"recentChannels":[]}"#, now],
+                )?;
+                (
+                    account_by_email(&conn, &email)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?,
+                    true,
+                )
+            }
+            Some(user) if !user.active => {
+                return Ok(Some(Outcome {
+                    status: StatusCode::FORBIDDEN,
+                    json: error("Your account is waiting for an administrator or is turned off."),
+                    event: Some(("login_disabled", None, Some(user.id))),
+                }));
+            }
+            Some(mut user) => {
+                user.name = rusqlite::types::Value::Text(jf.name.clone());
+                if make_admin {
+                    user.role = rusqlite::types::Value::Text("admin".into());
+                }
+                conn.execute(
+                    "UPDATE users SET jellyfinTokenEnc = ?1, name = ?2, role = ?3, lastLogin = ?4, updatedAt = ?4 WHERE id = ?5",
+                    params![token_enc, user.name, user.role, now, user.id],
+                )?;
+                (user, false)
+            }
+        };
+        let refresh = issue_refresh_token(&conn, ctx, user.id, start.client_type)?;
+        Ok(Some(reply(
+            StatusCode::OK,
+            signed_in(ctx, &user, refresh, !created),
+        )))
+    };
+    match run() {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            crate::front::log(
+                serde_json::json!({ "event": "jellyfin_sign_in_failed_internally", "error": e.to_string() }),
+            );
+            Some(reply(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error("Internal Server Error"),
+            ))
+        }
+    }
 }
 
 /// publicUrl.ts getPublicOrigin when PUBLIC_BASE_URL / Admin › Settings gives the address:
@@ -1494,6 +1670,167 @@ mod tests {
                         "id": r.get::<_, i64>(0)?, "email": r.get::<_, Option<String>>(1)?, "name": r.get::<_, Option<String>>(2)?,
                         "role": r.get::<_, Option<String>>(3)?, "isActive": r.get::<_, Option<i64>>(4)?, "preferences": r.get::<_, Option<String>>(5)?,
                         "avatarUrl": r.get::<_, Option<String>>(6)?, "lastLogin": when(r.get(7)?), "createdAt": when(r.get(8)?), "updatedAt": when(r.get(9)?),
+                    }))
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert_eq!(Value::Array(users), case["usersAfter"], "{name}");
+            let tokens: Vec<Value> = conn
+                .prepare("SELECT userId, clientType, expiresAt, ip FROM refresh_tokens ORDER BY rowid")
+                .unwrap()
+                .query_map([], |r| {
+                    Ok(serde_json::json!({
+                        "userId": r.get::<_, i64>(0)?, "clientType": r.get::<_, Option<String>>(1)?, "ip": r.get::<_, Option<String>>(3)?,
+                        "expiresIn": ((parse_date(&r.get::<_, String>(2)?) - now_s as i64) as f64 / 10.0 + 0.5).floor() as i64 * 10,
+                    }))
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert_eq!(Value::Array(tokens), case["tokensAfter"], "{name}");
+            let events: Vec<Value> = outcome
+                .event
+                .iter()
+                .map(|(k, d, u)| serde_json::json!({ "kind": k, "userId": u, "detail": d }))
+                .collect();
+            assert_eq!(Value::Array(events), case["events"], "{name}");
+        }
+    }
+
+    /// Every case in rust/tests/cases/auth-jellyfin.json (gen-auth-jellyfin.ts): the request
+    /// sent to Jellyfin, how its answer is read, and what the sign-in does.
+    #[test]
+    fn jellyfin_sign_in_matches_node() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let data: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("auth-jellyfin.json")).unwrap())
+                .unwrap();
+        let secret = Secret::from_value(data["secret"].as_str().unwrap());
+        let ip = data["ip"].as_str().unwrap();
+        for case in data["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let c = &case["config"];
+            let config = JellyfinConfig {
+                base: crate::jellyfin::base_url(
+                    c["url"].as_str().unwrap_or(""),
+                    c["key"].as_str().unwrap_or(""),
+                )
+                .filter(|_| c["signIn"].as_bool() == Some(true)),
+                allow_new: c["newUsers"].as_str() == Some("allow"),
+                admins: c["admins"].as_bool() == Some(true),
+            };
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(include_str!("../schema/schema.sql"))
+                .unwrap();
+            let now_ms = crate::time::now_ms();
+            let now_s = now_ms / 1000;
+            let at = sequelize_date(now_ms - 5000);
+            for u in case["users"].as_array().unwrap() {
+                conn.execute(
+                    "INSERT INTO users (id, email, name, role, isActive, jellyfinUserId, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                    params![u["id"].as_i64(), u["email"].as_str(), u["name"].as_str(), u["role"].as_str(), u["isActive"].as_bool().map(i64::from), u["jellyfinUserId"].as_str(), at],
+                )
+                .unwrap();
+            }
+            let db = std::sync::Mutex::new(conn);
+            let ctx = Context {
+                secret: &secret,
+                now_ms,
+                ip,
+            };
+            let outcome = match jellyfin_start(&config, &case["body"]).expect(name) {
+                Err(outcome) => {
+                    assert!(case["sent"].is_null(), "{name}: Jellyfin was asked");
+                    Some(outcome)
+                }
+                Ok(start) => {
+                    let (url, headers, body) = crate::jellyfin::sign_in_request(
+                        &start.base,
+                        &start.username,
+                        &start.password,
+                        start.client_type,
+                    );
+                    let sent = &case["sent"];
+                    assert_eq!(url, sent["url"].as_str().unwrap(), "{name}");
+                    assert_eq!(sent["method"], "POST");
+                    assert_eq!(sent["redirect"], "error");
+                    let headers: serde_json::Map<String, Value> = headers
+                        .into_iter()
+                        .map(|(k, v)| (k.to_string(), Value::from(v)))
+                        .collect();
+                    assert_eq!(Value::Object(headers), sent["headers"], "{name}");
+                    assert_eq!(body, sent["body"].as_str().unwrap(), "{name}");
+                    let jf = &case["jellyfin"];
+                    let status = jf["status"].as_u64().unwrap() as u16;
+                    // fetch with redirect: "error" throws on a redirect.
+                    let answer = if (300..400).contains(&status) {
+                        Err("redirected".to_string())
+                    } else {
+                        crate::jellyfin::read_answer(
+                            status,
+                            jf["body"].as_str().unwrap().as_bytes(),
+                            &start.username,
+                        )
+                    };
+                    jellyfin_finish(&db, &ctx, &config, &start, answer)
+                }
+            };
+            let conn = db.into_inner().unwrap();
+            if case.get("leftToNode").and_then(Value::as_bool) == Some(true) {
+                assert!(outcome.is_none(), "{name}");
+                let n: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(
+                    n,
+                    case["users"].as_array().unwrap().len() as i64,
+                    "{name}: nothing written"
+                );
+                continue;
+            }
+            let outcome = outcome.expect(name);
+            let want = &case["answer"];
+            assert_eq!(
+                outcome.status.as_u16() as u64,
+                want["status"].as_u64().unwrap(),
+                "{name}"
+            );
+            let parsed: serde_json::Map<String, Value> =
+                serde_json::from_str(&outcome.json).unwrap();
+            let order = |text: &str, map: &serde_json::Map<String, Value>| {
+                let mut keys: Vec<String> = map.keys().cloned().collect();
+                keys.sort_by_key(|k| text.find(&format!("\"{k}\":")).unwrap());
+                keys
+            };
+            let mut got = serde_json::Map::new();
+            got.insert("keys".into(), order(&outcome.json, &parsed).into());
+            for (k, v) in &parsed {
+                let n = match v {
+                    Value::String(t) if k.ends_with("Token") => normalize_token(t, &secret, now_s),
+                    Value::Object(user) if k == "user" => {
+                        let text = &outcome.json[outcome.json.find("\"user\":").unwrap()..];
+                        let mut m = user.clone();
+                        m.insert("keys".into(), order(text, user).into());
+                        Value::Object(m)
+                    }
+                    other => other.clone(),
+                };
+                got.insert(k.clone(), n);
+            }
+            assert_eq!(Value::Object(got), want["body"], "{name}");
+            let key = secret.encryption_key();
+            let when = |d: Option<String>| d.map(|d| if d == at { "before" } else { "now" });
+            let users: Vec<Value> = conn
+                .prepare("SELECT id, email, name, role, isActive, preferences, avatarUrl, jellyfinUserId, jellyfinTokenEnc, lastLogin, createdAt, updatedAt FROM users ORDER BY id")
+                .unwrap()
+                .query_map([], |r| {
+                    Ok(serde_json::json!({
+                        "id": r.get::<_, i64>(0)?, "email": r.get::<_, Option<String>>(1)?, "name": r.get::<_, Option<String>>(2)?,
+                        "role": r.get::<_, Option<String>>(3)?, "isActive": r.get::<_, Option<i64>>(4)?, "preferences": r.get::<_, Option<String>>(5)?,
+                        "avatarUrl": r.get::<_, Option<String>>(6)?, "jellyfinUserId": r.get::<_, Option<String>>(7)?,
+                        "jellyfinTokenEnc": r.get::<_, Option<String>>(8)?.map(|e| format!("opens to {}", crate::crypto::decrypt(&key, &e).unwrap())),
+                        "lastLogin": when(r.get(9)?), "createdAt": when(r.get(10)?), "updatedAt": when(r.get(11)?),
                     }))
                 })
                 .unwrap()

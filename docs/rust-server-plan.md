@@ -350,5 +350,24 @@ any time Google's keys cannot be fetched (logged `google_keys_unavailable`, retr
 Kept as Node does it, worth a decision: an admin email signs in with Google even when that
 account is disabled, because the admin path never checks isActive.
 
-Next in Phase 2: Jellyfin sign-in, approving pairing codes (needs the signed-in viewer's
-X-Home-Version), then users, profiles and user management.
+## Phase 2, step 6: Jellyfin sign-in answered by Rust (done, 2026-12-04)
+
+POST /api/auth/jellyfin (rust/src/jellyfin.rs, auth.rs jellyfin_start / jellyfin_finish):
+Jellyfin is asked (/Users/AuthenticateByName, the same request Node sends, 15 s, no redirects)
+and its answer read as jellyfinAuthenticate reads it; then the account rules of auth.ts, the
+user's Jellyfin token stored encrypted as Node stores it (rust/src/crypto.rs, AES-256-GCM, the
+same key and format; Node's own encrypted values open in Rust's test). 25 situations recorded
+from Node against a stand-in Jellyfin (gen-auth-jellyfin.ts).
+
+Groundwork that came with it: rust/src/http_out.rs (requests out over HTTP or HTTPS, used for
+Google's keys too); settings that are on/off, and saved secrets (`{"enc": ...}`), read as Node
+reads them.
+
+Left to Node: a first Jellyfin sign-in that must wait for an admin (Node creates the account
+and emails the admin). Rust has asked Jellyfin by then, so Node asks again: Jellyfin keeps one
+session per device id, and the id is the same, so this costs one extra request and nothing
+else. A username or password whose 128 / 512 cut would fall inside a character JavaScript
+counts as two also goes to Node.
+
+Next in Phase 2: approving pairing codes (needs the signed-in viewer's X-Home-Version), then
+users, profiles and user management.
