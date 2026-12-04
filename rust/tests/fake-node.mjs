@@ -54,7 +54,12 @@ const server = http.createServer((req, res) => {
   }
   // Node's answer stamp (src/infra/answerStamp.ts), as it sends it.
   if (req.url === "/test/stamp") {
-    control("POST", "/answers/stamp", { iptv: "online", catalogVersion: "boot.7.0.0.1", homeVersion: "boot.7.0.0.1.3" }).then((r) => {
+    control("POST", "/answers/stamp", {
+      iptv: "online",
+      catalogVersion: "boot.7.0.0.1",
+      homeVersion: "boot.7.0.0.1.3",
+      viewers: { head: "boot.7.0.0.1.2.", own: { 1: 5 }, tail: ".0.1.0.20426.1.c" },
+    }).then((r) => {
       const out = JSON.stringify({ status: r.status });
       res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
     });

@@ -18,7 +18,8 @@
     }
    },
    "codesAfter": [],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "poll with an empty code",
@@ -38,7 +39,8 @@
     }
    },
    "codesAfter": [],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "poll unknown",
@@ -58,7 +60,8 @@
     }
    },
    "codesAfter": [],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "poll pending",
@@ -96,7 +99,8 @@
      "expiresIn": 200
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "poll past expiry",
@@ -134,7 +138,8 @@
      "expiresIn": 0
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "poll authorized past expiry",
@@ -181,7 +186,8 @@
      "expiresIn": 0
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "poll authorized",
@@ -294,7 +300,8 @@
      "ip": "127.0.0.1",
      "expiresIn": 15552000
     }
-   ]
+   ],
+   "events": []
   },
   {
    "name": "poll authorized, user disabled",
@@ -348,7 +355,8 @@
      "expiresIn": 200
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "poll authorized, user deleted",
@@ -395,7 +403,8 @@
      "expiresIn": 200
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "poll authorized without a user",
@@ -442,7 +451,8 @@
      "expiresIn": 200
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "poll marked expired",
@@ -480,7 +490,8 @@
      "expiresIn": 200
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "poll other status",
@@ -518,7 +529,8 @@
      "expiresIn": 200
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "poll null expiry",
@@ -556,7 +568,8 @@
      "expiresIn": null
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "code with public base url",
@@ -591,7 +604,8 @@
      "expiresIn": 300
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "code with a port, a path and capitals",
@@ -626,7 +640,8 @@
      "expiresIn": 300
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "code with a default port",
@@ -661,7 +676,8 @@
      "expiresIn": 300
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "code with an IPv6 address",
@@ -696,7 +712,8 @@
      "expiresIn": 300
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "code with credentials in the url",
@@ -731,7 +748,8 @@
      "expiresIn": 300
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "code with spaces around",
@@ -766,7 +784,8 @@
      "expiresIn": 300
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "code with a body",
@@ -820,7 +839,473 @@
      "expiresIn": 300
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "approve",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 1,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    },
+    {
+     "deviceCode": "dev-2",
+     "userCode": "GHJKLM",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "userCode": "abc-def"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Device successfully authorized!"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": 1,
+     "status": "authorized",
+     "createdAt": "before",
+     "updatedAt": "now",
+     "expiresIn": 200
+    },
+    {
+     "deviceCode": "dev-2",
+     "userCode": "GHJKLM",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "approve with spaces and odd characters",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 1,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "userCode": " a b c - d e f !"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Device successfully authorized!"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": 1,
+     "status": "authorized",
+     "createdAt": "before",
+     "updatedAt": "now",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "approve an expired code",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 1,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": -5
+    }
+   ],
+   "body": {
+    "userCode": "ABCDEF"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired user authorization code"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 0
+    }
+   ],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "pairing_code_invalid",
+     "userId": 1,
+     "detail": null
+    }
+   ]
+  },
+  {
+   "name": "approve a code without expiry",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 1,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": null
+    }
+   ],
+   "body": {
+    "userCode": "ABCDEF"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired user authorization code"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": null
+    }
+   ],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "pairing_code_invalid",
+     "userId": 1,
+     "detail": null
+    }
+   ]
+  },
+  {
+   "name": "approve a code already approved",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 1,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": 2,
+     "status": "authorized",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "userCode": "ABCDEF"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired user authorization code"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": 2,
+     "status": "authorized",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "pairing_code_invalid",
+     "userId": 1,
+     "detail": null
+    }
+   ]
+  },
+  {
+   "name": "approve an unknown code",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 1,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "userCode": "ZZZZZZ"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired user authorization code"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "pairing_code_invalid",
+     "userId": 1,
+     "detail": null
+    }
+   ]
+  },
+  {
+   "name": "approve without a code",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 1,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [],
+   "body": {},
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing user code"
+    }
+   },
+   "codesAfter": [],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "approve with an empty code",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 1,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [],
+   "body": {
+    "userCode": ""
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing user code"
+    }
+   },
+   "codesAfter": [],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "approve with two matching codes",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 1,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-a",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    },
+    {
+     "deviceCode": "dev-b",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "userCode": "ABCDEF"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Device successfully authorized!"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-a",
+     "userCode": "ABCDEF",
+     "userId": 1,
+     "status": "authorized",
+     "createdAt": "before",
+     "updatedAt": "now",
+     "expiresIn": 200
+    },
+    {
+     "deviceCode": "dev-b",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "code without a public url",
@@ -859,7 +1344,8 @@
      "expiresIn": 300
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "code with an invalid public url",
@@ -895,7 +1381,8 @@
      "expiresIn": 300
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   },
   {
    "name": "code with another scheme",
@@ -931,7 +1418,8 @@
      "expiresIn": 300
     }
    ],
-   "tokensAfter": []
+   "tokensAfter": [],
+   "events": []
   }
  ]
 }

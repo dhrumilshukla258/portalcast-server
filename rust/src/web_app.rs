@@ -572,9 +572,13 @@ mod tests {
                 .iter()
                 .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
                 .collect();
+            // The page itself when Node sent HTML (the SPA fallback), else the file asked for
+            // (file names are matched exactly: Linux's case, not Windows').
+            let html = want
+                .get("content-type")
+                .is_some_and(|t| t.starts_with("text/html"));
             if let Some(m) = want.get_mut("last-modified") {
-                let file = if url.contains('.') && !url.ends_with(".txt") && !url.ends_with(".wav")
-                {
+                let file = if !html && url.contains('.') {
                     dir.join("public").join(&url[1..])
                 } else {
                     dir.join("public/index.html")

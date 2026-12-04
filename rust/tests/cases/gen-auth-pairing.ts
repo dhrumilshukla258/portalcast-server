@@ -1,5 +1,5 @@
-// Writes rust/tests/cases/auth-pairing.json: what the TV's side of pairing does
-// (src/routes/account/auth.ts POST /api/auth/device/code and /api/auth/device/poll): answers,
+// Writes rust/tests/cases/auth-pairing.json: what pairing does (src/routes/account/auth.ts
+// POST /api/auth/device/code and /poll, the TV's side; /authorize, the signed-in side): answers,
 // device_codes and refresh_tokens rows afterwards. rust/src/auth.rs device_code() and poll()
 // must do the same; cases marked leftToNode are ones Rust hands to Node.
 // Run: npx tsx rust/tests/cases/gen-auth-pairing.ts
@@ -17,13 +17,14 @@ const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z
 
 type User = { id: number; email: string | null; name: string | null; role: string | null; isActive: boolean | null; avatarUrl?: string | null };
 type Code = { deviceCode: string; userCode: string; userId: number | null; status: string; expiresIn: number | null };
-type Scenario = { name: string; path: string; publicBaseUrl?: string; headers?: Record<string, string>; users: User[]; codes: Code[]; body: unknown; leftToNode?: boolean };
+type Scenario = { name: string; path: string; publicBaseUrl?: string; headers?: Record<string, string>; users: User[]; codes: Code[]; body: unknown; leftToNode?: boolean; signedInAs?: number };
 
 const anna: User = { id: 1, email: "anna@example.org", name: "Anna", role: "user", isActive: true, avatarUrl: null };
 const off: User = { id: 2, email: "ben@example.org", name: "Ben", role: "user", isActive: false };
 const code = (status: string, expiresIn: number | null, userId: number | null = null): Code => ({ deviceCode: "dev-1", userCode: "ABCDEF", userId, status, expiresIn });
 const POLL = "/api/auth/device/poll";
 const CODE = "/api/auth/device/code";
+const AUTH = "/api/auth/device/authorize";
 
 const scenarios: Scenario[] = [
   { name: "poll without a code", path: POLL, users: [], codes: [], body: {} },
@@ -46,6 +47,15 @@ const scenarios: Scenario[] = [
   { name: "code with credentials in the url", path: CODE, publicBaseUrl: "https://me:pw@tv.example.org", users: [], codes: [], body: {} },
   { name: "code with spaces around", path: CODE, publicBaseUrl: "  https://tv.example.org  ", users: [], codes: [], body: {} },
   { name: "code with a body", path: CODE, publicBaseUrl: "https://play.example.org", users: [], codes: [{ ...code("pending", 200) }], body: { anything: 1 } },
+  { name: "approve", path: AUTH, signedInAs: 1, users: [anna], codes: [code("pending", 200), { ...code("pending", 200), deviceCode: "dev-2", userCode: "GHJKLM" }], body: { userCode: "abc-def" } },
+  { name: "approve with spaces and odd characters", path: AUTH, signedInAs: 1, users: [anna], codes: [code("pending", 200)], body: { userCode: " a b c - d e f !" } },
+  { name: "approve an expired code", path: AUTH, signedInAs: 1, users: [anna], codes: [code("pending", -5)], body: { userCode: "ABCDEF" } },
+  { name: "approve a code without expiry", path: AUTH, signedInAs: 1, users: [anna], codes: [code("pending", null)], body: { userCode: "ABCDEF" } },
+  { name: "approve a code already approved", path: AUTH, signedInAs: 1, users: [anna], codes: [code("authorized", 200, 2)], body: { userCode: "ABCDEF" } },
+  { name: "approve an unknown code", path: AUTH, signedInAs: 1, users: [anna], codes: [code("pending", 200)], body: { userCode: "ZZZZZZ" } },
+  { name: "approve without a code", path: AUTH, signedInAs: 1, users: [anna], codes: [], body: {} },
+  { name: "approve with an empty code", path: AUTH, signedInAs: 1, users: [anna], codes: [], body: { userCode: "" } },
+  { name: "approve with two matching codes", path: AUTH, signedInAs: 1, users: [anna], codes: [{ ...code("pending", 200), deviceCode: "dev-a" }, { ...code("pending", 200), deviceCode: "dev-b" }], body: { userCode: "ABCDEF" } },
   { name: "code without a public url", path: CODE, headers: { "x-forwarded-proto": "https", "x-forwarded-host": "proxy.example.org" }, users: [], codes: [], body: {}, leftToNode: true },
   { name: "code with an invalid public url", path: CODE, publicBaseUrl: "not a url", users: [], codes: [], body: {}, leftToNode: true },
   { name: "code with another scheme", path: CODE, publicBaseUrl: "ftp://tv.example.org", users: [], codes: [], body: {}, leftToNode: true },
@@ -61,7 +71,8 @@ async function main() {
   const Hapi = await import("@hapi/hapi");
   const { authRoutes } = await import("../../../src/routes/account/auth");
   const server = Hapi.server();
-  server.route(authRoutes.filter((r) => r.path === POLL || r.path === CODE));
+  server.route(authRoutes.filter((r) => r.path === POLL || r.path === CODE || r.path === AUTH));
+  const { createJWT } = await import("../../../src/auth/jwt");
   const q = (sql: string) => sequelize.query(sql, { type: "SELECT" as any }) as Promise<any[]>;
   const run = (sql: string, replacements: unknown[] = []) => sequelize.query(sql, { replacements });
 
@@ -79,7 +90,8 @@ async function main() {
       await run("INSERT INTO device_codes (deviceCode, userCode, userId, status, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)", [c.deviceCode, c.userCode, c.userId, c.status, c.expiresIn === null ? null : iso(nowMs + c.expiresIn * 1000), at, at]);
     }
     const nowS = Math.floor(Date.now() / 1000);
-    const res = await server.inject({ method: "POST", url: s.path, payload: JSON.stringify(s.body), headers: { "content-type": "application/json", host: "localhost:3000", ...(s.headers ?? {}) } });
+    const auth = s.signedInAs === undefined ? {} : { authorization: `Bearer ${createJWT({ userId: s.signedInAs, email: "anna@example.org", role: "user" }, 3600)}` };
+    const res = await server.inject({ method: "POST", url: s.path, payload: JSON.stringify(s.body), headers: { "content-type": "application/json", host: "localhost:3000", "user-agent": `case-${out.length}`, ...auth, ...(s.headers ?? {}) } });
     const codes = await q("SELECT deviceCode, userCode, userId, status, expiresAt, createdAt, updatedAt FROM device_codes ORDER BY rowid");
     const tokens = await q("SELECT userId, clientType, expiresAt, ip FROM refresh_tokens ORDER BY rowid");
     const when = (d: string | null) => (d === null ? null : d === at ? "before" : "now");
@@ -91,6 +103,9 @@ async function main() {
       tokensAfter: tokens.map((t: any) => ({ ...t, expiresAt: undefined, expiresIn: secs(t.expiresAt) })),
     });
   }
+  await new Promise((r) => setTimeout(r, 2500));
+  const events = await q("SELECT kind, userId, detail, userAgent FROM security_events ORDER BY id");
+  for (const [i, c] of out.entries()) (c as any).events = events.filter((e) => e.userAgent === `case-${i}`).map((e) => ({ kind: e.kind, userId: e.userId, detail: e.detail }));
   fs.writeFileSync(path.join(here, "auth-pairing.json"), JSON.stringify({ secret: SECRET, ip: "127.0.0.1", cases: out }, null, 1) + "\n");
   console.log(`${out.length} cases`);
 }

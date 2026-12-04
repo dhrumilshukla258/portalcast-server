@@ -21,6 +21,16 @@ pub struct Stamp {
     pub catalog_version: Option<String>,
     /// The Home version for a caller without a valid token.
     pub home_version: Option<String>,
+    /// A signed-in caller's Home version in parts (answerVersion.ts homeAnswerParts):
+    /// `head + own[userId] (0 when absent) + tail`. None: home_version for them too.
+    pub viewers: Option<Viewers>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Viewers {
+    pub head: String,
+    pub own: std::collections::HashMap<String, i64>,
+    pub tail: String,
 }
 
 impl Stamp {
@@ -32,11 +42,39 @@ impl Stamp {
                 .and_then(serde_json::Value::as_str)
                 .map(String::from)
         };
+        let viewers = value.get("viewers").and_then(|v| {
+            Some(Viewers {
+                head: v.get("head")?.as_str()?.to_string(),
+                own: v
+                    .get("own")?
+                    .as_object()?
+                    .iter()
+                    .map(|(k, n)| Some((k.clone(), n.as_i64()?)))
+                    .collect::<Option<_>>()?,
+                tail: v.get("tail")?.as_str()?.to_string(),
+            })
+        });
         Some(Stamp {
             iptv: text("iptv")?,
             catalog_version: text("catalogVersion"),
             home_version: text("homeVersion"),
+            viewers,
         })
+    }
+
+    /// The stamp as this caller's answer carries it: `user_id` is the signed-in caller's
+    /// (`${userId}` of a valid token), None for a caller without one.
+    pub fn for_viewer(&self, user_id: Option<&str>) -> Stamp {
+        let mut stamp = self.clone();
+        if let (Some(user), Some(v), Some(_)) = (user_id, &self.viewers, &self.home_version) {
+            stamp.home_version = Some(format!(
+                "{}{}{}",
+                v.head,
+                v.own.get(user).copied().unwrap_or(0),
+                v.tail
+            ));
+        }
+        stamp
     }
 }
 
@@ -253,6 +291,32 @@ mod tests {
     }
 
     #[test]
+    fn a_signed_in_callers_home_version_comes_from_the_parts() {
+        let stamp = Stamp::from_json(&serde_json::json!({
+            "iptv": "online", "catalogVersion": "b.1", "homeVersion": "b.1.9",
+            "viewers": { "head": "b.1.3.", "own": { "1": 4 }, "tail": ".0.2.0.20426.1.c" },
+        }))
+        .unwrap();
+        assert_eq!(
+            stamp.for_viewer(Some("1")).home_version.as_deref(),
+            Some("b.1.3.4.0.2.0.20426.1.c")
+        );
+        assert_eq!(
+            stamp.for_viewer(Some("7")).home_version.as_deref(),
+            Some("b.1.3.0.0.2.0.20426.1.c")
+        );
+        assert_eq!(
+            stamp.for_viewer(None).home_version.as_deref(),
+            Some("b.1.9")
+        );
+        let no_profile = Stamp::from_json(&serde_json::json!({ "iptv": "online", "catalogVersion": "b.1", "homeVersion": "b.1.9", "viewers": null })).unwrap();
+        assert_eq!(
+            no_profile.for_viewer(Some("1")).home_version.as_deref(),
+            Some("b.1.9")
+        );
+    }
+
+    #[test]
     fn the_stamp_goes_on_every_answer() {
         let headers = HeaderMap::new();
         let asked = Asked {
@@ -264,6 +328,7 @@ mod tests {
             iptv: "offline".into(),
             catalog_version: Some("a.1".into()),
             home_version: Some("a.1.2".into()),
+            viewers: None,
         };
         let got = answer(&asked, Some(&stamp), StatusCode::UNAUTHORIZED, error("x"));
         let h = got.headers();

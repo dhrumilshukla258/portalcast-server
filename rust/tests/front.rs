@@ -525,16 +525,19 @@ fn the_sign_in_routes_are_answered_here_with_nodes_stamp() {
         .starts_with("HTTP/1.1 401")
     );
 
-    // Left to Node: a signed-in caller (Node knows their Home version), a body hapi reads otherwise.
+    // A signed-in caller is answered here with their own Home version (the stamp's parts).
     let access = tokens["accessToken"].as_str().unwrap();
-    assert!(
-        post(
-            "/api/auth/logout",
-            &format!("Authorization: Bearer {access}\r\n"),
-            "{}"
-        )
-        .contains("x-from: fake-node")
+    let signed_in = post(
+        "/api/auth/logout",
+        &format!("Authorization: Bearer {access}\r\n"),
+        "{}",
     );
+    assert!(!signed_in.contains("x-from: fake-node"), "{signed_in}");
+    assert!(
+        signed_in.contains("x-home-version: boot.7.0.0.1.2.5.0.1.0.20426.1.c"),
+        "{signed_in}"
+    );
+    // Left to Node: a body hapi reads otherwise.
     assert!(post("/api/auth/logout", "", "[1]").contains("x-from: fake-node"));
     assert!(post("/api/auth/logout", "", r#"{"__proto__":{}}"#).contains("x-from: fake-node"));
     assert!(
@@ -779,6 +782,53 @@ fn a_tv_gets_its_pairing_code_here() {
         ),
     );
     assert_eq!(json_body(&poll), serde_json::json!({ "status": "pending" }));
+    // A signed-in viewer approves it here, and the TV's
+    // next poll gets its tokens.
+    let approve = |authorization: &str| {
+        exchange(
+            front.port,
+            &format!(
+                "POST /api/auth/device/authorize HTTP/1.1\r\nContent-Type: application/json\r\n{authorization}"
+            ),
+            &format!(r#"{{"userCode":"{}"}}"#, code.to_lowercase()),
+        )
+    };
+    // Without a valid token: Node answers.
+    assert!(approve("").contains("x-from: fake-node"));
+    conn.execute_batch("INSERT INTO users (id, email, role, isActive, createdAt, updatedAt) VALUES (1, 'a@example.com', 'user', 1, '', '');").unwrap();
+    let exp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 600;
+    let access = token(
+        &secret,
+        &format!(r#"{{"userId":1,"role":"user","exp":{exp}}}"#),
+    );
+    let approved = approve(&format!("Authorization: Bearer {access}\r\n"));
+    assert!(
+        approved.starts_with("HTTP/1.1 200") && !approved.contains("x-from: fake-node"),
+        "{approved}"
+    );
+    assert!(
+        approved.contains("x-home-version: boot.7.0.0.1.2.5.0.1.0.20426.1.c"),
+        "{approved}"
+    );
+    assert_eq!(json_body(&approved)["success"], true);
+    let poll = exchange(
+        front.port,
+        "POST /api/auth/device/poll HTTP/1.1\r\nContent-Type: application/json\r\n",
+        &format!(
+            r#"{{"deviceCode":"{}"}}"#,
+            answer["deviceCode"].as_str().unwrap()
+        ),
+    );
+    let polled = json_body(&poll);
+    assert_eq!(polled["status"], "authorized", "{poll}");
+    assert!(polled["accessToken"].is_string(), "{poll}");
+    // The same code again: already used.
+    let again = approve(&format!("Authorization: Bearer {access}\r\n"));
+    assert!(again.starts_with("HTTP/1.1 400"), "{again}");
     // A body that is not JSON goes to Node.
     let odd = exchange(
         front.port,

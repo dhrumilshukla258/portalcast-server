@@ -34,7 +34,7 @@ import { getHiddenContentKeySet } from "@/content/overrides";
 import { titleKeyOf } from "@/content/people";
 import { logger } from "@/infra/logger";
 import { titleWithGroup, titlePeople, personTitles } from "@/content/catalog/cards";
-import { allViewerRows, recentProgress, isWatched, progressType, contentIdsOf, viewerGenerationOf, type ProgressRow } from "@/content/viewers";
+import { allViewerRows, recentProgress, isWatched, progressType, contentIdsOf, viewerGenerationOf, viewerGenerationParts, type ProgressRow } from "@/content/viewers";
 import { titleFacts, onlineTrending, trendingStamp, justAdded, newEpisodes, trendingRanks, dailyThemes, dayNumber, nameKey, shuffled } from "@/content/homeThemes";
 import { onProviderDatesChanged } from "@/content/providerDates";
 import { chartsFor, chartsStamp, viewerCountries, type ChartList } from "@/content/homeCharts";
@@ -447,6 +447,12 @@ export function primeHomeFacts(): void {
  */
 export function homeVersionOf(userId: number, profileId: number): string {
   return `${viewerGenerationOf(userId, profileId)}.${catalogGen}.${notInterestedGen()}.${dayNumber()}.${trendingStamp()}.${chartsStamp()}`;
+}
+
+/** homeVersionOf for every viewer of one profile: `${head}${own[userId] ?? 0}${tail}`. */
+export function homeVersionParts(profileId: number): { head: string; own: Record<string, number>; tail: string } {
+  const v = viewerGenerationParts(profileId);
+  return { head: `${v.load}.`, own: v.own, tail: `.${v.watched}.${catalogGen}.${notInterestedGen()}.${dayNumber()}.${trendingStamp()}.${chartsStamp()}` };
 }
 
 /**

@@ -12,9 +12,32 @@ test("the answer stamp is what a signed-out caller's /api answer carries", async
   const { iptvHealth } = await import("../src/services/portalHealth");
   const { catalogAnswerVersion, homeAnswerVersion } = await import("../src/infra/answerVersion");
   const stamp = await currentAnswerStamp();
-  assert.deepEqual(Object.keys(stamp), ["iptv", "catalogVersion", "homeVersion"]);
+  assert.deepEqual(Object.keys(stamp), ["iptv", "catalogVersion", "homeVersion", "viewers"]);
   assert.equal(stamp.iptv, iptvHealth().iptv);
   const version = await catalogAnswerVersion();
   assert.equal(stamp.catalogVersion, version);
   assert.equal(stamp.homeVersion, version ? await homeAnswerVersion(version, undefined) : null);
+});
+
+test("a signed-in viewer's Home version is rebuilt from the stamp's parts", async () => {
+  const { initDB } = await import("../src/db");
+  const { loadSettings } = await import("../src/config/settings");
+  await initDB();
+  await loadSettings();
+  const { ConfigProfile } = await import("../src/models/ConfigProfile");
+  const { homeAnswerParts, homeAnswerVersion } = await import("../src/infra/answerVersion");
+  const { saveProgress, viewersReady } = await import("../src/content/viewers");
+  const profile = await ConfigProfile.create({ name: "stamp test", isActive: true } as any);
+  await viewersReady();
+  // Viewer 1 has history (their own counter moves), viewer 2 none.
+  await saveProgress(1, profile.id, "movie:1", 10, false, {});
+  await saveProgress(1, profile.id, "movie:2", 10, false, {});
+  const cv = "boot.1.0.0.1";
+  const parts = await homeAnswerParts(cv);
+  assert.ok(parts, "an active profile gives parts");
+  for (const userId of [1, 2, 99]) {
+    const rebuilt = `${parts.head}${parts.own[String(userId)] ?? 0}${parts.tail}`;
+    assert.equal(rebuilt, await homeAnswerVersion(cv, userId), `viewer ${userId}`);
+  }
+  assert.equal(parts.own["1"], 2);
 });

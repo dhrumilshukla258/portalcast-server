@@ -613,8 +613,22 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
     let mut outgoing_body: Body = incoming
         .map_err(|e: hyper::Error| -> BoxError { Box::new(e) })
         .boxed_unsync();
-    // Routes answered here (auth.rs), for requests they handle exactly as Node would.
-    if let (Some(Decision::Open), Some(seen)) = (&access, &seen)
+    // Routes answered here (auth.rs), for requests they handle exactly as Node would. Approving
+    // a pairing code is open to the gate: the handler checks the token itself (authCheck: its
+    // signature and expiry), and a caller without a valid one is left to Node.
+    let signed_in_as = if parts.uri.path() == "/api/auth/device/authorize" {
+        state.secret.get().and_then(|s| {
+            let authorization = parts.headers.get(header::AUTHORIZATION)?.to_str().ok();
+            s.check_bearer(authorization, crate::time::now_ms() / 1000)?
+                .get("userId")?
+                .as_i64()
+        })
+    } else {
+        None
+    };
+    let gate_ok = matches!(access, Some(Decision::Open))
+        && (parts.uri.path() != "/api/auth/device/authorize" || signed_in_as.is_some());
+    if let (true, Some(seen)) = (gate_ok, &seen)
         && answers_here(&parts, state)
     {
         let started = std::time::Instant::now();
@@ -627,7 +641,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 return response;
             }
         };
-        if let Some(response) = answer_here(&parts, &bytes, seen, state, peer).await {
+        if let Some(response) = answer_here(&parts, &bytes, seen, state, peer, signed_in_as).await {
             state.access_log.line(format!(
                 "{peer}: {} {}{} --> {} ({} ms)",
                 parts.method,
@@ -695,8 +709,9 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
 /// The largest body a route answered here reads (the sign-in routes' bodies are small); a
 /// bigger one goes to Node untouched.
 const MAX_ANSWERED_BODY: usize = 64 * 1024;
-const ANSWERED: [&str; 7] = [
+const ANSWERED: [&str; 8] = [
     "/api/auth/login",
+    "/api/auth/device/authorize",
     "/api/auth/refresh",
     "/api/auth/logout",
     "/api/auth/device/poll",
@@ -731,26 +746,19 @@ fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<usize>().ok())
         .is_some_and(|n| n > 0 && n <= MAX_ANSWERED_BODY);
-    let Some(secret) = state.secret.get() else {
+    // A signed-in caller is answered too: the stamp gives their own Home version.
+    if state.secret.get().is_none()
+        || h.get(header::AUTHORIZATION)
+            .is_some_and(|v| v.to_str().is_err())
+    {
         return false;
-    };
-    let authorization = match h.get(header::AUTHORIZATION) {
-        Some(v) => match v.to_str() {
-            Ok(v) => Some(v),
-            Err(_) => return false,
-        },
-        None => None,
-    };
-    let signed_in = secret
-        .check_bearer(authorization, crate::time::now_ms() / 1000)
-        .is_some();
+    }
     // No body at all (no length, or 0), and nothing saying it is anything but JSON.
     let empty = ANSWERED_EMPTY.contains(&parts.uri.path())
         && h.get(header::CONTENT_LENGTH)
             .is_none_or(|v| v.as_bytes() == b"0")
         && (json || !h.contains_key(header::CONTENT_TYPE));
     ((json && length) || empty)
-        && !signed_in
         && !h.contains_key(header::CONTENT_ENCODING)
         && !h.contains_key(header::TRANSFER_ENCODING)
         && state.stamps.get().is_some()
@@ -765,6 +773,7 @@ async fn answer_here(
     seen: &Seen,
     state: &State,
     peer: IpAddr,
+    signed_in_as: Option<i64>,
 ) -> Option<Response<Body>> {
     let text = std::str::from_utf8(bytes).ok()?;
     if text.contains("__proto__") || text.contains("constructor") || text.contains("prototype") {
@@ -841,7 +850,9 @@ async fn answer_here(
             return crate::auth::google(&db, &ctx, &login_config, &body, &verify);
         }
         let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
-        if path == "/api/auth/refresh" {
+        if path == "/api/auth/device/authorize" {
+            crate::auth::authorize(&conn, &ctx, signed_in_as?, &body)
+        } else if path == "/api/auth/refresh" {
             crate::auth::refresh(&mut conn, &ctx, &body)
         } else if path == "/api/auth/device/poll" {
             crate::auth::poll(&mut conn, &ctx, &body)
@@ -873,9 +884,19 @@ async fn answer_here(
         headers: &parts.headers,
         secure: state.security.secure_request(&peer_text, proto),
     };
+    // jwt.ts authCheck's userId, as `${userId}` writes it; none without a valid token.
+    let viewer = state
+        .secret
+        .get()
+        .and_then(|s| {
+            let authorization = parts.headers.get(header::AUTHORIZATION)?.to_str().ok();
+            s.check_bearer(authorization, crate::time::now_ms() / 1000)
+        })
+        .and_then(|payload| payload.get("userId").map(crate::settings::js_string));
+    let stamp = state.stamps.get().map(|s| s.for_viewer(viewer.as_deref()));
     Some(crate::api::answer(
         &asked,
-        state.stamps.get().as_ref(),
+        stamp.as_ref(),
         outcome.status,
         outcome.json,
     ))

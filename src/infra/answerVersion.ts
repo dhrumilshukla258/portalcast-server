@@ -26,7 +26,7 @@ import { setting } from "@/config/settings";
 import { overridesGeneration } from "@/content/overrides";
 import { catalogSnapshot, knownCatalogChange } from "@/content/catalog/store";
 import { viewerGeneration } from "@/content/viewers";
-import { homeVersionOf } from "@/content/home";
+import { homeVersionOf, homeVersionParts } from "@/content/home";
 import { getActiveProfileId } from "@/routes/stalkerV2/shared";
 
 const BOOT = crypto.randomBytes(4).toString("hex");
@@ -54,4 +54,16 @@ export async function homeAnswerVersion(catalogVersion: string, userId?: number)
   const profileId = userId === undefined ? undefined : await getActiveProfileId();
   if (userId === undefined || profileId === undefined) return `${catalogVersion}.${viewerGeneration()}`;
   return `${catalogVersion}.${homeVersionOf(userId, profileId)}`;
+}
+
+/**
+ * homeAnswerVersion for every signed-in viewer at once (the Rust front door's answer stamp):
+ * `${head}${own[userId] ?? 0}${tail}`. Null without an active profile (every viewer then gets
+ * the signed-out version).
+ */
+export async function homeAnswerParts(catalogVersion: string): Promise<{ head: string; own: Record<string, number>; tail: string } | null> {
+  const profileId = await getActiveProfileId();
+  if (profileId === undefined) return null;
+  const p = homeVersionParts(profileId);
+  return { head: `${catalogVersion}.${p.head}`, own: p.own, tail: p.tail };
 }

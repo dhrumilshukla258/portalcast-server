@@ -4,17 +4,25 @@
 // It looks every second; the catalog version itself moves on a 5 s poll.
 
 import { iptvHealth } from "@/services/portalHealth";
-import { catalogAnswerVersion, homeAnswerVersion } from "@/infra/answerVersion";
+import { catalogAnswerVersion, homeAnswerParts, homeAnswerVersion } from "@/infra/answerVersion";
 import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 
-export interface AnswerStamp { iptv: string; catalogVersion: string | null; homeVersion: string | null }
+export interface AnswerStamp {
+  iptv: string;
+  catalogVersion: string | null;
+  /** A caller without a valid token. */
+  homeVersion: string | null;
+  /** A signed-in caller: `${head}${own[userId] ?? 0}${tail}`; null: homeVersion for them too. */
+  viewers: { head: string; own: Record<string, number>; tail: string } | null;
+}
 
-/** The stamp now, as httpCaching.ts computes it for a caller without a valid token. */
+/** The stamp now, as httpCaching.ts computes it. */
 export async function currentAnswerStamp(): Promise<AnswerStamp> {
   const catalogVersion = await catalogAnswerVersion().catch(() => null);
   const homeVersion = catalogVersion ? await homeAnswerVersion(catalogVersion, undefined).catch(() => null) : null;
-  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion };
+  const viewers = catalogVersion && homeVersion ? await homeAnswerParts(catalogVersion).catch(() => null) : null;
+  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers };
 }
 
 let sent = "";

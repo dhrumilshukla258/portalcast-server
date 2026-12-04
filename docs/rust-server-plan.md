@@ -301,8 +301,9 @@ X-IPTV / X-Catalog-Version / X-Home-Version, whose inputs live in Node: Node sen
 looking every second.
 
 Rust answers only what it handles exactly as Node: a POST with a small JSON object body, no
-query, from a caller without a valid token (a signed-in caller's Home version is known only to
-Node), once Node's stamp has arrived. Anything else (another content type, a body hapi would
+query, once Node's stamp has arrived. A signed-in caller's X-Home-Version comes from the stamp
+too: it carries the version in parts (answerVersion.ts homeAnswerParts), `head + own[userId] +
+tail`, where `own` holds each viewer's history counter for the active profile (step 7). Anything else (another content type, a body hapi would
 read differently, prototype keys, a user id that is not a whole number) still goes to Node.
 
 ## Phase 2, step 3: password sign-in answered by Rust (done, 2026-12-04)
@@ -331,8 +332,7 @@ readable six-character code, five minutes, and the address the TV shows as a QR 
 one, Node answers, since it works the address out from the request's headers. 10 recorded
 situations (gen-auth-pairing.ts, 23 with the poll).
 
-Still in Node: approving a code (/api/auth/device/authorize). It is signed-in, and signed-in
-answers carry that viewer's X-Home-Version, which only Node knows so far.
+Approving a code (/api/auth/device/authorize) moved to Rust in step 7.
 
 ## Phase 2, step 5: Google sign-in answered by Rust (done, 2026-12-04)
 
@@ -371,3 +371,16 @@ counts as two also goes to Node.
 
 Next in Phase 2: approving pairing codes (needs the signed-in viewer's X-Home-Version), then
 users, profiles and user management.
+
+## Phase 2, step 7: signed-in answers, and approving a pairing code (done, 2026-12-04)
+
+Node's answer stamp now carries every signed-in viewer's Home version in parts
+(`viewers: { head, own, tail }`, null without an active profile). A Node test checks that
+`head + (own[userId] ?? 0) + tail` equals homeAnswerVersion for viewers with and without
+history. Rust answers signed-in callers with their own X-Home-Version.
+
+POST /api/auth/device/authorize (rust/src/auth.rs authorize): the code read as sanitizeCode
+reads it, the first pending match approved for the token's user, an expired, used or unknown
+code refused and recorded (pairing_code_invalid). Like Node, it checks the token's signature and
+expiry and not the account. 9 more recorded situations (gen-auth-pairing.ts, 32 in all). Left to
+Node: no valid token, a user id that is not a whole number, a code that is not plain ASCII text.

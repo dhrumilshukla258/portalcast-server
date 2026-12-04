@@ -813,6 +813,58 @@ pub fn jellyfin_finish(
     }
 }
 
+/// POST /api/auth/device/authorize: a signed-in viewer (`user_id`, from their token) approves
+/// the code a TV shows. The code is read as auth.ts sanitizeCode reads it: capitals, and only
+/// the characters codes are made of.
+pub fn authorize(conn: &Connection, ctx: &Context, user_id: i64, body: &Value) -> Option<Outcome> {
+    let input = body.get("userCode").unwrap_or(&Value::Null);
+    if !truthy(input) {
+        return Some(reply(StatusCode::BAD_REQUEST, error("Missing user code")));
+    }
+    // Text only, and plain ASCII (toUpperCase changes some other letters' length).
+    let input = input.as_str().filter(|s| s.is_ascii())?;
+    let sanitized: String = input
+        .to_ascii_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_uppercase() || ('2'..='9').contains(c))
+        .collect();
+    let record = conn
+        .query_row(
+            "SELECT deviceCode, expiresAt FROM device_codes WHERE userCode = ?1 AND status = 'pending' LIMIT 1",
+            [&sanitized],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, rusqlite::types::Value>(1)?)),
+        )
+        .optional()
+        .ok()?;
+    let usable = match &record {
+        None => None,
+        Some((code, rusqlite::types::Value::Null)) => Some((code, 0)),
+        Some((code, rusqlite::types::Value::Text(t))) => {
+            Some((code, crate::time::parse_sequelize_date(t)?))
+        }
+        Some(_) => return None,
+    };
+    let Some((device_code, _)) = usable.filter(|(_, expires)| ctx.now_ms <= *expires) else {
+        return Some(Outcome {
+            status: StatusCode::BAD_REQUEST,
+            json: error("Invalid or expired user authorization code"),
+            event: Some(("pairing_code_invalid", None, Some(user_id))),
+        });
+    };
+    conn.execute(
+        "UPDATE device_codes SET userId = ?1, status = 'authorized', updatedAt = ?2 WHERE deviceCode = ?3",
+        params![user_id, sequelize_date(ctx.now_ms), device_code],
+    )
+    .ok()?;
+    Some(reply(
+        StatusCode::OK,
+        object(&[
+            ("success", Some(true.into())),
+            ("message", Some("Device successfully authorized!".into())),
+        ]),
+    ))
+}
+
 /// publicUrl.ts getPublicOrigin when PUBLIC_BASE_URL / Admin › Settings gives the address:
 /// its scheme and host (port only when not the default). None when unset, not a URL, or not
 /// http(s): then Node works the address out from the request, so it answers.
@@ -1416,6 +1468,8 @@ mod tests {
                     continue;
                 }
                 device_code(&conn, &ctx, &origin.expect(name)).expect(name)
+            } else if let Some(user) = case.get("signedInAs").and_then(Value::as_i64) {
+                authorize(&conn, &ctx, user, &case["body"]).expect(name)
             } else {
                 poll(&mut conn, &ctx, &case["body"]).expect(name)
             };
@@ -1500,6 +1554,12 @@ mod tests {
                 .map(Result::unwrap)
                 .collect();
             assert_eq!(Value::Array(tokens), case["tokensAfter"], "{name}");
+            let events: Vec<Value> = outcome
+                .event
+                .iter()
+                .map(|(k, d, u)| serde_json::json!({ "kind": k, "userId": u, "detail": d }))
+                .collect();
+            assert_eq!(Value::Array(events), case["events"], "{name}");
         }
     }
 

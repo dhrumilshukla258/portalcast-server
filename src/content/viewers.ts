@@ -96,6 +96,15 @@ export function viewerGenerationOf(userId: number, profileId: number): string {
   return `${loadGeneration}.${ownGeneration.get(`${userId}:${profileId}`) ?? 0}.${watchedGeneration}`;
 }
 
+/** viewerGenerationOf in parts, for every viewer of one profile at once (the Rust front
+ *  door's answer stamp): `${load}.${own[userId] ?? 0}.${watched}`. */
+export function viewerGenerationParts(profileId: number): { load: number; own: Record<string, number>; watched: number } {
+  const own: Record<string, number> = {};
+  const suffix = `:${profileId}`;
+  for (const [key, gen] of ownGeneration) if (key.endsWith(suffix)) own[key.slice(0, -suffix.length)] = gen;
+  return { load: loadGeneration, own, watched: watchedGeneration };
+}
+
 /** A save changed what this row counts for in others' Home: watched or not, or a watched title
  *  coming back into the last 30 days. */
 function watchedChanged(before: ProgressRow | undefined, after: ProgressRow | undefined): boolean {
