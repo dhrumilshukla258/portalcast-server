@@ -1,6 +1,6 @@
-//! The database the Node server set up (src/infra/paths.ts, src/db/index.ts). Node still owns
-//! the schema; Rust opens the same file with the same connection settings and writes only the
-//! tables whose area has moved here (today: security_events).
+//! The database Node and Rust share (src/infra/paths.ts). Rust sets up its schema before Node
+//! starts (schema.rs), opens it with Node's connection settings and writes the tables whose
+//! area has moved here (today: security_events).
 
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};

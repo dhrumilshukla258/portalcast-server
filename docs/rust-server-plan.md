@@ -191,4 +191,26 @@ it cannot read. Refused requests (the gate) also go to Node.
 Node still logs every request: the front door streams a line per request it answered over
 the control socket (`GET /access-log`), in the form Node's own log uses, password masked.
 
-Next: Phase 1 (database and settings owned by Rust), then accounts.
+## Phase 1, step 1: the schema (done, 2026-12-04)
+
+The front door sets up the database before it starts Node (rust/src/schema.rs): WAL, the
+pre-profiles `user_progress` dropped as Node drops it, missing tables created, missing
+columns added the way ensureColumns adds them (type only), missing indexes created, retired
+indexes dropped. Each step stands alone; a failing one is logged (`schema_failed`) and the
+rest run. Then the gate reads the saved settings, before Node starts.
+
+The target is rust/schema/schema.sql: what Node's initDB settles on (two starts on an empty
+database), recorded from Node by rust/schema/gen-schema.ts. Tests hold all three together:
+test/schema-generated.test.ts fails when the models change without regenerating it,
+test/schema-from-rust.test.ts checks that initDB changes nothing on Rust's schema, and the
+Rust tests cover an empty database, an older one and a failing step. On a copy of a real
+(development) database, Rust then Node gave exactly the schema Node alone gives, and Node
+found nothing left to add.
+
+Node still runs its own steps this beta cycle. Its log shows whether Rust left anything: no
+"Migration: added" lines means none. After that cycle Node's steps are switched off
+(`PORTALCAST_SCHEMA_OWNED`), and new columns are added to schema.sql through the models as
+today.
+
+Next in Phase 1: settings written by Rust, `secret.key`, backups and the integrity check;
+then accounts.

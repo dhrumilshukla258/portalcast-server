@@ -137,6 +137,8 @@ async fn serve() -> ExitCode {
         access_log: access_log.clone(),
     });
     tokio::spawn(sockets.control.serve(control));
+    // The schema before Node starts (schema.rs); then the gate reads the saved settings.
+    open_database(&security).await;
 
     let mut child = match start_node(&token, &sockets.env) {
         Ok(child) => child,
@@ -149,7 +151,6 @@ async fn serve() -> ExitCode {
         let _ = child.kill().await;
         return fail("node_health", &error);
     }
-    open_database(&security).await;
     spawn_upkeep(security.clone(), settings_changed);
     let listener = match TcpListener::bind(("0.0.0.0", port)).await {
         Ok(listener) => listener,
@@ -196,12 +197,23 @@ async fn serve() -> ExitCode {
     code
 }
 
-/// Opens the database Node set up and reads the saved settings into the gate.
+/// Opens the database (creating its folder, as Node does), brings its schema to Node's
+/// (schema.rs) and reads the saved settings into the gate.
 async fn open_database(security: &Arc<Security>) {
     let security = security.clone();
     let opened = tokio::task::spawn_blocking(move || -> Result<(), String> {
         let path = crate::db::database_path();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
         let conn = crate::db::open(&path).map_err(|e| e.to_string())?;
+        let report = crate::schema::prepare(&conn);
+        for change in &report.changes {
+            log(serde_json::json!({ "event": "schema", "change": change }));
+        }
+        for failure in &report.failures {
+            log(serde_json::json!({ "event": "schema_failed", "error": failure }));
+        }
         let settings = Settings::load(&conn).map_err(|e| e.to_string())?;
         security.set_settings(settings);
         security.attach_db(conn);
