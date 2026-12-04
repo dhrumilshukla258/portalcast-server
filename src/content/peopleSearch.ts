@@ -51,6 +51,9 @@ const MIN_FUZZY_LEN = 4;
 const MIN_BROWSE_TITLES = 3;
 
 export type PeopleRole = "all" | "actor" | "actress" | "director" | "creator" | "writer";
+/** Which titles a People view is about: Movies' People lists film people, Shows' TV people. */
+export type PeopleKind = "all" | "movie" | "series";
+export const PEOPLE_KINDS: PeopleKind[] = ["all", "movie", "series"];
 export const PEOPLE_ROLES: PeopleRole[] = ["all", "actor", "actress", "director", "creator", "writer"];
 /** One- and two-letter prefixes only look at this many of the most popular people. */
 const SHORT_PREFIX_CAP = 20_000;
@@ -63,6 +66,9 @@ export interface PersonHit {
   knownFor: string;
   /** Major credits in the catalog (lead cast, director, creator). */
   titles: number;
+  /** Of those, on films and on shows ("12 movies · 3 shows"); absent with an older snapshot. */
+  movies?: number;
+  shows?: number;
 }
 
 export interface PeopleResult {
@@ -85,6 +91,8 @@ function kindsLabel(k: number): string {
 interface Packed {
   count: number;
   weight: Int32Array;
+  /** Of weight, the major credits on shows (the rest are films); absent in older snapshots. */
+  shows?: Int32Array;
   kinds: Uint8Array;
   norms: Uint8Array; normOff: Int32Array;
   vocab: Uint8Array; vocabOff: Int32Array;
@@ -121,6 +129,7 @@ function fromSnapshot(snap: CatalogSnapshot): Packed {
   return {
     count: person.length,
     weight: snap.section("ps.weight") as Int32Array,
+    shows: (() => { try { return snap.section("ps.shows") as Int32Array; } catch { return undefined; } })(),
     kinds: snap.section("ps.kinds") as Uint8Array,
     norms: snap.section("ps.norms") as Uint8Array, normOff: snap.section("ps.normOff") as Int32Array,
     vocab: snap.section("ps.vocab") as Uint8Array, vocabOff: snap.section("ps.vocabOff") as Int32Array,
@@ -201,15 +210,17 @@ class PeopleIndex {
   }
 
   private hit(d: number): PersonHit {
-    const { kinds, weight } = this.p;
+    const { kinds, weight, shows } = this.p;
     const who = this.p.who(d);
-    return {
+    const hit: PersonHit = {
       id: who.id,
       name: who.name,
       photo: unpackPhoto(who.photo),
       knownFor: kindsLabel(kinds[d]),
       titles: weight[d],
     };
+    if (shows) { hit.shows = shows[d]; hit.movies = weight[d] - shows[d]; }
+    return hit;
   }
 
   // Browse (People tab): per person id and photo flag, made once per index on first use, and
@@ -235,10 +246,24 @@ class PeopleIndex {
    * and Actresses: most popular first; Directors, Creators and Writers: most titles in that
    * role first (an actor who directed once is not a top director).
    */
-  browseList(role: PeopleRole, x: PeopleExtras): Int32Array {
+  browseList(role: PeopleRole, x: PeopleExtras, kind: PeopleKind = "all"): Int32Array {
     if (this.listsGenders !== x.version) { this.lists.clear(); this.listsGenders = x.version; }
-    const have = this.lists.get(role);
+    const shows = this.p.shows;
+    if (kind !== "all" && !shows) kind = "all"; // an older snapshot: no split, everyone
+    const cacheKey = `${role}:${kind}`;
+    const have = this.lists.get(cacheKey);
     if (have) return have;
+    if (kind !== "all") {
+      // The role's list, keeping people with at least one title of this kind; All, Actors and
+      // Actresses then rank by those titles (a film star first on Movies), stable on popularity.
+      const base = this.browseList(role, x);
+      const w = this.p.weight;
+      const of = (d: number) => (kind === "series" ? shows![d] : w[d] - shows![d]);
+      const kept = base.filter((d) => of(d) > 0);
+      if (role === "all" || role === "actor" || role === "actress") kept.sort((a, b) => of(b) - of(a) || a - b);
+      this.lists.set(cacheKey, kept);
+      return kept;
+    }
     this.browseColumns();
     const { kinds, weight, count } = this.p;
     const ids = this.ids!, photo = this.photo!;
@@ -259,7 +284,7 @@ class PeopleIndex {
     const list = out.slice(0, n);
     // d is popularity order already; a role list sorts by that role's titles (stable on d).
     if (roleCount) list.sort((a, b) => at(roleCount, ids[b]) - at(roleCount, ids[a]) || a - b);
-    this.lists.set(role, list);
+    this.lists.set(cacheKey, list);
     return list;
   }
 
@@ -269,10 +294,10 @@ class PeopleIndex {
   // WeakMap on the boost map, which the route keeps per viewer and replaces when their
   // progress changes, so nothing is kept for viewers who are gone.
   private boostedLists = new WeakMap<Map<number, number>, Map<string, Int32Array>>();
-  boostedCached(role: PeopleRole, list: Int32Array, boost: Map<number, number>, version: number): Int32Array {
+  boostedCached(role: PeopleRole, list: Int32Array, boost: Map<number, number>, version: number, kind: PeopleKind = "all"): Int32Array {
     let byRole = this.boostedLists.get(boost);
     if (!byRole) this.boostedLists.set(boost, (byRole = new Map()));
-    const key = `${role}:${version}`;
+    const key = `${role}:${kind}:${version}`;
     let order = byRole.get(key);
     if (!order) byRole.set(key, (order = this.boosted(list, boost)));
     return order;
@@ -406,7 +431,7 @@ function workerMain(): void {
     };
   };
 
-  const ids = ints(), weight = ints(), kinds = ints();
+  const ids = ints(), weight = ints(), shows = ints(), kinds = ints();
   const norms = bytes(), names = bytes(), photos = bytes();
   const normOff = ints(), nameOff = ints(), photoOff = ints();
   // Terms: id per distinct word, and one (term, person) pair per occurrence.
@@ -423,7 +448,7 @@ function workerMain(): void {
       (err: any, r: any) => {
         if (err) return;
         const d = count++; // rows arrive most popular first (ORDER BY in the query)
-        ids.push(r.id); weight.push(r.n); kinds.push(r.k);
+        ids.push(r.id); weight.push(r.n); shows.push(r.s); kinds.push(r.k);
         const name = String(r.name || "");
         const norm = normalize(name);
         normOff.push(norms.length); norms.push(norm);
@@ -459,7 +484,7 @@ function workerMain(): void {
         for (let i = 0; i < order.length; i++) { vocabOff.push(vocabB.length); vocabB.push(termStrs[order[i]]); }
         vocabOff.push(vocabB.length);
         const packed = {
-          count, ids: ids.out(), weight: weight.out(), kinds: Uint8Array.from(kinds.out()),
+          count, ids: ids.out(), weight: weight.out(), shows: shows.out(), kinds: Uint8Array.from(kinds.out()),
           norms: norms.out(), normOff: normOff.out(), names: names.out(), nameOff: nameOff.out(),
           photos: photos.out(), photoOff: photoOff.out(),
           vocab: vocabB.out(), vocabOff: vocabOff.out(), postings, postOff,
@@ -472,9 +497,10 @@ function workerMain(): void {
   });
 }
 
-const BUILD_SQL = `SELECT p.id, p.name, p.photo, a.n, a.k FROM (
+const BUILD_SQL = `SELECT p.id, p.name, p.photo, a.n, a.s, a.k FROM (
     SELECT personId,
            SUM(CASE WHEN kind IN ('director', 'creator') OR (kind = 'cast' AND sortOrder < 10) THEN 1 ELSE 0 END) AS n,
+           SUM(CASE WHEN (kind IN ('director', 'creator') OR (kind = 'cast' AND sortOrder < 10)) AND titleKey LIKE 'series%' THEN 1 ELSE 0 END) AS s,
            MAX(CASE kind WHEN 'cast' THEN ${KIND_CAST} ELSE 0 END)
          | MAX(CASE kind WHEN 'director' THEN ${KIND_DIRECTOR} ELSE 0 END)
          | MAX(CASE kind WHEN 'creator' THEN ${KIND_CREATOR} ELSE 0 END)
@@ -650,15 +676,15 @@ export interface PeopleBrowse {
  * titles first, then everyone else in the usual order (owner: ranking from what the profile
  * watched).
  */
-export async function browsePeople(role: PeopleRole, offset: number, limit: number, boost?: Map<number, number>): Promise<PeopleBrowse | null> {
+export async function browsePeople(role: PeopleRole, offset: number, limit: number, boost?: Map<number, number>, kind: PeopleKind = "all"): Promise<PeopleBrowse | null> {
   const idx = activeIndex();
   if (!idx) return null;
   // A new index can hold new people: their roles and genders are read again.
   if (extras.version === 0 || extrasOf !== idx) { extrasOf = idx; await loadGenders(); }
-  const list = idx.browseList(role, extras);
+  const list = idx.browseList(role, extras, kind);
   const counts = {} as Record<PeopleRole, number>;
-  for (const r of PEOPLE_ROLES) counts[r] = idx.browseList(r, extras).length;
-  const order = boost && boost.size ? idx.boostedCached(role, list, boost, extras.version) : list;
+  for (const r of PEOPLE_ROLES) counts[r] = idx.browseList(r, extras, kind).length;
+  const order = boost && boost.size ? idx.boostedCached(role, list, boost, extras.version, kind) : list;
   const people: PersonHit[] = [];
   for (let i = offset; i < Math.min(order.length, offset + limit); i++) people.push(idx.hitAt(order[i]));
   return { people, total: list.length, counts, genderReady: counts.actor + counts.actress > 0 };

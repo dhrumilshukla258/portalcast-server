@@ -153,6 +153,11 @@ test("credits come in billing order; people details are sparse but complete", as
   assert.equal(snap.personIndex(3), -1);
   assert.deepEqual(snap.personCredits(snap.personIndex(2)).map((c) => [c.titleKey, c.kind]).sort(), [["movie:603", "cast"], ["movie:9", "writer"], ["series_7", "creator"]]);
   assert.deepEqual(snap.personCredits(snap.personIndex(5)), [{ titleKey: "movie:9", kind: "producer", role: null, order: 0 }]);
+  // People search's films / shows split: of each person's major credits, those on shows.
+  const docs = snap.section("ps.person") as Int32Array, weight = snap.section("ps.weight") as Int32Array, shows = snap.section("ps.shows") as Int32Array;
+  const split = (id: number) => { const d = docs.indexOf(snap.personIndex(id)); return [weight[d], shows[d]]; };
+  assert.deepEqual(split(1), [3, 0], "Keanu: Neo, two directing credits, all films");
+  assert.deepEqual(split(2), [2, 1], "Moss: Trinity and the series she created");
 });
 
 test("list entries rebuild exactly, whatever their shape", async () => {

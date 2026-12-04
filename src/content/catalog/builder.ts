@@ -485,6 +485,9 @@ function workerMain(): void {
         }
       }
       sections["credit.keys"] = Uint32Array.from(keyOrder, (k) => intern(keyStrs[k]));
+      // Per key (read order): a show ("series:<tmdb>" / "series_<id>"), for people search's
+      // films / shows split below.
+      const keySeries = Uint8Array.from(keyStrs, (k) => (k.startsWith("series") ? 1 : 0));
       keyStrs.length = 0;
       sections["credit.keyOff"] = keyOff;
       sections["credit.kindDict"] = Uint32Array.from(kindStrs, (k) => intern(k));
@@ -509,9 +512,10 @@ function workerMain(): void {
       // (director, creator, or one of the first 10 billed cast) and the kinds they have.
       const KIND_BIT: Record<string, number> = { cast: 1, director: 2, creator: 4, writer: 8 };
       const major = new Int32Array(personIds.length), kindBits = new Uint8Array(personIds.length);
+      const majorShows = new Int32Array(personIds.length); // of those, on shows (the rest: films)
       for (let k = 0; k < nc; k++) {
         const kind = kindStrs[kinds[k]], p = persons[k];
-        if (kind === "director" || kind === "creator" || (kind === "cast" && orders[k] < 10)) major[p]++;
+        if (kind === "director" || kind === "creator" || (kind === "cast" && orders[k] < 10)) { major[p]++; majorShows[p] += keySeries[keys[k]]; }
         kindBits[p] |= KIND_BIT[kind] ?? 0;
       }
       keys = persons = orders = new Int32Array(0); kinds = new Uint8Array(0); roles = new Uint32Array(0);
@@ -634,6 +638,7 @@ function workerMain(): void {
       sections["ps.person"] = Int32Array.from(docs);
       sections["ps.weight"] = Int32Array.from(docs, (p) => major[p]);
       sections["ps.kinds"] = Uint8Array.from(docs, (p) => kindBits[p]);
+      sections["ps.shows"] = Int32Array.from(docs, (p) => majorShows[p]);
       sections["ps.norms"] = normBytes.out();
       sections["ps.normOff"] = normOffs;
       sections["ps.vocab"] = ps.vocab;

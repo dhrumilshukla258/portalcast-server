@@ -1,6 +1,6 @@
 import { fetchPerson } from "@/content/tmdb";
 import { personDetails } from "@/content/people";
-import { searchPeople, peopleIndexReady, browsePeople, PEOPLE_ROLES, type PeopleRole } from "@/content/peopleSearch";
+import { searchPeople, peopleIndexReady, browsePeople, PEOPLE_ROLES, PEOPLE_KINDS, type PeopleRole, type PeopleKind } from "@/content/peopleSearch";
 import { getCached, setCached } from "@/services/discoverCache";
 import { titleKeyOf } from "@/content/people";
 import { LOCAL_CATEGORY } from "@/content/metaEnrichment";
@@ -271,9 +271,12 @@ export const peopleBrowseRoute = {
   handler: async (request: any, h: any) => {
     const role = String(request.query.role ?? "all") as PeopleRole;
     if (!PEOPLE_ROLES.includes(role)) return h.response({ error: "Unknown role" }).code(400);
+    // Movies' People (film people) and Shows' People (TV people); a person in both is in both.
+    const kind = String(request.query.kind ?? "all") as PeopleKind;
+    if (!PEOPLE_KINDS.includes(kind)) return h.response({ error: "Unknown kind" }).code(400);
     const page = Math.max(1, Math.min(10_000, Math.floor(Number(request.query.page) || 1)));
     const pageSize = 60;
-    const result = await browsePeople(role, (page - 1) * pageSize, pageSize, await viewerCastBoost(request));
+    const result = await browsePeople(role, (page - 1) * pageSize, pageSize, await viewerCastBoost(request), kind);
     if (!result) return { data: [], total: 0, page, pageSize, counts: null, genderReady: false, ready: false };
     const origin = getPublicOrigin(request);
     return {
