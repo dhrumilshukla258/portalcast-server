@@ -129,7 +129,7 @@ const init = async () => {
     name: "people", label: "Remove unused cast lists", dailyAtHour: 5,
     run: async () => { const r = await tidyPeople(); markPeopleChanged(); return r; },
   });
-  registerJob({ name: "people-gender", label: "Fill in people's gender from TMDB (People tab)", everyMs: 10 * 60 * 1000, run: fillPeopleGenders });
+  registerJob({ name: "people-gender", label: "Fill in people's gender from TMDB (Cast tab)", everyMs: 10 * 60 * 1000, run: fillPeopleGenders });
   registerJob({ name: "sports", label: "Fetch the sports schedule", everyMs: 60 * 60 * 1000, run: refreshSports });
   registerJob({ name: "provider-dates", label: "Read the provider's dates (Just added, New episodes)", everyMs: 6 * 60 * 60 * 1000, run: fillProviderDates });
   // Each watched series at most once a day (content/episodeWatch.ts); a run every 6 h picks up
