@@ -1,0 +1,138 @@
+# Rust server plan
+
+Status: draft for the owner (2026-12-04). Nothing is built yet.
+
+Goal: the PortalCast server becomes one Rust program. The move happens one area at a time, and
+nobody who runs PortalCast has to do anything: same data folder, same database, same logins,
+same `/api/v2` answers, same Docker image name, same native packages.
+
+## What we have today
+
+| | |
+|---|---|
+| Code | 38.7k lines of TypeScript (content 16.7k, routes 10.2k, services 3.8k, providers 2.6k, infra 1.2k, models 1.3k) |
+| HTTP | hapi; 184 routes (`/api/admin` 61, `/api/v2` 51, `/api/user` 23, `/api/auth` 16, profiles 8, streaming/proxy, static web app) |
+| Realtime | socket.io: casting receivers, active devices, admin log stream, portal metrics, per-user preference pushes |
+| Storage | SQLite (WAL, 64 MB cache, mmap) through Sequelize; 26 models; `sync({ alter: true })` plus inline migrations at start |
+| Heavy work | worker threads build the catalog snapshot, the people search index and the IMDb index |
+| Outside | Stalker / Xtream / M3U portals, TMDB, IMDb datasets, OpenSubtitles / SubDL / Gestdown, Jellyfin, Google sign-in, SMTP, ffmpeg |
+| Tests | 50 `node --test` files |
+| Ships as | ghcr Docker image (node:26-alpine + ffmpeg, 394 MB), native packages (.exe / .deb / .dmg with a Node launcher), kiln linux build |
+
+Measured on the NAS (2026-11-20): CPU about 0 % (the server mostly waits on portals), about
+830 MB RAM, answers already in milliseconds.
+
+**What Rust gives us:**
+- **Memory:** expected about 100-200 MB instead of 830 MB.
+- **Size:** a single binary, so the image is mostly ffmpeg, about 80-120 MB instead of 394 MB.
+- **Startup:** nearly instant, with no JS to parse or JIT warm-up.
+- **No stalls:** no event-loop pauses and no 4-thread libuv pool to clog.
+- **Streams:** many concurrent streams through the proxy at very little cost each.
+- **Packaging:** no Node launcher and no native sqlite3 module to vault.
+
+What it does **not** change much is the time a single request takes, since that is already low.
+Small NAS and Pi installs gain the most.
+
+## Formats that must stay byte-compatible
+
+Rust can produce all of these exactly, which is why nobody is logged out and no data is converted:
+
+- **Passwords:** PBKDF2-SHA512, 64-byte key, hex salt, stored iteration count (`auth/password.ts`).
+- **Tokens:** HS256 JWT, base64url, keyed by `JWT_SECRET` or the data folder's `secret.key` (`auth/jwt.ts`, `infra/serverSecret.ts`). Refresh tokens and device codes are rows in the same DB.
+- **Provider credentials:** AES-256-GCM (`auth/crypto.ts`).
+- **`xtream_cache` values:** zlib deflate (`services/xtreamCache.ts`).
+- **SQLite:** the same file in WAL mode. Both servers use it during the move, under the rule below.
+- **HTTP:** every JSON shape, header (`ETag`, `Cache-Control`, `X-IPTV`), status code and error body that clients read. The `/api/v2` contract doc is the reference.
+- **socket.io:** v4 protocol (Rust: `socketioxide`), so web, TV and LG clients don't change.
+
+## How the move works: Rust in front, Node behind
+
+```
+client ──► Rust (public port) ──► finished areas answered in Rust
+                    └──────────► everything else proxied to Node on 127.0.0.1 (private port)
+```
+
+1. **Rust takes the public port from day one.** At first it only proxies, plus `/api/health` and the static web app. Node moves to a loopback port that Rust picks, and Rust starts and watches Node as a child process. The Docker image, packages and env vars stay the same from the user's side.
+2. **Each area moves in one beta cycle:**
+   1. Write the area in Rust.
+   2. Run it in **shadow mode** on beta (GET routes): Rust answers, forwards the same request to Node, compares the two answers, logs any difference, and serves Node's answer.
+   3. Once a week shows no differences on the NAS and TV, Rust serves the area.
+   4. The Node code for that area is deleted a week after the switch (your existing rule: switch, then delete the old path).
+3. **Write routes** (logins, admin changes, progress) can't be shadowed, because doing the write twice is wrong. They move only with tests built from shared cases: the same inputs and expected outputs, run against Node first and then against Rust.
+4. **Who owns each table:** exactly one server writes a given table at any time. When an area moves, its tables move with it. Rust owns the schema from Phase 1 on, so Node's `sync({ alter: true })` is switched off and nobody else changes tables.
+5. **Data that lives in memory** (catalog snapshot, people index, EPG, sports) moves together with every route that reads it. That way the two servers never keep two copies.
+6. **Rollback:** each area has a setting, Admin › Settings › `rust.<area>` = on/off. Turning it off sends that area back to Node with no rebuild, until the Node code is deleted.
+
+## Stack
+
+Latest stable Rust, pinned in `rust-toolchain.toml`, edition 2024. The list of libraries stays short and well known:
+
+| Need | Crate |
+|---|---|
+| runtime / HTTP | `tokio`, `hyper`, `axum`, `tower-http` (compression, static files, timeouts) |
+| SQLite | `rusqlite` (bundled SQLite) on a small blocking pool; prepared statements; plain SQL migrations |
+| outbound HTTP / stream proxy | `hyper-util` client (streams), `reqwest` with rustls (APIs) |
+| JSON / XML | `serde`, `serde_json`, `quick-xml` (XMLTV) |
+| crypto | `hmac`, `sha2`, `pbkdf2`, `aes-gcm`, `rand`; `jsonwebtoken` only for checking Google ID tokens |
+| compression | `flate2` |
+| realtime | `socketioxide` |
+| mail | `lettre` |
+| logs / metrics | `tracing` (same lines in the admin log stream) |
+| swapping indexes | `arc-swap`: snapshots are built on a blocking thread and swapped in with one atomic store, with no worker messages |
+
+`cargo deny` and `cargo audit` run in CI and kiln, the same way `npm audit` does today.
+
+Indexes are laid out by their data (your rule, with `peopleSearch.ts` as the reference): flat arrays,
+string arenas with offsets, and integer IDs. Rust's structs and `Vec`s give us this directly, without
+the typed-array workarounds JS needs.
+
+## Where the code lives
+
+Recommended: a `rust/` folder (a Cargo workspace) inside **portalcast-server**, not a new repo.
+
+- Beta and main, releases, the ghcr image and the issue tracker stay as they are.
+- Every beta tag ships both halves at matching versions.
+- When Node is gone, `src/` is deleted and `rust/` becomes the root.
+
+## Phases
+
+The phases are ordered so the risky, stateful parts move after the foundation is proven. Each
+phase is one or more beta cycles tested on the NAS and the TV before main.
+
+| # | Area | Contents | Why here | Size (Rust lines, rough) |
+|---|---|---|---|---|
+| 0 | Front door | Rust proxy on the public port, Node child process on loopback, static web app (precompressed, immutable cache headers), `/api/health`, WebSocket upgrade passed through, shadow/compare plumbing, per-area switches | Proves zero behaviour change and under 1 ms added. Packaging and kiln get sorted out once, here | 1.5k |
+| 1 | Database and settings | Schema as SQL migrations matching today's tables exactly; Node's `sync({ alter })` off; settings (Admin > env > default); data folder, `secret.key`, backups, integrity check | Everything else stands on it | 2.5k |
+| 2 | Accounts | Login, Google sign-in, TV device pairing, refresh tokens, JWT gate for every route (it replaces hapi's `onPreHandler`), users, profiles, user management, security events, email, socket.io | Small, fully specified, well covered by tests. Moving it also removes most of the original author's remaining code | 4k |
+| 3 | Streaming | Live HLS proxy, `/api/proxy/stream`, portal proxy, segment cache, stream tokens, stream failures, ffmpeg transcode, circuit breaker | Where Rust's per-stream cost matters most | 4k |
+| 4 | What clients read | Catalog snapshot and views, `/api/v2` movies/series/channels/EPG, Discover, home rows, people and person pages, sports, search, image cache and relays | The hot read paths. Shadow mode covers nearly all of it | 10k |
+| 5 | Enrichment and jobs | TMDB, IMDb datasets and matching, meta enrichment, title cleaning, subtitles (OpenSubtitles/SubDL/Gestdown), Jellyfin source, local library scanner, job runner, downloads | Background work. It moves once the data it writes has a Rust owner | 8k |
+| 6 | Providers and admin | Stalker, Xtream, M3U, the portal cache (`xtreamCache`), portal pace and health, content manager, admin pages and APIs | Last, because each provider has its own quirks, tested against real portals | 7k |
+| 7 | Node gone | Delete `src/`, the Node launcher and the sqlite3 prebuild; Docker image becomes Rust binary + ffmpeg; native packages become a single binary; new kiln toolchain | | — |
+
+Total: roughly 35-40k lines of Rust, close to today's size.
+
+## Rules every phase keeps
+
+- **Clients:** no client changes are needed. If an area finds a bug it wants to fix, the fix ships as a normal, separately tested change in every client.
+- **Measurements:** p50/p95 latency, peak memory, binary/image size, stream start time. Each is measured before and after the phase and recorded in this file. No phase is allowed to be slower or use more memory.
+- **Tests:** each area brings its cases from the 50 existing test files as shared fixture files, which the Node tests (until deletion) and the Rust tests both load.
+- **Security:** no `unsafe` in our code; every outbound URL and redirect is checked the way it is today; `TRUSTED_PROXIES` behaves the same; gitleaks before every commit and push.
+- **Existing installs:** an existing install upgrades by pulling the image or installing the package, nothing else. Older TV app versions keep working.
+
+## What's needed from others
+
+- **kiln (Rumble):** a Rust toolchain in the vault (rustc/cargo with the linux x64 gnu and musl targets) and a vendored crate set for `Cargo.lock`, the same way `portalcast-server-npm` is pinned today. To be asked when Phase 0 starts.
+- **Owner:**
+  - Approve this order.
+  - Approve the `rust/` folder.
+  - Each phase's beta on the NAS and TV, as today.
+
+## First step if approved
+
+Phase 0 on beta:
+- `rust/` workspace with the front-door binary.
+- A Dockerfile stage that builds it.
+- Node moved behind it.
+- Shadow plumbing in place but not yet used.
+- Numbers for the added time per request and the memory.
