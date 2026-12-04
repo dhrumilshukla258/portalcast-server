@@ -616,6 +616,51 @@ export async function refreshSports(): Promise<string> {
   return loadOnce();
 }
 
+/** Every loaded league's games: the guide is matched for all of them at once, so one hour's
+ *  matching serves every viewer whatever leagues they chose. */
+const allGames = () => [...leagues.values()].flatMap((l) => l.games);
+
+/** The hour's guide matching (schedule games and guide-only games), done ahead of requests. */
+async function prepareHour(): Promise<void> {
+  await matchesFor(allGames());
+  await guideGamesAll();
+}
+
+let hourTimer: NodeJS.Timeout | null = null;
+/** Just after each hour turns (the matches are kept per hour): the new hour's matching, while
+ *  Sports is in use, so no viewer's request pays for it. */
+function scheduleHourly(): void {
+  if (hourTimer) return;
+  const next = () => {
+    const wait = HOUR_MS - (Date.now() % HOUR_MS) + 2000;
+    hourTimer = setTimeout(() => {
+      if (lastRequest && Date.now() - lastRequest <= IN_USE_MS) {
+        prepareHour().catch((e) => logger.warn(`[sports] hourly matching: ${e?.message ?? e}`));
+      }
+      next();
+    }, wait);
+    hourTimer.unref?.();
+  };
+  next();
+}
+
+/**
+ * At startup (server.ts): the schedule of the admin's leagues and every viewer's chosen ones,
+ * and this hour's guide matches, so the first open of Sports after a restart answers from
+ * memory instead of waiting on sporting-events.org (up to FIRST_WAIT_MS) and the guide scan.
+ * Counts as Sports in use, so the hourly job and matching keep it current for IN_USE_MS.
+ */
+export async function warmSports(viewerChoices: string[][]): Promise<string> {
+  const now = Date.now();
+  for (const choice of viewerChoices) for (const s of choice) requested.set(s, now);
+  if (wantedLeagues().length === 0) return "no leagues";
+  lastRequest = now;
+  scheduleHourly();
+  const summary = await loadOnce();
+  await prepareHour();
+  return summary;
+}
+
 async function matchesFor(games: Game[]): Promise<{ matches: Map<string, GameMatch[]>; guide: boolean }> {
   const snap = await getEpgSnapshot().catch(() => null);
   if (!snap) return { matches: new Map(), guide: false };
@@ -639,6 +684,7 @@ async function matchesFor(games: Game[]): Promise<{ matches: Map<string, GameMat
  */
 export async function sportsAnswer(days: number, chosen: string[] | null = null) {
   lastRequest = Date.now();
+  scheduleHourly();
   const slugs = chosen && chosen.length ? chosen : configuredLeagues();
   for (const s of slugs) requested.set(s, Date.now());
   if (updatedAt === 0 || settingsChanged || slugs.some((s) => !leagues.has(s))) {
@@ -660,7 +706,7 @@ export async function sportsAnswer(days: number, chosen: string[] | null = null)
     if (shown.has(slug)) continue;
     games.push(...(leagues.get(slug)?.games ?? []).filter(upcoming).slice(0, NEXT_PER_EMPTY_LEAGUE));
   }
-  const { matches, guide } = await matchesFor(all);
+  const { matches, guide } = await matchesFor(allGames());
   // The viewer's sports the guide covers well (cricket, tennis): its matches too.
   const sportsChosen = [...new Set(slugs.map((s) => sportOf(s, "")))];
   const guideAll = guide ? (await guideGames(sportsChosen).catch(() => [] as GuideGame[])).filter((g) => g.start! < to) : [];

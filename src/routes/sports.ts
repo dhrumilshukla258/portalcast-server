@@ -21,8 +21,10 @@ export const sportsRoutes: ServerRoute[] = [
     path: "/api/v2/sports",
     handler: async (request, h) => {
       const body = await sportsAnswer(parseDays((request.query as any).days), await viewerLeagues(request));
-      // Short: the "Live" badge and the guide match move with the clock.
-      return h.response(body).header("Cache-Control", "private, max-age=120");
+      // Short: the "Live" badge and the guide match move with the clock. must-revalidate lets
+      // OkHttp (TV) keep it too. Never while still loading: the apps ask again in 4 s and a
+      // cached "loading" answer would come back to them.
+      return h.response(body).header("Cache-Control", body.loading ? "no-store" : "private, max-age=120, must-revalidate");
     },
   },
   {

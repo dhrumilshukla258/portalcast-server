@@ -80,7 +80,7 @@ import { logger } from "./infra/logger";
 import { authCheck, type JWTPayload } from "./auth/jwt";
 import { primeDiscoverIndex } from "./content/discoverIndex";
 import { moveGenreOverridesToProfile } from "./content/overrides";
-import { refreshSports } from "./content/sports";
+import { refreshSports, warmSports, cleanLeagueChoice } from "./content/sports";
 import { sportsRoutes } from "./routes/sports";
 
 // The webui loads scripts/media/artwork from many origins (streams, TMDB, Google sign-in,
@@ -553,6 +553,16 @@ const init = async () => {
       for (const type of ["movie", "series"] as const) await getCatalogUnion(type, profileId);
     })().catch((e) => logger.warn(`[search] startup warm-up failed: ${e?.message ?? e}`));
   }, 20_000).unref?.();
+  // Sports (content/sports.ts): the schedule of every league anyone chose and this hour's guide
+  // matches, before anyone opens Sports (its first open after a restart waited up to 8 s).
+  setTimeout(() => {
+    (async () => {
+      const { User } = await import("./models/User");
+      const users = await User.findAll({ attributes: ["preferences"] });
+      const choices = users.map((u) => cleanLeagueChoice((u.preferences as any)?.sportsLeagues) ?? []).filter((c) => c.length > 0);
+      logger.info(`[sports] startup warm-up: ${await warmSports(choices)}`);
+    })().catch((e) => logger.warn(`[sports] startup warm-up failed: ${e?.message ?? e}`));
+  }, 15_000).unref?.();
   // People search (content/peopleSearch.ts): built in a worker thread after the startup
   // warm-ups, rebuilt when enrichment or the people tidy changes who is in the catalog.
   setTimeout(() => void buildPeopleIndex(), 30_000).unref?.();
