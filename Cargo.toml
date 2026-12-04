@@ -42,6 +42,9 @@ getrandom = "0.4.3"
 rusqlite = { version = "0.43", features = ["bundled"] }
 url = "2.5.9"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+flate2 = "1"
+sha1 = "0.11"
+httpdate = "1"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -17,10 +17,12 @@
 //! With `TLS_CERT_PATH` and `TLS_KEY_PATH` set, Node still serves HTTPS on the public port
 //! itself and this binary only starts it, until TLS moves to Rust.
 
+use crate::access_log::{AccessLog, logged_query};
 use crate::body::{self, Body, BoxError};
 use crate::control::{Control, Listener};
 use crate::security::{Gate, Security};
 use crate::settings::Settings;
+use crate::web_app::{Asked, WebApp};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
@@ -62,6 +64,8 @@ struct State {
     upstream: Upstream,
     token: HeaderValue,
     security: Arc<Security>,
+    web_app: WebApp,
+    access_log: Arc<AccessLog>,
 }
 
 /// Where Node and the control socket listen.
@@ -125,10 +129,12 @@ async fn serve() -> ExitCode {
     // has the database ready. Events Node reports meanwhile wait in memory.
     let security = Arc::new(Security::new(Settings::defaults()));
     let settings_changed = Arc::new(Notify::new());
+    let access_log = Arc::new(AccessLog::default());
     let control = Arc::new(Control {
         security: security.clone(),
         token: token_value.clone(),
         settings_changed: settings_changed.clone(),
+        access_log: access_log.clone(),
     });
     tokio::spawn(sockets.control.serve(control));
 
@@ -158,6 +164,8 @@ async fn serve() -> ExitCode {
         upstream,
         token: token_value,
         security: security.clone(),
+        web_app: WebApp::new(),
+        access_log,
     });
     let code = tokio::select! {
         status = child.wait() => {
@@ -462,6 +470,11 @@ fn decide(request: &Request<Incoming>, security: &Security, peer: IpAddr) -> Gat
 
 async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) -> Response<Body> {
     let gate = decide(&request, &state.security, peer);
+    if gate == Gate::Pass
+        && let Some(response) = web_app(&request, state, peer)
+    {
+        return response;
+    }
     let upgrade = upgrade_of(request.headers());
     let client_side = upgrade.as_ref().map(|_| hyper::upgrade::on(&mut request));
     let (mut parts, incoming) = request.into_parts();
@@ -502,6 +515,32 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
     let (mut parts, incoming) = response.into_parts();
     strip_hop_by_hop(&mut parts.headers);
     Response::from_parts(parts, incoming.map_err(BoxError::from).boxed_unsync())
+}
+
+/// The web app's page and files, answered here (web_app.rs), and logged as Node logs requests.
+fn web_app(request: &Request<Incoming>, state: &State, peer: IpAddr) -> Option<Response<Body>> {
+    let started = std::time::Instant::now();
+    let headers = request.headers();
+    let peer_text = peer.to_string();
+    let proto = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    let asked = Asked {
+        method: request.method(),
+        path: request.uri().path(),
+        headers,
+        secure: state.security.secure_request(&peer_text, proto),
+    };
+    let response = state.web_app.serve(&asked)?;
+    state.access_log.line(format!(
+        "{peer_text}: {} {}{} --> {} ({} ms)",
+        request.method(),
+        request.uri().path(),
+        logged_query(request.uri().query()),
+        response.status().as_u16(),
+        started.elapsed().as_millis()
+    ));
+    Some(response)
 }
 
 /// Sends one request to Node on a fresh connection; the socket is local, so setup is cheap.

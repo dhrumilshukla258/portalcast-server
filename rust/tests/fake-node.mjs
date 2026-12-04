@@ -40,6 +40,11 @@ const server = http.createServer((req, res) => {
     })();
     return;
   }
+  if (req.url === "/api/test/access-log") {
+    const out = JSON.stringify(accessLines);
+    res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    return;
+  }
   if (req.url === "/test/bans") {
     control("GET", "/security/bans").then((r) => res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(r.text) }).end(r.text));
     return;
@@ -61,6 +66,32 @@ const server = http.createServer((req, res) => {
     res.end(out);
   });
 });
+
+// The front door's access log, followed as src/infra/frontDoor.ts follows it.
+const accessLines = [];
+function followAccessLog() {
+  const sock = process.env.PORTALCAST_CONTROL_SOCKET;
+  const req = http.request(
+    {
+      ...(sock ? { socketPath: sock } : { host: "127.0.0.1", port: Number(process.env.PORTALCAST_CONTROL_PORT) }),
+      path: "/access-log",
+      headers: { "x-portalcast-front": process.env.PORTALCAST_FRONT_TOKEN },
+      agent: false,
+    },
+    (res) => {
+      let rest = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => {
+        rest += c;
+        let i;
+        while ((i = rest.indexOf("\n")) >= 0) { accessLines.push(rest.slice(0, i)); rest = rest.slice(i + 1); }
+      });
+    },
+  );
+  req.on("error", () => {});
+  req.end();
+}
+setTimeout(followAccessLog, 100);
 
 // The control socket refuses a caller without this start's token.
 async function fetchForged() {

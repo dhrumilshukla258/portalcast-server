@@ -94,6 +94,52 @@ export function registerFrontDoor(server: Server): void {
   });
 }
 
+const controlTarget = () =>
+  CONTROL_SOCKET ? { socketPath: CONTROL_SOCKET } : { host: "127.0.0.1", port: CONTROL_PORT! };
+
+/**
+ * Follows the front door's access log: one line per request it answered itself (the web app's
+ * files, rust/src/web_app.rs), in the form this server's own request log uses. Reconnects
+ * after a second whenever the stream ends.
+ */
+export function followFrontDoorLog(log: (line: string) => void): void {
+  if (!CONTROL_SOCKET && !CONTROL_PORT) return;
+  const connect = () => {
+    let done = false;
+    const again = () => {
+      if (done) return;
+      done = true;
+      setTimeout(connect, 1000).unref();
+    };
+    const req = http.request(
+      { ...controlTarget(), method: "GET", path: "/access-log", headers: { "x-portalcast-front": TOKEN }, agent: false },
+      (res) => {
+        if (res.statusCode !== 200) {
+          res.resume();
+          return again();
+        }
+        res.setEncoding("utf8");
+        let rest = "";
+        res.on("data", (chunk: string) => {
+          rest += chunk;
+          let end;
+          while ((end = rest.indexOf("\n")) >= 0) {
+            const line = rest.slice(0, end);
+            rest = rest.slice(end + 1);
+            if (line) log(line);
+          }
+        });
+        res.on("end", again);
+        res.on("close", again);
+        res.on("error", again);
+      },
+    );
+    req.on("error", again);
+    req.end();
+  };
+  connect();
+}
+
 /**
  * One request to the front door's control socket. Resolves with the parsed JSON answer (null
  * for an empty one); rejects when the front door cannot be reached or refuses.
@@ -104,7 +150,7 @@ export function frontDoorCall(method: "GET" | "POST", path: string, body?: unkno
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
     const req = http.request(
       {
-        ...(CONTROL_SOCKET ? { socketPath: CONTROL_SOCKET } : { host: "127.0.0.1", port: CONTROL_PORT! }),
+        ...controlTarget(),
         method,
         path,
         headers: {

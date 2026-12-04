@@ -153,7 +153,8 @@ Total: roughly 35-40k lines of Rust, close to today's size.
   `command: ["node", "dist/server.js"]` in a compose file runs Node alone as before.
 - Tests: rust/tests/front.rs runs the real binary against a stand-in Node (address, forged
   headers, bodies, streaming, upgrade); test/front-door.test.ts checks Node's side.
-- To measure on the NAS beta: added time per request, front door memory (Coplan's: 7 MiB).
+- To measure on the NAS beta: added time per request, front door memory (Coplan's: 7 MiB),
+  web app load time before and after.
 
 ## The request gate (done, 2026-12-04)
 
@@ -173,5 +174,21 @@ client_ip.rs, hygiene.rs, settings.rs):
   again whenever Node saves a setting, and every 30 s.
 - Node run alone (native packages, `npm start`) keeps its own gate, unchanged.
 
-Next: the web app files served by Rust (Coplan's public_web.rs is the model), compared with
-Node's answers; then Phase 1 (database and settings owned by Rust), then accounts.
+## The web app's files (done, 2026-12-04)
+
+rust/src/web_app.rs answers GET and HEAD for the page and the app's files, with the answers
+Node gave (src/infra/webApp.ts on hapi + inert): same status, headers and body for 53 cases
+that gen-web-app.ts records from Node itself (rust/tests/cases/web-app.json), including
+hapi's gzip/deflate choice, ETags with their `-gzip` suffix, weak matches, 304s, CORS and
+the security headers. Files are read once per version and compressed once, then served
+from memory.
+
+It leaves to Node whatever it cannot answer the same way: other methods, Node's own routes
+(`/api`, `/uploads`, `/player/`, `/live.m3u8`, `/portal/proxy`, `/contentmanager`,
+socket.io), paths that need decoding or normalising, Range requests, missing files and dates
+it cannot read. Refused requests (the gate) also go to Node.
+
+Node still logs every request: the front door streams a line per request it answered over
+the control socket (`GET /access-log`), in the form Node's own log uses, password masked.
+
+Next: Phase 1 (database and settings owned by Rust), then accounts.

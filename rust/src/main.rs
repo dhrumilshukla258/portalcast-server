@@ -2,6 +2,7 @@
 //! the public port and forwards every request to the Node server it starts as a child; areas
 //! move from Node to Rust one at a time behind it.
 
+mod access_log;
 mod body;
 mod client_ip;
 mod control;
@@ -11,6 +12,7 @@ mod hygiene;
 mod security;
 mod settings;
 mod time;
+mod web_app;
 
 fn main() -> std::process::ExitCode {
     front::run()

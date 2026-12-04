@@ -14,6 +14,9 @@ The `portalcast` binary (rust/src):
 - **getrandom:** the per-start token that vouches for the client address sent to Node.
 - **rusqlite** (bundled SQLite, the version Coplan's server uses): the same database file as Node, with Node's connection settings; the saved settings and the security_events rows.
 - **url:** the request target read as the WHATWG URL parser reads it (hapi's `request.url`), so the gate sees the path Node's checks saw.
+- **flate2** (pure Rust backend): gzip and deflate for the web app's files, as hapi sends them.
+- **sha1:** the web app files' ETags, the content's SHA-1 as inert makes them.
+- **httpdate:** Last-Modified and If-Modified-Since dates.
 - **regex** (no default features: std, perf, Unicode case and classes): request hygiene's patterns, the same as requestHygiene.ts.
 
 Release builds, as Coplan's: no cross-crate LTO, 16 codegen units and incremental compilation, so
@@ -29,4 +32,6 @@ build output stay under `F:\Projects\portalcast\.cache\rust`. Before committing:
 
 Shared cases: where Rust ports a Node rule, a case file generated from the Node code itself sits in
 `rust/tests/cases/` and the Rust test checks every case (`hygiene.json` from
-`gen-hygiene.ts`: run `npx tsx rust/tests/cases/gen-hygiene.ts` after changing requestHygiene.ts).
+`gen-hygiene.ts`: run `npx tsx rust/tests/cases/gen-hygiene.ts` after changing requestHygiene.ts;
+`web-app.json` and the `public/` fixtures from `gen-web-app.ts`, after changing webApp.ts or
+upgrading hapi/inert).

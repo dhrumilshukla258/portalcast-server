@@ -1,5 +1,6 @@
 import { fillProviderDates } from "@/content/providerDates";
 import { registerHttpCaching } from "./infra/httpCaching";
+import { registerSecurityHeaders, registerWebApp } from "./infra/webApp";
 import axios from "axios";
 import { httpClient } from "./streaming/httpClient";
 import { countAxios } from "./services/outboundTraffic";
@@ -24,7 +25,7 @@ import { backupDatabase } from "./services/backup";
 import { refreshChannelLogos, resolveTmdbChannelLogos } from "./content/channels";
 import "dotenv/config";
 import { clientIp, isSecureRequest } from "./infra/clientIp";
-import { behindFrontDoor, frontDoorCall, frontDoorGate, registerFrontDoor, stopWithFrontDoor } from "./infra/frontDoor";
+import { behindFrontDoor, followFrontDoorLog, frontDoorCall, frontDoorGate, registerFrontDoor, stopWithFrontDoor } from "./infra/frontDoor";
 import { suspiciousRequestReason } from "./infra/requestHygiene";
 import { recordFromRequest, isBanned, purgeOld as purgeOldSecurityEvents } from "./services/SecurityEvents";
 import { purgeRefreshTokens } from "./services/RefreshTokens";
@@ -86,8 +87,6 @@ import { sportsRoutes } from "./routes/sports";
 
 // The webui loads scripts/media/artwork from many origins (streams, TMDB, Google sign-in,
 // Chromecast, YouTube trailers), so sources stay open; eval, plugins and <base> are off.
-const CSP = "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';";
-
 // Every outbound request counted by destination (services/outboundTraffic.ts).
 countAxios(axios);
 countAxios(httpClient);
@@ -180,20 +179,8 @@ const init = async () => {
   // The front door's gate reads the security settings: it reads them again when one changes.
   if (behindFrontDoor) onSettingChange(() => { frontDoorCall("POST", "/settings/changed").catch(() => {}); });
 
-  server.route({
-    method: "GET",
-    path: "/",
-    handler: (request, h) => {
-      return h
-        .file(path.join(process.cwd(), "public", "index.html"))
-        .header(
-          "Content-Security-Policy",
-          CSP,
-        )
-        .header("X-Frame-Options", "SAMEORIGIN");
-    },
-  });
-
+  // The web app's page and files (infra/webApp.ts; the Rust front door serves the same).
+  registerWebApp(server);
   socketService.init(server.listener);
 
   await server.register(Inert);
@@ -353,19 +340,6 @@ const init = async () => {
     return h.continue;
   });
 
-  // Security headers on every response. CSP stays permissive for sources (streams, TMDB
-  // artwork, Google sign-in, Chromecast) but forbids plugins, eval and base-URL tricks.
-  server.ext("onPreResponse", (request, h) => {
-    const r: any = request.response;
-    const set = (k: string, v: string) => {
-      if (r?.isBoom) r.output.headers[k] = v; else r?.header?.(k, v);
-    };
-    set("X-Content-Type-Options", "nosniff");
-    set("Referrer-Policy", "strict-origin-when-cross-origin");
-    set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
-    if (isSecureRequest(request)) set("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
-    return h.continue;
-  });
 
   // Global Auth Interceptor for Hapi endpoints
   server.ext("onPreHandler", async (request, h) => {
@@ -451,56 +425,8 @@ const init = async () => {
     },
   });
 
-  server.route({
-    method: "GET",
-    path: "/{param*}",
-    handler: (request, h) => {
-      const param = (request.params.param as string) || "";
-      // An unknown API path is a 404, not the webui's index.html: clients probe newer
-      // endpoints (e.g. /api/v2/epg/window) and must be able to tell they are missing.
-      if (param === "api" || param.startsWith("api/")) {
-        recordFromRequest(request, "unknown_api_path");
-        return h.response({ error: "Not found" }).code(404);
-      }
-      const publicRoot = path.join(process.cwd(), "public");
-      const filePath = path.resolve(publicRoot, param);
-      const withinPublicRoot =
-        filePath === publicRoot ||
-        filePath.startsWith(publicRoot + path.sep);
 
-      const isServableAsset =
-        withinPublicRoot &&
-        (param.startsWith("uploads/") ||
-          filePath.endsWith(".js") ||
-          filePath.endsWith(".css") ||
-          filePath.endsWith(".png") ||
-          filePath.endsWith(".jpg") ||
-          filePath.endsWith(".jpeg") ||
-          filePath.endsWith(".webp") ||
-          filePath.endsWith(".gif") ||
-          filePath.endsWith(".ico") ||
-          filePath.endsWith(".svg") ||
-          filePath.endsWith(".webmanifest"));
-
-      if (!isServableAsset) {
-        return h
-          .file(path.join(process.cwd(), "public", "index.html"))
-          .header(
-            "Content-Security-Policy",
-            CSP,
-          )
-          .header("X-Frame-Options", "SAMEORIGIN");
-      }
-
-      // Vite's bundle files carry a content hash in their name (assets/index-<hash>.js): a new
-      // build is a new name, so browsers may keep them for a year without asking again. index.html
-      // and sw.js (no hash) keep the default revalidation.
-      if (/^assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(js|css)$/.test(param)) {
-        return h.file(filePath).header("Cache-Control", "public, max-age=31536000, immutable");
-      }
-      return h.file(filePath);
-    },
-  });
+  registerSecurityHeaders(server);
 
   server.events.on("response", function (request) {
     // No route reads a `password` query param any more, but players still
@@ -542,6 +468,8 @@ const init = async () => {
 
   await server.start();
   stopWithFrontDoor();
+  // Requests the front door answered itself (the web app's files) are logged here too.
+  if (behindFrontDoor) followFrontDoorLog((line) => logger.info(line));
   startJobs();
   startPortalHealth();
 

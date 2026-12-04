@@ -1,0 +1,1236 @@
+[
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {},
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "accept-encoding": "gzip, deflate, br"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/movies/123",
+  "headers": {
+   "accept-encoding": "gzip, deflate, br"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/deep/dir/",
+  "headers": {
+   "accept-encoding": "gzip"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/robots.txt",
+  "headers": {},
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/intro-tone.wav",
+  "headers": {},
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/assets",
+  "headers": {},
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/assets/index-AbCdEf12.js",
+  "headers": {
+   "accept-encoding": "gzip, deflate, br"
+  },
+  "status": 200,
+  "answer": {
+   "cache-control": "public, max-age=31536000, immutable",
+   "content-type": "text/javascript; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"8d780159940d142289b0ac9b5164af40a3912534-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "8d780159940d142289b0ac9b5164af40a3912534",
+  "bodyLength": 1414
+ },
+ {
+  "method": "GET",
+  "url": "/assets/index-AbCdEf12.js",
+  "headers": {},
+  "status": 200,
+  "answer": {
+   "cache-control": "public, max-age=31536000, immutable",
+   "content-type": "text/javascript; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"8d780159940d142289b0ac9b5164af40a3912534\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "8d780159940d142289b0ac9b5164af40a3912534",
+  "bodyLength": 1414
+ },
+ {
+  "method": "GET",
+  "url": "/assets/index-AbCdEf12.css",
+  "headers": {
+   "accept-encoding": "gzip, deflate, br"
+  },
+  "status": 200,
+  "answer": {
+   "cache-control": "public, max-age=31536000, immutable",
+   "content-type": "text/css; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"4989b172c53b103c57fe3d312ebbe87ff7f6542e\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "4989b172c53b103c57fe3d312ebbe87ff7f6542e",
+  "bodyLength": 22
+ },
+ {
+  "method": "GET",
+  "url": "/assets/plain.js",
+  "headers": {
+   "accept-encoding": "gzip, deflate, br"
+  },
+  "status": 200,
+  "answer": {
+   "content-type": "text/javascript; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"88ea0ffeabf0f5e98f053a769d2dafe3af76c642-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "88ea0ffeabf0f5e98f053a769d2dafe3af76c642",
+  "bodyLength": 1156
+ },
+ {
+  "method": "GET",
+  "url": "/sw.js",
+  "headers": {
+   "accept-encoding": "gzip, deflate, br"
+  },
+  "status": 200,
+  "answer": {
+   "content-type": "text/javascript; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"5ea13d87f34d4db627dcae730cffb1da41bc1e7e-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "5ea13d87f34d4db627dcae730cffb1da41bc1e7e",
+  "bodyLength": 1136
+ },
+ {
+  "method": "GET",
+  "url": "/favicon.ico",
+  "headers": {
+   "accept-encoding": "gzip, deflate, br"
+  },
+  "status": 200,
+  "answer": {
+   "content-type": "image/x-icon",
+   "last-modified": "{mtime}",
+   "etag": "\"31fd05eaf7f1be0e6a9c194cadf0e46b594621bd-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "31fd05eaf7f1be0e6a9c194cadf0e46b594621bd",
+  "bodyLength": 1214
+ },
+ {
+  "method": "GET",
+  "url": "/pwa-64x64.png",
+  "headers": {
+   "accept-encoding": "gzip, deflate, br"
+  },
+  "status": 200,
+  "answer": {
+   "content-type": "image/png",
+   "last-modified": "{mtime}",
+   "etag": "\"8184d1c1831552fa5c0db316cbcfc30ca41804a3\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "8184d1c1831552fa5c0db316cbcfc30ca41804a3",
+  "bodyLength": 1570
+ },
+ {
+  "method": "GET",
+  "url": "/portalcast-icon.svg",
+  "headers": {
+   "accept-encoding": "gzip, deflate, br"
+  },
+  "status": 200,
+  "answer": {
+   "content-type": "image/svg+xml",
+   "last-modified": "{mtime}",
+   "etag": "\"85abe2ff61451bd2a601dbe426fdef5bee1ef3f0-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "85abe2ff61451bd2a601dbe426fdef5bee1ef3f0",
+  "bodyLength": 1345
+ },
+ {
+  "method": "GET",
+  "url": "/manifest.webmanifest",
+  "headers": {
+   "accept-encoding": "gzip, deflate, br"
+  },
+  "status": 200,
+  "answer": {
+   "content-type": "application/manifest+json",
+   "last-modified": "{mtime}",
+   "etag": "\"76ac3b1f6d1151a8e0bc0a29dd0d5c53c065ba03\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "76ac3b1f6d1151a8e0bc0a29dd0d5c53c065ba03",
+  "bodyLength": 59
+ },
+ {
+  "method": "HEAD",
+  "url": "/",
+  "headers": {},
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "HEAD",
+  "url": "/assets/index-AbCdEf12.js",
+  "headers": {
+   "accept-encoding": "gzip, deflate, br"
+  },
+  "status": 200,
+  "answer": {
+   "cache-control": "public, max-age=31536000, immutable",
+   "content-type": "text/javascript; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"8d780159940d142289b0ac9b5164af40a3912534-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "origin": "http://tv.example"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-allow-origin": "http://tv.example",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/assets/plain.js",
+  "headers": {
+   "origin": "http://tv.example",
+   "accept-encoding": "gzip"
+  },
+  "status": 200,
+  "answer": {
+   "content-type": "text/javascript; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"88ea0ffeabf0f5e98f053a769d2dafe3af76c642-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-allow-origin": "http://tv.example",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "88ea0ffeabf0f5e98f053a769d2dafe3af76c642",
+  "bodyLength": 1156
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "if-none-match": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\""
+  },
+  "status": 304,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "if-none-match": "\"nope\", \"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\""
+  },
+  "status": 304,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "if-none-match": "*"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "if-none-match": "W/\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\""
+  },
+  "status": 304,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "W/\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "if-none-match": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-gzip\"",
+   "accept-encoding": "gzip"
+  },
+  "status": 304,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/assets/index-AbCdEf12.js",
+  "headers": {
+   "if-none-match": "\"8d780159940d142289b0ac9b5164af40a3912534-gzip\"",
+   "accept-encoding": "gzip"
+  },
+  "status": 304,
+  "answer": {
+   "cache-control": "public, max-age=31536000, immutable",
+   "content-type": "text/javascript; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"8d780159940d142289b0ac9b5164af40a3912534-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/assets/index-AbCdEf12.js",
+  "headers": {
+   "if-none-match": "\"8d780159940d142289b0ac9b5164af40a3912534\"",
+   "accept-encoding": "gzip"
+  },
+  "status": 304,
+  "answer": {
+   "cache-control": "public, max-age=31536000, immutable",
+   "content-type": "text/javascript; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"8d780159940d142289b0ac9b5164af40a3912534-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "if-modified-since": "Fri, 01 Jan 2100 00:00:00 GMT"
+  },
+  "status": 304,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "if-modified-since": "Thu, 01 Jan 1970 00:00:00 GMT"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "if-modified-since": "garbage"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "if-none-match": "\"nope\"",
+   "if-modified-since": "Fri, 01 Jan 2100 00:00:00 GMT"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "accept-encoding": "deflate"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-deflate\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "deflate"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "accept-encoding": "br"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "accept-encoding": "x-gzip"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "accept-encoding": "gzip;q=0, deflate;q=0.5"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-deflate\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "deflate"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "accept-encoding": "deflate;q=0.5, gzip;q=0.5"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "accept-encoding": "identity;q=1, gzip;q=0.9"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "accept-encoding": "*"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "accept-encoding": "gzip;q=1;x=2"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "accept-encoding": "GZIP"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "accept-encoding": ""
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/assets/index-AbCdEf12.css",
+  "headers": {
+   "if-none-match": "\"4989b172c53b103c57fe3d312ebbe87ff7f6542e\"",
+   "accept-encoding": "gzip"
+  },
+  "status": 304,
+  "answer": {
+   "cache-control": "public, max-age=31536000, immutable",
+   "content-type": "text/css; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"4989b172c53b103c57fe3d312ebbe87ff7f6542e-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/assets/index-AbCdEf12.css",
+  "headers": {
+   "if-none-match": "\"4989b172c53b103c57fe3d312ebbe87ff7f6542e\""
+  },
+  "status": 304,
+  "answer": {
+   "cache-control": "public, max-age=31536000, immutable",
+   "content-type": "text/css; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"4989b172c53b103c57fe3d312ebbe87ff7f6542e\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "HEAD",
+  "url": "/assets/index-AbCdEf12.css",
+  "headers": {
+   "accept-encoding": "gzip"
+  },
+  "status": 200,
+  "answer": {
+   "cache-control": "public, max-age=31536000, immutable",
+   "content-type": "text/css; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"4989b172c53b103c57fe3d312ebbe87ff7f6542e\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "if-none-match": "W/\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "accept-encoding": "gzip"
+  },
+  "status": 304,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "W/\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "if-none-match": "W/\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-gzip\"",
+   "accept-encoding": "gzip"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "if-none-match": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-deflate\"",
+   "accept-encoding": "gzip"
+  },
+  "status": 304,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/",
+  "headers": {
+   "if-none-match": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\" ,\"x\""
+  },
+  "status": 304,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "HEAD",
+  "url": "/",
+  "headers": {
+   "if-modified-since": "Fri, 01 Jan 2100 00:00:00 GMT"
+  },
+  "status": 304,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/pwa-64x64.png",
+  "headers": {
+   "if-none-match": "\"8184d1c1831552fa5c0db316cbcfc30ca41804a3\"",
+   "accept-encoding": "gzip"
+  },
+  "status": 304,
+  "answer": {
+   "content-type": "image/png",
+   "last-modified": "{mtime}",
+   "etag": "\"8184d1c1831552fa5c0db316cbcfc30ca41804a3\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache"
+  },
+  "bodySha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  "bodyLength": 0
+ },
+ {
+  "method": "GET",
+  "url": "/index.html",
+  "headers": {},
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/Assets/Index-AbCdEf12.JS",
+  "headers": {},
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "/contentManager",
+  "headers": {},
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ }
+]

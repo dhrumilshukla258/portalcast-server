@@ -7,7 +7,9 @@
 //!   POST /security/unban    {ip}                                              -> {"had": bool}
 //!   GET  /security/bans                                                       -> [{ip, until, reason}]
 //!   POST /settings/changed  (Admin › Settings saved: read them again)         -> 204
+//!   GET  /access-log        lines for requests answered in Rust, streamed (access_log.rs)
 
+use crate::access_log::AccessLog;
 use crate::body::{self, Body};
 use crate::security::{Event, Security};
 use bytes::Bytes;
@@ -27,6 +29,7 @@ pub struct Control {
     pub token: HeaderValue,
     /// Woken when Node says a setting changed.
     pub settings_changed: Arc<Notify>,
+    pub access_log: Arc<AccessLog>,
 }
 
 /// Where Node reaches the control socket.
@@ -144,6 +147,14 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
             json(&serde_json::json!({ "had": security.unban(&ip) }))
         }
         (Method::GET, "/security/bans") => json(&security.list_bans()),
+        (Method::GET, "/access-log") => {
+            let mut response = Response::new(control.access_log.follow());
+            response.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            );
+            response
+        }
         (Method::POST, "/settings/changed") => {
             control.settings_changed.notify_one();
             status(StatusCode::NO_CONTENT)

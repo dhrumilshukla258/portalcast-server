@@ -38,6 +38,11 @@ fn start_with(env: &[(&str, &str)]) -> Front {
         .env_remove("TLS_CERT_PATH")
         .env_remove("TLS_KEY_PATH")
         .env_remove("TRUSTED_PROXIES")
+        // No web app unless a test gives one: the stand-in answers every path.
+        .env(
+            "PORTALCAST_PUBLIC",
+            std::env::temp_dir().join("pc-front-no-web-app"),
+        )
         .env(
             "SQLITE_DB_PATH",
             std::env::temp_dir().join(format!("pc-front-{port}")),
@@ -227,5 +232,73 @@ X-Portalcast-Gate: banned
         json_body(&answer)["headers"]
             .get("x-portalcast-gate")
             .is_none()
+    );
+}
+
+#[test]
+fn the_web_app_is_answered_here_and_logged_to_node() {
+    let public = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/public");
+    let front = start_with(&[("PORTALCAST_PUBLIC", public.to_str().unwrap())]);
+    let page = exchange(
+        front.port,
+        "GET /movies/1?password=secret HTTP/1.1
+",
+        "",
+    );
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("content-security-policy:"), "{page}");
+    assert!(page.contains("<div id=\"root\">"), "{page}");
+    let file = exchange(
+        front.port,
+        "GET /assets/index-AbCdEf12.js HTTP/1.1
+",
+        "",
+    );
+    assert!(
+        file.contains("cache-control: public, max-age=31536000, immutable"),
+        "{file}"
+    );
+    // Node still answers its own routes, missing files and other methods.
+    for request in [
+        "GET /api/v2/movies HTTP/1.1
+",
+        "GET /missing.js HTTP/1.1
+",
+        "POST / HTTP/1.1
+",
+    ] {
+        let echo = json_body(&exchange(front.port, request, ""));
+        assert!(
+            echo["headers"]["x-portalcast-front"].is_string(),
+            "{request}: {echo}"
+        );
+    }
+    // Node logs what the front door answered, password masked.
+    let mut lines = serde_json::Value::Null;
+    for _ in 0..50 {
+        lines = json_body(&exchange(
+            front.port,
+            "GET /api/test/access-log HTTP/1.1
+",
+            "",
+        ));
+        if lines.as_array().is_some_and(|l| l.len() >= 2) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let lines: Vec<&str> = lines
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap())
+        .collect();
+    assert!(
+        lines[0].starts_with("127.0.0.1: GET /movies/1?password=*** --> 200 ("),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].starts_with("127.0.0.1: GET /assets/index-AbCdEf12.js --> 200 ("),
+        "{lines:?}"
     );
 }

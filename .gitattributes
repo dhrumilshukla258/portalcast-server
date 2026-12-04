@@ -2,3 +2,5 @@
 *.sh text eol=lf
 *.service text eol=lf
 packaging/linux/* text eol=lf
+# Web app fixtures: compared byte for byte (rust/tests/cases/gen-web-app.ts).
+rust/tests/cases/public/** -text
