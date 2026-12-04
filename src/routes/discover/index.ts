@@ -254,8 +254,15 @@ async function viewerCastBoost(request: any): Promise<Map<number, number> | unde
   const key = `${user.userId}:${profileId}`;
   const have = castBoosts.get(key);
   if (have && Date.now() - have.at < 10 * 60_000) return have.boost;
+  // The profile's last 200 titles, the 20 most recent counting four times: what they are
+  // watching now leads the People rows, what they watched before still lifts.
   const rows = await recentProgress(user.userId, profileId, 200);
-  const boost = await peopleOfTitles(rows.flatMap((r) => contentIdsOf(r)));
+  const [all, recent] = await Promise.all([
+    peopleOfTitles(rows.flatMap((r) => contentIdsOf(r))),
+    peopleOfTitles(rows.slice(0, 20).flatMap((r) => contentIdsOf(r))),
+  ]);
+  const boost = new Map(all);
+  for (const [id, n] of recent) boost.set(id, (boost.get(id) ?? 0) + 3 * n);
   if (castBoosts.size > 500) castBoosts.clear();
   castBoosts.set(key, { at: Date.now(), boost });
   return boost;
