@@ -1,6 +1,13 @@
 # Rust server plan
 
-Status: draft for the owner (2026-12-04). Nothing is built yet.
+Status (2026-12-04): approved. Phase 0 (the front door) is written and tested, on beta.
+
+The model is Coplan's server (coplan-events-server), which went the same way from Node to Rust:
+a Rust front that served the web UI and forwarded everything else to Node, then the SQLite layer,
+then a parity check of every answer against Node, then the routes group by group until Node was
+retired. We reuse its choices: hyper without a framework, rusqlite with bundled SQLite, mimalloc
+on the static musl build, `unsafe` forbidden, the portable toolchain under `.cache/rust` with Zig
+as the C compiler, and its release profile.
 
 Goal: the PortalCast server becomes one Rust program. The move happens one area at a time, and
 nobody who runs PortalCast has to do anything: same data folder, same database, same logins,
@@ -69,8 +76,9 @@ Latest stable Rust, pinned in `rust-toolchain.toml`, edition 2024. The list of l
 
 | Need | Crate |
 |---|---|
-| runtime / HTTP | `tokio`, `hyper`, `axum`, `tower-http` (compression, static files, timeouts) |
-| SQLite | `rusqlite` (bundled SQLite) on a small blocking pool; prepared statements; plain SQL migrations |
+| runtime / HTTP | `tokio`, `hyper` + `hyper-util` directly (no framework, as Coplan): our own route table, limits and static files |
+| SQLite | `rusqlite` (bundled SQLite): one writer and read-only readers on the blocking pool, as Coplan; prepared statements; plain SQL migrations |
+| allocator | `mimalloc` on the static musl build (musl's own kept freed memory, measured on Coplan) |
 | outbound HTTP / stream proxy | `hyper-util` client (streams), `reqwest` with rustls (APIs) |
 | JSON / XML | `serde`, `serde_json`, `quick-xml` (XMLTV) |
 | crypto | `hmac`, `sha2`, `pbkdf2`, `aes-gcm`, `rand`; `jsonwebtoken` only for checking Google ID tokens |
@@ -88,7 +96,8 @@ the typed-array workarounds JS needs.
 
 ## Where the code lives
 
-Recommended: a `rust/` folder (a Cargo workspace) inside **portalcast-server**, not a new repo.
+A `rust/` folder inside **portalcast-server**, not a new repo: `Cargo.toml` at the root, sources
+in `rust/src`, tests in `rust/tests` (as Coplan; split into workspace crates when it grows).
 
 - Beta and main, releases, the ghcr image and the issue tracker stay as they are.
 - Every beta tag ships both halves at matching versions.
@@ -128,11 +137,23 @@ Total: roughly 35-40k lines of Rust, close to today's size.
   - Approve the `rust/` folder.
   - Each phase's beta on the NAS and TV, as today.
 
-## First step if approved
+## Phase 0: the front door (done, 2026-12-04)
 
-Phase 0 on beta:
-- `rust/` workspace with the front-door binary.
-- A Dockerfile stage that builds it.
-- Node moved behind it.
-- Shadow plumbing in place but not yet used.
-- Numbers for the added time per request and the memory.
+- `portalcast` (rust/src/front.rs) holds `PORT` on all addresses, starts `node dist/server.js`
+  with a fresh token, waits for `/api/health`, and streams every request to it. Node listens on
+  a Unix socket in a private folder (loopback on Windows) and exits when the front door's stdin
+  pipe closes; if Node exits, the front door exits.
+- Node sees the real client address: `x-portalcast-peer`, believed only with this start's
+  `x-portalcast-front` token (src/infra/frontDoor.ts); clients' copies are removed. Rate limits,
+  bans, the security log, `TRUSTED_PROXIES` and socket.io's device list work as before.
+- WebSocket upgrades (socket.io) pass through as a byte pipe.
+- `TLS_CERT_PATH` set: Node keeps the port and serves HTTPS, as before (TLS moves to Rust later).
+- Native packages and `npm start` run Node alone, unchanged.
+- Docker: a `rust:1.100.1-alpine` stage builds the static binary; `CMD ["/app/portalcast"]`.
+  `command: ["node", "dist/server.js"]` in a compose file runs Node alone as before.
+- Tests: rust/tests/front.rs runs the real binary against a stand-in Node (address, forged
+  headers, bodies, streaming, upgrade); test/front-door.test.ts checks Node's side.
+- To measure on the NAS beta: added time per request, front door memory (Coplan's: 7 MiB).
+
+Next in Phase 0: the web app files served by Rust (Coplan's public_web.rs is the model), checked
+side by side against Node; then Phase 1.

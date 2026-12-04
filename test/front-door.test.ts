@@ -1,0 +1,42 @@
+// Behind the Rust front door (infra/frontDoor.ts): the client address it names is believed only
+// from its own side of the socket with this start's token, and its headers never reach a route.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { IncomingMessage } from "http";
+
+const TOKEN = "a".repeat(64);
+process.env.PORTALCAST_FRONT_TOKEN = TOKEN;
+// Required after the token is set: the module reads it once when it loads.
+const { frontDoorPeer, behindFrontDoor } = require("../src/infra/frontDoor") as typeof import("../src/infra/frontDoor");
+
+function req(headers: Record<string, string>, remoteAddress: string | undefined): IncomingMessage {
+  return { headers: { ...headers }, socket: { remoteAddress } } as unknown as IncomingMessage;
+}
+
+test("the token turns the front door on", () => {
+  assert.equal(behindFrontDoor, true);
+});
+
+test("the front door's peer is believed over its socket or loopback, with the token", () => {
+  for (const remote of [undefined, "127.0.0.1", "::1", "::ffff:127.0.0.1"]) {
+    const r = req({ "x-portalcast-front": TOKEN, "x-portalcast-peer": "203.0.113.9" }, remote);
+    assert.equal(frontDoorPeer(r), "203.0.113.9", String(remote));
+    assert.equal(r.headers["x-portalcast-front"], undefined);
+    assert.equal(r.headers["x-portalcast-peer"], undefined);
+  }
+});
+
+test("a wrong token, another host or a malformed address is not believed", () => {
+  assert.equal(frontDoorPeer(req({ "x-portalcast-front": "b".repeat(64), "x-portalcast-peer": "203.0.113.9" }, undefined)), null);
+  assert.equal(frontDoorPeer(req({ "x-portalcast-front": "short", "x-portalcast-peer": "203.0.113.9" }, undefined)), null);
+  assert.equal(frontDoorPeer(req({ "x-portalcast-front": TOKEN, "x-portalcast-peer": "203.0.113.9" }, "192.168.1.5")), null);
+  assert.equal(frontDoorPeer(req({ "x-portalcast-front": TOKEN, "x-portalcast-peer": "not-an-ip" }, undefined)), null);
+  assert.equal(frontDoorPeer(req({ "x-portalcast-peer": "203.0.113.9" }, undefined)), null);
+});
+
+test("the headers are dropped even when not believed", () => {
+  const r = req({ "x-portalcast-front": "forged", "x-portalcast-peer": "10.0.0.1" }, "192.168.1.5");
+  frontDoorPeer(r);
+  assert.equal(r.headers["x-portalcast-front"], undefined);
+  assert.equal(r.headers["x-portalcast-peer"], undefined);
+});

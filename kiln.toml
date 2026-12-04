@@ -6,9 +6,13 @@
 name = "portalcast-server"
 
 [toolchains]
+rust = "1.100.1-1"                # the Rust front door (rust/, docs/rust-server-plan.md)
 node = "26.14.0-1"                # per host: node-26.14.0-1-<host triple> (nodejs.org, SHASUMS256-checked)
 portalcast-server-npm = "1"       # every tarball in package-lock.json (linux x64 glibc), as npm's cache
 sqlite3-napi6 = "6.0.1"           # sqlite3-v6.0.1-napi-v6-linux-x64.tar.gz (GitHub release, sha256 = its published digest)
+
+[inputs]
+cargo = "Cargo.lock"              # every crate, vaulted by rumble from this lockfile
 
 [platform.linux]
 needs = ["linux"]
@@ -41,3 +45,14 @@ npm_config_fund = "false"
 
 # A new package-lock.json needs portalcast-server-npm-2; a new sqlite3 version needs its
 # napi-v6 linux-x64 prebuild vaulted. Ask rumble.
+
+# The Rust server binary (Cargo.toml at the root, sources in rust/src). The warm target folder
+# stays on the worker between jobs; never clean it.
+[platform.rust-linux]
+needs = ["linux"]
+toolchains = ["rust", "node"]     # node: rust/tests/front.rs runs a stand-in Node server
+path = ["${toolchain.node}/bin"]
+rustc_cache = true
+build = "cargo build --release --locked"
+test.host = "cargo test --locked --no-fail-fast"
+outputs = ["target/release/portalcast"]

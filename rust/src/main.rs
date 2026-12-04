@@ -1,0 +1,10 @@
+//! The PortalCast server in Rust (docs/rust-server-plan.md). Phase 0: the front door. It holds
+//! the public port and forwards every request to the Node server it starts as a child; areas
+//! move from Node to Rust one at a time behind it.
+
+mod body;
+mod front;
+
+fn main() -> std::process::ExitCode {
+    front::run()
+}

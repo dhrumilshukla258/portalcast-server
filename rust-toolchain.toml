@@ -1,0 +1,5 @@
+# The Rust toolchain for the server binary; kiln pins the same version (kiln.toml).
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

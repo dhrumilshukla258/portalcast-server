@@ -6,8 +6,11 @@ import { ConfigProfile } from "@/models/ConfigProfile";
 import { Token } from "@/models/Token";
 import { logger } from "@/infra/logger";
 import { slotFor, setActiveSlot } from "@/config/profileSlots";
+import { behindFrontDoor, frontDoorSocket, frontDoorTls } from "@/infra/frontDoor";
 
 function buildTlsConfig() {
+  // Behind the Rust front door it terminates HTTPS; we speak plain HTTP on loopback.
+  if (behindFrontDoor) return undefined;
   const cert = process.env.TLS_CERT_PATH;
   const key = process.env.TLS_KEY_PATH;
   if (!cert || !key) return undefined;
@@ -21,11 +24,14 @@ function buildTlsConfig() {
 
 const tlsConfig = buildTlsConfig();
 
-export const serverProtocol: "http" | "https" = tlsConfig ? "https" : "http";
+export const serverProtocol: "http" | "https" = tlsConfig || frontDoorTls ? "https" : "http";
 
 export const serverConfig = {
-  host: "0.0.0.0",
-  port: Number(process.env.PORT) || 3000,
+  // Behind the Rust front door only it may reach us: its Unix socket (hapi takes a path as the
+  // port), or loopback on Windows. It holds the public port.
+  ...(frontDoorSocket
+    ? { port: frontDoorSocket }
+    : { host: behindFrontDoor ? "127.0.0.1" : "0.0.0.0", port: Number(process.env.PORT) || 3000 }),
   ...(tlsConfig ? { tls: tlsConfig } : {}),
   routes: {
     // ETag exposed so cross-origin clients (the Tizen build) can revalidate

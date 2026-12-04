@@ -20,6 +20,15 @@ RUN --mount=type=secret,id=opensubtitles_key,required=false \
 RUN node packaging/runtime-modules.mjs /app/runtime_modules
 
 # ─────────────────────────────────────────────────────────────────────────────
+# The Rust front door (rust/, docs/rust-server-plan.md): a static musl binary that holds the
+# port and starts Node behind it.
+FROM rust:1.100.1-alpine AS rust
+WORKDIR /src
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY rust ./rust
+RUN cargo build --release --locked && cp target/release/portalcast /portalcast
+
+# ─────────────────────────────────────────────────────────────────────────────
 
 FROM node:26-alpine
 
@@ -33,6 +42,7 @@ COPY --from=builder /app/dist/server.js ./dist/server.js
 COPY --from=builder /app/runtime_modules ./node_modules
 COPY --from=builder /app/public ./public
 COPY package.json ./
+COPY --from=rust /portalcast ./portalcast
 
 # Node's sqlite3 driver runs queries on libuv's threadpool, shared with every
 # other async I/O op on the process — the default size (4) is easily saturated
@@ -43,4 +53,6 @@ COPY package.json ./
 ENV UV_THREADPOOL_SIZE=16
 
 ENTRYPOINT []
-CMD ["node", "dist/server.js"]
+# The front door starts `node dist/server.js` behind it (with TLS_CERT_PATH set, Node keeps the
+# port and serves HTTPS itself). To run Node alone as before: command: ["node", "dist/server.js"]
+CMD ["/app/portalcast"]

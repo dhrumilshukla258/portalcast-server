@@ -1,0 +1,54 @@
+# The PortalCast server in Rust (docs/rust-server-plan.md). It grows beside the Node code in
+# src/, area by area: today `portalcast` is the front door that holds the public port and
+# forwards everything to the Node server it starts. Sources live in rust/src.
+# Each crate's reason is in docs/rust-dependencies.md; a crate is added in the commit whose
+# code uses it (Cargo warns about unused ones).
+[package]
+name = "portalcast"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+
+[[bin]]
+name = "portalcast"
+path = "rust/src/main.rs"
+
+[[test]]
+name = "front"
+path = "rust/tests/front.rs"
+
+[dependencies]
+tokio = { version = "1.54", features = [
+  "rt-multi-thread",
+  "net",
+  "io-util",
+  "process",
+  "signal",
+  "time",
+  "macros",
+  "fs",
+] }
+hyper = { version = "1", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+serde_json = "1"
+getrandom = "0.4.3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# As Coplan: no cross-crate LTO, parallel code units and incremental builds keep a one-line
+# change fast to rebuild; panic = abort and stripped symbols keep the static binary small.
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+incremental = true
+panic = "abort"
+strip = true

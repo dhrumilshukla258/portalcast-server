@@ -3,6 +3,7 @@ import { Server as SocketIOServer, Socket } from "socket.io";
 import { Server } from "http";
 import { logger, setLogBroadcaster } from "@/infra/logger";
 import { verifyJWT } from "@/auth/jwt";
+import { frontDoorPeer } from "@/infra/frontDoor";
 import type { PortalRequestEvent } from "@/services/RequestMetrics";
 
 interface Device {
@@ -34,6 +35,8 @@ class SocketService {
 
     this.io.on("connection", (socket: Socket) => {
       logger.info(`[Socket] New connection: ${socket.id}`);
+      // Behind the Rust front door the handshake comes from loopback; it names the real client.
+      const peer = frontDoorPeer(socket.request) ?? socket.handshake.address;
 
       socket.on(
         "register",
@@ -53,7 +56,7 @@ class SocketService {
             socketId: socket.id,
             name: data.name,
             type: data.type,
-            ip: socket.handshake.address,
+            ip: peer,
           };
 
           this.devices.set(socket.id, device);

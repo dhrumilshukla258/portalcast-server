@@ -12,6 +12,7 @@
 //   TRUSTED_PROXIES=10.0.0.5,172.18.0.0/16   explicit addresses or CIDRs
 
 import { setting } from "@/config/settings";
+import { frontDoorTls } from "@/infra/frontDoor";
 import type { Request } from "@hapi/hapi";
 import net from "net";
 
@@ -101,7 +102,8 @@ export function clientIp(request: Request): string {
 
 /** True when the request reached us over HTTPS (directly or via a trusted proxy). */
 export function isSecureRequest(request: Request): boolean {
-  if (request.server.info.protocol === "https") return true;
+  // Our own TLS, or the Rust front door's (then the server itself speaks plain HTTP on loopback).
+  if (request.server.info.protocol === "https" || frontDoorTls) return true;
   const remote = normalizeIp(request.info.remoteAddress || "");
   if (!trustedProxiesConfigured() || !isTrustedProxy(remote)) return false;
   const proto = request.headers["x-forwarded-proto"];

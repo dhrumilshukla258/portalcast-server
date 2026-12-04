@@ -57,3 +57,6 @@ database.db
 database.db-*
 database.sqlite
 /catalog/
+
+# Rust build output (local builds use .cache/rust/target outside the repo)
+/target/

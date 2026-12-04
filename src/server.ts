@@ -24,6 +24,7 @@ import { backupDatabase } from "./services/backup";
 import { refreshChannelLogos, resolveTmdbChannelLogos } from "./content/channels";
 import "dotenv/config";
 import { clientIp, isSecureRequest } from "./infra/clientIp";
+import { registerFrontDoor, stopWithFrontDoor } from "./infra/frontDoor";
 import { suspiciousRequestReason } from "./infra/requestHygiene";
 import { recordFromRequest, isBanned, purgeOld as purgeOldSecurityEvents } from "./services/SecurityEvents";
 import { purgeRefreshTokens } from "./services/RefreshTokens";
@@ -174,6 +175,8 @@ const init = async () => {
   });
 
   serverManager.setServer(server);
+  // Before every other onRequest step: rate limits and the security log need the real address.
+  registerFrontDoor(server);
 
   server.route({
     method: "GET",
@@ -527,6 +530,7 @@ const init = async () => {
   });
 
   await server.start();
+  stopWithFrontDoor();
   startJobs();
   startPortalHealth();
 
