@@ -687,12 +687,15 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
 /// The largest body a route answered here reads (the sign-in routes' bodies are small); a
 /// bigger one goes to Node untouched.
 const MAX_ANSWERED_BODY: usize = 64 * 1024;
-const ANSWERED: [&str; 4] = [
+const ANSWERED: [&str; 5] = [
     "/api/auth/login",
     "/api/auth/refresh",
     "/api/auth/logout",
     "/api/auth/device/poll",
+    "/api/auth/device/code",
 ];
+/// Routes that take no body: the TV's apps post them empty.
+const ANSWERED_EMPTY: [&str; 1] = ["/api/auth/device/code"];
 
 /// Whether this request goes to a route answered here: a POST to one of them with a JSON body
 /// of known, small length, from a caller without a valid token (whose Home version only Node
@@ -731,7 +734,12 @@ fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
     let signed_in = secret
         .check_bearer(authorization, crate::time::now_ms() / 1000)
         .is_some();
-    json && length
+    // No body at all (no length, or 0), and nothing saying it is anything but JSON.
+    let empty = ANSWERED_EMPTY.contains(&parts.uri.path())
+        && h.get(header::CONTENT_LENGTH)
+            .is_none_or(|v| v.as_bytes() == b"0")
+        && (json || !h.contains_key(header::CONTENT_TYPE));
+    ((json && length) || empty)
         && !signed_in
         && !h.contains_key(header::CONTENT_ENCODING)
         && !h.contains_key(header::TRANSFER_ENCODING)
@@ -752,7 +760,11 @@ async fn answer_here(
     if text.contains("__proto__") || text.contains("constructor") || text.contains("prototype") {
         return None;
     }
-    let body: serde_json::Value = serde_json::from_str(text).ok()?;
+    let body: serde_json::Value = if text.is_empty() {
+        serde_json::Value::Object(serde_json::Map::new())
+    } else {
+        serde_json::from_str(text).ok()?
+    };
     if !body.is_object() {
         return None;
     }
@@ -761,7 +773,13 @@ async fn answer_here(
     let path = parts.uri.path().to_string();
     let ip = seen.ip.clone();
     let now_ms = crate::time::now_ms();
-    let login_config = crate::auth::LoginConfig::from(&state.security.settings());
+    let settings = state.security.settings();
+    let login_config = crate::auth::LoginConfig::from(&settings);
+    let origin = crate::auth::public_origin(settings.text("publicBaseUrl"));
+    if path == "/api/auth/device/code" && origin.is_none() {
+        // The address comes from the request then: Node works it out.
+        return None;
+    }
     let outcome = tokio::task::spawn_blocking(move || {
         let ctx = crate::auth::Context {
             secret: &secret,
@@ -777,6 +795,8 @@ async fn answer_here(
             crate::auth::refresh(&mut conn, &ctx, &body)
         } else if path == "/api/auth/device/poll" {
             crate::auth::poll(&mut conn, &ctx, &body)
+        } else if let (true, Some(origin)) = (path == "/api/auth/device/code", &origin) {
+            crate::auth::device_code(&conn, &ctx, origin)
         } else {
             Some(crate::auth::logout(&conn, &ctx, &body))
         }

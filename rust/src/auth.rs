@@ -527,6 +527,67 @@ pub fn login(
     })
 }
 
+/// publicUrl.ts getPublicOrigin when PUBLIC_BASE_URL / Admin › Settings gives the address:
+/// its scheme and host (port only when not the default). None when unset, not a URL, or not
+/// http(s): then Node works the address out from the request, so it answers.
+pub fn public_origin(configured: &str) -> Option<String> {
+    if configured.is_empty() {
+        return None;
+    }
+    let url = url::Url::parse(configured).ok()?;
+    let scheme = url.scheme();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let host = url.host_str()?;
+    Some(match url.port() {
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
+    })
+}
+
+/// auth.ts generateUserCode: six readable characters, a dash after the third.
+fn user_code() -> String {
+    const CHARS: &[u8] = b"ABCDEFGHIJKLMNPQRSTUVWXYZ23456789";
+    let mut code = String::with_capacity(7);
+    while code.len() < 7 {
+        let mut byte = [0u8; 1];
+        getrandom::fill(&mut byte).expect("the system's random source");
+        // Uniform, as crypto.randomInt: bytes past the last whole round are drawn again.
+        if usize::from(byte[0]) >= CHARS.len() * (256 / CHARS.len()) {
+            continue;
+        }
+        if code.len() == 3 {
+            code.push('-');
+        }
+        code.push(char::from(CHARS[usize::from(byte[0]) % CHARS.len()]));
+    }
+    code
+}
+
+/// POST /api/auth/device/code: a TV starting to pair. It shows the code (and a QR code of the
+/// address) for five minutes and polls until someone signed in approves it.
+pub fn device_code(conn: &Connection, ctx: &Context, origin: &str) -> Option<Outcome> {
+    let device_code = random_uuid();
+    let code = user_code();
+    let now = sequelize_date(ctx.now_ms);
+    conn.execute(
+        "INSERT INTO device_codes (deviceCode, userCode, status, expiresAt, createdAt, updatedAt) VALUES (?1, ?2, 'pending', ?3, ?4, ?4)",
+        params![device_code, code.replace('-', ""), sequelize_date(ctx.now_ms + 5 * 60 * 1000), now],
+    )
+    .ok()?;
+    let url = format!("{origin}/#/verify?code={code}");
+    Some(reply(
+        StatusCode::OK,
+        object(&[
+            ("deviceCode", Some(device_code.into())),
+            ("userCode", Some(code.into())),
+            ("verificationUrl", Some(url.into())),
+            ("expiresIn", Some(300.into())),
+        ]),
+    ))
+}
+
 /// POST /api/auth/device/poll with this JSON body: the TV asking whether its pairing code was
 /// approved. Once it is, the TV gets its tokens (a TV session) and the code is used up.
 pub fn poll(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Outcome> {
@@ -973,9 +1034,54 @@ mod tests {
         }
     }
 
+    /// A random pairing value by its shape, as gen-auth-pairing.ts writes it.
+    fn shape(v: &str) -> String {
+        let readable = |c: char| (c.is_ascii_uppercase() && c != 'O') || ('2'..='9').contains(&c);
+        let b: Vec<char> = v.chars().collect();
+        let uuid = b.len() == 36
+            && b.iter().enumerate().all(|(i, c)| {
+                if [8, 13, 18, 23].contains(&i) {
+                    *c == '-'
+                } else {
+                    c.is_ascii_digit() || ('a'..='f').contains(c)
+                }
+            })
+            && b[14] == '4'
+            && "89ab".contains(b[19]);
+        if uuid {
+            "<uuid>".into()
+        } else if b.len() == 7
+            && b[3] == '-'
+            && b.iter().enumerate().all(|(i, c)| i == 3 || readable(*c))
+        {
+            "<user code>".into()
+        } else if b.len() == 6 && b.iter().all(|c| readable(*c)) {
+            "<user code, plain>".into()
+        } else {
+            v.into()
+        }
+    }
+
+    #[test]
+    fn public_origins_read_as_node_reads_them() {
+        assert_eq!(
+            public_origin("https://Play.Example.org:443/x?y#z").as_deref(),
+            Some("https://play.example.org")
+        );
+        assert_eq!(
+            public_origin("http://[::1]:3010").as_deref(),
+            Some("http://[::1]:3010")
+        );
+        assert_eq!(public_origin(""), None);
+        assert_eq!(public_origin("ftp://x.org"), None);
+        for _ in 0..200 {
+            assert_eq!(shape(&user_code()), "<user code>");
+        }
+    }
+
     /// Every case in rust/tests/cases/auth-pairing.json (gen-auth-pairing.ts).
     #[test]
-    fn pairing_poll_matches_node() {
+    fn pairing_matches_node() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
         let data: Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("auth-pairing.json")).unwrap())
@@ -1012,7 +1118,35 @@ mod tests {
                 now_ms,
                 ip,
             };
-            let outcome = poll(&mut conn, &ctx, &case["body"]).expect(name);
+            let outcome = if case["path"].as_str().unwrap().ends_with("/code") {
+                let origin = public_origin(
+                    case.get("publicBaseUrl")
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                );
+                if case.get("leftToNode").and_then(Value::as_bool) == Some(true) {
+                    assert_eq!(origin, None, "{name}");
+                    continue;
+                }
+                device_code(&conn, &ctx, &origin.expect(name)).expect(name)
+            } else {
+                poll(&mut conn, &ctx, &case["body"]).expect(name)
+            };
+            let given: Vec<String> = case["codes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|c| {
+                    [
+                        c["deviceCode"].as_str().unwrap().to_string(),
+                        c["userCode"].as_str().unwrap().to_string(),
+                    ]
+                })
+                .collect();
+            let shaped = |v: Value| match v.as_str() {
+                Some(t) if !given.iter().any(|g| g == t) => Value::from(shape(t)),
+                _ => v,
+            };
             let want = &case["answer"];
             assert_eq!(
                 outcome.status.as_u16() as u64,
@@ -1037,7 +1171,12 @@ mod tests {
                         m.insert("keys".into(), order(text, user).into());
                         Value::Object(m)
                     }
-                    other => other.clone(),
+                    Value::String(t) if k == "verificationUrl" => {
+                        let code = parsed["userCode"].as_str().unwrap();
+                        assert_eq!(shape(code), "<user code>", "{name}");
+                        Value::from(t.replace(&format!("code={code}"), "code=<user code>"))
+                    }
+                    other => shaped(other.clone()),
                 };
                 body.insert(k.clone(), n);
             }
@@ -1051,7 +1190,7 @@ mod tests {
                 .unwrap()
                 .query_map([], |r| {
                     Ok(serde_json::json!({
-                        "deviceCode": r.get::<_, String>(0)?, "userCode": r.get::<_, Option<String>>(1)?, "userId": r.get::<_, Option<i64>>(2)?,
+                        "deviceCode": shaped(r.get::<_, String>(0)?.into()), "userCode": shaped(r.get::<_, Option<String>>(1)?.into()), "userId": r.get::<_, Option<i64>>(2)?,
                         "status": r.get::<_, Option<String>>(3)?, "expiresIn": secs(r.get(4)?), "createdAt": when(r.get(5)?), "updatedAt": when(r.get(6)?),
                     }))
                 })

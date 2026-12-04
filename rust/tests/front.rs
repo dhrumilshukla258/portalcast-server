@@ -726,3 +726,79 @@ fn portalcast_date(from_now_ms: u64) -> String {
         ms % 1000
     )
 }
+
+#[test]
+fn a_tv_gets_its_pairing_code_here() {
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).unwrap();
+    let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let front = start_with(&[
+        ("JWT_SECRET", secret.as_str()),
+        ("PUBLIC_BASE_URL", "https://tv.example.org/"),
+    ]);
+    assert_eq!(
+        json_body(&exchange(front.port, "GET /test/stamp HTTP/1.1\r\n", ""))["status"],
+        204
+    );
+    // As the TV app sends it: no body, no content type.
+    let got = exchange(
+        front.port,
+        "POST /api/auth/device/code HTTP/1.1\r\nContent-Length: 0\r\n",
+        "",
+    );
+    assert!(
+        got.starts_with("HTTP/1.1 200") && !got.contains("x-from: fake-node"),
+        "{got}"
+    );
+    let answer = json_body(&got);
+    let code = answer["userCode"].as_str().unwrap();
+    assert_eq!(
+        answer["verificationUrl"],
+        format!("https://tv.example.org/#/verify?code={code}")
+    );
+    assert_eq!(answer["expiresIn"], 300);
+    let conn = rusqlite::Connection::open(front.data.join("database.db")).unwrap();
+    let (stored, status): (String, String) = conn
+        .query_row(
+            "SELECT userCode, status FROM device_codes WHERE deviceCode = ?1",
+            [answer["deviceCode"].as_str().unwrap()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (stored, status.as_str()),
+        (code.replace('-', ""), "pending")
+    );
+    // The TV's next poll is answered here too.
+    let poll = exchange(
+        front.port,
+        "POST /api/auth/device/poll HTTP/1.1\r\nContent-Type: application/json\r\n",
+        &format!(
+            r#"{{"deviceCode":"{}"}}"#,
+            answer["deviceCode"].as_str().unwrap()
+        ),
+    );
+    assert_eq!(json_body(&poll), serde_json::json!({ "status": "pending" }));
+    // A body that is not JSON goes to Node.
+    let odd = exchange(
+        front.port,
+        "POST /api/auth/device/code HTTP/1.1\r\nContent-Type: text/plain\r\n",
+        "hello",
+    );
+    assert!(odd.contains("x-from: fake-node"), "{odd}");
+}
+
+#[test]
+fn without_a_public_address_node_makes_the_pairing_code() {
+    let front = start_with(&[("JWT_SECRET", "e2e-only-no-public-url-0123456789abcdef")]);
+    assert_eq!(
+        json_body(&exchange(front.port, "GET /test/stamp HTTP/1.1\r\n", ""))["status"],
+        204
+    );
+    let got = exchange(
+        front.port,
+        "POST /api/auth/device/code HTTP/1.1\r\nContent-Length: 0\r\n",
+        "",
+    );
+    assert!(got.contains("x-from: fake-node"), "{got}");
+}

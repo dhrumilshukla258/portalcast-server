@@ -1,6 +1,7 @@
-// Writes rust/tests/cases/auth-pairing.json: what the TV's pairing poll does
-// (src/routes/account/auth.ts POST /api/auth/device/poll): answers, device_codes and
-// refresh_tokens rows afterwards. rust/src/auth.rs poll() must do the same.
+// Writes rust/tests/cases/auth-pairing.json: what the TV's side of pairing does
+// (src/routes/account/auth.ts POST /api/auth/device/code and /api/auth/device/poll): answers,
+// device_codes and refresh_tokens rows afterwards. rust/src/auth.rs device_code() and poll()
+// must do the same; cases marked leftToNode are ones Rust hands to Node.
 // Run: npx tsx rust/tests/cases/gen-auth-pairing.ts
 // Random parts (device code, user code, tokens) are written by their shape.
 import fs from "fs";
@@ -16,7 +17,7 @@ const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z
 
 type User = { id: number; email: string | null; name: string | null; role: string | null; isActive: boolean | null; avatarUrl?: string | null };
 type Code = { deviceCode: string; userCode: string; userId: number | null; status: string; expiresIn: number | null };
-type Scenario = { name: string; path: string; publicBaseUrl?: string; headers?: Record<string, string>; users: User[]; codes: Code[]; body: unknown };
+type Scenario = { name: string; path: string; publicBaseUrl?: string; headers?: Record<string, string>; users: User[]; codes: Code[]; body: unknown; leftToNode?: boolean };
 
 const anna: User = { id: 1, email: "anna@example.org", name: "Anna", role: "user", isActive: true, avatarUrl: null };
 const off: User = { id: 2, email: "ben@example.org", name: "Ben", role: "user", isActive: false };
@@ -38,13 +39,23 @@ const scenarios: Scenario[] = [
   { name: "poll marked expired", path: POLL, users: [], codes: [code("expired", 200)], body: { deviceCode: "dev-1" } },
   { name: "poll other status", path: POLL, users: [], codes: [code("odd", 200)], body: { deviceCode: "dev-1" } },
   { name: "poll null expiry", path: POLL, users: [], codes: [code("pending", null)], body: { deviceCode: "dev-1" } },
+  { name: "code with public base url", path: CODE, publicBaseUrl: "https://play.example.org", users: [], codes: [], body: {} },
+  { name: "code with a port, a path and capitals", path: CODE, publicBaseUrl: "http://Tv.Example.org:8080/some/path?q=1#x", users: [], codes: [], body: {} },
+  { name: "code with a default port", path: CODE, publicBaseUrl: "https://tv.example.org:443/", users: [], codes: [], body: {} },
+  { name: "code with an IPv6 address", path: CODE, publicBaseUrl: "http://[::1]:3010", users: [], codes: [], body: {} },
+  { name: "code with credentials in the url", path: CODE, publicBaseUrl: "https://me:pw@tv.example.org", users: [], codes: [], body: {} },
+  { name: "code with spaces around", path: CODE, publicBaseUrl: "  https://tv.example.org  ", users: [], codes: [], body: {} },
+  { name: "code with a body", path: CODE, publicBaseUrl: "https://play.example.org", users: [], codes: [{ ...code("pending", 200) }], body: { anything: 1 } },
+  { name: "code without a public url", path: CODE, headers: { "x-forwarded-proto": "https", "x-forwarded-host": "proxy.example.org" }, users: [], codes: [], body: {}, leftToNode: true },
+  { name: "code with an invalid public url", path: CODE, publicBaseUrl: "not a url", users: [], codes: [], body: {}, leftToNode: true },
+  { name: "code with another scheme", path: CODE, publicBaseUrl: "ftp://tv.example.org", users: [], codes: [], body: {}, leftToNode: true },
 ];
 
 const iso = (ms: number) => new Date(ms).toISOString().replace("T", " ").replace("Z", " +00:00");
 
 async function main() {
   const { initDB, sequelize } = await import("../../../src/db");
-  const { loadSettings, saveSetting } = await import("../../../src/config/settings");
+  const { loadSettings } = await import("../../../src/config/settings");
   await initDB();
   await loadSettings();
   const Hapi = await import("@hapi/hapi");
@@ -57,7 +68,8 @@ async function main() {
   const out = [];
   for (const s of scenarios) {
     for (const t of ["refresh_tokens", "users", "device_codes"]) await run(`DELETE FROM ${t}`);
-    await saveSetting("publicBaseUrl", s.publicBaseUrl ?? "");
+    // Through the environment: Admin › Settings refuses an invalid value, the environment does not.
+    if (s.publicBaseUrl) process.env.PUBLIC_BASE_URL = s.publicBaseUrl; else delete process.env.PUBLIC_BASE_URL;
     const nowMs = Date.now();
     const at = iso(nowMs - 5000);
     for (const u of s.users) {
@@ -87,8 +99,8 @@ async function main() {
 function shape(v: unknown): unknown {
   if (typeof v !== "string") return v;
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v)) return "<uuid>";
-  if (/^[A-HJ-NP-Z2-9]{3}-[A-HJ-NP-Z2-9]{3}$/.test(v)) return "<user code>";
-  if (/^[A-HJ-NP-Z2-9]{6}$/.test(v)) return "<user code, plain>";
+  if (/^[A-NP-Z2-9]{3}-[A-NP-Z2-9]{3}$/.test(v)) return "<user code>";
+  if (/^[A-NP-Z2-9]{6}$/.test(v)) return "<user code, plain>";
   return v;
 }
 function normalizeToken(token: string, nowS: number): unknown {
@@ -104,7 +116,7 @@ function normalizeBody(body: any, nowS: number): unknown {
   for (const [k, v] of Object.entries(body)) {
     if (typeof v === "string" && k.endsWith("Token")) out[k] = normalizeToken(v, nowS);
     else if (k === "user" && v && typeof v === "object") out[k] = { keys: Object.keys(v), ...v };
-    else if (k === "verificationUrl" && typeof v === "string") out[k] = v.replace(/code=[A-HJ-NP-Z2-9]{3}-[A-HJ-NP-Z2-9]{3}$/, "code=<user code>");
+    else if (k === "verificationUrl" && typeof v === "string") out[k] = v.replace(/code=[A-NP-Z2-9]{3}-[A-NP-Z2-9]{3}$/, "code=<user code>");
     else out[k] = shape(v);
   }
   return out;

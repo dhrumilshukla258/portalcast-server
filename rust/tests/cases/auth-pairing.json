@@ -557,6 +557,381 @@
     }
    ],
    "tokensAfter": []
+  },
+  {
+   "name": "code with public base url",
+   "path": "/api/auth/device/code",
+   "publicBaseUrl": "https://play.example.org",
+   "users": [],
+   "codes": [],
+   "body": {},
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "deviceCode",
+      "userCode",
+      "verificationUrl",
+      "expiresIn"
+     ],
+     "deviceCode": "<uuid>",
+     "userCode": "<user code>",
+     "verificationUrl": "https://play.example.org/#/verify?code=<user code>",
+     "expiresIn": 300
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "<uuid>",
+     "userCode": "<user code, plain>",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 300
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "code with a port, a path and capitals",
+   "path": "/api/auth/device/code",
+   "publicBaseUrl": "http://Tv.Example.org:8080/some/path?q=1#x",
+   "users": [],
+   "codes": [],
+   "body": {},
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "deviceCode",
+      "userCode",
+      "verificationUrl",
+      "expiresIn"
+     ],
+     "deviceCode": "<uuid>",
+     "userCode": "<user code>",
+     "verificationUrl": "http://tv.example.org:8080/#/verify?code=<user code>",
+     "expiresIn": 300
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "<uuid>",
+     "userCode": "<user code, plain>",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 300
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "code with a default port",
+   "path": "/api/auth/device/code",
+   "publicBaseUrl": "https://tv.example.org:443/",
+   "users": [],
+   "codes": [],
+   "body": {},
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "deviceCode",
+      "userCode",
+      "verificationUrl",
+      "expiresIn"
+     ],
+     "deviceCode": "<uuid>",
+     "userCode": "<user code>",
+     "verificationUrl": "https://tv.example.org/#/verify?code=<user code>",
+     "expiresIn": 300
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "<uuid>",
+     "userCode": "<user code, plain>",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 300
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "code with an IPv6 address",
+   "path": "/api/auth/device/code",
+   "publicBaseUrl": "http://[::1]:3010",
+   "users": [],
+   "codes": [],
+   "body": {},
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "deviceCode",
+      "userCode",
+      "verificationUrl",
+      "expiresIn"
+     ],
+     "deviceCode": "<uuid>",
+     "userCode": "<user code>",
+     "verificationUrl": "http://[::1]:3010/#/verify?code=<user code>",
+     "expiresIn": 300
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "<uuid>",
+     "userCode": "<user code, plain>",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 300
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "code with credentials in the url",
+   "path": "/api/auth/device/code",
+   "publicBaseUrl": "https://me:pw@tv.example.org",
+   "users": [],
+   "codes": [],
+   "body": {},
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "deviceCode",
+      "userCode",
+      "verificationUrl",
+      "expiresIn"
+     ],
+     "deviceCode": "<uuid>",
+     "userCode": "<user code>",
+     "verificationUrl": "https://tv.example.org/#/verify?code=<user code>",
+     "expiresIn": 300
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "<uuid>",
+     "userCode": "<user code, plain>",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 300
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "code with spaces around",
+   "path": "/api/auth/device/code",
+   "publicBaseUrl": "  https://tv.example.org  ",
+   "users": [],
+   "codes": [],
+   "body": {},
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "deviceCode",
+      "userCode",
+      "verificationUrl",
+      "expiresIn"
+     ],
+     "deviceCode": "<uuid>",
+     "userCode": "<user code>",
+     "verificationUrl": "https://tv.example.org/#/verify?code=<user code>",
+     "expiresIn": 300
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "<uuid>",
+     "userCode": "<user code, plain>",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 300
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "code with a body",
+   "path": "/api/auth/device/code",
+   "publicBaseUrl": "https://play.example.org",
+   "users": [],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "anything": 1
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "deviceCode",
+      "userCode",
+      "verificationUrl",
+      "expiresIn"
+     ],
+     "deviceCode": "<uuid>",
+     "userCode": "<user code>",
+     "verificationUrl": "https://play.example.org/#/verify?code=<user code>",
+     "expiresIn": 300
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    },
+    {
+     "deviceCode": "<uuid>",
+     "userCode": "<user code, plain>",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 300
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "code without a public url",
+   "path": "/api/auth/device/code",
+   "headers": {
+    "x-forwarded-proto": "https",
+    "x-forwarded-host": "proxy.example.org"
+   },
+   "users": [],
+   "codes": [],
+   "body": {},
+   "leftToNode": true,
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "deviceCode",
+      "userCode",
+      "verificationUrl",
+      "expiresIn"
+     ],
+     "deviceCode": "<uuid>",
+     "userCode": "<user code>",
+     "verificationUrl": "https://proxy.example.org/#/verify?code=<user code>",
+     "expiresIn": 300
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "<uuid>",
+     "userCode": "<user code, plain>",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 300
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "code with an invalid public url",
+   "path": "/api/auth/device/code",
+   "publicBaseUrl": "not a url",
+   "users": [],
+   "codes": [],
+   "body": {},
+   "leftToNode": true,
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "deviceCode",
+      "userCode",
+      "verificationUrl",
+      "expiresIn"
+     ],
+     "deviceCode": "<uuid>",
+     "userCode": "<user code>",
+     "verificationUrl": "http://localhost:3000/#/verify?code=<user code>",
+     "expiresIn": 300
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "<uuid>",
+     "userCode": "<user code, plain>",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 300
+    }
+   ],
+   "tokensAfter": []
+  },
+  {
+   "name": "code with another scheme",
+   "path": "/api/auth/device/code",
+   "publicBaseUrl": "ftp://tv.example.org",
+   "users": [],
+   "codes": [],
+   "body": {},
+   "leftToNode": true,
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "deviceCode",
+      "userCode",
+      "verificationUrl",
+      "expiresIn"
+     ],
+     "deviceCode": "<uuid>",
+     "userCode": "<user code>",
+     "verificationUrl": "http://tv.example.org/#/verify?code=<user code>",
+     "expiresIn": 300
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "<uuid>",
+     "userCode": "<user code, plain>",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "now",
+     "updatedAt": "now",
+     "expiresIn": 300
+    }
+   ],
+   "tokensAfter": []
   }
  ]
 }

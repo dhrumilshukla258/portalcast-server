@@ -40,4 +40,4 @@ upgrading hapi/inert; `jwt.json` from `gen-jwt.ts`, after changing jwt.ts; `rout
 `gen-api-envelope.ts`, after changing CORS or security headers; `auth-refresh.json` from
 `gen-auth-refresh.ts`, after changing auth.ts refresh/logout or RefreshTokens.ts;
 `auth-login.json` from `gen-auth-login.ts`, after changing login or password.ts;
-`auth-pairing.json` from `gen-auth-pairing.ts`, after changing the device poll).
+`auth-pairing.json` from `gen-auth-pairing.ts`, after changing the device code or poll).

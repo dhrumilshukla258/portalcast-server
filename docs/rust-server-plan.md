@@ -325,8 +325,14 @@ approved code giving the TV its tokens (a 180-day TV session) and being used up,
 transaction. Checked against 13 situations recorded from Node (gen-auth-pairing.ts). A stored
 date not in Sequelize's own form, or a non-text device code, goes to Node.
 
-Still in Node: making a code (POST /api/auth/device/code, which builds the public address the
-TV shows) and approving one (/api/auth/device/authorize, signed-in).
+Making a code (POST /api/auth/device/code, posted empty by the TV apps) is answered by Rust too
+when the public address is set (PUBLIC_BASE_URL or Admin › Settings, as on the NAS): a
+readable six-character code, five minutes, and the address the TV shows as a QR code. Without
+one, Node answers, since it works the address out from the request's headers. 10 recorded
+situations (gen-auth-pairing.ts, 23 with the poll).
 
-Next in Phase 2: Google and Jellyfin sign-in, the other two pairing routes, then users, profiles
-and user management.
+Still in Node: approving a code (/api/auth/device/authorize). It is signed-in, and signed-in
+answers carry that viewer's X-Home-Version, which only Node knows so far.
+
+Next in Phase 2: Google and Jellyfin sign-in (both need outgoing HTTPS from Rust), then users,
+profiles and user management.
