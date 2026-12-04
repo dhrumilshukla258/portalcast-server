@@ -121,6 +121,23 @@ phase is one or more beta cycles tested on the NAS and the TV before main.
 
 Total: roughly 35-40k lines of Rust, close to today's size.
 
+## After Node is gone: "More like this" (owner, 2026-12-04)
+
+Plot-based recommendations (the idea of Karpathy's 2023 awesome-movies demo), built for
+thousands of viewers. Requests never compute similarity:
+
+- A background build, rerun as titles change: TF-IDF over overview + tagline, plus people
+  (director, writers, cast) and genres, through an inverted index (never every title against
+  every other). New titles are added one at a time.
+- What's kept: each title's top ~30 neighbours as packed ids (100k titles x 30 x 4 B, about
+  12 MB), also saved to a file so a restart doesn't rebuild. The vectors are dropped after
+  the build.
+- A title's "More like this" is a lookup; a personal Home row merges the neighbour lists of
+  the viewer's recent titles, blended with what people watch, cached by the Home version.
+- No external API (other installs, privacy). A local embedding model only if TF-IDF falls
+  short, as an Admin setting that's off by default.
+- Measured before it ships: build time on the NAS, resident memory, request p50/p95.
+
 ## Rules every phase keeps
 
 - **Clients:** no client changes are needed. If an area finds a bug it wants to fix, the fix ships as a normal, separately tested change in every client.
