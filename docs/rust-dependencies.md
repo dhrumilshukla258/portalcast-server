@@ -36,4 +36,6 @@ Shared cases: where Rust ports a Node rule, a case file generated from the Node 
 `gen-hygiene.ts`: run `npx tsx rust/tests/cases/gen-hygiene.ts` after changing requestHygiene.ts;
 `web-app.json` and the `public/` fixtures from `gen-web-app.ts`, after changing webApp.ts or
 upgrading hapi/inert; `jwt.json` from `gen-jwt.ts`, after changing jwt.ts; `route-gate.json` from
-`gen-route-gate.ts`, after changing auth/routeGate.ts).
+`gen-route-gate.ts`, after changing auth/routeGate.ts; `api-envelope.json` from
+`gen-api-envelope.ts`, after changing CORS or security headers; `auth-refresh.json` from
+`gen-auth-refresh.ts`, after changing auth.ts refresh/logout or RefreshTokens.ts).

@@ -29,9 +29,9 @@ use std::time::SystemTime;
 
 const CSP: &str = "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';";
 /// hapi's `compression.minBytes`.
-const MIN_COMPRESS: usize = 1024;
+pub const MIN_COMPRESS: usize = 1024;
 /// hapi's CORS answer with `additionalExposedHeaders: ["ETag"]`.
-const EXPOSED: &str = "WWW-Authenticate,Server-Authorization,ETag";
+pub const EXPOSED: &str = "WWW-Authenticate,Server-Authorization,ETag";
 
 static HASHED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^assets/[^/]+-[A-Za-z0-9_-]{8,}\.(js|css)$").expect("hashed-asset pattern")
@@ -63,7 +63,7 @@ pub enum Encoding {
 }
 
 impl Encoding {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Encoding::Identity => "identity",
             Encoding::Gzip => "gzip",
@@ -206,24 +206,32 @@ impl Entry {
             Encoding::Identity => self.bytes.clone(),
             Encoding::Gzip => self
                 .gzip
-                .get_or_init(|| {
-                    let mut e =
-                        flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-                    let _ = e.write_all(&self.bytes);
-                    Bytes::from(e.finish().unwrap_or_default())
-                })
+                .get_or_init(|| compress(&self.bytes, encoding))
                 .clone(),
             Encoding::Deflate => self
                 .deflate
-                .get_or_init(|| {
-                    let mut e =
-                        flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-                    let _ = e.write_all(&self.bytes);
-                    Bytes::from(e.finish().unwrap_or_default())
-                })
+                .get_or_init(|| compress(&self.bytes, encoding))
                 .clone(),
         }
     }
+}
+
+/// The bytes as hapi sends them for this encoding (zlib's default level, as Node's).
+pub fn compress(bytes: &[u8], encoding: Encoding) -> Bytes {
+    let out = match encoding {
+        Encoding::Identity => return Bytes::copy_from_slice(bytes),
+        Encoding::Gzip => {
+            let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            let _ = e.write_all(bytes);
+            e.finish()
+        }
+        Encoding::Deflate => {
+            let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            let _ = e.write_all(bytes);
+            e.finish()
+        }
+    };
+    Bytes::from(out.unwrap_or_default())
 }
 
 pub struct WebApp {

@@ -1,0 +1,2093 @@
+{
+ "secret": "test-secret-for-the-parity-cases-only-0123456789",
+ "ip": "127.0.0.1",
+ "rowIp": "198.51.100.7",
+ "cases": [
+  {
+   "name": "no token",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "tokens": {},
+   "rows": [],
+   "path": "/api/auth/refresh",
+   "body": {},
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing refresh token"
+    }
+   },
+   "after": [],
+   "events": []
+  },
+  {
+   "name": "empty token",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "tokens": {},
+   "rows": [],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": ""
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing refresh token"
+    }
+   },
+   "after": [],
+   "events": []
+  },
+  {
+   "name": "null token",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "tokens": {},
+   "rows": [],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": null
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing refresh token"
+    }
+   },
+   "after": [],
+   "events": []
+  },
+  {
+   "name": "zero",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "tokens": {},
+   "rows": [],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": 0
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing refresh token"
+    }
+   },
+   "after": [],
+   "events": []
+  },
+  {
+   "name": "a number",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "tokens": {},
+   "rows": [],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": 5
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [],
+   "events": [
+    {
+     "kind": "refresh_invalid",
+     "userId": null,
+     "path": "/api/auth/refresh",
+     "detail": "invalid"
+    }
+   ]
+  },
+  {
+   "name": "an object",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "tokens": {},
+   "rows": [],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": {
+     "a": 1
+    }
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [],
+   "events": [
+    {
+     "kind": "refresh_invalid",
+     "userId": null,
+     "path": "/api/auth/refresh",
+     "detail": "invalid"
+    }
+   ]
+  },
+  {
+   "name": "garbage",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "tokens": {},
+   "rows": [],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "not.a.token"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [],
+   "events": [
+    {
+     "kind": "refresh_invalid",
+     "userId": null,
+     "path": "/api/auth/refresh",
+     "detail": "invalid"
+    }
+   ]
+  },
+  {
+   "name": "an access token",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "rows": [],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$t"
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "email",
+       "anna@example.org"
+      ],
+      [
+       "role",
+       "user"
+      ]
+     ],
+     "expiresIn": 3600
+    }
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [],
+   "events": [
+    {
+     "kind": "refresh_invalid",
+     "userId": null,
+     "path": "/api/auth/refresh",
+     "detail": "invalid"
+    }
+   ]
+  },
+  {
+   "name": "expired",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$t"
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": -10
+    }
+   },
+   "rows": [
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": -10
+    }
+   ],
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": -10,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "events": [
+    {
+     "kind": "refresh_invalid",
+     "userId": null,
+     "path": "/api/auth/refresh",
+     "detail": "invalid"
+    }
+   ]
+  },
+  {
+   "name": "rotates",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$t"
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "other": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j2"
+      ],
+      [
+       "fam",
+       "famB"
+      ]
+     ],
+     "expiresIn": 777600
+    }
+   },
+   "rows": [
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": null,
+     "expiresIn": 777600
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "fam": "famA"
+      },
+      "jti": "string",
+      "expiresIn": 1727999
+     }
+    }
+   },
+   "after": [
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": "now",
+     "revokedAt": "now",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": null,
+     "expiresIn": 777600,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "new",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "rotates a tv session",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$t",
+    "extra": true
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "tv"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 12960000
+    }
+   },
+   "rows": [
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 12960000
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "tv",
+       "fam": "famA"
+      },
+      "jti": "string",
+      "expiresIn": 12959999
+     }
+    }
+   },
+   "after": [
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 12960000,
+     "lastUsedAt": "now",
+     "revokedAt": "now",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "new",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 12960000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "nearly over",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$t"
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 30
+    }
+   },
+   "rows": [
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 30
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "fam": "famA"
+      },
+      "jti": "string",
+      "expiresIn": 60
+     }
+    }
+   },
+   "after": [
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 30,
+     "lastUsedAt": "now",
+     "revokedAt": "now",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "new",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 30,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "replayed after rotation",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$old"
+   },
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "now": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j2"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "other": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j3"
+      ],
+      [
+       "fam",
+       "famB"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "revokedReason": "rotated"
+    },
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": null,
+     "expiresIn": 1728000
+    }
+   ],
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "reuse detected",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "events": [
+    {
+     "kind": "refresh_reuse",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": "reuse"
+    }
+   ]
+  },
+  {
+   "name": "replayed after reuse",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$old"
+   },
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "revokedReason": "reuse detected"
+    }
+   ],
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "reuse detected",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "events": [
+    {
+     "kind": "refresh_reuse",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": "reuse"
+    }
+   ]
+  },
+  {
+   "name": "signed out",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$t"
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "revokedReason": "signed out"
+    }
+   ],
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "signed out",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "events": [
+    {
+     "kind": "refresh_invalid",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": "revoked"
+    }
+   ]
+  },
+  {
+   "name": "unknown with jti",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "rows": [],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$t"
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [],
+   "events": [
+    {
+     "kind": "refresh_invalid",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": "invalid"
+    }
+   ]
+  },
+  {
+   "name": "legacy without jti",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "rows": [],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$t"
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "web"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 1727999
+     }
+    }
+   },
+   "after": [
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "expiresIn": 1728000,
+     "lastUsedAt": "now",
+     "revokedAt": "now",
+     "revokedReason": "rotated",
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    },
+    {
+     "token": "new",
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "disabled user",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    },
+    {
+     "id": 2,
+     "email": "ben@example.org",
+     "role": "user",
+     "isActive": false
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$t"
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       2
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "o": {
+     "fields": [
+      [
+       "userId",
+       2
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j2"
+      ],
+      [
+       "fam",
+       "famB"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "a": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j3"
+      ],
+      [
+       "fam",
+       "famC"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "t",
+     "userId": 2,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    },
+    {
+     "token": "o",
+     "userId": 2,
+     "family": "famB",
+     "clientType": null,
+     "expiresIn": 1728000
+    },
+    {
+     "token": "a",
+     "userId": 1,
+     "family": "famC",
+     "clientType": null,
+     "expiresIn": 1728000
+    }
+   ],
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "User is disabled or does not exist"
+    }
+   },
+   "after": [
+    {
+     "token": "t",
+     "userId": 2,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": "now",
+     "revokedAt": "now",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "o",
+     "userId": 2,
+     "family": "famB",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "account disabled",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "a",
+     "userId": 1,
+     "family": "famC",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "new",
+     "userId": 2,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "account disabled",
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "deleted user",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$t"
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       9
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "t",
+     "userId": 9,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    }
+   ],
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "User is disabled or does not exist"
+    }
+   },
+   "after": [
+    {
+     "token": "t",
+     "userId": 9,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": "now",
+     "revokedAt": "now",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "new",
+     "userId": 9,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "account disabled",
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "null email and role",
+   "users": [
+    {
+     "id": 3,
+     "email": null,
+     "role": null,
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$t"
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       3
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "t",
+     "userId": 3,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 3,
+       "email": null,
+       "role": null
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 3,
+       "type": "refresh",
+       "fam": "famA"
+      },
+      "jti": "string",
+      "expiresIn": 1727999
+     }
+    }
+   },
+   "after": [
+    {
+     "token": "t",
+     "userId": 3,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": "now",
+     "revokedAt": "now",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "new",
+     "userId": 3,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "null isActive",
+   "users": [
+    {
+     "id": 4,
+     "email": "d@example.org",
+     "role": "admin",
+     "isActive": null
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$t"
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       4
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "t",
+     "userId": 4,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    }
+   ],
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "User is disabled or does not exist"
+    }
+   },
+   "after": [
+    {
+     "token": "t",
+     "userId": 4,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": "now",
+     "revokedAt": "now",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "new",
+     "userId": 4,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "account disabled",
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "string user id",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "rows": [],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$t"
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       "1"
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [],
+   "events": [
+    {
+     "kind": "refresh_invalid",
+     "userId": null,
+     "path": "/api/auth/refresh",
+     "detail": "invalid"
+    }
+   ]
+  },
+  {
+   "name": "logout without token",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "tokens": {},
+   "rows": [],
+   "path": "/api/auth/logout",
+   "body": {},
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success"
+     ],
+     "success": true
+    }
+   },
+   "after": [],
+   "events": []
+  },
+  {
+   "name": "logout with a number",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "tokens": {},
+   "rows": [],
+   "path": "/api/auth/logout",
+   "body": {
+    "refreshToken": 7
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success"
+     ],
+     "success": true
+    }
+   },
+   "after": [],
+   "events": []
+  },
+  {
+   "name": "logout unknown",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/logout",
+   "body": {
+    "refreshToken": "$x"
+   },
+   "tokens": {
+    "x": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j9"
+      ],
+      [
+       "fam",
+       "famZ"
+      ]
+     ],
+     "expiresIn": 86400
+    },
+    "t": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 86400
+    }
+   },
+   "rows": [
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 86400
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success"
+     ],
+     "success": true
+    }
+   },
+   "after": [
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 86400,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "logout",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/logout",
+   "body": {
+    "refreshToken": "$t"
+   },
+   "tokens": {
+    "t": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j2"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 86400
+    },
+    "sibling": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j1"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 86400
+    },
+    "other": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j3"
+      ],
+      [
+       "fam",
+       "famB"
+      ]
+     ],
+     "expiresIn": 86400
+    }
+   },
+   "rows": [
+    {
+     "token": "sibling",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 86400,
+     "revokedReason": "rotated"
+    },
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 86400
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": null,
+     "expiresIn": 86400
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success"
+     ],
+     "success": true
+    }
+   },
+   "after": [
+    {
+     "token": "sibling",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 86400,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "t",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 86400,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "signed out",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": null,
+     "expiresIn": 86400,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "logout of a garbage string",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "tokens": {},
+   "rows": [],
+   "path": "/api/auth/logout",
+   "body": {
+    "refreshToken": "zzz"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success"
+     ],
+     "success": true
+    }
+   },
+   "after": [],
+   "events": []
+  }
+ ]
+}

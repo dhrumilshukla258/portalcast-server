@@ -441,3 +441,124 @@ fn the_route_gate_decides_with_the_live_account() {
         (None, None)
     );
 }
+
+#[test]
+fn the_sign_in_routes_are_answered_here_with_nodes_stamp() {
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).unwrap();
+    let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let secret = secret.as_str();
+    let front = start_with(&[("JWT_SECRET", secret)]);
+    let conn = rusqlite::Connection::open(front.data.join("database.db")).unwrap();
+    conn.execute_batch("INSERT INTO users (id, email, role, isActive, createdAt, updatedAt) VALUES (1, 'a@example.com', 'user', 1, '', '');").unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let refresh = token(
+        secret,
+        &format!(
+            r#"{{"userId":1,"type":"refresh","jti":"j1","fam":"famA","exp":{}}}"#,
+            now + 86400
+        ),
+    );
+    let hash = {
+        use sha2::Digest;
+        sha2::Sha256::digest(refresh.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    conn.execute(
+        "INSERT INTO refresh_tokens (tokenHash, userId, family, expiresAt, createdAt, updatedAt) VALUES (?1, 1, 'famA', '2099-01-01 00:00:00.000 +00:00', '', '')",
+        [&hash],
+    )
+    .unwrap();
+    let post = |path: &str, extra: &str, body: &str| {
+        exchange(
+            front.port,
+            &format!("POST {path} HTTP/1.1\r\nContent-Type: application/json\r\n{extra}"),
+            body,
+        )
+    };
+    // Before Node's stamp has arrived, Node answers.
+    assert!(post("/api/auth/logout", "", "{}").contains("x-from: fake-node"));
+    assert_eq!(
+        json_body(&exchange(front.port, "GET /test/stamp HTTP/1.1\r\n", ""))["status"],
+        204
+    );
+
+    let answer = post(
+        "/api/auth/refresh",
+        "Origin: https://app.example.org\r\n",
+        &format!(r#"{{"refreshToken":"{refresh}"}}"#),
+    );
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(!answer.contains("x-from: fake-node"), "{answer}");
+    for header in [
+        "x-iptv: online",
+        "x-catalog-version: boot.7.0.0.1",
+        "x-home-version: boot.7.0.0.1.3",
+        "access-control-allow-origin: https://app.example.org",
+        "content-type: application/json; charset=utf-8",
+    ] {
+        assert!(answer.contains(header), "{header}: {answer}");
+    }
+    let tokens = json_body(&answer);
+    let next = tokens["refreshToken"].as_str().unwrap().to_string();
+    assert!(tokens["accessToken"].as_str().unwrap().split('.').count() == 3);
+    let reason: Option<String> = conn
+        .query_row(
+            "SELECT revokedReason FROM refresh_tokens WHERE tokenHash = ?1",
+            [&hash],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(reason.as_deref(), Some("rotated"));
+    // The same token again is a replay: refused, and recorded.
+    assert!(
+        post(
+            "/api/auth/refresh",
+            "",
+            &format!(r#"{{"refreshToken":"{refresh}"}}"#)
+        )
+        .starts_with("HTTP/1.1 401")
+    );
+
+    // Left to Node: a signed-in caller (Node knows their Home version), a body hapi reads otherwise.
+    let access = tokens["accessToken"].as_str().unwrap();
+    assert!(
+        post(
+            "/api/auth/logout",
+            &format!("Authorization: Bearer {access}\r\n"),
+            "{}"
+        )
+        .contains("x-from: fake-node")
+    );
+    assert!(post("/api/auth/logout", "", "[1]").contains("x-from: fake-node"));
+    assert!(post("/api/auth/logout", "", r#"{"__proto__":{}}"#).contains("x-from: fake-node"));
+    assert!(
+        exchange(
+            front.port,
+            "POST /api/auth/logout HTTP/1.1\r\nContent-Type: text/plain\r\n",
+            "x"
+        )
+        .contains("x-from: fake-node")
+    );
+
+    let out = post(
+        "/api/auth/logout",
+        "",
+        &format!(r#"{{"refreshToken":"{next}"}}"#),
+    );
+    assert_eq!(json_body(&out), serde_json::json!({ "success": true }));
+    assert!(!out.contains("x-from: fake-node"));
+    let open: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM refresh_tokens WHERE revokedAt IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(open, 0);
+}

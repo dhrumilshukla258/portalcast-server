@@ -286,5 +286,24 @@ accountStatus does, and forgotten at once when an admin changes one (Node calls
 `/accounts/forget`). CORS preflights, a missing secret or database, or an unreadable
 Authorization header leave the decision to Node.
 
-Next in Phase 2: the sign-in routes (login, refresh, logout, device pairing), then users,
-profiles and user management.
+## Phase 2, step 2: refresh and sign-out answered by Rust (done, 2026-12-04)
+
+The first API routes Rust answers itself: POST /api/auth/refresh (every client, every hour)
+and /api/auth/logout, ported from auth.ts and services/RefreshTokens.ts (rust/src/auth.rs):
+rotation, replay detection revoking the family, tokens from before records existed, disabled
+or deleted users, and the security events. Checked against 27 situations recorded from the
+real Node handlers (gen-auth-refresh.ts: answers, the refresh_tokens rows after, the events).
+
+Rust's API answers are wrapped as hapi wraps them (rust/src/api.rs, 96 recorded answers:
+CORS, security headers, compression from 1 KiB, accept-ranges). Every /api answer also carries
+X-IPTV / X-Catalog-Version / X-Home-Version, whose inputs live in Node: Node sends them
+(the "answer stamp", src/infra/answerStamp.ts) to `/answers/stamp` whenever they change,
+looking every second.
+
+Rust answers only what it handles exactly as Node: a POST with a small JSON object body, no
+query, from a caller without a valid token (a signed-in caller's Home version is known only to
+Node), once Node's stamp has arrived. Anything else (another content type, a body hapi would
+read differently, prototype keys, a user id that is not a whole number) still goes to Node.
+
+Next in Phase 2: sign-in (password, admin password, Google, Jellyfin), device pairing, then
+users, profiles and user management.

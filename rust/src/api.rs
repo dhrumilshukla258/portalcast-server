@@ -1,0 +1,284 @@
+//! API answers made here instead of by Node, wrapped as hapi wraps a JSON answer of an /api
+//! route (rust/tests/cases/api-envelope.json is recorded from it): the server's CORS settings,
+//! the security headers, compression for 1 KiB and more, and the answer stamp.
+//!
+//! The answer stamp is what infra/httpCaching.ts puts on every /api answer: `X-IPTV` and, with
+//! the in-memory catalog on, `X-Catalog-Version` and `X-Home-Version`. Their inputs live in
+//! Node, which sends the values here whenever they change (control socket, `/answers/stamp`;
+//! it looks every second). Only the signed-out Home version is known here, so the front door
+//! answers only callers without a valid token. Until Node has sent a stamp, it answers nothing.
+
+use crate::body::{self, Body};
+use crate::web_app::{EXPOSED, Encoding, MIN_COMPRESS, accept_encoding, compress};
+use http_body_util::{BodyExt, Full};
+use hyper::header::{self, HeaderMap, HeaderValue};
+use hyper::{Method, Response, StatusCode};
+use std::sync::RwLock;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stamp {
+    pub iptv: String,
+    pub catalog_version: Option<String>,
+    /// The Home version for a caller without a valid token.
+    pub home_version: Option<String>,
+}
+
+impl Stamp {
+    /// `{"iptv": "online", "catalogVersion": "..." | null, "homeVersion": "..." | null}`.
+    pub fn from_json(value: &serde_json::Value) -> Option<Stamp> {
+        let text = |key: &str| {
+            value
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(String::from)
+        };
+        Some(Stamp {
+            iptv: text("iptv")?,
+            catalog_version: text("catalogVersion"),
+            home_version: text("homeVersion"),
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Stamps(RwLock<Option<Stamp>>);
+
+impl Stamps {
+    pub fn set(&self, stamp: Stamp) {
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = Some(stamp);
+    }
+    pub fn get(&self) -> Option<Stamp> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// What the envelope depends on in the request.
+pub struct Asked<'a> {
+    pub method: &'a Method,
+    pub headers: &'a HeaderMap,
+    /// Strict-Transport-Security is sent (src/infra/clientIp.ts isSecureRequest).
+    pub secure: bool,
+}
+
+/// A JSON answer as hapi sends it. `json` is the body as JSON.stringify writes it.
+pub fn answer(
+    asked: &Asked,
+    stamp: Option<&Stamp>,
+    status: StatusCode,
+    json: String,
+) -> Response<Body> {
+    let bytes = json.into_bytes();
+    let negotiates = bytes.len() >= MIN_COMPRESS;
+    // hapi sends the plain bytes when nothing acceptable is offered.
+    let encoding = if negotiates {
+        accept_encoding(
+            asked
+                .headers
+                .get(header::ACCEPT_ENCODING)
+                .and_then(|v| v.to_str().ok()),
+        )
+        .unwrap_or(Encoding::Identity)
+    } else {
+        Encoding::Identity
+    };
+    let mut response = Response::new(body::empty());
+    *response.status_mut() = status;
+    let h = response.headers_mut();
+    let mut set = |name: &'static str, value: &str| {
+        if let Ok(v) = HeaderValue::from_str(value) {
+            h.insert(name, v);
+        }
+    };
+    set("content-type", "application/json; charset=utf-8");
+    set("cache-control", "no-cache");
+    set(
+        "vary",
+        if negotiates {
+            "origin,accept-encoding"
+        } else {
+            "origin"
+        },
+    );
+    if let Some(origin) = asked
+        .headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+    {
+        set("access-control-allow-origin", origin);
+    }
+    set("access-control-expose-headers", EXPOSED);
+    // hapi offers ranges on a plain GET 200, not on a compressed one.
+    if *asked.method == Method::GET && status == StatusCode::OK && encoding == Encoding::Identity {
+        set("accept-ranges", "bytes");
+    }
+    set("x-content-type-options", "nosniff");
+    set("referrer-policy", "strict-origin-when-cross-origin");
+    set(
+        "permissions-policy",
+        "camera=(), microphone=(), geolocation=(), payment=()",
+    );
+    if asked.secure {
+        set(
+            "strict-transport-security",
+            "max-age=15552000; includeSubDomains",
+        );
+    }
+    if let Some(stamp) = stamp {
+        set("x-iptv", &stamp.iptv);
+        if let Some(v) = &stamp.catalog_version {
+            set("x-catalog-version", v);
+        }
+        if let Some(v) = &stamp.home_version {
+            set("x-home-version", v);
+        }
+    }
+    let sent = compress(&bytes, encoding);
+    if encoding != Encoding::Identity {
+        set("content-encoding", encoding.name());
+    }
+    set("content-length", &sent.len().to_string());
+    *response.body_mut() = Full::new(sent)
+        .map_err(|never| match never {})
+        .boxed_unsync();
+    response
+}
+
+/// An object written as JSON.stringify writes it: fields in this order, `None` left out (an
+/// undefined property).
+pub fn object(fields: &[(&str, Option<serde_json::Value>)]) -> String {
+    let mut out = String::from("{");
+    for (key, value) in fields {
+        let Some(value) = value else { continue };
+        if out.len() > 1 {
+            out.push(',');
+        }
+        out.push_str(&serde_json::Value::from(*key).to_string());
+        out.push(':');
+        out.push_str(&value.to_string());
+    }
+    out.push('}');
+    out
+}
+
+/// `{"error": message}`, hapi's h.response({ error }) body.
+pub fn error(message: &str) -> String {
+    object(&[("error", Some(message.into()))])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every case in rust/tests/cases/api-envelope.json (hapi's own answers, gen-api-envelope.ts).
+    #[test]
+    fn envelopes_match_hapi() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let data: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("api-envelope.json")).unwrap())
+                .unwrap();
+        for case in data["cases"].as_array().unwrap() {
+            let request = &case["request"];
+            let want = &case["answer"];
+            let source = &data["answers"][request["answer"].as_str().unwrap()];
+            let mut headers = HeaderMap::new();
+            for (k, v) in request["headers"].as_object().unwrap() {
+                headers.insert(
+                    header::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                    v.as_str().unwrap().parse().unwrap(),
+                );
+            }
+            let method: Method = request["method"].as_str().unwrap().parse().unwrap();
+            let asked = Asked {
+                method: &method,
+                headers: &headers,
+                secure: false,
+            };
+            let status = StatusCode::from_u16(source["status"].as_u64().unwrap() as u16).unwrap();
+            // JSON.stringify's text is in the recorded body; the builder is tested below.
+            let json = want["body"].as_str().unwrap().to_string();
+            let got = answer(&asked, None, status, json);
+            assert_eq!(
+                got.status().as_u16() as u64,
+                want["status"].as_u64().unwrap(),
+                "{case}"
+            );
+            let mut got_headers: std::collections::BTreeMap<String, String> = got
+                .headers()
+                .iter()
+                .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap().to_string()))
+                .collect();
+            let mut want_headers: std::collections::BTreeMap<String, String> = want["headers"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+                .collect();
+            // Framing is the connection's business: hapi streams compressed answers (chunked).
+            for h in [&mut got_headers, &mut want_headers] {
+                h.remove("connection");
+                h.remove("transfer-encoding");
+                if h.contains_key("content-encoding") {
+                    h.remove("content-length");
+                }
+            }
+            assert_eq!(got_headers, want_headers, "{case}");
+        }
+    }
+
+    #[test]
+    fn objects_are_written_as_json_stringify_writes_them() {
+        assert_eq!(
+            object(&[
+                ("b", Some(1.into())),
+                ("a", None),
+                ("c", Some(serde_json::Value::Null)),
+                ("é", Some("x\u{1}\"</".into()))
+            ]),
+            r#"{"b":1,"c":null,"é":"x\u0001\"</"}"#
+        );
+        assert_eq!(object(&[]), "{}");
+        assert_eq!(
+            error("Missing refresh token"),
+            r#"{"error":"Missing refresh token"}"#
+        );
+        // The recorded bodies, rebuilt.
+        assert_eq!(
+            object(&[
+                ("name", Some("Zoë 日本 \u{1} \"q\" </script>".into())),
+                ("n", Some(1.5.into())),
+                ("z", Some(serde_json::Value::Null))
+            ]),
+            "{\"name\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+        );
+    }
+
+    #[test]
+    fn the_stamp_goes_on_every_answer() {
+        let headers = HeaderMap::new();
+        let asked = Asked {
+            method: &Method::POST,
+            headers: &headers,
+            secure: true,
+        };
+        let stamp = Stamp {
+            iptv: "offline".into(),
+            catalog_version: Some("a.1".into()),
+            home_version: Some("a.1.2".into()),
+        };
+        let got = answer(&asked, Some(&stamp), StatusCode::UNAUTHORIZED, error("x"));
+        let h = got.headers();
+        assert_eq!(h["x-iptv"], "offline");
+        assert_eq!(h["x-catalog-version"], "a.1");
+        assert_eq!(h["x-home-version"], "a.1.2");
+        assert_eq!(
+            h["strict-transport-security"],
+            "max-age=15552000; includeSubDomains"
+        );
+        let bare = Stamp {
+            iptv: "online".into(),
+            ..Stamp::default()
+        };
+        let got = answer(&asked, Some(&bare), StatusCode::OK, "{}".into());
+        assert!(!got.headers().contains_key("x-catalog-version"));
+    }
+}

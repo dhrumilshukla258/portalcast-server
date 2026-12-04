@@ -214,7 +214,7 @@ impl Accounts {
 }
 
 /// `!!value` for what SQLite returns.
-fn js_truthy(value: &rusqlite::types::Value) -> bool {
+pub fn js_truthy(value: &rusqlite::types::Value) -> bool {
     use rusqlite::types::Value;
     match value {
         Value::Null => false,

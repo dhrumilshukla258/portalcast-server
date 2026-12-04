@@ -26,6 +26,7 @@ import { refreshChannelLogos, resolveTmdbChannelLogos } from "./content/channels
 import "dotenv/config";
 import { clientIp, isSecureRequest } from "./infra/clientIp";
 import { behindFrontDoor, followFrontDoorLog, frontDoorCall, frontDoorGate, registerFrontDoor, stopWithFrontDoor } from "./infra/frontDoor";
+import { startAnswerStamp } from "./infra/answerStamp";
 import { suspiciousRequestReason } from "./infra/requestHygiene";
 import { recordFromRequest, isBanned, purgeOld as purgeOldSecurityEvents } from "./services/SecurityEvents";
 import { purgeRefreshTokens } from "./services/RefreshTokens";
@@ -403,6 +404,8 @@ const init = async () => {
   stopWithFrontDoor();
   // Requests the front door answered itself (the web app's files) are logged here too.
   if (behindFrontDoor) followFrontDoorLog((line) => logger.info(line));
+  // What every /api answer carries, for the answers the front door makes itself.
+  startAnswerStamp();
   startJobs();
   startPortalHealth();
 

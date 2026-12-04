@@ -115,10 +115,6 @@ impl Secret {
 
     /// jwt.ts createJWT: the fields in order, then `exp` (now + seconds), as
     /// `JSON.stringify({...payload, exp})` writes them.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "signing moves with accounts (Phase 2)")
-    )]
     pub fn sign(
         &self,
         fields: &[(&str, serde_json::Value)],

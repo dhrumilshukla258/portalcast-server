@@ -18,6 +18,7 @@
 //! itself and this binary only starts it, until TLS moves to Rust.
 
 use crate::access_log::{AccessLog, logged_query};
+use crate::api::Stamps;
 use crate::body::{self, Body, BoxError};
 use crate::control::{Control, Listener};
 use crate::route_gate::{Accounts, Decision};
@@ -73,6 +74,7 @@ struct State {
     /// Resolved before Node starts; unset only if that failed (then Node decides access).
     secret: Arc<OnceLock<Secret>>,
     accounts: Arc<Accounts>,
+    stamps: Arc<Stamps>,
 }
 
 /// Where Node and the control socket listen.
@@ -139,6 +141,7 @@ async fn serve() -> ExitCode {
     let access_log = Arc::new(AccessLog::default());
     let secret = Arc::new(OnceLock::new());
     let accounts = Arc::new(Accounts::default());
+    let stamps = Arc::new(Stamps::default());
     let control = Arc::new(Control {
         security: security.clone(),
         token: token_value.clone(),
@@ -146,6 +149,7 @@ async fn serve() -> ExitCode {
         access_log: access_log.clone(),
         database: crate::db::database_path(),
         accounts: accounts.clone(),
+        stamps: stamps.clone(),
     });
     tokio::spawn(sockets.control.serve(control));
     // The schema before Node starts (schema.rs); then the gate reads the saved settings.
@@ -180,6 +184,7 @@ async fn serve() -> ExitCode {
         access_log,
         secret,
         accounts,
+        stamps,
     });
     let code = tokio::select! {
         status = child.wait() => {
@@ -597,6 +602,38 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
     let upgrade = upgrade_of(request.headers());
     let client_side = upgrade.as_ref().map(|_| hyper::upgrade::on(&mut request));
     let (mut parts, incoming) = request.into_parts();
+    let mut outgoing_body: Body = incoming
+        .map_err(|e: hyper::Error| -> BoxError { Box::new(e) })
+        .boxed_unsync();
+    // Routes answered here (auth.rs), for requests they handle exactly as Node would.
+    if let (Some(Decision::Open), Some(seen)) = (&access, &seen)
+        && answers_here(&parts, state)
+    {
+        let started = std::time::Instant::now();
+        // Its declared length is at most MAX_ANSWERED_BODY, and hyper holds the body to it.
+        let bytes = match outgoing_body.collect().await {
+            Ok(collected) => collected.to_bytes(),
+            Err(_) => {
+                let mut response = Response::new(body::empty());
+                *response.status_mut() = StatusCode::BAD_REQUEST;
+                return response;
+            }
+        };
+        if let Some(response) = answer_here(&parts, &bytes, seen, state, peer).await {
+            state.access_log.line(format!(
+                "{peer}: {} {}{} --> {} ({} ms)",
+                parts.method,
+                parts.uri.path(),
+                logged_query(parts.uri.query()),
+                response.status().as_u16(),
+                started.elapsed().as_millis()
+            ));
+            return response;
+        }
+        outgoing_body = http_body_util::Full::new(bytes)
+            .map_err(|never| match never {})
+            .boxed_unsync();
+    }
     upstream_headers(&mut parts.headers, &state.token, peer, upgrade, gate);
     if let Some(decision) = access {
         parts
@@ -619,7 +656,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         }
     };
     parts.version = hyper::Version::HTTP_11;
-    let outgoing = Request::from_parts(parts, incoming.map_err(BoxError::from).boxed_unsync());
+    let outgoing = Request::from_parts(parts, outgoing_body);
     let mut response = match send(&state.upstream, outgoing).await {
         Ok(response) => response,
         Err(error) => {
@@ -645,6 +682,121 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
     let (mut parts, incoming) = response.into_parts();
     strip_hop_by_hop(&mut parts.headers);
     Response::from_parts(parts, incoming.map_err(BoxError::from).boxed_unsync())
+}
+
+/// The largest body a route answered here reads (the sign-in routes' bodies are small); a
+/// bigger one goes to Node untouched.
+const MAX_ANSWERED_BODY: usize = 64 * 1024;
+const ANSWERED: [&str; 2] = ["/api/auth/refresh", "/api/auth/logout"];
+
+/// Whether this request goes to a route answered here: a POST to one of them with a JSON body
+/// of known, small length, from a caller without a valid token (whose Home version only Node
+/// knows), once Node has sent its answer stamp and the database and secret are open.
+fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
+    if parts.method != hyper::Method::POST
+        || !ANSWERED.contains(&parts.uri.path())
+        || parts.uri.query().is_some()
+    {
+        return false;
+    }
+    let h = &parts.headers;
+    let json = h
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|t| {
+            t.split(';')
+                .next()
+                .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
+        });
+    let length = h
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+        .is_some_and(|n| n > 0 && n <= MAX_ANSWERED_BODY);
+    let Some(secret) = state.secret.get() else {
+        return false;
+    };
+    let authorization = match h.get(header::AUTHORIZATION) {
+        Some(v) => match v.to_str() {
+            Ok(v) => Some(v),
+            Err(_) => return false,
+        },
+        None => None,
+    };
+    let signed_in = secret
+        .check_bearer(authorization, crate::time::now_ms() / 1000)
+        .is_some();
+    json && length
+        && !signed_in
+        && !h.contains_key(header::CONTENT_ENCODING)
+        && !h.contains_key(header::TRANSFER_ENCODING)
+        && state.stamps.get().is_some()
+        && state.security.db().is_some()
+}
+
+/// The answer of a route answered here, or None to leave the request to Node (a body hapi
+/// would read differently: not a JSON object, prototype keys).
+async fn answer_here(
+    parts: &hyper::http::request::Parts,
+    bytes: &bytes::Bytes,
+    seen: &Seen,
+    state: &State,
+    peer: IpAddr,
+) -> Option<Response<Body>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    if text.contains("__proto__") || text.contains("constructor") || text.contains("prototype") {
+        return None;
+    }
+    let body: serde_json::Value = serde_json::from_str(text).ok()?;
+    if !body.is_object() {
+        return None;
+    }
+    let secret = state.secret.get()?.clone();
+    let db = state.security.db()?;
+    let path = parts.uri.path().to_string();
+    let ip = seen.ip.clone();
+    let now_ms = crate::time::now_ms();
+    let outcome = tokio::task::spawn_blocking(move || {
+        let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = crate::auth::Context {
+            secret: &secret,
+            now_ms,
+            ip: &ip,
+        };
+        if path == "/api/auth/refresh" {
+            crate::auth::refresh(&mut conn, &ctx, &body)
+        } else {
+            Some(crate::auth::logout(&conn, &ctx, &body))
+        }
+    })
+    .await
+    .ok()??;
+    if let Some((kind, detail, user_id)) = outcome.event {
+        state.security.record(crate::security::Event {
+            kind: kind.into(),
+            ip: seen.ip.clone(),
+            user_id,
+            path: Some(seen.path.clone()),
+            detail,
+            user_agent: seen.agent.clone(),
+        });
+    }
+    let peer_text = peer.to_string();
+    let proto = parts
+        .headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    let asked = crate::api::Asked {
+        method: &parts.method,
+        headers: &parts.headers,
+        secure: state.security.secure_request(&peer_text, proto),
+    };
+    Some(crate::api::answer(
+        &asked,
+        state.stamps.get().as_ref(),
+        outcome.status,
+        outcome.json,
+    ))
 }
 
 /// The web app's page and files, answered here (web_app.rs), and logged as Node logs requests.

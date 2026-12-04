@@ -1,0 +1,2645 @@
+{
+ "answers": {
+  "ok": {
+   "status": 200,
+   "body": {
+    "success": true
+   }
+  },
+  "tokens": {
+   "status": 200,
+   "body": {
+    "accessToken": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "refreshToken": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+   }
+  },
+  "bad": {
+   "status": 400,
+   "body": {
+    "error": "Missing refresh token"
+   }
+  },
+  "unauthorized": {
+   "status": 401,
+   "body": {
+    "error": "Invalid or expired refresh token"
+   }
+  },
+  "forbidden": {
+   "status": 403,
+   "body": {
+    "error": "Your account is disabled. Please contact the administrator."
+   }
+  },
+  "failed": {
+   "status": 500,
+   "body": {
+    "error": "Internal Server Error"
+   }
+  },
+  "big": {
+   "status": 200,
+   "body": {
+    "items": [
+     {
+      "id": 0,
+      "name": "item number 0"
+     },
+     {
+      "id": 1,
+      "name": "item number 1"
+     },
+     {
+      "id": 2,
+      "name": "item number 2"
+     },
+     {
+      "id": 3,
+      "name": "item number 3"
+     },
+     {
+      "id": 4,
+      "name": "item number 4"
+     },
+     {
+      "id": 5,
+      "name": "item number 5"
+     },
+     {
+      "id": 6,
+      "name": "item number 6"
+     },
+     {
+      "id": 7,
+      "name": "item number 7"
+     },
+     {
+      "id": 8,
+      "name": "item number 8"
+     },
+     {
+      "id": 9,
+      "name": "item number 9"
+     },
+     {
+      "id": 10,
+      "name": "item number 10"
+     },
+     {
+      "id": 11,
+      "name": "item number 11"
+     },
+     {
+      "id": 12,
+      "name": "item number 12"
+     },
+     {
+      "id": 13,
+      "name": "item number 13"
+     },
+     {
+      "id": 14,
+      "name": "item number 14"
+     },
+     {
+      "id": 15,
+      "name": "item number 15"
+     },
+     {
+      "id": 16,
+      "name": "item number 16"
+     },
+     {
+      "id": 17,
+      "name": "item number 17"
+     },
+     {
+      "id": 18,
+      "name": "item number 18"
+     },
+     {
+      "id": 19,
+      "name": "item number 19"
+     },
+     {
+      "id": 20,
+      "name": "item number 20"
+     },
+     {
+      "id": 21,
+      "name": "item number 21"
+     },
+     {
+      "id": 22,
+      "name": "item number 22"
+     },
+     {
+      "id": 23,
+      "name": "item number 23"
+     },
+     {
+      "id": 24,
+      "name": "item number 24"
+     },
+     {
+      "id": 25,
+      "name": "item number 25"
+     },
+     {
+      "id": 26,
+      "name": "item number 26"
+     },
+     {
+      "id": 27,
+      "name": "item number 27"
+     },
+     {
+      "id": 28,
+      "name": "item number 28"
+     },
+     {
+      "id": 29,
+      "name": "item number 29"
+     },
+     {
+      "id": 30,
+      "name": "item number 30"
+     },
+     {
+      "id": 31,
+      "name": "item number 31"
+     },
+     {
+      "id": 32,
+      "name": "item number 32"
+     },
+     {
+      "id": 33,
+      "name": "item number 33"
+     },
+     {
+      "id": 34,
+      "name": "item number 34"
+     },
+     {
+      "id": 35,
+      "name": "item number 35"
+     },
+     {
+      "id": 36,
+      "name": "item number 36"
+     },
+     {
+      "id": 37,
+      "name": "item number 37"
+     },
+     {
+      "id": 38,
+      "name": "item number 38"
+     },
+     {
+      "id": 39,
+      "name": "item number 39"
+     },
+     {
+      "id": 40,
+      "name": "item number 40"
+     },
+     {
+      "id": 41,
+      "name": "item number 41"
+     },
+     {
+      "id": 42,
+      "name": "item number 42"
+     },
+     {
+      "id": 43,
+      "name": "item number 43"
+     },
+     {
+      "id": 44,
+      "name": "item number 44"
+     },
+     {
+      "id": 45,
+      "name": "item number 45"
+     },
+     {
+      "id": 46,
+      "name": "item number 46"
+     },
+     {
+      "id": 47,
+      "name": "item number 47"
+     },
+     {
+      "id": 48,
+      "name": "item number 48"
+     },
+     {
+      "id": 49,
+      "name": "item number 49"
+     },
+     {
+      "id": 50,
+      "name": "item number 50"
+     },
+     {
+      "id": 51,
+      "name": "item number 51"
+     },
+     {
+      "id": 52,
+      "name": "item number 52"
+     },
+     {
+      "id": 53,
+      "name": "item number 53"
+     },
+     {
+      "id": 54,
+      "name": "item number 54"
+     },
+     {
+      "id": 55,
+      "name": "item number 55"
+     },
+     {
+      "id": 56,
+      "name": "item number 56"
+     },
+     {
+      "id": 57,
+      "name": "item number 57"
+     },
+     {
+      "id": 58,
+      "name": "item number 58"
+     },
+     {
+      "id": 59,
+      "name": "item number 59"
+     }
+    ]
+   }
+  },
+  "unicode": {
+   "status": 200,
+   "body": {
+    "name": "Zoë 日本 \u0001 \"q\" </script>",
+    "n": 1.5,
+    "z": null
+   }
+  }
+ },
+ "cases": [
+  {
+   "request": {
+    "method": "POST",
+    "answer": "ok",
+    "headers": {}
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "16",
+     "connection": "keep-alive"
+    },
+    "body": "{\"success\":true}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "ok",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "16",
+     "connection": "keep-alive"
+    },
+    "body": "{\"success\":true}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "ok",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "16",
+     "connection": "keep-alive"
+    },
+    "body": "{\"success\":true}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "ok",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "16",
+     "connection": "keep-alive"
+    },
+    "body": "{\"success\":true}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "ok",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "16",
+     "connection": "keep-alive"
+    },
+    "body": "{\"success\":true}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "ok",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "16",
+     "connection": "keep-alive"
+    },
+    "body": "{\"success\":true}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "ok",
+    "headers": {}
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "16",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"success\":true}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "ok",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "16",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"success\":true}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "ok",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "16",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"success\":true}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "ok",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "16",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"success\":true}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "ok",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "16",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"success\":true}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "ok",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "16",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"success\":true}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "tokens",
+    "headers": {}
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "656",
+     "connection": "keep-alive"
+    },
+    "body": "{\"accessToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"refreshToken\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "tokens",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "656",
+     "connection": "keep-alive"
+    },
+    "body": "{\"accessToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"refreshToken\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "tokens",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "656",
+     "connection": "keep-alive"
+    },
+    "body": "{\"accessToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"refreshToken\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "tokens",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "656",
+     "connection": "keep-alive"
+    },
+    "body": "{\"accessToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"refreshToken\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "tokens",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "656",
+     "connection": "keep-alive"
+    },
+    "body": "{\"accessToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"refreshToken\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "tokens",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "656",
+     "connection": "keep-alive"
+    },
+    "body": "{\"accessToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"refreshToken\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "tokens",
+    "headers": {}
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "656",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"accessToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"refreshToken\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "tokens",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "656",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"accessToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"refreshToken\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "tokens",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "656",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"accessToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"refreshToken\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "tokens",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "656",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"accessToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"refreshToken\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "tokens",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "656",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"accessToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"refreshToken\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "tokens",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "656",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"accessToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"refreshToken\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "bad",
+    "headers": {}
+   },
+   "answer": {
+    "status": 400,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Missing refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "bad",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 400,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Missing refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "bad",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 400,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Missing refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "bad",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 400,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Missing refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "bad",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 400,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Missing refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "bad",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 400,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Missing refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "bad",
+    "headers": {}
+   },
+   "answer": {
+    "status": 400,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Missing refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "bad",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 400,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Missing refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "bad",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 400,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Missing refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "bad",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 400,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Missing refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "bad",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 400,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Missing refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "bad",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 400,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Missing refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "unauthorized",
+    "headers": {}
+   },
+   "answer": {
+    "status": 401,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "44",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Invalid or expired refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "unauthorized",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 401,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "44",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Invalid or expired refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "unauthorized",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 401,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "44",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Invalid or expired refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "unauthorized",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 401,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "44",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Invalid or expired refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "unauthorized",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 401,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "44",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Invalid or expired refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "unauthorized",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 401,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "44",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Invalid or expired refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "unauthorized",
+    "headers": {}
+   },
+   "answer": {
+    "status": 401,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "44",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Invalid or expired refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "unauthorized",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 401,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "44",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Invalid or expired refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "unauthorized",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 401,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "44",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Invalid or expired refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "unauthorized",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 401,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "44",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Invalid or expired refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "unauthorized",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 401,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "44",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Invalid or expired refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "unauthorized",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 401,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "44",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Invalid or expired refresh token\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "forbidden",
+    "headers": {}
+   },
+   "answer": {
+    "status": 403,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "71",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Your account is disabled. Please contact the administrator.\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "forbidden",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 403,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "71",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Your account is disabled. Please contact the administrator.\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "forbidden",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 403,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "71",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Your account is disabled. Please contact the administrator.\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "forbidden",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 403,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "71",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Your account is disabled. Please contact the administrator.\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "forbidden",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 403,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "71",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Your account is disabled. Please contact the administrator.\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "forbidden",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 403,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "71",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Your account is disabled. Please contact the administrator.\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "forbidden",
+    "headers": {}
+   },
+   "answer": {
+    "status": 403,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "71",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Your account is disabled. Please contact the administrator.\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "forbidden",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 403,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "71",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Your account is disabled. Please contact the administrator.\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "forbidden",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 403,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "71",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Your account is disabled. Please contact the administrator.\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "forbidden",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 403,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "71",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Your account is disabled. Please contact the administrator.\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "forbidden",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 403,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "71",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Your account is disabled. Please contact the administrator.\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "forbidden",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 403,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "71",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Your account is disabled. Please contact the administrator.\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "failed",
+    "headers": {}
+   },
+   "answer": {
+    "status": 500,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Internal Server Error\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "failed",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 500,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Internal Server Error\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "failed",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 500,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Internal Server Error\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "failed",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 500,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Internal Server Error\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "failed",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 500,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Internal Server Error\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "failed",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 500,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Internal Server Error\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "failed",
+    "headers": {}
+   },
+   "answer": {
+    "status": 500,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Internal Server Error\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "failed",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 500,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Internal Server Error\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "failed",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 500,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Internal Server Error\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "failed",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 500,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Internal Server Error\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "failed",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 500,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Internal Server Error\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "failed",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 500,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "33",
+     "connection": "keep-alive"
+    },
+    "body": "{\"error\":\"Internal Server Error\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "big",
+    "headers": {}
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "2031",
+     "connection": "keep-alive"
+    },
+    "body": "{\"items\":[{\"id\":0,\"name\":\"item number 0\"},{\"id\":1,\"name\":\"item number 1\"},{\"id\":2,\"name\":\"item number 2\"},{\"id\":3,\"name\":\"item number 3\"},{\"id\":4,\"name\":\"item number 4\"},{\"id\":5,\"name\":\"item number 5\"},{\"id\":6,\"name\":\"item number 6\"},{\"id\":7,\"name\":\"item number 7\"},{\"id\":8,\"name\":\"item number 8\"},{\"id\":9,\"name\":\"item number 9\"},{\"id\":10,\"name\":\"item number 10\"},{\"id\":11,\"name\":\"item number 11\"},{\"id\":12,\"name\":\"item number 12\"},{\"id\":13,\"name\":\"item number 13\"},{\"id\":14,\"name\":\"item number 14\"},{\"id\":15,\"name\":\"item number 15\"},{\"id\":16,\"name\":\"item number 16\"},{\"id\":17,\"name\":\"item number 17\"},{\"id\":18,\"name\":\"item number 18\"},{\"id\":19,\"name\":\"item number 19\"},{\"id\":20,\"name\":\"item number 20\"},{\"id\":21,\"name\":\"item number 21\"},{\"id\":22,\"name\":\"item number 22\"},{\"id\":23,\"name\":\"item number 23\"},{\"id\":24,\"name\":\"item number 24\"},{\"id\":25,\"name\":\"item number 25\"},{\"id\":26,\"name\":\"item number 26\"},{\"id\":27,\"name\":\"item number 27\"},{\"id\":28,\"name\":\"item number 28\"},{\"id\":29,\"name\":\"item number 29\"},{\"id\":30,\"name\":\"item number 30\"},{\"id\":31,\"name\":\"item number 31\"},{\"id\":32,\"name\":\"item number 32\"},{\"id\":33,\"name\":\"item number 33\"},{\"id\":34,\"name\":\"item number 34\"},{\"id\":35,\"name\":\"item number 35\"},{\"id\":36,\"name\":\"item number 36\"},{\"id\":37,\"name\":\"item number 37\"},{\"id\":38,\"name\":\"item number 38\"},{\"id\":39,\"name\":\"item number 39\"},{\"id\":40,\"name\":\"item number 40\"},{\"id\":41,\"name\":\"item number 41\"},{\"id\":42,\"name\":\"item number 42\"},{\"id\":43,\"name\":\"item number 43\"},{\"id\":44,\"name\":\"item number 44\"},{\"id\":45,\"name\":\"item number 45\"},{\"id\":46,\"name\":\"item number 46\"},{\"id\":47,\"name\":\"item number 47\"},{\"id\":48,\"name\":\"item number 48\"},{\"id\":49,\"name\":\"item number 49\"},{\"id\":50,\"name\":\"item number 50\"},{\"id\":51,\"name\":\"item number 51\"},{\"id\":52,\"name\":\"item number 52\"},{\"id\":53,\"name\":\"item number 53\"},{\"id\":54,\"name\":\"item number 54\"},{\"id\":55,\"name\":\"item number 55\"},{\"id\":56,\"name\":\"item number 56\"},{\"id\":57,\"name\":\"item number 57\"},{\"id\":58,\"name\":\"item number 58\"},{\"id\":59,\"name\":\"item number 59\"}]}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "big",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin,accept-encoding",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "2031",
+     "connection": "keep-alive"
+    },
+    "body": "{\"items\":[{\"id\":0,\"name\":\"item number 0\"},{\"id\":1,\"name\":\"item number 1\"},{\"id\":2,\"name\":\"item number 2\"},{\"id\":3,\"name\":\"item number 3\"},{\"id\":4,\"name\":\"item number 4\"},{\"id\":5,\"name\":\"item number 5\"},{\"id\":6,\"name\":\"item number 6\"},{\"id\":7,\"name\":\"item number 7\"},{\"id\":8,\"name\":\"item number 8\"},{\"id\":9,\"name\":\"item number 9\"},{\"id\":10,\"name\":\"item number 10\"},{\"id\":11,\"name\":\"item number 11\"},{\"id\":12,\"name\":\"item number 12\"},{\"id\":13,\"name\":\"item number 13\"},{\"id\":14,\"name\":\"item number 14\"},{\"id\":15,\"name\":\"item number 15\"},{\"id\":16,\"name\":\"item number 16\"},{\"id\":17,\"name\":\"item number 17\"},{\"id\":18,\"name\":\"item number 18\"},{\"id\":19,\"name\":\"item number 19\"},{\"id\":20,\"name\":\"item number 20\"},{\"id\":21,\"name\":\"item number 21\"},{\"id\":22,\"name\":\"item number 22\"},{\"id\":23,\"name\":\"item number 23\"},{\"id\":24,\"name\":\"item number 24\"},{\"id\":25,\"name\":\"item number 25\"},{\"id\":26,\"name\":\"item number 26\"},{\"id\":27,\"name\":\"item number 27\"},{\"id\":28,\"name\":\"item number 28\"},{\"id\":29,\"name\":\"item number 29\"},{\"id\":30,\"name\":\"item number 30\"},{\"id\":31,\"name\":\"item number 31\"},{\"id\":32,\"name\":\"item number 32\"},{\"id\":33,\"name\":\"item number 33\"},{\"id\":34,\"name\":\"item number 34\"},{\"id\":35,\"name\":\"item number 35\"},{\"id\":36,\"name\":\"item number 36\"},{\"id\":37,\"name\":\"item number 37\"},{\"id\":38,\"name\":\"item number 38\"},{\"id\":39,\"name\":\"item number 39\"},{\"id\":40,\"name\":\"item number 40\"},{\"id\":41,\"name\":\"item number 41\"},{\"id\":42,\"name\":\"item number 42\"},{\"id\":43,\"name\":\"item number 43\"},{\"id\":44,\"name\":\"item number 44\"},{\"id\":45,\"name\":\"item number 45\"},{\"id\":46,\"name\":\"item number 46\"},{\"id\":47,\"name\":\"item number 47\"},{\"id\":48,\"name\":\"item number 48\"},{\"id\":49,\"name\":\"item number 49\"},{\"id\":50,\"name\":\"item number 50\"},{\"id\":51,\"name\":\"item number 51\"},{\"id\":52,\"name\":\"item number 52\"},{\"id\":53,\"name\":\"item number 53\"},{\"id\":54,\"name\":\"item number 54\"},{\"id\":55,\"name\":\"item number 55\"},{\"id\":56,\"name\":\"item number 56\"},{\"id\":57,\"name\":\"item number 57\"},{\"id\":58,\"name\":\"item number 58\"},{\"id\":59,\"name\":\"item number 59\"}]}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "big",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-encoding": "gzip",
+     "connection": "keep-alive",
+     "transfer-encoding": "chunked"
+    },
+    "body": "{\"items\":[{\"id\":0,\"name\":\"item number 0\"},{\"id\":1,\"name\":\"item number 1\"},{\"id\":2,\"name\":\"item number 2\"},{\"id\":3,\"name\":\"item number 3\"},{\"id\":4,\"name\":\"item number 4\"},{\"id\":5,\"name\":\"item number 5\"},{\"id\":6,\"name\":\"item number 6\"},{\"id\":7,\"name\":\"item number 7\"},{\"id\":8,\"name\":\"item number 8\"},{\"id\":9,\"name\":\"item number 9\"},{\"id\":10,\"name\":\"item number 10\"},{\"id\":11,\"name\":\"item number 11\"},{\"id\":12,\"name\":\"item number 12\"},{\"id\":13,\"name\":\"item number 13\"},{\"id\":14,\"name\":\"item number 14\"},{\"id\":15,\"name\":\"item number 15\"},{\"id\":16,\"name\":\"item number 16\"},{\"id\":17,\"name\":\"item number 17\"},{\"id\":18,\"name\":\"item number 18\"},{\"id\":19,\"name\":\"item number 19\"},{\"id\":20,\"name\":\"item number 20\"},{\"id\":21,\"name\":\"item number 21\"},{\"id\":22,\"name\":\"item number 22\"},{\"id\":23,\"name\":\"item number 23\"},{\"id\":24,\"name\":\"item number 24\"},{\"id\":25,\"name\":\"item number 25\"},{\"id\":26,\"name\":\"item number 26\"},{\"id\":27,\"name\":\"item number 27\"},{\"id\":28,\"name\":\"item number 28\"},{\"id\":29,\"name\":\"item number 29\"},{\"id\":30,\"name\":\"item number 30\"},{\"id\":31,\"name\":\"item number 31\"},{\"id\":32,\"name\":\"item number 32\"},{\"id\":33,\"name\":\"item number 33\"},{\"id\":34,\"name\":\"item number 34\"},{\"id\":35,\"name\":\"item number 35\"},{\"id\":36,\"name\":\"item number 36\"},{\"id\":37,\"name\":\"item number 37\"},{\"id\":38,\"name\":\"item number 38\"},{\"id\":39,\"name\":\"item number 39\"},{\"id\":40,\"name\":\"item number 40\"},{\"id\":41,\"name\":\"item number 41\"},{\"id\":42,\"name\":\"item number 42\"},{\"id\":43,\"name\":\"item number 43\"},{\"id\":44,\"name\":\"item number 44\"},{\"id\":45,\"name\":\"item number 45\"},{\"id\":46,\"name\":\"item number 46\"},{\"id\":47,\"name\":\"item number 47\"},{\"id\":48,\"name\":\"item number 48\"},{\"id\":49,\"name\":\"item number 49\"},{\"id\":50,\"name\":\"item number 50\"},{\"id\":51,\"name\":\"item number 51\"},{\"id\":52,\"name\":\"item number 52\"},{\"id\":53,\"name\":\"item number 53\"},{\"id\":54,\"name\":\"item number 54\"},{\"id\":55,\"name\":\"item number 55\"},{\"id\":56,\"name\":\"item number 56\"},{\"id\":57,\"name\":\"item number 57\"},{\"id\":58,\"name\":\"item number 58\"},{\"id\":59,\"name\":\"item number 59\"}]}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "big",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-encoding": "deflate",
+     "connection": "keep-alive",
+     "transfer-encoding": "chunked"
+    },
+    "body": "{\"items\":[{\"id\":0,\"name\":\"item number 0\"},{\"id\":1,\"name\":\"item number 1\"},{\"id\":2,\"name\":\"item number 2\"},{\"id\":3,\"name\":\"item number 3\"},{\"id\":4,\"name\":\"item number 4\"},{\"id\":5,\"name\":\"item number 5\"},{\"id\":6,\"name\":\"item number 6\"},{\"id\":7,\"name\":\"item number 7\"},{\"id\":8,\"name\":\"item number 8\"},{\"id\":9,\"name\":\"item number 9\"},{\"id\":10,\"name\":\"item number 10\"},{\"id\":11,\"name\":\"item number 11\"},{\"id\":12,\"name\":\"item number 12\"},{\"id\":13,\"name\":\"item number 13\"},{\"id\":14,\"name\":\"item number 14\"},{\"id\":15,\"name\":\"item number 15\"},{\"id\":16,\"name\":\"item number 16\"},{\"id\":17,\"name\":\"item number 17\"},{\"id\":18,\"name\":\"item number 18\"},{\"id\":19,\"name\":\"item number 19\"},{\"id\":20,\"name\":\"item number 20\"},{\"id\":21,\"name\":\"item number 21\"},{\"id\":22,\"name\":\"item number 22\"},{\"id\":23,\"name\":\"item number 23\"},{\"id\":24,\"name\":\"item number 24\"},{\"id\":25,\"name\":\"item number 25\"},{\"id\":26,\"name\":\"item number 26\"},{\"id\":27,\"name\":\"item number 27\"},{\"id\":28,\"name\":\"item number 28\"},{\"id\":29,\"name\":\"item number 29\"},{\"id\":30,\"name\":\"item number 30\"},{\"id\":31,\"name\":\"item number 31\"},{\"id\":32,\"name\":\"item number 32\"},{\"id\":33,\"name\":\"item number 33\"},{\"id\":34,\"name\":\"item number 34\"},{\"id\":35,\"name\":\"item number 35\"},{\"id\":36,\"name\":\"item number 36\"},{\"id\":37,\"name\":\"item number 37\"},{\"id\":38,\"name\":\"item number 38\"},{\"id\":39,\"name\":\"item number 39\"},{\"id\":40,\"name\":\"item number 40\"},{\"id\":41,\"name\":\"item number 41\"},{\"id\":42,\"name\":\"item number 42\"},{\"id\":43,\"name\":\"item number 43\"},{\"id\":44,\"name\":\"item number 44\"},{\"id\":45,\"name\":\"item number 45\"},{\"id\":46,\"name\":\"item number 46\"},{\"id\":47,\"name\":\"item number 47\"},{\"id\":48,\"name\":\"item number 48\"},{\"id\":49,\"name\":\"item number 49\"},{\"id\":50,\"name\":\"item number 50\"},{\"id\":51,\"name\":\"item number 51\"},{\"id\":52,\"name\":\"item number 52\"},{\"id\":53,\"name\":\"item number 53\"},{\"id\":54,\"name\":\"item number 54\"},{\"id\":55,\"name\":\"item number 55\"},{\"id\":56,\"name\":\"item number 56\"},{\"id\":57,\"name\":\"item number 57\"},{\"id\":58,\"name\":\"item number 58\"},{\"id\":59,\"name\":\"item number 59\"}]}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "big",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin,accept-encoding",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-encoding": "gzip",
+     "connection": "keep-alive",
+     "transfer-encoding": "chunked"
+    },
+    "body": "{\"items\":[{\"id\":0,\"name\":\"item number 0\"},{\"id\":1,\"name\":\"item number 1\"},{\"id\":2,\"name\":\"item number 2\"},{\"id\":3,\"name\":\"item number 3\"},{\"id\":4,\"name\":\"item number 4\"},{\"id\":5,\"name\":\"item number 5\"},{\"id\":6,\"name\":\"item number 6\"},{\"id\":7,\"name\":\"item number 7\"},{\"id\":8,\"name\":\"item number 8\"},{\"id\":9,\"name\":\"item number 9\"},{\"id\":10,\"name\":\"item number 10\"},{\"id\":11,\"name\":\"item number 11\"},{\"id\":12,\"name\":\"item number 12\"},{\"id\":13,\"name\":\"item number 13\"},{\"id\":14,\"name\":\"item number 14\"},{\"id\":15,\"name\":\"item number 15\"},{\"id\":16,\"name\":\"item number 16\"},{\"id\":17,\"name\":\"item number 17\"},{\"id\":18,\"name\":\"item number 18\"},{\"id\":19,\"name\":\"item number 19\"},{\"id\":20,\"name\":\"item number 20\"},{\"id\":21,\"name\":\"item number 21\"},{\"id\":22,\"name\":\"item number 22\"},{\"id\":23,\"name\":\"item number 23\"},{\"id\":24,\"name\":\"item number 24\"},{\"id\":25,\"name\":\"item number 25\"},{\"id\":26,\"name\":\"item number 26\"},{\"id\":27,\"name\":\"item number 27\"},{\"id\":28,\"name\":\"item number 28\"},{\"id\":29,\"name\":\"item number 29\"},{\"id\":30,\"name\":\"item number 30\"},{\"id\":31,\"name\":\"item number 31\"},{\"id\":32,\"name\":\"item number 32\"},{\"id\":33,\"name\":\"item number 33\"},{\"id\":34,\"name\":\"item number 34\"},{\"id\":35,\"name\":\"item number 35\"},{\"id\":36,\"name\":\"item number 36\"},{\"id\":37,\"name\":\"item number 37\"},{\"id\":38,\"name\":\"item number 38\"},{\"id\":39,\"name\":\"item number 39\"},{\"id\":40,\"name\":\"item number 40\"},{\"id\":41,\"name\":\"item number 41\"},{\"id\":42,\"name\":\"item number 42\"},{\"id\":43,\"name\":\"item number 43\"},{\"id\":44,\"name\":\"item number 44\"},{\"id\":45,\"name\":\"item number 45\"},{\"id\":46,\"name\":\"item number 46\"},{\"id\":47,\"name\":\"item number 47\"},{\"id\":48,\"name\":\"item number 48\"},{\"id\":49,\"name\":\"item number 49\"},{\"id\":50,\"name\":\"item number 50\"},{\"id\":51,\"name\":\"item number 51\"},{\"id\":52,\"name\":\"item number 52\"},{\"id\":53,\"name\":\"item number 53\"},{\"id\":54,\"name\":\"item number 54\"},{\"id\":55,\"name\":\"item number 55\"},{\"id\":56,\"name\":\"item number 56\"},{\"id\":57,\"name\":\"item number 57\"},{\"id\":58,\"name\":\"item number 58\"},{\"id\":59,\"name\":\"item number 59\"}]}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "big",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "2031",
+     "connection": "keep-alive"
+    },
+    "body": "{\"items\":[{\"id\":0,\"name\":\"item number 0\"},{\"id\":1,\"name\":\"item number 1\"},{\"id\":2,\"name\":\"item number 2\"},{\"id\":3,\"name\":\"item number 3\"},{\"id\":4,\"name\":\"item number 4\"},{\"id\":5,\"name\":\"item number 5\"},{\"id\":6,\"name\":\"item number 6\"},{\"id\":7,\"name\":\"item number 7\"},{\"id\":8,\"name\":\"item number 8\"},{\"id\":9,\"name\":\"item number 9\"},{\"id\":10,\"name\":\"item number 10\"},{\"id\":11,\"name\":\"item number 11\"},{\"id\":12,\"name\":\"item number 12\"},{\"id\":13,\"name\":\"item number 13\"},{\"id\":14,\"name\":\"item number 14\"},{\"id\":15,\"name\":\"item number 15\"},{\"id\":16,\"name\":\"item number 16\"},{\"id\":17,\"name\":\"item number 17\"},{\"id\":18,\"name\":\"item number 18\"},{\"id\":19,\"name\":\"item number 19\"},{\"id\":20,\"name\":\"item number 20\"},{\"id\":21,\"name\":\"item number 21\"},{\"id\":22,\"name\":\"item number 22\"},{\"id\":23,\"name\":\"item number 23\"},{\"id\":24,\"name\":\"item number 24\"},{\"id\":25,\"name\":\"item number 25\"},{\"id\":26,\"name\":\"item number 26\"},{\"id\":27,\"name\":\"item number 27\"},{\"id\":28,\"name\":\"item number 28\"},{\"id\":29,\"name\":\"item number 29\"},{\"id\":30,\"name\":\"item number 30\"},{\"id\":31,\"name\":\"item number 31\"},{\"id\":32,\"name\":\"item number 32\"},{\"id\":33,\"name\":\"item number 33\"},{\"id\":34,\"name\":\"item number 34\"},{\"id\":35,\"name\":\"item number 35\"},{\"id\":36,\"name\":\"item number 36\"},{\"id\":37,\"name\":\"item number 37\"},{\"id\":38,\"name\":\"item number 38\"},{\"id\":39,\"name\":\"item number 39\"},{\"id\":40,\"name\":\"item number 40\"},{\"id\":41,\"name\":\"item number 41\"},{\"id\":42,\"name\":\"item number 42\"},{\"id\":43,\"name\":\"item number 43\"},{\"id\":44,\"name\":\"item number 44\"},{\"id\":45,\"name\":\"item number 45\"},{\"id\":46,\"name\":\"item number 46\"},{\"id\":47,\"name\":\"item number 47\"},{\"id\":48,\"name\":\"item number 48\"},{\"id\":49,\"name\":\"item number 49\"},{\"id\":50,\"name\":\"item number 50\"},{\"id\":51,\"name\":\"item number 51\"},{\"id\":52,\"name\":\"item number 52\"},{\"id\":53,\"name\":\"item number 53\"},{\"id\":54,\"name\":\"item number 54\"},{\"id\":55,\"name\":\"item number 55\"},{\"id\":56,\"name\":\"item number 56\"},{\"id\":57,\"name\":\"item number 57\"},{\"id\":58,\"name\":\"item number 58\"},{\"id\":59,\"name\":\"item number 59\"}]}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "big",
+    "headers": {}
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "2031",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"items\":[{\"id\":0,\"name\":\"item number 0\"},{\"id\":1,\"name\":\"item number 1\"},{\"id\":2,\"name\":\"item number 2\"},{\"id\":3,\"name\":\"item number 3\"},{\"id\":4,\"name\":\"item number 4\"},{\"id\":5,\"name\":\"item number 5\"},{\"id\":6,\"name\":\"item number 6\"},{\"id\":7,\"name\":\"item number 7\"},{\"id\":8,\"name\":\"item number 8\"},{\"id\":9,\"name\":\"item number 9\"},{\"id\":10,\"name\":\"item number 10\"},{\"id\":11,\"name\":\"item number 11\"},{\"id\":12,\"name\":\"item number 12\"},{\"id\":13,\"name\":\"item number 13\"},{\"id\":14,\"name\":\"item number 14\"},{\"id\":15,\"name\":\"item number 15\"},{\"id\":16,\"name\":\"item number 16\"},{\"id\":17,\"name\":\"item number 17\"},{\"id\":18,\"name\":\"item number 18\"},{\"id\":19,\"name\":\"item number 19\"},{\"id\":20,\"name\":\"item number 20\"},{\"id\":21,\"name\":\"item number 21\"},{\"id\":22,\"name\":\"item number 22\"},{\"id\":23,\"name\":\"item number 23\"},{\"id\":24,\"name\":\"item number 24\"},{\"id\":25,\"name\":\"item number 25\"},{\"id\":26,\"name\":\"item number 26\"},{\"id\":27,\"name\":\"item number 27\"},{\"id\":28,\"name\":\"item number 28\"},{\"id\":29,\"name\":\"item number 29\"},{\"id\":30,\"name\":\"item number 30\"},{\"id\":31,\"name\":\"item number 31\"},{\"id\":32,\"name\":\"item number 32\"},{\"id\":33,\"name\":\"item number 33\"},{\"id\":34,\"name\":\"item number 34\"},{\"id\":35,\"name\":\"item number 35\"},{\"id\":36,\"name\":\"item number 36\"},{\"id\":37,\"name\":\"item number 37\"},{\"id\":38,\"name\":\"item number 38\"},{\"id\":39,\"name\":\"item number 39\"},{\"id\":40,\"name\":\"item number 40\"},{\"id\":41,\"name\":\"item number 41\"},{\"id\":42,\"name\":\"item number 42\"},{\"id\":43,\"name\":\"item number 43\"},{\"id\":44,\"name\":\"item number 44\"},{\"id\":45,\"name\":\"item number 45\"},{\"id\":46,\"name\":\"item number 46\"},{\"id\":47,\"name\":\"item number 47\"},{\"id\":48,\"name\":\"item number 48\"},{\"id\":49,\"name\":\"item number 49\"},{\"id\":50,\"name\":\"item number 50\"},{\"id\":51,\"name\":\"item number 51\"},{\"id\":52,\"name\":\"item number 52\"},{\"id\":53,\"name\":\"item number 53\"},{\"id\":54,\"name\":\"item number 54\"},{\"id\":55,\"name\":\"item number 55\"},{\"id\":56,\"name\":\"item number 56\"},{\"id\":57,\"name\":\"item number 57\"},{\"id\":58,\"name\":\"item number 58\"},{\"id\":59,\"name\":\"item number 59\"}]}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "big",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin,accept-encoding",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "2031",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"items\":[{\"id\":0,\"name\":\"item number 0\"},{\"id\":1,\"name\":\"item number 1\"},{\"id\":2,\"name\":\"item number 2\"},{\"id\":3,\"name\":\"item number 3\"},{\"id\":4,\"name\":\"item number 4\"},{\"id\":5,\"name\":\"item number 5\"},{\"id\":6,\"name\":\"item number 6\"},{\"id\":7,\"name\":\"item number 7\"},{\"id\":8,\"name\":\"item number 8\"},{\"id\":9,\"name\":\"item number 9\"},{\"id\":10,\"name\":\"item number 10\"},{\"id\":11,\"name\":\"item number 11\"},{\"id\":12,\"name\":\"item number 12\"},{\"id\":13,\"name\":\"item number 13\"},{\"id\":14,\"name\":\"item number 14\"},{\"id\":15,\"name\":\"item number 15\"},{\"id\":16,\"name\":\"item number 16\"},{\"id\":17,\"name\":\"item number 17\"},{\"id\":18,\"name\":\"item number 18\"},{\"id\":19,\"name\":\"item number 19\"},{\"id\":20,\"name\":\"item number 20\"},{\"id\":21,\"name\":\"item number 21\"},{\"id\":22,\"name\":\"item number 22\"},{\"id\":23,\"name\":\"item number 23\"},{\"id\":24,\"name\":\"item number 24\"},{\"id\":25,\"name\":\"item number 25\"},{\"id\":26,\"name\":\"item number 26\"},{\"id\":27,\"name\":\"item number 27\"},{\"id\":28,\"name\":\"item number 28\"},{\"id\":29,\"name\":\"item number 29\"},{\"id\":30,\"name\":\"item number 30\"},{\"id\":31,\"name\":\"item number 31\"},{\"id\":32,\"name\":\"item number 32\"},{\"id\":33,\"name\":\"item number 33\"},{\"id\":34,\"name\":\"item number 34\"},{\"id\":35,\"name\":\"item number 35\"},{\"id\":36,\"name\":\"item number 36\"},{\"id\":37,\"name\":\"item number 37\"},{\"id\":38,\"name\":\"item number 38\"},{\"id\":39,\"name\":\"item number 39\"},{\"id\":40,\"name\":\"item number 40\"},{\"id\":41,\"name\":\"item number 41\"},{\"id\":42,\"name\":\"item number 42\"},{\"id\":43,\"name\":\"item number 43\"},{\"id\":44,\"name\":\"item number 44\"},{\"id\":45,\"name\":\"item number 45\"},{\"id\":46,\"name\":\"item number 46\"},{\"id\":47,\"name\":\"item number 47\"},{\"id\":48,\"name\":\"item number 48\"},{\"id\":49,\"name\":\"item number 49\"},{\"id\":50,\"name\":\"item number 50\"},{\"id\":51,\"name\":\"item number 51\"},{\"id\":52,\"name\":\"item number 52\"},{\"id\":53,\"name\":\"item number 53\"},{\"id\":54,\"name\":\"item number 54\"},{\"id\":55,\"name\":\"item number 55\"},{\"id\":56,\"name\":\"item number 56\"},{\"id\":57,\"name\":\"item number 57\"},{\"id\":58,\"name\":\"item number 58\"},{\"id\":59,\"name\":\"item number 59\"}]}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "big",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-encoding": "gzip",
+     "connection": "keep-alive",
+     "transfer-encoding": "chunked"
+    },
+    "body": "{\"items\":[{\"id\":0,\"name\":\"item number 0\"},{\"id\":1,\"name\":\"item number 1\"},{\"id\":2,\"name\":\"item number 2\"},{\"id\":3,\"name\":\"item number 3\"},{\"id\":4,\"name\":\"item number 4\"},{\"id\":5,\"name\":\"item number 5\"},{\"id\":6,\"name\":\"item number 6\"},{\"id\":7,\"name\":\"item number 7\"},{\"id\":8,\"name\":\"item number 8\"},{\"id\":9,\"name\":\"item number 9\"},{\"id\":10,\"name\":\"item number 10\"},{\"id\":11,\"name\":\"item number 11\"},{\"id\":12,\"name\":\"item number 12\"},{\"id\":13,\"name\":\"item number 13\"},{\"id\":14,\"name\":\"item number 14\"},{\"id\":15,\"name\":\"item number 15\"},{\"id\":16,\"name\":\"item number 16\"},{\"id\":17,\"name\":\"item number 17\"},{\"id\":18,\"name\":\"item number 18\"},{\"id\":19,\"name\":\"item number 19\"},{\"id\":20,\"name\":\"item number 20\"},{\"id\":21,\"name\":\"item number 21\"},{\"id\":22,\"name\":\"item number 22\"},{\"id\":23,\"name\":\"item number 23\"},{\"id\":24,\"name\":\"item number 24\"},{\"id\":25,\"name\":\"item number 25\"},{\"id\":26,\"name\":\"item number 26\"},{\"id\":27,\"name\":\"item number 27\"},{\"id\":28,\"name\":\"item number 28\"},{\"id\":29,\"name\":\"item number 29\"},{\"id\":30,\"name\":\"item number 30\"},{\"id\":31,\"name\":\"item number 31\"},{\"id\":32,\"name\":\"item number 32\"},{\"id\":33,\"name\":\"item number 33\"},{\"id\":34,\"name\":\"item number 34\"},{\"id\":35,\"name\":\"item number 35\"},{\"id\":36,\"name\":\"item number 36\"},{\"id\":37,\"name\":\"item number 37\"},{\"id\":38,\"name\":\"item number 38\"},{\"id\":39,\"name\":\"item number 39\"},{\"id\":40,\"name\":\"item number 40\"},{\"id\":41,\"name\":\"item number 41\"},{\"id\":42,\"name\":\"item number 42\"},{\"id\":43,\"name\":\"item number 43\"},{\"id\":44,\"name\":\"item number 44\"},{\"id\":45,\"name\":\"item number 45\"},{\"id\":46,\"name\":\"item number 46\"},{\"id\":47,\"name\":\"item number 47\"},{\"id\":48,\"name\":\"item number 48\"},{\"id\":49,\"name\":\"item number 49\"},{\"id\":50,\"name\":\"item number 50\"},{\"id\":51,\"name\":\"item number 51\"},{\"id\":52,\"name\":\"item number 52\"},{\"id\":53,\"name\":\"item number 53\"},{\"id\":54,\"name\":\"item number 54\"},{\"id\":55,\"name\":\"item number 55\"},{\"id\":56,\"name\":\"item number 56\"},{\"id\":57,\"name\":\"item number 57\"},{\"id\":58,\"name\":\"item number 58\"},{\"id\":59,\"name\":\"item number 59\"}]}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "big",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-encoding": "deflate",
+     "connection": "keep-alive",
+     "transfer-encoding": "chunked"
+    },
+    "body": "{\"items\":[{\"id\":0,\"name\":\"item number 0\"},{\"id\":1,\"name\":\"item number 1\"},{\"id\":2,\"name\":\"item number 2\"},{\"id\":3,\"name\":\"item number 3\"},{\"id\":4,\"name\":\"item number 4\"},{\"id\":5,\"name\":\"item number 5\"},{\"id\":6,\"name\":\"item number 6\"},{\"id\":7,\"name\":\"item number 7\"},{\"id\":8,\"name\":\"item number 8\"},{\"id\":9,\"name\":\"item number 9\"},{\"id\":10,\"name\":\"item number 10\"},{\"id\":11,\"name\":\"item number 11\"},{\"id\":12,\"name\":\"item number 12\"},{\"id\":13,\"name\":\"item number 13\"},{\"id\":14,\"name\":\"item number 14\"},{\"id\":15,\"name\":\"item number 15\"},{\"id\":16,\"name\":\"item number 16\"},{\"id\":17,\"name\":\"item number 17\"},{\"id\":18,\"name\":\"item number 18\"},{\"id\":19,\"name\":\"item number 19\"},{\"id\":20,\"name\":\"item number 20\"},{\"id\":21,\"name\":\"item number 21\"},{\"id\":22,\"name\":\"item number 22\"},{\"id\":23,\"name\":\"item number 23\"},{\"id\":24,\"name\":\"item number 24\"},{\"id\":25,\"name\":\"item number 25\"},{\"id\":26,\"name\":\"item number 26\"},{\"id\":27,\"name\":\"item number 27\"},{\"id\":28,\"name\":\"item number 28\"},{\"id\":29,\"name\":\"item number 29\"},{\"id\":30,\"name\":\"item number 30\"},{\"id\":31,\"name\":\"item number 31\"},{\"id\":32,\"name\":\"item number 32\"},{\"id\":33,\"name\":\"item number 33\"},{\"id\":34,\"name\":\"item number 34\"},{\"id\":35,\"name\":\"item number 35\"},{\"id\":36,\"name\":\"item number 36\"},{\"id\":37,\"name\":\"item number 37\"},{\"id\":38,\"name\":\"item number 38\"},{\"id\":39,\"name\":\"item number 39\"},{\"id\":40,\"name\":\"item number 40\"},{\"id\":41,\"name\":\"item number 41\"},{\"id\":42,\"name\":\"item number 42\"},{\"id\":43,\"name\":\"item number 43\"},{\"id\":44,\"name\":\"item number 44\"},{\"id\":45,\"name\":\"item number 45\"},{\"id\":46,\"name\":\"item number 46\"},{\"id\":47,\"name\":\"item number 47\"},{\"id\":48,\"name\":\"item number 48\"},{\"id\":49,\"name\":\"item number 49\"},{\"id\":50,\"name\":\"item number 50\"},{\"id\":51,\"name\":\"item number 51\"},{\"id\":52,\"name\":\"item number 52\"},{\"id\":53,\"name\":\"item number 53\"},{\"id\":54,\"name\":\"item number 54\"},{\"id\":55,\"name\":\"item number 55\"},{\"id\":56,\"name\":\"item number 56\"},{\"id\":57,\"name\":\"item number 57\"},{\"id\":58,\"name\":\"item number 58\"},{\"id\":59,\"name\":\"item number 59\"}]}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "big",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin,accept-encoding",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-encoding": "gzip",
+     "connection": "keep-alive",
+     "transfer-encoding": "chunked"
+    },
+    "body": "{\"items\":[{\"id\":0,\"name\":\"item number 0\"},{\"id\":1,\"name\":\"item number 1\"},{\"id\":2,\"name\":\"item number 2\"},{\"id\":3,\"name\":\"item number 3\"},{\"id\":4,\"name\":\"item number 4\"},{\"id\":5,\"name\":\"item number 5\"},{\"id\":6,\"name\":\"item number 6\"},{\"id\":7,\"name\":\"item number 7\"},{\"id\":8,\"name\":\"item number 8\"},{\"id\":9,\"name\":\"item number 9\"},{\"id\":10,\"name\":\"item number 10\"},{\"id\":11,\"name\":\"item number 11\"},{\"id\":12,\"name\":\"item number 12\"},{\"id\":13,\"name\":\"item number 13\"},{\"id\":14,\"name\":\"item number 14\"},{\"id\":15,\"name\":\"item number 15\"},{\"id\":16,\"name\":\"item number 16\"},{\"id\":17,\"name\":\"item number 17\"},{\"id\":18,\"name\":\"item number 18\"},{\"id\":19,\"name\":\"item number 19\"},{\"id\":20,\"name\":\"item number 20\"},{\"id\":21,\"name\":\"item number 21\"},{\"id\":22,\"name\":\"item number 22\"},{\"id\":23,\"name\":\"item number 23\"},{\"id\":24,\"name\":\"item number 24\"},{\"id\":25,\"name\":\"item number 25\"},{\"id\":26,\"name\":\"item number 26\"},{\"id\":27,\"name\":\"item number 27\"},{\"id\":28,\"name\":\"item number 28\"},{\"id\":29,\"name\":\"item number 29\"},{\"id\":30,\"name\":\"item number 30\"},{\"id\":31,\"name\":\"item number 31\"},{\"id\":32,\"name\":\"item number 32\"},{\"id\":33,\"name\":\"item number 33\"},{\"id\":34,\"name\":\"item number 34\"},{\"id\":35,\"name\":\"item number 35\"},{\"id\":36,\"name\":\"item number 36\"},{\"id\":37,\"name\":\"item number 37\"},{\"id\":38,\"name\":\"item number 38\"},{\"id\":39,\"name\":\"item number 39\"},{\"id\":40,\"name\":\"item number 40\"},{\"id\":41,\"name\":\"item number 41\"},{\"id\":42,\"name\":\"item number 42\"},{\"id\":43,\"name\":\"item number 43\"},{\"id\":44,\"name\":\"item number 44\"},{\"id\":45,\"name\":\"item number 45\"},{\"id\":46,\"name\":\"item number 46\"},{\"id\":47,\"name\":\"item number 47\"},{\"id\":48,\"name\":\"item number 48\"},{\"id\":49,\"name\":\"item number 49\"},{\"id\":50,\"name\":\"item number 50\"},{\"id\":51,\"name\":\"item number 51\"},{\"id\":52,\"name\":\"item number 52\"},{\"id\":53,\"name\":\"item number 53\"},{\"id\":54,\"name\":\"item number 54\"},{\"id\":55,\"name\":\"item number 55\"},{\"id\":56,\"name\":\"item number 56\"},{\"id\":57,\"name\":\"item number 57\"},{\"id\":58,\"name\":\"item number 58\"},{\"id\":59,\"name\":\"item number 59\"}]}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "big",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "2031",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"items\":[{\"id\":0,\"name\":\"item number 0\"},{\"id\":1,\"name\":\"item number 1\"},{\"id\":2,\"name\":\"item number 2\"},{\"id\":3,\"name\":\"item number 3\"},{\"id\":4,\"name\":\"item number 4\"},{\"id\":5,\"name\":\"item number 5\"},{\"id\":6,\"name\":\"item number 6\"},{\"id\":7,\"name\":\"item number 7\"},{\"id\":8,\"name\":\"item number 8\"},{\"id\":9,\"name\":\"item number 9\"},{\"id\":10,\"name\":\"item number 10\"},{\"id\":11,\"name\":\"item number 11\"},{\"id\":12,\"name\":\"item number 12\"},{\"id\":13,\"name\":\"item number 13\"},{\"id\":14,\"name\":\"item number 14\"},{\"id\":15,\"name\":\"item number 15\"},{\"id\":16,\"name\":\"item number 16\"},{\"id\":17,\"name\":\"item number 17\"},{\"id\":18,\"name\":\"item number 18\"},{\"id\":19,\"name\":\"item number 19\"},{\"id\":20,\"name\":\"item number 20\"},{\"id\":21,\"name\":\"item number 21\"},{\"id\":22,\"name\":\"item number 22\"},{\"id\":23,\"name\":\"item number 23\"},{\"id\":24,\"name\":\"item number 24\"},{\"id\":25,\"name\":\"item number 25\"},{\"id\":26,\"name\":\"item number 26\"},{\"id\":27,\"name\":\"item number 27\"},{\"id\":28,\"name\":\"item number 28\"},{\"id\":29,\"name\":\"item number 29\"},{\"id\":30,\"name\":\"item number 30\"},{\"id\":31,\"name\":\"item number 31\"},{\"id\":32,\"name\":\"item number 32\"},{\"id\":33,\"name\":\"item number 33\"},{\"id\":34,\"name\":\"item number 34\"},{\"id\":35,\"name\":\"item number 35\"},{\"id\":36,\"name\":\"item number 36\"},{\"id\":37,\"name\":\"item number 37\"},{\"id\":38,\"name\":\"item number 38\"},{\"id\":39,\"name\":\"item number 39\"},{\"id\":40,\"name\":\"item number 40\"},{\"id\":41,\"name\":\"item number 41\"},{\"id\":42,\"name\":\"item number 42\"},{\"id\":43,\"name\":\"item number 43\"},{\"id\":44,\"name\":\"item number 44\"},{\"id\":45,\"name\":\"item number 45\"},{\"id\":46,\"name\":\"item number 46\"},{\"id\":47,\"name\":\"item number 47\"},{\"id\":48,\"name\":\"item number 48\"},{\"id\":49,\"name\":\"item number 49\"},{\"id\":50,\"name\":\"item number 50\"},{\"id\":51,\"name\":\"item number 51\"},{\"id\":52,\"name\":\"item number 52\"},{\"id\":53,\"name\":\"item number 53\"},{\"id\":54,\"name\":\"item number 54\"},{\"id\":55,\"name\":\"item number 55\"},{\"id\":56,\"name\":\"item number 56\"},{\"id\":57,\"name\":\"item number 57\"},{\"id\":58,\"name\":\"item number 58\"},{\"id\":59,\"name\":\"item number 59\"}]}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "unicode",
+    "headers": {}
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "62",
+     "connection": "keep-alive"
+    },
+    "body": "{\"name\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "unicode",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "62",
+     "connection": "keep-alive"
+    },
+    "body": "{\"name\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "unicode",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "62",
+     "connection": "keep-alive"
+    },
+    "body": "{\"name\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "unicode",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "62",
+     "connection": "keep-alive"
+    },
+    "body": "{\"name\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "unicode",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "62",
+     "connection": "keep-alive"
+    },
+    "body": "{\"name\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "request": {
+    "method": "POST",
+    "answer": "unicode",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "62",
+     "connection": "keep-alive"
+    },
+    "body": "{\"name\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "unicode",
+    "headers": {}
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "62",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"name\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "unicode",
+    "headers": {
+     "origin": "https://app.example.org"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "62",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"name\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "unicode",
+    "headers": {
+     "accept-encoding": "gzip, deflate, br"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "62",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"name\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "unicode",
+    "headers": {
+     "accept-encoding": "deflate"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "62",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"name\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "unicode",
+    "headers": {
+     "origin": "https://app.example.org",
+     "accept-encoding": "gzip"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "62",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"name\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "answer": "unicode",
+    "headers": {
+     "accept-encoding": "identity;q=0"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "62",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "body": "{\"name\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  }
+ ]
+}
