@@ -86,20 +86,43 @@ export function isPlaceholderTitle(stripped: string): boolean {
   );
 }
 
-/** Pure episode enrichment step, shared with tests. */
-export function applyTmdbEpisodes(items: any[], episodes: TmdbEpisode[], origin?: string): any[] {
-  const byNumber = new Map(episodes.map((e) => [e.number, e]));
-  // When a portal stamps the same show/season string onto 3+ episodes in a season,
-  // treat it as a placeholder so TMDB's real episode names take over.
+/** Titles stamped on 3+ episodes of one season (lower-cased, without the episode number). */
+function repeatedTitlesOf(items: any[]): Set<string> {
   const counts = new Map<string, number>();
   for (const item of items) {
     const s = strippedTitle(String(item?.name || item?.title || "")).toLowerCase();
     if (s) counts.set(s, (counts.get(s) ?? 0) + 1);
   }
-  const repeatedTitles = new Set<string>();
-  for (const [key, count] of counts) {
-    if (count >= 3) repeatedTitles.add(key);
-  }
+  const out = new Set<string>();
+  for (const [key, count] of counts) if (count >= 3) out.add(key);
+  return out;
+}
+
+/**
+ * Names that are only the show and season ("Roadies: Season 1", "Season 4") or the same
+ * title on 3+ episodes become plain "Episode N", whether or not TMDB knows the season, so no
+ * client shows the season's stamp as every episode's title. Dates and real titles stay.
+ */
+export function plainEpisodeNames(items: any[]): any[] {
+  const repeated = repeatedTitlesOf(items);
+  return items.map((item) => {
+    const n = episodeNumberOf(item);
+    if (!n) return item;
+    const stripped = strippedTitle(String(item?.name || item?.title || ""));
+    if (!stripped) return item;
+    if (!(SEASON_ONLY.test(stripped) || SHOW_AND_SEASON.test(stripped) || repeated.has(stripped.toLowerCase()))) return item;
+    const out: any = { ...item, name: `Episode ${n}` };
+    if (item.title) out.title = out.name;
+    return out;
+  });
+}
+
+/** Pure episode enrichment step, shared with tests. */
+export function applyTmdbEpisodes(items: any[], episodes: TmdbEpisode[], origin?: string): any[] {
+  const byNumber = new Map(episodes.map((e) => [e.number, e]));
+  // When a portal stamps the same show/season string onto 3+ episodes in a season,
+  // treat it as a placeholder so TMDB's real episode names take over.
+  const repeatedTitles = repeatedTitlesOf(items);
 
   return items.map((item) => {
     const n = episodeNumberOf(item);
@@ -164,6 +187,7 @@ export async function withTmdbEpisodes(
   origin?: string,
 ): Promise<any[]> {
   if (!Array.isArray(items) || items.length === 0) return items;
+  items = plainEpisodeNames(items);
   try {
     const season = Number(seasonNumberHint) > 0 ? Number(seasonNumberHint) : seasonNumbers.get(String(seasonId));
     if (!season) return items;

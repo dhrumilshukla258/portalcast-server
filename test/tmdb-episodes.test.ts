@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   applyTmdbEpisodes,
   isPlaceholderTitle,
+  plainEpisodeNames,
 } from "../src/content/tmdbEpisodes";
 
 test("isPlaceholderTitle recognizes show+season stamps and bare seasons while preserving real titles", () => {
@@ -95,4 +96,27 @@ test("applyTmdbEpisodes replaces show+season and repeated show-name placeholders
   assert.equal(realNames[0].name, "Episode 1. Custom Portal Name");
   assert.equal(realNames[1].name, "Episode 2. Another Real Title");
   assert.equal(realNames[2].name, "Episode 3. Third Real Title");
+});
+
+test("plainEpisodeNames: a season's stamp becomes Episode N without TMDB; real titles and dates stay", () => {
+  // MTV : Roadies Rebirth S21, the portal's "Season 1": every episode "Roadies: Season 1".
+  const roadies = plainEpisodeNames([
+    { id: "1", name: "Episode 1. Roadies: Season 1", episode_num: 1 },
+    { id: "2", name: "Episode 2. Roadies: Season 1", title: "Episode 2. Roadies: Season 1" },
+    { id: "3", name: "Roadies: Season 1", episode_num: 3 },
+  ]);
+  assert.deepEqual(roadies.map((e) => e.name), ["Episode 1", "Episode 2", "Episode 3"]);
+  assert.equal(roadies[1].title, "Episode 2");
+
+  // The same title on 3+ episodes, without a season in it.
+  const stamped = plainEpisodeNames([1, 2, 3].map((n) => ({ id: String(n), name: `Episode ${n}. Bigg Boss` })));
+  assert.deepEqual(stamped.map((e) => e.name), ["Episode 1", "Episode 2", "Episode 3"]);
+
+  const real = [
+    { id: "1", name: "Episode 1. Pilot" },
+    { id: "2", name: "Episode 2. 25-07-2026" },
+    { id: "3", name: "Episode 3" },
+    { id: "4", name: "Season Finale" },
+  ];
+  assert.deepEqual(plainEpisodeNames(real), real);
 });
