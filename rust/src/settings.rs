@@ -50,7 +50,7 @@ const fn text(key: &'static str, env: Option<&'static str>) -> Def {
     }
 }
 
-fn defs() -> [Def; 10] {
+fn defs() -> [Def; 11] {
     [
         Def {
             key: "trustedProxies",
@@ -75,6 +75,7 @@ fn defs() -> [Def; 10] {
         number("banMinutes", Some("SECURITY_BAN_MINUTES"), 60.0),
         text("adminEmail", Some("ADMIN_EMAIL")),
         text("publicBaseUrl", Some("PUBLIC_BASE_URL")),
+        text("googleClientId", Some("GOOGLE_CLIENT_ID")),
         Def {
             key: "adminEmails",
             env: Some("ADMIN_EMAILS"),

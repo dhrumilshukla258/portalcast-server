@@ -47,6 +47,10 @@ sha1 = "0.11"
 httpdate = "1"
 hmac = "0.13"
 sha2 = "0.11"
+rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+rustls-native-certs = "0.8.5"
+ring = "0.17.14"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -269,6 +269,8 @@ pub struct LoginConfig {
     pub admin_emails: Vec<String>,
     /// ADMIN_PASSWORD; None when unset or empty.
     pub admin_password: Option<String>,
+    /// The Google client id ID tokens must be for (empty: Google sign-in is off).
+    pub google_client_id: String,
 }
 
 impl LoginConfig {
@@ -279,6 +281,7 @@ impl LoginConfig {
             admin_password: std::env::var("ADMIN_PASSWORD")
                 .ok()
                 .filter(|p| !p.is_empty()),
+            google_client_id: settings.text("googleClientId").to_string(),
         }
     }
 }
@@ -524,6 +527,113 @@ pub fn login(
     Some(match run() {
         Ok(json) => reply(StatusCode::OK, json),
         Err(e) => failed(e),
+    })
+}
+
+/// POST /api/auth/google with this JSON body; `verify` judges the ID token (google.rs). An
+/// admin email makes or promotes its admin account; anyone else needs an approved account. A
+/// first sign-in by anyone else is left to Node: it asks the admin by email.
+pub fn google(
+    db: &std::sync::Mutex<Connection>,
+    ctx: &Context,
+    config: &LoginConfig,
+    body: &Value,
+    verify: &dyn Fn(&str) -> crate::google::Verdict,
+) -> Option<Outcome> {
+    use crate::google::Verdict;
+    let id_token = body.get("idToken").unwrap_or(&Value::Null);
+    if !truthy(id_token) {
+        return Some(reply(StatusCode::BAD_REQUEST, error("Missing ID Token")));
+    }
+    let id_token = id_token.as_str()?;
+    let client_type = match body.get("clientType") {
+        Some(v) if truthy(v) => v.as_str()?.to_string(),
+        _ => "web".to_string(),
+    };
+    let claims = match verify(id_token) {
+        Verdict::Valid(claims) => claims,
+        Verdict::Unsure => return None,
+        Verdict::Invalid => {
+            return Some(Outcome {
+                status: StatusCode::UNAUTHORIZED,
+                json: error("Invalid Google ID Token"),
+                event: Some(("google_token_invalid", None, None)),
+            });
+        }
+    };
+    let raw_email = claims.get("email").unwrap_or(&Value::Null);
+    if !truthy(raw_email) {
+        return Some(reply(
+            StatusCode::BAD_REQUEST,
+            error("Failed to parse Google user payload"),
+        ));
+    }
+    let raw_email = raw_email.as_str().filter(|e| e.is_ascii())?;
+    let email = raw_email.to_ascii_lowercase();
+    // A claim's text when it is truthy text; None (left to Node) when truthy but not text.
+    let text_or = |key: &str| -> Option<Option<String>> {
+        match claims.get(key) {
+            Some(v) if truthy(v) => v.as_str().map(|s| Some(s.to_string())),
+            _ => Some(None),
+        }
+    };
+    let name =
+        text_or("name")?.unwrap_or_else(|| raw_email.split('@').next().unwrap_or("").to_string());
+    let avatar = text_or("picture")?;
+    let admin_emails: Vec<String> = config
+        .admin_emails
+        .iter()
+        .map(|e| e.to_lowercase())
+        .collect();
+    let is_admin = email == config.admin_email.to_lowercase() || admin_emails.contains(&email);
+
+    let conn = db.lock().unwrap_or_else(|e| e.into_inner());
+    let now = sequelize_date(ctx.now_ms);
+    let found = account_by_email(&conn, &email).ok()?;
+    let mut user = match (found, is_admin) {
+        (None, false) => return None,
+        (Some(user), false) if !user.active => {
+            return Some(reply(
+                StatusCode::FORBIDDEN,
+                error("Access Denied. Your account is pending administrator approval."),
+            ));
+        }
+        (Some(user), _) => user,
+        (None, true) => {
+            conn.execute(
+                "INSERT INTO users (email, name, role, isActive, avatarUrl, preferences, createdAt, updatedAt) VALUES (?1, ?2, 'admin', 1, ?3, ?4, ?5, ?5)",
+                params![email, name, avatar, r#"{"preferredContentType":"movie","favorites":[],"recentChannels":[]}"#, now],
+            )
+            .ok()?;
+            account_by_email(&conn, &email).ok()??
+        }
+    };
+    if is_admin {
+        user.role = rusqlite::types::Value::Text("admin".into());
+    }
+    if let Some(avatar) = avatar {
+        user.avatar_url = rusqlite::types::Value::Text(avatar);
+    }
+    // Node saves the role and picture, then the sign-in time: the row ends the same.
+    let run = || -> rusqlite::Result<String> {
+        conn.execute(
+            "UPDATE users SET role = ?1, avatarUrl = ?2, lastLogin = ?3, updatedAt = ?3 WHERE id = ?4",
+            params![user.role, user.avatar_url, now, user.id],
+        )?;
+        let refresh = issue_refresh_token(&conn, ctx, user.id, &client_type)?;
+        Ok(signed_in(ctx, &user, refresh, true))
+    };
+    Some(match run() {
+        Ok(json) => reply(StatusCode::OK, json),
+        Err(e) => {
+            crate::front::log(
+                serde_json::json!({ "event": "google_sign_in_failed_internally", "error": e.to_string() }),
+            );
+            reply(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                error("Internal Server Error"),
+            )
+        }
     })
 }
 
@@ -955,6 +1065,7 @@ mod tests {
                     .get("adminPassword")
                     .and_then(Value::as_str)
                     .map(String::from),
+                google_client_id: String::new(),
             };
             let db = std::sync::Mutex::new(conn);
             let ctx = Context {
@@ -1213,6 +1324,201 @@ mod tests {
                 .map(Result::unwrap)
                 .collect();
             assert_eq!(Value::Array(tokens), case["tokensAfter"], "{name}");
+        }
+    }
+
+    /// Every sign-in in rust/tests/cases/auth-google.json (gen-auth-google.ts), with the token
+    /// taken as verified (google.rs's own test covers the token checks).
+    #[test]
+    fn google_sign_in_matches_node() {
+        use crate::google::Verdict;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let data: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("auth-google.json")).unwrap())
+                .unwrap();
+        let secret = Secret::from_value(data["secret"].as_str().unwrap());
+        let ip = data["ip"].as_str().unwrap();
+        let fresh = || {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(include_str!("../schema/schema.sql"))
+                .unwrap();
+            conn
+        };
+        let config_of = |cfg: &Value| LoginConfig {
+            admin_email: cfg
+                .get("adminEmail")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            admin_emails: cfg
+                .get("adminEmails")
+                .and_then(Value::as_str)
+                .map(|s| {
+                    s.split(',')
+                        .map(|x| x.trim().to_string())
+                        .filter(|x| !x.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            admin_password: None,
+            google_client_id: data["clientId"].as_str().unwrap().to_string(),
+        };
+        let never = |_: &str| -> Verdict { panic!("verified before the body was checked") };
+
+        for early in data["early"].as_array().unwrap() {
+            let db = std::sync::Mutex::new(fresh());
+            let ctx = Context {
+                secret: &secret,
+                now_ms: crate::time::now_ms(),
+                ip,
+            };
+            let out = google(&db, &ctx, &config_of(&Value::Null), &early["body"], &never).unwrap();
+            assert_eq!(
+                out.status.as_u16() as u64,
+                early["answer"]["status"].as_u64().unwrap()
+            );
+            assert_eq!(
+                serde_json::from_str::<Value>(&out.json).unwrap(),
+                early["answer"]["body"]
+            );
+        }
+        {
+            let db = std::sync::Mutex::new(fresh());
+            let ctx = Context {
+                secret: &secret,
+                now_ms: crate::time::now_ms(),
+                ip,
+            };
+            let out = google(
+                &db,
+                &ctx,
+                &config_of(&Value::Null),
+                &serde_json::json!({ "idToken": "x.y.z" }),
+                &|_| Verdict::Invalid,
+            )
+            .unwrap();
+            let want = &data["refused"];
+            assert_eq!(
+                out.status.as_u16() as u64,
+                want["answer"]["status"].as_u64().unwrap()
+            );
+            assert_eq!(
+                serde_json::from_str::<Value>(&out.json).unwrap(),
+                want["answer"]["body"]
+            );
+            let events: Vec<Value> = out
+                .event
+                .iter()
+                .map(|(k, d, u)| serde_json::json!({ "kind": k, "userId": u, "detail": d }))
+                .collect();
+            assert_eq!(Value::Array(events), want["events"]);
+        }
+
+        for case in data["routes"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let conn = fresh();
+            let now_ms = crate::time::now_ms();
+            let now_s = now_ms / 1000;
+            let at = sequelize_date(now_ms - 5000);
+            for u in case["users"].as_array().unwrap() {
+                conn.execute(
+                    "INSERT INTO users (id, email, name, role, isActive, avatarUrl, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                    params![u["id"].as_i64(), u["email"].as_str(), u["name"].as_str(), u["role"].as_str(), u["isActive"].as_bool().map(i64::from), u.get("avatarUrl").and_then(Value::as_str), at],
+                )
+                .unwrap();
+            }
+            let claims = case["claims"].as_object().unwrap().clone();
+            let mut body = serde_json::json!({ "idToken": "verified.by.test" });
+            if let Some(ct) = case.get("clientType") {
+                body["clientType"] = ct.clone();
+            }
+            let db = std::sync::Mutex::new(conn);
+            let ctx = Context {
+                secret: &secret,
+                now_ms,
+                ip,
+            };
+            let outcome = google(&db, &ctx, &config_of(&case["config"]), &body, &|_| {
+                Verdict::Valid(claims.clone())
+            });
+            if case.get("leftToNode").and_then(Value::as_bool) == Some(true) {
+                assert!(outcome.is_none(), "{name}");
+                let conn = db.into_inner().unwrap();
+                let n: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(
+                    n,
+                    case["users"].as_array().unwrap().len() as i64,
+                    "{name}: nothing written"
+                );
+                continue;
+            }
+            let outcome = outcome.expect(name);
+            let want = &case["answer"];
+            assert_eq!(
+                outcome.status.as_u16() as u64,
+                want["status"].as_u64().unwrap(),
+                "{name}"
+            );
+            let parsed: serde_json::Map<String, Value> =
+                serde_json::from_str(&outcome.json).unwrap();
+            let order = |text: &str, map: &serde_json::Map<String, Value>| {
+                let mut keys: Vec<String> = map.keys().cloned().collect();
+                keys.sort_by_key(|k| text.find(&format!("\"{k}\":")).unwrap());
+                keys
+            };
+            let mut got = serde_json::Map::new();
+            got.insert("keys".into(), order(&outcome.json, &parsed).into());
+            for (k, v) in &parsed {
+                let n = match v {
+                    Value::String(t) if k.ends_with("Token") => normalize_token(t, &secret, now_s),
+                    Value::Object(user) if k == "user" => {
+                        let text = &outcome.json[outcome.json.find("\"user\":").unwrap()..];
+                        let mut m = user.clone();
+                        m.insert("keys".into(), order(text, user).into());
+                        Value::Object(m)
+                    }
+                    other => other.clone(),
+                };
+                got.insert(k.clone(), n);
+            }
+            assert_eq!(Value::Object(got), want["body"], "{name}");
+            let conn = db.into_inner().unwrap();
+            let when = |d: Option<String>| d.map(|d| if d == at { "before" } else { "now" });
+            let users: Vec<Value> = conn
+                .prepare("SELECT id, email, name, role, isActive, preferences, avatarUrl, lastLogin, createdAt, updatedAt FROM users ORDER BY id")
+                .unwrap()
+                .query_map([], |r| {
+                    Ok(serde_json::json!({
+                        "id": r.get::<_, i64>(0)?, "email": r.get::<_, Option<String>>(1)?, "name": r.get::<_, Option<String>>(2)?,
+                        "role": r.get::<_, Option<String>>(3)?, "isActive": r.get::<_, Option<i64>>(4)?, "preferences": r.get::<_, Option<String>>(5)?,
+                        "avatarUrl": r.get::<_, Option<String>>(6)?, "lastLogin": when(r.get(7)?), "createdAt": when(r.get(8)?), "updatedAt": when(r.get(9)?),
+                    }))
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert_eq!(Value::Array(users), case["usersAfter"], "{name}");
+            let tokens: Vec<Value> = conn
+                .prepare("SELECT userId, clientType, expiresAt, ip FROM refresh_tokens ORDER BY rowid")
+                .unwrap()
+                .query_map([], |r| {
+                    Ok(serde_json::json!({
+                        "userId": r.get::<_, i64>(0)?, "clientType": r.get::<_, Option<String>>(1)?, "ip": r.get::<_, Option<String>>(3)?,
+                        "expiresIn": ((parse_date(&r.get::<_, String>(2)?) - now_s as i64) as f64 / 10.0 + 0.5).floor() as i64 * 10,
+                    }))
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            assert_eq!(Value::Array(tokens), case["tokensAfter"], "{name}");
+            let events: Vec<Value> = outcome
+                .event
+                .iter()
+                .map(|(k, d, u)| serde_json::json!({ "kind": k, "userId": u, "detail": d }))
+                .collect();
+            assert_eq!(Value::Array(events), case["events"], "{name}");
         }
     }
 

@@ -75,6 +75,7 @@ struct State {
     secret: Arc<OnceLock<Secret>>,
     accounts: Arc<Accounts>,
     stamps: Arc<Stamps>,
+    google: crate::google::GoogleKeys,
 }
 
 /// Where Node and the control socket listen.
@@ -185,6 +186,7 @@ async fn serve() -> ExitCode {
         secret,
         accounts,
         stamps,
+        google: crate::google::GoogleKeys::default(),
     });
     let code = tokio::select! {
         status = child.wait() => {
@@ -687,12 +689,13 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
 /// The largest body a route answered here reads (the sign-in routes' bodies are small); a
 /// bigger one goes to Node untouched.
 const MAX_ANSWERED_BODY: usize = 64 * 1024;
-const ANSWERED: [&str; 5] = [
+const ANSWERED: [&str; 6] = [
     "/api/auth/login",
     "/api/auth/refresh",
     "/api/auth/logout",
     "/api/auth/device/poll",
     "/api/auth/device/code",
+    "/api/auth/google",
 ];
 /// Routes that take no body: the TV's apps post them empty.
 const ANSWERED_EMPTY: [&str; 1] = ["/api/auth/device/code"];
@@ -780,6 +783,12 @@ async fn answer_here(
         // The address comes from the request then: Node works it out.
         return None;
     }
+    // Google's keys (fetched over HTTPS when stale); without them Node answers.
+    let google_keys = if path == "/api/auth/google" {
+        Some(state.google.get().await?)
+    } else {
+        None
+    };
     let outcome = tokio::task::spawn_blocking(move || {
         let ctx = crate::auth::Context {
             secret: &secret,
@@ -789,6 +798,11 @@ async fn answer_here(
         if path == "/api/auth/login" {
             // It locks the database itself, and not while the password is checked.
             return crate::auth::login(&db, &ctx, &login_config, &body);
+        }
+        if let Some(keys) = &google_keys {
+            let audience = login_config.google_client_id.clone();
+            let verify = |token: &str| crate::google::verify(token, keys, &audience, now_ms);
+            return crate::auth::google(&db, &ctx, &login_config, &body, &verify);
         }
         let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
         if path == "/api/auth/refresh" {

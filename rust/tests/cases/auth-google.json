@@ -1,0 +1,1283 @@
+{
+ "secret": "test-secret-for-the-parity-cases-only-0123456789",
+ "ip": "127.0.0.1",
+ "clientId": "test-client.apps.example",
+ "key": {
+  "kid": "test-kid-1",
+  "n": "wWqEdn7GKGkMixadAwlXt7lOI9ZVr7PhCGMqrwtaAhqWff_PIAQfWMy3e_stMEfQ40n_8JOm3j0VCqx49gq8e9H756bbZjSrtWZ23254d2By8X_FCQy-gQd10LWpGOf64h-VBVMs56VEY_Z8WkjALKqO8yB4TEGFj3NGcRUnaXEtNzeyTSPHdJt-lB4fLLNWSzz8twNGFB8c02Z8erOd6SvwA8uW-fbsmlLRyD1PmDmUy91hzhP7FEuRNfRUBeEP_6qiG6e17gi9IuhY7MnKVldp8TuFltrWK5TyDdRABkLqptLO1KH7Po4x6eU-qxwGYrlkW2KCYzUA_-hhnXs2dw",
+  "e": "AQAB"
+ },
+ "tokens": [
+  {
+   "name": "valid",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
+   "signatureHex": "3a1c00b8cd327af50684f844976b7c8d1cbb8fcdff7fc7f54d3daa1d30bb800ec78c42ec493f8edf135f25af50f1391d9641561560888f38a007742eefe497c6e9ed36a9552a880b44f50d9c44e0deed64ec3bc80bf149805717a4a0e2131bbd33b260432e0534b8dc0e5720275cd0313fef509659e63527ccdf640f13825027855abe24ab0f9e85fd94660e43d2f99ff4ef3904a8faaefb6de6a6415daf783fcaf7d43889c5ce2cfcf245b19ae23a029eafd8b130a28e1d1c31a850a37a01a71da954567b085b155445d3e67b6838ce6daabc024f469ab9877e8ed72db0b1dab52c53146848fd1dbd3cc6518165aff320c43ecc70a0fb3179eaf7b9500e0a13",
+   "iatOffset": -10,
+   "expOffset": 3590,
+   "verdict": "valid"
+  },
+  {
+   "name": "issuer without https",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
+   "signatureHex": "9c37dff0d72ba1768cd720a93012cffe34f489ffb3f0b53431ac68b454274421b68c1bfc04d174e1f3b0340f5eedd095aa2cdfa533ff7edf00a16f6a2784e42ff6a9fde16bf4b39da9a37fee309583709b882a5f72b77b2c6244b9e42081b096ec4eeb453f945eee7c6006631751b157ab0122dfa6e74afa11c0f5997af5175e02fcd7fbcff720cc361860cc7361aa6274c27660daece47efc3b975a87829453d00bc0b649c89b28345c1733d6e3c167e25a021321de40911810494dccafb1aa646fc17803a3c815500e9bb7da3ad152a9c9fb922fe80da3a33b3f49764e6aee18eb342610af9c61aeed6d521fd183aa92660fee54ce47adbe3d2f7c6268f42d",
+   "iatOffset": -10,
+   "expOffset": 3590,
+   "verdict": "valid"
+  },
+  {
+   "name": "another issuer",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://evil.example\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
+   "signatureHex": "0a47db0bb05e5bd34258b4501387a1c3400ae083a1c97015abcb76cfa5226760018210d1d0ca7339218184d8244165bc0c37495c671087de1ff513d72db664172d8c338cce52b3652e340a18949e73be5210de2326c4b3f4e8a9b21ab0dd9fe5d73692aa630e38ea911b9336eefd194561d22300948653913757b3415cf24ae852ab222ef12b6fa43deaea0ec93f866bd05885f1a2b461225463a16d4e813b366c08d994ddd4956342fafc60f6e0479526d31642cf138f393789a8c1e291ff0de939e60ebe83c446c1b285e6430b2a3aed8c7f06f72cc0aa27e3ab0fdd4bd00a9e9b4c884128e95921880162c9d4067c874170d230bd52bcca7c2e29c694cf39",
+   "iatOffset": -10,
+   "expOffset": 3590,
+   "verdict": "Invalid issuer"
+  },
+  {
+   "name": "no issuer",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
+   "signatureHex": "b7b2f87ebb43eac4a650b45174eaf2d7a9a17835363e20e2afe329e072cf87ee4484fd7b6384671a3528b48a00efff0596ce682c54b7d8f6cd236181267a3a4fd753c28aa40395753229e5c67dc87ffe4a74420095f2fcd5e70cde2b8f99293fdf01a9a0e480aa681d7bf22dd229b0cedbdbc7daccbbec3e044bfa87ea8cd70daccc80eaafbdaa2c5d0b5f4cff1524616c9a223524bba9013dac2067b767014a1fb406a8d7dbe2c6cf20abb29647e93f81a7dd30c57adff608c8aa701e055dbe91e358f61cbb0749b4c659019dfadb5e45f3078877a2253a228491d001dbb06c7cce4f61391a2e5c817cf6b2ad27e04c53550eeae02fcad8716340fa5d9eed2a",
+   "iatOffset": -10,
+   "expOffset": 3590,
+   "verdict": "Invalid issuer"
+  },
+  {
+   "name": "another audience",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"other.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
+   "signatureHex": "71e2d10ed66a49194c1bb43758d036b1bf0f8d3eb46ac0a4ccd51f2f83b08122e201aa385336facb84d7135cd53fcdd8313569c1bece74f8df03503150f18d046227fb26aca6a9372a95e00c7ee536403f5a9b7aa6b5ffd9a0b4fa0043bb7c0a4c3e3e5be6a45f6e59d05ef7cc9f9afbec608a82cabb5ec95292e822c338aabda856c1b2b676eb35061e69e4c5916b99d2c108143499a7440812df277973c0ae8cd03e0ec6571e1a7a0854f8dbf4fed5b6fcda9c42b01bb66f7be78f65f823f5595d3d6f49e759ac1feee6860c40411ee1d32f017f393347eabe562f72249484fb59eed1d0e12bbaa6f9d16d82a5d4601fc83b2c564fd78564d8784d5951cae8",
+   "iatOffset": -10,
+   "expOffset": 3590,
+   "verdict": "Wrong recipient"
+  },
+  {
+   "name": "audience as a list",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":[\"test-client.apps.example\"],\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
+   "signatureHex": "42330477e4f5f159889aa6bdde5becd12d38ba7a20008dbb66bc1c5c267281e1a77438e1204a97955bb06116cf1fc9ca595c2d3def035df5977ac8a1f4beb3b6a6a80c2dfe05d923c19a51a2ddf24055da3ef4cdaadb624520bb52ac06d02bac67a121759b6bb1e0672542cb1abeab8586785e14431b4fed64fc9c1017887866330ced69cfc16f1dc1d09e35c248c4efad8a948db610aba57ceab32f880c68c2248c2ee9a06daa0e3655191d562c12d950a059bccf63506426adb3bb20561f5dcf03979a2fcd7cbe128848f7b15b8395c885d59890309087794d9a99d6b278c3fcd8479c415abd2860c76f5a7b67c2630945820790df2fdf5eeed32d142f8948",
+   "iatOffset": -10,
+   "expOffset": 3590,
+   "verdict": "Wrong recipient"
+  },
+  {
+   "name": "client id not set",
+   "audience": "",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
+   "signatureHex": "3a1c00b8cd327af50684f844976b7c8d1cbb8fcdff7fc7f54d3daa1d30bb800ec78c42ec493f8edf135f25af50f1391d9641561560888f38a007742eefe497c6e9ed36a9552a880b44f50d9c44e0deed64ec3bc80bf149805717a4a0e2131bbd33b260432e0534b8dc0e5720275cd0313fef509659e63527ccdf640f13825027855abe24ab0f9e85fd94660e43d2f99ff4ef3904a8faaefb6de6a6415daf783fcaf7d43889c5ce2cfcf245b19ae23a029eafd8b130a28e1d1c31a850a37a01a71da954567b085b155445d3e67b6838ce6daabc024f469ab9877e8ed72db0b1dab52c53146848fd1dbd3cc6518165aff320c43ecc70a0fb3179eaf7b9500e0a13",
+   "iatOffset": -10,
+   "expOffset": 3590,
+   "verdict": "Wrong recipient"
+  },
+  {
+   "name": "bad signature",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
+   "signatureHex": "3a1c00b8cd327af50684f944976b7c8d1cbb8fcdff7fc7f54d3daa1d30bb800ec78c42ec493f8edf135f25af50f1391d9641561560888f38a007742eefe497c6e9ed36a9552a880b44f50d9c44e0deed64ec3bc80bf149805717a4a0e2131bbd33b260432e0534b8dc0e5720275cd0313fef509659e63527ccdf640f13825027855abe24ab0f9e85fd94660e43d2f99ff4ef3904a8faaefb6de6a6415daf783fcaf7d43889c5ce2cfcf245b19ae23a029eafd8b130a28e1d1c31a850a37a01a71da954567b085b155445d3e67b6838ce6daabc024f469ab9877e8ed72db0b1dab52c53146848fd1dbd3cc6518165aff320c43ecc70a0fb3179eaf7b9500e0a13",
+   "iatOffset": -10,
+   "expOffset": 3590,
+   "verdict": "Invalid token signature"
+  },
+  {
+   "name": "expired beyond the skew",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796414605,\"exp\":1796418304}",
+   "signatureHex": "68ee6f395c554210c030e04cc8bf84fef5cb7a57bf5f2380a017a2bffabd01e695f854d4e496b7f5ea17a8b0e59ac07ae1fd9173a9cfc4ed9fe48cd9e4967bb292add556dbab6457c35dde03443f59b7d52fd896d6c1e51fa478d796357f088770e8b40736c8accabc4348e70fcd6e000d73ad98ff527e8a06218d50f72c532b3694f59adb2ad6f2e3e2126a6117fc4f65f2cbc12f954d33c5666d54a89a0917463e5d369ae03163400e4dca0ef60173f76f82f6f0ea14cd0c81fb15fd88b5f2415d0cac0496ceb3342b10163bbfe61e0518be51394cc5d9079c99c65b9ce1d47329f1bcb245d62ee0f86e01b76ec3bad5ddd2e76daf2ad949523b2602e18e5a",
+   "iatOffset": -4000,
+   "expOffset": -301,
+   "verdict": "Token used too late"
+  },
+  {
+   "name": "expired within the skew",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796414605,\"exp\":1796418405}",
+   "signatureHex": "c0b53f77ab272615b78f0b1104322548db1598a53c0ab3d35ae2ea52be112dab2bd202cefc8b9789e98ad41b88659d33441b7884eb6368f7c064966dd163e1d6b11347f85898ed1a32fd9191bf09a6a8f5692a4ccc92cd2410641626c60d44e55f88209efdba2f7dec9d804f51f092d156ddd3eb3114dd1e55116b3fb057e7a65d4e7262b4592754dcfba14daf2f6102a376ca37074de07e6951f6be47888f664670692d0e67149d8cbc96dc0e72a4d69ad56aef34231d5d669aac0f3f48b98a27689f551ca2717bfcb5eed1760e4043fb4fee319c973d09d67660f13a4fc1fdef015bee68a03078e472481a99acaddb7ea25ad11b549ed15d400e7b4b94603a",
+   "iatOffset": -4000,
+   "expOffset": -200,
+   "verdict": "valid"
+  },
+  {
+   "name": "issued in the future beyond the skew",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796419005,\"exp\":1796422205}",
+   "signatureHex": "4abedc807422fd8141d604f4bdbb229f53a41bf75be2dbd109b98c52f04295f6aa09ab0eb1cc60bdeeb680159e0ceec4f039fe1a9a7c9588d33083519614bdfcf0638fb622e5ea8148ef6b4cbbe393ae68dcda4e89e2ed56fdbb5087448058edf4a3a91df8e630f7dcc3b041263f761685d2816606e8b2f108918d49bc9e13b7f2aa17204d2b1c80bd81cbb8183e8d280405fe9b5b27a01ccd57e4acc99019f6f349cd6f75594c2b0a75d0a0e002c1d3f7968bbdc8cf0bc71e95fde7d5fe7cb8fac71f853cf19ca8c59fd63c8f3e05e968c25f6136fd181c6818fdee50cde3846510daac76b27ee59758467d8a337f564255a4d481cbebb88b846e61e7c5182e",
+   "iatOffset": 400,
+   "expOffset": 3600,
+   "verdict": "Token used too early"
+  },
+  {
+   "name": "issued in the future within the skew",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418805,\"exp\":1796422205}",
+   "signatureHex": "2fd0e82bde39fe79b0584e1c70f67cbfc00fe5810c0ce3ca7d9fdae06ff038e9e16530f6b63f04abe97316c756ba3b78051738e75dc609d5898546c2ca4b56a03cbc64a81e3c73efb10d66cc3b572ae3426e3d437ea4f989b778fc2044bf22d6b52a4a244cd129c50ee4c71fd18ec5980834ff6b982bb6e9b17b373dd61ace8b024c16e33944d55b3a8206329e398fcc94de88d77a996502651f6b5c12a82ca404347f3699937a714a0dd58d5cdf40b745653be210ac29a7cf245ce5e28b94071a944e9a5f7466490da32f44e967e9df1cce80ec388a7570d93c099dd904fd89df86ff30e3a4781061212217a46d46a7b08744e69102737c274724832d2088df",
+   "iatOffset": 200,
+   "expOffset": 3600,
+   "verdict": "valid"
+  },
+  {
+   "name": "lasting too long",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796505010}",
+   "signatureHex": "12147dd7fd8962732c7288a1cc003d047ec257a4685e8deefcfbce567414d7619b8c8e047a8449c7120b357c72255140ac3c89e031210ab51af782975b7983295180b66799c5e66653627bacb2db60b32b086cac0784c21bc495495602b26db517a6d2459a1decd90a6b96727c19ccf21b05775f30a38e46dc876b0f03589cddea4807b02a0817dc629e643450c8e0ad3dc5f5eac7b2801b74a5e8747766a2918d9d0c3b581c157abd50ff93280288b8afd1c1f997c4c27a6867a06353e290c917de5c87739a97d39f420314096012fa88b8cf93458b47f4f0ee781a7701e6c2adf399be39b23fb2b82036dfa29551aeabb37f35a613e105fd1aba278f13d03b",
+   "iatOffset": -10,
+   "expOffset": 86405,
+   "verdict": "Expiration time too far in future"
+  },
+  {
+   "name": "no issue time",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"exp\":1796422195}",
+   "signatureHex": "3033e737e497cc799b99803cf74b1edb8b5d8eceed6d0c4e247ed83105b16ef583e6734ab37df2f0d0840cdbad18b01886559372ede2a893a33982055bfd4b803dfdf3679cc43080a95157be9222e005186ddaab8aff23bb135745a19321ae119f6794fe99c33ea1e9a854efcafe34c0edbdd176a899b71645f9f785c0c7026cc760aa5f78ee6e00af826fbbb7119e135a44883326b0a370e3db26424346311bdab963e4de5bb6cbe73f9eb5dfe1f909db61a894ebaa4df862d9c6e547688189e0b841209d44daf116abf91949e2eb90cb9878f451a49f21b8e0ff4aa78c3a68d2f6c76e76898335e9118f6ff382bae00819f62727cbd65ce020368e02bc4fb0",
+   "iatOffset": null,
+   "expOffset": 3590,
+   "verdict": "No issue time in token"
+  },
+  {
+   "name": "zero expiry",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":0}",
+   "signatureHex": "76b7b8fdbf185e104d3e5271b2cf03d501c6bdd3b28cdb1ebe8cfb7e3348c98a0110a6a52627291714394667adca7da436de65d6a91fb53393e292c9b8b2a329dfc115089031f069254325d840a271c873821178138cc0d37e314eda5f85828a6e869df890752278ef7249e55d3445bfffbae43f0014ddfd44b56778cee5a7efa9f2a6e0d80a7d50621350cebd59b1dfebb205adaf0ed9d8b9d3453791ac56d2b97e687e0de191feadffb93569bc2fc329412db5d6e7cf5e6911f92653a4b7cb8916bb2182f022fe323a47765acc907b8102a8a71d903d9d4ebf50c6e76a0df9215e596c38221b0cf61df93219d99b65b0da55edc3c1bdbc3362c91bb6703410",
+   "iatOffset": -10,
+   "expOffset": -1796418605,
+   "verdict": "No expiration time in token"
+  },
+  {
+   "name": "fractional times",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418594.5,\"exp\":1796418705.25}",
+   "signatureHex": "605f10bfa019d4580c9d0822ded5418b93d6393cbc730d80ee016043c728bada133adf84f38cd955258c6971da470a4a55fa8d7b811b4249068df0ca33ad063ea4ae4e767f023730277e14953f68a4b871130272a625613d90ce0798d4b84cafd854f1e6b2d01299e043b22473bf84540f4cec9e39826e7a3ebd63f7673b05c2ed4a4fd4501e3331e514c23a0d272757bd6a1bbf313e8d5875e2bb900016178da56f0c2a5fba6c558c3e0ab8710fb9e8024580b8d4b1bfd51b4055637f7de6f87c1088cdbf673cc383d821d3a3f525d20ddb59ccf16640bf66a090dd3d7fa52f9560953b513a6bdb0700e48a5671e31c8eb8de336810d7c46c1e16e037509ab8",
+   "iatOffset": -10.5,
+   "expOffset": 100.25,
+   "verdict": "valid"
+  },
+  {
+   "name": "no email",
+   "audience": "test-client.apps.example",
+   "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
+   "signatureHex": "78b9a270f9d50031fce7577ddc2ad7326e16751789ed8fa5013022fcaeaea917c5c6695ee05eceef935a69d700a78a48222c40447ed88e8077b800dd6a36d5b19e085bbb12625c04240e2fba5a4062b1363f443afbdc5dc7e2030d5a5f2b2de777763e60e63dc11f68127f727084c367b03405568f7868271679dda5e27f39fd7929f8197b4db95051057a885e6af392a5285d850d780a3935604c717a801aae34daf7a5556396df0768df1757d7db60305e376dca16fcc0ba21f8cfd458933ddc9535dc49358ddbd10e65f13e2f905374f80c209a83f3fbee4d171f9333983f4623838c4745b67c071ce15a54327b48f2f5721b76c59d78bc170fdaf84cb01a",
+   "iatOffset": -10,
+   "expOffset": 3590,
+   "verdict": "valid"
+  }
+ ],
+ "routes": [
+  {
+   "name": "active user",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/old.png"
+    }
+   ],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "anna@example.org",
+    "email_verified": true,
+    "name": "Anna G",
+    "picture": "https://img.example.org/g.png"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "user",
+      "avatarUrl": "https://img.example.org/g.png"
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": "https://img.example.org/g.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "active user, same picture",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/g.png"
+    }
+   ],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "anna@example.org",
+    "email_verified": true,
+    "name": "Anna G",
+    "picture": "https://img.example.org/g.png"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "user",
+      "avatarUrl": "https://img.example.org/g.png"
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": "https://img.example.org/g.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "active user, no picture in the token",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/old.png"
+    }
+   ],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "anna@example.org",
+    "email_verified": true,
+    "name": "Anna G"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "user",
+      "avatarUrl": "https://img.example.org/old.png"
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": "https://img.example.org/old.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "tv",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/old.png"
+    }
+   ],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "anna@example.org",
+    "email_verified": true,
+    "name": "Anna G",
+    "picture": "https://img.example.org/g.png"
+   },
+   "clientType": "tv",
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "tv",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 15552000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "user",
+      "avatarUrl": "https://img.example.org/g.png"
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": "https://img.example.org/g.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "tv",
+     "ip": "127.0.0.1",
+     "expiresIn": 15552000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "capital email",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/old.png"
+    }
+   ],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "Anna@Example.ORG",
+    "email_verified": true,
+    "name": "Anna G",
+    "picture": "https://img.example.org/g.png"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "user",
+      "avatarUrl": "https://img.example.org/g.png"
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": "https://img.example.org/g.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "waiting for approval",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": false,
+     "avatarUrl": "https://img.example.org/old.png"
+    }
+   ],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "anna@example.org",
+    "email_verified": true,
+    "name": "Anna G",
+    "picture": "https://img.example.org/g.png"
+   },
+   "answer": {
+    "status": 403,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Access Denied. Your account is pending administrator approval."
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 0,
+     "preferences": null,
+     "avatarUrl": "https://img.example.org/old.png",
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "new user (approval email)",
+   "config": {},
+   "users": [],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "anna@example.org",
+    "email_verified": true,
+    "name": "Anna G",
+    "picture": "https://img.example.org/g.png"
+   },
+   "leftToNode": true,
+   "answer": {
+    "status": 403,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Access Denied. Your request for access has been submitted. Please wait for administrator approval."
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna G",
+     "role": "user",
+     "isActive": 0,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "avatarUrl": "https://img.example.org/g.png",
+     "lastLogin": null,
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "admin made on first sign-in",
+   "config": {
+    "adminEmail": "Root@Example.org"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/old.png"
+    }
+   ],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "root@example.org",
+    "email_verified": true,
+    "picture": "https://img.example.org/g.png"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 2,
+       "email": "root@example.org",
+       "role": "admin"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 2,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 2,
+      "email": "root@example.org",
+      "name": "root",
+      "role": "admin",
+      "avatarUrl": "https://img.example.org/g.png"
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": "https://img.example.org/old.png",
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "id": 2,
+     "email": "root@example.org",
+     "name": "root",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "avatarUrl": "https://img.example.org/g.png",
+     "lastLogin": "now",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 2,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "admin promoted",
+   "config": {
+    "adminEmails": "x@example.org,anna@example.org"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/old.png"
+    }
+   ],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "anna@example.org",
+    "email_verified": true,
+    "name": "Anna G",
+    "picture": "https://img.example.org/g.png"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "admin"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "admin",
+      "avatarUrl": "https://img.example.org/g.png"
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": "https://img.example.org/g.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "admin already, inactive",
+   "config": {
+    "adminEmail": "anna@example.org"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "admin",
+     "isActive": false,
+     "avatarUrl": "https://img.example.org/old.png"
+    }
+   ],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "anna@example.org",
+    "email_verified": true,
+    "name": "Anna G"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "admin"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "admin",
+      "avatarUrl": "https://img.example.org/old.png"
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "admin",
+     "isActive": 0,
+     "preferences": null,
+     "avatarUrl": "https://img.example.org/old.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "admin unchanged",
+   "config": {
+    "adminEmail": "anna@example.org"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "admin",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/g.png"
+    }
+   ],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "anna@example.org",
+    "email_verified": true,
+    "name": "Anna G",
+    "picture": "https://img.example.org/g.png"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "admin"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "jti": "string",
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 1,
+      "email": "anna@example.org",
+      "name": "Anna",
+      "role": "admin",
+      "avatarUrl": "https://img.example.org/g.png"
+     }
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": "https://img.example.org/g.png",
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokensAfter": [
+    {
+     "userId": 1,
+     "clientType": "web",
+     "ip": "127.0.0.1",
+     "expiresIn": 2592000
+    }
+   ],
+   "events": []
+  }
+ ],
+ "early": [
+  {
+   "body": {},
+   "answer": {
+    "status": 400,
+    "body": {
+     "error": "Missing ID Token"
+    }
+   }
+  },
+  {
+   "body": {
+    "idToken": ""
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "error": "Missing ID Token"
+    }
+   }
+  },
+  {
+   "body": {
+    "idToken": null
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "error": "Missing ID Token"
+    }
+   }
+  }
+ ],
+ "refused": {
+  "answer": {
+   "status": 401,
+   "body": {
+    "error": "Invalid Google ID Token"
+   }
+  },
+  "events": [
+   {
+    "kind": "google_token_invalid",
+    "userId": null,
+    "detail": null
+   }
+  ]
+ }
+}

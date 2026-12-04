@@ -334,5 +334,21 @@ situations (gen-auth-pairing.ts, 23 with the poll).
 Still in Node: approving a code (/api/auth/device/authorize). It is signed-in, and signed-in
 answers carry that viewer's X-Home-Version, which only Node knows so far.
 
-Next in Phase 2: Google and Jellyfin sign-in (both need outgoing HTTPS from Rust), then users,
-profiles and user management.
+## Phase 2, step 5: Google sign-in answered by Rust (done, 2026-12-04)
+
+POST /api/auth/google (rust/src/google.rs verify, auth.rs google). ID tokens are checked as
+google-auth-library checks them: RS256 by one of Google's keys, issuer, our client id, in date
+with five minutes' leeway and at most a day ahead. 17 token situations recorded from the library
+itself with a throwaway key, plus 11 sign-in outcomes and the early answers
+(gen-auth-google.ts). Google's keys come over HTTPS (rustls, the system's CA certificates) and
+are kept for as long as Google's Cache-Control says.
+
+Left to Node: a first sign-in by someone who is not an admin, because Node emails the admin for
+approval; a token signed by a key not in Rust's copy; an encoding Node reads more loosely; and
+any time Google's keys cannot be fetched (logged `google_keys_unavailable`, retried after 30 s).
+
+Kept as Node does it, worth a decision: an admin email signs in with Google even when that
+account is disabled, because the admin path never checks isActive.
+
+Next in Phase 2: Jellyfin sign-in, approving pairing codes (needs the signed-in viewer's
+X-Home-Version), then users, profiles and user management.
