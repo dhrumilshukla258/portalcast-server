@@ -323,3 +323,121 @@ fn node_asks_for_the_nightly_backup_and_gets_a_checked_copy() {
     );
     assert!(folder.join("portalcast-2026-12-04.db").is_file());
 }
+
+/// An HS256 token as src/auth/jwt.ts signs it.
+fn token(secret: &str, payload: &str) -> String {
+    use hmac::{KeyInit, Mac};
+    fn b64(bytes: &[u8]) -> String {
+        const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let n = chunk
+                .iter()
+                .enumerate()
+                .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+            for i in 0..=chunk.len() {
+                out.push(A[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            }
+        }
+        out
+    }
+    let signed = format!(
+        "{}.{}",
+        b64(br#"{"alg":"HS256","typ":"JWT"}"#),
+        b64(payload.as_bytes())
+    );
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(signed.as_bytes());
+    format!("{signed}.{}", b64(&mac.finalize().into_bytes()))
+}
+
+#[test]
+fn the_route_gate_decides_with_the_live_account() {
+    // A fresh secret for this run only.
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).unwrap();
+    let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let secret = secret.as_str();
+    let front = start_with(&[("JWT_SECRET", secret)]);
+    // The schema is set up before Node starts: the users table is there.
+    let conn = rusqlite::Connection::open(front.data.join("database.db")).unwrap();
+    conn.execute_batch(
+        "INSERT INTO users (id, email, role, isActive, createdAt, updatedAt) VALUES
+           (1, 'a@example.com', 'admin', 1, '', ''), (2, 'u@example.com', 'user', 1, '', ''), (3, 'd@example.com', 'user', 0, '', '');",
+    )
+    .unwrap();
+    let exp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3600;
+    let bearer = |id: u32, role: &str| {
+        format!(
+            "Authorization: Bearer {}\r\n",
+            token(
+                secret,
+                &format!(r#"{{"userId":{id},"role":"{role}","exp":{exp}}}"#)
+            )
+        )
+    };
+    let access = |request: String| {
+        let echo = json_body(&exchange(front.port, &request, ""));
+        (
+            echo["headers"]["x-portalcast-access"]
+                .as_str()
+                .map(String::from),
+            echo["headers"]["x-portalcast-role"]
+                .as_str()
+                .map(String::from),
+        )
+    };
+    assert_eq!(
+        access("GET /api/v2/movies HTTP/1.1\r\n".into())
+            .0
+            .as_deref(),
+        Some("unauthorized")
+    );
+    assert_eq!(
+        access("GET /api/auth/x HTTP/1.1\r\n".into()).0.as_deref(),
+        Some("open")
+    );
+    assert_eq!(
+        access(format!(
+            "GET /api/v2/movies HTTP/1.1\r\n{}",
+            bearer(1, "admin")
+        )),
+        (Some("allowed".into()), Some("admin".into()))
+    );
+    // A user's token claiming admin gets the account's role, and a change needs admin.
+    assert_eq!(
+        access(format!(
+            "GET /api/v2/movies HTTP/1.1\r\n{}",
+            bearer(2, "admin")
+        )),
+        (Some("allowed".into()), Some("user".into()))
+    );
+    assert_eq!(
+        access(format!("POST /api/v2/x HTTP/1.1\r\n{}", bearer(2, "user")))
+            .0
+            .as_deref(),
+        Some("forbidden")
+    );
+    assert_eq!(
+        access(format!(
+            "GET /api/v2/movies HTTP/1.1\r\n{}",
+            bearer(3, "user")
+        ))
+        .0
+        .as_deref(),
+        Some("unauthorized")
+    );
+    // A client cannot send its own decision; preflights are left to Node.
+    assert_eq!(
+        access("GET /api/v2/movies HTTP/1.1\r\nX-Portalcast-Access: allowed\r\nX-Portalcast-Role: admin\r\n".into()),
+        (Some("unauthorized".into()), None)
+    );
+    assert_eq!(
+        access("OPTIONS /api/v2/movies HTTP/1.1\r\n".into()),
+        (None, None)
+    );
+}

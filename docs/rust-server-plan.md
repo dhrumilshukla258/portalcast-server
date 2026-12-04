@@ -252,5 +252,22 @@ before. The one-off copy before a storage change (backupBeforeChange) stays in N
 
 Phase 1 is done except settings writes (with Admin › Settings, after the route gate).
 
-Next: Phase 2, accounts, starting with the route gate (hapi's onPreHandler: token, account
-status, admin paths).
+## Phase 2, step 1: the route gate (done, 2026-12-04)
+
+Who may reach each API route moved out of server.ts into src/auth/routeGate.ts
+(decideAccess, a plain function; Node alone runs it as before) and into
+rust/src/route_gate.rs, checked against 1,040 decisions recorded from decideAccess
+(gen-route-gate.ts: 26 paths, 4 methods, 10 kinds of caller, a small accounts table).
+
+Behind the front door Rust decides for every request the request gate passed: open,
+unauthorized, forbidden, or allowed with the account's current role. It records
+token_invalid / token_user_disabled / forbidden itself and sends the decision in
+`x-portalcast-access` (+ `x-portalcast-role`, percent-encoded), vouched by the token; a
+client's copies are removed. Node answers the 401/403, or runs the handler as that user,
+without looking the account up. Accounts are read from `users` once a minute per user, as
+accountStatus does, and forgotten at once when an admin changes one (Node calls
+`/accounts/forget`). CORS preflights, a missing secret or database, or an unreadable
+Authorization header leave the decision to Node.
+
+Next in Phase 2: the sign-in routes (login, refresh, logout, device pairing), then users,
+profiles and user management.

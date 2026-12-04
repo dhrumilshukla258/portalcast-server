@@ -35,4 +35,5 @@ Shared cases: where Rust ports a Node rule, a case file generated from the Node 
 `rust/tests/cases/` and the Rust test checks every case (`hygiene.json` from
 `gen-hygiene.ts`: run `npx tsx rust/tests/cases/gen-hygiene.ts` after changing requestHygiene.ts;
 `web-app.json` and the `public/` fixtures from `gen-web-app.ts`, after changing webApp.ts or
-upgrading hapi/inert; `jwt.json` from `gen-jwt.ts`, after changing jwt.ts).
+upgrading hapi/inert; `jwt.json` from `gen-jwt.ts`, after changing jwt.ts; `route-gate.json` from
+`gen-route-gate.ts`, after changing auth/routeGate.ts).

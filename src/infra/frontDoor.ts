@@ -41,6 +41,13 @@ const CONTROL_PORT = behindFrontDoor ? Number(process.env.PORTALCAST_CONTROL_POR
 export type FrontDoorGate = "banned" | "suspicious" | "throttled";
 const GATES: ReadonlySet<string> = new Set(["banned", "suspicious", "throttled"]);
 
+/**
+ * The front door's route-gate decision (rust/src/route_gate.rs): the account's current role
+ * for an allowed request (percent-encoded in x-portalcast-role).
+ */
+export type FrontDoorAccess = { access: "open" | "unauthorized" | "forbidden" | "allowed"; role?: string };
+const ACCESSES: ReadonlySet<string> = new Set(["open", "unauthorized", "forbidden", "allowed"]);
+
 /** A Unix socket connection has no address; a loopback port has 127.0.0.1 / ::1. */
 function fromFrontDoorSide(ip: string | undefined): boolean {
   return !ip || ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
@@ -56,18 +63,22 @@ function header(req: IncomingMessage, name: string): string {
  * client address it saw and its gate's decision. Strips the front door's headers from the
  * request in every case, so a client can send neither.
  */
-export function frontDoorRequest(req: IncomingMessage): { peer: string; gate: FrontDoorGate | null } | null {
+export function frontDoorRequest(req: IncomingMessage): { peer: string; gate: FrontDoorGate | null; access: FrontDoorAccess | null } | null {
   const token = header(req, "x-portalcast-front");
   const peer = header(req, "x-portalcast-peer").trim();
   const gate = header(req, "x-portalcast-gate").trim();
-  delete req.headers["x-portalcast-front"];
-  delete req.headers["x-portalcast-peer"];
-  delete req.headers["x-portalcast-gate"];
+  const access = header(req, "x-portalcast-access").trim();
+  const role = header(req, "x-portalcast-role");
+  for (const name of ["x-portalcast-front", "x-portalcast-peer", "x-portalcast-gate", "x-portalcast-access", "x-portalcast-role"]) delete req.headers[name];
   if (!behindFrontDoor || !token || !fromFrontDoorSide(req.socket?.remoteAddress)) return null;
   const got = Buffer.from(token);
   if (got.length !== TOKEN_BUF.length || !crypto.timingSafeEqual(got, TOKEN_BUF)) return null;
   if (!net.isIP(peer)) return null;
-  return { peer, gate: GATES.has(gate) ? (gate as FrontDoorGate) : null };
+  return {
+    peer,
+    gate: GATES.has(gate) ? (gate as FrontDoorGate) : null,
+    access: ACCESSES.has(access) ? { access: access as FrontDoorAccess["access"], role: access === "allowed" ? decodeURIComponent(role) : undefined } : null,
+  };
 }
 
 /** The client address the front door saw (see frontDoorRequest). */
@@ -76,6 +87,12 @@ export function frontDoorPeer(req: IncomingMessage): string | null {
 }
 
 const gates = new WeakMap<object, FrontDoorGate | null>();
+const accesses = new WeakMap<object, FrontDoorAccess | null>();
+
+/** The route gate's decision for a request that came through the front door, if it made one. */
+export function frontDoorAccess(request: Request): FrontDoorAccess | null {
+  return accesses.get(request) ?? null;
+}
 
 /** The gate's decision for a request that came through the front door. */
 export function frontDoorGate(request: Request): FrontDoorGate | null {
@@ -89,6 +106,7 @@ export function registerFrontDoor(server: Server): void {
     if (seen) {
       Object.defineProperty(request.info, "remoteAddress", { value: seen.peer, configurable: true });
       gates.set(request, seen.gate);
+      accesses.set(request, seen.access);
     }
     return h.continue;
   });

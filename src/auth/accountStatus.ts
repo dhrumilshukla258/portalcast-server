@@ -1,4 +1,5 @@
 import { User } from "@/models/User";
+import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 
 // Account status for the auth gate: one query per user per minute instead of per request.
 const accountCache = new Map<number, { at: number; isActive: boolean; role: string }>();
@@ -12,5 +13,9 @@ export async function accountStatus(userId: number): Promise<{ isActive: boolean
   return v;
 }
 /** Call after an admin changes a user so the gate sees it at once. */
-export function forgetAccountStatus(userId: number): void { accountCache.delete(userId); }
+export function forgetAccountStatus(userId: number): void {
+  accountCache.delete(userId);
+  // The front door's route gate keeps its own copy (rust/src/route_gate.rs).
+  if (behindFrontDoor) frontDoorCall("POST", "/accounts/forget", { userId }).catch(() => {});
+}
 

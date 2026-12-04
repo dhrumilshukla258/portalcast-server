@@ -30,7 +30,6 @@ import { suspiciousRequestReason } from "./infra/requestHygiene";
 import { recordFromRequest, isBanned, purgeOld as purgeOldSecurityEvents } from "./services/SecurityEvents";
 import { purgeRefreshTokens } from "./services/RefreshTokens";
 import { securityRoutes } from "./routes/admin/security";
-import { accountStatus } from "./auth/accountStatus";
 import { initialConfig, serverConfig } from "@/config/server";
 import { liveRoutes } from "./routes/streaming/live";
 import { configRoutes } from "./routes/providerConfig";
@@ -79,7 +78,8 @@ import { EpgCache } from "./models/EpgCache";
 import { DeviceCode } from "./models/DeviceCode";
 import { Op } from "sequelize";
 import { logger } from "./infra/logger";
-import { authCheck, type JWTPayload } from "./auth/jwt";
+import { authCheck } from "./auth/jwt";
+import { registerRouteGate } from "./auth/routeGate";
 import { primeDiscoverIndex } from "./content/discoverIndex";
 import { moveGenreOverridesToProfile } from "./content/overrides";
 import { refreshSports, warmSports, cleanLeagueChoice } from "./content/sports";
@@ -341,75 +341,8 @@ const init = async () => {
   });
 
 
-  // Global Auth Interceptor for Hapi endpoints
-  server.ext("onPreHandler", async (request, h) => {
-    const path = request.path;
-
-    // Skip auth for static pages, media streams, image proxies, video stream proxies, and authorization endpoints
-    if (
-      (!path.startsWith("/api/") && !path.startsWith("/v2/")) ||
-      path.startsWith("/api/auth/") ||
-      path === "/api/health" || // uptime monitors; says nothing to anonymous callers
-      path.startsWith("/api/images/") ||
-      path.startsWith("/api/proxy") ||
-      path.startsWith("/api/local/") || // local-library files: stream-token gated (routes/library/stream.ts)
-      path.startsWith("/api/media/") ||
-      path.startsWith("/api/v2/download") ||
-      path.startsWith("/live.m3u8") ||
-      path.startsWith("/player/") ||
-      path.startsWith("/portal/proxy")
-    ) {
-      return h.continue;
-    }
-
-    const user = authCheck(request);
-    if (!user) {
-      // A missing header is just a signed-out client; a present-but-bad token is suspicious.
-      if (request.headers.authorization) recordFromRequest(request, "token_invalid");
-      return h.response({ error: "Unauthorized" }).code(401).takeover();
-    }
-
-    // The token says who the user is; the database says whether they still may be here
-    // (disabled/deleted accounts and demoted admins used to keep access for up to an hour).
-    if (typeof user.userId === "number") {
-      const live = await accountStatus(user.userId);
-      if (!live || !live.isActive) {
-        recordFromRequest(request, "token_user_disabled", null, user.userId);
-        return h.response({ error: "Unauthorized" }).code(401).takeover();
-      }
-      user.role = live.role;
-    }
-
-    // Attach user metadata to plugins state so handlers can access it
-    (request.plugins as { user?: JWTPayload }).user = user;
-
-    const isMutation = ["POST", "PUT", "DELETE", "PATCH"].includes(request.method.toUpperCase());
-
-    // Paths that require admin regardless of HTTP method
-    const isAdminOnlyPath =
-      path.startsWith("/api/admin/") ||
-      path.startsWith("/api/v2/debug") ||
-      path.startsWith("/api/v2/refresh-") ||
-      path.startsWith("/api/profiles") ||
-      path.startsWith("/api/config") ||
-      path === "/api/v2/reset-movies" ||
-      path === "/api/v2/get-token";
-
-    // User owns this data — any valid JWT, any method
-    const isUserOwnData =
-      path.startsWith("/api/user/") ||
-      path === "/api/auth/device/authorize" ||
-      path === "/api/auth/logout" ||
-      path === "/api/v2/media-info" ||
-      path === "/api/v2/subtitles/kept";
-
-    if ((isAdminOnlyPath || (isMutation && !isUserOwnData)) && user.role !== "admin") {
-      recordFromRequest(request, "forbidden", `${request.method.toUpperCase()} ${path}`, user.userId as number | undefined);
-      return h.response({ error: "Forbidden" }).code(403).takeover();
-    }
-
-    return h.continue;
-  });
+  // Who may reach each API route (auth/routeGate.ts; decided by the Rust front door when present).
+  registerRouteGate(server);
 
   const startTime = Date.now();
   server.route({

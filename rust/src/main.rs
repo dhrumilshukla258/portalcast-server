@@ -10,6 +10,7 @@ mod control;
 mod db;
 mod front;
 mod hygiene;
+mod route_gate;
 mod schema;
 mod secret;
 mod security;

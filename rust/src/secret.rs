@@ -161,10 +161,6 @@ impl Secret {
     }
 
     /// jwt.ts authCheck: the payload of an `Authorization: Bearer <token>` header.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the route gate moves with accounts (Phase 2)")
-    )]
     pub fn check_bearer(
         &self,
         authorization: Option<&str>,

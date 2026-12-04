@@ -8,6 +8,7 @@
 //!   GET  /security/bans                                                       -> [{ip, until, reason}]
 //!   POST /settings/changed  (Admin › Settings saved: read them again)         -> 204
 //!   GET  /access-log        lines for requests answered in Rust, streamed (access_log.rs)
+//!   POST /accounts/forget   {userId}: an admin changed this account (route_gate.rs)  -> 204
 //!   POST /db/backup         {folder, keep, day}: the nightly backup (backup.rs) -> {summary}
 
 use crate::access_log::AccessLog;
@@ -32,6 +33,7 @@ pub struct Control {
     pub settings_changed: Arc<Notify>,
     pub access_log: Arc<AccessLog>,
     pub database: std::path::PathBuf,
+    pub accounts: Arc<crate::route_gate::Accounts>,
 }
 
 /// Where Node reaches the control socket.
@@ -156,6 +158,16 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 HeaderValue::from_static("text/plain; charset=utf-8"),
             );
             response
+        }
+        (Method::POST, "/accounts/forget") => {
+            let Some(id) = read_json(request)
+                .await
+                .and_then(|v| v.get("userId").and_then(serde_json::Value::as_i64))
+            else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            control.accounts.forget(id);
+            status(StatusCode::NO_CONTENT)
         }
         (Method::POST, "/db/backup") => {
             let Some(v) = read_json(request).await else {

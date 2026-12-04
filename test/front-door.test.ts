@@ -43,12 +43,26 @@ test("the headers are dropped even when not believed", () => {
 
 test("the gate's decision is read only with the token, and only known decisions", () => {
   const gated = (gate: string, token = TOKEN) => frontDoorRequest(req({ "x-portalcast-front": token, "x-portalcast-peer": "203.0.113.9", "x-portalcast-gate": gate }, undefined));
-  assert.deepEqual(gated("banned"), { peer: "203.0.113.9", gate: "banned" });
-  assert.deepEqual(gated("suspicious"), { peer: "203.0.113.9", gate: "suspicious" });
-  assert.deepEqual(gated("throttled"), { peer: "203.0.113.9", gate: "throttled" });
-  assert.deepEqual(gated("whatever"), { peer: "203.0.113.9", gate: null });
+  assert.deepEqual(gated("banned"), { peer: "203.0.113.9", gate: "banned", access: null });
+  assert.deepEqual(gated("suspicious"), { peer: "203.0.113.9", gate: "suspicious", access: null });
+  assert.deepEqual(gated("throttled"), { peer: "203.0.113.9", gate: "throttled", access: null });
+  assert.deepEqual(gated("whatever"), { peer: "203.0.113.9", gate: null, access: null });
   assert.equal(gated("banned", "b".repeat(64)), null);
   const r = req({ "x-portalcast-gate": "banned" }, "192.168.1.5");
   assert.equal(frontDoorRequest(r), null);
   assert.equal(r.headers["x-portalcast-gate"], undefined);
+});
+
+test("the route gate's decision is read only with the token; the role is decoded", () => {
+  const seen = (headers: Record<string, string>, token = TOKEN) =>
+    frontDoorRequest(req({ "x-portalcast-front": token, "x-portalcast-peer": "203.0.113.9", ...headers }, undefined));
+  assert.deepEqual(seen({ "x-portalcast-access": "allowed", "x-portalcast-role": "ad%20min" })?.access, { access: "allowed", role: "ad min" });
+  assert.deepEqual(seen({ "x-portalcast-access": "forbidden", "x-portalcast-role": "admin" })?.access, { access: "forbidden", role: undefined });
+  assert.equal(seen({ "x-portalcast-access": "whatever" })?.access, null);
+  assert.equal(seen({})?.access, null);
+  assert.equal(seen({ "x-portalcast-access": "allowed" }, "b".repeat(64)), null);
+  const r = req({ "x-portalcast-access": "allowed", "x-portalcast-role": "admin" }, "192.168.1.5");
+  assert.equal(frontDoorRequest(r), null);
+  assert.equal(r.headers["x-portalcast-access"], undefined);
+  assert.equal(r.headers["x-portalcast-role"], undefined);
 });

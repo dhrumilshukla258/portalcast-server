@@ -20,6 +20,8 @@
 use crate::access_log::{AccessLog, logged_query};
 use crate::body::{self, Body, BoxError};
 use crate::control::{Control, Listener};
+use crate::route_gate::{Accounts, Decision};
+use crate::secret::Secret;
 use crate::security::{Gate, Security};
 use crate::settings::Settings;
 use crate::web_app::{Asked, WebApp};
@@ -32,7 +34,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::{ExitCode, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::process::{Child, Command};
@@ -50,6 +52,8 @@ const NODE_WAIT_LOG: Duration = Duration::from_secs(30);
 const FRONT: HeaderName = HeaderName::from_static("x-portalcast-front");
 const PEER: HeaderName = HeaderName::from_static("x-portalcast-peer");
 const GATE: HeaderName = HeaderName::from_static("x-portalcast-gate");
+const ACCESS: HeaderName = HeaderName::from_static("x-portalcast-access");
+const ROLE: HeaderName = HeaderName::from_static("x-portalcast-role");
 
 /// Where the Node server listens.
 #[derive(Clone, Debug)]
@@ -66,6 +70,9 @@ struct State {
     security: Arc<Security>,
     web_app: WebApp,
     access_log: Arc<AccessLog>,
+    /// Resolved before Node starts; unset only if that failed (then Node decides access).
+    secret: Arc<OnceLock<Secret>>,
+    accounts: Arc<Accounts>,
 }
 
 /// Where Node and the control socket listen.
@@ -130,16 +137,19 @@ async fn serve() -> ExitCode {
     let security = Arc::new(Security::new(Settings::defaults()));
     let settings_changed = Arc::new(Notify::new());
     let access_log = Arc::new(AccessLog::default());
+    let secret = Arc::new(OnceLock::new());
+    let accounts = Arc::new(Accounts::default());
     let control = Arc::new(Control {
         security: security.clone(),
         token: token_value.clone(),
         settings_changed: settings_changed.clone(),
         access_log: access_log.clone(),
         database: crate::db::database_path(),
+        accounts: accounts.clone(),
     });
     tokio::spawn(sockets.control.serve(control));
     // The schema before Node starts (schema.rs); then the gate reads the saved settings.
-    open_database(&security).await;
+    open_database(&security, &secret).await;
 
     let mut child = match start_node(&token, &sockets.env) {
         Ok(child) => child,
@@ -168,6 +178,8 @@ async fn serve() -> ExitCode {
         security: security.clone(),
         web_app: WebApp::new(),
         access_log,
+        secret,
+        accounts,
     });
     let code = tokio::select! {
         status = child.wait() => {
@@ -200,8 +212,9 @@ async fn serve() -> ExitCode {
 
 /// Opens the database (creating its folder, as Node does), brings its schema to Node's
 /// (schema.rs) and reads the saved settings into the gate.
-async fn open_database(security: &Arc<Security>) {
+async fn open_database(security: &Arc<Security>, secret_slot: &Arc<OnceLock<Secret>>) {
     let security = security.clone();
+    let secret_slot = secret_slot.clone();
     let opened = tokio::task::spawn_blocking(move || -> Result<(), String> {
         let path = crate::db::database_path();
         if let Some(dir) = path.parent() {
@@ -218,7 +231,10 @@ async fn open_database(security: &Arc<Security>) {
         // The server secret: a new install's secret.key is made here, so Node reads the same.
         if let Some(dir) = path.parent() {
             match crate::secret::Secret::resolve(dir) {
-                Ok(secret) => log(serde_json::json!({ "event": "secret", "source": format!("{:?}", secret.source).to_lowercase() })),
+                Ok(secret) => {
+                    log(serde_json::json!({ "event": "secret", "source": format!("{:?}", secret.source).to_lowercase() }));
+                    let _ = secret_slot.set(secret);
+                }
                 Err(error) => log(serde_json::json!({ "event": "secret_failed", "error": error })),
             }
         }
@@ -436,6 +452,8 @@ fn upstream_headers(
     headers.remove(&FRONT);
     headers.remove(&PEER);
     headers.remove(&GATE);
+    headers.remove(&ACCESS);
+    headers.remove(&ROLE);
     if let Some(decision) = gate.header() {
         headers.insert(GATE, HeaderValue::from_static(decision));
     }
@@ -468,13 +486,20 @@ fn parsed_target(target: &str) -> Option<(String, String)> {
 
 /// The gate's decision for one request. socket.io's requests never reached hapi's checks
 /// (engine.io answers them first), so they pass here too.
-fn decide(request: &Request<Incoming>, security: &Security, peer: IpAddr) -> Gate {
+/// What the gates read from a request: hapi's path, the client address, the user agent.
+struct Seen {
+    path: String,
+    ip: String,
+    agent: Option<String>,
+}
+
+fn decide(request: &Request<Incoming>, security: &Security, peer: IpAddr) -> (Gate, Option<Seen>) {
     let target = request.uri().path_and_query().map_or("/", |p| p.as_str());
     let Some((path, raw)) = parsed_target(target) else {
-        return Gate::Pass;
+        return (Gate::Pass, None);
     };
     if path.starts_with("/socket.io/") {
-        return Gate::Pass;
+        return (Gate::Pass, None);
     }
     let headers = request.headers();
     let forwarded = headers
@@ -485,20 +510,105 @@ fn decide(request: &Request<Incoming>, security: &Security, peer: IpAddr) -> Gat
     let agent = headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok());
-    security.gate(request.method().as_str(), &path, &raw, agent, &ip)
+    let gate = security.gate(request.method().as_str(), &path, &raw, agent, &ip);
+    let agent = agent.map(String::from);
+    (gate, Some(Seen { path, ip, agent }))
+}
+
+/// The route gate's decision (route_gate.rs), with its events recorded. None leaves the
+/// decision to Node: CORS preflights, no secret or database, an unreadable header.
+async fn route_access(request: &Request<Incoming>, seen: &Seen, state: &State) -> Option<Decision> {
+    if request.method() == hyper::Method::OPTIONS {
+        return None;
+    }
+    let secret = state.secret.get()?;
+    let db = state.security.db()?;
+    let authorization = match request.headers().get(header::AUTHORIZATION) {
+        Some(value) => Some(value.to_str().ok()?),
+        None => None,
+    };
+    let now = crate::time::now_ms();
+    let now_s = now / 1000;
+    // The account the token names, from the minute's cache or the database.
+    let id = if crate::route_gate::is_open_path(&seen.path) {
+        None
+    } else {
+        secret
+            .check_bearer(authorization, now_s)
+            .and_then(|user| user.get("userId").and_then(serde_json::Value::as_i64))
+    };
+    let account = match id {
+        None => None,
+        Some(id) => match state.accounts.cached(id, now) {
+            Some(account) => account,
+            None => {
+                let accounts = state.accounts.clone();
+                tokio::task::spawn_blocking(move || {
+                    let conn = db.lock().unwrap_or_else(|e| e.into_inner());
+                    accounts.load(&conn, id, now)
+                })
+                .await
+                .ok()?
+                .ok()?
+            }
+        },
+    };
+    let decision = crate::route_gate::decide(
+        request.method().as_str(),
+        &seen.path,
+        authorization,
+        secret,
+        now_s,
+        |_| account.clone(),
+    );
+    let event = |kind: &str, user_id: Option<i64>, detail: Option<String>| crate::security::Event {
+        kind: kind.into(),
+        ip: seen.ip.clone(),
+        user_id,
+        path: Some(seen.path.clone()),
+        detail,
+        user_agent: seen.agent.clone(),
+    };
+    match &decision {
+        Decision::Unauthorized {
+            event: Some((kind, user_id)),
+        } => state.security.record(event(kind, *user_id, None)),
+        Decision::Forbidden { detail, user_id } => {
+            state
+                .security
+                .record(event("forbidden", *user_id, Some(detail.clone())))
+        }
+        _ => {}
+    }
+    Some(decision)
 }
 
 async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) -> Response<Body> {
-    let gate = decide(&request, &state.security, peer);
+    let (gate, seen) = decide(&request, &state.security, peer);
     if gate == Gate::Pass
         && let Some(response) = web_app(&request, state, peer)
     {
         return response;
     }
+    let access = match &seen {
+        Some(seen) if gate == Gate::Pass => route_access(&request, seen, state).await,
+        _ => None,
+    };
     let upgrade = upgrade_of(request.headers());
     let client_side = upgrade.as_ref().map(|_| hyper::upgrade::on(&mut request));
     let (mut parts, incoming) = request.into_parts();
     upstream_headers(&mut parts.headers, &state.token, peer, upgrade, gate);
+    if let Some(decision) = access {
+        parts
+            .headers
+            .insert(ACCESS, HeaderValue::from_static(decision.access()));
+        if let Some(role) = decision
+            .role_header()
+            .and_then(|r| HeaderValue::from_str(&r).ok())
+        {
+            parts.headers.insert(ROLE, role);
+        }
+    }
     let target = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     parts.uri = match target.parse() {
         Ok(uri) => uri,
