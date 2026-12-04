@@ -43,6 +43,8 @@ export class User extends Model {
         sportsLeagues?: string[];
         /** "Not interested": titles kept off this user's Home rows (content/notInterested.ts). */
         hiddenTitles?: string[];
+        /** The look picked in any client: "classic" | "minimal" | "console" (routes/account/user.ts). */
+        theme?: string;
     };
 
     @Column(DataType.STRING)

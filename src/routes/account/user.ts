@@ -18,6 +18,7 @@ import { CONTENT_ID } from "@/content/myList";
 import { titleRows } from "@/content/catalog/cards";
 import { ConfigProfile } from "../../models/ConfigProfile";
 import { authCheck } from "../../auth/jwt";
+
 import { encryptSecret } from "../../auth/crypto";
 import { forgetOpenSubtitlesSession, linkOpenSubtitlesAccount, openSubtitlesHeaders } from "../../content/opensubtitles";
 import { proxiedImageUrl } from "@/providers/portalAssets";
@@ -25,6 +26,9 @@ import { getPublicOrigin } from "@/infra/publicUrl";
 import { socketService } from "@/services/SocketService";
 import fs from "fs/promises";
 import path from "path";
+
+/** Themes a client can save in preferences.theme. */
+const USER_THEMES = new Set(["classic", "minimal", "console"]);
 
 // Uploads live in the data folder, beside the database, so they survive redeployments.
 const uploadDir = uploadsDir;
@@ -191,6 +195,7 @@ export const userRoutes: ServerRoute[] = [
           "categoryOrder",
           "recentSearches",
           "sportsLeagues",
+          "theme",
         ] as const;
         const filteredPayload: Record<string, unknown> = {};
         if (payload && typeof payload === "object") {
@@ -203,6 +208,8 @@ export const userRoutes: ServerRoute[] = [
             if (clean === null) delete filteredPayload.sportsLeagues;
             else filteredPayload.sportsLeagues = clean;
           }
+          // The look every client draws (webui src/themes/theme.ts, TV ui/theme/Theme.kt).
+          if ("theme" in filteredPayload && !USER_THEMES.has(filteredPayload.theme as string)) delete filteredPayload.theme;
         }
 
         // Merge incoming preferences with current preferences
