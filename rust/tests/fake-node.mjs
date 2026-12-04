@@ -40,6 +40,13 @@ const server = http.createServer((req, res) => {
     })();
     return;
   }
+  if (req.url?.startsWith("/api/test/backup")) {
+    const folder = new URL(req.url, "http://x").searchParams.get("folder");
+    control("POST", "/db/backup", { folder, keep: 3, day: "2026-12-04" }).then((r) => {
+      res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(r.text) }).end(r.text);
+    });
+    return;
+  }
   if (req.url === "/api/test/access-log") {
     const out = JSON.stringify(accessLines);
     res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);

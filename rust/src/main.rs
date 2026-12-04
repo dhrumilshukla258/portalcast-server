@@ -3,6 +3,7 @@
 //! move from Node to Rust one at a time behind it.
 
 mod access_log;
+mod backup;
 mod body;
 mod client_ip;
 mod control;

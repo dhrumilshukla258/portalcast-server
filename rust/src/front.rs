@@ -80,7 +80,7 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-fn log(event: serde_json::Value) {
+pub fn log(event: serde_json::Value) {
     eprintln!("{event}");
 }
 
@@ -135,6 +135,7 @@ async fn serve() -> ExitCode {
         token: token_value.clone(),
         settings_changed: settings_changed.clone(),
         access_log: access_log.clone(),
+        database: crate::db::database_path(),
     });
     tokio::spawn(sockets.control.serve(control));
     // The schema before Node starts (schema.rs); then the gate reads the saved settings.

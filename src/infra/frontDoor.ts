@@ -144,7 +144,7 @@ export function followFrontDoorLog(log: (line: string) => void): void {
  * One request to the front door's control socket. Resolves with the parsed JSON answer (null
  * for an empty one); rejects when the front door cannot be reached or refuses.
  */
-export function frontDoorCall(method: "GET" | "POST", path: string, body?: unknown): Promise<any> {
+export function frontDoorCall(method: "GET" | "POST", path: string, body?: unknown, timeoutMs = 5000): Promise<any> {
   return new Promise((resolve, reject) => {
     if (!CONTROL_SOCKET && !CONTROL_PORT) return reject(new Error("no front door control socket"));
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
@@ -157,14 +157,18 @@ export function frontDoorCall(method: "GET" | "POST", path: string, body?: unkno
           "x-portalcast-front": TOKEN,
           ...(payload ? { "content-type": "application/json", "content-length": payload.length } : {}),
         },
-        timeout: 5000,
+        timeout: timeoutMs,
       },
       (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (c) => chunks.push(c));
         res.on("end", () => {
-          if ((res.statusCode ?? 500) >= 300) return reject(new Error(`front door ${method} ${path}: ${res.statusCode}`));
           const text = Buffer.concat(chunks).toString("utf8");
+          if ((res.statusCode ?? 500) >= 300) {
+            let reason = "";
+            try { reason = JSON.parse(text)?.error ?? ""; } catch { /* no body */ }
+            return reject(new Error(reason || `front door ${method} ${path}: ${res.statusCode}`));
+          }
           try { resolve(text ? JSON.parse(text) : null); } catch (e) { reject(e); }
         });
       },

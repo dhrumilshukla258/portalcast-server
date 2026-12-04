@@ -1,6 +1,9 @@
 // Nightly database backup: a consistent copy made with SQLite's VACUUM INTO (safe while the
 // server keeps writing; WAL readers do not block writers), kept for the last N days.
 //
+// Behind the Rust front door the copy is made there (rust/src/backup.rs), and checked with
+// SQLite's quick_check before it replaces today's file or lets the oldest go.
+//
 // The key file (secret.key) is deliberately not copied: a backup that sits next to its key
 // would expose every saved secret to anyone who can read the backup folder.
 
@@ -10,6 +13,7 @@ import { sequelize } from "@/db";
 import { dataDir } from "@/infra/paths";
 import { setting } from "@/config/settings";
 import { logger } from "@/infra/logger";
+import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 
 const NAME_RE = /^portalcast-(\d{4}-\d{2}-\d{2})\.db$/;
 
@@ -41,8 +45,14 @@ export async function backupDatabase(): Promise<string> {
   const keep = setting<number>("backupKeep");
   if (keep <= 0) return "backups are off (keep = 0)";
   const dir = backupFolder();
-  fs.mkdirSync(dir, { recursive: true });
   const day = new Date().toISOString().slice(0, 10);
+  if (behindFrontDoor) {
+    // A 1 GB database takes a while to copy and check: no short timeout.
+    const { summary } = await frontDoorCall("POST", "/db/backup", { folder: dir, keep, day }, 60 * 60 * 1000);
+    logger.info(`[backup] database copied to ${path.join(dir, `portalcast-${day}.db`)} (${summary})`);
+    return summary;
+  }
+  fs.mkdirSync(dir, { recursive: true });
   const target = path.join(dir, `portalcast-${day}.db`);
   const temp = `${target}.partial`;
   try { fs.rmSync(temp, { force: true }); } catch { /* none */ }

@@ -304,3 +304,22 @@ fn the_web_app_is_answered_here_and_logged_to_node() {
         "{lines:?}"
     );
 }
+
+#[test]
+fn node_asks_for_the_nightly_backup_and_gets_a_checked_copy() {
+    let front = start();
+    let folder = front.data.join("backups");
+    let request = format!(
+        "GET /api/test/backup?folder={} HTTP/1.1\r\n",
+        folder.display().to_string().replace('\\', "/")
+    );
+    let answer = json_body(&exchange(front.port, &request, ""));
+    let summary = answer["summary"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{answer}"));
+    assert!(
+        summary.contains("checked, 0 old backup(s) removed"),
+        "{summary}"
+    );
+    assert!(folder.join("portalcast-2026-12-04.db").is_file());
+}

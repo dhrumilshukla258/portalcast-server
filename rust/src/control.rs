@@ -8,6 +8,7 @@
 //!   GET  /security/bans                                                       -> [{ip, until, reason}]
 //!   POST /settings/changed  (Admin › Settings saved: read them again)         -> 204
 //!   GET  /access-log        lines for requests answered in Rust, streamed (access_log.rs)
+//!   POST /db/backup         {folder, keep, day}: the nightly backup (backup.rs) -> {summary}
 
 use crate::access_log::AccessLog;
 use crate::body::{self, Body};
@@ -30,6 +31,7 @@ pub struct Control {
     /// Woken when Node says a setting changed.
     pub settings_changed: Arc<Notify>,
     pub access_log: Arc<AccessLog>,
+    pub database: std::path::PathBuf,
 }
 
 /// Where Node reaches the control socket.
@@ -154,6 +156,33 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 HeaderValue::from_static("text/plain; charset=utf-8"),
             );
             response
+        }
+        (Method::POST, "/db/backup") => {
+            let Some(v) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            let (Some(folder), Some(keep), Some(day)) = (
+                text(&v, "folder"),
+                v.get("keep").and_then(serde_json::Value::as_f64),
+                text(&v, "day"),
+            ) else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            let database = control.database.clone();
+            let keep = if keep > 0.0 { keep as usize } else { 0 };
+            let done = tokio::task::spawn_blocking(move || {
+                crate::backup::run(&database, std::path::Path::new(&folder), keep, &day)
+            })
+            .await;
+            match done {
+                Ok(Ok(summary)) => json(&serde_json::json!({ "summary": summary })),
+                Ok(Err(error)) => {
+                    let mut response = json(&serde_json::json!({ "error": error }));
+                    *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+                    response
+                }
+                Err(_) => status(StatusCode::INTERNAL_SERVER_ERROR),
+            }
         }
         (Method::POST, "/settings/changed") => {
             control.settings_changed.notify_one();

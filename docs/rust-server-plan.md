@@ -240,5 +240,17 @@ exact rules, against 21 checks and 4 signed tokens recorded from jwt.ts (gen-jwt
 Settings written by Rust wait for accounts: they only matter once Admin › Settings is
 answered in Rust, which needs the sign-in check (Phase 2) first.
 
-Next in Phase 1: backups and the integrity check; then accounts, starting with the route
-gate (hapi's onPreHandler: token, account status, admin paths).
+## Phase 1, step 3: checked backups (done, 2026-12-04)
+
+The nightly backup job still runs from Node's job runner (schedule, Admin › Jobs, the
+folder and how many days to keep). Behind the front door, Node asks Rust for it over the
+control socket and Rust (rust/src/backup.rs) does the work: VACUUM INTO a temporary file,
+`PRAGMA quick_check` on the copy (no load on the live database), and only a sound copy
+replaces today's file and lets the oldest go. A damaged copy is deleted and the job fails
+with SQLite's findings, so a bad backup never pushes a good one out. Node alone backs up as
+before. The one-off copy before a storage change (backupBeforeChange) stays in Node.
+
+Phase 1 is done except settings writes (with Admin › Settings, after the route gate).
+
+Next: Phase 2, accounts, starting with the route gate (hapi's onPreHandler: token, account
+status, admin paths).
