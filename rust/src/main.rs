@@ -10,6 +10,7 @@ mod db;
 mod front;
 mod hygiene;
 mod schema;
+mod secret;
 mod security;
 mod settings;
 mod time;

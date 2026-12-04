@@ -9,12 +9,15 @@ use std::time::{Duration, Instant};
 struct Front {
     child: Child,
     port: u16,
+    /// This test's data folder (database, secret.key), removed afterwards.
+    data: std::path::PathBuf,
 }
 
 impl Drop for Front {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.data);
     }
 }
 
@@ -28,6 +31,8 @@ fn start_with(env: &[(&str, &str)]) -> Front {
         .expect("free port")
         .port();
     let entry = concat!(env!("CARGO_MANIFEST_DIR"), "/rust/tests/fake-node.mjs");
+    let data = std::env::temp_dir().join(format!("pc-front-data-{port}"));
+    std::fs::create_dir_all(&data).expect("test data folder");
     let child = Command::new(env!("CARGO_BIN_EXE_portalcast"))
         .env("PORT", port.to_string())
         .env(
@@ -43,17 +48,14 @@ fn start_with(env: &[(&str, &str)]) -> Front {
             "PORTALCAST_PUBLIC",
             std::env::temp_dir().join("pc-front-no-web-app"),
         )
-        .env(
-            "SQLITE_DB_PATH",
-            std::env::temp_dir().join(format!("pc-front-{port}")),
-        )
+        .env("SQLITE_DB_PATH", &data)
         .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn()
         .expect("start the front door");
-    let front = Front { child, port };
+    let front = Front { child, port, data };
     let deadline = Instant::now() + Duration::from_secs(60);
     while TcpStream::connect(("127.0.0.1", port)).is_err() {
         assert!(

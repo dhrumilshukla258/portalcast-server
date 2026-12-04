@@ -1,0 +1,205 @@
+{
+ "secret": "test-secret-for-the-parity-cases-only-0123456789",
+ "other": "another-secret-another-secret-another-secret",
+ "now": 1764867000,
+ "cases": [
+  {
+   "body": "{\"userId\":7,\"email\":\"viewer@example.com\",\"role\":\"user\",\"exp\":1764870600}",
+   "header": "Bearer {t}",
+   "answer": {
+    "userId": 7,
+    "email": "viewer@example.com",
+    "role": "user",
+    "exp": 1764870600
+   }
+  },
+  {
+   "body": "{\"userId\":1,\"type\":\"refresh\",\"clientType\":\"tv\",\"exp\":1767459000}",
+   "header": "Bearer {t}",
+   "answer": {
+    "userId": 1,
+    "type": "refresh",
+    "clientType": "tv",
+    "exp": 1767459000
+   }
+  },
+  {
+   "body": "{\"role\":\"admin\",\"exp\":1764953400}",
+   "header": "Bearer {t}",
+   "answer": {
+    "role": "admin",
+    "exp": 1764953400
+   }
+  },
+  {
+   "body": "{\"userId\":2,\"exp\":1764866999}",
+   "header": "Bearer {t}",
+   "answer": false
+  },
+  {
+   "body": "{\"userId\":3,\"exp\":1764867000}",
+   "header": "Bearer {t}",
+   "answer": {
+    "userId": 3,
+    "exp": 1764867000
+   }
+  },
+  {
+   "body": "{\"userId\":4,\"exp\":0}",
+   "header": "Bearer {t}",
+   "answer": {
+    "userId": 4,
+    "exp": 0
+   }
+  },
+  {
+   "body": "{\"userId\":5}",
+   "header": "Bearer {t}",
+   "answer": {
+    "userId": 5
+   }
+  },
+  {
+   "body": "{\"email\":\"café@example.com\",\"exp\":1764867005}",
+   "header": "Bearer {t}",
+   "answer": {
+    "email": "café@example.com",
+    "exp": 1764867005
+   }
+  },
+  {
+   "body": "not json",
+   "header": "Bearer {t}",
+   "answer": false
+  },
+  {
+   "body": "{\"userId\":6}",
+   "other": true,
+   "header": "Bearer {t}",
+   "answer": false
+  },
+  {
+   "body": "{\"userId\":7,\"email\":\"viewer@example.com\",\"role\":\"user\",\"exp\":1764870600}",
+   "tamper": "sig",
+   "header": "Bearer {t}",
+   "answer": false
+  },
+  {
+   "body": "{\"userId\":7,\"email\":\"viewer@example.com\",\"role\":\"user\",\"exp\":1764870600}",
+   "tamper": "body",
+   "header": "Bearer {t}",
+   "answer": false
+  },
+  {
+   "body": "{\"userId\":7,\"email\":\"viewer@example.com\",\"role\":\"user\",\"exp\":1764870600}",
+   "tamper": "two",
+   "header": "Bearer {t}",
+   "answer": false
+  },
+  {
+   "body": "{\"userId\":7,\"email\":\"viewer@example.com\",\"role\":\"user\",\"exp\":1764870600}",
+   "tamper": "four",
+   "header": "Bearer {t}",
+   "answer": false
+  },
+  {
+   "body": "{\"userId\":7,\"email\":\"viewer@example.com\",\"role\":\"user\",\"exp\":1764870600}",
+   "tamper": "empty",
+   "header": "Bearer {t}",
+   "answer": false
+  },
+  {
+   "body": "{\"userId\":7,\"email\":\"viewer@example.com\",\"role\":\"user\",\"exp\":1764870600}",
+   "header": null,
+   "answer": false
+  },
+  {
+   "body": "{\"userId\":7,\"email\":\"viewer@example.com\",\"role\":\"user\",\"exp\":1764870600}",
+   "header": "{t}",
+   "answer": false
+  },
+  {
+   "body": "{\"userId\":7,\"email\":\"viewer@example.com\",\"role\":\"user\",\"exp\":1764870600}",
+   "header": "bearer {t}",
+   "answer": false
+  },
+  {
+   "body": "{\"userId\":7,\"email\":\"viewer@example.com\",\"role\":\"user\",\"exp\":1764870600}",
+   "header": "Bearer  {t}",
+   "answer": false
+  },
+  {
+   "body": "{\"userId\":7,\"email\":\"viewer@example.com\",\"role\":\"user\",\"exp\":1764870600}",
+   "header": "Bearer {t} extra",
+   "answer": {
+    "userId": 7,
+    "email": "viewer@example.com",
+    "role": "user",
+    "exp": 1764870600
+   }
+  },
+  {
+   "body": "{\"userId\":7,\"email\":\"viewer@example.com\",\"role\":\"user\",\"exp\":1764870600}",
+   "header": "Bearer",
+   "answer": false
+  }
+ ],
+ "signed": [
+  {
+   "fields": [
+    [
+     "userId",
+     7
+    ],
+    [
+     "email",
+     "viewer@example.com"
+    ],
+    [
+     "role",
+     "user"
+    ]
+   ],
+   "expiresIn": 3600,
+   "signedSha256": "dd427e6399b1babb3b3ab6af47690ebcb53d9189d93594f9e04ceeba48abaa67"
+  },
+  {
+   "fields": [
+    [
+     "userId",
+     1
+    ],
+    [
+     "type",
+     "refresh"
+    ],
+    [
+     "clientType",
+     "tv"
+    ]
+   ],
+   "expiresIn": 2592000,
+   "signedSha256": "8b33f54f084eb5dcca64f0cca0cee0be37095dc893a23c1f5a823ca8b5800abd"
+  },
+  {
+   "fields": [
+    [
+     "role",
+     "admin"
+    ]
+   ],
+   "expiresIn": 86400,
+   "signedSha256": "6e4cd9c2367230a1ea86ee1efabef697d34d56e39bbfcd314257266bb6825d6e"
+  },
+  {
+   "fields": [
+    [
+     "email",
+     "café \"quoted\"  tab\t@example.com"
+    ]
+   ],
+   "expiresIn": 60,
+   "signedSha256": "bdaf4855a450d94bd32619af26769697868f7f9f3ee88f1fd9eeb4199f80b26c"
+  }
+ ]
+}

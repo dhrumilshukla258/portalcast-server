@@ -17,6 +17,7 @@ The `portalcast` binary (rust/src):
 - **flate2** (pure Rust backend): gzip and deflate for the web app's files, as hapi sends them.
 - **sha1:** the web app files' ETags, the content's SHA-1 as inert makes them.
 - **httpdate:** Last-Modified and If-Modified-Since dates.
+- **hmac + sha2** (the versions Coplan's server uses): HS256 login tokens, as src/auth/jwt.ts signs them.
 - **regex** (no default features: std, perf, Unicode case and classes): request hygiene's patterns, the same as requestHygiene.ts.
 
 Release builds, as Coplan's: no cross-crate LTO, 16 codegen units and incremental compilation, so
@@ -34,4 +35,4 @@ Shared cases: where Rust ports a Node rule, a case file generated from the Node 
 `rust/tests/cases/` and the Rust test checks every case (`hygiene.json` from
 `gen-hygiene.ts`: run `npx tsx rust/tests/cases/gen-hygiene.ts` after changing requestHygiene.ts;
 `web-app.json` and the `public/` fixtures from `gen-web-app.ts`, after changing webApp.ts or
-upgrading hapi/inert).
+upgrading hapi/inert; `jwt.json` from `gen-jwt.ts`, after changing jwt.ts).

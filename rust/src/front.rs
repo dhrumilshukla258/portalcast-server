@@ -214,6 +214,13 @@ async fn open_database(security: &Arc<Security>) {
         for failure in &report.failures {
             log(serde_json::json!({ "event": "schema_failed", "error": failure }));
         }
+        // The server secret: a new install's secret.key is made here, so Node reads the same.
+        if let Some(dir) = path.parent() {
+            match crate::secret::Secret::resolve(dir) {
+                Ok(secret) => log(serde_json::json!({ "event": "secret", "source": format!("{:?}", secret.source).to_lowercase() })),
+                Err(error) => log(serde_json::json!({ "event": "secret_failed", "error": error })),
+            }
+        }
         let settings = Settings::load(&conn).map_err(|e| e.to_string())?;
         security.set_settings(settings);
         security.attach_db(conn);

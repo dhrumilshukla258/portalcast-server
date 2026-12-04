@@ -229,5 +229,16 @@ Node still runs its own steps this beta cycle. Its log shows whether Rust left a
 (`PORTALCAST_SCHEMA_OWNED`), and new columns are added to schema.sql through the models as
 today.
 
-Next in Phase 1: settings written by Rust, `secret.key`, backups and the integrity check;
-then accounts.
+## Phase 1, step 2: the server secret and login tokens (done, 2026-12-04)
+
+rust/src/secret.rs resolves the secret as serverSecret.ts does (`JWT_SECRET`, else
+`secret.key` of 32+ characters, else 48 random bytes written there, mode 600), right after
+the schema and before Node starts: a new install's key is made by Rust and Node reads it.
+The log says only where it came from. Login tokens are signed and checked with jwt.ts's
+exact rules, against 21 checks and 4 signed tokens recorded from jwt.ts (gen-jwt.ts).
+
+Settings written by Rust wait for accounts: they only matter once Admin › Settings is
+answered in Rust, which needs the sign-in check (Phase 2) first.
+
+Next in Phase 1: backups and the integrity check; then accounts, starting with the route
+gate (hapi's onPreHandler: token, account status, admin paths).
