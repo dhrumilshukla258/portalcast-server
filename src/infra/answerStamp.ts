@@ -1,5 +1,6 @@
 // The answer stamp for the Rust front door: what every /api answer carries (infra/httpCaching.ts:
-// X-IPTV, X-Catalog-Version and the signed-out caller's X-Home-Version), sent to it whenever it
+// X-IPTV, X-Catalog-Version and the signed-out caller's X-Home-Version, and what answers carry from
+// Node's state, such as isPortal), sent to it whenever it
 // changes, so the answers it makes itself (rust/src/api.rs, the sign-in routes) carry the same.
 // It looks every second; the catalog version itself moves on a 5 s poll.
 
@@ -7,6 +8,7 @@ import { iptvHealth } from "@/services/portalHealth";
 import { catalogAnswerVersion, homeAnswerParts, homeAnswerVersion } from "@/infra/answerVersion";
 import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
+import { isPortal } from "@/config/server";
 
 export interface AnswerStamp {
   iptv: string;
@@ -15,6 +17,8 @@ export interface AnswerStamp {
   homeVersion: string | null;
   /** A signed-in caller: `${head}${own[userId] ?? 0}${tail}`; null: homeVersion for them too. */
   viewers: { head: string; own: Record<string, number>; tail: string } | null;
+  /** The active provider is a Stalker portal (config/server.ts isPortal), which answers carry. */
+  isPortal: boolean;
 }
 
 /** The stamp now, as httpCaching.ts computes it. */
@@ -22,7 +26,7 @@ export async function currentAnswerStamp(): Promise<AnswerStamp> {
   const catalogVersion = await catalogAnswerVersion().catch(() => null);
   const homeVersion = catalogVersion ? await homeAnswerVersion(catalogVersion, undefined).catch(() => null) : null;
   const viewers = catalogVersion && homeVersion ? await homeAnswerParts(catalogVersion).catch(() => null) : null;
-  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers };
+  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal() };
 }
 
 let sent = "";

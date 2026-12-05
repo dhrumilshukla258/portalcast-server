@@ -23,7 +23,7 @@ import { fetchTvSeasonCount } from "@/content/tmdb";
 import { seasonMarkerOf, audioLanguageOf, qualityRankOf, mergeSeasonLists, mergeEpisodeLists, decodeSeasonId, type PartSeasons, type SeasonSource } from "@/content/seasonParts";
 import { getActiveProfileId } from "./shared";
 import { logger } from "@/infra/logger";
-import { initialConfig } from "@/config/server";
+import { initialConfig, isPortal } from "@/config/server";
 
 type Handler = (request: Request, h: ResponseToolkit) => any;
 
@@ -103,7 +103,7 @@ async function pool<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R>): 
 }
 
 function listResponse(data: any[], page: number, total: number) {
-  return { success: true, page, pageAtaTime: 1, total_items: total, actual_length: EPISODE_PAGE, total_loaded: data.length, data, errors: false, isPortal: initialConfig.providerType === "stalker" };
+  return { success: true, page, pageAtaTime: 1, total_items: total, actual_length: EPISODE_PAGE, total_loaded: data.length, data, errors: false, isPortal: isPortal() };
 }
 
 async function mergedSeasons(inner: Handler, request: Request, h: ResponseToolkit, parts: Part[]) {

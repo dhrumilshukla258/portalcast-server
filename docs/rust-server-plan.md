@@ -405,3 +405,20 @@ GET /api/auth/google/client-id, /api/auth/jellyfin/enabled and /api/auth/setup/s
 same settings the sign-ins already read here (Google client id, Jellyfin address, key and
 switch, ADMIN_PASSWORD) and count admin accounts. 17 situations recorded from Node
 (gen-sign-in-page.ts). Left to Node: a query string, a body, HEAD.
+
+## Phase 2, step 10: Node's GET caching, and the category lists, in Rust (done, 2026-12-04)
+
+rust/src/api.rs cached(): Node's caching of stable GET answers (src/infra/httpCaching.ts) on a
+200: the weak ETag (`W/"` + the body's SHA-1 in base64url, 22 characters), `private,
+max-age=N, must-revalidate`, `Vary: Authorization`, and a 304 with no body for an
+If-None-Match that names it or `*` (30 situations recorded from Node, gen-http-caching.ts). A
+`v` query (the year-long pinned answers) still goes to Node.
+
+GET /api/v2/movie-groups and /api/v2/series-groups (rust/src/catalog_groups.rs): the active
+profile's categories with the admin's overrides (renamed, hidden, ordered, own categories, what
+a category holds) and "My Library" first, cached 600 s as Node caches them. Node's memos of
+these tables are cleared by every write, so reading the tables gives what Node gives. 21
+situations recorded from Node for each list (gen-catalog-groups.ts). The answer carries
+`isPortal`; Node now sends it in the answer stamp (config/server.ts isPortal(), used by every
+route that asked `providerType === "stalker"`). Left to Node: no categories yet (Node
+redirects to the refresh), numbers that are not whole or past 2^53, a query, HEAD.

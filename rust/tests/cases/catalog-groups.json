@@ -1,0 +1,1265 @@
+{
+ "cases": [
+  {
+   "name": "plain",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_movie_10\",\"number\":1,\"alias\":\"1_movie_10\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_movie_11\",\"number\":1,\"alias\":\"1_movie_11\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"T 1_series_12\",\"number\":1,\"alias\":\"1_series_12\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    }
+   }
+  },
+  {
+   "name": "xtream",
+   "active": 1,
+   "provider": "xtream",
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_movie_10\",\"number\":1,\"alias\":\"1_movie_10\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_movie_11\",\"number\":1,\"alias\":\"1_movie_11\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":false}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"T 1_series_12\",\"number\":1,\"alias\":\"1_series_12\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":false}"
+    }
+   }
+  },
+  {
+   "name": "no categories",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_channel_1",
+     "title": "T 1_channel_1",
+     "number": 1,
+     "alias": "1_channel_1",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 302,
+     "body": "",
+     "location": "/api/v2/refresh-movie-groups"
+    },
+    "/api/v2/series-groups": {
+     "status": 302,
+     "body": "",
+     "location": "/api/v2/refresh-series-groups"
+    }
+   }
+  },
+  {
+   "name": "other profile only",
+   "active": 2,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 302,
+     "body": "",
+     "location": "/api/v2/refresh-movie-groups"
+    },
+    "/api/v2/series-groups": {
+     "status": 302,
+     "body": "",
+     "location": "/api/v2/refresh-series-groups"
+    }
+   }
+  },
+  {
+   "name": "no active profile",
+   "active": null,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "2_movie_20",
+     "title": "T 2_movie_20",
+     "number": 1,
+     "alias": "2_movie_20",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 2
+    },
+    {
+     "id": "movie_30",
+     "title": "T movie_30",
+     "number": 1,
+     "alias": "movie_30",
+     "censored": 0,
+     "type": "movie",
+     "profileId": null
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":4,\"actual_length\":4,\"total_loaded\":4,\"data\":[{\"id\":\"10\",\"title\":\"T 1_movie_10\",\"number\":1,\"alias\":\"1_movie_10\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_movie_11\",\"number\":1,\"alias\":\"1_movie_11\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"20\",\"title\":\"T 2_movie_20\",\"number\":1,\"alias\":\"2_movie_20\",\"censored\":0,\"type\":\"movie\",\"profileId\":2,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"30\",\"title\":\"T movie_30\",\"number\":1,\"alias\":\"movie_30\",\"censored\":0,\"type\":\"movie\",\"profileId\":null,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"T 1_series_12\",\"number\":1,\"alias\":\"1_series_12\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    }
+   }
+  },
+  {
+   "name": "id forms",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_5",
+     "title": "T 1_movie_5",
+     "number": 1,
+     "alias": "1_movie_5",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "movie_6",
+     "title": "T movie_6",
+     "number": 1,
+     "alias": "movie_6",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "7",
+     "title": "T 7",
+     "number": 1,
+     "alias": "7",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "12_movie_8",
+     "title": "T 12_movie_8",
+     "number": 1,
+     "alias": "12_movie_8",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_9",
+     "title": "T 1_series_9",
+     "number": 1,
+     "alias": "1_series_9",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "x_movie_1",
+     "title": "T x_movie_1",
+     "number": 1,
+     "alias": "x_movie_1",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_",
+     "title": "T 1_movie_",
+     "number": 1,
+     "alias": "1_movie_",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":7,\"actual_length\":7,\"total_loaded\":7,\"data\":[{\"id\":\"5\",\"title\":\"T 1_movie_5\",\"number\":1,\"alias\":\"1_movie_5\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"6\",\"title\":\"T movie_6\",\"number\":1,\"alias\":\"movie_6\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"7\",\"title\":\"T 7\",\"number\":1,\"alias\":\"7\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"8\",\"title\":\"T 12_movie_8\",\"number\":1,\"alias\":\"12_movie_8\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"1_series_9\",\"title\":\"T 1_series_9\",\"number\":1,\"alias\":\"1_series_9\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"x_movie_1\",\"title\":\"T x_movie_1\",\"number\":1,\"alias\":\"x_movie_1\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"\",\"title\":\"T 1_movie_\",\"number\":1,\"alias\":\"1_movie_\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 302,
+     "body": "",
+     "location": "/api/v2/refresh-series-groups"
+    }
+   }
+  },
+  {
+   "name": "odd values",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_1",
+     "title": null,
+     "number": null,
+     "alias": null,
+     "censored": null,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_2",
+     "title": "Zoë \"Q\" </script> 日本",
+     "number": "07",
+     "alias": "1_movie_2",
+     "censored": 1,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_3",
+     "title": "T 1_movie_3",
+     "number": -4,
+     "alias": "1_movie_3",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":3,\"actual_length\":3,\"total_loaded\":3,\"data\":[{\"id\":\"1\",\"title\":null,\"number\":null,\"alias\":null,\"censored\":null,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"2\",\"title\":\"Zoë \\\"Q\\\" </script> 日本\",\"number\":7,\"alias\":\"1_movie_2\",\"censored\":1,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"3\",\"title\":\"T 1_movie_3\",\"number\":-4,\"alias\":\"1_movie_3\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 302,
+     "body": "",
+     "location": "/api/v2/refresh-series-groups"
+    }
+   }
+  },
+  {
+   "name": "big number",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_1",
+     "title": "T 1_movie_1",
+     "number": 9007199254740992,
+     "alias": "1_movie_1",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":1,\"actual_length\":1,\"total_loaded\":1,\"data\":[{\"id\":\"1\",\"title\":\"T 1_movie_1\",\"number\":9007199254740992,\"alias\":\"1_movie_1\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 302,
+     "body": "",
+     "location": "/api/v2/refresh-series-groups"
+    }
+   }
+  },
+  {
+   "name": "fraction",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_1",
+     "title": "T 1_movie_1",
+     "number": 1.5,
+     "alias": "1_movie_1",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":1,\"actual_length\":1,\"total_loaded\":1,\"data\":[{\"id\":\"1\",\"title\":\"T 1_movie_1\",\"number\":1.5,\"alias\":\"1_movie_1\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 302,
+     "body": "",
+     "location": "/api/v2/refresh-series-groups"
+    }
+   }
+  },
+  {
+   "name": "renamed and hidden",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "p1:movie_10",
+     "display_name": "Mine"
+    },
+    {
+     "key": "p1:movie_11",
+     "hidden": 1
+    },
+    {
+     "key": "p1:series_12",
+     "display_name": ""
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":1,\"actual_length\":1,\"total_loaded\":1,\"data\":[{\"id\":\"10\",\"title\":\"Mine\",\"number\":1,\"alias\":\"1_movie_10\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"T 1_series_12\",\"number\":1,\"alias\":\"1_series_12\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    }
+   }
+  },
+  {
+   "name": "old overrides",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "movie_10",
+     "display_name": "Old"
+    },
+    {
+     "key": "movie_11",
+     "display_name": "Old 11"
+    },
+    {
+     "key": "p1:movie_11",
+     "display_name": "Own 11"
+    },
+    {
+     "key": "p2:movie_10",
+     "display_name": "Other"
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"Old\",\"number\":1,\"alias\":\"1_movie_10\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"Own 11\",\"number\":1,\"alias\":\"1_movie_11\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"T 1_series_12\",\"number\":1,\"alias\":\"1_series_12\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    }
+   }
+  },
+  {
+   "name": "old overrides, no profile",
+   "active": null,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "movie_10",
+     "display_name": "Old"
+    },
+    {
+     "key": "p1:movie_11",
+     "hidden": 1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"Old\",\"number\":1,\"alias\":\"1_movie_10\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_movie_11\",\"number\":1,\"alias\":\"1_movie_11\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"T 1_series_12\",\"number\":1,\"alias\":\"1_series_12\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    }
+   }
+  },
+  {
+   "name": "ordered",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_1",
+     "title": "T 1_movie_1",
+     "number": 1,
+     "alias": "1_movie_1",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_2",
+     "title": "T 1_movie_2",
+     "number": 1,
+     "alias": "1_movie_2",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_3",
+     "title": "T 1_movie_3",
+     "number": 1,
+     "alias": "1_movie_3",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_4",
+     "title": "T 1_movie_4",
+     "number": 1,
+     "alias": "1_movie_4",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "p1:movie_3",
+     "sort_order": 0
+    },
+    {
+     "key": "p1:movie_1",
+     "sort_order": 5
+    },
+    {
+     "key": "p1:movie_4",
+     "sort_order": 5
+    },
+    {
+     "key": "p1:movie_2",
+     "hidden": 1,
+     "sort_order": -1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":3,\"actual_length\":3,\"total_loaded\":3,\"data\":[{\"id\":\"3\",\"title\":\"T 1_movie_3\",\"number\":1,\"alias\":\"1_movie_3\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"1\",\"title\":\"T 1_movie_1\",\"number\":1,\"alias\":\"1_movie_1\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"4\",\"title\":\"T 1_movie_4\",\"number\":1,\"alias\":\"1_movie_4\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 302,
+     "body": "",
+     "location": "/api/v2/refresh-series-groups"
+    }
+   }
+  },
+  {
+   "name": "own categories",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "p1:movie_v1",
+     "virtual": 1,
+     "virtual_title": "Picks"
+    },
+    {
+     "key": "movie_v2",
+     "virtual": 1,
+     "virtual_title": null,
+     "sort_order": 2
+    },
+    {
+     "key": "p1:movie_v3",
+     "virtual": 1,
+     "virtual_title": "Own v3",
+     "sort_order": 1
+    },
+    {
+     "key": "movie_v3",
+     "virtual": 1,
+     "virtual_title": "Old v3"
+    },
+    {
+     "key": "p2:movie_v4",
+     "virtual": 1,
+     "virtual_title": "Other"
+    },
+    {
+     "key": "p1:series_v5",
+     "virtual": 1,
+     "virtual_title": "Shows"
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":5,\"actual_length\":5,\"total_loaded\":5,\"data\":[{\"id\":\"v3\",\"title\":\"Own v3\"},{\"id\":\"v2\",\"title\":\"movie_v2\"},{\"id\":\"10\",\"title\":\"T 1_movie_10\",\"number\":1,\"alias\":\"1_movie_10\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_movie_11\",\"number\":1,\"alias\":\"1_movie_11\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"v1\",\"title\":\"Picks\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":3,\"actual_length\":3,\"total_loaded\":3,\"data\":[{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"T 1_series_12\",\"number\":1,\"alias\":\"1_series_12\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"v5\",\"title\":\"Shows\"}],\"errors\":false,\"isPortal\":true}"
+    }
+   }
+  },
+  {
+   "name": "own category, old first",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "movie_v3",
+     "virtual": 1,
+     "virtual_title": "Old v3"
+    },
+    {
+     "key": "p1:movie_v3",
+     "virtual": 1,
+     "virtual_title": "Own v3"
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":3,\"actual_length\":3,\"total_loaded\":3,\"data\":[{\"id\":\"10\",\"title\":\"T 1_movie_10\",\"number\":1,\"alias\":\"1_movie_10\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_movie_11\",\"number\":1,\"alias\":\"1_movie_11\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"v3\",\"title\":\"Own v3\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"T 1_series_12\",\"number\":1,\"alias\":\"1_series_12\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    }
+   }
+  },
+  {
+   "name": "own category, same id",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "p1:movie_10",
+     "virtual": 1,
+     "virtual_title": "V",
+     "sort_order": 9
+    },
+    {
+     "key": "p1:movie_11",
+     "sort_order": 1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":3,\"actual_length\":3,\"total_loaded\":3,\"data\":[{\"id\":\"11\",\"title\":\"T 1_movie_11\",\"number\":1,\"alias\":\"1_movie_11\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"10\",\"title\":\"T 1_movie_10\",\"number\":1,\"alias\":\"1_movie_10\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"10\",\"title\":\"V\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"T 1_series_12\",\"number\":1,\"alias\":\"1_series_12\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    }
+   }
+  },
+  {
+   "name": "holds",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "p1:vod_10",
+     "holds": "series"
+    },
+    {
+     "key": "p1:vod_11",
+     "holds": "both"
+    },
+    {
+     "key": "p1:vod_12",
+     "holds": "movie"
+    },
+    {
+     "key": "p2:vod_11",
+     "holds": "series"
+    },
+    {
+     "key": "p1:vod_v1",
+     "holds": "series"
+    },
+    {
+     "key": "p1:movie_v1",
+     "virtual": 1,
+     "virtual_title": "V"
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":1,\"actual_length\":1,\"total_loaded\":1,\"data\":[{\"id\":\"11\",\"title\":\"T 1_movie_11\",\"number\":1,\"alias\":\"1_movie_11\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":1,\"actual_length\":1,\"total_loaded\":1,\"data\":[{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    }
+   }
+  },
+  {
+   "name": "holds, odd keys",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "P1:VOD_10",
+     "holds": "series"
+    },
+    {
+     "key": "p1:vodX11",
+     "holds": "series"
+    },
+    {
+     "key": "p1:vod_12",
+     "holds": "Movie"
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":0,\"actual_length\":0,\"total_loaded\":0,\"data\":[],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"T 1_series_12\",\"number\":1,\"alias\":\"1_series_12\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    }
+   }
+  },
+  {
+   "name": "holds, no profile",
+   "active": null,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "p1:vod_10",
+     "holds": "series"
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_movie_10\",\"number\":1,\"alias\":\"1_movie_10\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_movie_11\",\"number\":1,\"alias\":\"1_movie_11\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"T 1_series_12\",\"number\":1,\"alias\":\"1_series_12\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    }
+   }
+  },
+  {
+   "name": "my library",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "local": [
+    {
+     "kind": "movie"
+    },
+    {
+     "kind": "series",
+     "missing": true
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":3,\"actual_length\":3,\"total_loaded\":3,\"data\":[{\"id\":\"local\",\"title\":\"My Library\",\"alias\":\"local\",\"censored\":0,\"number\":0,\"type\":\"movie\",\"isLocal\":true},{\"id\":\"10\",\"title\":\"T 1_movie_10\",\"number\":1,\"alias\":\"1_movie_10\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_movie_11\",\"number\":1,\"alias\":\"1_movie_11\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":2,\"actual_length\":2,\"total_loaded\":2,\"data\":[{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"T 1_series_12\",\"number\":1,\"alias\":\"1_series_12\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    }
+   }
+  },
+  {
+   "name": "my library both",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_10",
+     "title": "T 1_movie_10",
+     "number": 1,
+     "alias": "1_movie_10",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_11",
+     "title": "T 1_movie_11",
+     "number": 1,
+     "alias": "1_movie_11",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_10",
+     "title": "T 1_series_10",
+     "number": 1,
+     "alias": "1_series_10",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    },
+    {
+     "id": "1_series_12",
+     "title": "T 1_series_12",
+     "number": 1,
+     "alias": "1_series_12",
+     "censored": 0,
+     "type": "series",
+     "profileId": 1
+    }
+   ],
+   "local": [
+    {
+     "kind": "series"
+    },
+    {
+     "kind": "movie"
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answers": {
+    "/api/v2/movie-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":3,\"actual_length\":3,\"total_loaded\":3,\"data\":[{\"id\":\"local\",\"title\":\"My Library\",\"alias\":\"local\",\"censored\":0,\"number\":0,\"type\":\"movie\",\"isLocal\":true},{\"id\":\"10\",\"title\":\"T 1_movie_10\",\"number\":1,\"alias\":\"1_movie_10\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_movie_11\",\"number\":1,\"alias\":\"1_movie_11\",\"censored\":0,\"type\":\"movie\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    },
+    "/api/v2/series-groups": {
+     "status": 200,
+     "body": "{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":3,\"actual_length\":3,\"total_loaded\":3,\"data\":[{\"id\":\"local\",\"title\":\"My Library\",\"alias\":\"local\",\"censored\":0,\"number\":0,\"type\":\"series\",\"isLocal\":true},{\"id\":\"10\",\"title\":\"T 1_series_10\",\"number\":1,\"alias\":\"1_series_10\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"T 1_series_12\",\"number\":1,\"alias\":\"1_series_12\",\"censored\":0,\"type\":\"series\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}],\"errors\":false,\"isPortal\":true}"
+    }
+   }
+  }
+ ]
+}

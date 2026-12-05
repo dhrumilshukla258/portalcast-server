@@ -872,6 +872,49 @@ fn a_tv_gets_its_pairing_code_here() {
         profile.split_once("\r\n\r\n").unwrap().1,
         r#"{"id":1,"email":"a@example.com","name":"A","role":"user","avatarUrl":null,"preferences":{"2":[1],"b":1}}"#
     );
+    // The Movies category list: answered here with Node's caching, and a 304 when unchanged.
+    conn.execute_batch(
+        "INSERT INTO config_profiles (id, name, isActive, createdAt, updatedAt) VALUES (1, 'P', 1, '', '');
+         INSERT INTO genres (id, title, number, alias, censored, type, profileId, createdAt, updatedAt) VALUES ('1_movie_5', 'Action', 1, 'action', 0, 'movie', 1, 'c', 'u');",
+    )
+    .unwrap();
+    let groups = exchange(
+        front.port,
+        &format!("GET /api/v2/movie-groups HTTP/1.1\r\nAuthorization: Bearer {access}\r\n"),
+        "",
+    );
+    assert!(
+        groups.starts_with("HTTP/1.1 200") && !groups.contains("x-from: fake-node"),
+        "{groups}"
+    );
+    assert!(
+        groups.contains("cache-control: private, max-age=600, must-revalidate"),
+        "{groups}"
+    );
+    assert!(
+        groups.ends_with(r#""data":[{"id":"5","title":"Action","number":1,"alias":"action","censored":0,"type":"movie","profileId":1,"createdAt":"c","updatedAt":"u"}],"errors":false,"isPortal":true}"#),
+        "{groups}"
+    );
+    let etag = groups
+        .lines()
+        .find_map(|l| l.strip_prefix("etag: "))
+        .unwrap()
+        .to_string();
+    let unchanged = exchange(
+        front.port,
+        &format!(
+            "GET /api/v2/movie-groups HTTP/1.1\r\nAuthorization: Bearer {access}\r\nIf-None-Match: {etag}\r\n"
+        ),
+        "",
+    );
+    assert!(unchanged.starts_with("HTTP/1.1 304"), "{unchanged}");
+    // No categories yet: Node (it redirects to the refresh).
+    let none = exchange(
+        front.port,
+        &format!("GET /api/v2/series-groups HTTP/1.1\r\nAuthorization: Bearer {access}\r\n"),
+        "",
+    );
+    assert!(none.contains("x-from: fake-node"), "{none}");
     // With a query, or signed out: Node.
     let odd = exchange(
         front.port,

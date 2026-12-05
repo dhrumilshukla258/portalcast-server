@@ -8,6 +8,7 @@ mod api;
 mod auth;
 mod backup;
 mod body;
+mod catalog_groups;
 mod client_ip;
 mod control;
 mod crypto;

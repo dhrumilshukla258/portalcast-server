@@ -15,7 +15,7 @@ import {
   writeGenres,
   upsertGenres,
 } from "@/infra/storage";
-import { initialConfig, seriesFlag } from "@/config/server";
+import { initialConfig, isPortal, seriesFlag } from "@/config/server";
 import { serverManager } from "@/serverManager";
 import axios from "axios";
 import { ConfigProfile } from "@/models/ConfigProfile";
@@ -112,7 +112,7 @@ export const movieRoutes: ServerRoute[] = [
           total_loaded: groups.length,
           data: groups,
           errors: false,
-          isPortal: initialConfig.providerType === "stalker",
+          isPortal: isPortal(),
         };
       } catch (err) {
         logger.error({ err }, "error");
@@ -229,7 +229,7 @@ export const movieRoutes: ServerRoute[] = [
             total_loaded: pageData.length,
             data: await withVideoInfo(await enrichArtworkFromTmdb(pageData, "movie", getPublicOrigin(request)), profileId, "movie", (m: any) => m.stream_id ?? m.id),
             errors: false,
-            isPortal: initialConfig.providerType === "stalker",
+            isPortal: isPortal(),
           };
         };
         if (!search && Number(movieId) === 0 && String(category) !== "*" && !String(category).startsWith("vcat_")) {
@@ -279,7 +279,7 @@ export const movieRoutes: ServerRoute[] = [
             total_loaded: pageData.length,
             data: pageData,
             errors: false,
-            isPortal: initialConfig.providerType === "stalker",
+            isPortal: isPortal(),
           });
         }
 
@@ -316,7 +316,7 @@ export const movieRoutes: ServerRoute[] = [
               total_loaded: pageData.length,
               data: await withVideoInfo(await enrichArtworkFromTmdb(labelled, "movie", getPublicOrigin(request)), profileId, "movie", (m: any) => m.stream_id ?? m.id),
               errors: false,
-              isPortal: initialConfig.providerType === "stalker",
+              isPortal: isPortal(),
             };
             // No ContentCache write: the union lives in memory, a page is O(page).
             return responsePayload;
@@ -360,7 +360,7 @@ export const movieRoutes: ServerRoute[] = [
               total_loaded: 0,
               data: [],
               errors: false,
-              isPortal: initialConfig.providerType === "stalker",
+              isPortal: isPortal(),
             };
           }
         }
@@ -450,7 +450,7 @@ export const movieRoutes: ServerRoute[] = [
             Number(movieId) === 0 ? undefined : [seasonId, episodeId].some((v) => v != null && String(v) !== "" && String(v) !== "0") ? null : String(movieId),
           ),
           errors: false,
-          isPortal: initialConfig.providerType === "stalker",
+          isPortal: isPortal(),
         };
 
         // Never cache an empty page: right after a profile switch or restart the per-category

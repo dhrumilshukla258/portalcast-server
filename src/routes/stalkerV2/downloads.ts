@@ -8,7 +8,7 @@ import {
   writeGenres,
   upsertGenres,
 } from "@/infra/storage";
-import { initialConfig, seriesFlag } from "@/config/server";
+import { initialConfig, isPortal, seriesFlag } from "@/config/server";
 import { serverManager } from "@/serverManager";
 import axios from "axios";
 import { ConfigProfile } from "@/models/ConfigProfile";
@@ -113,7 +113,7 @@ export const downloadRoutes: ServerRoute[] = [
         if (id) {
           const isSeriesBoolTop = isSeries === "1" || isSeries === "true";
 
-          if (initialConfig.providerType === "stalker") {
+          if (isPortal()) {
             const stalker = provider as any;
             let token = stalker.cache.get("auth_token");
             if (!token) {
@@ -327,7 +327,7 @@ export const downloadRoutes: ServerRoute[] = [
         let headers: Record<string, string> = {};
         let params: Record<string, any> = {};
 
-        if (initialConfig.providerType === "stalker") {
+        if (isPortal()) {
           const stalker = provider as any;
           let token = stalker.cache.get("auth_token");
           if (!token) {

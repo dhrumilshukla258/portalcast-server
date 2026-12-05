@@ -9,7 +9,7 @@ import { searchCatalog } from "@/content/searchIndex";
 import axios from "axios";
 import { Readable } from "stream";
 import crypto from "crypto";
-import { initialConfig } from "@/config/server";
+import { initialConfig, isPortal } from "@/config/server";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { authCheck } from "@/auth/jwt";
 import { mintStreamToken } from "@/services/StreamTokens";
@@ -395,7 +395,7 @@ export const mapChannel = (channel: any, origin: string, userLabel?: string, gen
     // No resolved identity — omit the token entirely; /live.m3u8 will 401.
     cmdUrl = `${origin}/live.m3u8?id=${channel.id}&proxy=1`;
   }
-  if (initialConfig.providerType === "stalker") {
+  if (isPortal()) {
     // Frontend prefixes non-http values with /api/images — hand it a portal-root path
     logo = channelLogoPath(logo);
   }
@@ -411,6 +411,6 @@ export const mapChannel = (channel: any, origin: string, userLabel?: string, gen
     ...channel,
     cmd: cmdUrl,
     screenshot_uri: logo,
-    isPortal: initialConfig.providerType === "stalker",
+    isPortal: isPortal(),
   };
 };

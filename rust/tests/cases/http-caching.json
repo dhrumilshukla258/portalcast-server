@@ -1,0 +1,749 @@
+{
+ "maxAge": 600,
+ "cases": [
+  {
+   "name": "small plain",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}",
+   "request": {},
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"RQDjpBcaTvCwh-h7um8lFj\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "53",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}"
+   }
+  },
+  {
+   "name": "small origin",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}",
+   "request": {
+    "origin": "https://app.example.org"
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"RQDjpBcaTvCwh-h7um8lFj\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "53",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}"
+   }
+  },
+  {
+   "name": "small gzip",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}",
+   "request": {
+    "accept-encoding": "gzip, deflate, br"
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"RQDjpBcaTvCwh-h7um8lFj\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "53",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}"
+   }
+  },
+  {
+   "name": "small match",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}",
+   "request": {
+    "if-none-match": "W/\"RQDjpBcaTvCwh-h7um8lFj\""
+   },
+   "answer": {
+    "status": 304,
+    "headers": {
+     "etag": "W/\"RQDjpBcaTvCwh-h7um8lFj\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": ""
+   }
+  },
+  {
+   "name": "small match, origin, gzip",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}",
+   "request": {
+    "if-none-match": "W/\"RQDjpBcaTvCwh-h7um8lFj\"",
+    "origin": "https://app.example.org",
+    "accept-encoding": "gzip"
+   },
+   "answer": {
+    "status": 304,
+    "headers": {
+     "etag": "W/\"RQDjpBcaTvCwh-h7um8lFj\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": ""
+   }
+  },
+  {
+   "name": "small star",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}",
+   "request": {
+    "if-none-match": "*"
+   },
+   "answer": {
+    "status": 304,
+    "headers": {
+     "etag": "W/\"RQDjpBcaTvCwh-h7um8lFj\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": ""
+   }
+  },
+  {
+   "name": "small in a list",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}",
+   "request": {
+    "if-none-match": "W/\"other\", W/\"RQDjpBcaTvCwh-h7um8lFj\" ,\"x\""
+   },
+   "answer": {
+    "status": 304,
+    "headers": {
+     "etag": "W/\"RQDjpBcaTvCwh-h7um8lFj\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": ""
+   }
+  },
+  {
+   "name": "small strong form",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}",
+   "request": {
+    "if-none-match": "\"RQDjpBcaTvCwh-h7um8lFj\""
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"RQDjpBcaTvCwh-h7um8lFj\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "53",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}"
+   }
+  },
+  {
+   "name": "small other",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}",
+   "request": {
+    "if-none-match": "W/\"nope\""
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"RQDjpBcaTvCwh-h7um8lFj\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "53",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}"
+   }
+  },
+  {
+   "name": "small empty",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}",
+   "request": {
+    "if-none-match": ""
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"RQDjpBcaTvCwh-h7um8lFj\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "53",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"success\":true,\"data\":[{\"id\":\"1\",\"title\":\"Action\"}]}"
+   }
+  },
+  {
+   "name": "big plain",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}",
+   "request": {},
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"It9Nt0NQLgF0AYggNklvp3\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "2465",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}"
+   }
+  },
+  {
+   "name": "big origin",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}",
+   "request": {
+    "origin": "https://app.example.org"
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"It9Nt0NQLgF0AYggNklvp3\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "2465",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}"
+   }
+  },
+  {
+   "name": "big gzip",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}",
+   "request": {
+    "accept-encoding": "gzip, deflate, br"
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"It9Nt0NQLgF0AYggNklvp3\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-encoding": "gzip",
+     "connection": "keep-alive",
+     "transfer-encoding": "chunked"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}"
+   }
+  },
+  {
+   "name": "big match",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}",
+   "request": {
+    "if-none-match": "W/\"It9Nt0NQLgF0AYggNklvp3\""
+   },
+   "answer": {
+    "status": 304,
+    "headers": {
+     "etag": "W/\"It9Nt0NQLgF0AYggNklvp3\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": ""
+   }
+  },
+  {
+   "name": "big match, origin, gzip",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}",
+   "request": {
+    "if-none-match": "W/\"It9Nt0NQLgF0AYggNklvp3\"",
+    "origin": "https://app.example.org",
+    "accept-encoding": "gzip"
+   },
+   "answer": {
+    "status": 304,
+    "headers": {
+     "etag": "W/\"It9Nt0NQLgF0AYggNklvp3\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": ""
+   }
+  },
+  {
+   "name": "big star",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}",
+   "request": {
+    "if-none-match": "*"
+   },
+   "answer": {
+    "status": 304,
+    "headers": {
+     "etag": "W/\"It9Nt0NQLgF0AYggNklvp3\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": ""
+   }
+  },
+  {
+   "name": "big in a list",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}",
+   "request": {
+    "if-none-match": "W/\"other\", W/\"It9Nt0NQLgF0AYggNklvp3\" ,\"x\""
+   },
+   "answer": {
+    "status": 304,
+    "headers": {
+     "etag": "W/\"It9Nt0NQLgF0AYggNklvp3\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": ""
+   }
+  },
+  {
+   "name": "big strong form",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}",
+   "request": {
+    "if-none-match": "\"It9Nt0NQLgF0AYggNklvp3\""
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"It9Nt0NQLgF0AYggNklvp3\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "2465",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}"
+   }
+  },
+  {
+   "name": "big other",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}",
+   "request": {
+    "if-none-match": "W/\"nope\""
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"It9Nt0NQLgF0AYggNklvp3\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "2465",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}"
+   }
+  },
+  {
+   "name": "big empty",
+   "json": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}",
+   "request": {
+    "if-none-match": ""
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"It9Nt0NQLgF0AYggNklvp3\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "2465",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"success\":true,\"data\":[{\"id\":\"0\",\"title\":\"Category number 0\"},{\"id\":\"1\",\"title\":\"Category number 1\"},{\"id\":\"2\",\"title\":\"Category number 2\"},{\"id\":\"3\",\"title\":\"Category number 3\"},{\"id\":\"4\",\"title\":\"Category number 4\"},{\"id\":\"5\",\"title\":\"Category number 5\"},{\"id\":\"6\",\"title\":\"Category number 6\"},{\"id\":\"7\",\"title\":\"Category number 7\"},{\"id\":\"8\",\"title\":\"Category number 8\"},{\"id\":\"9\",\"title\":\"Category number 9\"},{\"id\":\"10\",\"title\":\"Category number 10\"},{\"id\":\"11\",\"title\":\"Category number 11\"},{\"id\":\"12\",\"title\":\"Category number 12\"},{\"id\":\"13\",\"title\":\"Category number 13\"},{\"id\":\"14\",\"title\":\"Category number 14\"},{\"id\":\"15\",\"title\":\"Category number 15\"},{\"id\":\"16\",\"title\":\"Category number 16\"},{\"id\":\"17\",\"title\":\"Category number 17\"},{\"id\":\"18\",\"title\":\"Category number 18\"},{\"id\":\"19\",\"title\":\"Category number 19\"},{\"id\":\"20\",\"title\":\"Category number 20\"},{\"id\":\"21\",\"title\":\"Category number 21\"},{\"id\":\"22\",\"title\":\"Category number 22\"},{\"id\":\"23\",\"title\":\"Category number 23\"},{\"id\":\"24\",\"title\":\"Category number 24\"},{\"id\":\"25\",\"title\":\"Category number 25\"},{\"id\":\"26\",\"title\":\"Category number 26\"},{\"id\":\"27\",\"title\":\"Category number 27\"},{\"id\":\"28\",\"title\":\"Category number 28\"},{\"id\":\"29\",\"title\":\"Category number 29\"},{\"id\":\"30\",\"title\":\"Category number 30\"},{\"id\":\"31\",\"title\":\"Category number 31\"},{\"id\":\"32\",\"title\":\"Category number 32\"},{\"id\":\"33\",\"title\":\"Category number 33\"},{\"id\":\"34\",\"title\":\"Category number 34\"},{\"id\":\"35\",\"title\":\"Category number 35\"},{\"id\":\"36\",\"title\":\"Category number 36\"},{\"id\":\"37\",\"title\":\"Category number 37\"},{\"id\":\"38\",\"title\":\"Category number 38\"},{\"id\":\"39\",\"title\":\"Category number 39\"},{\"id\":\"40\",\"title\":\"Category number 40\"},{\"id\":\"41\",\"title\":\"Category number 41\"},{\"id\":\"42\",\"title\":\"Category number 42\"},{\"id\":\"43\",\"title\":\"Category number 43\"},{\"id\":\"44\",\"title\":\"Category number 44\"},{\"id\":\"45\",\"title\":\"Category number 45\"},{\"id\":\"46\",\"title\":\"Category number 46\"},{\"id\":\"47\",\"title\":\"Category number 47\"},{\"id\":\"48\",\"title\":\"Category number 48\"},{\"id\":\"49\",\"title\":\"Category number 49\"},{\"id\":\"50\",\"title\":\"Category number 50\"},{\"id\":\"51\",\"title\":\"Category number 51\"},{\"id\":\"52\",\"title\":\"Category number 52\"},{\"id\":\"53\",\"title\":\"Category number 53\"},{\"id\":\"54\",\"title\":\"Category number 54\"},{\"id\":\"55\",\"title\":\"Category number 55\"},{\"id\":\"56\",\"title\":\"Category number 56\"},{\"id\":\"57\",\"title\":\"Category number 57\"},{\"id\":\"58\",\"title\":\"Category number 58\"},{\"id\":\"59\",\"title\":\"Category number 59\"}]}"
+   }
+  },
+  {
+   "name": "unicode plain",
+   "json": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}",
+   "request": {},
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"3paWZ8rwd8f8783wv5hvr7\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "63",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "name": "unicode origin",
+   "json": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}",
+   "request": {
+    "origin": "https://app.example.org"
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"3paWZ8rwd8f8783wv5hvr7\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "63",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "name": "unicode gzip",
+   "json": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}",
+   "request": {
+    "accept-encoding": "gzip, deflate, br"
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"3paWZ8rwd8f8783wv5hvr7\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "63",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "name": "unicode match",
+   "json": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}",
+   "request": {
+    "if-none-match": "W/\"3paWZ8rwd8f8783wv5hvr7\""
+   },
+   "answer": {
+    "status": 304,
+    "headers": {
+     "etag": "W/\"3paWZ8rwd8f8783wv5hvr7\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": ""
+   }
+  },
+  {
+   "name": "unicode match, origin, gzip",
+   "json": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}",
+   "request": {
+    "if-none-match": "W/\"3paWZ8rwd8f8783wv5hvr7\"",
+    "origin": "https://app.example.org",
+    "accept-encoding": "gzip"
+   },
+   "answer": {
+    "status": 304,
+    "headers": {
+     "etag": "W/\"3paWZ8rwd8f8783wv5hvr7\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": ""
+   }
+  },
+  {
+   "name": "unicode star",
+   "json": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}",
+   "request": {
+    "if-none-match": "*"
+   },
+   "answer": {
+    "status": 304,
+    "headers": {
+     "etag": "W/\"3paWZ8rwd8f8783wv5hvr7\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": ""
+   }
+  },
+  {
+   "name": "unicode in a list",
+   "json": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}",
+   "request": {
+    "if-none-match": "W/\"other\", W/\"3paWZ8rwd8f8783wv5hvr7\" ,\"x\""
+   },
+   "answer": {
+    "status": 304,
+    "headers": {
+     "etag": "W/\"3paWZ8rwd8f8783wv5hvr7\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin,accept-encoding",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": ""
+   }
+  },
+  {
+   "name": "unicode strong form",
+   "json": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}",
+   "request": {
+    "if-none-match": "\"3paWZ8rwd8f8783wv5hvr7\""
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"3paWZ8rwd8f8783wv5hvr7\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "63",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "name": "unicode other",
+   "json": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}",
+   "request": {
+    "if-none-match": "W/\"nope\""
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"3paWZ8rwd8f8783wv5hvr7\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "63",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  },
+  {
+   "name": "unicode empty",
+   "json": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}",
+   "request": {
+    "if-none-match": ""
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "etag": "W/\"3paWZ8rwd8f8783wv5hvr7\"",
+     "cache-control": "private, max-age=600, must-revalidate",
+     "vary": "Authorization,origin",
+     "content-type": "application/json; charset=utf-8",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "content-length": "63",
+     "accept-ranges": "bytes",
+     "connection": "keep-alive"
+    },
+    "stamp": [
+     "x-iptv"
+    ],
+    "body": "{\"title\":\"Zoë 日本 \\u0001 \\\"q\\\" </script>\",\"n\":1.5,\"z\":null}"
+   }
+  }
+ ]
+}

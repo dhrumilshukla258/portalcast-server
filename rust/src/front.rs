@@ -727,7 +727,16 @@ const ANSWERED: [&str; 8] = [
     "/api/auth/jellyfin",
 ];
 /// GET routes answered here for a signed-in viewer the gate let through (a live account).
-const ANSWERED_GET: [&str; 1] = ["/api/user/profile"];
+const ANSWERED_GET: [&str; 3] = [
+    "/api/user/profile",
+    "/api/v2/movie-groups",
+    "/api/v2/series-groups",
+];
+/// Routes Node caches (src/infra/httpCaching.ts RULES): seconds an app may keep the answer.
+const CACHED: [(&str, u32); 2] = [
+    ("/api/v2/movie-groups", 600),
+    ("/api/v2/series-groups", 600),
+];
 /// GET routes answered here for anyone the gate lets through, signed in or not: what the
 /// sign-in page asks (sign_in_page.rs).
 const ANSWERED_OPEN_GET: [&str; 3] = [
@@ -837,6 +846,7 @@ async fn answer_here(
     // Jellyfin is asked first (its answer can take seconds); the database part follows.
     let jellyfin_config = crate::auth::JellyfinConfig::from(&settings);
     let admin_password_set = login_config.admin_password.is_some();
+    let is_portal = state.stamps.get().and_then(|s| s.is_portal);
     let open_get = match path.as_str() {
         "/api/auth/google/client-id" => Some(crate::sign_in_page::google_client_id(&settings)),
         "/api/auth/jellyfin/enabled" => Some(crate::sign_in_page::jellyfin_enabled(&settings)),
@@ -894,7 +904,13 @@ async fn answer_here(
             return open_get;
         }
         let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
-        if path == "/api/auth/setup/status" {
+        if let Some(kind) = match path.as_str() {
+            "/api/v2/movie-groups" => Some("movie"),
+            "/api/v2/series-groups" => Some("series"),
+            _ => None,
+        } {
+            crate::catalog_groups::groups(&conn, kind, is_portal?)
+        } else if path == "/api/auth/setup/status" {
             crate::sign_in_page::setup_status(&conn, admin_password_set)
         } else if path == "/api/user/profile" {
             crate::account::profile(&conn, signed_in_as?)
@@ -942,12 +958,13 @@ async fn answer_here(
         })
         .and_then(|payload| payload.get("userId").map(crate::settings::js_string));
     let stamp = state.stamps.get().map(|s| s.for_viewer(viewer.as_deref()));
-    Some(crate::api::answer(
-        &asked,
-        stamp.as_ref(),
-        outcome.status,
-        outcome.json,
-    ))
+    let cached = CACHED.iter().find(|(p, _)| *p == parts.uri.path());
+    Some(match cached {
+        Some((_, max_age)) if outcome.status == StatusCode::OK => {
+            crate::api::cached(&asked, stamp.as_ref(), outcome.json, *max_age)
+        }
+        _ => crate::api::answer(&asked, stamp.as_ref(), outcome.status, outcome.json),
+    })
 }
 
 /// The web app's page and files, answered here (web_app.rs), and logged as Node logs requests.

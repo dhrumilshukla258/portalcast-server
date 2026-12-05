@@ -24,6 +24,9 @@ pub struct Stamp {
     /// A signed-in caller's Home version in parts (answerVersion.ts homeAnswerParts):
     /// `head + own[userId] (0 when absent) + tail`. None: home_version for them too.
     pub viewers: Option<Viewers>,
+    /// The active provider is a Stalker portal (config/server.ts isPortal); None from a Node
+    /// that does not send it.
+    pub is_portal: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -59,6 +62,7 @@ impl Stamp {
             catalog_version: text("catalogVersion"),
             home_version: text("homeVersion"),
             viewers,
+            is_portal: value.get("isPortal").and_then(serde_json::Value::as_bool),
         })
     }
 
@@ -181,6 +185,65 @@ pub fn answer(
     response
 }
 
+/// A 200 JSON answer of a route Node caches (src/infra/httpCaching.ts RULES), as Node sends it
+/// (rust/tests/cases/http-caching.json is recorded from it): a weak ETag of the body,
+/// `private, max-age=N, must-revalidate` and `Vary: Authorization`; an If-None-Match that
+/// names the ETag (or `*`) gets a 304 with no body, which carries only these, CORS and X-IPTV.
+pub fn cached(asked: &Asked, stamp: Option<&Stamp>, json: String, max_age: u32) -> Response<Body> {
+    use sha1::{Digest, Sha1};
+    let hash = Sha1::digest(json.as_bytes());
+    let etag = format!("W/\"{}\"", &crate::secret::b64url(&hash)[..22]);
+    let cache_control = format!("private, max-age={max_age}, must-revalidate");
+    let matches = asked
+        .headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag || t.trim() == "*"));
+    if !matches {
+        let mut response = answer(asked, stamp, StatusCode::OK, json);
+        let h = response.headers_mut();
+        let vary = h
+            .get(header::VARY)
+            .and_then(|v| v.to_str().ok())
+            .map_or("Authorization".to_string(), |v| {
+                format!("Authorization,{v}")
+            });
+        for (name, value) in [
+            ("etag", &etag),
+            ("cache-control", &cache_control),
+            ("vary", &vary),
+        ] {
+            if let Ok(v) = HeaderValue::from_str(value) {
+                h.insert(name, v);
+            }
+        }
+        return response;
+    }
+    let mut response = Response::new(body::empty());
+    *response.status_mut() = StatusCode::NOT_MODIFIED;
+    let h = response.headers_mut();
+    let mut set = |name: &'static str, value: &str| {
+        if let Ok(v) = HeaderValue::from_str(value) {
+            h.insert(name, v);
+        }
+    };
+    set("etag", &etag);
+    set("cache-control", &cache_control);
+    set("vary", "Authorization,origin,accept-encoding");
+    if let Some(origin) = asked
+        .headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+    {
+        set("access-control-allow-origin", origin);
+    }
+    set("access-control-expose-headers", EXPOSED);
+    if let Some(stamp) = stamp {
+        set("x-iptv", &stamp.iptv);
+    }
+    response
+}
+
 /// An object written as JSON.stringify writes it: fields in this order, `None` left out (an
 /// undefined property).
 pub fn object(fields: &[(&str, Option<serde_json::Value>)]) -> String {
@@ -263,6 +326,95 @@ mod tests {
         }
     }
 
+    /// Every case in rust/tests/cases/http-caching.json (Node's httpCaching.ts on hapi).
+    #[test]
+    fn cached_answers_match_node() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let data: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("http-caching.json")).unwrap())
+                .unwrap();
+        let stamp = Stamp {
+            iptv: "online".into(),
+            ..Default::default()
+        };
+        for case in data["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let want = &case["answer"];
+            let mut headers = HeaderMap::new();
+            for (k, v) in case["request"].as_object().unwrap() {
+                headers.insert(
+                    header::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                    v.as_str().unwrap().parse().unwrap(),
+                );
+            }
+            let asked = Asked {
+                method: &Method::GET,
+                headers: &headers,
+                secure: false,
+            };
+            let max_age = data["maxAge"].as_u64().unwrap() as u32;
+            let got = cached(
+                &asked,
+                Some(&stamp),
+                case["json"].as_str().unwrap().to_string(),
+                max_age,
+            );
+            assert_eq!(
+                got.status().as_u16() as u64,
+                want["status"].as_u64().unwrap(),
+                "{name}"
+            );
+            let mut got_headers: std::collections::BTreeMap<String, String> = got
+                .headers()
+                .iter()
+                .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap().to_string()))
+                .collect();
+            let mut want_headers: std::collections::BTreeMap<String, String> = want["headers"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+                .collect();
+            for h in [&mut got_headers, &mut want_headers] {
+                h.remove("connection");
+                h.remove("transfer-encoding");
+                if h.contains_key("content-encoding") {
+                    h.remove("content-length");
+                }
+            }
+            // The stamp: X-IPTV only here (no catalog version in this stamp).
+            for k in want["stamp"].as_array().unwrap() {
+                want_headers.insert(k.as_str().unwrap().into(), "online".into());
+            }
+            assert_eq!(got_headers, want_headers, "{name}");
+            let body = got.into_body();
+            let bytes = body_bytes(body);
+            let text = match encoding_of(&want_headers) {
+                Some("gzip") => {
+                    use std::io::Read;
+                    let mut out = String::new();
+                    flate2::read::GzDecoder::new(&bytes[..])
+                        .read_to_string(&mut out)
+                        .unwrap();
+                    out
+                }
+                _ => String::from_utf8(bytes).unwrap(),
+            };
+            assert_eq!(text, want["body"].as_str().unwrap(), "{name}");
+        }
+    }
+
+    fn encoding_of(headers: &std::collections::BTreeMap<String, String>) -> Option<&str> {
+        headers.get("content-encoding").map(String::as_str)
+    }
+
+    fn body_bytes(body: Body) -> Vec<u8> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(body.collect()).unwrap().to_bytes().to_vec()
+    }
+
     #[test]
     fn objects_are_written_as_json_stringify_writes_them() {
         assert_eq!(
@@ -329,6 +481,7 @@ mod tests {
             catalog_version: Some("a.1".into()),
             home_version: Some("a.1.2".into()),
             viewers: None,
+            is_portal: None,
         };
         let got = answer(&asked, Some(&stamp), StatusCode::UNAUTHORIZED, error("x"));
         let h = got.headers();
