@@ -488,6 +488,29 @@ fn the_sign_in_routes_are_answered_here_with_nodes_stamp() {
         204
     );
 
+    // What the sign-in page asks: answered here, signed out or in; with a query, Node.
+    for (path, starts) in [
+        ("/api/auth/google/client-id", r#"{"clientId":"#),
+        ("/api/auth/jellyfin/enabled", r#"{"enabled":false}"#),
+        ("/api/auth/setup/status", r#"{"needsSetup":"#),
+    ] {
+        let answer = exchange(front.port, &format!("GET {path} HTTP/1.1\r\n"), "");
+        assert!(
+            answer.starts_with("HTTP/1.1 200") && !answer.contains("x-from: fake-node"),
+            "{answer}"
+        );
+        assert!(
+            answer.contains("x-catalog-version: boot.7.0.0.1"),
+            "{answer}"
+        );
+        assert!(
+            answer.split_once("\r\n\r\n").unwrap().1.starts_with(starts),
+            "{answer}"
+        );
+        let odd = exchange(front.port, &format!("GET {path}?x=1 HTTP/1.1\r\n"), "");
+        assert!(odd.contains("x-from: fake-node"), "{odd}");
+    }
+
     let answer = post(
         "/api/auth/refresh",
         "Origin: https://app.example.org\r\n",

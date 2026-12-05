@@ -397,3 +397,11 @@ Left to Node: a query string, a body, HEAD.
 
 Not yet: routes Node caches with an ETag and max-age (httpCaching.ts RULES; this one has no
 rule), and routes that write viewing history, which Node keeps in memory with its counters.
+
+## Phase 2, step 9: what the sign-in page asks, answered by Rust (done, 2026-12-04)
+
+GET /api/auth/google/client-id, /api/auth/jellyfin/enabled and /api/auth/setup/status
+(rust/src/sign_in_page.rs), for anyone the gate lets through, signed in or not. They read the
+same settings the sign-ins already read here (Google client id, Jellyfin address, key and
+switch, ADMIN_PASSWORD) and count admin accounts. 17 situations recorded from Node
+(gen-sign-in-page.ts). Left to Node: a query string, a body, HEAD.

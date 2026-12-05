@@ -1,0 +1,373 @@
+{
+ "cases": [
+  {
+   "name": "fresh install",
+   "rows": {},
+   "roles": [],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":null}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "only users",
+   "rows": {},
+   "roles": [
+    "user",
+    null,
+    "Admin"
+   ],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":null}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "an admin",
+   "rows": {},
+   "roles": [
+    "user",
+    "admin"
+   ],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":null}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":false,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "admin password set",
+   "rows": {},
+   "roles": [],
+   "adminPassword": "pw",
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":null}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":false,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "admin password empty",
+   "rows": {},
+   "roles": [],
+   "adminPassword": "",
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":null}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "google client id",
+   "rows": {
+    "setting:googleClientId": "{\"v\":\"123.apps.googleusercontent.com\"}"
+   },
+   "roles": [
+    "admin"
+   ],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":\"123.apps.googleusercontent.com\"}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":false,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "google client id blank",
+   "rows": {
+    "setting:googleClientId": "{\"v\":\"\"}"
+   },
+   "roles": [],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":null}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "google client id spaces",
+   "rows": {
+    "setting:googleClientId": "{\"v\":\"  abc  \"}"
+   },
+   "roles": [],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":\"  abc  \"}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "google client id odd",
+   "rows": {
+    "setting:googleClientId": "{\"v\":\"a\\\"b</script>é\"}"
+   },
+   "roles": [],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":\"a\\\"b</script>é\"}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "google client id not json",
+   "rows": {
+    "setting:googleClientId": "nope"
+   },
+   "roles": [],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":null}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "google client id number",
+   "rows": {
+    "setting:googleClientId": "{\"v\":5}"
+   },
+   "roles": [],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":\"5\"}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "jellyfin on",
+   "rows": {
+    "setting:jellyfinUrl": "{\"v\":\"http://jf.example:8096/\"}",
+    "setting:jellyfinApiKey": "{\"v\":\"key\"}",
+    "setting:jellyfinSignIn": "{\"v\":true}"
+   },
+   "roles": [],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":null}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":true}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "jellyfin on as text",
+   "rows": {
+    "setting:jellyfinUrl": "{\"v\":\"http://jf.example:8096/\"}",
+    "setting:jellyfinApiKey": "{\"v\":\"key\"}",
+    "setting:jellyfinSignIn": "{\"v\":\" TRUE \"}"
+   },
+   "roles": [],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":null}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":true}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "jellyfin off",
+   "rows": {
+    "setting:jellyfinUrl": "{\"v\":\"http://jf.example:8096/\"}",
+    "setting:jellyfinApiKey": "{\"v\":\"key\"}",
+    "setting:jellyfinSignIn": "{\"v\":false}"
+   },
+   "roles": [],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":null}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "jellyfin on, no key",
+   "rows": {
+    "setting:jellyfinUrl": "{\"v\":\"http://jf.example\"}",
+    "setting:jellyfinSignIn": "{\"v\":true}"
+   },
+   "roles": [],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":null}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "jellyfin on, not http",
+   "rows": {
+    "setting:jellyfinUrl": "{\"v\":\"ftp://jf.example\"}",
+    "setting:jellyfinApiKey": "{\"v\":\"key\"}",
+    "setting:jellyfinSignIn": "{\"v\":true}"
+   },
+   "roles": [],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":null}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  },
+  {
+   "name": "jellyfin on, blank key",
+   "rows": {
+    "setting:jellyfinUrl": "{\"v\":\"http://jf.example:8096/\"}",
+    "setting:jellyfinApiKey": "{\"v\":\"  \"}",
+    "setting:jellyfinSignIn": "{\"v\":true}"
+   },
+   "roles": [],
+   "answers": {
+    "/api/auth/google/client-id": {
+     "status": 200,
+     "body": "{\"clientId\":null}"
+    },
+    "/api/auth/jellyfin/enabled": {
+     "status": 200,
+     "body": "{\"enabled\":false}"
+    },
+    "/api/auth/setup/status": {
+     "status": 200,
+     "body": "{\"needsSetup\":true,\"minPasswordLength\":10}"
+    }
+   }
+  }
+ ]
+}

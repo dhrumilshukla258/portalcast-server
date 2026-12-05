@@ -728,6 +728,13 @@ const ANSWERED: [&str; 8] = [
 ];
 /// GET routes answered here for a signed-in viewer the gate let through (a live account).
 const ANSWERED_GET: [&str; 1] = ["/api/user/profile"];
+/// GET routes answered here for anyone the gate lets through, signed in or not: what the
+/// sign-in page asks (sign_in_page.rs).
+const ANSWERED_OPEN_GET: [&str; 3] = [
+    "/api/auth/google/client-id",
+    "/api/auth/jellyfin/enabled",
+    "/api/auth/setup/status",
+];
 /// Routes that take no body: the TV's apps post them empty.
 const ANSWERED_EMPTY: [&str; 1] = ["/api/auth/device/code"];
 
@@ -737,13 +744,19 @@ const ANSWERED_EMPTY: [&str; 1] = ["/api/auth/device/code"];
 fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
     if parts.method == hyper::Method::GET {
         let h = &parts.headers;
-        return ANSWERED_GET.contains(&parts.uri.path())
+        let path = parts.uri.path();
+        // A signed-in route needs the token; an open one takes any readable one, or none.
+        let authorization = h.get(header::AUTHORIZATION);
+        let caller = if ANSWERED_GET.contains(&path) {
+            authorization.is_some_and(|v| v.to_str().is_ok())
+        } else {
+            ANSWERED_OPEN_GET.contains(&path) && authorization.is_none_or(|v| v.to_str().is_ok())
+        };
+        return caller
             && parts.uri.query().is_none()
             && h.get(header::CONTENT_LENGTH)
                 .is_none_or(|v| v.as_bytes() == b"0")
             && !h.contains_key(header::TRANSFER_ENCODING)
-            && h.get(header::AUTHORIZATION)
-                .is_some_and(|v| v.to_str().is_ok())
             && state.secret.get().is_some()
             && state.stamps.get().is_some()
             && state.security.db().is_some();
@@ -823,6 +836,12 @@ async fn answer_here(
     }
     // Jellyfin is asked first (its answer can take seconds); the database part follows.
     let jellyfin_config = crate::auth::JellyfinConfig::from(&settings);
+    let admin_password_set = login_config.admin_password.is_some();
+    let open_get = match path.as_str() {
+        "/api/auth/google/client-id" => Some(crate::sign_in_page::google_client_id(&settings)),
+        "/api/auth/jellyfin/enabled" => Some(crate::sign_in_page::jellyfin_enabled(&settings)),
+        _ => None,
+    };
     let jellyfin = if path == "/api/auth/jellyfin" {
         Some(
             match crate::auth::jellyfin_start(&jellyfin_config, &body)? {
@@ -871,8 +890,13 @@ async fn answer_here(
             let verify = |token: &str| crate::google::verify(token, keys, &audience, now_ms);
             return crate::auth::google(&db, &ctx, &login_config, &body, &verify);
         }
+        if open_get.is_some() {
+            return open_get;
+        }
         let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
-        if path == "/api/user/profile" {
+        if path == "/api/auth/setup/status" {
+            crate::sign_in_page::setup_status(&conn, admin_password_set)
+        } else if path == "/api/user/profile" {
             crate::account::profile(&conn, signed_in_as?)
         } else if path == "/api/auth/device/authorize" {
             crate::auth::authorize(&conn, &ctx, signed_in_as?, &body)

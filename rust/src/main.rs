@@ -24,6 +24,7 @@ mod schema;
 mod secret;
 mod security;
 mod settings;
+mod sign_in_page;
 mod time;
 mod web_app;
 
