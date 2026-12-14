@@ -218,8 +218,15 @@ loads the snapshot. The plan:
 1. Rust reads Node's snapshot file (done, step 12): every section in memory except the text
    pool, read a text at a time from the file, so it costs page cache, not memory: 99 MB held
    for the live catalog instead of 213 MB.
-2. The "All Movies" / "All Series" pages and search (/api/v2/movies, /api/v2/series: views.ts,
-   the overrides, lists changed since the build), with Node's answers recorded as before.
+2. The "All Movies" / "All Series" pages and search (/api/v2/movies, /api/v2/series with
+   `category=*`), with Node's answers recorded as before. A page answer is built from, each a
+   piece to port with its own recorded cases, in this order: the view (views.ts: browse
+   order, overrides, lists written since the build), title search (the snapshot's index,
+   searchIndex.ts normalizeText), the title key and clean name (titleClean.ts, with the
+   profile's title words), the group's details and rating (shared.ts withGroupData,
+   groupDataFor), artwork URLs for the caller's origin (enrichArtworkFromTmdbRaw,
+   stripUpstreamFields), video info (mediaInfo.ts), version labels on search
+   (versionLabel.ts) and local-library matches first (library/catalog.ts localSearch).
 3. Discover's cards, title details and cast pages (cards.ts), people search (peopleSearch.ts),
    then Discover's ranking and facets (discoverIndex.ts, rebuilt from the snapshot in Rust).
 4. Node stops loading the snapshot and building the Discover index; Rust builds the snapshot
