@@ -186,6 +186,7 @@ true now; update it in place and add the step to the history.
 | Route gate: who may reach each API route (`x-portalcast-access`) | route_gate.rs |
 | Web app files | web_app.rs |
 | Database schema before Node starts; server secret; login tokens; checked nightly backups | schema.rs, secret.rs, backup.rs |
+| Reading Node's catalog snapshot file (no route uses it yet) | catalog_file.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 
 **Routes Rust answers** (front.rs ANSWERED, ANSWERED_GET, ANSWERED_OPEN_GET, CACHED):
@@ -201,14 +202,33 @@ cannot answer the same way (query strings, bodies, HEAD, numbers past 2^53, and 
 Values that live in Node's memory (iptv state, catalog and home versions, isPortal, the
 profile's channel groups) reach Rust in the answer stamp (src/infra/answerStamp.ts).
 
-**Next:**
+**Next:** Phase 4, the catalog, first (owner, 2026-12-14: lower Node's memory). Measured on a
+copy of the live database (2026-12-14, a script, no server), what Node holds after start:
 
-1. More GETs that read only the database: the `/api/user` reads that don't write history.
-2. Settings writes, with Admin › Settings.
-3. Users, profiles and user management (rest of Phase 2).
-4. Waiting on the in-memory catalog moving to Rust (Phase 4): discover, cast pages and search,
-   movie and series lists, the year-long pinned (`v`) answers. Routes that write watch history
-   wait too (Node keeps viewers in memory).
+| | RSS |
+|---|---|
+| Node, its modules, the database and settings | ~140 MB |
+| The catalog snapshot (one buffer: text pool 118 MB, columns ~95 MB) | +213 MB |
+| Building the Discover index (heap +11 MB, the rest SQLite's cache and the build's native memory) | +112 MB |
+| SQLite's memory-mapped database file (256 MB per connection; file pages, given back under pressure) | +~150 MB |
+
+Small routes do not lower this; the catalog's readers moving to Rust does, once Node no longer
+loads the snapshot. The plan:
+
+1. Rust reads Node's snapshot file (done, step 12): every section in memory except the text
+   pool, read a text at a time from the file, so it costs page cache, not memory: 99 MB held
+   for the live catalog instead of 213 MB.
+2. The "All Movies" / "All Series" pages and search (/api/v2/movies, /api/v2/series: views.ts,
+   the overrides, lists changed since the build), with Node's answers recorded as before.
+3. Discover's cards, title details and cast pages (cards.ts), people search (peopleSearch.ts),
+   then Discover's ranking and facets (discoverIndex.ts, rebuilt from the snapshot in Rust).
+4. Node stops loading the snapshot and building the Discover index; Rust builds the snapshot
+   itself (builder.ts) and Node's catalog code goes.
+
+Then, as before: the `/api/user` reads (each needs a Node fix first: `hidden` is kept in a cache
+a profile save doesn't clear; `opensubtitles` needs the built-in key), settings writes with
+Admin › Settings, users, profiles and user management, and the routes that write watch history
+(Node keeps viewers in memory).
 
 **Open questions for the owner** (kept as Node does them until decided):
 

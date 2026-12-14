@@ -1,0 +1,235 @@
+{
+ "file": "snapshot-2.bin",
+ "version": 2,
+ "builtAt": "2026-12-14T00:00:00.000Z",
+ "counts": {
+  "copies": 6,
+  "tags.genre": 4,
+  "tags.country": 0,
+  "tags.theme": 0,
+  "people": 3,
+  "peopleWithDetails": 1,
+  "credits": 9,
+  "listItems": 6,
+  "searchTerms": 8,
+  "peopleSearch": 2,
+  "strings": 63
+ },
+ "copyCount": 6,
+ "columns": [
+  {
+   "name": "id",
+   "kind": "text"
+  },
+  {
+   "name": "type",
+   "kind": "text"
+  },
+  {
+   "name": "name",
+   "kind": "text"
+  },
+  {
+   "name": "overview",
+   "kind": "text"
+  },
+  {
+   "name": "artLocked",
+   "kind": "text"
+  },
+  {
+   "name": "enrichedAt",
+   "kind": "date"
+  },
+  {
+   "name": "tmdbId",
+   "kind": "num"
+  },
+  {
+   "name": "rating",
+   "kind": "num"
+  },
+  {
+   "name": "runtime",
+   "kind": "num"
+  }
+ ],
+ "strings": [
+  null,
+  "movie_1",
+  "movie",
+  "Zeta",
+  "A plot that is long enough to cross the end of a 64-byte chunk for sure.",
+  "movie_2",
+  "Alpha",
+  "",
+  "series_7",
+  "series",
+  "Ünïcödé 🎬",
+  "﻿Starts with a byte order mark.",
+  "movie_3",
+  "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "movie_4",
+  "Dup",
+  "movie_9",
+  "Float",
+  "0.30000000000000004",
+  "Drama",
+  "Action",
+  "Comedy",
+  "Keanu Reeves",
+  "Carrie-Anne Moss",
+  "/p.jpg",
+  "1967-08-21",
+  "A biography that is longer than one chunk of sixty-four bytes, to cross.",
+  "No credits",
+  "Trinity",
+  "Neo",
+  "Story",
+  "Screenplay",
+  "movie:603",
+  "movie:9",
+  "cast",
+  "director",
+  "creator",
+  "writer",
+  "producer",
+  "10",
+  "[\"num\",\"name\",\"stream_id\",\"rating\",\"nested\"]",
+  "1",
+  "\"Zeta\"",
+  "\"7.2\"",
+  "{\"a\":[1,2]}",
+  "zeta",
+  "[\"num\",\"name\",\"stream_id\",\"extra\"]",
+  "2",
+  "\"Alpha\"",
+  "null",
+  "alpha",
+  "undefined",
+  "[1,\"two\"]",
+  "[\"num\",\"name\",\"stream_id\"]",
+  "3",
+  "\"Not in meta\"",
+  "42",
+  "not in meta",
+  "11",
+  "20",
+  "[\"name\",\"series_id\"]",
+  "\"Ünïcödé 🎬\"",
+  "7",
+  "unicode"
+ ],
+ "copies": [
+  {
+   "id": "movie_1",
+   "index": 0,
+   "columns": {
+    "id": "movie_1",
+    "type": "movie",
+    "name": "Zeta",
+    "overview": "A plot that is long enough to cross the end of a 64-byte chunk for sure.",
+    "artLocked": null,
+    "enrichedAt": 1792499696789,
+    "tmdbId": 603,
+    "rating": 7.25,
+    "runtime": 136
+   }
+  },
+  {
+   "id": "movie_2",
+   "index": 1,
+   "columns": {
+    "id": "movie_2",
+    "type": "movie",
+    "name": "Alpha",
+    "overview": "",
+    "artLocked": null,
+    "enrichedAt": null,
+    "tmdbId": 3000000000,
+    "rating": null,
+    "runtime": null
+   }
+  },
+  {
+   "id": "series_7",
+   "index": 2,
+   "columns": {
+    "id": "series_7",
+    "type": "series",
+    "name": "Ünïcödé 🎬",
+    "overview": "﻿Starts with a byte order mark.",
+    "artLocked": null,
+    "enrichedAt": 1767323045000,
+    "tmdbId": 1399,
+    "rating": 8,
+    "runtime": 55
+   }
+  },
+  {
+   "id": "movie_3",
+   "index": 3,
+   "columns": {
+    "id": "movie_3",
+    "type": "movie",
+    "name": "Zeta",
+    "overview": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "artLocked": null,
+    "enrichedAt": null,
+    "tmdbId": 603,
+    "rating": 7.25,
+    "runtime": 136
+   }
+  },
+  {
+   "id": "movie_4",
+   "index": 4,
+   "columns": {
+    "id": "movie_4",
+    "type": "movie",
+    "name": "Dup",
+    "overview": "A plot that is long enough to cross the end of a 64-byte chunk for sure.",
+    "artLocked": null,
+    "enrichedAt": null,
+    "tmdbId": null,
+    "rating": null,
+    "runtime": null
+   }
+  },
+  {
+   "id": "movie_9",
+   "index": 5,
+   "columns": {
+    "id": "movie_9",
+    "type": "movie",
+    "name": "Float",
+    "overview": null,
+    "artLocked": "0.30000000000000004",
+    "enrichedAt": null,
+    "tmdbId": null,
+    "rating": 0.30000000000000004,
+    "runtime": null
+   }
+  },
+  {
+   "id": "movie_404",
+   "index": -1,
+   "columns": {}
+  },
+  {
+   "id": "",
+   "index": -1,
+   "columns": {}
+  },
+  {
+   "id": "movie_10",
+   "index": -1,
+   "columns": {}
+  },
+  {
+   "id": "Movie_1",
+   "index": -1,
+   "columns": {}
+  }
+ ]
+}

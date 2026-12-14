@@ -267,3 +267,16 @@ it was cleared only by a refresh, so an admin's rename or hide took up to 4 hour
 route now reads the memos every write clears, as the Movies and Series lists do. 19 situations
 recorded from Node (gen-channel-groups.ts). Left to Node: `?all=true` (no client sends it), no
 groups yet (Node redirects to the refresh), numbers not whole or past 2^53, HEAD.
+
+## Phase 4, step 12: reading the catalog snapshot file (done, 2026-12-14)
+
+rust/src/catalog_file.rs opens the file Node writes (format.ts, format 2) and checks it as
+Node does (magic, format, SHA-1 over the sections in header order); a damaged, cut or newer
+file is refused. Every section is decoded into memory except the text pool, whose chunks are
+checked in 1 MB pieces and then read one text at a time with positional reads (TextDecoder's
+rules: invalid bytes replaced, a leading byte order mark kept). copyIndex compares ids in
+JavaScript's order (UTF-16 code units). Checked against Node's reader on a file Node built from
+the shared test database (test/fixtures/catalogDb.ts, 128-byte chunks; gen-catalog-file.ts:
+every text, every copy column), and on the file built from a copy of the live database: 20,000
+texts and 2,000 copies identical; opened in 0.76 s, 99 MB held (Node holds 213 MB), a text read
+in about 6 µs. No route reads it yet.
