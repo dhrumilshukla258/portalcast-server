@@ -1,8 +1,10 @@
 //! The catalog snapshot file Node writes (src/content/catalog/format.ts, built by builder.ts),
-//! read as Node's reader (snapshot.ts) reads it. Every section is held in memory except the
-//! text pool (most of the file: plots, names, list entries), which stays on disk and is read
-//! a text at a time with positional reads, so the operating system's file cache decides what
-//! of it stays in memory. rust/tests/cases/catalog-file.json is recorded from Node's reader.
+//! read as Node's reader (snapshot.ts) reads it, without holding it: only the header (where
+//! each section lies) is kept in memory. Every value is read from the file when asked for,
+//! with positional reads (one per value, or one per range), so the operating system's file
+//! cache keeps what is used often; it is shared, and given back when memory is short. The
+//! file is checked once when opened. rust/tests/cases/catalog-file.json is recorded from
+//! Node's reader.
 //!
 //! File: "PCCAT01\n" | header length (u32 LE) | header JSON | sections, 8-byte aligned, little
 //! endian. Header: { format, version, builtAt, checksum, counts, sections: [{ name, type,
@@ -21,91 +23,61 @@ const MAGIC: &[u8; 8] = b"PCCAT01\n";
 const FORMAT: i64 = 2;
 /// builder.ts INT_NULL: NULL in a whole-number column.
 const INT_NULL: i32 = i32::MIN;
-/// Read in pieces this size when checking the pool, so it is never held whole.
+/// The checksum is computed over pieces this size, so the file is never held whole.
 const PIECE: usize = 1 << 20;
 
-/// A section as its typed array in Node.
-#[derive(Debug)]
-pub enum Column {
-    U8(Vec<u8>),
-    U16(Vec<u16>),
-    I16(Vec<i16>),
-    I32(Vec<i32>),
-    U32(Vec<u32>),
-    F64(Vec<f64>),
+/// A section's element type: its typed array in Node.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    U8,
+    U16,
+    I16,
+    I32,
+    U32,
+    F64,
 }
 
-impl Column {
-    fn width(kind: &str) -> Option<usize> {
-        Some(match kind {
-            "Uint8Array" => 1,
-            "Uint16Array" | "Int16Array" => 2,
-            "Int32Array" | "Uint32Array" => 4,
-            "Float64Array" => 8,
+impl Kind {
+    fn of(name: &str) -> Option<Kind> {
+        Some(match name {
+            "Uint8Array" => Kind::U8,
+            "Uint16Array" => Kind::U16,
+            "Int16Array" => Kind::I16,
+            "Int32Array" => Kind::I32,
+            "Uint32Array" => Kind::U32,
+            "Float64Array" => Kind::F64,
             _ => return None,
         })
     }
 
-    fn decode(kind: &str, bytes: &[u8]) -> Option<Column> {
-        macro_rules! le {
-            ($t:ty, $n:literal) => {
-                bytes
-                    .chunks_exact($n)
-                    .map(|b| <$t>::from_le_bytes(b.try_into().unwrap_or_default()))
-                    .collect()
-            };
-        }
-        Some(match kind {
-            "Uint8Array" => Column::U8(bytes.to_vec()),
-            "Uint16Array" => Column::U16(le!(u16, 2)),
-            "Int16Array" => Column::I16(le!(i16, 2)),
-            "Int32Array" => Column::I32(le!(i32, 4)),
-            "Uint32Array" => Column::U32(le!(u32, 4)),
-            "Float64Array" => Column::F64(le!(f64, 8)),
-            _ => return None,
-        })
-    }
-
-    pub fn len(&self) -> usize {
+    pub fn width(self) -> usize {
         match self {
-            Column::U8(v) => v.len(),
-            Column::U16(v) => v.len(),
-            Column::I16(v) => v.len(),
-            Column::I32(v) => v.len(),
-            Column::U32(v) => v.len(),
-            Column::F64(v) => v.len(),
+            Kind::U8 => 1,
+            Kind::U16 | Kind::I16 => 2,
+            Kind::I32 | Kind::U32 => 4,
+            Kind::F64 => 8,
         }
     }
 
-    /// Element `i` as a JavaScript number reads it.
-    pub fn num(&self, i: usize) -> Option<f64> {
-        Some(match self {
-            Column::U8(v) => f64::from(*v.get(i)?),
-            Column::U16(v) => f64::from(*v.get(i)?),
-            Column::I16(v) => f64::from(*v.get(i)?),
-            Column::I32(v) => f64::from(*v.get(i)?),
-            Column::U32(v) => f64::from(*v.get(i)?),
-            Column::F64(v) => *v.get(i)?,
-        })
-    }
-
-    /// A text id (Uint32 pool reference).
-    pub fn id(&self, i: usize) -> Option<u32> {
+    /// One element, as a JavaScript number reads it.
+    fn decode(self, b: &[u8]) -> f64 {
         match self {
-            Column::U32(v) => v.get(i).copied(),
-            _ => None,
+            Kind::U8 => f64::from(b[0]),
+            Kind::U16 => f64::from(u16::from_le_bytes([b[0], b[1]])),
+            Kind::I16 => f64::from(i16::from_le_bytes([b[0], b[1]])),
+            Kind::I32 => f64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+            Kind::U32 => f64::from(u32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+            Kind::F64 => f64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]),
         }
     }
+}
 
-    fn bytes(&self) -> usize {
-        self.len()
-            * match self {
-                Column::U8(_) => 1,
-                Column::U16(_) | Column::I16(_) => 2,
-                Column::I32(_) | Column::U32(_) => 4,
-                Column::F64(_) => 8,
-            }
-    }
+/// Where a section lies in the file.
+#[derive(Clone, Copy, Debug)]
+pub struct Section {
+    pub kind: Kind,
+    offset: u64,
+    pub len: usize,
 }
 
 /// Reads `buf.len()` bytes at `offset` without moving a shared cursor (safe to share).
@@ -135,13 +107,13 @@ pub struct CatalogFile {
     pub version: i64,
     pub built_at: String,
     pub counts: serde_json::Map<String, serde_json::Value>,
-    columns: HashMap<String, Column>,
+    sections: HashMap<String, Section>,
     /// Bytes per pool chunk (2^meta.chunkBits).
     chunk: u64,
     /// Each pool chunk's place in the file: (offset, stored length; chunks are stored trimmed).
     pool: Vec<(u64, u64)>,
     /// Where each text starts in the pool; one more entry than texts (where the last ends).
-    pool_start: Vec<u32>,
+    pool_start: Section,
 }
 
 impl CatalogFile {
@@ -166,93 +138,130 @@ impl CatalogFile {
         if format != Some(FORMAT) {
             return Err(format!("snapshot format {format:?}, expected {FORMAT}"));
         }
-        let sections = header["sections"].as_array().ok_or("no sections")?;
+        let listed = header["sections"].as_array().ok_or("no sections")?;
 
         let mut hash = Sha1::new();
-        let mut columns = HashMap::new();
-        let mut pool: Vec<(String, u64, u64)> = Vec::new();
-        for s in sections {
+        let mut buf = vec![0u8; PIECE];
+        let mut sections = HashMap::new();
+        for s in listed {
             let name = s["name"].as_str().ok_or("a section without a name")?;
-            let kind = s["type"].as_str().ok_or("a section without a type")?;
-            let width =
-                Column::width(kind).ok_or_else(|| format!("unknown section type {kind}"))?;
+            let type_name = s["type"].as_str().ok_or("a section without a type")?;
+            let kind =
+                Kind::of(type_name).ok_or_else(|| format!("unknown section type {type_name}"))?;
             let offset = s["offset"].as_u64().ok_or("a section without an offset")?;
-            let bytes = s["length"]
-                .as_u64()
-                .and_then(|n| n.checked_mul(width as u64))
-                .ok_or("a section without a length")?;
+            let len = s["length"].as_u64().ok_or("a section without a length")?;
+            let bytes = len
+                .checked_mul(kind.width() as u64)
+                .ok_or("a section too long")?;
             if offset.checked_add(bytes).is_none_or(|end| end > size) {
                 return Err(format!("section {name} past the end of the file"));
             }
-            if name.starts_with("pool.chunk.") {
-                // Checked in pieces, then left on disk.
-                let mut buf = vec![0u8; PIECE.min(bytes as usize)];
-                let mut done = 0u64;
-                while done < bytes {
-                    let n = PIECE.min((bytes - done) as usize);
-                    read_at(&file, &mut buf[..n], offset + done).map_err(|e| e.to_string())?;
-                    hash.update(&buf[..n]);
-                    done += n as u64;
-                }
-                pool.push((name.to_string(), offset, bytes));
-            } else {
-                let mut buf = vec![0u8; bytes as usize];
-                read_at(&file, &mut buf, offset).map_err(|e| e.to_string())?;
-                hash.update(&buf);
-                let column = Column::decode(kind, &buf)
-                    .ok_or_else(|| format!("unknown section type {kind}"))?;
-                columns.insert(name.to_string(), column);
+            let mut done = 0u64;
+            while done < bytes {
+                let n = PIECE.min((bytes - done) as usize);
+                read_at(&file, &mut buf[..n], offset + done).map_err(|e| e.to_string())?;
+                hash.update(&buf[..n]);
+                done += n as u64;
             }
+            sections.insert(
+                name.to_string(),
+                Section {
+                    kind,
+                    offset,
+                    len: len as usize,
+                },
+            );
         }
         let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
         if header["checksum"].as_str() != Some(digest.as_str()) {
             return Err("snapshot checksum mismatch".into());
         }
 
-        // snapshot.ts: chunks in name order; the pool's start offsets.
-        pool.sort_by(|a, b| a.0.cmp(&b.0));
-        let bits = match columns.get("meta.chunkBits") {
-            Some(Column::U8(v)) if !v.is_empty() && v[0] < 40 => v[0],
-            _ => return Err("no chunk size".into()),
-        };
-        let pool_start = match columns.remove("pool.start") {
-            Some(Column::U32(v)) if !v.is_empty() => v,
+        // snapshot.ts: the pool's chunks in name order.
+        let mut chunks: Vec<(&String, &Section)> = sections
+            .iter()
+            .filter(|(n, s)| n.starts_with("pool.chunk.") && s.kind == Kind::U8)
+            .collect();
+        chunks.sort_by(|a, b| a.0.cmp(b.0));
+        let pool = chunks
+            .into_iter()
+            .map(|(_, s)| (s.offset, s.len as u64))
+            .collect();
+        let pool_start = match sections.get("pool.start") {
+            Some(s) if s.kind == Kind::U32 && s.len > 0 => *s,
             _ => return Err("no pool starts".into()),
         };
-        Ok(CatalogFile {
+        let mut cat = CatalogFile {
             file,
             version: header["version"].as_i64().ok_or("no version")?,
             built_at: header["builtAt"].as_str().unwrap_or_default().to_string(),
             counts: header["counts"].as_object().cloned().unwrap_or_default(),
-            columns,
-            chunk: 1u64 << bits,
-            pool: pool.into_iter().map(|(_, o, n)| (o, n)).collect(),
+            sections,
+            chunk: 0,
+            pool,
             pool_start,
-        })
+        };
+        let bits = cat.section("meta.chunkBits")?;
+        let bits = cat.num(&bits, 0)?;
+        if bits >= 40.0 {
+            return Err("no chunk size".into());
+        }
+        cat.chunk = 1u64 << bits as u32;
+        Ok(cat)
     }
 
-    /// Bytes held in memory (the pool stays on disk).
-    pub fn bytes(&self) -> usize {
-        self.columns.values().map(Column::bytes).sum::<usize>() + self.pool_start.len() * 4
+    /// A section by name.
+    pub fn section(&self, name: &str) -> Result<Section, String> {
+        self.sections
+            .get(name)
+            .copied()
+            .ok_or_else(|| format!("snapshot has no section {name}"))
     }
 
-    pub fn column(&self, name: &str) -> Option<&Column> {
-        self.columns.get(name)
+    /// The raw bytes of elements `from..to` of a section: one read.
+    fn bytes(&self, s: &Section, from: usize, to: usize) -> Result<Vec<u8>, String> {
+        if from > to || to > s.len {
+            return Err(format!("elements {from}..{to} past a section of {}", s.len));
+        }
+        let w = s.kind.width();
+        let mut buf = vec![0u8; (to - from) * w];
+        read_at(&self.file, &mut buf, s.offset + (from * w) as u64).map_err(|e| e.to_string())?;
+        Ok(buf)
+    }
+
+    /// Element `i` of a section, as a JavaScript number reads it.
+    pub fn num(&self, s: &Section, i: usize) -> Result<f64, String> {
+        Ok(s.kind.decode(&self.bytes(s, i, i + 1)?))
+    }
+
+    /// Elements `from..to` of a section, as JavaScript numbers: one read.
+    pub fn nums(&self, s: &Section, from: usize, to: usize) -> Result<Vec<f64>, String> {
+        let w = s.kind.width();
+        Ok(self
+            .bytes(s, from, to)?
+            .chunks_exact(w)
+            .map(|b| s.kind.decode(b))
+            .collect())
+    }
+
+    /// Element `i` of a whole-number section (ids, offsets, indexes).
+    fn int(&self, s: &Section, i: usize) -> Result<i64, String> {
+        if s.kind == Kind::F64 {
+            return Err("not a whole-number section".into());
+        }
+        Ok(self.num(s, i)? as i64)
     }
 
     /// snapshot.ts str: a pooled text; Ok(None) for id 0. Texts lie back to back, so one ends
     /// where the next starts, or at its chunk's (trimmed) end. Decoded as TextDecoder does
-    /// (invalid bytes replaced, a leading byte order mark kept).
+    /// (invalid bytes replaced, a leading byte order mark kept). Two reads.
     pub fn text(&self, id: u32) -> Result<Option<String>, String> {
         if id == 0 {
             return Ok(None);
         }
         let i = id as usize;
-        let (Some(&start), Some(&next)) = (self.pool_start.get(i), self.pool_start.get(i + 1))
-        else {
-            return Err(format!("no text {id}"));
-        };
-        let (start, next) = (u64::from(start), u64::from(next));
+        let ends = self.nums(&self.pool_start, i, i + 2)?;
+        let (start, next) = (ends[0] as u64, ends[1] as u64);
         let c = start / self.chunk;
         let base = c * self.chunk;
         let &(offset, stored) = self.pool.get(c as usize).ok_or("text past the pool")?;
@@ -266,27 +275,28 @@ impl CatalogFile {
         }))
     }
 
+    /// Texts held: one less than the pool's start offsets.
+    pub fn text_count(&self) -> usize {
+        self.pool_start.len - 1
+    }
+
     pub fn copy_count(&self) -> usize {
-        self.columns.get("copy.byId").map_or(0, Column::len)
+        self.sections.get("copy.byId").map_or(0, |s| s.len)
     }
 
     /// snapshot.ts copyIndex: a copy's index by content id, or None. Binary search over the
     /// ids in JavaScript's string order (UTF-16 code units).
     pub fn copy_index(&self, id: &str) -> Result<Option<usize>, String> {
-        let (Some(Column::I32(by_id)), Some(ids)) =
-            (self.columns.get("copy.byId"), self.columns.get("copy.id"))
-        else {
-            return Err("no copy ids".into());
-        };
+        let by_id = self.section("copy.byId")?;
+        let ids = self.section("copy.id")?;
         let want: Vec<u16> = id.encode_utf16().collect();
-        let (mut lo, mut hi) = (0i64, by_id.len() as i64 - 1);
+        let (mut lo, mut hi) = (0i64, by_id.len as i64 - 1);
         while lo <= hi {
             let m = (lo + hi) / 2;
-            let copy = by_id[m as usize];
-            let text_id = ids.id(copy as usize).ok_or("copy id out of range")?;
-            let have = self.text(text_id)?.unwrap_or_default();
+            let copy = self.int(&by_id, m as usize)? as usize;
+            let have = self.text(self.int(&ids, copy)? as u32)?.unwrap_or_default();
             match have.encode_utf16().cmp(want.iter().copied()) {
-                std::cmp::Ordering::Equal => return Ok(Some(copy as usize)),
+                std::cmp::Ordering::Equal => return Ok(Some(copy)),
                 std::cmp::Ordering::Less => lo = m + 1,
                 std::cmp::Ordering::Greater => hi = m - 1,
             }
@@ -296,23 +306,29 @@ impl CatalogFile {
 
     /// snapshot.ts copyText: a text column of a copy.
     pub fn copy_text(&self, column: &str, i: usize) -> Result<Option<String>, String> {
-        let col = self
-            .columns
-            .get(&format!("copy.{column}"))
-            .ok_or_else(|| format!("snapshot has no section copy.{column}"))?;
-        self.text(col.id(i).ok_or("not a text column")?)
+        let s = self.section(&format!("copy.{column}"))?;
+        if s.kind != Kind::U32 {
+            return Err("not a text column".into());
+        }
+        self.text(self.int(&s, i)? as u32)
     }
 
     /// snapshot.ts copyNum: a number column of a copy; None for NULL.
     pub fn copy_num(&self, column: &str, i: usize) -> Result<Option<f64>, String> {
-        let col = self
-            .columns
-            .get(&format!("copy.{column}"))
-            .ok_or_else(|| format!("snapshot has no section copy.{column}"))?;
-        Ok(match col {
-            Column::I32(v) => v.get(i).copied().filter(|n| *n != INT_NULL).map(f64::from),
-            other => other.num(i).filter(|n| !n.is_nan()),
+        let s = self.section(&format!("copy.{column}"))?;
+        let v = self.num(&s, i)?;
+        Ok(match s.kind {
+            Kind::I32 if v == f64::from(INT_NULL) => None,
+            _ if v.is_nan() => None,
+            _ => Some(v),
         })
+    }
+
+    /// Memory this holds beyond the file: the header's section list.
+    pub fn held(&self) -> usize {
+        self.sections.len() * (std::mem::size_of::<Section>() + 48)
+            + self.pool.len() * 16
+            + std::mem::size_of::<CatalogFile>()
     }
 }
 
@@ -370,7 +386,7 @@ mod tests {
                 }
             }
         }
-        assert!(cat.bytes() > 0);
+        assert_eq!(cat.text_count(), want["strings"].as_array().unwrap().len());
     }
 
     #[test]
@@ -452,8 +468,8 @@ mod tests {
             );
         }
         eprintln!(
-            "opened in {opened:?}, {} MB in memory; {} texts in {texts:?}; {} copies in {:?}",
-            cat.bytes() / 1_048_576,
+            "opened in {opened:?}, {} KB held; {} texts in {texts:?}; {} copies in {:?}",
+            cat.held() / 1024,
             strings.len(),
             copies.len(),
             t2.elapsed()

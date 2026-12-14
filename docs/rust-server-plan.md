@@ -186,7 +186,7 @@ true now; update it in place and add the step to the history.
 | Route gate: who may reach each API route (`x-portalcast-access`) | route_gate.rs |
 | Web app files | web_app.rs |
 | Database schema before Node starts; server secret; login tokens; checked nightly backups | schema.rs, secret.rs, backup.rs |
-| Reading Node's catalog snapshot file (no route uses it yet) | catalog_file.rs |
+| Reading Node's catalog snapshot file on demand, 8 KB held (no route uses it yet) | catalog_file.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 
 **Routes Rust answers** (front.rs ANSWERED, ANSWERED_GET, ANSWERED_OPEN_GET, CACHED):
@@ -215,9 +215,9 @@ copy of the live database (2026-12-14, a script, no server), what Node holds aft
 Small routes do not lower this; the catalog's readers moving to Rust does, once Node no longer
 loads the snapshot. The plan:
 
-1. Rust reads Node's snapshot file (done, step 12): every section in memory except the text
-   pool, read a text at a time from the file, so it costs page cache, not memory: 99 MB held
-   for the live catalog instead of 213 MB.
+1. Rust reads Node's snapshot file (done, steps 12-13): nothing of it is held in memory but
+   the header (8 KB); every value is read from the file when asked for, so the operating
+   system's file cache keeps what is used (shared, and given back when memory is short).
 2. The "All Movies" / "All Series" pages and search (/api/v2/movies, /api/v2/series with
    `category=*`), with Node's answers recorded as before. A page answer is built from, each a
    piece to port with its own recorded cases, in this order: the view (views.ts: browse
@@ -238,6 +238,9 @@ Admin › Settings, users, profiles and user management, and the routes that wri
 (Node keeps viewers in memory).
 
 **Open questions for the owner** (kept as Node does them until decided):
+
+- Memory-mapping the catalog and search files (as RFPUnited's search does with memmap2) needs
+  one `unsafe` call, which our rule forbids; positional reads are used meanwhile.
 
 - A disabled account with a valid token can approve a pairing code.
 - An admin email signs in with Google even when that account is disabled.

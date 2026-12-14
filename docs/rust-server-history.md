@@ -280,3 +280,12 @@ the shared test database (test/fixtures/catalogDb.ts, 128-byte chunks; gen-catal
 every text, every copy column), and on the file built from a copy of the live database: 20,000
 texts and 2,000 copies identical; opened in 0.76 s, 99 MB held (Node holds 213 MB), a text read
 in about 6 µs. No route reads it yet.
+
+## Phase 4, step 13: the catalog file read on demand (done, 2026-12-14)
+
+The owner asked for less in memory than step 12's 99 MB. rust/src/catalog_file.rs now keeps
+only the header (where each section lies, 8 KB) and reads every value from the file when asked
+for: one positional read per value, one per range; a text is two (its start and end, then its
+bytes). The checksum is still checked on open, in 1 MB pieces. On the live copy, on Windows:
+opened in 0.69 s, a text in about 11 µs, a copy found by id in about 0.44 ms (a binary search
+of ~17 reads of ids); the same answers as Node.
