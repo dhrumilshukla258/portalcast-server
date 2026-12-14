@@ -229,6 +229,14 @@ loads the snapshot. The plan:
    (versionLabel.ts) and local-library matches first (library/catalog.ts localSearch).
 3. Discover's cards, title details and cast pages (cards.ts), people search (peopleSearch.ts),
    then Discover's ranking and facets (discoverIndex.ts, rebuilt from the snapshot in Rust).
+
+   Search follows RFPUnited's rfpu_search (asked 2026-12-14): one file per build, replaced
+   only by rename, checked at open and picked up when a new one appears; sorted term tables
+   searched by binary search (no FST); postings per term, delta + varint; typos by edit
+   distance over the vocabulary; prefix completion on the last word only. Its index is
+   memory-mapped (RSS 111 MB for a 148 MB file: the mapped pages count as the process's).
+   Ours is read with positional reads instead: the same pages sit in the shared file cache,
+   the process holds almost nothing, and no `unsafe` is needed.
 4. Node stops loading the snapshot and building the Discover index; Rust builds the snapshot
    itself (builder.ts) and Node's catalog code goes.
 
@@ -238,9 +246,6 @@ Admin › Settings, users, profiles and user management, and the routes that wri
 (Node keeps viewers in memory).
 
 **Open questions for the owner** (kept as Node does them until decided):
-
-- Memory-mapping the catalog and search files (as RFPUnited's search does with memmap2) needs
-  one `unsafe` call, which our rule forbids; positional reads are used meanwhile.
 
 - A disabled account with a valid token can approve a pairing code.
 - An admin email signs in with Google even when that account is disabled.
