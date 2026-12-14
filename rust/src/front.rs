@@ -727,15 +727,17 @@ const ANSWERED: [&str; 8] = [
     "/api/auth/jellyfin",
 ];
 /// GET routes answered here for a signed-in viewer the gate let through (a live account).
-const ANSWERED_GET: [&str; 3] = [
+const ANSWERED_GET: [&str; 4] = [
     "/api/user/profile",
     "/api/v2/movie-groups",
     "/api/v2/series-groups",
+    "/api/v2/groups",
 ];
 /// Routes Node caches (src/infra/httpCaching.ts RULES): seconds an app may keep the answer.
-const CACHED: [(&str, u32); 2] = [
+const CACHED: [(&str, u32); 3] = [
     ("/api/v2/movie-groups", 600),
     ("/api/v2/series-groups", 600),
+    ("/api/v2/groups", 600),
 ];
 /// GET routes answered here for anyone the gate lets through, signed in or not: what the
 /// sign-in page asks (sign_in_page.rs).
@@ -847,6 +849,7 @@ async fn answer_here(
     let jellyfin_config = crate::auth::JellyfinConfig::from(&settings);
     let admin_password_set = login_config.admin_password.is_some();
     let is_portal = state.stamps.get().and_then(|s| s.is_portal);
+    let channel_groups = state.stamps.get().and_then(|s| s.channel_groups);
     let open_get = match path.as_str() {
         "/api/auth/google/client-id" => Some(crate::sign_in_page::google_client_id(&settings)),
         "/api/auth/jellyfin/enabled" => Some(crate::sign_in_page::jellyfin_enabled(&settings)),
@@ -910,6 +913,8 @@ async fn answer_here(
             _ => None,
         } {
             crate::catalog_groups::groups(&conn, kind, is_portal?)
+        } else if path == "/api/v2/groups" {
+            crate::catalog_groups::channel_groups(&conn, channel_groups.as_deref()?)
         } else if path == "/api/auth/setup/status" {
             crate::sign_in_page::setup_status(&conn, admin_password_set)
         } else if path == "/api/user/profile" {

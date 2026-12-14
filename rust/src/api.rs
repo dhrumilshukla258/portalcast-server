@@ -27,6 +27,9 @@ pub struct Stamp {
     /// The active provider is a Stalker portal (config/server.ts isPortal); None from a Node
     /// that does not send it.
     pub is_portal: Option<bool>,
+    /// The Live TV groups the active profile's config lists (config/server.ts initialConfig
+    /// `groups`; empty: all); None from a Node that does not send it.
+    pub channel_groups: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -63,6 +66,10 @@ impl Stamp {
             home_version: text("homeVersion"),
             viewers,
             is_portal: value.get("isPortal").and_then(serde_json::Value::as_bool),
+            channel_groups: value
+                .get("channelGroups")
+                .and_then(serde_json::Value::as_array)
+                .cloned(),
         })
     }
 
@@ -482,6 +489,7 @@ mod tests {
             home_version: Some("a.1.2".into()),
             viewers: None,
             is_portal: None,
+            channel_groups: None,
         };
         let got = answer(&asked, Some(&stamp), StatusCode::UNAUTHORIZED, error("x"));
         let h = got.headers();

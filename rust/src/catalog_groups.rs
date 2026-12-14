@@ -1,6 +1,7 @@
-//! The Movies and Series category lists (GET /api/v2/movie-groups and /api/v2/series-groups,
-//! src/routes/stalkerV2/movies.ts and series.ts), answered here exactly as Node answers them
-//! (rust/tests/cases/catalog-groups.json is recorded from it): the provider's categories of the
+//! The category lists (GET /api/v2/movie-groups and /api/v2/series-groups, src/routes/stalkerV2/
+//! movies.ts and series.ts, and the Live TV groups, /api/v2/groups in channels.ts), answered
+//! here exactly as Node answers them (rust/tests/cases/catalog-groups.json and
+//! channel-groups.json are recorded from it): the provider's categories of the
 //! active profile (genres), with the admin's overrides (Admin › Content manager: renamed,
 //! hidden, ordered, own categories, what a category holds) and "My Library" first when the
 //! local library has that kind. Node's memos of these tables are all cleared by any write, so
@@ -84,46 +85,21 @@ struct Override {
     sort_order: Sql,
 }
 
+/// The active profile's id, as overrides.ts and storage.ts read it.
+fn active_profile(conn: &Connection) -> Option<Option<i64>> {
+    conn.query_row(
+        "SELECT id FROM config_profiles WHERE isActive = 1 LIMIT 1",
+        [],
+        |r| r.get(0),
+    )
+    .optional()
+    .ok()
+}
+
 /// The list for `kind` ("movie" or "series"); `is_portal`: the provider is a Stalker portal.
 pub fn groups(conn: &Connection, kind: &str, is_portal: bool) -> Option<Outcome> {
-    let profile: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM config_profiles WHERE isActive = 1 LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()?;
-
-    // The categories, in the order Node reads them.
-    let columns = GENRE_COLUMNS.map(|c| format!("`{c}`")).join(", ");
-    let sql = match profile {
-        Some(_) => format!(
-            "SELECT {columns} FROM genres WHERE type = ?1 AND profileId = ?2 ORDER BY rowid"
-        ),
-        None => format!("SELECT {columns} FROM genres WHERE type = ?1 ORDER BY rowid"),
-    };
-    let mut statement = conn.prepare(&sql).ok()?;
-    let read = |r: &rusqlite::Row| {
-        (0..GENRE_COLUMNS.len())
-            .map(|i| r.get::<_, Sql>(i))
-            .collect::<Result<Vec<_>, _>>()
-    };
-    let rows: Vec<Vec<Sql>> = match profile {
-        Some(p) => statement.query_map(rusqlite::params![kind, p], read),
-        None => statement.query_map(rusqlite::params![kind], read),
-    }
-    .ok()?
-    .collect::<Result<_, _>>()
-    .ok()?;
-    if rows.is_empty() {
-        return None;
-    }
-    let mut genres: Vec<(String, Vec<Sql>)> = Vec::with_capacity(rows.len());
-    for row in rows {
-        let Sql::Text(id) = &row[0] else { return None };
-        genres.push((strip_id(id, kind).to_string(), row));
-    }
+    let profile = active_profile(conn)?;
+    let list = categories(conn, kind, profile, None)?;
 
     let local: i64 = conn
         .query_row(
@@ -157,6 +133,94 @@ pub fn groups(conn: &Connection, kind: &str, is_portal: bool) -> Option<Outcome>
                 holds.insert(key[prefix.len()..].to_string(), h);
             }
         }
+    }
+
+    // discoverIndex.ts categoryListedUnder: less those the admin says hold only the other kind.
+    let mut data: Vec<String> = Vec::new();
+    if local > 0 {
+        data.push(crate::api::object(&[
+            ("id", Some(LOCAL_CATEGORY.into())),
+            ("title", Some(LOCAL_CATEGORY_TITLE.into())),
+            ("alias", Some(LOCAL_CATEGORY.into())),
+            ("censored", Some(0.into())),
+            ("number", Some(0.into())),
+            ("type", Some(kind.into())),
+            ("isLocal", Some(true.into())),
+        ]));
+    }
+    data.extend(
+        list.into_iter()
+            .filter(|(id, _)| holds.get(id).is_none_or(|h| h == "both" || h == kind))
+            .map(|(_, text)| text),
+    );
+    let n = data.len();
+    Some(reply(
+        StatusCode::OK,
+        format!(
+            "{{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":{n},\"actual_length\":{n},\"total_loaded\":{n},\"data\":[{}],\"errors\":false,\"isPortal\":{is_portal}}}",
+            data.join(",")
+        ),
+    ))
+}
+
+/// GET /api/v2/groups (channels.ts): the Live TV groups, a bare list. `shown`: the active
+/// profile's config `groups` (config/server.ts initialConfig, sent in the answer stamp).
+pub fn channel_groups(conn: &Connection, shown: &[Value]) -> Option<Outcome> {
+    let profile = active_profile(conn)?;
+    let list = categories(conn, "channel", profile, Some(shown))?;
+    let data: Vec<String> = list.into_iter().map(|(_, text)| text).collect();
+    Some(reply(StatusCode::OK, format!("[{}]", data.join(","))))
+}
+
+/// readGenres(kind, profile) through applyGenreOverrides: (id, the category as JSON) in Node's
+/// order. `shown`: only the channel groups the config lists, all when it lists none
+/// (channels.ts). None: leave it to Node, also when there are no categories yet (Node
+/// redirects to the refresh).
+fn categories(
+    conn: &Connection,
+    kind: &str,
+    profile: Option<i64>,
+    shown: Option<&[Value]>,
+) -> Option<Vec<(String, String)>> {
+    // The categories, in the order Node reads them.
+    let columns = GENRE_COLUMNS.map(|c| format!("`{c}`")).join(", ");
+    let sql = match profile {
+        Some(_) => format!(
+            "SELECT {columns} FROM genres WHERE type = ?1 AND profileId = ?2 ORDER BY rowid"
+        ),
+        None => format!("SELECT {columns} FROM genres WHERE type = ?1 ORDER BY rowid"),
+    };
+    let mut statement = conn.prepare(&sql).ok()?;
+    let read = |r: &rusqlite::Row| {
+        (0..GENRE_COLUMNS.len())
+            .map(|i| r.get::<_, Sql>(i))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let rows: Vec<Vec<Sql>> = match profile {
+        Some(p) => statement.query_map(rusqlite::params![kind, p], read),
+        None => statement.query_map(rusqlite::params![kind], read),
+    }
+    .ok()?
+    .collect::<Result<_, _>>()
+    .ok()?;
+    if rows.is_empty() {
+        return None;
+    }
+    let mut genres: Vec<(String, Vec<Sql>)> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Sql::Text(id) = &row[0] else { return None };
+        genres.push((strip_id(id, kind).to_string(), row));
+    }
+
+    // channels.ts: only the groups the config lists, by the provider's title (as includes()).
+    if let Some(shown) = shown.filter(|s| !s.is_empty()) {
+        let mut kept = Vec::with_capacity(genres.len());
+        for (id, row) in genres {
+            if shown.contains(&json(&row[1])?) {
+                kept.push((id, row));
+            }
+        }
+        genres = kept;
     }
 
     // The overrides of these categories (overrides.ts loadGenreOverrides): the profile's own
@@ -290,32 +354,7 @@ pub fn groups(conn: &Connection, kind: &str, is_portal: bool) -> Option<Outcome>
         keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         list = keyed.into_iter().map(|(_, id, text)| (id, text)).collect();
     }
-    // discoverIndex.ts categoryListedUnder: less those the admin says hold only the other kind.
-    let mut data: Vec<String> = Vec::new();
-    if local > 0 {
-        data.push(crate::api::object(&[
-            ("id", Some(LOCAL_CATEGORY.into())),
-            ("title", Some(LOCAL_CATEGORY_TITLE.into())),
-            ("alias", Some(LOCAL_CATEGORY.into())),
-            ("censored", Some(0.into())),
-            ("number", Some(0.into())),
-            ("type", Some(kind.into())),
-            ("isLocal", Some(true.into())),
-        ]));
-    }
-    data.extend(
-        list.into_iter()
-            .filter(|(id, _)| holds.get(id).is_none_or(|h| h == "both" || h == kind))
-            .map(|(_, text)| text),
-    );
-    let n = data.len();
-    Some(reply(
-        StatusCode::OK,
-        format!(
-            "{{\"success\":true,\"page\":1,\"pageAtaTime\":1,\"total_items\":{n},\"actual_length\":{n},\"total_loaded\":{n},\"data\":[{}],\"errors\":false,\"isPortal\":{is_portal}}}",
-            data.join(",")
-        ),
-    ))
+    Some(list)
 }
 
 #[cfg(test)]
@@ -339,66 +378,74 @@ mod tests {
     }
 
     /// Every case in catalog-groups.json: the same answer as Node, or left to Node.
-    #[test]
-    fn groups_match_node() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
-        let data: Value = serde_json::from_str(
-            &std::fs::read_to_string(dir.join("catalog-groups.json")).unwrap(),
-        )
-        .unwrap();
-        let mut answered = 0;
-        for case in data["cases"].as_array().unwrap() {
-            let name = case["name"].as_str().unwrap();
-            let at = case["at"].as_str().unwrap();
-            let conn = Connection::open_in_memory().unwrap();
-            conn.execute_batch(include_str!("../schema/schema.sql"))
-                .unwrap();
-            for id in [1, 2] {
-                conn.execute(
-                    "INSERT INTO config_profiles (id, name, isActive, config, createdAt, updatedAt) VALUES (?1, ?2, ?3, '{}', ?4, ?4)",
-                    rusqlite::params![id, format!("P{id}"), i64::from(case["active"].as_i64() == Some(id)), at],
-                )
-                .unwrap();
+    /// A recorded case's tables (gen-catalog-groups.ts, gen-channel-groups.ts) in a new database.
+    fn tables_of(case: &Value) -> Connection {
+        let at = case["at"].as_str().unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../schema/schema.sql"))
+            .unwrap();
+        for id in [1, 2] {
+            conn.execute(
+                "INSERT INTO config_profiles (id, name, isActive, config, createdAt, updatedAt) VALUES (?1, ?2, ?3, '{}', ?4, ?4)",
+                rusqlite::params![id, format!("P{id}"), i64::from(case["active"].as_i64() == Some(id)), at],
+            )
+            .unwrap();
+        }
+        let sql = |v: &Value| -> Sql {
+            match v {
+                Value::Null => Sql::Null,
+                Value::String(s) => Sql::Text(s.clone()),
+                Value::Number(n) if n.is_i64() => Sql::Integer(n.as_i64().unwrap()),
+                Value::Number(n) if n.is_u64() => Sql::Integer(n.as_u64().unwrap() as i64),
+                Value::Number(n) => Sql::Real(n.as_f64().unwrap()),
+                _ => panic!("{v}"),
             }
-            let sql = |v: &Value| -> Sql {
-                match v {
-                    Value::Null => Sql::Null,
-                    Value::String(s) => Sql::Text(s.clone()),
-                    Value::Number(n) if n.is_i64() => Sql::Integer(n.as_i64().unwrap()),
-                    Value::Number(n) if n.is_u64() => Sql::Integer(n.as_u64().unwrap() as i64),
-                    Value::Number(n) => Sql::Real(n.as_f64().unwrap()),
-                    _ => panic!("{v}"),
+        };
+        for g in case["genres"].as_array().unwrap() {
+            conn.execute(
+                "INSERT INTO genres (id, title, number, alias, censored, type, profileId, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+                rusqlite::params![sql(&g["id"]), sql(&g["title"]), sql(&g["number"]), sql(&g["alias"]), sql(&g["censored"]), sql(&g["type"]), sql(&g["profileId"]), at],
+            )
+            .unwrap();
+        }
+        for o in case["overrides"].as_array().into_iter().flatten() {
+            let or0 = |k: &str| {
+                if o[k].is_null() {
+                    Sql::Integer(0)
+                } else {
+                    sql(&o[k])
                 }
             };
-            for g in case["genres"].as_array().unwrap() {
-                conn.execute(
-                    "INSERT INTO genres (id, title, number, alias, censored, type, profileId, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-                    rusqlite::params![sql(&g["id"]), sql(&g["title"]), sql(&g["number"]), sql(&g["alias"]), sql(&g["censored"]), sql(&g["type"]), sql(&g["profileId"]), at],
-                )
-                .unwrap();
-            }
-            for o in case["overrides"].as_array().into_iter().flatten() {
-                let or0 = |k: &str| {
-                    if o[k].is_null() {
-                        Sql::Integer(0)
-                    } else {
-                        sql(&o[k])
-                    }
-                };
-                conn.execute(
-                    "INSERT INTO genre_overrides (genre_key, display_name, hidden, sort_order, virtual, virtual_title, holds, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-                    rusqlite::params![sql(&o["key"]), sql(&o["display_name"]), or0("hidden"), sql(&o["sort_order"]), or0("virtual"), sql(&o["virtual_title"]), sql(&o["holds"]), at],
-                )
-                .unwrap();
-            }
-            for l in case["local"].as_array().into_iter().flatten() {
-                let missing = l["missing"].as_bool() == Some(true);
-                conn.execute(
-                    "INSERT INTO local_items (kind, name, missingSince, createdAt, updatedAt) VALUES (?1, 'x', ?2, ?3, ?3)",
-                    rusqlite::params![l["kind"].as_str(), missing.then_some(at), at],
-                )
-                .unwrap();
-            }
+            conn.execute(
+                "INSERT INTO genre_overrides (genre_key, display_name, hidden, sort_order, virtual, virtual_title, holds, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+                rusqlite::params![sql(&o["key"]), sql(&o["display_name"]), or0("hidden"), sql(&o["sort_order"]), or0("virtual"), sql(&o["virtual_title"]), sql(&o["holds"]), at],
+            )
+            .unwrap();
+        }
+        for l in case["local"].as_array().into_iter().flatten() {
+            let missing = l["missing"].as_bool() == Some(true);
+            conn.execute(
+                "INSERT INTO local_items (kind, name, missingSince, createdAt, updatedAt) VALUES (?1, 'x', ?2, ?3, ?3)",
+                rusqlite::params![l["kind"].as_str(), missing.then_some(at), at],
+            )
+            .unwrap();
+        }
+        conn
+    }
+
+    fn cases(file: &str) -> Vec<Value> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let data: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
+        data["cases"].as_array().unwrap().clone()
+    }
+
+    #[test]
+    fn groups_match_node() {
+        let mut answered = 0;
+        for case in cases("catalog-groups.json") {
+            let name = case["name"].as_str().unwrap();
+            let conn = tables_of(&case);
             let is_portal = case["provider"].as_str().is_none_or(|p| p == "stalker");
             for (path, kind) in [
                 ("/api/v2/movie-groups", "movie"),
@@ -423,5 +470,31 @@ mod tests {
             }
         }
         assert!(answered >= 30, "only {answered} answered");
+    }
+
+    #[test]
+    fn channel_groups_match_node() {
+        let mut answered = 0;
+        for case in cases("channel-groups.json") {
+            let name = case["name"].as_str().unwrap();
+            let conn = tables_of(&case);
+            let want = &case["answer"];
+            match channel_groups(&conn, case["shown"].as_array().unwrap()) {
+                Some(got) => {
+                    answered += 1;
+                    assert_eq!(
+                        u64::from(got.status.as_u16()),
+                        want["status"].as_u64().unwrap(),
+                        "{name}"
+                    );
+                    assert_eq!(got.json, want["body"].as_str().unwrap(), "{name}");
+                }
+                None => assert!(
+                    want["status"] == 302 || ["big number", "fraction"].contains(&name),
+                    "{name}: left to Node"
+                ),
+            }
+        }
+        assert!(answered >= 15, "only {answered} answered");
     }
 }

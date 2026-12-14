@@ -12,9 +12,10 @@ test("the answer stamp is what a signed-out caller's /api answer carries", async
   const { iptvHealth } = await import("../src/services/portalHealth");
   const { catalogAnswerVersion, homeAnswerVersion } = await import("../src/infra/answerVersion");
   const stamp = await currentAnswerStamp();
-  assert.deepEqual(Object.keys(stamp), ["iptv", "catalogVersion", "homeVersion", "viewers", "isPortal"]);
-  const { isPortal } = await import("../src/config/server");
+  assert.deepEqual(Object.keys(stamp), ["iptv", "catalogVersion", "homeVersion", "viewers", "isPortal", "channelGroups"]);
+  const { initialConfig, isPortal } = await import("../src/config/server");
   assert.equal(stamp.isPortal, isPortal());
+  assert.deepEqual(stamp.channelGroups, initialConfig.groups);
   assert.equal(stamp.iptv, iptvHealth().iptv);
   const version = await catalogAnswerVersion();
   assert.equal(stamp.catalogVersion, version);

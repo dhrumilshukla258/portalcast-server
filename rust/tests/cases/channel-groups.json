@@ -1,0 +1,1009 @@
+{
+ "cases": [
+  {
+   "name": "plain",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"10\",\"title\":\"T 1_channel_10\",\"number\":1,\"alias\":\"1_channel_10\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_channel_11\",\"number\":1,\"alias\":\"1_channel_11\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"News\",\"number\":1,\"alias\":\"1_channel_12\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"13\",\"title\":null,\"number\":1,\"alias\":\"1_channel_13\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "no groups",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_movie_1",
+     "title": "T 1_movie_1",
+     "number": 1,
+     "alias": "1_movie_1",
+     "censored": 0,
+     "type": "movie",
+     "profileId": 1
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 302,
+    "body": "",
+    "location": "/api/v2/refresh-groups"
+   }
+  },
+  {
+   "name": "other profile only",
+   "active": 2,
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 302,
+    "body": "",
+    "location": "/api/v2/refresh-groups"
+   }
+  },
+  {
+   "name": "no active profile",
+   "active": null,
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "2_channel_20",
+     "title": "T 2_channel_20",
+     "number": 1,
+     "alias": "2_channel_20",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 2
+    },
+    {
+     "id": "channel_30",
+     "title": "T channel_30",
+     "number": 1,
+     "alias": "channel_30",
+     "censored": 0,
+     "type": "channel",
+     "profileId": null
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"10\",\"title\":\"T 1_channel_10\",\"number\":1,\"alias\":\"1_channel_10\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_channel_11\",\"number\":1,\"alias\":\"1_channel_11\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"News\",\"number\":1,\"alias\":\"1_channel_12\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"13\",\"title\":null,\"number\":1,\"alias\":\"1_channel_13\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"20\",\"title\":\"T 2_channel_20\",\"number\":1,\"alias\":\"2_channel_20\",\"censored\":0,\"type\":\"channel\",\"profileId\":2,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"30\",\"title\":\"T channel_30\",\"number\":1,\"alias\":\"channel_30\",\"censored\":0,\"type\":\"channel\",\"profileId\":null,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "shown",
+   "active": 1,
+   "shown": [
+    "News",
+    "T 1_channel_10",
+    "Missing"
+   ],
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"10\",\"title\":\"T 1_channel_10\",\"number\":1,\"alias\":\"1_channel_10\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"News\",\"number\":1,\"alias\":\"1_channel_12\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "shown none match",
+   "active": 1,
+   "shown": [
+    "Missing"
+   ],
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[]"
+   }
+  },
+  {
+   "name": "shown null",
+   "active": 1,
+   "shown": [
+    null
+   ],
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"13\",\"title\":null,\"number\":1,\"alias\":\"1_channel_13\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "shown, renamed",
+   "active": 1,
+   "shown": [
+    "News"
+   ],
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "p1:channel_12",
+     "display_name": "Headlines"
+    },
+    {
+     "key": "p1:channel_10",
+     "display_name": "News"
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"12\",\"title\":\"Headlines\",\"number\":1,\"alias\":\"1_channel_12\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "shown, own category",
+   "active": 1,
+   "shown": [
+    "News"
+   ],
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "p1:channel_v1",
+     "virtual": 1,
+     "virtual_title": "Picks",
+     "sort_order": 0
+    }
+   ],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"v1\",\"title\":\"Picks\"},{\"id\":\"12\",\"title\":\"News\",\"number\":1,\"alias\":\"1_channel_12\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "id forms",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_channel_5",
+     "title": "T 1_channel_5",
+     "number": 1,
+     "alias": "1_channel_5",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "channel_6",
+     "title": "T channel_6",
+     "number": 1,
+     "alias": "channel_6",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "7",
+     "title": "T 7",
+     "number": 1,
+     "alias": "7",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "12_channel_8",
+     "title": "T 12_channel_8",
+     "number": 1,
+     "alias": "12_channel_8",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_movie_9",
+     "title": "T 1_movie_9",
+     "number": 1,
+     "alias": "1_movie_9",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "x_channel_1",
+     "title": "T x_channel_1",
+     "number": 1,
+     "alias": "x_channel_1",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_",
+     "title": "T 1_channel_",
+     "number": 1,
+     "alias": "1_channel_",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"5\",\"title\":\"T 1_channel_5\",\"number\":1,\"alias\":\"1_channel_5\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"6\",\"title\":\"T channel_6\",\"number\":1,\"alias\":\"channel_6\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"7\",\"title\":\"T 7\",\"number\":1,\"alias\":\"7\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"8\",\"title\":\"T 12_channel_8\",\"number\":1,\"alias\":\"12_channel_8\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"1_movie_9\",\"title\":\"T 1_movie_9\",\"number\":1,\"alias\":\"1_movie_9\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"x_channel_1\",\"title\":\"T x_channel_1\",\"number\":1,\"alias\":\"x_channel_1\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"\",\"title\":\"T 1_channel_\",\"number\":1,\"alias\":\"1_channel_\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "odd values",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_channel_1",
+     "title": null,
+     "number": null,
+     "alias": null,
+     "censored": null,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_2",
+     "title": "Zoë \"Q\" </script> 日本",
+     "number": "07",
+     "alias": "1_channel_2",
+     "censored": 1,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_3",
+     "title": "T 1_channel_3",
+     "number": -4,
+     "alias": "1_channel_3",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"1\",\"title\":null,\"number\":null,\"alias\":null,\"censored\":null,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"2\",\"title\":\"Zoë \\\"Q\\\" </script> 日本\",\"number\":7,\"alias\":\"1_channel_2\",\"censored\":1,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"3\",\"title\":\"T 1_channel_3\",\"number\":-4,\"alias\":\"1_channel_3\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "big number",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_channel_1",
+     "title": "T 1_channel_1",
+     "number": 9007199254740992,
+     "alias": "1_channel_1",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"1\",\"title\":\"T 1_channel_1\",\"number\":9007199254740992,\"alias\":\"1_channel_1\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "fraction",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_channel_1",
+     "title": "T 1_channel_1",
+     "number": 1.5,
+     "alias": "1_channel_1",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"1\",\"title\":\"T 1_channel_1\",\"number\":1.5,\"alias\":\"1_channel_1\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "renamed and hidden",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "p1:channel_10",
+     "display_name": "Mine"
+    },
+    {
+     "key": "p1:channel_11",
+     "hidden": 1
+    },
+    {
+     "key": "p1:channel_12",
+     "display_name": ""
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"10\",\"title\":\"Mine\",\"number\":1,\"alias\":\"1_channel_10\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"News\",\"number\":1,\"alias\":\"1_channel_12\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"13\",\"title\":null,\"number\":1,\"alias\":\"1_channel_13\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "old overrides",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "channel_10",
+     "display_name": "Old"
+    },
+    {
+     "key": "channel_11",
+     "display_name": "Old 11"
+    },
+    {
+     "key": "p1:channel_11",
+     "display_name": "Own 11"
+    },
+    {
+     "key": "p2:channel_10",
+     "display_name": "Other"
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"10\",\"title\":\"Old\",\"number\":1,\"alias\":\"1_channel_10\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"Own 11\",\"number\":1,\"alias\":\"1_channel_11\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"News\",\"number\":1,\"alias\":\"1_channel_12\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"13\",\"title\":null,\"number\":1,\"alias\":\"1_channel_13\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "old overrides, no profile",
+   "active": null,
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "channel_10",
+     "display_name": "Old"
+    },
+    {
+     "key": "p1:channel_11",
+     "hidden": 1
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"10\",\"title\":\"Old\",\"number\":1,\"alias\":\"1_channel_10\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_channel_11\",\"number\":1,\"alias\":\"1_channel_11\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"News\",\"number\":1,\"alias\":\"1_channel_12\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"13\",\"title\":null,\"number\":1,\"alias\":\"1_channel_13\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "ordered",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "p1:channel_12",
+     "sort_order": 0
+    },
+    {
+     "key": "p1:channel_10",
+     "sort_order": 5
+    },
+    {
+     "key": "p1:channel_13",
+     "sort_order": 5
+    },
+    {
+     "key": "p1:channel_11",
+     "hidden": 1,
+     "sort_order": -1
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"12\",\"title\":\"News\",\"number\":1,\"alias\":\"1_channel_12\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"10\",\"title\":\"T 1_channel_10\",\"number\":1,\"alias\":\"1_channel_10\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"13\",\"title\":null,\"number\":1,\"alias\":\"1_channel_13\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  },
+  {
+   "name": "own categories",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "p1:channel_v1",
+     "virtual": 1,
+     "virtual_title": "Picks"
+    },
+    {
+     "key": "channel_v2",
+     "virtual": 1,
+     "virtual_title": null,
+     "sort_order": 2
+    },
+    {
+     "key": "p1:channel_v3",
+     "virtual": 1,
+     "virtual_title": "Own v3",
+     "sort_order": 1
+    },
+    {
+     "key": "channel_v3",
+     "virtual": 1,
+     "virtual_title": "Old v3"
+    },
+    {
+     "key": "p2:channel_v4",
+     "virtual": 1,
+     "virtual_title": "Other"
+    },
+    {
+     "key": "p1:movie_v5",
+     "virtual": 1,
+     "virtual_title": "Films"
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"v3\",\"title\":\"Own v3\"},{\"id\":\"v2\",\"title\":\"channel_v2\"},{\"id\":\"10\",\"title\":\"T 1_channel_10\",\"number\":1,\"alias\":\"1_channel_10\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_channel_11\",\"number\":1,\"alias\":\"1_channel_11\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"News\",\"number\":1,\"alias\":\"1_channel_12\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"13\",\"title\":null,\"number\":1,\"alias\":\"1_channel_13\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"v1\",\"title\":\"Picks\"}]"
+   }
+  },
+  {
+   "name": "movie overrides ignored",
+   "active": 1,
+   "genres": [
+    {
+     "id": "1_channel_10",
+     "title": "T 1_channel_10",
+     "number": 1,
+     "alias": "1_channel_10",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_11",
+     "title": "T 1_channel_11",
+     "number": 1,
+     "alias": "1_channel_11",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_12",
+     "title": "News",
+     "number": 1,
+     "alias": "1_channel_12",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    },
+    {
+     "id": "1_channel_13",
+     "title": null,
+     "number": 1,
+     "alias": "1_channel_13",
+     "censored": 0,
+     "type": "channel",
+     "profileId": 1
+    }
+   ],
+   "overrides": [
+    {
+     "key": "p1:movie_10",
+     "display_name": "Film",
+     "hidden": 1
+    },
+    {
+     "key": "p1:vod_10",
+     "holds": "series"
+    }
+   ],
+   "shown": [],
+   "at": "2026-12-04 10:00:00.000 +00:00",
+   "answer": {
+    "status": 200,
+    "body": "[{\"id\":\"10\",\"title\":\"T 1_channel_10\",\"number\":1,\"alias\":\"1_channel_10\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"11\",\"title\":\"T 1_channel_11\",\"number\":1,\"alias\":\"1_channel_11\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"12\",\"title\":\"News\",\"number\":1,\"alias\":\"1_channel_12\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"},{\"id\":\"13\",\"title\":null,\"number\":1,\"alias\":\"1_channel_13\",\"censored\":0,\"type\":\"channel\",\"profileId\":1,\"createdAt\":\"2026-12-04 10:00:00.000 +00:00\",\"updatedAt\":\"2026-12-04 10:00:00.000 +00:00\"}]"
+   }
+  }
+ ]
+}

@@ -8,7 +8,7 @@ import { iptvHealth } from "@/services/portalHealth";
 import { catalogAnswerVersion, homeAnswerParts, homeAnswerVersion } from "@/infra/answerVersion";
 import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
-import { isPortal } from "@/config/server";
+import { initialConfig, isPortal } from "@/config/server";
 
 export interface AnswerStamp {
   iptv: string;
@@ -19,6 +19,8 @@ export interface AnswerStamp {
   viewers: { head: string; own: Record<string, number>; tail: string } | null;
   /** The active provider is a Stalker portal (config/server.ts isPortal), which answers carry. */
   isPortal: boolean;
+  /** The Live TV groups the active profile's config lists (empty: all), as /api/v2/groups filters. */
+  channelGroups: unknown[];
 }
 
 /** The stamp now, as httpCaching.ts computes it. */
@@ -26,7 +28,7 @@ export async function currentAnswerStamp(): Promise<AnswerStamp> {
   const catalogVersion = await catalogAnswerVersion().catch(() => null);
   const homeVersion = catalogVersion ? await homeAnswerVersion(catalogVersion, undefined).catch(() => null) : null;
   const viewers = catalogVersion && homeVersion ? await homeAnswerParts(catalogVersion).catch(() => null) : null;
-  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal() };
+  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal(), channelGroups: initialConfig.groups ?? [] };
 }
 
 let sent = "";

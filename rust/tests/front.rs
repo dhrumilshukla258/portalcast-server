@@ -915,6 +915,34 @@ fn a_tv_gets_its_pairing_code_here() {
         "",
     );
     assert!(none.contains("x-from: fake-node"), "{none}");
+    // The Live TV groups: a bare list, cached the same way; `?all=true` stays with Node.
+    conn.execute_batch(
+        "INSERT INTO genres (id, title, number, alias, censored, type, profileId, createdAt, updatedAt) VALUES ('1_channel_3', 'News', 2, 'news', 0, 'channel', 1, 'c', 'u');",
+    )
+    .unwrap();
+    let live = exchange(
+        front.port,
+        &format!("GET /api/v2/groups HTTP/1.1\r\nAuthorization: Bearer {access}\r\n"),
+        "",
+    );
+    assert!(
+        live.starts_with("HTTP/1.1 200") && !live.contains("x-from: fake-node"),
+        "{live}"
+    );
+    assert!(
+        live.contains("cache-control: private, max-age=600, must-revalidate"),
+        "{live}"
+    );
+    assert!(
+        live.ends_with(r#"[{"id":"3","title":"News","number":2,"alias":"news","censored":0,"type":"channel","profileId":1,"createdAt":"c","updatedAt":"u"}]"#),
+        "{live}"
+    );
+    let all = exchange(
+        front.port,
+        &format!("GET /api/v2/groups?all=true HTTP/1.1\r\nAuthorization: Bearer {access}\r\n"),
+        "",
+    );
+    assert!(all.contains("x-from: fake-node"), "{all}");
     // With a query, or signed out: Node.
     let odd = exchange(
         front.port,

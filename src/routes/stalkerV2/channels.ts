@@ -68,16 +68,10 @@ async function sendCachedChannels(request: Request, h: ResponseToolkit, entry: {
     .compressed("gzip")
     .header("vary", "accept-encoding");
 }
-const groupsResponseCache = new Map<string, { data: any; expiresAt: number }>();
 
 function invalidateChannelsCache(profileId: number | undefined) {
   for (const key of channelsResponseCache.keys()) {
     if (key.startsWith(`${profileId}:`)) channelsResponseCache.delete(key);
-  }
-}
-function invalidateGroupsCache(profileId: number | undefined) {
-  for (const key of groupsResponseCache.keys()) {
-    if (key.startsWith(`${profileId}:`)) groupsResponseCache.delete(key);
   }
 }
 
@@ -93,7 +87,6 @@ export const channelRoutes: ServerRoute[] = [
           (group) => initialConfig.playCensored || group.censored != 1,
         );
         await writeGenres(filteredCategory, "channel", profileId);
-        invalidateGroupsCache(profileId);
         invalidateChannelsCache(profileId);
         return filteredCategory;
       } catch (err) {
@@ -111,22 +104,16 @@ export const channelRoutes: ServerRoute[] = [
       try {
         const profileId = await getActiveProfileId();
         const { all } = request.query as { all?: string };
-        const cacheKey = `${profileId}:${all === "true" ? "all" : "filtered"}`;
-        const cached = groupsResponseCache.get(cacheKey);
-        if (cached && cached.expiresAt > Date.now()) {
-          return cached.data;
-        }
-
+        // Read each time, as the Movies and Series lists are: readGenres and the overrides are
+        // memos cleared by every write, so an admin's rename shows at once (the Rust front door
+        // answers this route from the tables too, rust/src/catalog_groups.rs).
         const groups = await readGenres("channel", profileId);
 
         if (groups.length === 0) {
           return h.redirect("/api/v2/refresh-groups");
         }
 
-        if (all === "true") {
-          groupsResponseCache.set(cacheKey, { data: groups, expiresAt: Date.now() + CACHE_DURATION_MS });
-          return groups;
-        }
+        if (all === "true") return groups;
 
         const filteredGroups = await applyGenreOverrides(
           groups.filter(
@@ -136,7 +123,6 @@ export const channelRoutes: ServerRoute[] = [
           ),
           "channel",
         );
-        groupsResponseCache.set(cacheKey, { data: filteredGroups, expiresAt: Date.now() + CACHE_DURATION_MS });
         return filteredGroups;
       } catch (err) {
         logger.error({ err }, "error");

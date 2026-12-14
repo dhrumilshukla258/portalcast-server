@@ -255,3 +255,15 @@ situations recorded from Node for each list (gen-catalog-groups.ts). The answer 
 `isPortal`; Node now sends it in the answer stamp (config/server.ts isPortal(), used by every
 route that asked `providerType === "stalker"`). Left to Node: no categories yet (Node
 redirects to the refresh), numbers that are not whole or past 2^53, a query, HEAD.
+
+## Phase 2, step 11: the Live TV groups answered by Rust (done, 2026-12-14)
+
+GET /api/v2/groups (rust/src/catalog_groups.rs channel_groups, sharing `categories` with the
+Movies and Series lists): the active profile's channel groups, only those its config lists
+(initialConfig `groups`, all when empty, matched on the provider's title before overrides),
+with the admin's overrides, as a bare list, cached 600 s. Node now sends the config's list in
+the answer stamp (`channelGroups`). Node's own 4-hour answer cache for this route was dropped:
+it was cleared only by a refresh, so an admin's rename or hide took up to 4 hours to show; the
+route now reads the memos every write clears, as the Movies and Series lists do. 19 situations
+recorded from Node (gen-channel-groups.ts). Left to Node: `?all=true` (no client sends it), no
+groups yet (Node redirects to the refresh), numbers not whole or past 2^53, HEAD.

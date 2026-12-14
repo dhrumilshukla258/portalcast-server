@@ -172,7 +172,7 @@ thousands of viewers. Requests never compute similarity:
   - Each phase's beta on the NAS and TV, as today.
 
 
-## Where it stands (2026-12-05, beta 4e2a687)
+## Where it stands (2026-12-14)
 
 How each step was done and checked: `rust-server-history.md`. This section only says what is
 true now; update it in place and add the step to the history.
@@ -193,17 +193,17 @@ true now; update it in place and add the step to the history.
 - POST /api/auth/: refresh, logout, login, google, jellyfin, device/code, device/poll, device/authorize
 - GET /api/user/profile
 - GET /api/auth/: google/client-id, jellyfin/enabled, setup/status
-- GET /api/v2/movie-groups, /api/v2/series-groups (cached 600 s)
+- GET /api/v2/movie-groups, /api/v2/series-groups, /api/v2/groups (cached 600 s; `?all=true` stays with Node)
 
 **How a route moves:** a generator (rust/tests/cases/gen-*.ts) runs the real Node handler and
 records the answers; the Rust port must give the same bytes, and leaves to Node every input it
 cannot answer the same way (query strings, bodies, HEAD, numbers past 2^53, and the like).
-Values that live in Node's memory reach Rust in the answer stamp (src/infra/answerStamp.ts).
+Values that live in Node's memory (iptv state, catalog and home versions, isPortal, the
+profile's channel groups) reach Rust in the answer stamp (src/infra/answerStamp.ts).
 
 **Next:**
 
-1. More GETs that read only the database: channel groups (`/api/v2/groups`, has its own
-   response cache and an `all` query), the `/api/user` reads that don't write history.
+1. More GETs that read only the database: the `/api/user` reads that don't write history.
 2. Settings writes, with Admin › Settings.
 3. Users, profiles and user management (rest of Phase 2).
 4. Waiting on the in-memory catalog moving to Rust (Phase 4): discover, cast pages and search,
