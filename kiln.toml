@@ -19,7 +19,7 @@ needs = ["linux"]
 toolchains = ["node", "portalcast-server-npm", "sqlite3-napi6"]
 path = ["${toolchain.node}/bin"]
 build = "npm run build"
-test.host = "npx tsc --noEmit && npm test"   # type check, then node --test test/*.test.ts (50 files); DB and secret.key in a fresh os.tmpdir() folder
+test.host = ["npm test", "npx tsc --noEmit"]   # tests first, then the type check; node --test test/*.test.ts (50 files); DB and secret.key in a fresh os.tmpdir() folder
 outputs = ["dist/**"]
 
 # node_modules (with the sqlite3 prebuild in it) stays on the worker between jobs; this
@@ -54,5 +54,9 @@ toolchains = ["rust", "node"]     # node: rust/tests/front.rs runs a stand-in No
 path = ["${toolchain.node}/bin"]
 rustc_cache = true
 build = "cargo build --release --locked"
-test.host = "cargo fmt --check && cargo clippy --locked --all-targets --keep-going -- -D warnings && cargo test --locked --no-fail-fast"
+test.host = [   # tests first, then lints, then layout
+  "cargo test --locked --no-fail-fast",
+  "cargo clippy --locked --all-targets --keep-going -- -D warnings",
+  "cargo fmt --check",
+]
 outputs = ["target/release/portalcast", "target/release/portalcast.dwp"]
