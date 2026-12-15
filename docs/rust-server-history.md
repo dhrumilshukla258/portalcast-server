@@ -308,3 +308,15 @@ then `npx tsc --noEmit`; `rust-linux` runs `cargo test`, clippy with `-D warning
 `cargo fmt --check`. Jobs 640 (rust-linux: 73 + 15 tests, clippy and fmt clean, 36 s) and 642
 (linux: 156/156, tsc clean, 30 s) passed. The parity generators still run locally: they run
 Node code to record answers and compile nothing.
+
+## Phase 4, step 14: the catalog file in three tiers (2026-12-15, commits a5ecbd3, 3ab97b5)
+
+The owner chose memory decided by use over all-in-memory (step 12) or nothing held (step 13).
+rust/src/catalog_file.rs reads through one function: a resident section (named in
+`Tiers::resident` when the file is opened, `*` for a prefix), else a cache of 16 KB file blocks
+capped at `Tiers::cache_bytes` (least recently used dropped first; hits, misses and bytes held
+kept for Admin), else the file. Tests replay Node's recorded answers under four tier setups
+(none, all held, the pool held with the cache, the cache alone) and check the cache's order
+of dropping. Section sizes for choosing what is held were read from the live copy's header
+(a Node script, scratch only). Speed on the real file is measured once a route uses it (local
+builds are no longer allowed; the real file stays off kiln).

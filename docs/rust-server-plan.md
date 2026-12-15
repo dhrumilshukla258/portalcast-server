@@ -186,7 +186,7 @@ true now; update it in place and add the step to the history.
 | Route gate: who may reach each API route (`x-portalcast-access`) | route_gate.rs |
 | Web app files | web_app.rs |
 | Database schema before Node starts; server secret; login tokens; checked nightly backups | schema.rs, secret.rs, backup.rs |
-| Reading Node's catalog snapshot file on demand, 8 KB held (no route uses it yet) | catalog_file.rs |
+| Reading Node's catalog snapshot file in three tiers: named sections held, a capped block cache, the file (no route uses it yet) | catalog_file.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 
 **Routes Rust answers** (front.rs ANSWERED, ANSWERED_GET, ANSWERED_OPEN_GET, CACHED):
@@ -215,9 +215,15 @@ copy of the live database (2026-12-14, a script, no server), what Node holds aft
 Small routes do not lower this; the catalog's readers moving to Rust does, once Node no longer
 loads the snapshot. The plan:
 
-1. Rust reads Node's snapshot file (done, steps 12-13): nothing of it is held in memory but
-   the header (8 KB); every value is read from the file when asked for, so the operating
-   system's file cache keeps what is used (shared, and given back when memory is short).
+1. Rust reads Node's snapshot file in three tiers (done, steps 12-14; owner, 2026-12-15:
+   memory decided by use): (1) the sections a route needs on every request are held, named
+   when the file is opened; (2) everything else goes through a cache of 16 KB file blocks with
+   a cap (planned default 32 MB, an Admin setting, its hit rate shown in Admin), dropping the
+   least recently used; (3) the file, read with positional reads. Which sections are held is
+   decided as each route moves. Their sizes in the live file (2026-12-14 copy, from its
+   header): title search (search.*) ~9 MB, people search (ps.*) ~17 MB, copy order and
+   ids (copy.byId, copy.byGroup, copy.id) 1.5 MB, a number column of a copy 0.5-1 MB, tags
+   ~4.5 MB, text starts (pool.start) 11 MB, the text itself 107 MB (never held whole).
 2. The "All Movies" / "All Series" pages and search (/api/v2/movies, /api/v2/series with
    `category=*`), with Node's answers recorded as before. A page answer is built from, each a
    piece to port with its own recorded cases, in this order: the view (views.ts: browse
