@@ -320,3 +320,26 @@ kept for Admin), else the file. Tests replay Node's recorded answers under four 
 of dropping. Section sizes for choosing what is held were read from the live copy's header
 (a Node script, scratch only). Speed on the real file is measured once a route uses it (local
 builds are no longer allowed; the real file stays off kiln).
+
+## Phase 4, step 15: the "All" list without a search (2026-12-15, commits fa95ec9..5e74b06)
+
+The snapshot reader learned the category lists (catalog_file.rs: each entry's JSON text rebuilt
+from its shape and pooled values, item ids, copies, lookup by id), recorded from Node's reader
+(gen-catalog-file.ts). rust/src/catalog_all.rs builds the "*" list as views.ts does: the
+profile's categories in genre order without "*" and the hidden ones (the profile's own
+genre_overrides row, else an older one), each list's entries from the snapshot, then the
+content overrides (hidden and moved out dropped, renames, sort_order as a stable sort).
+js_json.rs gained JsObject, an object changed as JavaScript's spread changes it.
+
+Lists written since the build: Node keeps per-list versions in memory; Rust reads the change
+log instead (catalog_changes, tbl 'list', seq above the snapshot's version), compares the
+cache's list with the snapshot's text once per change, and leaves the request to Node when it
+differs. Also left to Node: a list the snapshot lacks (another profile until the rebuild), an
+item moved into "*", an override value this cannot read as Node does.
+
+gen-catalog-all.ts builds a snapshot through Node's store from a test catalog and records 12
+cases (plain, series, hidden categories with own and old keys, renames, hidden and moved-out
+items, moved-in, ordering, another type's overrides, no or another active profile, a list
+written again unchanged, a list changed): 8 answered the same in Rust, 4 left to Node.
+kiln job 667: all tests pass (77 + 15); clippy flagged unused JsObject readers, marked for the
+next step (job 669).

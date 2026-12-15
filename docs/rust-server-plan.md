@@ -187,6 +187,7 @@ true now; update it in place and add the step to the history.
 | Web app files | web_app.rs |
 | Database schema before Node starts; server secret; login tokens; checked nightly backups | schema.rs, secret.rs, backup.rs |
 | Reading Node's catalog snapshot file in three tiers: named sections held, a capped block cache, the file (no route uses it yet) | catalog_file.rs |
+| The "All Movies" / "All Series" list without a search: visible lists from the snapshot, content overrides (no route uses it yet) | catalog_all.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 
 **Routes Rust answers** (front.rs ANSWERED, ANSWERED_GET, ANSWERED_OPEN_GET, CACHED):
@@ -224,7 +225,8 @@ loads the snapshot. The plan:
    header): title search (search.*) ~9 MB, people search (ps.*) ~17 MB, copy order and
    ids (copy.byId, copy.byGroup, copy.id) 1.5 MB, a number column of a copy 0.5-1 MB, tags
    ~4.5 MB, text starts (pool.start) 11 MB, the text itself 107 MB (never held whole).
-2. The "All Movies" / "All Series" pages and search (/api/v2/movies, /api/v2/series with
+2. The "All Movies" / "All Series" pages and search (the list without a search is done, step
+   15) (/api/v2/movies, /api/v2/series with
    `category=*`), with Node's answers recorded as before. A page answer is built from, each a
    piece to port with its own recorded cases, in this order: the view (views.ts: browse
    order, overrides, lists written since the build), title search (the snapshot's index,
