@@ -316,12 +316,12 @@ impl CatalogFile {
             .checked_add(buf.len() as u64)
             .filter(|&e| e <= self.size)
             .ok_or("a read past the end of the file")?;
-        if let Some((&at, held)) = self.resident.range(..=offset).next_back() {
-            if end <= at + held.len() as u64 {
-                let from = (offset - at) as usize;
-                buf.copy_from_slice(&held[from..from + buf.len()]);
-                return Ok(());
-            }
+        if let Some((&at, held)) = self.resident.range(..=offset).next_back()
+            && end <= at + held.len() as u64
+        {
+            let from = (offset - at) as usize;
+            buf.copy_from_slice(&held[from..from + buf.len()]);
+            return Ok(());
         }
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if cache.stats.cap == 0 {
