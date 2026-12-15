@@ -22,9 +22,11 @@ The `portalcast` binary (rust/src):
 - **ring:** RS256 signature checks on Google ID tokens (google-auth-library's verifyIdToken), and AES-256-GCM for stored secrets as auth/crypto.ts writes them.
 - **regex** (no default features: std, perf, Unicode case and classes): request hygiene's patterns, the same as requestHygiene.ts.
 
-Release builds, as Coplan's: no cross-crate LTO, 16 codegen units and incremental compilation, so
-a small change rebuilds quickly; `panic = "abort"` and stripped symbols keep the static binary small
-(1.2 MB for x86_64-unknown-linux-musl today).
+Release builds follow the shared baseline (v1, 2026-12-15): opt-level 3, fat LTO, one codegen
+unit, stripped, with line tables in a separate `portalcast.dwp` that kiln keeps per job. The server
+keeps `panic = "unwind"`, so a panic ends one request, not the process (every lock tolerates
+poisoning). The target CPU stays generic: the image is public. A release build takes about 2 min
+on kiln (it was seconds with incremental builds); `cargo test` is unaffected.
 
 Local builds (Windows, Git Bash): `sh /f/Projects/portalcast/setup-rust.sh` once, then
 `. /f/Projects/portalcast/env-rust.sh` in a shell. Rust, Zig (the C compiler and linker) and the

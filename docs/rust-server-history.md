@@ -289,3 +289,13 @@ for: one positional read per value, one per range; a text is two (its start and 
 bytes). The checksum is still checked on open, in 1 MB pieces. On the live copy, on Windows:
 opened in 0.69 s, a text in about 11 µs, a copy found by id in about 0.44 ms (a binary search
 of ~17 reads of ids); the same answers as Node.
+
+## Release profile per the shared baseline (2026-12-15, commit 3c00b47)
+
+The owner set one baseline for every project: maximum-optimisation release builds. Cargo.toml's
+release profile went from no LTO, 16 codegen units, incremental and `panic = "abort"` to fat LTO,
+one unit, no incremental and `panic = "unwind"` (a server should survive one bad request; every
+`Mutex` lock already recovers from poisoning, checked by grep), plus `debug = "line-tables-only"`
+split into `portalcast.dwp` (a kiln output). kiln job 617 (rust-linux, glibc): 73 + 15 tests
+pass; release compile 2 m 10 s from cold; binary 7,178,168 bytes (job 555) -> 6,908,488 bytes,
+debug file 8,840,480 bytes. Memory and the GitHub image build time to be measured on beta.
