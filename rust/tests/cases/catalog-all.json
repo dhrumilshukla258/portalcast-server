@@ -1,0 +1,1999 @@
+{
+ "file": "all-5.bin",
+ "version": 5,
+ "at": "2026-12-15 10:00:00.000 +00:00",
+ "cases": [
+  {
+   "name": "plain",
+   "active": 1,
+   "type": "movie",
+   "tables": {
+    "genres": [
+     {
+      "id": "1_movie_10",
+      "title": "T 1_movie_10",
+      "number": 1,
+      "alias": "1_movie_10",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_11",
+      "title": "T 1_movie_11",
+      "number": 1,
+      "alias": "1_movie_11",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_12",
+      "title": "T 1_movie_12",
+      "number": 1,
+      "alias": "1_movie_12",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_*",
+      "title": "T 1_movie_*",
+      "number": 1,
+      "alias": "1_movie_*",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_series_20",
+      "title": "T 1_series_20",
+      "number": 1,
+      "alias": "1_series_20",
+      "censored": 0,
+      "type": "series",
+      "profileId": 1
+     },
+     {
+      "id": "2_movie_13",
+      "title": "T 2_movie_13",
+      "number": 1,
+      "alias": "2_movie_13",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 2
+     }
+    ],
+    "genre_overrides": [],
+    "content_overrides": [],
+    "catalog_changes": [
+     {
+      "seq": 1,
+      "tbl": "list",
+      "key": "vod_streams_10"
+     },
+     {
+      "seq": 2,
+      "tbl": "list",
+      "key": "vod_streams_11"
+     },
+     {
+      "seq": 3,
+      "tbl": "list",
+      "key": "vod_streams_12"
+     },
+     {
+      "seq": 4,
+      "tbl": "list",
+      "key": "vod_streams_13"
+     },
+     {
+      "seq": 5,
+      "tbl": "list",
+      "key": "series_list_20"
+     }
+    ],
+    "xtream_cache": [
+     {
+      "key": "series_list_20",
+      "value": "[{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"},{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}]"
+     },
+     {
+      "key": "vod_streams_10",
+      "value": "[{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"},{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_11",
+      "value": "[{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_12",
+      "value": "[{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}]"
+     },
+     {
+      "key": "vod_streams_13",
+      "value": "[{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     }
+    ]
+   },
+   "length": 9,
+   "pages": [
+    {
+     "offset": 0,
+     "count": 14,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}"
+     ]
+    },
+    {
+     "offset": 0,
+     "count": 3,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 3,
+     "count": 3,
+     "items": [
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 8,
+     "count": 14,
+     "items": [
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}"
+     ]
+    },
+    {
+     "offset": 100,
+     "count": 14,
+     "items": []
+    }
+   ]
+  },
+  {
+   "name": "series",
+   "active": 1,
+   "type": "series",
+   "tables": {
+    "genres": [
+     {
+      "id": "1_movie_10",
+      "title": "T 1_movie_10",
+      "number": 1,
+      "alias": "1_movie_10",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_11",
+      "title": "T 1_movie_11",
+      "number": 1,
+      "alias": "1_movie_11",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_12",
+      "title": "T 1_movie_12",
+      "number": 1,
+      "alias": "1_movie_12",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_*",
+      "title": "T 1_movie_*",
+      "number": 1,
+      "alias": "1_movie_*",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_series_20",
+      "title": "T 1_series_20",
+      "number": 1,
+      "alias": "1_series_20",
+      "censored": 0,
+      "type": "series",
+      "profileId": 1
+     },
+     {
+      "id": "2_movie_13",
+      "title": "T 2_movie_13",
+      "number": 1,
+      "alias": "2_movie_13",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 2
+     }
+    ],
+    "genre_overrides": [],
+    "content_overrides": [],
+    "catalog_changes": [
+     {
+      "seq": 1,
+      "tbl": "list",
+      "key": "vod_streams_10"
+     },
+     {
+      "seq": 2,
+      "tbl": "list",
+      "key": "vod_streams_11"
+     },
+     {
+      "seq": 3,
+      "tbl": "list",
+      "key": "vod_streams_12"
+     },
+     {
+      "seq": 4,
+      "tbl": "list",
+      "key": "vod_streams_13"
+     },
+     {
+      "seq": 5,
+      "tbl": "list",
+      "key": "series_list_20"
+     }
+    ],
+    "xtream_cache": [
+     {
+      "key": "series_list_20",
+      "value": "[{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"},{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}]"
+     },
+     {
+      "key": "vod_streams_10",
+      "value": "[{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"},{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_11",
+      "value": "[{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_12",
+      "value": "[{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}]"
+     },
+     {
+      "key": "vod_streams_13",
+      "value": "[{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     }
+    ]
+   },
+   "length": 2,
+   "pages": [
+    {
+     "offset": 0,
+     "count": 14,
+     "items": [
+      "{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"}",
+      "{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}"
+     ]
+    },
+    {
+     "offset": 0,
+     "count": 3,
+     "items": [
+      "{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"}",
+      "{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}"
+     ]
+    },
+    {
+     "offset": 3,
+     "count": 3,
+     "items": []
+    },
+    {
+     "offset": 8,
+     "count": 14,
+     "items": []
+    },
+    {
+     "offset": 100,
+     "count": 14,
+     "items": []
+    }
+   ]
+  },
+  {
+   "name": "hidden category",
+   "active": 1,
+   "type": "movie",
+   "tables": {
+    "genres": [
+     {
+      "id": "1_movie_10",
+      "title": "T 1_movie_10",
+      "number": 1,
+      "alias": "1_movie_10",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_11",
+      "title": "T 1_movie_11",
+      "number": 1,
+      "alias": "1_movie_11",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_12",
+      "title": "T 1_movie_12",
+      "number": 1,
+      "alias": "1_movie_12",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_*",
+      "title": "T 1_movie_*",
+      "number": 1,
+      "alias": "1_movie_*",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_series_20",
+      "title": "T 1_series_20",
+      "number": 1,
+      "alias": "1_series_20",
+      "censored": 0,
+      "type": "series",
+      "profileId": 1
+     },
+     {
+      "id": "2_movie_13",
+      "title": "T 2_movie_13",
+      "number": 1,
+      "alias": "2_movie_13",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 2
+     }
+    ],
+    "genre_overrides": [
+     {
+      "genre_key": "p1:movie_11",
+      "display_name": null,
+      "hidden": 1,
+      "sort_order": null,
+      "virtual": 0,
+      "virtual_title": null,
+      "holds": null
+     }
+    ],
+    "content_overrides": [],
+    "catalog_changes": [
+     {
+      "seq": 1,
+      "tbl": "list",
+      "key": "vod_streams_10"
+     },
+     {
+      "seq": 2,
+      "tbl": "list",
+      "key": "vod_streams_11"
+     },
+     {
+      "seq": 3,
+      "tbl": "list",
+      "key": "vod_streams_12"
+     },
+     {
+      "seq": 4,
+      "tbl": "list",
+      "key": "vod_streams_13"
+     },
+     {
+      "seq": 5,
+      "tbl": "list",
+      "key": "series_list_20"
+     }
+    ],
+    "xtream_cache": [
+     {
+      "key": "series_list_20",
+      "value": "[{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"},{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}]"
+     },
+     {
+      "key": "vod_streams_10",
+      "value": "[{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"},{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_11",
+      "value": "[{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_12",
+      "value": "[{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}]"
+     },
+     {
+      "key": "vod_streams_13",
+      "value": "[{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     }
+    ]
+   },
+   "length": 6,
+   "pages": [
+    {
+     "offset": 0,
+     "count": 14,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}"
+     ]
+    },
+    {
+     "offset": 0,
+     "count": 3,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 3,
+     "count": 3,
+     "items": [
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}"
+     ]
+    },
+    {
+     "offset": 8,
+     "count": 14,
+     "items": []
+    },
+    {
+     "offset": 100,
+     "count": 14,
+     "items": []
+    }
+   ]
+  },
+  {
+   "name": "hidden category, old key",
+   "active": 1,
+   "type": "movie",
+   "tables": {
+    "genres": [
+     {
+      "id": "1_movie_10",
+      "title": "T 1_movie_10",
+      "number": 1,
+      "alias": "1_movie_10",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_11",
+      "title": "T 1_movie_11",
+      "number": 1,
+      "alias": "1_movie_11",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_12",
+      "title": "T 1_movie_12",
+      "number": 1,
+      "alias": "1_movie_12",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_*",
+      "title": "T 1_movie_*",
+      "number": 1,
+      "alias": "1_movie_*",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_series_20",
+      "title": "T 1_series_20",
+      "number": 1,
+      "alias": "1_series_20",
+      "censored": 0,
+      "type": "series",
+      "profileId": 1
+     },
+     {
+      "id": "2_movie_13",
+      "title": "T 2_movie_13",
+      "number": 1,
+      "alias": "2_movie_13",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 2
+     }
+    ],
+    "genre_overrides": [
+     {
+      "genre_key": "movie_12",
+      "display_name": null,
+      "hidden": 1,
+      "sort_order": null,
+      "virtual": 0,
+      "virtual_title": null,
+      "holds": null
+     }
+    ],
+    "content_overrides": [],
+    "catalog_changes": [
+     {
+      "seq": 1,
+      "tbl": "list",
+      "key": "vod_streams_10"
+     },
+     {
+      "seq": 2,
+      "tbl": "list",
+      "key": "vod_streams_11"
+     },
+     {
+      "seq": 3,
+      "tbl": "list",
+      "key": "vod_streams_12"
+     },
+     {
+      "seq": 4,
+      "tbl": "list",
+      "key": "vod_streams_13"
+     },
+     {
+      "seq": 5,
+      "tbl": "list",
+      "key": "series_list_20"
+     }
+    ],
+    "xtream_cache": [
+     {
+      "key": "series_list_20",
+      "value": "[{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"},{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}]"
+     },
+     {
+      "key": "vod_streams_10",
+      "value": "[{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"},{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_11",
+      "value": "[{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_12",
+      "value": "[{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}]"
+     },
+     {
+      "key": "vod_streams_13",
+      "value": "[{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     }
+    ]
+   },
+   "length": 7,
+   "pages": [
+    {
+     "offset": 0,
+     "count": 14,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 0,
+     "count": 3,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 3,
+     "count": 3,
+     "items": [
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 8,
+     "count": 14,
+     "items": []
+    },
+    {
+     "offset": 100,
+     "count": 14,
+     "items": []
+    }
+   ]
+  },
+  {
+   "name": "renamed, hidden, moved out",
+   "active": 1,
+   "type": "movie",
+   "tables": {
+    "genres": [
+     {
+      "id": "1_movie_10",
+      "title": "T 1_movie_10",
+      "number": 1,
+      "alias": "1_movie_10",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_11",
+      "title": "T 1_movie_11",
+      "number": 1,
+      "alias": "1_movie_11",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_12",
+      "title": "T 1_movie_12",
+      "number": 1,
+      "alias": "1_movie_12",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_*",
+      "title": "T 1_movie_*",
+      "number": 1,
+      "alias": "1_movie_*",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_series_20",
+      "title": "T 1_series_20",
+      "number": 1,
+      "alias": "1_series_20",
+      "censored": 0,
+      "type": "series",
+      "profileId": 1
+     },
+     {
+      "id": "2_movie_13",
+      "title": "T 2_movie_13",
+      "number": 1,
+      "alias": "2_movie_13",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 2
+     }
+    ],
+    "genre_overrides": [],
+    "content_overrides": [
+     {
+      "item_key": "movie_1",
+      "item_type": "movie",
+      "display_name": "Alpha (renamed)",
+      "hidden": 0,
+      "target_category_id": null,
+      "original_category_id": null,
+      "sort_order": null
+     },
+     {
+      "item_key": "movie_2",
+      "item_type": "movie",
+      "display_name": null,
+      "hidden": 1,
+      "target_category_id": null,
+      "original_category_id": null,
+      "sort_order": null
+     },
+     {
+      "item_key": "movie_3",
+      "item_type": "movie",
+      "display_name": null,
+      "hidden": 0,
+      "target_category_id": "12",
+      "original_category_id": "10",
+      "sort_order": null
+     },
+     {
+      "item_key": "movie_4",
+      "item_type": "movie",
+      "display_name": "",
+      "hidden": 0,
+      "target_category_id": null,
+      "original_category_id": null,
+      "sort_order": null
+     }
+    ],
+    "catalog_changes": [
+     {
+      "seq": 1,
+      "tbl": "list",
+      "key": "vod_streams_10"
+     },
+     {
+      "seq": 2,
+      "tbl": "list",
+      "key": "vod_streams_11"
+     },
+     {
+      "seq": 3,
+      "tbl": "list",
+      "key": "vod_streams_12"
+     },
+     {
+      "seq": 4,
+      "tbl": "list",
+      "key": "vod_streams_13"
+     },
+     {
+      "seq": 5,
+      "tbl": "list",
+      "key": "series_list_20"
+     }
+    ],
+    "xtream_cache": [
+     {
+      "key": "series_list_20",
+      "value": "[{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"},{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}]"
+     },
+     {
+      "key": "vod_streams_10",
+      "value": "[{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"},{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_11",
+      "value": "[{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_12",
+      "value": "[{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}]"
+     },
+     {
+      "key": "vod_streams_13",
+      "value": "[{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     }
+    ]
+   },
+   "length": 7,
+   "pages": [
+    {
+     "offset": 0,
+     "count": 14,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha (renamed)\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":1,\"name\":\"Alpha (renamed)\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}"
+     ]
+    },
+    {
+     "offset": 0,
+     "count": 3,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha (renamed)\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 3,
+     "count": 3,
+     "items": [
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":1,\"name\":\"Alpha (renamed)\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 8,
+     "count": 14,
+     "items": []
+    },
+    {
+     "offset": 100,
+     "count": 14,
+     "items": []
+    }
+   ]
+  },
+  {
+   "name": "moved in",
+   "active": 1,
+   "type": "movie",
+   "tables": {
+    "genres": [
+     {
+      "id": "1_movie_10",
+      "title": "T 1_movie_10",
+      "number": 1,
+      "alias": "1_movie_10",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_11",
+      "title": "T 1_movie_11",
+      "number": 1,
+      "alias": "1_movie_11",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_12",
+      "title": "T 1_movie_12",
+      "number": 1,
+      "alias": "1_movie_12",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_*",
+      "title": "T 1_movie_*",
+      "number": 1,
+      "alias": "1_movie_*",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_series_20",
+      "title": "T 1_series_20",
+      "number": 1,
+      "alias": "1_series_20",
+      "censored": 0,
+      "type": "series",
+      "profileId": 1
+     },
+     {
+      "id": "2_movie_13",
+      "title": "T 2_movie_13",
+      "number": 1,
+      "alias": "2_movie_13",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 2
+     }
+    ],
+    "genre_overrides": [],
+    "content_overrides": [
+     {
+      "item_key": "movie_9",
+      "item_type": "movie",
+      "display_name": "Iota in",
+      "hidden": 0,
+      "target_category_id": "*",
+      "original_category_id": "13",
+      "sort_order": null
+     },
+     {
+      "item_key": "movie_8",
+      "item_type": "movie",
+      "display_name": null,
+      "hidden": 0,
+      "target_category_id": "*",
+      "original_category_id": "12",
+      "sort_order": null
+     },
+     {
+      "item_key": "movie_77",
+      "item_type": "movie",
+      "display_name": null,
+      "hidden": 0,
+      "target_category_id": "*",
+      "original_category_id": "13",
+      "sort_order": null
+     }
+    ],
+    "catalog_changes": [
+     {
+      "seq": 1,
+      "tbl": "list",
+      "key": "vod_streams_10"
+     },
+     {
+      "seq": 2,
+      "tbl": "list",
+      "key": "vod_streams_11"
+     },
+     {
+      "seq": 3,
+      "tbl": "list",
+      "key": "vod_streams_12"
+     },
+     {
+      "seq": 4,
+      "tbl": "list",
+      "key": "vod_streams_13"
+     },
+     {
+      "seq": 5,
+      "tbl": "list",
+      "key": "series_list_20"
+     }
+    ],
+    "xtream_cache": [
+     {
+      "key": "series_list_20",
+      "value": "[{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"},{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}]"
+     },
+     {
+      "key": "vod_streams_10",
+      "value": "[{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"},{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_11",
+      "value": "[{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_12",
+      "value": "[{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}]"
+     },
+     {
+      "key": "vod_streams_13",
+      "value": "[{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     }
+    ]
+   },
+   "length": 10,
+   "pages": [
+    {
+     "offset": 0,
+     "count": 14,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}",
+      "{\"num\":9,\"name\":\"Iota in\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"id\":\"9\"}"
+     ]
+    },
+    {
+     "offset": 0,
+     "count": 3,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 3,
+     "count": 3,
+     "items": [
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 8,
+     "count": 14,
+     "items": [
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}",
+      "{\"num\":9,\"name\":\"Iota in\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"id\":\"9\"}"
+     ]
+    },
+    {
+     "offset": 100,
+     "count": 14,
+     "items": []
+    }
+   ]
+  },
+  {
+   "name": "ordered",
+   "active": 1,
+   "type": "movie",
+   "tables": {
+    "genres": [
+     {
+      "id": "1_movie_10",
+      "title": "T 1_movie_10",
+      "number": 1,
+      "alias": "1_movie_10",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_11",
+      "title": "T 1_movie_11",
+      "number": 1,
+      "alias": "1_movie_11",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_12",
+      "title": "T 1_movie_12",
+      "number": 1,
+      "alias": "1_movie_12",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_*",
+      "title": "T 1_movie_*",
+      "number": 1,
+      "alias": "1_movie_*",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_series_20",
+      "title": "T 1_series_20",
+      "number": 1,
+      "alias": "1_series_20",
+      "censored": 0,
+      "type": "series",
+      "profileId": 1
+     },
+     {
+      "id": "2_movie_13",
+      "title": "T 2_movie_13",
+      "number": 1,
+      "alias": "2_movie_13",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 2
+     }
+    ],
+    "genre_overrides": [],
+    "content_overrides": [
+     {
+      "item_key": "movie_6",
+      "item_type": "movie",
+      "display_name": null,
+      "hidden": 0,
+      "target_category_id": null,
+      "original_category_id": null,
+      "sort_order": 0
+     },
+     {
+      "item_key": "movie_1",
+      "item_type": "movie",
+      "display_name": null,
+      "hidden": 0,
+      "target_category_id": null,
+      "original_category_id": null,
+      "sort_order": 5
+     },
+     {
+      "item_key": "movie_3",
+      "item_type": "movie",
+      "display_name": "Gamma 5",
+      "hidden": 0,
+      "target_category_id": null,
+      "original_category_id": null,
+      "sort_order": 5
+     },
+     {
+      "item_key": "movie_7",
+      "item_type": "movie",
+      "display_name": null,
+      "hidden": 1,
+      "target_category_id": null,
+      "original_category_id": null,
+      "sort_order": -2
+     }
+    ],
+    "catalog_changes": [
+     {
+      "seq": 1,
+      "tbl": "list",
+      "key": "vod_streams_10"
+     },
+     {
+      "seq": 2,
+      "tbl": "list",
+      "key": "vod_streams_11"
+     },
+     {
+      "seq": 3,
+      "tbl": "list",
+      "key": "vod_streams_12"
+     },
+     {
+      "seq": 4,
+      "tbl": "list",
+      "key": "vod_streams_13"
+     },
+     {
+      "seq": 5,
+      "tbl": "list",
+      "key": "series_list_20"
+     }
+    ],
+    "xtream_cache": [
+     {
+      "key": "series_list_20",
+      "value": "[{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"},{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}]"
+     },
+     {
+      "key": "vod_streams_10",
+      "value": "[{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"},{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_11",
+      "value": "[{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_12",
+      "value": "[{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}]"
+     },
+     {
+      "key": "vod_streams_13",
+      "value": "[{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     }
+    ]
+   },
+   "length": 8,
+   "pages": [
+    {
+     "offset": 0,
+     "count": 14,
+     "items": [
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":3,\"name\":\"Gamma 5\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}"
+     ]
+    },
+    {
+     "offset": 0,
+     "count": 3,
+     "items": [
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":3,\"name\":\"Gamma 5\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 3,
+     "count": 3,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 8,
+     "count": 14,
+     "items": []
+    },
+    {
+     "offset": 100,
+     "count": 14,
+     "items": []
+    }
+   ]
+  },
+  {
+   "name": "other type's overrides",
+   "active": 1,
+   "type": "movie",
+   "tables": {
+    "genres": [
+     {
+      "id": "1_movie_10",
+      "title": "T 1_movie_10",
+      "number": 1,
+      "alias": "1_movie_10",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_11",
+      "title": "T 1_movie_11",
+      "number": 1,
+      "alias": "1_movie_11",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_12",
+      "title": "T 1_movie_12",
+      "number": 1,
+      "alias": "1_movie_12",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_*",
+      "title": "T 1_movie_*",
+      "number": 1,
+      "alias": "1_movie_*",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_series_20",
+      "title": "T 1_series_20",
+      "number": 1,
+      "alias": "1_series_20",
+      "censored": 0,
+      "type": "series",
+      "profileId": 1
+     },
+     {
+      "id": "2_movie_13",
+      "title": "T 2_movie_13",
+      "number": 1,
+      "alias": "2_movie_13",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 2
+     }
+    ],
+    "genre_overrides": [],
+    "content_overrides": [
+     {
+      "item_key": "series_101",
+      "item_type": "series",
+      "display_name": "S",
+      "hidden": 0,
+      "target_category_id": null,
+      "original_category_id": null,
+      "sort_order": null
+     },
+     {
+      "item_key": "movie_5",
+      "item_type": "series",
+      "display_name": null,
+      "hidden": 1,
+      "target_category_id": null,
+      "original_category_id": null,
+      "sort_order": null
+     }
+    ],
+    "catalog_changes": [
+     {
+      "seq": 1,
+      "tbl": "list",
+      "key": "vod_streams_10"
+     },
+     {
+      "seq": 2,
+      "tbl": "list",
+      "key": "vod_streams_11"
+     },
+     {
+      "seq": 3,
+      "tbl": "list",
+      "key": "vod_streams_12"
+     },
+     {
+      "seq": 4,
+      "tbl": "list",
+      "key": "vod_streams_13"
+     },
+     {
+      "seq": 5,
+      "tbl": "list",
+      "key": "series_list_20"
+     }
+    ],
+    "xtream_cache": [
+     {
+      "key": "series_list_20",
+      "value": "[{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"},{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}]"
+     },
+     {
+      "key": "vod_streams_10",
+      "value": "[{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"},{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_11",
+      "value": "[{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_12",
+      "value": "[{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}]"
+     },
+     {
+      "key": "vod_streams_13",
+      "value": "[{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     }
+    ]
+   },
+   "length": 9,
+   "pages": [
+    {
+     "offset": 0,
+     "count": 14,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}"
+     ]
+    },
+    {
+     "offset": 0,
+     "count": 3,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 3,
+     "count": 3,
+     "items": [
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 8,
+     "count": 14,
+     "items": [
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}"
+     ]
+    },
+    {
+     "offset": 100,
+     "count": 14,
+     "items": []
+    }
+   ]
+  },
+  {
+   "name": "no active profile",
+   "active": null,
+   "type": "movie",
+   "tables": {
+    "genres": [
+     {
+      "id": "1_movie_10",
+      "title": "T 1_movie_10",
+      "number": 1,
+      "alias": "1_movie_10",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_11",
+      "title": "T 1_movie_11",
+      "number": 1,
+      "alias": "1_movie_11",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_12",
+      "title": "T 1_movie_12",
+      "number": 1,
+      "alias": "1_movie_12",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_*",
+      "title": "T 1_movie_*",
+      "number": 1,
+      "alias": "1_movie_*",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_series_20",
+      "title": "T 1_series_20",
+      "number": 1,
+      "alias": "1_series_20",
+      "censored": 0,
+      "type": "series",
+      "profileId": 1
+     },
+     {
+      "id": "2_movie_13",
+      "title": "T 2_movie_13",
+      "number": 1,
+      "alias": "2_movie_13",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 2
+     }
+    ],
+    "genre_overrides": [],
+    "content_overrides": [],
+    "catalog_changes": [
+     {
+      "seq": 1,
+      "tbl": "list",
+      "key": "vod_streams_10"
+     },
+     {
+      "seq": 2,
+      "tbl": "list",
+      "key": "vod_streams_11"
+     },
+     {
+      "seq": 3,
+      "tbl": "list",
+      "key": "vod_streams_12"
+     },
+     {
+      "seq": 4,
+      "tbl": "list",
+      "key": "vod_streams_13"
+     },
+     {
+      "seq": 5,
+      "tbl": "list",
+      "key": "series_list_20"
+     }
+    ],
+    "xtream_cache": [
+     {
+      "key": "series_list_20",
+      "value": "[{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"},{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}]"
+     },
+     {
+      "key": "vod_streams_10",
+      "value": "[{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"},{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_11",
+      "value": "[{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_12",
+      "value": "[{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}]"
+     },
+     {
+      "key": "vod_streams_13",
+      "value": "[{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     }
+    ]
+   },
+   "length": null,
+   "pages": []
+  },
+  {
+   "name": "other profile",
+   "active": 2,
+   "type": "movie",
+   "tables": {
+    "genres": [
+     {
+      "id": "1_movie_10",
+      "title": "T 1_movie_10",
+      "number": 1,
+      "alias": "1_movie_10",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_11",
+      "title": "T 1_movie_11",
+      "number": 1,
+      "alias": "1_movie_11",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_12",
+      "title": "T 1_movie_12",
+      "number": 1,
+      "alias": "1_movie_12",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_*",
+      "title": "T 1_movie_*",
+      "number": 1,
+      "alias": "1_movie_*",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_series_20",
+      "title": "T 1_series_20",
+      "number": 1,
+      "alias": "1_series_20",
+      "censored": 0,
+      "type": "series",
+      "profileId": 1
+     },
+     {
+      "id": "2_movie_13",
+      "title": "T 2_movie_13",
+      "number": 1,
+      "alias": "2_movie_13",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 2
+     }
+    ],
+    "genre_overrides": [],
+    "content_overrides": [],
+    "catalog_changes": [
+     {
+      "seq": 1,
+      "tbl": "list",
+      "key": "vod_streams_10"
+     },
+     {
+      "seq": 2,
+      "tbl": "list",
+      "key": "vod_streams_11"
+     },
+     {
+      "seq": 3,
+      "tbl": "list",
+      "key": "vod_streams_12"
+     },
+     {
+      "seq": 4,
+      "tbl": "list",
+      "key": "vod_streams_13"
+     },
+     {
+      "seq": 5,
+      "tbl": "list",
+      "key": "series_list_20"
+     }
+    ],
+    "xtream_cache": [
+     {
+      "key": "series_list_20",
+      "value": "[{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"},{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}]"
+     },
+     {
+      "key": "vod_streams_10",
+      "value": "[{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"},{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_11",
+      "value": "[{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_12",
+      "value": "[{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}]"
+     },
+     {
+      "key": "vod_streams_13",
+      "value": "[{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     }
+    ]
+   },
+   "length": 1,
+   "pages": [
+    {
+     "offset": 0,
+     "count": 14,
+     "items": [
+      "{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 0,
+     "count": 3,
+     "items": [
+      "{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 3,
+     "count": 3,
+     "items": []
+    },
+    {
+     "offset": 8,
+     "count": 14,
+     "items": []
+    },
+    {
+     "offset": 100,
+     "count": 14,
+     "items": []
+    }
+   ]
+  },
+  {
+   "name": "list written again, same",
+   "active": 1,
+   "type": "movie",
+   "tables": {
+    "genres": [
+     {
+      "id": "1_movie_10",
+      "title": "T 1_movie_10",
+      "number": 1,
+      "alias": "1_movie_10",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_11",
+      "title": "T 1_movie_11",
+      "number": 1,
+      "alias": "1_movie_11",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_12",
+      "title": "T 1_movie_12",
+      "number": 1,
+      "alias": "1_movie_12",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_*",
+      "title": "T 1_movie_*",
+      "number": 1,
+      "alias": "1_movie_*",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_series_20",
+      "title": "T 1_series_20",
+      "number": 1,
+      "alias": "1_series_20",
+      "censored": 0,
+      "type": "series",
+      "profileId": 1
+     },
+     {
+      "id": "2_movie_13",
+      "title": "T 2_movie_13",
+      "number": 1,
+      "alias": "2_movie_13",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 2
+     }
+    ],
+    "genre_overrides": [],
+    "content_overrides": [],
+    "catalog_changes": [
+     {
+      "seq": 1,
+      "tbl": "list",
+      "key": "vod_streams_10"
+     },
+     {
+      "seq": 2,
+      "tbl": "list",
+      "key": "vod_streams_11"
+     },
+     {
+      "seq": 3,
+      "tbl": "list",
+      "key": "vod_streams_12"
+     },
+     {
+      "seq": 4,
+      "tbl": "list",
+      "key": "vod_streams_13"
+     },
+     {
+      "seq": 5,
+      "tbl": "list",
+      "key": "series_list_20"
+     }
+    ],
+    "xtream_cache": [
+     {
+      "key": "series_list_20",
+      "value": "[{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"},{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}]"
+     },
+     {
+      "key": "vod_streams_10",
+      "value": "[{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"},{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_11",
+      "value": "[{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_12",
+      "value": "[{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}]"
+     },
+     {
+      "key": "vod_streams_13",
+      "value": "[{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     }
+    ]
+   },
+   "length": 9,
+   "pages": [
+    {
+     "offset": 0,
+     "count": 14,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":1,\"name\":\"Alpha again\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}"
+     ]
+    },
+    {
+     "offset": 0,
+     "count": 3,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 3,
+     "count": 3,
+     "items": [
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":6,\"name\":\"Zeta\",\"stream_type\":\"movie\",\"stream_id\":6,\"stream_icon\":\"http://portal.invalid/6.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 8,
+     "count": 14,
+     "items": [
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}"
+     ]
+    },
+    {
+     "offset": 100,
+     "count": 14,
+     "items": []
+    }
+   ]
+  },
+  {
+   "name": "list changed",
+   "active": 1,
+   "type": "movie",
+   "tables": {
+    "genres": [
+     {
+      "id": "1_movie_10",
+      "title": "T 1_movie_10",
+      "number": 1,
+      "alias": "1_movie_10",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_11",
+      "title": "T 1_movie_11",
+      "number": 1,
+      "alias": "1_movie_11",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_12",
+      "title": "T 1_movie_12",
+      "number": 1,
+      "alias": "1_movie_12",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_movie_*",
+      "title": "T 1_movie_*",
+      "number": 1,
+      "alias": "1_movie_*",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 1
+     },
+     {
+      "id": "1_series_20",
+      "title": "T 1_series_20",
+      "number": 1,
+      "alias": "1_series_20",
+      "censored": 0,
+      "type": "series",
+      "profileId": 1
+     },
+     {
+      "id": "2_movie_13",
+      "title": "T 2_movie_13",
+      "number": 1,
+      "alias": "2_movie_13",
+      "censored": 0,
+      "type": "movie",
+      "profileId": 2
+     }
+    ],
+    "genre_overrides": [],
+    "content_overrides": [],
+    "catalog_changes": [
+     {
+      "seq": 1,
+      "tbl": "list",
+      "key": "vod_streams_10"
+     },
+     {
+      "seq": 3,
+      "tbl": "list",
+      "key": "vod_streams_12"
+     },
+     {
+      "seq": 4,
+      "tbl": "list",
+      "key": "vod_streams_13"
+     },
+     {
+      "seq": 5,
+      "tbl": "list",
+      "key": "series_list_20"
+     },
+     {
+      "seq": 36,
+      "tbl": "list",
+      "key": "vod_streams_11"
+     }
+    ],
+    "xtream_cache": [
+     {
+      "key": "series_list_20",
+      "value": "[{\"num\":1,\"name\":\"Show One\",\"series_id\":101,\"cover\":\"http://portal.invalid/s.jpg\"},{\"num\":2,\"name\":\"Show Two\",\"series_id\":102}]"
+     },
+     {
+      "key": "vod_streams_10",
+      "value": "[{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"},{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_11",
+      "value": "[{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":60,\"name\":\"New\",\"stream_type\":\"movie\",\"stream_id\":60,\"stream_icon\":\"http://portal.invalid/60.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     },
+     {
+      "key": "vod_streams_12",
+      "value": "[{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"},{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}]"
+     },
+     {
+      "key": "vod_streams_13",
+      "value": "[{\"num\":9,\"name\":\"Iota (not listed)\",\"stream_type\":\"movie\",\"stream_id\":9,\"stream_icon\":\"http://portal.invalid/9.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}]"
+     }
+    ]
+   },
+   "length": 8,
+   "pages": [
+    {
+     "offset": 0,
+     "count": 14,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":60,\"name\":\"New\",\"stream_type\":\"movie\",\"stream_id\":60,\"stream_icon\":\"http://portal.invalid/60.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}"
+     ]
+    },
+    {
+     "offset": 0,
+     "count": 3,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 3,
+     "count": 3,
+     "items": [
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":5,\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":60,\"name\":\"New\",\"stream_type\":\"movie\",\"stream_id\":60,\"stream_icon\":\"http://portal.invalid/60.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 8,
+     "count": 14,
+     "items": []
+    },
+    {
+     "offset": 100,
+     "count": 14,
+     "items": []
+    }
+   ]
+  }
+ ]
+}

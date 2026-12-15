@@ -43,7 +43,7 @@ fn json(v: &Sql) -> Option<Value> {
 }
 
 /// JavaScript's truthiness of a stored value.
-fn truthy(v: &Sql) -> bool {
+pub(crate) fn truthy(v: &Sql) -> bool {
     match v {
         Sql::Null => false,
         Sql::Integer(n) => *n != 0,
@@ -54,7 +54,7 @@ fn truthy(v: &Sql) -> bool {
 }
 
 /// storage.ts readGenres: "1_movie_42" and "movie_42" are category 42.
-fn strip_id<'a>(id: &'a str, kind: &str) -> &'a str {
+pub(crate) fn strip_id<'a>(id: &'a str, kind: &str) -> &'a str {
     let digits = id.bytes().take_while(u8::is_ascii_digit).count();
     let id = match id[digits..].strip_prefix('_') {
         Some(rest) if digits > 0 => rest
@@ -69,7 +69,7 @@ fn strip_id<'a>(id: &'a str, kind: &str) -> &'a str {
 }
 
 /// A sort order as overrides.ts sortByOrder reads it: absent or null is last.
-fn order(v: &Sql) -> Option<f64> {
+pub(crate) fn order(v: &Sql) -> Option<f64> {
     match v {
         Sql::Null => Some(f64::INFINITY),
         Sql::Integer(n) => Some(*n as f64),
@@ -86,7 +86,7 @@ struct Override {
 }
 
 /// The active profile's id, as overrides.ts and storage.ts read it.
-fn active_profile(conn: &Connection) -> Option<Option<i64>> {
+pub(crate) fn active_profile(conn: &Connection) -> Option<Option<i64>> {
     conn.query_row(
         "SELECT id FROM config_profiles WHERE isActive = 1 LIMIT 1",
         [],
