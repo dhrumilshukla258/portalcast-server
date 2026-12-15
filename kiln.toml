@@ -55,4 +55,4 @@ path = ["${toolchain.node}/bin"]
 rustc_cache = true
 build = "cargo build --release --locked"
 test.host = "cargo test --locked --no-fail-fast"
-outputs = ["target/release/portalcast"]
+outputs = ["target/release/portalcast", "target/release/portalcast.dwp"]
