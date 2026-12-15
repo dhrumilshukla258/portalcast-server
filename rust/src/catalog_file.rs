@@ -1,9 +1,15 @@
 //! The catalog snapshot file Node writes (src/content/catalog/format.ts, built by builder.ts),
-//! read as Node's reader (snapshot.ts) reads it, without holding it: only the header (where
-//! each section lies) is kept in memory. Every value is read from the file when asked for,
-//! with positional reads (one per value, or one per range), so the operating system's file
-//! cache keeps what is used often; it is shared, and given back when memory is short. The
-//! file is checked once when opened. rust/tests/cases/catalog-file.json is recorded from
+//! read as Node's reader (snapshot.ts) reads it, in three tiers (owner, 2026-12-15: memory
+//! decided by use):
+//! 1. resident: the sections named in `Tiers::resident` (search tables, sorted ids, ranking
+//!    columns) are read into memory when the file is opened;
+//! 2. cached: other reads go through a cache of 16 KB file blocks, capped at
+//!    `Tiers::cache_bytes`, which drops the least recently used block when full; what people
+//!    open stays, the rest goes;
+//! 3. the file: positional reads (no shared cursor), so the operating system's file cache
+//!    keeps what is used; it is shared, and given back when memory is short.
+//!
+//! The file is checked once when opened. rust/tests/cases/catalog-file.json is recorded from
 //! Node's reader.
 //!
 //! File: "PCCAT01\n" | header length (u32 LE) | header JSON | sections, 8-byte aligned, little
@@ -14,9 +20,10 @@
 #![allow(dead_code)]
 
 use sha1::{Digest, Sha1};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::path::Path;
+use std::sync::Mutex;
 
 const MAGIC: &[u8; 8] = b"PCCAT01\n";
 /// format.ts FORMAT.
@@ -25,6 +32,69 @@ const FORMAT: i64 = 2;
 const INT_NULL: i32 = i32::MIN;
 /// The checksum is computed over pieces this size, so the file is never held whole.
 const PIECE: usize = 1 << 20;
+/// The cache's unit: reads are served from whole blocks this size, aligned in the file.
+const BLOCK: u64 = 16 << 10;
+
+/// What is held in memory: the sections read whole when opened, and the cache's cap.
+#[derive(Clone, Debug, Default)]
+pub struct Tiers {
+    /// Section names; a name ending in `*` names every section starting with the rest.
+    pub resident: Vec<String>,
+    /// The block cache's cap in bytes; 0 turns it off.
+    pub cache_bytes: usize,
+}
+
+/// The block cache's counters, for Admin.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CacheStats {
+    pub hits: u64,
+    pub misses: u64,
+    /// Bytes held now.
+    pub held: usize,
+    pub cap: usize,
+}
+
+/// File blocks by block number, least recently used first in `order`.
+#[derive(Default)]
+struct Cache {
+    blocks: HashMap<u64, (Box<[u8]>, u64)>,
+    /// Use tick -> block number.
+    order: BTreeMap<u64, u64>,
+    tick: u64,
+    stats: CacheStats,
+}
+
+impl Cache {
+    /// Block `n`, marked as just used.
+    fn get(&mut self, n: u64) -> Option<&[u8]> {
+        self.tick += 1;
+        let tick = self.tick;
+        let (_, used) = self.blocks.get_mut(&n)?;
+        self.order.remove(used);
+        self.order.insert(tick, n);
+        *used = tick;
+        self.blocks.get(&n).map(|(b, _)| &b[..])
+    }
+
+    /// Keeps block `n`, dropping the least recently used ones past the cap.
+    fn put(&mut self, n: u64, bytes: Box<[u8]>) {
+        if bytes.len() > self.stats.cap {
+            return;
+        }
+        while self.stats.held + bytes.len() > self.stats.cap {
+            let Some((_, old)) = self.order.pop_first() else {
+                break;
+            };
+            if let Some((b, _)) = self.blocks.remove(&old) {
+                self.stats.held -= b.len();
+            }
+        }
+        self.tick += 1;
+        self.stats.held += bytes.len();
+        self.order.insert(self.tick, n);
+        self.blocks.insert(n, (bytes, self.tick));
+    }
+}
 
 /// A section's element type: its typed array in Node.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,6 +174,11 @@ fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
 
 pub struct CatalogFile {
     file: File,
+    size: u64,
+    /// Tier 1: resident sections' bytes by their offset in the file.
+    resident: BTreeMap<u64, Box<[u8]>>,
+    /// Tier 2.
+    cache: Mutex<Cache>,
     pub version: i64,
     pub built_at: String,
     pub counts: serde_json::Map<String, serde_json::Value>,
@@ -117,8 +192,9 @@ pub struct CatalogFile {
 }
 
 impl CatalogFile {
-    /// Opens and checks a snapshot file; Err names what is wrong (Node rebuilds on any).
-    pub fn open(path: &Path) -> Result<CatalogFile, String> {
+    /// Opens and checks a snapshot file, holding what `tiers` names; Err names what is wrong
+    /// (Node rebuilds on any).
+    pub fn open(path: &Path, tiers: &Tiers) -> Result<CatalogFile, String> {
         let file = File::open(path).map_err(|e| format!("cannot open: {e}"))?;
         let size = file.metadata().map_err(|e| e.to_string())?.len();
         let mut head = [0u8; 12];
@@ -143,6 +219,13 @@ impl CatalogFile {
         let mut hash = Sha1::new();
         let mut buf = vec![0u8; PIECE];
         let mut sections = HashMap::new();
+        let mut resident = BTreeMap::new();
+        let wanted = |name: &str| {
+            tiers.resident.iter().any(|r| match r.strip_suffix('*') {
+                Some(prefix) => name.starts_with(prefix),
+                None => r == name,
+            })
+        };
         for s in listed {
             let name = s["name"].as_str().ok_or("a section without a name")?;
             let type_name = s["type"].as_str().ok_or("a section without a type")?;
@@ -156,12 +239,19 @@ impl CatalogFile {
             if offset.checked_add(bytes).is_none_or(|end| end > size) {
                 return Err(format!("section {name} past the end of the file"));
             }
-            let mut done = 0u64;
-            while done < bytes {
-                let n = PIECE.min((bytes - done) as usize);
-                read_at(&file, &mut buf[..n], offset + done).map_err(|e| e.to_string())?;
-                hash.update(&buf[..n]);
-                done += n as u64;
+            if wanted(name) && bytes > 0 {
+                let mut held = vec![0u8; bytes as usize];
+                read_at(&file, &mut held, offset).map_err(|e| e.to_string())?;
+                hash.update(&held);
+                resident.insert(offset, held.into_boxed_slice());
+            } else {
+                let mut done = 0u64;
+                while done < bytes {
+                    let n = PIECE.min((bytes - done) as usize);
+                    read_at(&file, &mut buf[..n], offset + done).map_err(|e| e.to_string())?;
+                    hash.update(&buf[..n]);
+                    done += n as u64;
+                }
             }
             sections.insert(
                 name.to_string(),
@@ -193,6 +283,15 @@ impl CatalogFile {
         };
         let mut cat = CatalogFile {
             file,
+            size,
+            resident,
+            cache: Mutex::new(Cache {
+                stats: CacheStats {
+                    cap: tiers.cache_bytes,
+                    ..CacheStats::default()
+                },
+                ..Cache::default()
+            }),
             version: header["version"].as_i64().ok_or("no version")?,
             built_at: header["builtAt"].as_str().unwrap_or_default().to_string(),
             counts: header["counts"].as_object().cloned().unwrap_or_default(),
@@ -210,6 +309,58 @@ impl CatalogFile {
         Ok(cat)
     }
 
+    /// Fills `buf` from the file at `offset`: from a resident section, else from cached blocks,
+    /// else from the file (keeping the blocks read).
+    fn read(&self, buf: &mut [u8], offset: u64) -> Result<(), String> {
+        let end = offset
+            .checked_add(buf.len() as u64)
+            .filter(|&e| e <= self.size)
+            .ok_or("a read past the end of the file")?;
+        if let Some((&at, held)) = self.resident.range(..=offset).next_back() {
+            if end <= at + held.len() as u64 {
+                let from = (offset - at) as usize;
+                buf.copy_from_slice(&held[from..from + buf.len()]);
+                return Ok(());
+            }
+        }
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.stats.cap == 0 {
+            drop(cache);
+            return read_at(&self.file, buf, offset).map_err(|e| e.to_string());
+        }
+        let mut done = 0usize;
+        while done < buf.len() {
+            let at = offset + done as u64;
+            let n = at / BLOCK;
+            let within = (at - n * BLOCK) as usize;
+            // Copies what `buf` still needs from a block; how many bytes.
+            let take = |block: &[u8], buf: &mut [u8], done: usize| {
+                let k = (block.len() - within).min(buf.len() - done);
+                buf[done..done + k].copy_from_slice(&block[within..within + k]);
+                k
+            };
+            if let Some(block) = cache.get(n) {
+                let k = take(block, buf, done);
+                cache.stats.hits += 1;
+                done += k;
+                continue;
+            }
+            cache.stats.misses += 1;
+            let start = n * BLOCK;
+            let mut block = vec![0u8; BLOCK.min(self.size - start) as usize];
+            read_at(&self.file, &mut block, start).map_err(|e| e.to_string())?;
+            let k = take(&block, buf, done);
+            done += k;
+            cache.put(n, block.into_boxed_slice());
+        }
+        Ok(())
+    }
+
+    /// The block cache's counters.
+    pub fn cache_stats(&self) -> CacheStats {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).stats
+    }
+
     /// A section by name.
     pub fn section(&self, name: &str) -> Result<Section, String> {
         self.sections
@@ -225,7 +376,7 @@ impl CatalogFile {
         }
         let w = s.kind.width();
         let mut buf = vec![0u8; (to - from) * w];
-        read_at(&self.file, &mut buf, s.offset + (from * w) as u64).map_err(|e| e.to_string())?;
+        self.read(&mut buf, s.offset + (from * w) as u64)?;
         Ok(buf)
     }
 
@@ -268,7 +419,7 @@ impl CatalogFile {
         let from = (start - base).min(stored);
         let to = next.saturating_sub(base).min(stored).max(from);
         let mut buf = vec![0u8; (to - from) as usize];
-        read_at(&self.file, &mut buf, offset + from).map_err(|e| e.to_string())?;
+        self.read(&mut buf, offset + from)?;
         Ok(Some(match String::from_utf8(buf) {
             Ok(s) => s,
             Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
@@ -324,11 +475,14 @@ impl CatalogFile {
         })
     }
 
-    /// Memory this holds beyond the file: the header's section list.
+    /// Memory this holds beyond the file: the header's section list, the resident sections
+    /// and the cached blocks.
     pub fn held(&self) -> usize {
         self.sections.len() * (std::mem::size_of::<Section>() + 48)
             + self.pool.len() * 16
             + std::mem::size_of::<CatalogFile>()
+            + self.resident.values().map(|b| b.len()).sum::<usize>()
+            + self.cache_stats().held
     }
 }
 
@@ -346,10 +500,63 @@ mod tests {
         (file, data)
     }
 
+    /// Every tier gives Node's answers: the file alone, all of it resident, a resident pool
+    /// with the rest cached, and the cache alone.
     #[test]
     fn reads_what_node_reads() {
         let (file, want) = cases();
-        let cat = CatalogFile::open(&file).unwrap();
+        let tiers = [
+            Tiers::default(),
+            Tiers {
+                resident: vec!["*".into()],
+                cache_bytes: 0,
+            },
+            Tiers {
+                resident: vec!["pool.*".into(), "copy.byId".into()],
+                cache_bytes: 1 << 20,
+            },
+            Tiers {
+                resident: vec![],
+                cache_bytes: 1 << 20,
+            },
+        ];
+        for t in &tiers {
+            let cat = CatalogFile::open(&file, t).unwrap();
+            reads_as_node(&cat, &want);
+            let stats = cat.cache_stats();
+            assert!(stats.held <= stats.cap, "{t:?}: {stats:?}");
+            if t.cache_bytes > 0 {
+                assert!(stats.hits > stats.misses, "{t:?}: {stats:?}");
+            } else {
+                assert_eq!(stats.hits + stats.misses, 0, "{t:?}");
+            }
+        }
+        let all = CatalogFile::open(&file, &tiers[1]).unwrap();
+        assert!(all.held() >= std::fs::metadata(&file).unwrap().len() as usize / 2);
+    }
+
+    /// The cache keeps the most recently used blocks within its cap.
+    #[test]
+    fn the_cache_drops_the_least_recently_used() {
+        let mut c = Cache::default();
+        c.stats.cap = 30;
+        c.put(1, vec![1; 10].into());
+        c.put(2, vec![2; 10].into());
+        c.put(3, vec![3; 10].into());
+        assert!(c.get(1).is_some()); // 1 is now the most recent
+        c.put(4, vec![4; 10].into()); // drops 2
+        assert!(c.get(2).is_none());
+        assert_eq!(c.get(1), Some(&[1u8; 10][..]));
+        assert!(c.get(3).is_some() && c.get(4).is_some());
+        assert_eq!(c.stats.held, 30);
+        c.put(5, vec![5; 25].into()); // drops the oldest until it fits: 1, 3 and 4
+        assert_eq!(c.stats.held, 25);
+        assert_eq!(c.blocks.len(), 1);
+        c.put(6, vec![6; 31].into()); // larger than the cap: not kept
+        assert!(c.get(6).is_none() && c.get(5).is_some());
+    }
+
+    fn reads_as_node(cat: &CatalogFile, want: &Value) {
         assert_eq!(Some(cat.version), want["version"].as_i64());
         assert_eq!(cat.built_at, want["builtAt"].as_str().unwrap());
         assert_eq!(Value::Object(cat.counts.clone()), want["counts"]);
@@ -387,6 +594,7 @@ mod tests {
             }
         }
         assert_eq!(cat.text_count(), want["strings"].as_array().unwrap().len());
+        assert!(cat.text(u32::MAX).is_err());
     }
 
     #[test]
@@ -398,7 +606,7 @@ mod tests {
         let try_with = |bytes: &[u8]| {
             let path = dir.join("snapshot-2.bin");
             std::fs::write(&path, bytes).unwrap();
-            CatalogFile::open(&path).err()
+            CatalogFile::open(&path, &Tiers::default()).err()
         };
         // One byte of a section changed (a text in the pool, which stays on disk).
         let len = u32::from_le_bytes(good[8..12].try_into().unwrap()) as usize;
@@ -443,7 +651,17 @@ mod tests {
         )
         .unwrap();
         let t0 = std::time::Instant::now();
-        let cat = CatalogFile::open(Path::new(&file)).unwrap();
+        let tiers = Tiers {
+            resident: std::env::var("PC_CATALOG_RESIDENT")
+                .unwrap_or_default()
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect(),
+            cache_bytes: std::env::var("PC_CATALOG_CACHE_MB")
+                .map_or(0, |v| v.parse::<usize>().unwrap() << 20),
+        };
+        let cat = CatalogFile::open(Path::new(&file), &tiers).unwrap();
         let opened = t0.elapsed();
         let t1 = std::time::Instant::now();
         let strings = sample["strings"].as_object().unwrap();
@@ -468,11 +686,12 @@ mod tests {
             );
         }
         eprintln!(
-            "opened in {opened:?}, {} KB held; {} texts in {texts:?}; {} copies in {:?}",
+            "opened in {opened:?}, {} KB held; {} texts in {texts:?}; {} copies in {:?}; {:?}",
             cat.held() / 1024,
             strings.len(),
             copies.len(),
-            t2.elapsed()
+            t2.elapsed(),
+            cat.cache_stats()
         );
     }
 }
