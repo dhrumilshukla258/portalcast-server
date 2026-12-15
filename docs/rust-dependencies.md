@@ -28,12 +28,10 @@ keeps `panic = "unwind"`, so a panic ends one request, not the process (every lo
 poisoning). The target CPU stays generic: the image is public. A release build takes about 2 min
 on kiln (it was seconds with incremental builds); `cargo test` is unaffected.
 
-Local builds (Windows, Git Bash): `sh /f/Projects/portalcast/setup-rust.sh` once, then
-`. /f/Projects/portalcast/env-rust.sh` in a shell. Rust, Zig (the C compiler and linker) and the
-build output stay under `F:\Projects\portalcast\.cache\rust`. Before committing:
-`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`,
-`cargo-zigbuild clippy --locked --target x86_64-unknown-linux-musl --all-targets -- -D warnings`
-(the Unix-only code) and `cargo test --locked` (needs `node` on PATH).
+Checks run on kiln only, never on a dev machine (shared baseline v1.1): commit, then
+`kiln submit portalcast-server rust-linux --test`. kiln.toml lists the steps (kiln runs no
+shell): the release build, `cargo test --locked --no-fail-fast`,
+`cargo clippy --locked --all-targets --keep-going -- -D warnings` and `cargo fmt --check`.
 
 Shared cases: where Rust ports a Node rule, a case file generated from the Node code itself sits in
 `rust/tests/cases/` and the Rust test checks every case (`hygiene.json` from

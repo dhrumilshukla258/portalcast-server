@@ -299,3 +299,12 @@ one unit, no incremental and `panic = "unwind"` (a server should survive one bad
 split into `portalcast.dwp` (a kiln output). kiln job 617 (rust-linux, glibc): 73 + 15 tests
 pass; release compile 2 m 10 s from cold; binary 7,178,168 bytes (job 555) -> 6,908,488 bytes,
 debug file 8,840,480 bytes. Memory and the GitHub image build time to be measured on beta.
+
+## Every check on kiln (2026-12-15, commits 79e1bb9, 42dbd68)
+
+Shared baseline v1.1: every build, check and test runs on kiln. kiln.toml's test steps became
+lists (a step is not run by a shell, so `&&` failed: jobs 638, 639): `linux` runs `npm test`
+then `npx tsc --noEmit`; `rust-linux` runs `cargo test`, clippy with `-D warnings` and
+`cargo fmt --check`. Jobs 640 (rust-linux: 73 + 15 tests, clippy and fmt clean, 36 s) and 642
+(linux: 156/156, tsc clean, 30 s) passed. The parity generators still run locally: they run
+Node code to record answers and compile nothing.
