@@ -231,5 +231,182 @@
    "index": -1,
    "columns": {}
   }
- ]
+ ],
+ "lists": {
+  "categories": [
+   {
+    "type": "movie",
+    "id": "10",
+    "start": 0,
+    "end": 5
+   },
+   {
+    "type": "movie",
+    "id": "11",
+    "start": 5,
+    "end": 5
+   },
+   {
+    "type": "series",
+    "id": "20",
+    "start": 5,
+    "end": 6
+   }
+  ],
+  "entries": [
+   {
+    "json": "{\"num\":1,\"name\":\"Zeta\",\"stream_id\":1,\"rating\":\"7.2\",\"nested\":{\"a\":[1,2]}}",
+    "id": "1",
+    "copy": 0,
+    "category": 0
+   },
+   {
+    "json": "{\"num\":2,\"name\":\"Alpha\",\"stream_id\":2,\"extra\":null}",
+    "id": "2",
+    "copy": 1,
+    "category": 0
+   },
+   {
+    "json": "null",
+    "id": "undefined",
+    "copy": -1,
+    "category": 0
+   },
+   {
+    "json": "[1,\"two\"]",
+    "id": "undefined",
+    "copy": -1,
+    "category": 0
+   },
+   {
+    "json": "{\"num\":3,\"name\":\"Not in meta\",\"stream_id\":42}",
+    "id": "42",
+    "copy": -1,
+    "category": 0
+   },
+   {
+    "json": "{\"name\":\"Ünïcödé 🎬\",\"series_id\":7}",
+    "id": "7",
+    "copy": 2,
+    "category": 2
+   }
+  ],
+  "lookups": [
+   {
+    "type": "movie",
+    "id": "1",
+    "entries": [
+     0
+    ]
+   },
+   {
+    "type": "movie",
+    "id": "2",
+    "entries": [
+     1
+    ]
+   },
+   {
+    "type": "movie",
+    "id": "undefined",
+    "entries": [
+     2,
+     3
+    ]
+   },
+   {
+    "type": "movie",
+    "id": "42",
+    "entries": [
+     4
+    ]
+   },
+   {
+    "type": "movie",
+    "id": "7",
+    "entries": []
+   },
+   {
+    "type": "movie",
+    "id": "",
+    "entries": []
+   },
+   {
+    "type": "movie",
+    "id": "0",
+    "entries": []
+   },
+   {
+    "type": "movie",
+    "id": "404",
+    "entries": []
+   },
+   {
+    "type": "movie",
+    "id": "7",
+    "entries": []
+   },
+   {
+    "type": "movie",
+    "id": "1",
+    "entries": [
+     0
+    ]
+   },
+   {
+    "type": "series",
+    "id": "1",
+    "entries": []
+   },
+   {
+    "type": "series",
+    "id": "2",
+    "entries": []
+   },
+   {
+    "type": "series",
+    "id": "undefined",
+    "entries": []
+   },
+   {
+    "type": "series",
+    "id": "42",
+    "entries": []
+   },
+   {
+    "type": "series",
+    "id": "7",
+    "entries": [
+     5
+    ]
+   },
+   {
+    "type": "series",
+    "id": "",
+    "entries": []
+   },
+   {
+    "type": "series",
+    "id": "0",
+    "entries": []
+   },
+   {
+    "type": "series",
+    "id": "404",
+    "entries": []
+   },
+   {
+    "type": "series",
+    "id": "7",
+    "entries": [
+     5
+    ]
+   },
+   {
+    "type": "series",
+    "id": "1",
+    "entries": []
+   }
+  ]
+ }
 }

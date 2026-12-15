@@ -142,6 +142,16 @@ impl Kind {
     }
 }
 
+/// A category list of the snapshot (snapshot.ts listCategory).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListCategory {
+    pub series: bool,
+    pub id: String,
+    /// Its entries: `start..end`.
+    pub start: usize,
+    pub end: usize,
+}
+
 /// Where a section lies in the file.
 #[derive(Clone, Copy, Debug)]
 pub struct Section {
@@ -475,6 +485,131 @@ impl CatalogFile {
         })
     }
 
+    // ── category lists (snapshot.ts list*) ──
+
+    /// Number of category lists (both types, in the order they were built).
+    pub fn list_category_count(&self) -> usize {
+        self.sections.get("list.type").map_or(0, |s| s.len)
+    }
+
+    /// Category list `c`: its type, category id and entry range.
+    pub fn list_category(&self, c: usize) -> Result<ListCategory, String> {
+        let start = self.section("list.start")?;
+        let bounds = self.nums(&start, c, c + 2)?;
+        Ok(ListCategory {
+            series: self.num(&self.section("list.type")?, c)? == 2.0,
+            id: self
+                .text(self.int(&self.section("list.catId")?, c)? as u32)?
+                .unwrap_or_default(),
+            start: bounds[0] as usize,
+            end: bounds[1] as usize,
+        })
+    }
+
+    /// The category list (index) holding entry `k`: binary search over the lists' starts.
+    pub fn list_category_of(&self, k: usize) -> Result<usize, String> {
+        let start = self.section("list.start")?;
+        let (mut lo, mut hi) = (0usize, start.len.saturating_sub(2));
+        while lo < hi {
+            let m = (lo + hi).div_ceil(2);
+            if self.int(&start, m)? <= k as i64 {
+                lo = m;
+            } else {
+                hi = m - 1;
+            }
+        }
+        Ok(lo)
+    }
+
+    /// Number of list entries (both types).
+    pub fn list_entry_count(&self) -> usize {
+        self.sections.get("list.itemCopy").map_or(0, |s| s.len)
+    }
+
+    /// The keys of entry shape `sh`, each written as `"key":`.
+    fn shape_keys(&self, sh: usize) -> Result<Vec<String>, String> {
+        let id = self.int(&self.section("list.shapes")?, sh)? as u32;
+        let text = self.text(id)?.unwrap_or_default();
+        let keys: Vec<String> =
+            serde_json::from_str(&text).map_err(|e| format!("entry shape {sh}: {e}"))?;
+        keys.iter()
+            .map(|k| serde_json::to_string(k).map(|k| k + ":"))
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())
+    }
+
+    /// snapshot.ts listItemJson: entry `k`'s JSON text, equal to JSON.stringify of the cached
+    /// entry (same keys, same order), rebuilt from its shape and pooled values.
+    pub fn list_item_json(&self, k: usize) -> Result<String, String> {
+        let sh = self.int(&self.section("list.itemShape")?, k)? as usize;
+        let off = self.nums(&self.section("list.valOff")?, k, k + 2)?;
+        let vals = self.section("list.vals")?;
+        let ids = self.nums(&vals, off[0] as usize, off[1] as usize)?;
+        let value = |id: f64| -> Result<String, String> {
+            Ok(self.text(id as u32)?.unwrap_or_else(|| "null".into()))
+        };
+        if sh == 0 {
+            return value(*ids.first().ok_or("an entry without its value")?);
+        }
+        let keys = self.shape_keys(sh)?;
+        let mut json = String::from("{");
+        for (j, &id) in ids.iter().enumerate() {
+            if j > 0 {
+                json.push(',');
+            }
+            json.push_str(keys.get(j).ok_or("an entry longer than its shape")?);
+            json.push_str(&value(id)?);
+        }
+        json.push('}');
+        Ok(json)
+    }
+
+    /// The copy (content_meta row) of entry `k`, or None when it has none yet.
+    pub fn list_item_copy(&self, k: usize) -> Result<Option<usize>, String> {
+        let c = self.int(&self.section("list.itemCopy")?, k)?;
+        Ok(usize::try_from(c).ok())
+    }
+
+    /// Entry `k`'s item id (stream_id / series_id) as text, as String(item.stream_id) gives it.
+    pub fn list_item_id(&self, k: usize) -> Result<Option<String>, String> {
+        self.text(self.int(&self.section("list.itemId")?, k)? as u32)
+    }
+
+    /// snapshot.ts listEntriesWithId: the entries of this type carrying this item id, in list
+    /// order (binary search over list.byItemId: type, then id in JavaScript's string order).
+    pub fn list_entries_with_id(&self, series: bool, id: &str) -> Result<Vec<usize>, String> {
+        let order = self.section("list.byItemId")?;
+        let types = self.section("list.type")?;
+        let want_type = if series { 2.0 } else { 1.0 };
+        let want: Vec<u16> = id.encode_utf16().collect();
+        let cmp = |k: usize| -> Result<std::cmp::Ordering, String> {
+            let t = self.num(&types, self.list_category_of(k)?)?;
+            if t != want_type {
+                return Ok(t.total_cmp(&want_type));
+            }
+            let have = self.list_item_id(k)?.unwrap_or_default();
+            Ok(have.encode_utf16().cmp(want.iter().copied()))
+        };
+        let (mut lo, mut hi) = (0usize, order.len);
+        while lo < hi {
+            let m = (lo + hi) / 2;
+            if cmp(self.int(&order, m)? as usize)? == std::cmp::Ordering::Less {
+                lo = m + 1;
+            } else {
+                hi = m;
+            }
+        }
+        let mut out = Vec::new();
+        for i in lo..order.len {
+            let k = self.int(&order, i)? as usize;
+            if cmp(k)? != std::cmp::Ordering::Equal {
+                break;
+            }
+            out.push(k);
+        }
+        Ok(out)
+    }
+
     /// Memory this holds beyond the file: the header's section list, the resident sections
     /// and the cached blocks.
     pub fn held(&self) -> usize {
@@ -595,6 +730,52 @@ mod tests {
         }
         assert_eq!(cat.text_count(), want["strings"].as_array().unwrap().len());
         assert!(cat.text(u32::MAX).is_err());
+
+        let lists = &want["lists"];
+        let categories = lists["categories"].as_array().unwrap();
+        assert_eq!(cat.list_category_count(), categories.len());
+        for (c, w) in categories.iter().enumerate() {
+            let got = cat.list_category(c).unwrap();
+            assert_eq!(got.series, w["type"] == "series", "list {c}");
+            assert_eq!(got.id, w["id"].as_str().unwrap(), "list {c}");
+            assert_eq!(got.start as u64, w["start"].as_u64().unwrap(), "list {c}");
+            assert_eq!(got.end as u64, w["end"].as_u64().unwrap(), "list {c}");
+        }
+        let entries = lists["entries"].as_array().unwrap();
+        assert_eq!(cat.list_entry_count(), entries.len());
+        for (k, w) in entries.iter().enumerate() {
+            assert_eq!(
+                cat.list_item_json(k).unwrap(),
+                w["json"].as_str().unwrap(),
+                "entry {k}"
+            );
+            assert_eq!(
+                cat.list_item_id(k).unwrap().as_deref(),
+                w["id"].as_str(),
+                "entry {k}"
+            );
+            assert_eq!(
+                cat.list_item_copy(k).unwrap().map_or(-1, |c| c as i64),
+                w["copy"].as_i64().unwrap(),
+                "entry {k}"
+            );
+            assert_eq!(
+                cat.list_category_of(k).unwrap() as u64,
+                w["category"].as_u64().unwrap(),
+                "entry {k}"
+            );
+        }
+        for w in lists["lookups"].as_array().unwrap() {
+            let id = w["id"].as_str().unwrap();
+            let got = cat.list_entries_with_id(w["type"] == "series", id).unwrap();
+            let expected: Vec<usize> = w["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_u64().unwrap() as usize)
+                .collect();
+            assert_eq!(got, expected, "{} {id}", w["type"]);
+        }
     }
 
     #[test]

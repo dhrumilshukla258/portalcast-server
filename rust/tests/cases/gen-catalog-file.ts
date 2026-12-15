@@ -2,7 +2,8 @@
 // builder (src/content/catalog/builder.ts, format.ts) from the shared test database
 // (test/fixtures/catalogDb.ts, 128-byte chunks so texts cross chunk ends), and
 // rust/tests/cases/catalog-file.json: what Node's reader (snapshot.ts) gives for it: every
-// pooled text, and each copy's index and columns. rust/src/catalog_file.rs must read the same.
+// pooled text, each copy's index and columns, and the category lists: each list's range,
+// each entry's JSON text, item id and copy, and the entries found by item id. rust/src/catalog_file.rs must read the same.
 // Run: npx tsx rust/tests/cases/gen-catalog-file.ts
 import fs from "fs";
 import os from "os";
@@ -35,6 +36,17 @@ async function main() {
     if (index >= 0) for (const c of COLUMNS) columns[c.name] = c.kind === "text" ? snap.copyText(c.name, index) : snap.copyNum(c.name, index);
     return { id, index, columns };
   });
+  const categories = Array.from({ length: snap.listCategoryCount }, (_, c) => snap.listCategory(c));
+  const entries = Array.from({ length: snap.listEntryCount }, (_, k) => ({
+    json: snap.listItemJson(k),
+    id: snap.listItemId(k),
+    copy: snap.listItemCopy(k),
+    category: snap.listCategoryOf(k),
+  }));
+  const lookups: { type: "movie" | "series"; id: string; entries: number[] }[] = [];
+  for (const type of ["movie", "series"] as const) {
+    for (const id of [...new Set(entries.map((e) => e.id)), "", "0", "404", "7", "1"]) lookups.push({ type, id, entries: snap.listEntriesWithId(type, id) });
+  }
   const expected = {
     file: path.basename(file),
     version: header.version,
@@ -44,9 +56,10 @@ async function main() {
     columns: COLUMNS,
     strings,
     copies: copyRows,
+    lists: { categories, entries, lookups },
   };
   fs.writeFileSync(path.join(here, "catalog-file.json"), JSON.stringify(expected, null, 1) + "\n");
-  console.log(`${path.basename(file)}: ${fs.statSync(file).size} bytes, ${strings.length} texts, ${copyRows.length} ids`);
+  console.log(`${path.basename(file)}: ${fs.statSync(file).size} bytes, ${strings.length} texts, ${copyRows.length} ids, ${entries.length} list entries`);
 }
 
 main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });
