@@ -278,6 +278,7 @@ impl JsObject {
     }
 
     /// The value as written; None when absent or undefined.
+    #[allow(dead_code)] // page answers (next step)
     pub fn get(&self, key: &str) -> Option<&str> {
         self.members
             .iter()
@@ -286,6 +287,7 @@ impl JsObject {
     }
 
     /// Whether the key is present (undefined counts, as `"key" in item`).
+    #[allow(dead_code)] // page answers (next step)
     pub fn has(&self, key: &str) -> bool {
         self.members.iter().any(|(_, k, _)| k == key)
     }
@@ -303,6 +305,7 @@ impl JsObject {
     }
 
     /// `const { [key]: _, ...rest } = self`.
+    #[allow(dead_code)] // page answers (next step)
     pub fn remove(&mut self, key: &str) {
         self.members.retain(|(_, k, _)| k != key);
     }
