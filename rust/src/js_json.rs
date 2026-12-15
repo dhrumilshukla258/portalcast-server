@@ -227,6 +227,168 @@ impl Reader<'_> {
     }
 }
 
+/// An object as JavaScript's spread changes it (`{ ...item, name }`), from text JSON.stringify
+/// wrote (each value is kept exactly as written: it is already JavaScript's form). A key set
+/// again keeps its place; a new key goes last; `None` is `undefined` (kept in place, not
+/// written). Written with whole-number keys first, as JavaScript orders them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JsObject {
+    /// (key as written, key, value as written or None for undefined)
+    members: Vec<(String, String, Option<String>)>,
+}
+
+impl JsObject {
+    /// None when `text` is not an object.
+    pub fn from_js(text: &str) -> Option<JsObject> {
+        let bytes = text.as_bytes();
+        let mut r = Reader { bytes, at: 0 };
+        r.space();
+        if bytes.get(r.at) != Some(&b'{') {
+            return None;
+        }
+        r.at += 1;
+        let mut members = Vec::new();
+        r.space();
+        if r.eat(b"}").is_none() {
+            loop {
+                r.space();
+                if bytes.get(r.at) != Some(&b'"') {
+                    return None;
+                }
+                let (raw, key) = r.string()?;
+                r.space();
+                r.eat(b":")?;
+                r.space();
+                let start = r.at;
+                r.skip(0)?;
+                members.push((raw, key, Some(text[start..r.at].to_string())));
+                r.space();
+                match *bytes.get(r.at)? {
+                    b',' => r.at += 1,
+                    b'}' => {
+                        r.at += 1;
+                        break;
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        r.space();
+        (r.at == bytes.len()).then_some(JsObject { members })
+    }
+
+    /// The value as written; None when absent or undefined.
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.members
+            .iter()
+            .find(|(_, k, _)| k == key)
+            .and_then(|(_, _, v)| v.as_deref())
+    }
+
+    /// Whether the key is present (undefined counts, as `"key" in item`).
+    pub fn has(&self, key: &str) -> bool {
+        self.members.iter().any(|(_, k, _)| k == key)
+    }
+
+    /// `{ ...self, [key]: value }`; `value` is JSON text, None for undefined.
+    pub fn set(&mut self, key: &str, value: Option<String>) {
+        match self.members.iter_mut().find(|(_, k, _)| k == key) {
+            Some(m) => m.2 = value,
+            None => self.members.push((
+                serde_json::to_string(key).unwrap_or_default(),
+                key.to_string(),
+                value,
+            )),
+        }
+    }
+
+    /// `const { [key]: _, ...rest } = self`.
+    pub fn remove(&mut self, key: &str) {
+        self.members.retain(|(_, k, _)| k != key);
+    }
+
+    /// JSON.stringify of the object.
+    pub fn to_json(&self) -> String {
+        let index = |key: &str| -> Option<u64> {
+            let canonical =
+                key == "0" || (!key.starts_with('0') && key.bytes().all(|b| b.is_ascii_digit()));
+            if !canonical || key.is_empty() || key.len() > 10 {
+                return None;
+            }
+            key.parse().ok().filter(|n| *n <= MAX_INDEX)
+        };
+        let mut members: Vec<&(String, String, Option<String>)> = self.members.iter().collect();
+        members.sort_by_key(|(_, text, _)| index(text).map_or((1, 0), |n| (0, n)));
+        let mut out = String::from("{");
+        for (raw, _, value) in members {
+            let Some(value) = value else { continue };
+            if out.len() > 1 {
+                out.push(',');
+            }
+            out.push_str(raw);
+            out.push(':');
+            out.push_str(value);
+        }
+        out.push('}');
+        out
+    }
+}
+
+impl Reader<'_> {
+    /// Passes over one value written by JSON.stringify (no checks beyond its bounds).
+    fn skip(&mut self, depth: usize) -> Option<()> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        match *self.bytes.get(self.at)? {
+            b'"' => {
+                self.at += 1;
+                loop {
+                    match *self.bytes.get(self.at)? {
+                        b'\\' => self.at += 2,
+                        b'"' => {
+                            self.at += 1;
+                            return Some(());
+                        }
+                        _ => self.at += 1,
+                    }
+                }
+            }
+            open @ (b'{' | b'[') => {
+                let close = if open == b'{' { b'}' } else { b']' };
+                self.at += 1;
+                self.space();
+                if self.eat(&[close]).is_some() {
+                    return Some(());
+                }
+                loop {
+                    self.space();
+                    self.skip(depth + 1)?;
+                    self.space();
+                    match *self.bytes.get(self.at)? {
+                        b',' | b':' => self.at += 1,
+                        c if c == close => {
+                            self.at += 1;
+                            return Some(());
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            _ => {
+                let start = self.at;
+                while let Some(b) = self.bytes.get(self.at) {
+                    if matches!(b, b',' | b'}' | b']' | b':' | b' ' | b'\t' | b'\n' | b'\r') {
+                        break;
+                    }
+                    self.at += 1;
+                }
+                (self.at > start).then_some(())
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,5 +433,28 @@ mod tests {
         assert!(falsy(&restringify("null").unwrap()));
         assert!(falsy(&restringify("\"\"").unwrap()));
         assert!(!falsy(&restringify("{}").unwrap()));
+    }
+
+    #[test]
+    fn spread_changes_objects_as_javascript_does() {
+        let mut o =
+            JsObject::from_js(r#"{"num":1,"name":"Zeta","rating":7.25,"n":{"a":[1,"}"]},"7":"x"}"#)
+                .unwrap();
+        assert_eq!(o.get("rating"), Some("7.25"));
+        assert_eq!(o.get("n"), Some(r#"{"a":[1,"}"]}"#));
+        o.set("name", Some("\"Neo\"".into()));
+        o.set("id", Some("\"1\"".into()));
+        o.set("gone", None);
+        o.set("2", Some("2".into()));
+        assert!(o.has("gone") && o.get("gone").is_none());
+        o.remove("num");
+        assert_eq!(
+            o.to_json(),
+            r#"{"2":2,"7":"x","name":"Neo","rating":7.25,"n":{"a":[1,"}"]},"id":"1"}"#
+        );
+        assert_eq!(JsObject::from_js("{}").unwrap().to_json(), "{}");
+        for not in ["null", "[1]", "\"x\"", "{", r#"{"a":1"#, r#"{"a":1}x"#] {
+            assert!(JsObject::from_js(not).is_none(), "{not}");
+        }
     }
 }
