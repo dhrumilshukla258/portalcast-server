@@ -165,7 +165,7 @@ thousands of viewers. Requests never compute similarity:
 
 ## What's needed from others
 
-- **kiln (Rumble):** a Rust toolchain in the vault (rustc/cargo with the linux x64 gnu and musl targets) and a vendored crate set for `Cargo.lock`, the same way `portalcast-server-npm` is pinned today. To be asked when Phase 0 starts.
+- **kiln (Rumble):** a Rust toolchain in the vault (rustc/cargo with the linux x64 gnu and musl targets) and a vendored crate set for `Cargo.lock` (done: Cargo.lock and package-lock.json are kiln [inputs]). To be asked when Phase 0 starts.
 - **Owner:**
   - Approve this order.
   - Approve the `rust/` folder.

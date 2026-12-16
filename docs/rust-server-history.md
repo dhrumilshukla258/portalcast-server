@@ -374,3 +374,11 @@ under the defaults, a set of changes, and every list emptied; gen-catalog-page.t
 another series flag, an empty page; an upstream link and a local item left to Node).
 kiln jobs 749 (rust-linux: build, tests, clippy, fmt) and 756 (linux: npm test, tsc) passed;
 pushed to beta as 072fa67.
+
+## kiln: npm packages from the lockfile (2026-12-16)
+
+semver 7.8.6 (GHSA-rfgr-cjwv-66j6) failed kiln job 757 at `npm ci --offline`: the npm tarballs
+came from a fixed bundle (toolchain portalcast-server-npm-1, 2026-12-05) that cannot take a new
+version. kiln.toml now lists `[inputs] npm = ["package-lock.json"]` (Kiln's advice): a version
+kiln lacks holds the job while kiln fetches it and checks it against OSV.
+
