@@ -372,4 +372,5 @@ together at random with a fixed seed from the lists' words, channels, separators
 under the defaults, a set of changes, and every list emptied; gen-catalog-page.ts, 9 page cases
 (movies, image cache off, no or another active profile and address, series with the default and
 another series flag, an empty page; an upstream link and a local item left to Node).
-
+kiln jobs 749 (rust-linux: build, tests, clippy, fmt) and 756 (linux: npm test, tsc) passed;
+pushed to beta as 072fa67.
