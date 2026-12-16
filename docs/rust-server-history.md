@@ -343,3 +343,33 @@ items, moved-in, ordering, another type's overrides, no or another active profil
 written again unchanged, a list changed): 8 answered the same in Rust, 4 left to Node.
 kiln job 667: all tests pass (77 + 15); clippy flagged unused JsObject readers, marked for the
 next step (job 669).
+
+## Phase 4, step 16: what each item of an "All" page gets (2026-12-16)
+
+rust/src/catalog_page.rs does to a page's items what movies.ts / series.ts (category "*") and
+shared.ts enrichArtworkFromTmdb do: the route's own changes (id as text, poster fallback; a
+series' flag and text fallbacks), the stored details from content_meta with images as this
+server's addresses (TMDB through the image cache when imageCacheGb > 0, else the signed image
+proxy; this server's own image addresses re-based), the title group's rating and details
+(groupDataFor: a group's rows in storage order, representatives first; toFixed(1) rounds a tie
+up where Rust's formatting rounds it to even), upstream fields dropped, title_key / clean_name,
+and for movies the measured video quality (media_info, read by the normal id form; a store
+with ids in another form is left to Node). The database is read per page, as Node reads it.
+
+rust/src/title_clean.rs is titleClean.ts and channelNames.ts: the patterns are built as Node
+builds them (as JavaScript pattern text, ordered by that text's length), then translated
+(JavaScript's \s, ASCII \b and \d, `.` without line terminators). The profile's changes to
+the word lists reach Rust in the answer stamp (`titleWords`, the changes Node applied). Not
+ported for the snapshot builder instead: it runs in a worker from source text and cannot load
+titleClean.ts.
+
+Left to Node: local-library items, a stream link pointing upstream (Node seals it), local
+artwork, image addresses with characters outside printable ASCII, text in a number column,
+word-list changes with a word outside ASCII, names with U+017F or U+212A (case folding differs).
+
+Recorded: gen-title-clean.ts, 6,302 names (the cases the code's notes mention, then names put
+together at random with a fixed seed from the lists' words, channels, separators and years)
+under the defaults, a set of changes, and every list emptied; gen-catalog-page.ts, 9 page cases
+(movies, image cache off, no or another active profile and address, series with the default and
+another series flag, an empty page; an upstream link and a local item left to Node).
+

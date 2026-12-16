@@ -118,6 +118,20 @@ impl Secret {
         b64url(&mac.finalize().into_bytes())
     }
 
+    /// portalAssets.ts imageProxySignature: HMAC-SHA256 of `u` keyed by
+    /// HMAC-SHA256(secret, "image-proxy"), base64url, its first 22 characters.
+    pub fn image_proxy_signature(&self, u: &str) -> String {
+        let mut derive = Hmac::<Sha256>::new_from_slice(self.value.as_bytes())
+            .expect("HMAC takes any key length");
+        derive.update(b"image-proxy");
+        let key = derive.finalize().into_bytes();
+        let mut mac = Hmac::<Sha256>::new_from_slice(&key).expect("HMAC takes any key length");
+        mac.update(u.as_bytes());
+        let mut signature = b64url(&mac.finalize().into_bytes());
+        signature.truncate(22);
+        signature
+    }
+
     /// jwt.ts createJWT: the fields in order, then `exp` (now + seconds), as
     /// `JSON.stringify({...payload, exp})` writes them.
     pub fn sign(

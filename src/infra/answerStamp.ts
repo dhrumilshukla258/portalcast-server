@@ -9,6 +9,7 @@ import { catalogAnswerVersion, homeAnswerParts, homeAnswerVersion } from "@/infr
 import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 import { initialConfig, isPortal } from "@/config/server";
+import { currentTitleWordEdits, type TitleWordEdits } from "@/content/titleClean";
 
 export interface AnswerStamp {
   iptv: string;
@@ -21,6 +22,8 @@ export interface AnswerStamp {
   isPortal: boolean;
   /** The Live TV groups the active profile's config lists (empty: all), as /api/v2/groups filters. */
   channelGroups: unknown[];
+  /** The title word lists' changes title cleaning uses now (content/titleClean.ts; null: defaults). */
+  titleWords: TitleWordEdits | null;
 }
 
 /** The stamp now, as httpCaching.ts computes it. */
@@ -28,7 +31,7 @@ export async function currentAnswerStamp(): Promise<AnswerStamp> {
   const catalogVersion = await catalogAnswerVersion().catch(() => null);
   const homeVersion = catalogVersion ? await homeAnswerVersion(catalogVersion, undefined).catch(() => null) : null;
   const viewers = catalogVersion && homeVersion ? await homeAnswerParts(catalogVersion).catch(() => null) : null;
-  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal(), channelGroups: initialConfig.groups ?? [] };
+  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal(), channelGroups: initialConfig.groups ?? [], titleWords: currentTitleWordEdits() };
 }
 
 let sent = "";

@@ -11,6 +11,7 @@ mod body;
 mod catalog_all;
 mod catalog_file;
 mod catalog_groups;
+mod catalog_page;
 mod client_ip;
 mod control;
 mod crypto;
@@ -29,6 +30,7 @@ mod security;
 mod settings;
 mod sign_in_page;
 mod time;
+mod title_clean;
 mod web_app;
 
 fn main() -> std::process::ExitCode {

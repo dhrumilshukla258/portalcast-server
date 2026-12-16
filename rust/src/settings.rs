@@ -62,7 +62,7 @@ const fn flag(key: &'static str, default: bool) -> Def {
     }
 }
 
-fn defs() -> [Def; 16] {
+fn defs() -> [Def; 18] {
     [
         Def {
             key: "trustedProxies",
@@ -99,6 +99,14 @@ fn defs() -> [Def; 16] {
             env_wins: false,
         },
         flag("jellyfinAdmins", false),
+        number("imageCacheGb", None, 200.0),
+        Def {
+            key: "seriesFlag",
+            env: Some("SERIES_FLAG"),
+            kind: Kind::Text,
+            default: Value::Text("is_series".into()),
+            env_wins: false,
+        },
         Def {
             key: "adminEmails",
             env: Some("ADMIN_EMAILS"),

@@ -232,7 +232,7 @@ async function withGroupData(items: any[], kind: "movie" | "series", ownerId?: s
  * keeping their own copy of titleClean.ts, which drifted (the TV's still cut "Star Wars"
  * to "Wars"). Clients keep showing the portal's own name everywhere else.
  */
-function withTitleKey(item: any): any {
+export function withTitleKey(item: any): any {
   if (!item || typeof item !== "object") return item;
   const name = String(item.name || item.title || "");
   if (!name) return item;

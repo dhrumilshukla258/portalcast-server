@@ -188,6 +188,7 @@ true now; update it in place and add the step to the history.
 | Database schema before Node starts; server secret; login tokens; checked nightly backups | schema.rs, secret.rs, backup.rs |
 | Reading Node's catalog snapshot file in three tiers: named sections held, a capped block cache, the file (no route uses it yet) | catalog_file.rs |
 | The "All Movies" / "All Series" list without a search: visible lists from the snapshot, content overrides (no route uses it yet) | catalog_all.rs |
+| What each item of those pages gets: stored details and signed image addresses, the title group's rating, title key and clean name (with the profile's title words from the answer stamp), video info (no route uses it yet) | catalog_page.rs, title_clean.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 
 **Routes Rust answers** (front.rs ANSWERED, ANSWERED_GET, ANSWERED_OPEN_GET, CACHED):
@@ -201,7 +202,7 @@ true now; update it in place and add the step to the history.
 records the answers; the Rust port must give the same bytes, and leaves to Node every input it
 cannot answer the same way (query strings, bodies, HEAD, numbers past 2^53, and the like).
 Values that live in Node's memory (iptv state, catalog and home versions, isPortal, the
-profile's channel groups) reach Rust in the answer stamp (src/infra/answerStamp.ts).
+profile's channel groups, the title words title cleaning uses) reach Rust in the answer stamp (src/infra/answerStamp.ts).
 
 **Next:** Phase 4, the catalog, first (owner, 2026-12-14: lower Node's memory). Measured on a
 copy of the live database (2026-12-14, a script, no server), what Node holds after start:
@@ -226,7 +227,7 @@ loads the snapshot. The plan:
    ids (copy.byId, copy.byGroup, copy.id) 1.5 MB, a number column of a copy 0.5-1 MB, tags
    ~4.5 MB, text starts (pool.start) 11 MB, the text itself 107 MB (never held whole).
 2. The "All Movies" / "All Series" pages and search (the list without a search is done, step
-   15) (/api/v2/movies, /api/v2/series with
+   15; each item's changes, step 16; next: the route itself, then search) (/api/v2/movies, /api/v2/series with
    `category=*`), with Node's answers recorded as before. A page answer is built from, each a
    piece to port with its own recorded cases, in this order: the view (views.ts: browse
    order, overrides, lists written since the build), title search (the snapshot's index,

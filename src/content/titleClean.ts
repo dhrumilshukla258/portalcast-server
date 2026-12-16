@@ -181,11 +181,18 @@ function buildRules(edits: TitleWordEdits | null) {
 }
 
 let R = buildRules(null);
+let applied: TitleWordEdits | null = null;
 
 /** Applies one portal's changes to the lists (null: the defaults); channelNames.ts too. */
 export function setTitleWordEdits(edits: TitleWordEdits | null): void {
   R = buildRules(edits);
   setChannelEdits(edits?.channels ?? null);
+  applied = edits;
+}
+
+/** The changes title cleaning uses now (null: the defaults); the Rust front door cleans with the same. */
+export function currentTitleWordEdits(): TitleWordEdits | null {
+  return applied;
 }
 
 /** The default lists, as Admin shows them (words as people write them). */
