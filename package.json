@@ -45,6 +45,9 @@
   },
   "overrides": {
     "esbuild": "^0.28.1",
+    "glob": "^15.0.5",
+    "node-gyp": "^13.2.0",
+    "tar": "^8.1.9",
     "sequelize": {
       "uuid": "^14.0.1"
     }

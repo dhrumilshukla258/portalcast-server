@@ -381,4 +381,11 @@ semver 7.8.6 (GHSA-rfgr-cjwv-66j6) failed kiln job 757 at `npm ci --offline`: th
 came from a fixed bundle (toolchain portalcast-server-npm-1, 2026-12-05) that cannot take a new
 version. kiln.toml now lists `[inputs] npm = ["package-lock.json"]` (Kiln's advice): a version
 kiln lacks holds the job while kiln fetches it and checks it against OSV.
+With the lockfile as an input every package is checked against OSV, which the bundle never
+was: job 775 was refused at @hapi/content 6.0.2 (GHSA-8494-f6mr-cjpv), and `npm audit` listed
+more. Fixed in the lockfile: @hapi/content 6.0.3, joi 17.13.9, ws 8.23.2, engine.io 6.6.13,
+socket.io-adapter 2.5.9, follow-redirects 1.16.3 (`npm audit fix`), and as overrides in
+package.json glob 15.0.5 (sequelize-typescript pins 7.2.0; its loader is only used for model
+paths, and the models are passed as classes), tar 8.1.9 and node-gyp 13.2.0 (sqlite3's install
+script only; node-gyp 13 is the one built for tar 8). `npm audit`: 0 vulnerabilities.
 
