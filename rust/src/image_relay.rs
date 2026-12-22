@@ -552,8 +552,8 @@ impl Images {
                 first_byte: None,
             };
             let got = self.upstream.open(ask, facts).await?;
-            let next = Some(&got.headers)
-                .filter(|_| got.status.is_redirection() && hop < source.hops())
+            let next = (got.status.is_redirection() && hop < source.hops())
+                .then_some(&got.headers)
                 .and_then(location);
             if let Some(next) = next {
                 url = url
