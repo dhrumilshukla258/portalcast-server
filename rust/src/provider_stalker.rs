@@ -14,8 +14,12 @@
 //!   its token is not written over the new one's.
 //! - No address, command or token goes in the log. An answer holds all three: `Given` has no Debug.
 //!
-//! Fewer requests than Node, on purpose (provider_stalker_tests.rs has a test for each):
+//! Fewer requests than Node, on purpose (provider_stalker_tests.rs has a test for each, and `rust` in
+//! the recording says what is asked instead):
 //! - a refusal that comes in after another request has signed in again does not sign in once more;
+//! - a request takes the session's token when it goes out, at every try, and waits for a sign-in that is
+//!   under way then. Node takes it before the request queues, and so asks with one that was refused
+//!   meanwhile;
 //! - after a switch, waiting requests are not sent to the old portal, which Node does with the new
 //!   profile's MAC, and their answers are not kept as the new profile's;
 //! - only the status 401 or 403 is a refusal; Node also takes an error whose text holds those digits (a
@@ -40,7 +44,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tokio::sync::watch;
+use tokio::sync::oneshot;
 
 /// Requests to the portal at once.
 const AT_ONCE: usize = 5;
@@ -72,32 +76,76 @@ const REFUSAL: &str = "\"Authorization failed.";
 type Params = Vec<(&'static str, Param)>;
 type Answered = Result<Arc<str>, Trouble>;
 type SignedIn = Result<String, Trouble>;
-type Told<T> = watch::Receiver<Option<T>>;
+
+/// An answer under way: who comes to it stands in line, and the line is served in order.
+pub(crate) struct Told<T>(Arc<Mutex<Line<T>>>);
+
+enum Line<T> {
+    Waiting(Vec<oneshot::Sender<T>>),
+    Answered(T),
+    /// The task ended without an answer.
+    Lost,
+}
+
+impl<T> Clone for Told<T> {
+    fn clone(&self) -> Self {
+        Told(self.0.clone())
+    }
+}
+
+/// Held by the task: when it ends without an answer, nobody waits for ever.
+struct Telling<T>(Told<T>);
+
+impl<T: Clone> Telling<T> {
+    fn tell(self, answer: T) {
+        let told = Line::Answered(answer.clone());
+        let line = std::mem::replace(&mut *locked(&self.0.0), told);
+        if let Line::Waiting(line) = line {
+            for one in line {
+                // Who left does not take it.
+                let _ = one.send(answer.clone());
+            }
+        }
+    }
+}
+
+impl<T> Drop for Telling<T> {
+    fn drop(&mut self) {
+        let mut line = locked(&self.0.0);
+        if matches!(*line, Line::Waiting(_)) {
+            *line = Line::Lost;
+        }
+    }
+}
 
 /// Starts `work` on a task of its own; all who hold what this gives get its answer.
-fn shared<T: Clone + Send + Sync + 'static>(
+pub(crate) fn shared<T: Clone + Send + Sync + 'static>(
     work: impl Future<Output = T> + Send + 'static,
 ) -> Told<T> {
-    let (tell, told) = watch::channel(None);
-    tokio::spawn(async move {
-        let answer = work.await;
-        // Nobody may be waiting any more.
-        let _ = tell.send(Some(answer));
-    });
+    let told = Told(Arc::new(Mutex::new(Line::Waiting(Vec::new()))));
+    let telling = Telling(told.clone());
+    tokio::spawn(async move { telling.tell(work.await) });
     told
 }
 
 /// None: the task ended without an answer.
-async fn answer_of<T: Clone>(mut told: Told<T>) -> Option<T> {
-    match told.wait_for(Option::is_some).await {
-        Ok(answer) => answer.clone(),
-        Err(_) => None,
-    }
+pub(crate) async fn answer_of<T: Clone>(told: Told<T>) -> Option<T> {
+    let mine = match &mut *locked(&told.0) {
+        Line::Waiting(line) => {
+            let (tell, mine) = oneshot::channel();
+            line.push(tell);
+            mine
+        }
+        Line::Answered(answer) => return Some(answer.clone()),
+        Line::Lost => return None,
+    };
+    mine.await.ok()
 }
 
 /// What is under way, for whoever comes to it: None when its task has ended.
-fn under_way<T>(told: Option<&Told<T>>) -> Option<Told<T>> {
-    told.filter(|told| told.has_changed().is_ok()).cloned()
+pub(crate) fn under_way<T>(told: Option<&Told<T>>) -> Option<Told<T>> {
+    told.filter(|told| matches!(*locked(&told.0), Line::Waiting(_)))
+        .cloned()
 }
 
 /// What the portal gave, in the form `JSON.stringify` gives it, and the id range its ids are in.
@@ -211,6 +259,18 @@ fn filled(value: Param) -> Option<String> {
         _ => None,
     }
 }
+
+/// Whose token a request carries.
+#[derive(Clone, Copy)]
+enum Auth<'a> {
+    /// This one: the calls that sign in, and the one for the subscription's end.
+    Token(&'a str),
+    /// The session's, as it is when the request goes out.
+    Session(&'a Mutex<Sent>),
+}
+
+/// What a request went out with; None: it did not.
+type Sent = Option<String>;
 
 /// One question for the portal.
 struct Question {
@@ -512,25 +572,39 @@ impl Session {
     /// stalker.ts httpRequest with httpClient.ts's retries. `background`: a 429 or a failure is not
     /// tried again here, the queue does that.
     async fn send(
-        &self,
+        self: &Arc<Self>,
         kind: &str,
         endpoint: &str,
         params: &Params,
-        token: &str,
+        auth: Auth<'_>,
         background: bool,
     ) -> Answered {
         let name = format!("portal {kind}");
-        let ask = WireAsk {
-            url: format!("{}{endpoint}?{}", self.base, query(params)),
-            headers: self.headers(token),
-            timeout_ms: self.knobs().provider_timeout_ms,
-            facts: self.facts.clone(),
-        };
+        let url = format!("{}{endpoint}?{}", self.base, query(params));
+        let timeout_ms = self.knobs().provider_timeout_ms;
         let mut retries = 0;
         loop {
             self.check_open()?;
+            let headers = match auth {
+                Auth::Token(token) => self.headers(token),
+                Auth::Session(sent) => {
+                    *locked(sent) = None;
+                    let token = self.newest_token().await?;
+                    // It may have waited for that.
+                    self.check_open()?;
+                    let headers = self.headers(&token);
+                    *locked(sent) = Some(token);
+                    headers
+                }
+            };
+            let ask = WireAsk {
+                url: url.clone(),
+                headers,
+                timeout_ms,
+                facts: self.facts.clone(),
+            };
             self.parts.counts.asked(&name);
-            let got = self.parts.wire.send(ask.clone()).await;
+            let got = self.parts.wire.send(ask).await;
             let answered = match &got {
                 Ok(_) => true,
                 Err(broken) => broken.status.is_some(),
@@ -575,6 +649,18 @@ impl Session {
         self.signed_in(told).await
     }
 
+    /// The token to ask with now: of the sign-in under way, when there is one.
+    async fn newest_token(self: &Arc<Self>) -> SignedIn {
+        let signing_in = under_way(self.state().sign_in.as_ref());
+        if let Some(told) = signing_in {
+            return self.signed_in(told).await;
+        }
+        match self.current_token() {
+            Some(token) => Ok(token),
+            None => self.token(false).await,
+        }
+    }
+
     /// fetchNewToken (GET /api/v2/get-token): a handshake now.
     pub async fn new_token(self: &Arc<Self>) -> SignedIn {
         let told = {
@@ -610,7 +696,7 @@ impl Session {
         told
     }
 
-    async fn renew_or_shake_hands(&self) -> SignedIn {
+    async fn renew_or_shake_hands(self: &Arc<Self>) -> SignedIn {
         if self.current_token().is_some() {
             match self.renew().await {
                 Ok(token) => return Ok(token),
@@ -626,7 +712,7 @@ impl Session {
         got
     }
 
-    async fn shake_hands(&self) -> SignedIn {
+    async fn shake_hands(self: &Arc<Self>) -> SignedIn {
         let device = &self.profile;
         let params: Params = vec![
             ("type", "stb".into()),
@@ -639,7 +725,13 @@ impl Session {
             ("JsHttpRequest", "1-xml".into()),
         ];
         let answer = self
-            .send("stb/handshake", self.endpoint(), &params, "", false)
+            .send(
+                "stb/handshake",
+                self.endpoint(),
+                &params,
+                Auth::Token(""),
+                false,
+            )
             .await?;
         // The profile may have been switched: its token must not take the place of the new one's.
         self.check_open()?;
@@ -665,14 +757,20 @@ impl Session {
 
     /// __refreshToken: the device's profile, which makes the token good for another hour; asked for
     /// again when the portal wants the second step.
-    async fn renew(&self) -> SignedIn {
+    async fn renew(self: &Arc<Self>) -> SignedIn {
         let mut step = "0";
         loop {
             let token = self.current_token();
             let token = token.ok_or(Trouble::SignIn("no token to renew"))?;
             let params = self.profile_params(&token, step);
             let answer = self
-                .send("stb/get_profile", self.endpoint(), &params, &token, false)
+                .send(
+                    "stb/get_profile",
+                    self.endpoint(),
+                    &params,
+                    Auth::Token(&token),
+                    false,
+                )
                 .await?;
             self.check_open()?;
             let js = member(&answer, "js").filter(|js| is_truthy(js));
@@ -783,7 +881,13 @@ impl Session {
             ("JsHttpRequest", "1-xml".into()),
         ];
         let answer = self
-            .send("stb/get_profile", self.endpoint(), &params, &token, false)
+            .send(
+                "stb/get_profile",
+                self.endpoint(),
+                &params,
+                Auth::Token(&token),
+                false,
+            )
             .await
             .ok()?;
         let date = member(member(&answer, "js")?, "expire_billing_date")?;
@@ -829,22 +933,30 @@ impl Session {
             if let Some(told) = signing_in {
                 self.signed_in(told).await?;
             }
-            let token = match self.current_token() {
-                Some(token) => token,
-                None => self.token(false).await?,
-            };
+            if self.current_token().is_none() {
+                self.token(false).await?;
+                // As in Node, who began the sign-in goes after those who waited for it.
+                tokio::task::yield_now().await;
+            }
             if self.is_breaker_open() {
                 return Err(Trouble::Open);
             }
-            let (me, used) = (&**self, token.as_str());
-            let send = move |background| me.in_turn(question, used, background);
+            let sent = Mutex::new(None);
+            let (me, its_sent) = (self, &sent);
+            let send = move |background| me.in_turn(question, its_sent, background);
             let got = self.parts.paces.run(&self.base, way, send).await;
+            let used = match (locked(&sent).take(), &got) {
+                (Some(used), _) => used,
+                // It never went out: the profile was switched, or there is no session to ask with.
+                (None, Err(trouble)) => return Err(trouble.clone()),
+                (None, Ok(_)) => String::new(),
+            };
             let trouble = match got {
                 Ok(json) if json.starts_with(REFUSAL) => {
                     self.count(question, true, None);
                     if attempt < ATTEMPTS {
                         attempt += 1;
-                        self.sign_in_after(used);
+                        self.sign_in_after(&used);
                         continue;
                     }
                     Trouble::Unauthorized
@@ -855,7 +967,7 @@ impl Session {
                     self.answered(question, key, &json);
                     return Ok(json);
                 }
-                // It never went out.
+                // Switched while it waited to go out again.
                 Err(Trouble::Switched) => return Err(Trouble::Switched),
                 Err(trouble) => trouble,
             };
@@ -864,7 +976,7 @@ impl Session {
             if trouble.is_refusal() {
                 if attempt < ATTEMPTS {
                     attempt += 1;
-                    self.sign_in_after(used);
+                    self.sign_in_after(&used);
                     continue;
                 }
             } else if !matches!(trouble, Trouble::RateLimited { .. }) {
@@ -903,7 +1015,12 @@ impl Session {
     }
 
     /// Sends it when one of the five places is free. A retry keeps its place, as in Node.
-    async fn in_turn(&self, question: &Question, token: &str, background: bool) -> Answered {
+    async fn in_turn(
+        self: &Arc<Self>,
+        question: &Question,
+        sent: &Mutex<Sent>,
+        background: bool,
+    ) -> Answered {
         let _turn = self.parts.turns.take().await;
         let uid = self.state().uid.clone();
         let mut params: Params = Vec::with_capacity(question.params.len() + 4);
@@ -913,7 +1030,8 @@ impl Session {
         params.push(("uid", uid.into()));
         params.push(("JsHttpRequest", "1-xml".into()));
         let name = format!("{}/{}", question.kind, question.action);
-        self.send(&name, question.endpoint, &params, token, background)
+        let auth = Auth::Session(sent);
+        self.send(&name, question.endpoint, &params, auth, background)
             .await
     }
 

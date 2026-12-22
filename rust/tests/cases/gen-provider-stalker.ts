@@ -10,6 +10,8 @@
 // `steps` ({at, op, args, bg}), then what happened: `asks` ({at, to, as: the token sent, and the
 // answer given}), `ends` (per step: {at, ok | down | failed}), `row_after`, `metrics`, `outbound`,
 // `links`, `pace`. `ok` is the text providerDoor.ts would send. `to`, `body` and `ok` are places in `texts`.
+// `rust`: where Rust does better than Node on purpose: why, and what it does instead, by hand (what is
+// left out is as in Node). It is checked as strictly as the rest.
 // Run: npx tsx rust/tests/cases/gen-provider-stalker.ts
 import fs from "fs";
 import os from "os";
@@ -252,6 +254,35 @@ const OTHER = { hostname: "other.invalid", port: 8080, contextPath: "c", mac: "0
 add("another profile", [s(0, "channels"), s(1000, "switch", { slot: 1, profile: OTHER }), s(1100, "channels"), s(1200, "movies", list(1))], usual((a) => (isMain(a) && a.to.includes("other.invalid") && a.as === ROW ? REFUSED : undefined)));
 add("another profile is not slowed by the first one's 429", [...pages(2), s(5000, "switch", { slot: 1, profile: OTHER }), ...pages(2, 1, 6000)], usual((a) => (isMain(a) && a.to.includes("portal.invalid") ? { status: 429, body: "", retry: "900" } : undefined)), { knobs: { portalBackgroundGapMs: 1000 } });
 
+// ---- where Rust does better ------------------------------------------------------------------
+/** `asks`: [when, which of Node's requests it is (its address and answer), the token it carries]. */
+interface Better { why: string; asks: [number, number, string][]; ends?: Record<number, any>; row_after?: string[]; metrics?: any[]; outbound?: Record<string, number>; pace?: any[] }
+const ONE = "first session", TWO = "second session";
+const NEWEST = "a queued request takes the token when it goes out, so it does not ask with the one refused meanwhile";
+const once: Better = { why: NEWEST, asks: [[0, 0, ROW], [40, 1, "Bearer"], [80, 2, ONE], [1040, 3, ONE], [2080, 4, ONE]] };
+const each: Better = { why: NEWEST, asks: [[0, 0, ROW], [40, 1, "Bearer"], [80, 2, ONE], [1040, 3, ONE], [1080, 4, "Bearer"], [1120, 5, TWO], [2080, 6, TWO], [3120, 7, TWO]] };
+const better: Record<string, Better> = {
+  "in the background: the token refused once": once,
+  "in the background: refused in quotes": once,
+  "in the background: 401 once": once,
+  "in the background: 403 once": once,
+  "in the background: the token refused, and the next": each,
+  "in the background: 401 always": each,
+  "in the background: 403 always": each,
+  "the background is refused, signs in, goes on": {
+    why: `${NEWEST}: one handshake, where Node makes one for each that waited`,
+    asks: [[0, 0, ROW], [40, 1, "Bearer"], [80, 2, ONE], [1040, 10, ONE], [2080, 11, ONE], [3120, 9, ONE]],
+    ends: { 0: { at: 3160 }, 1: { at: 1080 }, 2: { at: 2120 } }, row_after: [ONE], metrics: [["movie", true, null, 4]],
+    outbound: { "portal stb/get_profile": 1, "portal stb/handshake": 1, "portal vod/get_ordered_list": 4 },
+  },
+  "another profile is not slowed by the first one's 429": {
+    why: "nothing more goes to the old portal; Node asks it eleven times more, with the new profile's MAC",
+    asks: [[0, 0, ROW], [6000, 1, ROW], [7040, 2, ROW]],
+    ends: { 0: { at: 902_040, failed: null }, 1: { at: 900_040, failed: null } }, metrics: [["movie", true, null, 2]],
+    outbound: { "portal vod/get_ordered_list": 3 }, pace: [[2000, 0, 1], [1000, 0, 0]],
+  },
+};
+
 // ---- run -------------------------------------------------------------------------------------
 async function main() {
   const { default: axios, AxiosError } = await import("axios");
@@ -354,6 +385,11 @@ async function main() {
     });
   }
   const texts = readTexts(out, asksOf);
+  for (const [name, { asks, ends, ...rest }] of Object.entries(better)) {
+    const one = out.find((c) => c.name === name);
+    if (!one) throw new Error(`no such sequence: ${name}`);
+    one.rust = { ...rest, asks: asks.map(([at, which, as]) => ({ ...one.asks[which], at, as })), ends: one.ends.map((end: any, i: number) => ({ ...end, ...ends?.[i] })) };
+  }
   const file = path.join(here, "provider-stalker.json");
   fs.writeFileSync(file, `{"texts":[\n${texts.map((t) => JSON.stringify(t)).join(",\n")}\n],\n"sequences":[\n${out.map((c) => JSON.stringify(c)).join(",\n")}\n]}\n`);
   console.log(`${out.length} sequences, ${out.reduce((n, c) => n + c.asks.length, 0)} requests, ${Math.round(fs.statSync(file).size / 1024)} KB`);
