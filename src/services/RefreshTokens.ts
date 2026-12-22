@@ -10,6 +10,8 @@
 //     revoked and a `refresh_reuse` security event is recorded. Except the token last rotated,
 //     for 30 s and at most 3 times, while its family is alive: a second browser tab asked with
 //     it too, or the answer got lost. It gets a pair of its own.
+//   - a rotation also ends the family's other live tokens of 30 s and older (`superseded`): such
+//     second pairs, which nobody uses, or a thief's. One of those presented again is a reuse too.
 //   - sign-out, disabling or deleting a user, and admin action revoke records.
 // Tokens issued before this change carry no `jti`; they are accepted until they expire
 // (so nobody is signed out by the upgrade) and are migrated into a family on first use.
@@ -42,7 +44,7 @@ export async function issueRefreshToken(userId: number, clientType: string | und
 }
 
 export type RefreshOutcome =
-  | { ok: true; userId: number; clientType: string | undefined; refreshToken: string }
+  | { ok: true; userId: number; clientType: string | undefined; refreshToken: string; repeated: boolean }
   | { ok: false; reason: "invalid" | "revoked" | "reuse" | "expired"; userId?: number };
 
 const REPEAT_MS = 30_000;
@@ -64,11 +66,14 @@ async function mayRepeat(row: RefreshToken): Promise<boolean> {
  * between revoking a token and storing the next one its family has none that is alive.
  */
 export function rotateRefreshToken(token: string, ip?: string | null): Promise<RefreshOutcome> {
-  const outcome = rotating.then(() => rotate(token, ip));
-  rotating = outcome.catch(() => undefined);
-  return outcome;
+  return inTurn(() => rotate(token, ip));
 }
-let rotating: Promise<unknown> = Promise.resolve();
+let last: Promise<unknown> = Promise.resolve();
+function inTurn<T>(job: () => Promise<T>): Promise<T> {
+  const done = last.then(job);
+  last = done.catch(() => undefined);
+  return done;
+}
 
 async function rotate(token: string, ip?: string | null): Promise<RefreshOutcome> {
   const decoded = verifyJWT(token) as JWTPayload | false;
@@ -82,19 +87,29 @@ async function rotate(token: string, ip?: string | null): Promise<RefreshOutcome
   const row = await RefreshToken.findByPk(h);
 
   let family: string;
+  let repeated = false;
   if (row) {
-    const repeat = await mayRepeat(row);
-    if (row.revokedAt && !repeat) {
+    repeated = await mayRepeat(row);
+    if (row.revokedAt && !repeated) {
       // Replay of a token we already rotated away or revoked: the family is compromised.
       await RefreshToken.update(
         { revokedAt: new Date(), revokedReason: "reuse detected" },
         { where: { family: row.family, revokedAt: null } },
       );
-      return { ok: false, reason: row.revokedReason === "reuse detected" || row.revokedReason === "rotated" ? "reuse" : "revoked", userId };
+      return { ok: false, reason: ["reuse detected", "rotated", "superseded"].includes(row.revokedReason ?? "") ? "reuse" : "revoked", userId };
     }
     family = row.family;
-    if (repeat) logger.info(`[auth] the token just rotated was asked for again (user ${userId})`);
-    else await row.update({ revokedAt: new Date(), revokedReason: "rotated", lastUsedAt: new Date() });
+    if (!repeated) {
+      const now = new Date();
+      await RefreshToken.sequelize!.transaction(async (transaction) => {
+        await row.update({ revokedAt: now, revokedReason: "rotated", lastUsedAt: now }, { transaction });
+        // Younger ones stay: another tab may just have stored one.
+        await RefreshToken.update(
+          { revokedAt: now, revokedReason: "superseded" },
+          { where: { family: row.family, revokedAt: null, createdAt: { [Op.lte]: new Date(now.getTime() - REPEAT_MS) } }, transaction },
+        );
+      });
+    }
   } else if (!decoded.jti) {
     // Pre-upgrade token: accept until it expires, and migrate it into a family now.
     family = crypto.randomUUID();
@@ -108,14 +123,16 @@ async function rotate(token: string, ip?: string | null): Promise<RefreshOutcome
   const remaining = Math.max(60, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
   const next = createJWT({ userId, type: "refresh", clientType, jti: crypto.randomUUID(), fam: family }, remaining);
   await store(next, userId, family, clientType, expiresAt, ip);
-  return { ok: true, userId, clientType, refreshToken: next };
+  return { ok: true, userId, clientType, refreshToken: next, repeated };
 }
 
-/** Sign-out: revoke this token's whole family. Unknown tokens are ignored. */
-export async function revokeRefreshToken(token: string, reason = "signed out"): Promise<void> {
-  const row = await RefreshToken.findByPk(hashOf(token));
-  if (!row) return;
-  await RefreshToken.update({ revokedAt: new Date(), revokedReason: reason }, { where: { family: row.family, revokedAt: null } });
+/** Sign-out: revoke this token's whole family, also what a rotation under way makes. Unknown tokens are ignored. */
+export function revokeRefreshToken(token: string, reason = "signed out"): Promise<void> {
+  return inTurn(async () => {
+    const row = await RefreshToken.findByPk(hashOf(token));
+    if (!row) return;
+    await RefreshToken.update({ revokedAt: new Date(), revokedReason: reason }, { where: { family: row.family, revokedAt: null } });
+  });
 }
 
 export async function revokeAllForUser(userId: number, reason: string): Promise<number> {

@@ -440,6 +440,7 @@ export const authRoutes: ServerRoute[] = [
           recordFromRequest(request, outcome.reason === "reuse" ? "refresh_reuse" : "refresh_invalid", outcome.reason, outcome.userId ?? null);
           return h.response({ error: "Invalid or expired refresh token" }).code(401);
         }
+        if (outcome.repeated) recordFromRequest(request, "refresh_repeated", null, outcome.userId);
 
         const user = await User.findByPk(outcome.userId);
         if (!user || !user.isActive) {

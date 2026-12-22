@@ -7,7 +7,8 @@
 //! token in the same family keeps the same final expiry. A revoked token presented again
 //! revokes its whole family (stolen), except the one last rotated, for 30 s and at most 3 times,
 //! while its family is alive: a second browser tab asked with it too, or the answer got lost. It
-//! gets a pair of its own. Tokens from before records existed (no `jti`) are
+//! gets a pair of its own. A rotation also ends the family's other live tokens of 30 s and older
+//! (`superseded`): such second pairs, or a thief's; one presented again is a reuse too. Tokens from before records existed (no `jti`) are
 //! accepted until they expire and get a family on first use. Sign-out revokes the family.
 //!
 //! POST /api/auth/login (rust/tests/cases/auth-login.json): the admin password (ADMIN_PASSWORD)
@@ -181,6 +182,7 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let hash = token_hash(token);
         let mut made = now.clone();
+        let mut event: Option<Event> = None;
         let row: Option<(String, Option<String>, Option<String>)> = tx
             .query_row(
                 "SELECT family, revokedAt, revokedReason FROM refresh_tokens WHERE tokenHash = ?1",
@@ -193,9 +195,7 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
                 if reason.as_deref() == Some("rotated")
                     && may_repeat(&tx, &hash, &family, &revoked, ctx.now_ms)? =>
             {
-                crate::front::log(
-                    serde_json::json!({ "event": "refresh_repeated", "userId": user_id }),
-                );
+                event = Some(("refresh_repeated", None, Some(user_id)));
                 // Never before the rotation: may_repeat counts from there.
                 made = made.max(revoked);
                 family
@@ -207,7 +207,10 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
                     params![now, family],
                 )?;
                 tx.commit()?;
-                let reuse = matches!(reason.as_deref(), Some("reuse detected" | "rotated"));
+                let reuse = matches!(
+                    reason.as_deref(),
+                    Some("reuse detected" | "rotated" | "superseded")
+                );
                 return Ok(failed(
                     if reuse { "reuse" } else { "revoked" },
                     Some(user_id),
@@ -217,6 +220,11 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
                 tx.execute(
                     "UPDATE refresh_tokens SET revokedAt = ?1, revokedReason = 'rotated', lastUsedAt = ?1, updatedAt = ?1 WHERE tokenHash = ?2",
                     params![now, hash],
+                )?;
+                // Younger ones stay: another tab may just have stored one.
+                tx.execute(
+                    "UPDATE refresh_tokens SET revokedAt = ?1, revokedReason = 'superseded', updatedAt = ?1 WHERE family = ?2 AND revokedAt IS NULL AND createdAt <= ?3",
+                    params![now, family, sequelize_date(ctx.now_ms.saturating_sub(REPEAT_MS))],
                 )?;
                 family
             }
@@ -272,10 +280,13 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
                     serde_json::json!({ "event": "sessions_revoked", "userId": user_id, "count": n, "reason": "account disabled" }),
                 );
             }
-            return Ok(reply(
-                StatusCode::UNAUTHORIZED,
-                error("User is disabled or does not exist"),
-            ));
+            return Ok(Outcome {
+                event,
+                ..reply(
+                    StatusCode::UNAUTHORIZED,
+                    error("User is disabled or does not exist"),
+                )
+            });
         };
         let _ = active;
         tx.commit()?;
@@ -288,13 +299,16 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
             3600,
             now_s,
         );
-        Ok(reply(
-            StatusCode::OK,
-            object(&[
-                ("accessToken", Some(access.into())),
-                ("refreshToken", Some(next.into())),
-            ]),
-        ))
+        Ok(Outcome {
+            event,
+            ..reply(
+                StatusCode::OK,
+                object(&[
+                    ("accessToken", Some(access.into())),
+                    ("refreshToken", Some(next.into())),
+                ]),
+            )
+        })
     };
     Some(run(conn).unwrap_or_else(|e| {
         crate::front::log(serde_json::json!({ "event": "refresh_failed", "error": e.to_string() }));

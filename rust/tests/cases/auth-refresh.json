@@ -1077,7 +1077,14 @@
      "updatedAt": "now"
     }
    ],
-   "events": []
+   "events": [
+    {
+     "kind": "refresh_repeated",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": null
+    }
+   ]
   },
   {
    "name": "a third repeat",
@@ -1321,7 +1328,14 @@
      "updatedAt": "now"
     }
    ],
-   "events": []
+   "events": [
+    {
+     "kind": "refresh_repeated",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": null
+    }
+   ]
   },
   {
    "name": "a fourth repeat",
@@ -1897,7 +1911,14 @@
      "updatedAt": "now"
     }
    ],
-   "events": []
+   "events": [
+    {
+     "kind": "refresh_repeated",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": null
+    }
+   ]
   },
   {
    "name": "just rotated, but another one since",
@@ -2065,6 +2086,1121 @@
      "detail": "reuse"
     }
    ]
+  },
+  {
+   "name": "a repeat for a disabled user",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": false
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$old"
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "revokedReason": "rotated",
+     "revokedAgo": 20,
+     "createdAgo": 3600
+    },
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    }
+   ],
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-old"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "now": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-now"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "User is disabled or does not exist"
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "account disabled",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "new",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "account disabled",
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "events": [
+    {
+     "kind": "refresh_repeated",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": null
+    }
+   ]
+  },
+  {
+   "name": "an old tab stored its pair late: a rotation leaves it",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$now"
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "revokedReason": "rotated",
+     "revokedAgo": 20,
+     "createdAgo": 3600
+    },
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    },
+    {
+     "token": "late",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    }
+   ],
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-old"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "now": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-now"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "late": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-late"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "fam": "famA"
+      },
+      "jti": "string",
+      "expiresIn": 1727999
+     }
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": "now",
+     "revokedAt": "now",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "late",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "new",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "the pair stored late goes on",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$late"
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "revokedReason": "rotated",
+     "revokedAgo": 20,
+     "createdAgo": 3600
+    },
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "revokedReason": "rotated",
+     "revokedAgo": 10,
+     "createdAgo": 3600
+    },
+    {
+     "token": "late",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    }
+   ],
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-old"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "now": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-now"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "late": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-late"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "next": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-next"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "fam": "famA"
+      },
+      "jti": "string",
+      "expiresIn": 1727999
+     }
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "late",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": "now",
+     "revokedAt": "now",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "new",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "a rotation ends the family's older live tokens",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$now"
+   },
+   "rows": [
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "createdAgo": 3600
+    },
+    {
+     "token": "thief",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "createdAgo": 3600
+    },
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "revokedReason": "rotated",
+     "revokedAgo": 3600,
+     "createdAgo": 3600
+    }
+   ],
+   "tokens": {
+    "now": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-now"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "thief": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-thief"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-old"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "fam": "famA"
+      },
+      "jti": "string",
+      "expiresIn": 1727999
+     }
+    }
+   },
+   "after": [
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": "now",
+     "revokedAt": "now",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "thief",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "superseded",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "new",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "the thief's token after that",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$thief"
+   },
+   "rows": [
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "revokedReason": "rotated",
+     "revokedAgo": 10,
+     "createdAgo": 3600
+    },
+    {
+     "token": "thief",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "revokedReason": "superseded",
+     "revokedAgo": 10,
+     "createdAgo": 3600
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    }
+   ],
+   "tokens": {
+    "now": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-now"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "thief": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-thief"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "next": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-next"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "thief",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "superseded",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "reuse detected",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "events": [
+    {
+     "kind": "refresh_reuse",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": "reuse"
+    }
+   ]
+  },
+  {
+   "name": "signed out with the token just rotated",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/logout",
+   "body": {
+    "refreshToken": "$old"
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "revokedReason": "rotated",
+     "revokedAgo": 20,
+     "createdAgo": 3600
+    },
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    },
+    {
+     "token": "second",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000
+    }
+   ],
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-old"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "now": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-now"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    },
+    "second": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "jti",
+       "j-second"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success"
+     ],
+     "success": true
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "now",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "signed out",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "second",
+     "userId": 1,
+     "family": "famA",
+     "clientType": null,
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "signed out",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "events": []
   },
   {
    "name": "just rotated, signed out since",

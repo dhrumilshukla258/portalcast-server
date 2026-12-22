@@ -106,6 +106,12 @@ const scenarios: Scenario[] = [
   { name: "a fourth repeat", ...repeat([rotated("old", 20)], ["now", "second", "third", "fourth"]) },
   { name: "repeats of an earlier rotation do not count", ...repeat([rotated("old", 20)], ["now"], ["e1", "e2", "e3", "e4"]) },
   { name: "just rotated, but another one since", ...repeat([rotated("old", 20), rotated("mid", 10)], ["now"]) },
+  { name: "a repeat for a disabled user", ...repeat([rotated("old", 20)], ["now"]), users: [{ ...anna, isActive: false }] },
+  { name: "an old tab stored its pair late: a rotation leaves it", ...repeat([rotated("old", 20)], ["now", "late"]), body: { refreshToken: "$now" } },
+  { name: "the pair stored late goes on", ...repeat([rotated("old", 20), rotated("now", 10)], ["late", "next"]), body: { refreshToken: "$late" } },
+  { name: "a rotation ends the family's older live tokens", ...repeat([rotated("old", 3600)], [], ["now", "thief"]), body: { refreshToken: "$now" } },
+  { name: "the thief's token after that", ...repeat([rotated("now", 10), { ...rotated("thief", 10), revokedReason: "superseded" }], ["next"]), body: { refreshToken: "$thief" } },
+  { name: "signed out with the token just rotated", ...repeat([rotated("old", 20)], ["now", "second"]), path: "/api/auth/logout" },
   { name: "just rotated, signed out since", ...repeat([rotated("old", 20), { ...rotated("now", 5), revokedReason: "signed out" }], []) },
   {
     name: "replayed after reuse", users: [anna], path: "/api/auth/refresh", body: { refreshToken: "$old" },
