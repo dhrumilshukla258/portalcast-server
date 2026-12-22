@@ -806,6 +806,54 @@ async fn a_quality_in_a_folder_of_its_own() {
     assert_eq!(locked(&node.0.linked).len(), 2);
 }
 
+/// A link that leads to the segments at once, by a redirect: it plays as the one quality, each playlist
+/// is asked for once, and a new link is made as for any other channel.
+#[tokio::test]
+async fn a_link_to_the_segments_plays() {
+    let viewer = a_viewer(Duration::ZERO).await;
+    let media = |first: u32| {
+        let text = format!(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:{first}\n#EXTINF:4,\ns{first}.ts\n"
+        );
+        json!({ "text": text })
+    };
+    let moved = [["Location", "http://cdn2.invalid/e/71.m3u8?s=a/b"]];
+    let mut pages = json!({
+        "cdn.invalid/a/m.m3u8?t=1": { "status": 302, "headers": moved },
+        "cdn2.invalid/e/71.m3u8?s=a/b": media(1), "cdn2.invalid/e/s1.ts": { "n": 10 },
+        "cdn.invalid/a/m.m3u8?t=2": media(2), "cdn.invalid/a/s2.ts": { "n": 20 },
+        "cdn.invalid/a/m.m3u8?t=3": media(3), "cdn.invalid/a/s3.ts": { "n": 30 },
+    });
+    viewer.pages(pages.clone());
+    let node = node(links_to(3), 0);
+    let link = viewer.link(CMD);
+    let play = format!("{link}&play=1");
+    let (status, text) = text_of(viewer.ask(&node, &link).await).await;
+    assert_eq!((status, links_in(&text).len()), (200, 1), "{text}");
+    assert!(text.contains("#EXT-X-MEDIA-SEQUENCE:1"), "{text}");
+    for again in [&link, &play] {
+        let same = text_of(viewer.ask(&node, again).await).await;
+        assert_eq!(same, (200, text.clone()));
+    }
+    viewer.asked();
+    let segment = text_of(viewer.ask(&node, &links_in(&text)[0]).await).await;
+    assert_eq!((segment.0, segment.1.len()), (200, 10));
+    assert_eq!(viewer.asked(), ["GET cdn2.invalid/e/s1.ts"]);
+    // The link ran out: asked for by the channel's address, then by its playlist's.
+    for (n, asks) in [(2, &link), (3, &play)] {
+        pages[format!("cdn.invalid/a/m.m3u8?t={}", n - 1)] = refused();
+        viewer.pages(pages.clone());
+        let (status, text) = text_of(viewer.ask(&node, asks).await).await;
+        assert_eq!((status, links_in(&text).len()), (200, 1), "{text}");
+        let asked = [n - 1, n].map(|n| format!("GET cdn.invalid/a/m.m3u8?t={n}"));
+        assert_eq!(viewer.asked(), asked);
+        let segment = text_of(viewer.ask(&node, &links_in(&text)[0]).await).await;
+        assert_eq!((segment.0, segment.1.len()), (200, 10 * n));
+        assert_eq!(viewer.asked(), [format!("GET cdn.invalid/a/s{n}.ts")]);
+    }
+    assert_eq!(locked(&node.0.linked).len(), 3);
+}
+
 /// A channel that cannot be read here is Node's, its known segments and the others are not.
 #[tokio::test]
 async fn one_channel_does_not_move_the_others() {

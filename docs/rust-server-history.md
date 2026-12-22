@@ -875,3 +875,8 @@ asks Rust for the lists instead of fetching them too. The lists are kept over a 
 after one no longer waits for TMDB. Node keeps writing the Home version and hears which lists it stands for
 only after Rust has them. The hourly "Fetch the sports schedule" is no longer a job in Admin: Rust does it.
 `RUST_LEAVE=online` gives both back.
+
+2026-12-22: A portal's link that leads straight to a media playlist plays in Rust as the one quality. The
+front door accepts requests once Node's facts are there, a second at most. The M3U client is written in Rust
+(not connected): files read in pieces, the same library file as Node, 386 recorded steps. Two-process test:
+asks for a film's link as the apps do.

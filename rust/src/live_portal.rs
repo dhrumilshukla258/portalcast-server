@@ -22,11 +22,12 @@
 //!   names lead there too. Redirects do not count for that, only for the addresses in tags.
 //!
 //! Better than Node on purpose (`rust` in live-portal.json says where): a number that is not known
-//! reads the playlist again before a link is made; the last quality is looked at, which is the one
-//! that plays; a quality may lie in a folder of its own; an audio track is found by the channel's
-//! link of the moment (its token's `variant` is the address the master listed; Node, when it gets
-//! one, passes that address on); a new link also after a second failed connection; a part of a
-//! segment that is kept is cut out of it.
+//! reads the playlist again before a link is made; the last quality is looked at, which is the one that
+//! plays; a quality may lie in a folder of its own; a link that leads to the segments at once plays, as
+//! the one quality there is, and its segments are looked for where redirects led; an audio track is
+//! found by the channel's link of the moment (its token's `variant` is the address the master listed;
+//! Node, when it gets one, passes that address on); a new link also after a second failed connection; a
+//! part of a segment that is kept is cut out of it.
 //!
 //! Left to Node: `allowDirectStreams`, a time that is no plain number, a call that Node says is not
 //! for it (409), and a channel that cannot be read here (TLS, a coding, an account in the address),
@@ -363,6 +364,13 @@ impl Text {
         lines.rfind(|line| !line.starts_with('#') && is_variant_line(line))
     }
 
+    /// It lists segments, not qualities. A target duration is what every live playlist has; a list of
+    /// channels, whose entries never end, has none.
+    fn is_media(&self) -> bool {
+        let has = |tag: &str| self.text.split('\n').any(|line| line.starts_with(tag));
+        self.variant().is_none() && has("#EXTINF") && has("#EXT-X-TARGETDURATION")
+    }
+
     /// The playlists its tags name: audio and subtitle tracks.
     fn nested(&self) -> Vec<Url> {
         let mut found = Vec::new();
@@ -433,6 +441,8 @@ struct Record {
     is_new: bool,
     /// The name of the playlist that plays, beside the link's address.
     variant: String,
+    /// The link's own playlist is the one that plays, and this is where it was read, after redirects.
+    direct: Option<Url>,
     /// The audio and subtitle tracks.
     nested: Vec<Url>,
     /// By `list_of`; MAIN is the one that plays.
@@ -449,6 +459,7 @@ impl Record {
             link,
             is_new: false,
             variant: String::new(),
+            direct: None,
             nested: Vec::new(),
             lists: HashMap::new(),
             used: now,
@@ -487,7 +498,11 @@ impl Record {
 
     fn address(&self, list: &str) -> Result<Url, Wrong> {
         if list == MAIN {
-            return beside(&self.link.address()?, &self.variant);
+            let link = self.link.address()?;
+            return match self.direct {
+                Some(_) => Ok(link),
+                None => beside(&link, &self.variant),
+            };
         }
         let track = self.track(list).cloned();
         track.ok_or_else(|| Wrong::missing("No valid subpath found"))
@@ -506,13 +521,36 @@ impl Record {
     fn reads(&mut self, master: Arc<Text>) {
         self.is_new = false;
         self.nested = master.nested();
-        if let Some(variant) = master.variant()
-            && self.variant != variant
-        {
-            self.variant = variant.to_string();
-            self.list(MAIN).media = None;
+        if let Some(variant) = master.variant() {
+            if self.direct.take().is_some() || self.variant != variant {
+                self.variant = variant.to_string();
+                self.list(MAIN).media = None;
+            }
+        } else if master.is_media() {
+            self.direct = Some(master.from.clone());
+            let list = self.list(MAIN);
+            // A number too large is told where the links are made.
+            if let Ok(lines) = master.lines() {
+                list.keep(&lines);
+            }
+            list.media = Some((master.clone(), Instant::now()));
         }
         self.master = Some((master, Instant::now()));
+    }
+
+    /// The list's playlist, when reading the link brought it already.
+    fn came_with_link(&self, list: &str) -> Option<Arc<Text>> {
+        let master = self.master.as_ref();
+        let master = master.filter(|_| list == MAIN && self.direct.is_some());
+        master.map(|(text, _)| text.clone())
+    }
+
+    /// Where a segment of that name is.
+    fn place(&self, list: &str, name: &str) -> Result<Url, Wrong> {
+        match &self.direct {
+            Some(from) if list == MAIN => usable(from.join(js_trim(name)).ok()),
+            _ => beside(&self.address(list)?, name),
+        }
     }
 
     fn list(&mut self, list: &str) -> &mut List {
@@ -598,8 +636,7 @@ impl Slot {
 
     /// Where a segment of that name is now.
     fn place_of(&self, list: &str, name: &str) -> Option<Url> {
-        self.with(|r| beside(&r.address(list).ok()?, name).ok())
-            .flatten()
+        self.with(|r| r.place(list, name).ok()).flatten()
     }
 
     fn reading(&self, list: &str) -> Arc<Reading> {
@@ -1275,10 +1312,16 @@ impl<N: PortalCalls> Play<'_, N> {
         }
         let master = master.playlist;
         let master = master.ok_or_else(|| Wrong::failed("the link leads to no playlist"))?;
-        if master.variant().is_none() {
+        let is_media = master.is_media();
+        if !is_media && master.variant().is_none() {
             return Err(Wrong::failed("No Sub-playlist found in Master"));
         }
         let mut record = Record::new(link, master);
+        if is_media {
+            locked(&self.slot.held).record = Some(record);
+            self.slot.works(MAIN);
+            return Ok(());
+        }
         let media = self
             .get(&record.address(MAIN)?, FIRST_AGENT, SLOW_LIMIT)
             .await?;
@@ -1333,13 +1376,13 @@ impl<N: PortalCalls> Play<'_, N> {
                 let error = format!("Upstream Error {}", got.status.as_u16());
                 return Err(Wrong::refused(got.status, error, None));
             };
-            let has_variant = master.variant().is_some();
+            let can_play = master.variant().is_some() || master.is_media();
             slot.known(|r| {
                 if r.link.number == link.number {
                     r.reads(Arc::new(master));
                 }
             })?;
-            if has_variant {
+            if can_play {
                 Ok(())
             } else {
                 Err(Wrong::missing("No valid subpath found"))
@@ -1384,6 +1427,9 @@ impl<N: PortalCalls> Play<'_, N> {
             }
         };
         slot.known(|r| r.used = Instant::now())?;
+        if text.is_media() {
+            slot.works(MAIN);
+        }
         Ok(text)
     }
 
@@ -1412,6 +1458,11 @@ impl<N: PortalCalls> Play<'_, N> {
         let (text, number) = match read {
             Some(read) => read,
             None => {
+                if let Some(text) = slot.known(|r| r.came_with_link(list))? {
+                    slot.known(|r| r.used = Instant::now())?;
+                    slot.works(list);
+                    return Ok(text);
+                }
                 let (address, number) = place()??;
                 let got = self.get(&address, AXIOS, PLAYLIST_LIMIT).await?;
                 let status = got.status.as_u16();
@@ -1425,6 +1476,9 @@ impl<N: PortalCalls> Play<'_, N> {
             r.used = Instant::now();
             // Not over what a newer link gave meanwhile.
             if r.link.number == number {
+                if list == MAIN && r.direct.is_some() {
+                    r.direct = Some(text.from.clone());
+                }
                 let list = r.list(list);
                 list.keep(&lines);
                 list.media = Some((text.clone(), Instant::now()));
@@ -1461,7 +1515,11 @@ impl<N: PortalCalls> Play<'_, N> {
     /// The playlist asked for, with this viewer's links.
     async fn read(&self, asks: &Asks<'_>) -> Result<String, Wrong> {
         let (text, list) = match asks {
-            Asks::Master => (self.master().await?, None),
+            Asks::Master => {
+                let text = self.master().await?;
+                let list = text.is_media().then(|| MAIN.to_string());
+                (text, list)
+            }
             Asks::Main => (self.media(MAIN).await?, Some(MAIN.to_string())),
             Asks::Track(address) => {
                 self.look().await?;

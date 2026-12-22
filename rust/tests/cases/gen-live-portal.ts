@@ -179,7 +179,7 @@ const scenarios: Scenario[] = [
     ],
   },
   first("the portal gives no link", {}, [null]), first("404", { [M(1)]: { status: 404, text: "gone" } }), first("403", { [M(1)]: NO }), first("500", { [M(1)]: { status: 500, text: "x" } }), first("429", { [M(1)]: { status: 429, text: "slow" } }),
-  first("no playlist in it", { [M(1)]: media(1, 2) }), first("a JSON object", { [M(1)]: { headers: H(["Content-Type", "application/json"]), text: '{"error":"max connections"}' } }), first("a JSON number", { [M(1)]: { text: "7" } }), first("cut off", { [M(1)]: { frame: "none" } }), first("302 without a place", { [M(1)]: { status: 302, text: "" } }),
+  first("no playlist in it", { [M(1)]: list("#EXTM3U\n#EXT-X-VERSION:3\n") }), first("a JSON object", { [M(1)]: { headers: H(["Content-Type", "application/json"]), text: '{"error":"max connections"}' } }), first("a JSON number", { [M(1)]: { text: "7" } }), first("cut off", { [M(1)]: { frame: "none" } }), first("302 without a place", { [M(1)]: { status: 302, text: "" } }),
   first("its playlist: 404", { [M(1)]: master(1) }), first("its playlist: 403", { [M(1)]: master(1), [V(1)]: NO }), first("its playlist: 500", { [M(1)]: master(1), [V(1)]: { status: 500, text: "x" } }), first("its playlist: nothing", { [M(1)]: master(1), [V(1)]: list("") }), first("its playlist: a page", { [M(1)]: master(1), [V(1)]: { text: "<html>\nbusy\n</html>" } }), first("a stream, no playlist", { [M(1)]: { headers: H(TS), n: 5000 } }),
   first("no http address", {}, ["rtmp://cdn.invalid/71"]), first("a command, not an address", channel(1), [`ffmpeg ${L(1)}`]), first("this machine", {}, ["http://127.0.0.1:3000/index.m3u8"]), first("nobody there", {}, ["http://dead.invalid/index.m3u8"]),
   first("packed", { ...channel(1), [M(1)]: { headers: H(HLS, ["Content-Encoding", "gzip"]), b64: zlib.gzipSync(master(1).text!).toString("base64") } }), first("in chunks, with a mark", { ...channel(1), [M(1)]: list(`﻿${master(1).text}`, { frame: "chunked" }) }),
@@ -344,7 +344,7 @@ async function main() {
   const { registerHttpCaching } = await import("../../../src/infra/httpCaching");
   const { upstreamFacts } = await import("../../../src/infra/upstreamGuard");
   const { liveRoutes } = await import("../../../src/routes/streaming/live");
-  const { stalkerApi } = await import("../../../src/providers/stalker");
+  const { stalkerApi, addressAlone } = await import("../../../src/providers/stalker");
   const tokens = await import("../../../src/services/StreamTokens");
   const { streamTracker } = await import("../../../src/services/StreamTracker");
   const { StreamFailure } = await import("../../../src/models/StreamFailure");
@@ -423,7 +423,8 @@ async function main() {
     for (const s of sc.steps) {
       for (const [k, page] of Object.entries(s.pages ?? {})) if (page) pages[k] = page; else delete pages[k];
       Object.assign(links, JSON.parse(JSON.stringify(s.links ?? {})));
-      const next = JSON.parse(JSON.stringify(links));
+      // As the side that asks the portal gives them on: without a player's name.
+      const next = Object.fromEntries(Object.entries(links).map(([cmd, all]) => [cmd, all.map((link) => link && addressAlone(link))]));
       const url = s.url.replace(/\{(\w)\}/g, (_, n) => ids[n]).replace(/LINK(\d+)/g, (_, n) => { if (!named[n]) throw new Error(`${sc.name}: ${s.name}: no link ${n}`); return named[n]; });
       const run = async (headers: Record<string, string>) => {
         await StreamFailure.destroy({ where: {} });
