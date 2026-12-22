@@ -268,7 +268,7 @@ async function viewerDoesAll(from) {
 
   const { url } = await api("GET", `/api/v2/download-link?id=${film}&series=0&title=Kept`);
   const file = await fetch(new URL(url, server.base));
-  assert.equal(file.headers.get("content-disposition"), 'attachment; filename="Kept.mp4"');
+  assert.equal(file.headers.get("content-disposition"), `attachment; filename="Kept.mp4"; filename*=UTF-8''Kept.mp4`);
   assert.equal(await file.text(), `the film of ${from.name}`);
 
   await api("POST", "/api/v2/refresh-epg");

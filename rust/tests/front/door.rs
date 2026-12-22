@@ -28,6 +28,13 @@ fn requests_reach_node_with_the_real_address_and_no_forged_one() {
 }
 
 #[test]
+fn an_answer_stamp_with_every_title_word_there_can_be_is_taken() {
+    let front = start();
+    let answer = exchange(front.port, "GET /test/stamp-words HTTP/1.1\r\n", "");
+    assert_eq!(json_body(&answer)["status"], 204);
+}
+
+#[test]
 fn request_bodies_are_forwarded() {
     let front = start();
     let answer = exchange(

@@ -1031,3 +1031,12 @@ hour. Making the active profile active again keeps it active, and a profile that
 before (`test/switch-profile.test.ts`).
 The web app with it (portalcast-webui 6522bdd, kiln job 2486; its 74 screens and 6 stories in job 2438): a film starts on devices set to less
 motion, Continue Watching on LG and Samsung starts with the title watched last, Home's picture has its text at the left.
+
+2026-12-22: Faults that show over time, looked for from end to end in both programs. A position Node could not store (database busy, disk full) also
+rejected a second promise that nobody took, which ends Node and with it the server and every stream: only the caller hears of it now
+(`test/progress-write-fails.test.ts`). A clock that was ahead at the start put the nightly jobs off until that day: due times are
+counted again from the clock as it is, in both programs (`test/jobs-clock.test.ts`, `jobs.rs`). A first IMDb index that could not be built
+was tried again every 30 s, 1.9 GB each: every 6 hours now; and its week counts from the file, not from the start, which a server restarted
+each week never reached. The answer stamp may be 2 MB (was 64 KB, less than the title words Admin takes). An empty answer about a
+series no longer replaces its stored episodes in Node, nor takes its category out of the list, as in Rust (`test/series-info-kept.test.ts`).
+Checked: types and rustfmt. The tests were not run and the Rust side was not compiled yet when this was written.

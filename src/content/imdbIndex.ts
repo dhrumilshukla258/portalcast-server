@@ -297,6 +297,11 @@ const all = async (sql: string, p: unknown[]): Promise<any[]> => {
   return new Promise((res, rej) => d.all(sql, p, (e: any, r: any[]) => (e ? rej(e) : res(r))));
 };
 
+/** When the index was built (ms); null: there is none. */
+export function imdbIndexMadeAt(): number | null {
+  try { return fs.statSync(DB_FILE()).mtimeMs; } catch { return null; }
+}
+
 /** Whether an index is there (built at least once). */
 export function imdbIndexReady(): boolean {
   return fs.existsSync(DB_FILE());

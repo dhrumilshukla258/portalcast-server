@@ -106,7 +106,14 @@ const server = http.createServer((req, res) => {
     return;
   }
   // Node's answer stamp (src/infra/answerStamp.ts), as it sends it.
-  if (["/test/stamp", "/test/stamp-parts", "/test/stamp-upstream"].includes(req.url)) {
+  if (["/test/stamp", "/test/stamp-parts", "/test/stamp-upstream", "/test/stamp-words"].includes(req.url)) {
+    // The last has as many title words as Admin takes, each as long as it may be.
+    const words = (kind) => Array.from({ length: 300 }, (_, i) => `${kind} ${i} `.padEnd(60, "x"));
+    const titleWords = {
+      languages: { add: words("spelling").map((spelling) => ({ spelling, language: "Klingon" })), remove: words("language") },
+      tags: { add: words("tag"), remove: words("old tag") },
+      channels: { add: words("channel"), remove: words("old channel") },
+    };
     // The third says how the internet is reached. The second carries the Home version in parts, as a Node that lets the front door write.
     const homeParts = { profile: 1, generation: 3, load: 2, own: { 1: 5 }, watched: 0, hidden: 0, catalogGen: "1", rest: "20426.1.c" };
     control("POST", "/answers/stamp", {
@@ -118,7 +125,7 @@ const server = http.createServer((req, res) => {
       viewers: { head: "boot.7.0.0.1.2.", own: { 1: 5 }, tail: ".0.1.0.20426.1.c" },
       isPortal: true,
       channelGroups: [],
-      titleWords: null,
+      titleWords: req.url.endsWith("words") ? titleWords : null,
       channelLogos: {},
       liveChannels: [],
     }).then((r) => {
