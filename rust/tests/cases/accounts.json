@@ -1,0 +1,3216 @@
+{
+ "secret": "test-secret-for-the-parity-cases-only-0123456789",
+ "ip": "127.0.0.1",
+ "origin": "https://play.example.org",
+ "iterations": 210000,
+ "approved": {
+  "from": "\"Portalcast\" <robot@example.org>",
+  "to": "anna@example.org",
+  "subject": "Portalcast - Your Account is Approved!",
+  "text": "Hello Anna,\n\nGreat news! Your account request for Portalcast has been approved by the administrator.\n\nYou can now log in using your email or Google Sign-In to access the platform.\n\nEnjoy streaming!\n- Portalcast Team",
+  "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #10b981; margin-top: 0;\">Account Approved!</h2>\n      <p>Hello Anna,</p>\n      <p>Great news! Your account request for <strong>Portalcast</strong> has been officially approved by the administrator.</p>\n      <div style=\"background-color: #f8fafc; padding: 16px; border-radius: 8px; margin: 16px 0;\">\n        <p style=\"margin: 0; color: #334155;\">\n          You can now log in using your registered email credentials or via Google Sign-In to access the platform.\n        </p>\n      </div>\n      <p style=\"font-size: 14px; color: #64748b; line-height: 1.5;\">\n        Get ready to explore the new visual theme and advanced playback engine. Your ultimate streaming experience starts here!\n      </p>\n      <p style=\"margin-top: 24px; font-size: 14px; font-weight: bold; color: #333;\">\n        Enjoy streaming,<br/>Portalcast Team\n      </p>\n    </div>"
+ },
+ "cases": [
+  {
+   "name": "signup",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "Right-horse9"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true
+    }
+   ],
+   "adminEmail": "boss@example.org",
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Signup successful. Your request for access has been submitted. Please wait for administrator approval."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "id": 2,
+     "email": "new@example.org",
+     "name": "New Person",
+     "role": "user",
+     "isActive": 0,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "before",
+    "updatedAt": "before"
+   },
+   "mails": [
+    {
+     "server": {
+      "host": "127.0.0.1",
+      "port": 1,
+      "secure": false
+     },
+     "from": "\"Portalcast\" <robot@example.org>",
+     "to": "boss@example.org",
+     "subject": "Approval Request: New User - New Person",
+     "text": "A new user has registered and is pending approval:\n\nName: New Person\nEmail: new@example.org\n\nPlease sign in to the Admin Panel and activate their profile.",
+     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Access Request Pending</h2>\n      <p>A new user has signed up and is waiting for your authorization:</p>\n      <div style=\"background-color: #f8fafc; padding: 16px; border-radius: 8px; margin: 16px 0;\">\n        <p style=\"margin: 0 0 8px 0;\"><strong>Name:</strong> New Person</p>\n        <p style=\"margin: 0;\"><strong>Email:</strong> new@example.org</p>\n      </div>\n      <p style=\"font-size: 14px; color: #64748b; line-height: 1.5;\">\n        Please log in to the portal as an administrator, go to <strong>Admin Panel -> Users</strong>, and toggle their status to <strong>Active</strong> to approve their access.\n      </p>\n    </div>"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "signup, nobody to ask",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "Right-horse9"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Signup successful. Your request for access has been submitted. Please wait for administrator approval."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "new@example.org",
+     "name": "New Person",
+     "role": "user",
+     "isActive": 0,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, spaces and capitals",
+   "route": "signup",
+   "body": {
+    "email": " New@Example.ORG\t",
+    "name": "  New Person ",
+    "password": "Right-horse9"
+   },
+   "adminEmail": "boss@example.org",
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Signup successful. Your request for access has been submitted. Please wait for administrator approval."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "new@example.org",
+     "name": "New Person",
+     "role": "user",
+     "isActive": 0,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "before",
+    "updatedAt": "before"
+   },
+   "mails": [
+    {
+     "server": {
+      "host": "127.0.0.1",
+      "port": 1,
+      "secure": false
+     },
+     "from": "\"Portalcast\" <robot@example.org>",
+     "to": "boss@example.org",
+     "subject": "Approval Request: New User - New Person",
+     "text": "A new user has registered and is pending approval:\n\nName: New Person\nEmail: new@example.org\n\nPlease sign in to the Admin Panel and activate their profile.",
+     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Access Request Pending</h2>\n      <p>A new user has signed up and is waiting for your authorization:</p>\n      <div style=\"background-color: #f8fafc; padding: 16px; border-radius: 8px; margin: 16px 0;\">\n        <p style=\"margin: 0 0 8px 0;\"><strong>Name:</strong> New Person</p>\n        <p style=\"margin: 0;\"><strong>Email:</strong> new@example.org</p>\n      </div>\n      <p style=\"font-size: 14px; color: #64748b; line-height: 1.5;\">\n        Please log in to the portal as an administrator, go to <strong>Admin Panel -> Users</strong>, and toggle their status to <strong>Active</strong> to approve their access.\n      </p>\n    </div>"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "signup, name in other letters",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "Žofie Ngô 林",
+    "password": "Right-horse9"
+   },
+   "adminEmail": "boss@example.org",
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Signup successful. Your request for access has been submitted. Please wait for administrator approval."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "new@example.org",
+     "name": "Žofie Ngô 林",
+     "role": "user",
+     "isActive": 0,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "before",
+    "updatedAt": "before"
+   },
+   "mails": [
+    {
+     "server": {
+      "host": "127.0.0.1",
+      "port": 1,
+      "secure": false
+     },
+     "from": "\"Portalcast\" <robot@example.org>",
+     "to": "boss@example.org",
+     "subject": "Approval Request: New User - Žofie Ngô 林",
+     "text": "A new user has registered and is pending approval:\n\nName: Žofie Ngô 林\nEmail: new@example.org\n\nPlease sign in to the Admin Panel and activate their profile.",
+     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Access Request Pending</h2>\n      <p>A new user has signed up and is waiting for your authorization:</p>\n      <div style=\"background-color: #f8fafc; padding: 16px; border-radius: 8px; margin: 16px 0;\">\n        <p style=\"margin: 0 0 8px 0;\"><strong>Name:</strong> Žofie Ngô 林</p>\n        <p style=\"margin: 0;\"><strong>Email:</strong> new@example.org</p>\n      </div>\n      <p style=\"font-size: 14px; color: #64748b; line-height: 1.5;\">\n        Please log in to the portal as an administrator, go to <strong>Admin Panel -> Users</strong>, and toggle their status to <strong>Active</strong> to approve their access.\n      </p>\n    </div>"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "signup, not an address",
+   "route": "signup",
+   "body": {
+    "email": "nonsense",
+    "name": "New Person",
+    "password": "Right-horse9"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Signup successful. Your request for access has been submitted. Please wait for administrator approval."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "nonsense",
+     "name": "New Person",
+     "role": "user",
+     "isActive": 0,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, account exists",
+   "route": "signup",
+   "body": {
+    "email": "anna@example.org",
+    "name": "New Person",
+    "password": "Right-horse9"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true
+    }
+   ],
+   "adminEmail": "boss@example.org",
+   "differs": true,
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "An account with this email already exists."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "before",
+    "updatedAt": "before"
+   },
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, nothing sent",
+   "route": "signup",
+   "body": {},
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing email, name, or password"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, no name",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "  ",
+    "password": "Right-horse9"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing email, name, or password"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, null email",
+   "route": "signup",
+   "body": {
+    "email": null,
+    "name": "New Person",
+    "password": "Right-horse9"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing email, name, or password"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, empty password",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": ""
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing email, name, or password"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, email a number",
+   "route": "signup",
+   "body": {
+    "email": 5,
+    "name": "New Person",
+    "password": "Right-horse9"
+   },
+   "answer": {
+    "status": 500,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Internal Server Error"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, name a list",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": [
+     "x"
+    ],
+    "password": "Right-horse9"
+   },
+   "answer": {
+    "status": 500,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Internal Server Error"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, email false",
+   "route": "signup",
+   "body": {
+    "email": false,
+    "name": "New Person",
+    "password": "Right-horse9"
+   },
+   "answer": {
+    "status": 500,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Internal Server Error"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 0",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "short1!"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Password is not matching its criteria"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 1",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "nouppercase1!"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Password is not matching its criteria"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 2",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "NoDigits!!"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Password is not matching its criteria"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 3",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "NoSpecial11"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Password is not matching its criteria"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 4",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "Right-horse9\n"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Password is not matching its criteria"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 5",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "Éé-horse9"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Password is not matching its criteria"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 6",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "Aa1!😀x"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Password is not matching its criteria"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 7",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "Aa1!😀😀"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Signup successful. Your request for access has been submitted. Please wait for administrator approval."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "new@example.org",
+     "name": "New Person",
+     "role": "user",
+     "isActive": 0,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 8",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "Aa1~xxxx"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Password is not matching its criteria"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 9",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "Aa1`xxxx"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Password is not matching its criteria"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 10",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "Aa1\"xxxx"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Signup successful. Your request for access has been submitted. Please wait for administrator approval."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "new@example.org",
+     "name": "New Person",
+     "role": "user",
+     "isActive": 0,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 11",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "Aa1\\xxxx"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Signup successful. Your request for access has been submitted. Please wait for administrator approval."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "new@example.org",
+     "name": "New Person",
+     "role": "user",
+     "isActive": 0,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 12",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "Aa1xxxx "
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Password is not matching its criteria"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "signup, password rule 13",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "New Person",
+    "password": "Aa١!xxxx"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Password is not matching its criteria"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "forgot",
+   "route": "forgot-password",
+   "body": {
+    "email": " Anna@example.org "
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true
+    },
+    {
+     "id": 2,
+     "email": "g@example.org",
+     "name": "G",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "If an account exists for that email, a reset link has been sent."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": "in the mail",
+     "resetTokenExpires": 3600,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "id": 2,
+     "email": "g@example.org",
+     "name": "G",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": null,
+     "salt": null,
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [
+    {
+     "server": {
+      "host": "127.0.0.1",
+      "port": 1,
+      "secure": false
+     },
+     "from": "\"Portalcast\" <robot@example.org>",
+     "to": "anna@example.org",
+     "subject": "Portalcast - Reset Your Password",
+     "text": "Hello Anna,\n\nYou requested a password reset for your Portalcast account.\n\nPlease use the following link to reset your password:\n\nhttps://play.example.org/#/reset-password?token=<token>\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team",
+     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Reset Your Password</h2>\n      <p>Hello Anna,</p>\n      <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>\n      <p>Click the button below to choose a new password. This link is valid for 1 hour:</p>\n      <div style=\"text-align: center; margin: 24px 0;\">\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"background-color: #4f46e5; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;\">Reset Password</a>\n      </div>\n      <p style=\"font-size: 12px; color: #64748b; line-height: 1.5;\">\n        If you're having trouble clicking the button, copy and paste the URL below into your web browser:<br/>\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"color: #4f46e5;\">https://play.example.org/#/reset-password?token=<token></a>\n      </p>\n      <hr style=\"border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;\" />\n      <p style=\"font-size: 12px; color: #64748b;\">\n        If you did not request this password reset, please ignore this email. Your password will remain unchanged.\n      </p>\n    </div>"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "forgot, no public address set",
+   "route": "forgot-password",
+   "body": {
+    "email": "anna@example.org"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true
+    }
+   ],
+   "noAddress": true,
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "If an account exists for that email, a reset link has been sent."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": "in the mail",
+     "resetTokenExpires": 3600,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [
+    {
+     "server": {
+      "host": "127.0.0.1",
+      "port": 1,
+      "secure": false
+     },
+     "from": "\"Portalcast\" <robot@example.org>",
+     "to": "anna@example.org",
+     "subject": "Portalcast - Reset Your Password",
+     "text": "Hello Anna,\n\nYou requested a password reset for your Portalcast account.\n\nPlease open Portalcast at the address you always use, and add this to the end of that address:\n\n/#/reset-password?token=<token>\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team",
+     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Reset Your Password</h2>\n      <p>Hello Anna,</p>\n      <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>\n      <p>Open Portalcast at the address you always use, and add the line below to the end of that address. It is valid for 1 hour:</p>\n      <p style=\"font-size: 12px; color: #64748b; line-height: 1.5;\">\n        /#/reset-password?token=<token>\n      </p>\n      <hr style=\"border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;\" />\n      <p style=\"font-size: 12px; color: #64748b;\">\n        If you did not request this password reset, please ignore this email. Your password will remain unchanged.\n      </p>\n    </div>"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "forgot, again",
+   "route": "forgot-password",
+   "body": {
+    "email": "anna@example.org"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true,
+     "reset": {
+      "token": "a-token",
+      "endsIn": 600
+     }
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "If an account exists for that email, a reset link has been sent."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": "in the mail",
+     "resetTokenExpires": 3600,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [
+    {
+     "server": {
+      "host": "127.0.0.1",
+      "port": 1,
+      "secure": false
+     },
+     "from": "\"Portalcast\" <robot@example.org>",
+     "to": "anna@example.org",
+     "subject": "Portalcast - Reset Your Password",
+     "text": "Hello Anna,\n\nYou requested a password reset for your Portalcast account.\n\nPlease use the following link to reset your password:\n\nhttps://play.example.org/#/reset-password?token=<token>\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team",
+     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Reset Your Password</h2>\n      <p>Hello Anna,</p>\n      <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>\n      <p>Click the button below to choose a new password. This link is valid for 1 hour:</p>\n      <div style=\"text-align: center; margin: 24px 0;\">\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"background-color: #4f46e5; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;\">Reset Password</a>\n      </div>\n      <p style=\"font-size: 12px; color: #64748b; line-height: 1.5;\">\n        If you're having trouble clicking the button, copy and paste the URL below into your web browser:<br/>\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"color: #4f46e5;\">https://play.example.org/#/reset-password?token=<token></a>\n      </p>\n      <hr style=\"border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;\" />\n      <p style=\"font-size: 12px; color: #64748b;\">\n        If you did not request this password reset, please ignore this email. Your password will remain unchanged.\n      </p>\n    </div>"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "forgot, disabled account",
+   "route": "forgot-password",
+   "body": {
+    "email": "ben@example.org"
+   },
+   "users": [
+    {
+     "id": 4,
+     "email": "ben@example.org",
+     "name": "Ben",
+     "role": "user",
+     "isActive": false,
+     "hasPassword": true
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "If an account exists for that email, a reset link has been sent."
+    }
+   },
+   "users_after": [
+    {
+     "id": 4,
+     "email": "ben@example.org",
+     "name": "Ben",
+     "role": "user",
+     "isActive": 0,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": "in the mail",
+     "resetTokenExpires": 3600,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [
+    {
+     "server": {
+      "host": "127.0.0.1",
+      "port": 1,
+      "secure": false
+     },
+     "from": "\"Portalcast\" <robot@example.org>",
+     "to": "ben@example.org",
+     "subject": "Portalcast - Reset Your Password",
+     "text": "Hello Ben,\n\nYou requested a password reset for your Portalcast account.\n\nPlease use the following link to reset your password:\n\nhttps://play.example.org/#/reset-password?token=<token>\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team",
+     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Reset Your Password</h2>\n      <p>Hello Ben,</p>\n      <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>\n      <p>Click the button below to choose a new password. This link is valid for 1 hour:</p>\n      <div style=\"text-align: center; margin: 24px 0;\">\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"background-color: #4f46e5; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;\">Reset Password</a>\n      </div>\n      <p style=\"font-size: 12px; color: #64748b; line-height: 1.5;\">\n        If you're having trouble clicking the button, copy and paste the URL below into your web browser:<br/>\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"color: #4f46e5;\">https://play.example.org/#/reset-password?token=<token></a>\n      </p>\n      <hr style=\"border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;\" />\n      <p style=\"font-size: 12px; color: #64748b;\">\n        If you did not request this password reset, please ignore this email. Your password will remain unchanged.\n      </p>\n    </div>"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "forgot, unknown",
+   "route": "forgot-password",
+   "body": {
+    "email": "nobody@example.org"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "If an account exists for that email, a reset link has been sent."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "forgot, Google account",
+   "route": "forgot-password",
+   "body": {
+    "email": "g@example.org"
+   },
+   "users": [
+    {
+     "id": 2,
+     "email": "g@example.org",
+     "name": "G",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "If an account exists for that email, a reset link has been sent."
+    }
+   },
+   "users_after": [
+    {
+     "id": 2,
+     "email": "g@example.org",
+     "name": "G",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": null,
+     "salt": null,
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "forgot, no email",
+   "route": "forgot-password",
+   "body": {},
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing email"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "forgot, blank email",
+   "route": "forgot-password",
+   "body": {
+    "email": "  "
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing email"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "forgot, email an object",
+   "route": "forgot-password",
+   "body": {
+    "email": {}
+   },
+   "answer": {
+    "status": 500,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Internal Server Error"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "reset",
+   "route": "reset-password",
+   "body": {
+    "token": "a-token",
+    "password": "Right-horse9"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true,
+     "reset": {
+      "token": "a-token",
+      "endsIn": 600
+     }
+    },
+    {
+     "id": 3,
+     "email": "boss@example.org",
+     "name": "Boss",
+     "role": "admin",
+     "isActive": true,
+     "hasPassword": true
+    }
+   ],
+   "sessions": [
+    {
+     "userId": 1
+    },
+    {
+     "userId": 1,
+     "revoked": true
+    },
+    {
+     "userId": 3
+    },
+    {
+     "userId": 1
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Password reset successfully. You can now log in."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "id": 3,
+     "email": "boss@example.org",
+     "name": "Boss",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "fam0",
+     "clientType": "web",
+     "expiresAt": 86400,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "password reset",
+     "ip": "10.0.0.1",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "userId": 1,
+     "family": "fam1",
+     "clientType": "web",
+     "expiresAt": 86400,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "signed out",
+     "ip": "10.0.0.1",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "userId": 3,
+     "family": "fam2",
+     "clientType": "web",
+     "expiresAt": 86400,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "10.0.0.1",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "userId": 1,
+     "family": "fam3",
+     "clientType": "web",
+     "expiresAt": 86400,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "password reset",
+     "ip": "10.0.0.1",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "reset, no sign-ins",
+   "route": "reset-password",
+   "body": {
+    "token": "a-token",
+    "password": "Right-horse9"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true,
+     "reset": {
+      "token": "a-token",
+      "endsIn": 600
+     }
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Password reset successfully. You can now log in."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "reset, too late",
+   "route": "reset-password",
+   "body": {
+    "token": "a-token",
+    "password": "Right-horse9"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true,
+     "reset": {
+      "token": "a-token",
+      "endsIn": -5
+     }
+    }
+   ],
+   "sessions": [
+    {
+     "userId": 1
+    }
+   ],
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired reset token"
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": "before",
+     "resetTokenExpires": 0,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "fam0",
+     "clientType": "web",
+     "expiresAt": 86400,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "10.0.0.1",
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": [
+    {
+     "kind": "reset_token_invalid",
+     "userId": null,
+     "path": "/api/auth/reset-password",
+     "detail": null
+    }
+   ]
+  },
+  {
+   "name": "reset, no end stored",
+   "route": "reset-password",
+   "body": {
+    "token": "a-token",
+    "password": "Right-horse9"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true,
+     "reset": {
+      "token": "a-token",
+      "endsIn": null
+     }
+    }
+   ],
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired reset token"
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": "before",
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": [
+    {
+     "kind": "reset_token_invalid",
+     "userId": null,
+     "path": "/api/auth/reset-password",
+     "detail": null
+    }
+   ]
+  },
+  {
+   "name": "reset, another token",
+   "route": "reset-password",
+   "body": {
+    "token": "b-token",
+    "password": "Right-horse9"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true,
+     "reset": {
+      "token": "a-token",
+      "endsIn": 600
+     }
+    }
+   ],
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired reset token"
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": "before",
+     "resetTokenExpires": 600,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": [
+    {
+     "kind": "reset_token_invalid",
+     "userId": null,
+     "path": "/api/auth/reset-password",
+     "detail": null
+    }
+   ]
+  },
+  {
+   "name": "reset, no token",
+   "route": "reset-password",
+   "body": {
+    "password": "Right-horse9"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true
+    }
+   ],
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing token or password"
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "reset, no password",
+   "route": "reset-password",
+   "body": {
+    "token": "a-token"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true,
+     "reset": {
+      "token": "a-token",
+      "endsIn": 600
+     }
+    }
+   ],
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Missing token or password"
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": "before",
+     "resetTokenExpires": 600,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "reset, weak password",
+   "route": "reset-password",
+   "body": {
+    "token": "a-token",
+    "password": "weak"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true,
+     "reset": {
+      "token": "a-token",
+      "endsIn": 600
+     }
+    }
+   ],
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Password is not matching its criteria"
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": "before",
+     "resetTokenExpires": 600,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup",
+   "route": "setup",
+   "body": {
+    "email": "boss@example.org",
+    "name": "The Boss",
+    "password": "ten letters"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "boss@example.org",
+       "role": "admin"
+      },
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role"
+      ],
+      "id": 1,
+      "email": "boss@example.org",
+      "name": "The Boss",
+      "role": "admin"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "boss@example.org",
+     "name": "The Boss",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": "now",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "expiresAt": 2592000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "now",
+    "updatedAt": "now"
+   },
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, only users",
+   "route": "setup",
+   "body": {
+    "email": "boss@example.org",
+    "name": "The Boss",
+    "password": "ten letters",
+    "clientType": "tv"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 2,
+       "email": "boss@example.org",
+       "role": "admin"
+      },
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 2,
+       "type": "refresh",
+       "clientType": "tv",
+       "fam": "new"
+      },
+      "expiresIn": 15552000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role"
+      ],
+      "id": 2,
+      "email": "boss@example.org",
+      "name": "The Boss",
+      "role": "admin"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "id": 2,
+     "email": "boss@example.org",
+     "name": "The Boss",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": "now",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 2,
+     "family": "new",
+     "clientType": "tv",
+     "expiresAt": 15552000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "now",
+    "updatedAt": "now"
+   },
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, an account by that address",
+   "route": "setup",
+   "body": {
+    "email": "boss@example.org",
+    "name": "The Boss",
+    "password": "ten letters"
+   },
+   "users": [
+    {
+     "id": 4,
+     "email": "boss@example.org",
+     "name": "Ben",
+     "role": "user",
+     "isActive": false,
+     "hasPassword": true
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 4,
+       "email": "boss@example.org",
+       "role": "admin"
+      },
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 4,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 4,
+      "email": "boss@example.org",
+      "name": "Ben",
+      "role": "admin",
+      "avatarUrl": null
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 4,
+     "email": "boss@example.org",
+     "name": "Ben",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 4,
+     "family": "new",
+     "clientType": "web",
+     "expiresAt": 2592000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "now",
+    "updatedAt": "now"
+   },
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, that account has no name",
+   "route": "setup",
+   "body": {
+    "email": "boss@example.org",
+    "name": "The Boss",
+    "password": "ten letters"
+   },
+   "users": [
+    {
+     "id": 2,
+     "email": "boss@example.org",
+     "name": "",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/a.png"
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 2,
+       "email": "boss@example.org",
+       "role": "admin"
+      },
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 2,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role",
+       "avatarUrl"
+      ],
+      "id": 2,
+      "email": "boss@example.org",
+      "name": "The Boss",
+      "role": "admin",
+      "avatarUrl": "https://img.example.org/a.png"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 2,
+     "email": "boss@example.org",
+     "name": "The Boss",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": "https://img.example.org/a.png",
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": "now",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 2,
+     "family": "new",
+     "clientType": "web",
+     "expiresAt": 2592000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "now",
+    "updatedAt": "now"
+   },
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, admin email set",
+   "route": "setup",
+   "body": {
+    "email": "boss@example.org",
+    "name": "The Boss",
+    "password": "ten letters"
+   },
+   "adminEmail": "first@example.org",
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "boss@example.org",
+       "role": "admin"
+      },
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role"
+      ],
+      "id": 1,
+      "email": "boss@example.org",
+      "name": "The Boss",
+      "role": "admin"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "boss@example.org",
+     "name": "The Boss",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": "now",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "expiresAt": 2592000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "adminEmailRow": {
+    "value": "{\"v\":\"first@example.org\"}",
+    "createdAt": "before",
+    "updatedAt": "before"
+   },
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, blank admin email saved",
+   "route": "setup",
+   "body": {
+    "email": "boss@example.org",
+    "name": "The Boss",
+    "password": "ten letters"
+   },
+   "blankAdminEmailRow": true,
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "boss@example.org",
+       "role": "admin"
+      },
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role"
+      ],
+      "id": 1,
+      "email": "boss@example.org",
+      "name": "The Boss",
+      "role": "admin"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "boss@example.org",
+     "name": "The Boss",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": "now",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "expiresAt": 2592000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "before",
+    "updatedAt": "now"
+   },
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, no name",
+   "route": "setup",
+   "body": {
+    "email": "boss@example.org",
+    "name": " ",
+    "password": "ten letters"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "boss@example.org",
+       "role": "admin"
+      },
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role"
+      ],
+      "id": 1,
+      "email": "boss@example.org",
+      "name": "Administrator",
+      "role": "admin"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "boss@example.org",
+     "name": "Administrator",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": "now",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "expiresAt": 2592000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "now",
+    "updatedAt": "now"
+   },
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, long name",
+   "route": "setup",
+   "body": {
+    "email": "boss@example.org",
+    "name": "  éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+    "password": "ten letters"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "boss@example.org",
+       "role": "admin"
+      },
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role"
+      ],
+      "id": 1,
+      "email": "boss@example.org",
+      "name": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "role": "admin"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "boss@example.org",
+     "name": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": "now",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "expiresAt": 2592000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "now",
+    "updatedAt": "now"
+   },
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, spaces and capitals",
+   "route": "setup",
+   "body": {
+    "email": " Boss@Example.org ",
+    "name": "The Boss",
+    "password": "ten letters"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken",
+      "user"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "boss@example.org",
+       "role": "admin"
+      },
+      "expiresIn": 3600
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "web",
+       "fam": "new"
+      },
+      "expiresIn": 2592000
+     },
+     "user": {
+      "keys": [
+       "id",
+       "email",
+       "name",
+       "role"
+      ],
+      "id": 1,
+      "email": "boss@example.org",
+      "name": "The Boss",
+      "role": "admin"
+     }
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "boss@example.org",
+     "name": "The Boss",
+     "role": "admin",
+     "isActive": 1,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": "now",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "tokens": [
+    {
+     "userId": 1,
+     "family": "new",
+     "clientType": "web",
+     "expiresAt": 2592000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "now",
+    "updatedAt": "now"
+   },
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, not an address",
+   "route": "setup",
+   "body": {
+    "email": "boss@example",
+    "name": "The Boss",
+    "password": "ten letters"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Enter a valid email address"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, two addresses",
+   "route": "setup",
+   "body": {
+    "email": "a@b.org,c@d.org",
+    "name": "The Boss",
+    "password": "ten letters"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Enter a valid email address"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, a space inside",
+   "route": "setup",
+   "body": {
+    "email": "a b@example.org",
+    "name": "The Boss",
+    "password": "ten letters"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Enter a valid email address"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, dot at the end",
+   "route": "setup",
+   "body": {
+    "email": "a@example.",
+    "name": "The Boss",
+    "password": "ten letters"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Enter a valid email address"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, short password",
+   "route": "setup",
+   "body": {
+    "email": "boss@example.org",
+    "name": "The Boss",
+    "password": "nine char"
+   },
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Use a password of at least 10 characters"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, nothing sent",
+   "route": "setup",
+   "body": {},
+   "answer": {
+    "status": 400,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Enter a valid email address"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, done already",
+   "route": "setup",
+   "body": {
+    "email": "boss@example.org",
+    "name": "The Boss",
+    "password": "ten letters"
+   },
+   "users": [
+    {
+     "id": 3,
+     "email": "boss@example.org",
+     "name": "Boss",
+     "role": "admin",
+     "isActive": false,
+     "hasPassword": true
+    }
+   ],
+   "answer": {
+    "status": 409,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Setup is already done. Sign in instead."
+    }
+   },
+   "users_after": [
+    {
+     "id": 3,
+     "email": "boss@example.org",
+     "name": "Boss",
+     "role": "admin",
+     "isActive": 0,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, admin password set",
+   "route": "setup",
+   "body": {
+    "email": "boss@example.org",
+    "name": "The Boss",
+    "password": "ten letters"
+   },
+   "adminPassword": "admin-pass-for-the-cases",
+   "answer": {
+    "status": 409,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Setup is already done. Sign in instead."
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "admin",
+   "route": "admin",
+   "body": {
+    "password": "admin-pass-for-the-cases"
+   },
+   "adminPassword": "admin-pass-for-the-cases",
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "token"
+     ],
+     "success": true,
+     "token": {
+      "signed": true,
+      "keys": [
+       "role",
+       "exp"
+      ],
+      "payload": {
+       "role": "admin"
+      },
+      "expiresIn": 86400
+     }
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "admin, wrong",
+   "route": "admin",
+   "body": {
+    "password": "wrong"
+   },
+   "adminPassword": "admin-pass-for-the-cases",
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid password"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": null,
+     "path": "/api/auth/admin",
+     "detail": "admin password"
+    }
+   ]
+  },
+  {
+   "name": "admin, not text",
+   "route": "admin",
+   "body": {
+    "password": 5
+   },
+   "adminPassword": "5",
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid password"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": null,
+     "path": "/api/auth/admin",
+     "detail": "admin password"
+    }
+   ]
+  },
+  {
+   "name": "admin, nothing sent",
+   "route": "admin",
+   "body": {},
+   "adminPassword": "admin-pass-for-the-cases",
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid password"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": null,
+     "path": "/api/auth/admin",
+     "detail": "admin password"
+    }
+   ]
+  },
+  {
+   "name": "admin, not set",
+   "route": "admin",
+   "body": {
+    "password": ""
+   },
+   "answer": {
+    "status": 503,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Server misconfiguration: ADMIN_PASSWORD not set"
+    }
+   },
+   "users_after": [],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  }
+ ]
+}

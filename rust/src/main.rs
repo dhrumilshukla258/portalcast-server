@@ -4,6 +4,7 @@
 
 mod access_log;
 mod account;
+mod accounts_write;
 mod api;
 mod auth;
 mod backup;
@@ -63,6 +64,7 @@ mod local_files;
 mod local_images;
 mod local_time;
 mod local_titles;
+mod mail;
 mod match_rules;
 mod md5;
 mod media_info;

@@ -55,7 +55,7 @@ pub fn reply(status: StatusCode, json: String) -> Outcome {
     }
 }
 
-fn token_hash(token: &str) -> String {
+pub(crate) fn token_hash(token: &str) -> String {
     Sha256::digest(token.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -346,7 +346,7 @@ const TV_TTL_S: u64 = 6 * 30 * 24 * 3600;
 const WEB_TTL_S: u64 = 30 * 24 * 3600;
 
 /// RefreshTokens.ts issueRefreshToken: a new session family. Returns the token.
-fn issue_refresh_token(
+pub(crate) fn issue_refresh_token(
     conn: &Connection,
     ctx: &Context,
     user_id: i64,
@@ -378,14 +378,14 @@ fn issue_refresh_token(
 }
 
 /// JavaScript's toLowerCase().trim() for a plain-ASCII email; None for any other (left to Node).
-fn normalized_email(raw: &str) -> Option<String> {
+pub(crate) fn normalized_email(raw: &str) -> Option<String> {
     raw.is_ascii()
         .then(|| crate::settings::js_trim(raw).to_ascii_lowercase())
 }
 
 /// A user as the sign-in reads it.
-struct Account {
-    id: i64,
+pub(crate) struct Account {
+    pub(crate) id: i64,
     email: rusqlite::types::Value,
     name: rusqlite::types::Value,
     role: rusqlite::types::Value,
@@ -395,7 +395,10 @@ struct Account {
     avatar_url: rusqlite::types::Value,
 }
 
-fn account_by_email(conn: &Connection, email: &str) -> rusqlite::Result<Option<Account>> {
+pub(crate) fn account_by_email(
+    conn: &Connection,
+    email: &str,
+) -> rusqlite::Result<Option<Account>> {
     account_where(conn, "email", &email)
 }
 
@@ -425,7 +428,12 @@ fn account_where(
 
 /// The signed-in answer: tokens and the user (avatarUrl left out for an account made just now,
 /// as Sequelize's new instance has none).
-fn signed_in(ctx: &Context, user: &Account, refresh: String, with_avatar: bool) -> String {
+pub(crate) fn signed_in(
+    ctx: &Context,
+    user: &Account,
+    refresh: String,
+    with_avatar: bool,
+) -> String {
     let role = json_of(user.role.clone());
     let access = ctx.secret.sign(
         &[
@@ -541,6 +549,12 @@ pub fn login(
         Err(e) => return Some(failed(e)),
     };
     let Some(user) = user else {
+        // The same work as for a wrong password.
+        let iterations = crate::password::ITERATIONS;
+        let hash =
+            crate::password::pbkdf2_sha512(password.as_bytes(), b"no such account", iterations);
+        // Used, so that the compiler does not leave it out.
+        std::hint::black_box(hash);
         let detail: String = format!("unknown account {email}")
             .chars()
             .take("unknown account ".len() + 80)

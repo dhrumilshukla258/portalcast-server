@@ -3,6 +3,8 @@ import { listAllJobs, refreshJobs, runJobNowAny } from "@/services/jobsRust";
 import { ServerRoute } from "@hapi/hapi";
 import nodemailer from "nodemailer";
 import { requireAdmin } from "@/auth/jwt";
+import { rustSendsMail } from "@/auth/email";
+import { frontDoorCall } from "@/infra/frontDoor";
 import { describeSettings, saveSetting, resetSetting, settingDef, setting, SettingError } from "@/config/settings";
 import { recordFromRequest } from "@/services/SecurityEvents";
 import { logger } from "@/infra/logger";
@@ -85,6 +87,10 @@ export const settingsRoutes: ServerRoute[] = [
       if (!requireAdmin(request)) return h.response({ error: "Forbidden" }).code(403);
       const to = String((request.payload as any)?.to || setting<string>("adminEmail") || "").trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return h.response({ error: "Give an email address to send the test to" }).code(400);
+      if (rustSendsMail) {
+        const sent = await frontDoorCall("POST", "/mail/send", { kind: "test", to }, 60_000).catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
+        return sent.ok ? { ok: true, to } : h.response({ error: `The mail was not sent: ${sent.error}` }).code(502);
+      }
       const host = setting<string>("smtpHost");
       const port = setting<number>("smtpPort");
       const user = setting<string>("smtpUser");

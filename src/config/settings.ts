@@ -185,9 +185,12 @@ function notify(key: string) {
   }
 }
 
-/** Reads every saved setting into memory. Called once after the database is ready. */
-export async function loadSettings(): Promise<void> {
-  const rows = (await SystemConfig.findAll({ where: { key: { [Op.like]: `${ROW_PREFIX}%` } }, raw: true })) as any[];
+/**
+ * Reads every saved setting into memory: once after the database is ready. `only`: one key again,
+ * after the front door saved it.
+ */
+export async function loadSettings(only?: string): Promise<void> {
+  const rows = (await SystemConfig.findAll({ where: { key: only ? ROW_PREFIX + only : { [Op.like]: `${ROW_PREFIX}%` } }, raw: true })) as any[];
   for (const row of rows) {
     const key = String(row.key).slice(ROW_PREFIX.length);
     const def = BY_KEY.get(key);
@@ -202,7 +205,8 @@ export async function loadSettings(): Promise<void> {
     const parsed = parse(def, value?.v);
     if (parsed !== undefined) saved.set(key, parsed);
   }
-  for (const key of saved.keys()) notify(key);
+  for (const key of only ? [only] : saved.keys()) notify(key);
+  if (only) return;
   logger.info(`[settings] ${saved.size} setting(s) saved in the admin page`);
 }
 

@@ -1601,3 +1601,258 @@ fn jellyfin_sign_in_is_answered_here() {
     // Stored encrypted, never as given.
     assert!(!stored.contains("jf-token"));
 }
+
+/// A mail relay at home: no encryption, no sign-in. Each conversation comes whole, its lines ended
+/// with CR LF.
+fn mail_relay() -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::{BufRead, BufReader};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            stream.write_all(b"220 relay\r\n").unwrap();
+            let mut heard = String::new();
+            let mut in_letter = false;
+            for line in lines {
+                let Ok(line) = line else { break };
+                heard.push_str(&line);
+                heard.push_str("\r\n");
+                if in_letter && line != "." {
+                    continue;
+                }
+                in_letter = line == "DATA";
+                let answer = match line.as_str() {
+                    "DATA" => "354 go on",
+                    "QUIT" => "221 bye",
+                    _ => "250 fine",
+                };
+                if write!(stream, "{answer}\r\n").is_err() || line == "QUIT" {
+                    break;
+                }
+            }
+            if send.send(heard).is_err() {
+                return;
+            }
+        }
+    });
+    (port, receive)
+}
+
+/// The next letter, its body as it reads.
+fn next_letter(letters: &std::sync::mpsc::Receiver<String>) -> String {
+    let letter = letters
+        .recv_timeout(Duration::from_secs(20))
+        .expect("a letter");
+    letter.replace("=\r\n", "").replace("=3D", "=")
+}
+
+fn random_text() -> String {
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).unwrap();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn post_json(front: &Front, path: &str, extra: &str, body: serde_json::Value) -> String {
+    let head = format!("POST {path} HTTP/1.1\r\nContent-Type: application/json\r\n{extra}");
+    exchange(front.port, &head, &body.to_string())
+}
+
+fn stamped(front: &Front) {
+    let stamp = exchange(front.port, "GET /test/stamp HTTP/1.1\r\n", "");
+    assert_eq!(json_body(&stamp)["status"], 204);
+}
+
+#[test]
+fn accounts_are_made_and_passwords_set_here() {
+    use serde_json::json;
+    let (port, letters) = mail_relay();
+    let (secret, admin_password) = (random_text(), random_text());
+    let front = start_with(&[
+        ("JWT_SECRET", secret.as_str()),
+        ("ADMIN_PASSWORD", admin_password.as_str()),
+        ("ADMIN_EMAIL", "boss@example.org; second@example.org"),
+        ("SMTP_HOST", "127.0.0.1"),
+        ("SMTP_PORT", port.as_str()),
+        ("SMTP_USER", ""),
+        ("SMTP_PASS", ""),
+        ("SMTP_FROM", "TV <tv@example.org>"),
+        ("PUBLIC_BASE_URL", ""),
+    ]);
+    stamped(&front);
+    let ours = |answer: &str, code: u16| {
+        assert!(
+            answer.starts_with(&format!("HTTP/1.1 {code}"))
+                && !answer.contains("x-from: fake-node"),
+            "{answer}"
+        );
+    };
+
+    // A sign-up: each admin hears of it. The same address again: the same answer, and no more letters.
+    let person = json!({ "email": "New@example.org", "name": "N", "password": "Right-horse9" });
+    let first = post_json(&front, "/api/auth/signup", "", person.clone());
+    ours(&first, 200);
+    let mut told: Vec<String> = (0..2)
+        .map(|_| {
+            let letter = next_letter(&letters);
+            assert!(letter.contains("Email: new@example.org"), "{letter}");
+            let to = letter.lines().find(|line| line.starts_with("RCPT"));
+            to.unwrap().to_string()
+        })
+        .collect();
+    told.sort();
+    assert_eq!(
+        told,
+        ["RCPT TO:<boss@example.org>", "RCPT TO:<second@example.org>"]
+    );
+    let again = post_json(&front, "/api/auth/signup", "", person);
+    ours(&again, 200);
+    assert_eq!(json_body(&again), json_body(&first));
+
+    // A new password by mail. The letter names no address of the request's.
+    let conn = rusqlite::Connection::open(front.data.join("database.db")).unwrap();
+    conn.busy_timeout(Duration::from_secs(5)).unwrap();
+    let changed = conn.execute("UPDATE users SET isActive = 1", []).unwrap();
+    assert_eq!(changed, 1);
+    let elsewhere = "X-Forwarded-Host: elsewhere.example\r\nX-Forwarded-Proto: https\r\n";
+    let email = json!({ "email": "new@example.org" });
+    let asked = post_json(&front, "/api/auth/forgot-password", elsewhere, email);
+    ours(&asked, 200);
+    let letter = next_letter(&letters);
+    assert!(letter.contains("RCPT TO:<new@example.org>"), "{letter}");
+    assert!(
+        !letter.contains("elsewhere") && !letter.contains("://"),
+        "{letter}"
+    );
+    let token = letter
+        .split_once("/#/reset-password?token=")
+        .map(|(_, rest)| &rest[..64])
+        .unwrap();
+    let reset = json!({ "token": token, "password": "Other-horse8" });
+    let done = post_json(&front, "/api/auth/reset-password", "", reset.clone());
+    ours(&done, 200);
+    let used = post_json(&front, "/api/auth/reset-password", "", reset);
+    ours(&used, 400);
+    let login = |password: &str| {
+        let body = json!({ "email": "new@example.org", "password": password });
+        post_json(&front, "/api/auth/login", "", body)
+    };
+    ours(&login("Right-horse9"), 401);
+    ours(&login("Other-horse8"), 200);
+
+    // The admin password; a wrong one is recorded.
+    let admin = |password: &str| {
+        let body = json!({ "password": password });
+        post_json(&front, "/api/auth/admin", "", body)
+    };
+    ours(&admin("wrong"), 401);
+    let right = admin(&admin_password);
+    ours(&right, 200);
+    assert_eq!(json_body(&right)["success"], true);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let recorded: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM security_events WHERE kind = 'login_failed' AND path = '/api/auth/admin' AND detail = 'admin password'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        if recorded == 1 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{recorded} events");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    // Two sign-ups so far; past the fifth they are too many.
+    for _ in 0..3 {
+        ours(&post_json(&front, "/api/auth/signup", "", json!({})), 400);
+    }
+    let sixth = json_body(&post_json(&front, "/api/auth/signup", "", json!({})));
+    assert_eq!(sixth["headers"]["x-portalcast-gate"], "throttled");
+}
+
+#[test]
+fn the_first_set_up_is_answered_here() {
+    use serde_json::json;
+    let secret = random_text();
+    let front = start_with(&[
+        ("JWT_SECRET", secret.as_str()),
+        ("ADMIN_PASSWORD", ""),
+        ("ADMIN_EMAIL", ""),
+    ]);
+    stamped(&front);
+    let body = json!({ "email": "boss@example.org", "name": "Boss", "password": "ten letters" });
+    let done = post_json(&front, "/api/auth/setup", "", body.clone());
+    assert!(
+        done.starts_with("HTTP/1.1 200") && !done.contains("x-from: fake-node"),
+        "{done}"
+    );
+    assert_eq!(json_body(&done)["user"]["role"], "admin");
+    let again = post_json(&front, "/api/auth/setup", "", body);
+    assert!(again.starts_with("HTTP/1.1 409"), "{again}");
+    let status = exchange(front.port, "GET /api/auth/setup/status HTTP/1.1\r\n", "");
+    assert_eq!(json_body(&status)["needsSetup"], false);
+    // Node hears that the admin email was saved.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let heard = exchange(front.port, "GET /test/setting-saved HTTP/1.1\r\n", "");
+        if json_body(&heard) == json!({ "key": "adminEmail" }) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{heard}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn accounts_can_be_left_to_node_and_its_mails_go_out_here() {
+    let (port, letters) = mail_relay();
+    let secret = random_text();
+    let front = start_with(&[
+        ("JWT_SECRET", secret.as_str()),
+        ("RUST_LEAVE", "accounts"),
+        ("ADMIN_EMAIL", "boss@example.org"),
+        ("SMTP_HOST", "127.0.0.1"),
+        ("SMTP_PORT", port.as_str()),
+        ("SMTP_USER", ""),
+        ("SMTP_PASS", ""),
+        ("SMTP_FROM", "tv@example.org"),
+    ]);
+    stamped(&front);
+    for route in [
+        "signup",
+        "forgot-password",
+        "reset-password",
+        "setup",
+        "admin",
+    ] {
+        let path = format!("/api/auth/{route}");
+        let answer = post_json(&front, &path, "", serde_json::json!({}));
+        assert!(answer.contains("x-from: fake-node"), "{answer}");
+    }
+    let ask = |letter: &str| {
+        let head = format!("GET /test/mail?letter={letter} HTTP/1.1\r\n");
+        json_body(&exchange(front.port, &head, ""))
+    };
+    let sent = ask("%7B%22kind%22:%22test%22,%22to%22:%22a@example.org%22%7D");
+    assert_eq!(
+        sent,
+        serde_json::json!({ "status": 200, "said": { "ok": true } })
+    );
+    assert!(next_letter(&letters).contains("RCPT TO:<a@example.org>"));
+    let person = "%22name%22:%22A%22,%22email%22:%22a@example.org%22%7D";
+    for (kind, to) in [
+        ("approved", "a@example.org"),
+        ("approval", "boss@example.org"),
+    ] {
+        let sent = ask(&format!("%7B%22kind%22:%22{kind}%22,{person}"));
+        assert_eq!(sent["said"]["ok"], true, "{sent}");
+        let letter = next_letter(&letters);
+        assert!(letter.contains(&format!("RCPT TO:<{to}>")), "{letter}");
+    }
+    assert_eq!(ask("%7B%7D")["status"], 400);
+}

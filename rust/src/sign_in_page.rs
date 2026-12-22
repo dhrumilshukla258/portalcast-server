@@ -10,7 +10,7 @@ use hyper::StatusCode;
 use rusqlite::Connection;
 
 /// The shortest password the first-start setup takes (setup.ts MIN_PASSWORD).
-const MIN_PASSWORD: u32 = 10;
+pub(crate) const MIN_PASSWORD: u32 = 10;
 
 /// `{clientId}`: the Google client id, or null when Google sign-in is off.
 pub fn google_client_id(settings: &Settings) -> Outcome {

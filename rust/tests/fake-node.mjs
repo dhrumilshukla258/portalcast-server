@@ -126,6 +126,28 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  // A setting the first set-up saved (src/infra/viewerSync.ts), and a mail Node asks for (src/auth/email.ts).
+  if (req.url === "/__front/setting-saved") {
+    let text = "";
+    req.on("data", (c) => (text += c));
+    req.on("end", () => {
+      settingSaved = JSON.parse(text);
+      res.writeHead(200, { "content-type": "application/json", "content-length": 11 }).end('{"ok":true}');
+    });
+    return;
+  }
+  if (req.url === "/test/setting-saved") {
+    const out = JSON.stringify(settingSaved);
+    res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    return;
+  }
+  if (req.url?.startsWith("/test/mail?")) {
+    control("POST", "/mail/send", JSON.parse(new URL(req.url, "http://x").searchParams.get("letter"))).then((said) => {
+      const out = JSON.stringify({ status: said.status, said: said.text ? JSON.parse(said.text) : null });
+      res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    });
+    return;
+  }
   // What the front door wrote for a viewer (src/infra/viewerSync.ts).
   if (req.url === "/__front/viewer-changed") {
     res.writeHead(200, { "content-type": "application/json", "content-length": 11 }).end('{"ok":true}');
@@ -162,6 +184,7 @@ const server = http.createServer((req, res) => {
 });
 
 let homeStamps = null;
+let settingSaved = null;
 
 // The front door's access log, followed as src/infra/frontDoor.ts follows it.
 const accessLines = [];

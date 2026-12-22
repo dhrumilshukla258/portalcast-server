@@ -110,6 +110,7 @@ export const configRoutes: ServerRoute[] = [
           const token = createJWT({ role: "admin" });
           return { success: true, token };
         } else {
+          recordFromRequest(request, "login_failed", "admin password");
           return h.response({ error: "Invalid password" }).code(401);
         }
       } catch (error) {

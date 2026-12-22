@@ -28,6 +28,7 @@ import { forgetOpenSubtitlesSession } from "@/content/opensubtitles";
 import { sendAnswerStampNow } from "@/infra/answerStamp";
 import { User } from "@/models/User";
 import { socketService } from "@/services/SocketService";
+import { loadSettings, settingDef } from "@/config/settings";
 
 const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
 
@@ -41,6 +42,20 @@ export function registerViewerSync(server: Server): void {
         return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
       }
       addFrontOutbound(request.payload);
+      return { ok: true };
+    },
+  });
+  // The first set-up, answered by the front door (rust/src/accounts_write.rs), saved a setting.
+  server.route({
+    method: "POST",
+    path: "/__front/setting-saved",
+    handler: async (request, h) => {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      const key = (request.payload as any)?.key;
+      if (typeof key !== "string" || !settingDef(key)) return h.response({ error: "Unknown setting" }).code(400);
+      await loadSettings(key);
       return { ok: true };
     },
   });

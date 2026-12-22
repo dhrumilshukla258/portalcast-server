@@ -39,6 +39,7 @@ const BANNABLE: &[&str] = &[
 const THROTTLED_AUTH: &[&str] = &[
     "/api/auth/admin",
     "/api/auth/login",
+    "/api/auth/signup",
     "/api/auth/setup",
     "/api/auth/google",
     "/api/auth/jellyfin",

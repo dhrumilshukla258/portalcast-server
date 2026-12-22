@@ -2492,6 +2492,38 @@ const ANSWERED: [&str; 8] = [
     "/api/auth/google",
     "/api/auth/jellyfin",
 ];
+/// Sign-up, passwords, the first set-up (accounts_write.rs), unless `RUST_LEAVE` names `accounts`.
+fn is_account_route(path: &str) -> bool {
+    crate::accounts_write::ROUTES.contains(&path) && !left_to_node("accounts")
+}
+
+/// What is left to do once one of those is answered.
+fn after_account_route(
+    state: &State,
+    settings: &Settings,
+    letters: Vec<crate::mail::Letter>,
+    is_setting_saved: bool,
+    changed: Option<i64>,
+) {
+    if let Some(id) = changed {
+        state.accounts.forget(id);
+    }
+    for letter in letters {
+        crate::mail::send_later(settings, letter);
+    }
+    if is_setting_saved {
+        // Node reads it again and then says so (`POST /settings/changed`).
+        let calls = state.calls.clone();
+        tokio::spawn(async move {
+            let limit = Duration::from_secs(5);
+            let saved = serde_json::json!({ "key": "adminEmail" });
+            if let Err(error) = calls.call("/__front/setting-saved", saved, limit).await {
+                log(serde_json::json!({ "event": "setting_not_passed_on", "error": error }));
+            }
+        });
+    }
+}
+
 /// GET routes answered here for a signed-in viewer the gate let through (a live account).
 const ANSWERED_GET: [&str; 7] = [
     "/api/user/profile",
@@ -2588,7 +2620,7 @@ fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
             && state.security.db().is_some();
     }
     if parts.method != hyper::Method::POST
-        || !ANSWERED.contains(&parts.uri.path())
+        || !(ANSWERED.contains(&parts.uri.path()) || is_account_route(parts.uri.path()))
         || parts.uri.query().is_some()
     {
         return false;
@@ -2751,6 +2783,11 @@ async fn answer_here(
     } else {
         None
     };
+    let account = is_account_route(&path).then(|| crate::accounts_write::Config::from(&settings));
+    let mail_settings = account.is_some().then(|| settings.clone());
+    let size = bytes.len();
+    let after = Arc::new(std::sync::Mutex::new(None));
+    let put_after = after.clone();
     let current = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let is_current = current.clone();
     let wants = wanted.clone();
@@ -2809,6 +2846,13 @@ async fn answer_here(
                 };
                 return catalog.details(asked, &images);
             }
+            if let Some(config) = &account {
+                // It locks the database itself, and not while a password is hashed.
+                let made = crate::accounts_write::answer(&path, &db, &ctx, config, &body, size)?;
+                *put_after.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((made.letters, made.is_setting_saved, made.changed));
+                return Some(made.outcome);
+            }
             if path == "/api/auth/login" {
                 // It locks the database itself, and not while the password is checked.
                 return crate::auth::login(&db, &ctx, &login_config, &body);
@@ -2866,6 +2910,10 @@ async fn answer_here(
         }
         return None;
     };
+    let after = after.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let (Some((letters, is_setting_saved, changed)), Some(settings)) = (after, &mail_settings) {
+        after_account_route(state, settings, letters, is_setting_saved, changed);
+    }
     if let Some((kind, detail, user_id)) = outcome.event {
         state.security.record(crate::security::Event {
             kind: kind.into(),

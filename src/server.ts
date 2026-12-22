@@ -297,6 +297,7 @@ const init = async () => {
       request.method.toUpperCase() === "POST" &&
       (p === "/api/auth/admin" ||
         p === "/api/auth/login" ||
+        p === "/api/auth/signup" ||
         p === "/api/auth/setup" ||
         p === "/api/auth/google" ||
         p === "/api/auth/jellyfin" ||

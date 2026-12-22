@@ -5,7 +5,8 @@ Read before touching `src/routes/account/auth.ts`, `src/auth/*`, `src/services/R
 ## Who answers
 
 - Rust (`rust/src/auth.rs`, front door): `POST /api/auth/login`, `refresh`, `logout`, `google`, `jellyfin`, `device/code`, `device/poll`, `device/authorize`; `GET /api/auth/google/client-id`, `jellyfin/enabled`, `setup/status`. Anything it cannot answer exactly as Node does goes to Node. `RUST_LEAVE` can leave areas to Node.
-- Node: `signup`, `forgot-password`, `reset-password`, `setup` (`src/routes/account/setup.ts`), the legacy `POST /api/auth/admin` (`src/routes/providerConfig.ts`), and every input Rust leaves.
+- Rust (`rust/src/accounts_write.rs`, whose header lists the columns it writes): `POST /api/auth/signup`, `forgot-password`, `reset-password`, `setup`, and the legacy `admin`. `RUST_LEAVE=accounts` leaves them, and the mails below, to Node (`src/routes/account/auth.ts`, `setup.ts`, `src/routes/providerConfig.ts`). Recorded by `rust/tests/cases/gen-accounts.ts`: change both sides together.
+- Node: every input Rust leaves, and the first Google or Jellyfin sign-in of somebody new.
 - The request gate (client address, bans, rate limits, `security_events`) is Rust (`rust/src/security.rs`); Node's `onRequest` in `src/server.ts` holds the same rules for the case Rust is left out.
 
 ## Settings
@@ -16,7 +17,7 @@ All are in `src/config/settings.ts` (Rust reads the same list, `rust/src/setting
 
 - Google (`POST /api/auth/google`, body `idToken` + `clientType` `"web"` or `"tv"`): token verified with `google-auth-library`. An admin email is created or promoted and skips approval. A new non-admin user is created `isActive: false`, an approval mail goes out, answer `403`. An inactive user gets `403`. An active user gets tokens.
 - Email/password (`POST /api/auth/login`): an admin email with the `ADMIN_PASSWORD` (compared with `secureCompare`) makes or restores the admin account; any email does while no admin is configured. Otherwise the account's own password (`verifyPassword`). A user with no `passwordHash` is Google-only and gets a hint to use Google.
-- Signup (`POST /api/auth/signup`): user created `isActive: false`, approval mail. An admin activates via `PUT /api/admin/users/{id}`; activation sends `sendUserApprovedEmail`.
+- Signup (`POST /api/auth/signup`): user created `isActive: false`, approval mail; an address that already has an account gets the same answer and nothing changes. An admin activates via `PUT /api/admin/users/{id}`; activation sends `sendUserApprovedEmail`.
 - Every successful login sets `user.lastLogin`.
 - Jellyfin sign-in: `POST /api/auth/jellyfin`, switched by the `jellyfinSignIn` setting.
 
@@ -44,9 +45,18 @@ The web side of this (`Verify.tsx`, `Login.tsx`) is in the webui repo's auth ski
 
 PBKDF2-HMAC-SHA512. The hash string is `"{iterations}${hex}"`; new hashes use 210000 (`PBKDF2_ITERATIONS`). A hash with no `$` is legacy: 1000 iterations. There is no rehash on login: an old hash stays until the user resets the password.
 
+A reset link (`forgot-password`) works once, for an hour; only the SHA-256 of its token is stored. The new password, the end of the account's other sign-ins and of the pairing codes it approved are one transaction. The first set-up is one transaction too: two at once make one admin. Set-up saves the admin email when none is set and tells Node (`POST /__front/setting-saved`).
+
+## Mail (`rust/src/mail.rs`)
+
+- Letters: approval request (to each address in `adminEmail`, separated by commas or semicolons), account approved, password reset, test mail. Rust sends them all; Node asks for the ones it needs over the control socket (`POST /mail/send`, `src/auth/email.ts` `rustSendsMail`). Without the front door, or with `RUST_LEAVE=accounts`, Node sends with nodemailer. The words are on both sides: change both.
+- Port 465 is TLS from the start, other ports use STARTTLS; certificates are checked against the system's. A server without TLS is used only on this machine or a private network and only when `SMTP_USER` and `SMTP_PASS` are both empty (then set `SMTP_FROM`); each such letter logs `mail_not_encrypted`.
+- Links use the configured public address (`publicBaseUrl`); without one the letter gives the path to add to the usual address.
+- Sent in the background, 4 at a time, at most 100 waiting; 20 s a step, 45 s in all. The log says `mail_sent`, `mail_failed` (with the mail server's words), `mail_skipped` or `mail_dropped`.
+
 ## Rate limits
 
-Credential-guessing endpoints share one bucket per `path:ip`: `POST` to `/api/auth/` `admin`, `login`, `setup`, `google`, `jellyfin`, `refresh`, `forgot-password`, `reset-password`, `device/code`, `device/authorize` (list `THROTTLED_AUTH` in `rust/src/security.rs`, mirrored in `src/server.ts`). Default 5 per 300000 ms, `429` past it; `refresh` gets 12 times the count. First refusal in a window records a `login_throttled` event. A new guess-prone endpoint is not limited until added to both lists. Separate from the stream limiter (`RATE_LIMIT_MAX`, see [[features]] Rate Limiting).
+Credential-guessing endpoints share one bucket per `path:ip`: `POST` to `/api/auth/` `admin`, `login`, `signup`, `setup`, `google`, `jellyfin`, `refresh`, `forgot-password`, `reset-password`, `device/code`, `device/authorize` (list `THROTTLED_AUTH` in `rust/src/security.rs`, mirrored in `src/server.ts`). Default 5 per 300000 ms, `429` past it; `refresh` gets 12 times the count. First refusal in a window records a `login_throttled` event. A wrong admin password records `login_failed`, as a wrong account password does. A new guess-prone endpoint is not limited until added to both lists. Separate from the stream limiter (`RATE_LIMIT_MAX`, see [[features]] Rate Limiting).
 
 Behind a reverse proxy the key uses the client address the gate works out (`rust/src/client_ip.rs`, trusted proxies setting), so deploy config must set `TRUSTED_PROXIES` or all users share one bucket.
 
@@ -56,4 +66,4 @@ Behind a reverse proxy the key uses the client address the gate works out (`rust
 
 ## Key files
 
-`src/routes/account/auth.ts`, `src/routes/account/setup.ts`, `src/auth/jwt.ts`, `src/auth/password.ts`, `src/auth/email.ts` (`sendAdminApprovalRequest`, `sendUserApprovedEmail`), `src/services/RefreshTokens.ts`, `src/models/User.ts`, `src/models/DeviceCode.ts`, `rust/src/auth.rs`, `rust/src/password.rs`, `rust/src/security.rs`.
+`src/routes/account/auth.ts`, `src/routes/account/setup.ts`, `src/auth/jwt.ts`, `src/auth/password.ts`, `src/auth/email.ts` (`sendAdminApprovalRequest`, `sendUserApprovedEmail`), `src/services/RefreshTokens.ts`, `src/models/User.ts`, `src/models/DeviceCode.ts`, `rust/src/auth.rs`, `rust/src/accounts_write.rs`, `rust/src/mail.rs`, `rust/src/password.rs`, `rust/src/security.rs`.

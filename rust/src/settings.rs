@@ -62,7 +62,7 @@ const fn flag(key: &'static str, default: bool) -> Def {
     }
 }
 
-fn defs() -> [Def; 41] {
+fn defs() -> [Def; 46] {
     [
         Def {
             key: "trustedProxies",
@@ -87,6 +87,11 @@ fn defs() -> [Def; 41] {
         number("banMinutes", Some("SECURITY_BAN_MINUTES"), 60.0),
         text("adminEmail", Some("ADMIN_EMAIL")),
         text("publicBaseUrl", Some("PUBLIC_BASE_URL")),
+        text("smtpHost", Some("SMTP_HOST")),
+        number("smtpPort", Some("SMTP_PORT"), 587.0),
+        text("smtpUser", Some("SMTP_USER")),
+        text("smtpPass", Some("SMTP_PASS")),
+        text("smtpFrom", Some("SMTP_FROM")),
         text("googleClientId", Some("GOOGLE_CLIENT_ID")),
         text("jellyfinUrl", Some("JELLYFIN_URL")),
         text("jellyfinApiKey", Some("JELLYFIN_API_KEY")),

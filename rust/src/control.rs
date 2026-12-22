@@ -26,6 +26,7 @@
 //!   GET  /live/devices      -> {devices, logging, portalMetrics}
 //!   (these two: 404 when Node holds the live connection itself)
 //!   POST /home/want         {countries}: a Home Node makes needs the online lists (online_lists.rs) -> the message of /home/online; 404 when Node fetches them
+//!   POST /mail/send         {kind: "test", to} waits for the mail server -> {ok: true} or {ok: false, error}; {kind: "approved" | "approval", name, email} -> {ok: true} (mail.rs)
 //!   /jobs/hello, /jobs/list, /jobs/turn, /jobs/done, /jobs/run   the nightly jobs and the one queue (jobs.rs)
 
 use crate::access_log::AccessLog;
@@ -430,6 +431,15 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
             let mut response = json(&serde_json::json!({ "error": why }));
             *response.status_mut() = code;
             response
+        }
+        (Method::POST, "/mail/send") => {
+            let Some(message) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            match crate::mail::control(&message, &security.settings()).await {
+                Some(answer) => json(&answer),
+                None => status(StatusCode::BAD_REQUEST),
+            }
         }
         (Method::POST, "/settings/changed") => {
             control.settings_changed.notify_one();

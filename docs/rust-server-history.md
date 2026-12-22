@@ -891,3 +891,11 @@ connection was reviewed and passed the rehearsal and a clean start of both progr
 (`PORTALCAST_M3U=rust`, off). No lock, no session, the same library file on both sides. Admin says when a
 failed download is waited out. kiln platform `measure` compares time and memory of both programs with
 100,000 entries and a 50 MB guide.
+
+2026-12-22: Accounts and mail are Rust's: sign-up, forgotten and new password, the first set-up, the admin
+password sign-in, and every letter the server sends. Recorded from the real Node routes (66 cases: answers,
+rows, security events, the words of the mails; rust/tests/cases/accounts.json). One case differs on purpose:
+a sign-up with an address that has an account is answered like any other. The SMTP client is our own over
+rustls, no crate added, tested against a stand-in mail server on the same machine: TLS from the start,
+STARTTLS, refusals, slow and cut off servers. A relay on the home network may go without TLS when it needs no
+user and password. Sign-up joined the sign-in rate limits. `RUST_LEAVE=accounts` gives all of it back.

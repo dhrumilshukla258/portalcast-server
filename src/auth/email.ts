@@ -1,11 +1,19 @@
 import { setting } from "@/config/settings";
 import nodemailer from "nodemailer";
 import { logger } from "@/infra/logger";
+import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
+
+/** The Rust front door sends the mails (rust/src/mail.rs), unless RUST_LEAVE names `accounts`. */
+export const rustSendsMail = behindFrontDoor && !(process.env.RUST_LEAVE || "").split(",").some((a) => a.trim() === "accounts");
 
 /**
  * Sends an email notification to the ADMIN_EMAIL when a new user registers and is pending approval.
  */
 export async function sendAdminApprovalRequest(name: string, email: string): Promise<void> {
+  if (rustSendsMail) {
+    await frontDoorCall("POST", "/mail/send", { kind: "approval", name, email });
+    return;
+  }
   const adminEmail = setting<string>("adminEmail");
   if (!adminEmail) {
     logger.warn("SMTP Warning: ADMIN_EMAIL is not configured. Approval email skipped.");
@@ -60,6 +68,10 @@ export async function sendAdminApprovalRequest(name: string, email: string): Pro
 }
 
 export async function sendUserApprovedEmail(name: string, email: string): Promise<void> {
+  if (rustSendsMail) {
+    await frontDoorCall("POST", "/mail/send", { kind: "approved", name, email });
+    return;
+  }
   const host = setting<string>("smtpHost");
   const port = setting<number>("smtpPort");
   const user = setting<string>("smtpUser");

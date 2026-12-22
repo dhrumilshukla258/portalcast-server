@@ -46,7 +46,7 @@ client --> Rust (public port) --> areas Rust answers
 
 ### Ways back
 
-- **One area:** `RUST_LEAVE=<area,...>` in the service's environment leaves it to Node at the next start. Areas: `tokens`, `relays`, `playlists`, `live`, `portal-live`, `channels`, `links`, `titles`, `small`, `library`, `subtitles`, `sockets`, `jobs`, `online` (what each covers: the table below).
+- **One area:** `RUST_LEAVE=<area,...>` in the service's environment leaves it to Node at the next start. Areas: `tokens`, `relays`, `playlists`, `live`, `portal-live`, `channels`, `links`, `titles`, `small`, `library`, `subtitles`, `sockets`, `jobs`, `online`, `accounts` (what each covers: the table below).
 - **No Rust at all:** `command: ["node", "dist/server.js"]` in the compose service.
 - **Previous image:** note the running image's digest before a deploy and put it back in the `image:` line.
 - Rust's database changes are additive (tables, columns, indexes); the previous image runs on them unchanged.
@@ -142,12 +142,13 @@ true now; update it in place and add the step to the history.
 | My Library's pictures and files, from its folders or from Jellyfin, and the links to them. Only files its tables name, inside its own folders after links are followed. What needs ffmpeg (HLS, ass subtitles, a picture's first scaling): Node. `RUST_LEAVE=library` | local_files.rs, local_images.rs, jellyfin_relay.rs |
 | Clients of Stalker and Xtream providers, wired in and **off** unless `PORTALCAST_PROVIDER=rust`. Then all of a provider's traffic is Rust's, Node's routes, jobs and downloads included: two programs with a session each can lock an account. (docs/skill-stalker-provider.md "Which side asks the portal"). M3U playlists have a value of their own, `PORTALCAST_M3U=rust`, off too (docs/skill-m3u-provider.md) | provider_side.rs (which client, the switch, the lock), provider_stalker.rs, provider_xtream.rs, provider_m3u.rs, provider_m3u_parse.rs, provider_xmltv.rs, provider_downloads.rs, provider_wire.rs, provider_http.rs, provider_brake.rs, provider_pace.rs, provider_profile.rs, provider_ids.rs, provider_json.rs, provider_values.rs, provider_counts.rs (Node: src/providers/rust.ts) |
 | Subtitles: tracks inside films (ffprobe and ffmpeg, which only ever get an address of this server), searches at the three sites and Jellyfin, files, the ones kept on. `RUST_LEAVE=subtitles` | subtitles.rs, media_probe.rs, subtitle_search.rs, subtitle_choices.rs, subtitle_text.rs (Node: src/infra/frontKeys.ts hands over the built-in key) |
+| Sign-up, forgotten and new password, the first set-up, the admin password sign-in, and all mail: our own SMTP client, no crate. Node asks for the letters it needs (`POST /mail/send`) and hears of the setting the set-up saves (`POST /__front/setting-saved`). `RUST_LEAVE=accounts` leaves all of it to Node | accounts_write.rs, mail.rs (Node: src/auth/email.ts) |
 | Counting: per route, how often Rust answered and how fast, and why it left the rest to Node; one `routes` log line an hour | left_to_node.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 
 **Routes Rust answers** (front.rs ANSWERED, ANSWERED_GET, ANSWERED_OPEN_GET, CACHED):
 
-- POST /api/auth/: refresh, logout, login, google, jellyfin, device/code, device/poll, device/authorize
+- POST /api/auth/: refresh, logout, login, google, jellyfin, device/code, device/poll, device/authorize; signup, forgot-password, reset-password, setup, admin (accounts_write.rs ROUTES)
 - GET /api/user/profile
 - GET /api/auth/: google/client-id, jellyfin/enabled, setup/status
 - GET /api/v2/movie-groups, /api/v2/series-groups, /api/v2/groups (cached 600 s; `?all=true` stays with Node)

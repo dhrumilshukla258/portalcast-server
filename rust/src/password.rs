@@ -6,6 +6,8 @@ use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha512;
 
 const LEGACY_ITERATIONS: u32 = 1000;
+/// password.ts PBKDF2_ITERATIONS, for new passwords.
+pub const ITERATIONS: u32 = 210_000;
 
 /// PBKDF2-HMAC-SHA512 with one 64-byte block (Node's pbkdf2Sync(password, salt, n, 64, "sha512")).
 pub fn pbkdf2_sha512(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 64] {
