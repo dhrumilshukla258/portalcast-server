@@ -35,7 +35,7 @@ const HEADERS = "authorization|cookie|token|secret|password|api[_-]?key";
 const NEXT = new RegExp(`((?:${HEADERS})\\\\*["']\\s*,\\s*)(?:${QUOTED})`, "gi");
 const HEADER = new RegExp(`^[a-z0-9_-]*(?:${HEADERS})$`, "i");
 /** <password>...</password>. */
-const TAG = new RegExp(`(<[a-z0-9_:-]{0,40}(?:${NAMES}|authorization|cookies?)(?:\\s[^<>]{0,200})?>)(?:<!\\[CDATA\\[[^\\]]*|[^<]+)`, "gi");
+const TAG = new RegExp(`(<[a-z0-9_:-]{0,40}(?:${NAMES}|authorization|cookies?)(?:\\s[^<>]{0,200})?>)(?:<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>|$)|[^<]+)`, "gi");
 const SECRET_FIELD = new RegExp(`(?:${NAMES}|authorization|cookies?)$`, "i");
 
 /** Host (and port) of the first http address in a link or portal command, or null. */

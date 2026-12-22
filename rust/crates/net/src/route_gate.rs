@@ -142,8 +142,11 @@ pub fn decide(
     }
     let authorization = authorization.filter(|a| !a.is_empty());
     let Some(mut user) = secret.check_bearer(authorization, now_s) else {
-        // A missing header is just a signed-out client; a present-but-bad token is suspicious.
-        let event = authorization.map(|_| ("token_invalid", None));
+        // A missing header is just a signed-out client, an expired token of ours one that slept; any other is
+        // suspicious.
+        let event = authorization
+            .filter(|header| !secret.is_expired_bearer(header, now_s))
+            .map(|_| ("token_invalid", None));
         return Decision::Unauthorized { event };
     };
     if let Some(id) = user.get("userId").filter(|v| v.is_number()) {
@@ -300,7 +303,19 @@ mod tests {
                     .iter()
                     .map(|p| (p[0].as_str().unwrap(), p[1].clone()))
                     .collect();
-                Some(format!("Bearer {}", secret.sign(&fields, expires, now)))
+                let ago = caller["ago"].as_u64();
+                let (life, from) = ago.map_or((expires, now), |ago| (0, now - ago));
+                let mut token = secret.sign(&fields, life, from);
+                if caller["spoiled"] == true {
+                    let at = token.len() - 5;
+                    let other = if token.as_bytes()[at] == b'A' {
+                        "B"
+                    } else {
+                        "A"
+                    };
+                    token.replace_range(at..=at, other);
+                }
+                Some(format!("Bearer {token}"))
             } else {
                 None
             };

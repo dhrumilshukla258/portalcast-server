@@ -168,8 +168,8 @@ impl Secret {
         format!("{head}.{body}.{sig}")
     }
 
-    /// jwt.ts verifyJWT: the payload of a valid, unexpired token.
-    pub fn verify(&self, token: &str, now_s: u64) -> Option<serde_json::Value> {
+    /// The payload of a token of ours, expired or not.
+    fn signed(&self, token: &str) -> Option<serde_json::Value> {
         let parts: Vec<&str> = token.split('.').collect();
         let [head, body, sig] = parts[..] else {
             return None;
@@ -178,15 +178,24 @@ impl Secret {
         if want.len() != sig.len() || !constant_time_eq(want.as_bytes(), sig.as_bytes()) {
             return None;
         }
-        let payload: serde_json::Value = serde_json::from_slice(&b64url_decode(body)?).ok()?;
-        // `payload.exp && payload.exp < now`: no exp (or 0) never expires.
-        if let Some(exp) = payload.get("exp").and_then(serde_json::Value::as_f64)
-            && exp != 0.0
-            && exp < now_s as f64
-        {
-            return None;
-        }
-        Some(payload)
+        serde_json::from_slice(&b64url_decode(body)?).ok()
+    }
+
+    /// jwt.ts verifyJWT: the payload of a valid, unexpired token.
+    pub fn verify(&self, token: &str, now_s: u64) -> Option<serde_json::Value> {
+        self.signed(token)
+            .filter(|payload| !is_expired(payload, now_s))
+    }
+
+    /// jwt.ts isExpiredBearer: a sign-in of ours whose time is over. An app that slept sends one with each of its
+    /// first requests.
+    pub fn is_expired_bearer(&self, authorization: &str, now_s: u64) -> bool {
+        let token = authorization
+            .strip_prefix("Bearer ")
+            .and_then(|rest| rest.split(' ').next());
+        token
+            .and_then(|token| self.signed(token))
+            .is_some_and(|payload| is_expired(&payload, now_s))
     }
 
     /// jwt.ts authCheck: the payload of an `Authorization: Bearer <token>` header. A refresh token (it
@@ -203,6 +212,12 @@ impl Secret {
         self.verify(header.split(' ').nth(1)?, now_s)
             .filter(|payload| payload.get("type").is_none_or(serde_json::Value::is_null))
     }
+}
+
+/// `payload.exp && payload.exp < now`: no exp (or 0) never expires.
+fn is_expired(payload: &serde_json::Value, now_s: u64) -> bool {
+    let exp = payload.get("exp").and_then(serde_json::Value::as_f64);
+    exp.is_some_and(|exp| exp != 0.0 && exp < now_s as f64)
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

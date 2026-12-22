@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 const FAIL_WINDOW_MS: u64 = 15 * 60 * 1000;
 const RETENTION_DAYS: u64 = 30;
 
-/// Failures that count toward a ban (throttling itself and admin actions do not).
+/// Failures that count toward a ban (throttling itself and admin actions do not; nor does an unknown stream link:
+/// after a restart every link an app has kept is one, and nobody guesses 128 random bits).
 const BANNABLE: &[&str] = &[
     "login_failed",
     "login_disabled",
@@ -28,7 +29,6 @@ const BANNABLE: &[&str] = &[
     "refresh_invalid",
     "refresh_reuse",
     "pairing_code_invalid",
-    "stream_token_invalid",
     "image_proxy_blocked",
     "reset_token_invalid",
     "suspicious_request",
@@ -585,6 +585,19 @@ mod tests {
             ip: ip.into(),
             ..Event::default()
         });
+    }
+
+    #[test]
+    fn old_stream_links_ban_nobody() {
+        let s = security();
+        for _ in 0..200 {
+            s.record(Event {
+                kind: "stream_token_invalid".into(),
+                ip: "203.0.113.9".into(),
+                ..Event::default()
+            });
+        }
+        assert!(!s.is_banned("203.0.113.9"));
     }
 
     #[test]

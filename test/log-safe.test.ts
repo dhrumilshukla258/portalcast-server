@@ -22,7 +22,7 @@ test("addresses are cut down to the host", () => {
 });
 
 test("a password, token or key says nothing, in JSON, in words or as a field", () => {
-  for (const text of [`Authorization: Bearer ${word}`, `{"password":"${word}","x":1}`, `token=${word}`, `refreshToken: ${word}`, `socks5://ann:${word}@tv.example`, `u=http%3A%2F%2Ftv.example%2F${word}`, `http://ann:a"${word}@tv.example/x`, `/live/ann/${word}/1.ts`, `<password>${word}</password>`]) {
+  for (const text of [`Authorization: Bearer ${word}`, `{"password":"${word}","x":1}`, `token=${word}`, `refreshToken: ${word}`, `socks5://ann:${word}@tv.example`, `u=http%3A%2F%2Ftv.example%2F${word}`, `http://ann:a"${word}@tv.example/x`, `/live/ann/${word}/1.ts`, `<password>${word}</password>`, `<pass><![CDATA[a]b<${word}]]></pass>`]) {
     assert.ok(!withoutAddresses(text).includes(word), withoutAddresses(text));
   }
   assert.deepEqual(loggable({ smtpPass: word, sid: 5, at: [{ user: word, users: 2 }] }), { smtpPass: "…", sid: "…", at: [{ user: "…", users: 2 }] });

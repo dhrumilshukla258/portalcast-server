@@ -992,3 +992,8 @@ when this was written.
 have gone to the new address (found in the security review of Admin's wiring). Node loads the secret before the address when
 the front door names one. Checked: types and Node tests (`test/setting-secrets.test.ts`, 3 of 3). The Rust tests of the same steps were not
 compiled or run yet when this was written.
+
+2026-12-22: Old stream links and expired sign-ins of ours count toward no ban, in both programs. After a restart every link an app has
+kept is unknown, and an app that slept for a day sends its expired sign-in with each of its first requests: twenty of either
+banned a viewer outside the home for an hour. An unknown link is still recorded, a forged sign-in still counts
+(`route-gate.json`, 1,560 decisions; `security.rs` `old_stream_links_ban_nobody`).
