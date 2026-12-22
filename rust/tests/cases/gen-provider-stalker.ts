@@ -127,6 +127,9 @@ add("who shares a request shares its failure", [s(0, "movie_link", film(4)), s(5
 add("lists of titles for ten minutes", [s(0, "movies", list(1)), s(600_039, "movies", list(1)), s(600_040, "movies", list(1)), s(600_041, "movies", list(1))]);
 add("categories and channels for six hours", [s(0, "channel_groups"), s(0, "channels"), s(0, "movie_groups"), s(0, "series_groups"), s(21_600_000, "channels"), s(21_600_041, "channel_groups"), s(21_700_000, "channels")]);
 add("a guide for ten minutes", [s(0, "epg", { id: "71" }), s(1000, "epg", { id: "71" }), s(700_000, "epg", { id: "71" })]);
+for (const [name, body] of [["a page", HTML.body], ["nothing", ""], ["null", "null"], ["false", `{"js":false}`], ["an object without a list", `{"js":{"msg":"x"}}`]] as [string, string][]) {
+  add(`${name} instead of a list: not every page view asks`, [0, 30_000, 60_000].flatMap((at) => [s(at, "channel_groups"), s(at, "movies", list(1))]), usual(always({ body })));
+}
 add("a page instead of a list is kept too", [s(0, "channel_groups"), s(1_000_000, "channel_groups")], usual(first(HTML)));
 add("everything forgotten, the token kept", [s(0, "channels"), s(1000, "clear"), s(1001, "channels")]);
 add("forgotten: the token's hour starts again", [s(0, "movies", list(1)), s(3_000_000, "clear"), s(5_000_000, "movies", list(1)), s(7_000_000, "movies", list(1))]);
@@ -272,6 +275,9 @@ add("refused in a session that is not new", [s(0, "movie_link", film(1)), s(6 * 
 add("the portal gives the same token each time", [1, 2, 3].map((n) => s(6 * MIN, "movie_link", film(n))).concat(s(0, "movie_link", film(9))), usual((a) => (a.q.action === "handshake" ? j({ js: { token: "same session" } }) : a.q.action === "create_link" && a.at === 6 * MIN ? { status: 401, body: "" } : undefined)), { row: undefined });
 add("a person's 429: a short wait asked for", [s(0, "movie_link", film(1)), s(2000, "movie_link", film(2)), s(9000, "movies", list(1))], usual(only("create_link", { status: 429, body: "", retry: "5" }, undefined)));
 add("a person's 429: a long wait asked for", [s(0, "movie_link", film(1)), s(2000, "movie_link", film(2)), s(3000, "play", { cmd: CH }), s(280_000, "movie_link", film(3))], usual(only("create_link", { status: 429, body: "", retry: "300" }, undefined)));
+for (const [name, retry] of [["ten minutes", "600"], ["a day", "86400"]]) {
+  add(`the portal asked for ${name}: an admin's action does not lift it`, [s(0, "movie_link", film(1)), s(1000, "clear"), s(2000, "movie_link", film(2)), s(3000, "new_token"), s(4000, "movie_link", film(3)), s(5000, "movies", list(1), true), s(1_900_000, "movie_link", film(4))], usual(only("create_link", { status: 429, body: "", retry }, undefined)));
+}
 add("a long wait asked for, and no session", [s(0, "movie_link", film(1)), s(2000, "movie_link", film(2)), s(100_000, "movie_link", film(3)), s(401_000, "movie_link", film(4))], usual(only("handshake", { status: 429, body: "", retry: "400" }, undefined)), { row: undefined });
 // A portal that comes back: nobody is kept out for long.
 const during = (from: number, to: number, reply: Reply) => (a: Asked) => (a.at >= from && a.at < to ? reply : undefined);
@@ -303,13 +309,14 @@ type Ref = number | [string, number];
 /** [when, whose address and answer it has, the token it carries, what is otherwise: a change of the
  *  address, another request's answer]. */
 type Asks = [number, Ref, string, { change?: [string, string]; reply?: Ref }?][];
-/** `outbound`: how many more (or fewer) of each. `instead`: nothing here is compared but the rules; that
- *  test of provider_stalker_tests.rs says what Rust does. */
-interface Better { why: string; /** So many of Node's requests are as they are. */ first?: number; asks?: Asks; ends?: Record<number, any>; row_after?: string[]; metrics?: any[]; outbound?: Record<string, number>; links?: Record<string, [number, number]>; pace?: any[]; instead?: string }
+/** `outbound`: how many more (or fewer) of each. `more`: only these actions may be asked for more often than
+ *  Node does. `instead`: only how often Node asks is recorded (`asked`); that test of
+ *  provider_stalker_tests.rs says what Rust does. */
+interface Better { why: string; more?: Record<string, number>; /** So many of Node's requests are as they are. */ first?: number; asks?: Asks; ends?: Record<number, any>; row_after?: string[]; metrics?: any[]; outbound?: Record<string, number>; links?: Record<string, [number, number]>; pace?: any[]; instead?: string }
 const ONE = "first session", TWO = "second session", HAND = "Bearer";
 const NEWEST = "a queued request takes the token when it goes out, so it does not ask with the one refused meanwhile";
 const RENEWS = "the hour over, the session is renewed with one call instead of a new handshake";
-const PAGE = "only a list is kept: a page or nothing is asked for again";
+const PAGE = "something else than a list is kept for a minute, not for ten or for six hours, so it is asked for once more";
 const DEVICE = "a session belongs to one device: another one's is not tried";
 const HS = "portal stb/handshake", PROFILE = "portal stb/get_profile", LIST = "portal vod/get_ordered_list";
 /** The call that renews the stored session, and the change that gives a request the number it then has. */
@@ -320,7 +327,7 @@ const each = (metrics: any[]): Better => ({
   why: `${NEWEST}; the session is new, so the second question is refused for itself`,
   asks: [[0, 0, ROW], [40, 1, HAND], [80, 2, ONE], [1040, 3, ONE], [2080, 4, ONE]], ends: { 1: { at: 1080 } }, metrics, outbound: { [LIST]: -1 },
 });
-const again = (metrics: any[], reply?: Ref): Better => ({ why: PAGE, asks: [[0, 0, ROW], [400_000, 0, ROW, reply === undefined ? {} : { reply }]], ends: { 1: { at: 400_040 } }, metrics, outbound: { [LIST]: 1 } });
+const again = (metrics: any[], reply?: Ref): Better => ({ why: PAGE, asks: [[0, 0, ROW], [400_000, 0, ROW, reply === undefined ? {} : { reply }]], ends: { 1: { at: 400_040 } }, metrics, outbound: { [LIST]: 1 }, more: { get_ordered_list: 1 } });
 const TWICE = [["movie", true, null, 2]];
 const better: Record<string, Better> = {
   "in the background: the token refused once": once,
@@ -340,7 +347,7 @@ const better: Record<string, Better> = {
   "a list: null": again(TWICE),
   "a page instead of a list is kept too": {
     why: PAGE, asks: [[0, 0, ROW], [1_000_000, 0, ROW, { reply: ["asked for channel_groups 0", 0] }]],
-    ends: { 1: { at: 1_000_040, ok: ["asked for channel_groups 0", 0] } }, metrics: [["live", true, null, 2]], outbound: { "portal itv/get_genres": 1 },
+    ends: { 1: { at: 1_000_040, ok: ["asked for channel_groups 0", 0] } }, metrics: [["live", true, null, 2]], outbound: { "portal itv/get_genres": 1 }, more: { get_genres: 1 },
   },
   "the stored token is an hour old here, then a handshake": {
     why: RENEWS, asks: [[0, 0, ROW], [3_600_000, RENEWAL, ROW, { reply: ITS_ANSWER }], [3_600_040, 1, ROW, { change: NUMBERED }], [3_600_040, 4, ROW], [3_700_000, 5, ROW]],
@@ -375,7 +382,7 @@ const better: Record<string, Better> = {
   "the background: 429 for a day is half an hour": {
     why: `a portal may ask for a day; ${RENEWS}`,
     asks: [[0, 0, ROW], [1040, 1, ROW], [86_401_080, RENEWAL, ROW, { reply: ITS_ANSWER }], [86_401_120, 2, ROW, { change: NUMBERED }], [86_403_160, 3, ROW, { change: NUMBERED }]],
-    ends: { 1: { at: 86_403_200 }, 2: { at: 86_401_160 } }, outbound: { [PROFILE]: 1 },
+    ends: { 1: { at: 86_403_200 }, 2: { at: 86_401_160 } }, outbound: { [PROFILE]: 1 }, more: { "to sign in": 1 },
   },
   "another profile": {
     why: DEVICE, asks: [[0, 0, ROW], [1100, 2, HAND], [1140, 3, ONE], [1180, ["another profile", 5], ONE], [1200, 4, ONE]],
@@ -508,8 +515,10 @@ async function main() {
     const at = (ref: Ref) => (typeof ref === "number" ? one.asks[ref] : named(ref[0]).asks[ref[1]]);
     one.rust = { ...rest };
     if (!asks) {
-      // Nothing of it is compared: its hundreds of requests need not be here.
-      for (const what of Object.keys(one)) if (!["name", "rust"].includes(what)) delete one[what];
+      // Its hundreds of requests need not be here, only how many there are.
+      one.asked = {};
+      for (const ask of one.asks) { const action = /[?&]action=(\w+)/.exec(texts[ask.to])![1]; one.asked[action] = (one.asked[action] ?? 0) + 1; }
+      for (const what of Object.keys(one)) if (!["name", "asked", "rust"].includes(what)) delete one[what];
       continue;
     }
     one.rust.asks = one.asks.slice(0, first).concat(asks.map(([when, ref, as, { change, reply } = {}]) => {

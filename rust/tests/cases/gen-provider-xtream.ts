@@ -112,6 +112,12 @@ add("the guide of a channel is not kept", [s(0, "epg", { id: "71" }), s(10, "epg
 add("forgotten", [s(0, "channels"), s(0, "movies", list(1)), s(1000, "clear"), s(1001, "channels"), s(1001, "movies", list(1))]);
 add("forgotten while asking: the request is shared all the same", [s(0, "channels"), s(10, "clear"), s(11, "channels"), s(100, "channels")]);
 add("a title's own answer is kept, for its links too", [s(0, "movies", of(501)), s(100, "movie_link", { id: 501, series: "0" }), s(200, "series", of(9)), s(300, "series_link", { id: 9001, series: "9" }), s(400, "movies", of(9, { episodeId: 9001 }))]);
+const LISTS: [string, any?][] = [["channel_groups"], ["channels"], ["movie_groups"], ["series_groups"], ["movies", list(1)], ["series", list(1)]];
+for (const [name, reply] of [["an error page", HTML], ["the account refused", j({ user_info: { auth: 0 } })], ["an object", { body: "{}" }]] as [string, Reply][]) {
+  const once = (): Over => { const seen = new Set<string>(); return (a) => (seen.has(a.q.action ?? "") ? undefined : (seen.add(a.q.action ?? ""), reply)); };
+  add(`${name} is no empty list, and asked for again after a minute`, [0, 60_039, 60_041, 60_100].flatMap((at) => LISTS.map(([op, args]) => s(at, op, args))), usual(once()));
+}
+add("a provider without titles has empty lists", LISTS.map(([op, args]) => s(0, op, args)), usual(always({ body: "[]" })));
 const refusedTwice = (): Over => { let n = 0; return () => (n++ < 2 ? j({ user_info: { auth: 0 } }) : undefined); };
 add("an answer that is not about a title is asked for again", [s(0, "movie_link", { id: 501, series: "0" }), s(100, "movie_link", { id: 501, series: "0" }), s(200, "movies", of(501)), s(300, "movies", of(501)), s(400, "movies", of(501))], usual(refusedTwice()));
 add("idle or not", [s(0, "idle", { ms: 30_000 }), s(0, "channels"), s(10, "idle", { ms: 0 }), s(100, "idle", { ms: 30_000 }), s(30_000, "idle", { ms: 30_000 }), s(30_001, "idle", { ms: 30_000 })]);
@@ -181,17 +187,9 @@ second.forEach(([op, args], i) => add(`second profile: ${op} ${i}`, [s(0, op, ar
 /** By hand, as in gen-provider-stalker.ts: `asks`: [when, which of Node's requests, whose answer it gets
  *  when not that one's: [sequence, request]]; `ends`: what is otherwise, `ok` as [sequence, step]. */
 interface Better { why: string; asks: [number, number, [string, number]?][]; ends: Record<number, any>; metrics?: any[]; outbound?: Record<string, number> }
-const PAGE = "only a list is kept: a page, or nothing, is asked for again; Node keeps it for six hours";
-const again = (reply?: [string, number], end: any = {}): Better => ({
-  why: PAGE, asks: [[0, 0], [400_000, 0, reply]], ends: { 1: { at: 400_040, ...end } }, metrics: [["movie", true, null, 2]], outbound: { "portal ?/get_vod_streams": 2 },
-});
-const well = again(["a list: 401 once", 1], { ok: ["a list: 401 once", 1] });
 const better: Record<string, Better> = {
-  "a list: the token refused once": well, "a list: refused in quotes": well, "a list: refused in other words": well,
-  "a list: the token refused, and the next": again(), "a list: 204": again(), "a list: a page instead of JSON": again(), "a list: nothing": again(), "a list: null": again(),
-  "a list: slow, but in time": again(undefined, { at: 519_000 }),
   "an answer that is not about a title is asked for again": {
-    why: PAGE, asks: [[0, 0], [100, 1], [200, 2]],
+    why: "an answer that is not about a title is not kept, for its links neither; Node keeps it when a link was asked for", asks: [[0, 0], [100, 1], [200, 2]],
     ends: { 1: { at: 140 }, 2: { at: 240, failed: undefined, ok: ["asked for movies 28", 0] }, 3: { at: 300, failed: undefined, ok: ["asked for movies 28", 0] }, 4: { at: 400 } },
   },
 };

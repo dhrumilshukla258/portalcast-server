@@ -8,8 +8,8 @@
 //!   cleared, and the device signs in.
 //! - **What identifies the device is certain, or there is no client**: a MAC that does not open with this
 //!   server's secret, or none at all, is an error, never a request with something else.
-//! - What a profile leaves out has the default Node has for it (`Defaults`, from Node: a .env file is
-//!   read there). Without them it is an error too.
+//! - What a profile leaves out, but for the MAC, has the default Node has for it (`Defaults`, from Node: a
+//!   .env file is read there). Without them it is an error too.
 //!
 //! A profile holds the account: no Debug.
 
@@ -126,7 +126,9 @@ impl Profile {
         defaults: &Defaults,
     ) -> Result<Profile, String> {
         let field = |name: &str| -> Result<Option<String>, String> {
-            let text = match config.get(name).or_else(|| defaults.0.get(name)) {
+            // The MAC is never another's: Node's default for it may be a second portal's device.
+            let usual = defaults.0.get(name).filter(|_| name != "mac");
+            let text = match config.get(name).or(usual) {
                 None | Some(Value::Null) => return Ok(None),
                 Some(value) => js_string(value),
             };
@@ -252,6 +254,8 @@ pub struct Stored {
     /// The device's number at the portal, and what the handshake gave besides the token.
     pub uid: String,
     pub random: Param,
+    /// The portal packs its answers as `br` when that is offered, which nothing here unpacks.
+    pub packs_as_br: bool,
 }
 
 /// What outlives this process: other ones in tests.
@@ -318,6 +322,7 @@ impl Kept {
             };
             let beside = json!({
                 "device": device, "token": session.token, "uid": session.uid, "random": random,
+                "br": session.packs_as_br,
             });
             let closed = crate::crypto::encrypt(&self.key, &beside.to_string());
             put(SESSION, &json!({ "enc": closed }))?;
@@ -375,6 +380,7 @@ impl Kept {
                     Value::Null => Param::Undefined,
                     random => Param::Text(js_string(random)),
                 },
+                packs_as_br: beside["br"] == true,
             }));
         }
         conn.execute("DELETE FROM tokens", [])?;
@@ -521,11 +527,18 @@ mod tests {
         let mut config = portal();
         config.as_object_mut().unwrap().remove("stbType");
         assert_eq!(refused(&config, true), "the profile has no stbType");
-        let defaults = Defaults::from_json(json!({ "stbType": "MAG322" }));
+        let defaults =
+            Defaults::from_json(json!({ "stbType": "MAG322", "mac": "00:1A:79:00:00:07" }));
         let profile = Profile::active(&conn, &KEY, &defaults, true)
             .unwrap()
             .unwrap();
         assert_eq!(profile.stb_type, "MAG322");
+        assert_eq!(profile.mac, "00:1A:79:00:00:09");
+        // But for the MAC: Node's may be another portal's device.
+        config.as_object_mut().unwrap().remove("mac");
+        put(&conn, 1, &config);
+        let got = Profile::active(&conn, &KEY, &defaults, true);
+        assert_eq!(got.err().unwrap(), "the profile has no mac");
         // One that names no provider yet is none, and no error.
         put(&conn, 1, &json!({ "hostname": NO_HOST }));
         assert!(active(&conn).unwrap().is_none());
@@ -569,6 +582,7 @@ mod tests {
             token: "of rust".into(),
             uid: "77".into(),
             random: "r1".into(),
+            packs_as_br: true,
         };
         locked(&first.newest).session = Some(("a".into(), session.clone()));
         first.write().unwrap();

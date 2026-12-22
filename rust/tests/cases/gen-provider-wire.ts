@@ -63,6 +63,7 @@ const cases: [string, Piece[][]][] = [
   ["gzip, empty", [[answer("", ["Content-Encoding: gzip"])]]],
   ["deflate", [[answer(zlib.deflateSync(JSON1), ["Content-Encoding: deflate"])]]],
   ["deflate without its header", [[answer(zlib.deflateRawSync(JSON1), ["Content-Encoding: deflate"])]]],
+  ["br", [[answer(zlib.brotliCompressSync(JSON1), ["Content-Encoding: br"])]]],
   ["identity", [[answer(JSON1, ["Content-Encoding: identity"])]]],
   ["401", [[answer("no", [], "401 Unauthorized")]]],
   ["429 with a time", [[answer("", ["Retry-After: 12"], "429 Too Many Requests")]]],
@@ -91,7 +92,7 @@ async function main() {
   await initDB();
   const { initialConfig } = await import("@/config/server");
   const { httpClient } = await import("@/streaming/httpClient");
-  const { StalkerAPI } = await import("@/providers/stalker");
+  const { StalkerAPI, cameAsBr } = await import("@/providers/stalker");
   const { isProviderDown } = await import("@/streaming/providerDown");
   Math.random = () => 0;
 
@@ -133,15 +134,18 @@ async function main() {
     const real = globalThis.setTimeout;
     // The wait before the second try of a 429 is ten seconds: none here.
     if (name.startsWith("429")) (globalThis as any).setTimeout = (run: any, ms: number, ...a: any[]) => real(run, ms >= 10_000 ? 0 : ms, ...a);
-    let got: any;
+    let got: any, asBr = false;
     try {
       const res = await ask();
       got = { status: res.status, data: JSON.stringify(res.data) };
+      asBr = cameAsBr(res);
     } catch (err: any) {
       got = { code: err.code, status: err.response?.status ?? null, down: isProviderDown(err), message: usual(String(err.message)) };
       if (err.response?.headers?.["retry-after"]) got.retry_after = err.response.headers["retry-after"];
     }
     globalThis.setTimeout = real;
+    // What Node notes for Rust before the switch (stalker.ts noteSession).
+    if (asBr !== (name === "br")) throw new Error(`${name}: not told whether it came as br`);
     const lines = asked.map((a) => a.line);
     // The same request again: the second half repeats the first.
     const half = lines.length / 2;

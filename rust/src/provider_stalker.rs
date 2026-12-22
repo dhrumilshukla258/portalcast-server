@@ -23,14 +23,19 @@
 //! - a request takes the session's token when it goes out, at every try, and waits for a sign-in that is
 //!   under way then. Node takes it before the request queues;
 //! - the hour of a token over, it is renewed with one call; Node makes a new session each hour;
-//! - only a list is kept, and only an answer counts as one: a maintenance page is asked for again, and
-//!   does not say that the portal is well;
+//! - only a list is kept for long, and only an answer counts as one: a maintenance page is asked for again
+//!   after a minute, and does not say that the portal is well;
 //! - another device's session is not tried (Node sends it once, and is refused), an edit of the profile
 //!   that leaves the device as it is keeps the session, and nothing goes to the old portal after a switch;
 //! - a person does not wait for what the background asks;
 //! - when the breaker opens, who waits for one of the five places is not sent any more; Node gives the
 //!   places on before it counts the failures;
-//! - a portal may ask for a wait of more than half an hour, and a pause survives a restart.
+//! - a portal may ask for a wait of more than half an hour (an admin's action cuts it down to that), and a
+//!   pause survives a restart.
+//!
+//! Nothing here unpacks `br`. The portal that packs so gets no more offer of it, which is kept with the
+//! session. The question that showed it is asked again at once, but for a handshake and a play link: no
+//! portal shall see two of those.
 //!
 //! Not here: the watchdog, which Node never starts.
 
@@ -44,7 +49,7 @@ use crate::provider_ids::{portal_id, scoped_answer};
 use crate::provider_json::{is_list, is_truthy, member, plain_text};
 use crate::provider_pace::{Breaker, Clock, Knobs, KnobsNow, Paces, Turns, Way, locked};
 use crate::provider_profile::{Kind, Memory, Profile, Stored};
-use crate::provider_wire::{Param, Trouble, Wire, WireAsk, header_text, query};
+use crate::provider_wire::{Param, Trouble, Wire, WireAsk, codings, header_text, query};
 use crate::upstream::Facts;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -61,6 +66,8 @@ const TOKEN_MS: u64 = 3600 * 1000;
 const NEAR_END_MS: u64 = 5 * 60 * 1000;
 const LISTS_MS: u64 = 6 * 3600 * 1000;
 const PAGES_MS: u64 = 10 * 60 * 1000;
+/// Something else in the place of a list: only so long that not every page view asks.
+const NO_LIST_MS: u64 = 60 * 1000;
 /// What is out of date is thrown away this often.
 const SWEEP_MS: u64 = 60 * 1000;
 /// A request goes out once more after a new sign-in.
@@ -348,7 +355,7 @@ fn is_answer(json: &str) -> bool {
     member(json, "js").is_some()
 }
 
-/// What may be kept: a list, or an object that holds one.
+/// What is kept for long: a list, or an object that holds one.
 fn is_kept(json: &str) -> bool {
     member(json, "js").is_some_and(|js| is_list(js) || member(js, "data").is_some())
 }
@@ -356,7 +363,7 @@ fn is_kept(json: &str) -> bool {
 #[derive(Clone)]
 struct Token {
     text: String,
-    /// Used after this too, when it can't be renewed: then the portal says what it is worth.
+    /// Not used after this, but to be renewed.
     until: u64,
 }
 
@@ -392,6 +399,8 @@ struct State {
     /// A handshake's token that still needs its profile call, and since when.
     unfinished: Option<(String, u64)>,
     brake: Brake,
+    /// The portal packs its answers as `br` when that is offered.
+    packs_as_br: bool,
 
     in_flight: HashMap<String, Told<Answered>>,
     live_links: HashMap<String, Told<Option<String>>>,
@@ -419,6 +428,7 @@ impl State {
             replaced: None,
             unfinished: None,
             brake: Brake::default(),
+            packs_as_br: false,
             in_flight: HashMap::new(),
             live_links: HashMap::new(),
             kept: HashMap::new(),
@@ -435,6 +445,22 @@ impl State {
 
     fn token_text(&self) -> Option<String> {
         self.token.as_ref().map(|token| token.text.clone())
+    }
+
+    /// The token, unless its hour is over.
+    fn good_token(&self, now: u64) -> Option<String> {
+        let good = self.token.as_ref().filter(|token| token.until > now);
+        good.map(|token| token.text.clone())
+    }
+
+    /// The session as it is kept over a restart.
+    fn stored(&self) -> Option<Stored> {
+        Some(Stored {
+            token: self.token_text()?,
+            uid: self.uid.clone(),
+            random: self.random.clone(),
+            packs_as_br: self.packs_as_br,
+        })
     }
 
     /// There is no token, or it ends soon.
@@ -611,6 +637,7 @@ impl Session {
             state.set_token(kept.token, parts.clock.now());
             state.uid = kept.uid;
             state.random = kept.random;
+            state.packs_as_br = kept.packs_as_br;
         }
         Arc::new(Session {
             parts: parts.clone(),
@@ -684,7 +711,10 @@ impl Session {
             headers.push(("SN", serial.clone()));
         }
         headers.extend([
-            ("Accept-Encoding", "gzip, deflate, br".to_string()),
+            (
+                "Accept-Encoding",
+                codings(!self.state().packs_as_br).to_string(),
+            ),
             ("Connection", "keep-alive".to_string()),
             // Stalker's own spelling.
             ("Referrer", self.base.clone()),
@@ -747,6 +777,12 @@ impl Session {
                 Ok(reply) => return Err(Trouble::Status(reply.status)),
                 Err(broken) => broken,
             };
+            if broken.came_as_br() && self.offers_no_br() {
+                let is_once = kind == "stb/handshake" || kind.ends_with("/create_link");
+                if !is_once {
+                    continue;
+                }
+            }
             // Node's client looks at the setting from the second one on: with 0 there is one retry.
             let is_last = background || (retries > 0 && retries >= self.knobs().api_retries);
             if is_last || !broken.is_retried {
@@ -754,7 +790,33 @@ impl Session {
             }
             self.parts.clock.sleep(RETRY_MS << retries.min(10)).await;
             retries += 1;
+            self.check_open()?;
+            if matches!(auth, Auth::Session(_)) && self.is_without_session() {
+                // Its hour ended meanwhile: a portal that is not there is not asked for a new one now.
+                return Err(Trouble::Broken(broken));
+            }
         }
+    }
+
+    /// There is no token to ask with, and nobody is signing in.
+    fn is_without_session(&self) -> bool {
+        let now = self.now();
+        let state = self.state();
+        state.good_token(now).is_none() && under_way(state.sign_in.as_ref()).is_none()
+    }
+
+    /// `br` is not offered from the next request on. Whether it was offered until now.
+    fn offers_no_br(&self) -> bool {
+        let mut state = self.state();
+        let was_offered = !std::mem::replace(&mut state.packs_as_br, true);
+        let kept = state.stored().filter(|_| was_offered);
+        drop(state);
+        if let Some(kept) = kept
+            && !self.closed.load(Ordering::Acquire)
+        {
+            self.parts.memory.keep_session(&self.device, &kept);
+        }
+        was_offered
     }
 
     // ---- the session ----------------------------------------------------------------------------
@@ -809,8 +871,8 @@ impl Session {
         }
         let current = state.token_text();
         if let Err(paused) = state.brake.check(self.now()) {
-            // It ends soon, or is over; the portal may take it all the same.
-            return Err(current.ok_or(paused));
+            // One that ends soon still holds.
+            return Err(state.good_token(self.now()).ok_or(paused));
         }
         let (me, generation) = (self.clone(), state.generation);
         let before = state.superseded.take();
@@ -819,7 +881,14 @@ impl Session {
                 // Never two at the portal.
                 answer_of(before).await;
             }
-            me.make_session(generation, current).await
+            let mut watch = Watch {
+                session: me.clone(),
+                generation,
+                has_ended: false,
+            };
+            let answer = me.make_session(generation, current).await;
+            watch.has_ended = true;
+            answer
         });
         state.sign_in = Some(told.clone());
         state.abort = Some(abort);
@@ -837,11 +906,12 @@ impl Session {
 
     /// Renews the session with `current`, else makes a new one.
     async fn make_session(self: &Arc<Self>, generation: u64, current: Option<String>) -> SignedIn {
+        let good = || self.state().good_token(self.now());
         if let Err(quiet) = self.parts.paces.leave_alone(&self.base).await {
             if current.is_none() {
                 self.sign_in_failed(generation, &quiet)?;
             }
-            return current.ok_or(quiet);
+            return good().ok_or(quiet);
         }
         if let Some(token) = current {
             match self.renew(generation, &token).await {
@@ -852,7 +922,8 @@ impl Session {
                     let now = self.now();
                     self.wanted(generation)?.unfinished = Some((token.clone(), now));
                     self.sign_in_failed(generation, &trouble)?;
-                    return Ok(token);
+                    // But only within its hour: after it nothing is asked until the portal has said yes.
+                    return good().ok_or(Trouble::Away);
                 }
                 Err(trouble) => {
                     log_trouble("provider_session_not_renewed", &trouble);
@@ -907,13 +978,11 @@ impl Session {
             }
             state.is_taken_sign_in = false;
             state.brake.reset();
-            Stored {
-                token: token.clone(),
-                uid: state.uid.clone(),
-                random: state.random.clone(),
-            }
+            state.stored()
         };
-        self.parts.memory.keep_session(&self.device, &kept);
+        if let Some(kept) = kept {
+            self.parts.memory.keep_session(&self.device, &kept);
+        }
         Ok(token)
     }
 
@@ -1069,13 +1138,15 @@ impl Session {
     /// may have stood in line for longer than a token lasts.
     async fn newest_token(self: &Arc<Self>) -> Result<(String, u64), Trouble> {
         self.wait_for_sign_in(false).await?;
+        // Within its last minutes too, as in Node: only `token` renews it early.
         let now = self.now();
-        let needs_session = self.state().needs_session(now);
-        if needs_session {
+        let is_over = self.state().good_token(now).is_none();
+        if is_over {
             self.token(false).await?;
         }
+        let now = self.now();
         let state = self.state();
-        let token = state.token_text();
+        let token = state.good_token(now);
         let token = token.ok_or(Trouble::SignIn("the session is gone again"))?;
         Ok((token, state.session))
     }
@@ -1123,7 +1194,8 @@ impl Session {
     }
 
     async fn expiry_date(self: &Arc<Self>) -> Option<Arc<str>> {
-        let current = self.state().token_text();
+        let now = self.now();
+        let current = self.state().good_token(now);
         let token = match current {
             Some(token) => token,
             None => self.token(false).await.ok()?,
@@ -1198,8 +1270,8 @@ impl Session {
         loop {
             self.wait_for_sign_in(attempt > 1).await?;
             let now = self.now();
-            let needs_session = self.state().needs_session(now);
-            if needs_session {
+            let is_over = self.state().good_token(now).is_none();
+            if is_over {
                 self.token(false).await?;
             }
             self.check_breaker()?;
@@ -1265,20 +1337,18 @@ impl Session {
     }
 
     fn answered(&self, question: &Question, key: &str, json: &Arc<str>, again: Option<Again>) {
-        if !is_answer(json) {
-            // A page, or nothing: it says neither that the portal is well nor what was asked for.
-            return;
-        }
         let now = self.now();
         let mut state = self.state();
-        state.breaker.success();
-        state.refused_question = None;
-        if again == Some(Again::Taken) {
-            state.taken_again_ms = TAKEN_AGAIN_MS;
+        // A page, or nothing, says neither that the portal is well nor what was asked for.
+        if is_answer(json) {
+            state.breaker.success();
+            state.refused_question = None;
+            if again == Some(Again::Taken) {
+                state.taken_again_ms = TAKEN_AGAIN_MS;
+            }
         }
-        if is_kept(json)
-            && let Some(for_ms) = question.kept_for()
-        {
+        if let Some(for_ms) = question.kept_for() {
+            let for_ms = if is_kept(json) { for_ms } else { NO_LIST_MS };
             state.keep(key, json.clone(), now, for_ms);
         }
     }
@@ -1577,7 +1647,7 @@ impl Session {
         state.kept.clear();
         state.in_flight.clear();
         state.random = "".into();
-        if let Some(token) = state.token_text() {
+        if let Some(token) = state.good_token(now) {
             state.set_token(token, now);
         }
         drop(state);
@@ -1588,6 +1658,31 @@ impl Session {
     pub fn is_idle(&self, ms: u64) -> bool {
         let quiet = self.now().saturating_sub(self.state().last_asked_at);
         self.parts.turns.busy() == 0 && quiet > ms
+    }
+}
+
+/// Held by the task that signs in: when it dies, the next one does not start at once. The portal may have
+/// got its handshake, and what kills one may kill the next.
+struct Watch {
+    session: Arc<Session>,
+    generation: u64,
+    has_ended: bool,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        if self.has_ended {
+            return;
+        }
+        let now = self.session.now();
+        // Ended by an admin's action: that is another generation.
+        if let Ok(mut state) = self.session.wanted(self.generation) {
+            let wait = state.brake.failed(Failure::Refused, 0, now);
+            drop(state);
+            crate::front::log(serde_json::json!({
+                "event": "provider_sign_in_died", "next_try_in_ms": wait,
+            }));
+        }
     }
 }
 

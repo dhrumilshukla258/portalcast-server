@@ -18,9 +18,8 @@
 //! - After `switch` nothing more goes to the old provider, and nothing of it is kept as the new one's.
 //!
 //! Otherwise than Node:
-//! - Only a proper answer is kept, or closes the breaker: a page is asked for again, where Node keeps it
-//!   for six hours. A person does not wait for what the background asks, and who waited for a turn is not
-//!   sent when the breaker opened meanwhile.
+//! - Only a proper answer closes the breaker. A person does not wait for what the background asks, and who
+//!   waited for a turn is not sent when the breaker opened meanwhile.
 //! - The subscription's end is not answered at the door: Node writes the day in the server's own zone
 //!   and language (`toLocaleString`). `expiry` gives what the provider says.
 //! - A title whose time is no number comes last in an order by time; where Node's sort puts it depends on
@@ -46,7 +45,7 @@ use crate::provider_values::{
     Js, Object, THROWN, as_number, is_array, is_true, maybe, of, or, pairs, parse_int, slice,
     template, text_of, trimmed, year_of,
 };
-use crate::provider_wire::{Param, Trouble, Wire, WireAsk, header_text, query};
+use crate::provider_wire::{Param, Trouble, Wire, WireAsk, codings, header_text, query};
 use crate::settings::js_trim;
 use crate::upstream::Facts;
 use serde_json::Value;
@@ -59,6 +58,8 @@ const API: &str = "/player_api.php";
 /// Many services answer only players they know.
 const AGENT: &str = "VLC/3.0.16 LibVLC/3.0.16";
 const KEPT_MS: u64 = 6 * 3600 * 1000;
+/// Something else in the place of a list: only so long that not every page view asks.
+const PAGE_MS: u64 = 60_000;
 const PICKED_MS: u64 = 10_000;
 /// Titles on a page.
 const PAGE: f64 = 14.0;
@@ -207,6 +208,7 @@ impl Xtream {
                 slot: AtomicU64::new(profile.slot),
                 profile,
                 closed: AtomicBool::new(false),
+                packs_as_br: AtomicBool::new(false),
                 state: Mutex::default(),
             })
         });
@@ -265,6 +267,8 @@ pub struct Account {
     base: String,
     facts: Arc<Facts>,
     closed: AtomicBool,
+    /// It packs its answers as `br` when that is offered, which nothing here unpacks.
+    packs_as_br: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -297,7 +301,7 @@ impl Account {
 
     // ---- requests -------------------------------------------------------------------------------
 
-    /// makeRequest. A proper answer is kept for six hours, but for the guide of a channel (`is_kept` is
+    /// makeRequest. How long an answer is kept says `kept_for`; the guide of a channel is not (`is_kept` is
     /// false: it is stored elsewhere).
     async fn ask(
         self: &Arc<Self>,
@@ -343,9 +347,9 @@ impl Account {
                         let mut state = me.state();
                         if let Ok(json) = &answer
                             && is_kept
-                            && is_proper(action, json)
+                            && let Some(for_ms) = kept_for(action, json)
                         {
-                            state.kept.insert(key, (json.clone(), now + KEPT_MS));
+                            state.kept.insert(key, (json.clone(), now + for_ms));
                         }
                         state.in_flight.remove(&its_place);
                         drop(state);
@@ -426,7 +430,8 @@ impl Account {
             return;
         }
         let before = state.refused_question.replace(key.to_string());
-        if before.is_some_and(|before| before != key) {
+        // Those that went out together with the first are one refusal.
+        if before.is_some_and(|before| before != key) && state.brake.check(now).is_ok() {
             let wait = state.brake.failed(Failure::Refused, 0, now);
             drop(state);
             crate::front::log(serde_json::json!({
@@ -444,29 +449,40 @@ impl Account {
             all.push(("action", action.into()));
         }
         all.extend(params.iter().cloned());
-        // In Node's order.
-        let headers = [
-            ("Accept", "*/*"),
-            ("User-Agent", AGENT),
-            ("Accept-Encoding", "gzip, deflate, br"),
-            ("Host", ""),
-            ("Connection", "keep-alive"),
-        ];
-        let headers = headers.map(|(name, value)| (name, header_text(value)));
-        let ask = WireAsk {
-            url: format!("{}{API}?{}", self.base, query(&all)),
-            headers: headers.into(),
-            timeout_ms: (self.parts.knobs)().provider_timeout_ms,
-            facts: self.facts.clone(),
-        };
+        let url = format!("{}{API}?{}", self.base, query(&all));
         let name = if action.is_empty() { "?" } else { action };
-        self.parts.counts.asked(&format!("portal ?/{name}"));
-        let got = self.parts.wire.send(ask).await;
-        let answered = match &got {
-            Ok(_) => true,
-            Err(broken) => broken.status.is_some(),
+        let got = loop {
+            let is_br_offered = !self.packs_as_br.load(Ordering::Relaxed);
+            // In Node's order.
+            let headers = [
+                ("Accept", "*/*"),
+                ("User-Agent", AGENT),
+                ("Accept-Encoding", codings(is_br_offered)),
+                ("Host", ""),
+                ("Connection", "keep-alive"),
+            ];
+            let headers = headers.map(|(name, value)| (name, header_text(value)));
+            let ask = WireAsk {
+                url: url.clone(),
+                headers: headers.into(),
+                timeout_ms: (self.parts.knobs)().provider_timeout_ms,
+                facts: self.facts.clone(),
+            };
+            self.parts.counts.asked(&format!("portal ?/{name}"));
+            let got = self.parts.wire.send(ask).await;
+            let answered = match &got {
+                Ok(_) => true,
+                Err(broken) => broken.status.is_some(),
+            };
+            self.parts.counts.contact(answered, self.parts.clock.wall());
+            if is_br_offered && matches!(&got, Err(broken) if broken.came_as_br()) {
+                // Once, and never offered again. Every question here only reads.
+                self.packs_as_br.store(true, Ordering::Relaxed);
+                self.check_open()?;
+                continue;
+            }
+            break got;
         };
-        self.parts.counts.contact(answered, self.parts.clock.wall());
         match got {
             Ok(reply) if (200..300).contains(&reply.status) => Ok(reply.data),
             Ok(reply) if reply.status == 429 => Err(Trouble::RateLimited {
@@ -475,6 +491,16 @@ impl Account {
             Ok(reply) => Err(Trouble::Refused(reply.status)),
             Err(broken) => Err(Trouble::Broken(broken)),
         }
+    }
+
+    /// A list, empty when the provider has none. An error page, or the account refused with status 200, is a
+    /// failure: as an empty list it would say that everything is gone.
+    async fn list(self: &Arc<Self>, action: &'static str, params: Params, way: Way) -> Answered {
+        let json = self.ask(action, params, true, way).await?;
+        if is_list(&json) {
+            return Ok(json);
+        }
+        Err(Trouble::Unreadable("the answer is no list"))
     }
 
     /// One title's own answer. A 200 can hold something else (the account refused, an error page): that
@@ -540,7 +566,7 @@ impl Account {
 
     async fn groups(self: &Arc<Self>, action: &'static str, way: Way) -> Got {
         let slot = self.slot();
-        let json = self.ask(action, Vec::new(), true, way).await?;
+        let json = self.list(action, Vec::new(), way).await?;
         let mut groups = Vec::new();
         for at in entries(&json, 0).into_iter().flatten() {
             let group = Some(&json[at]);
@@ -558,7 +584,7 @@ impl Account {
 
     pub async fn channels(self: &Arc<Self>, way: Way) -> Got {
         let slot = self.slot();
-        let json = self.ask("get_live_streams", Vec::new(), true, way).await?;
+        let json = self.list("get_live_streams", Vec::new(), way).await?;
         let mut channels = Vec::new();
         for at in entries(&json, 0).into_iter().flatten() {
             let channel = Some(&json[at]);
@@ -877,10 +903,7 @@ impl Account {
                 if is_true(category) && !matches!(category, Some("\"*\"" | "\"0\"")) {
                     params.push(("category_id", param_of(category)?));
                 }
-                let json = self.ask(action, params, true, way).await?;
-                if !is_list(&json) {
-                    return Ok(given(slot, page_of(0, 0, &[])));
-                }
+                let json = self.list(action, params, way).await?;
                 let rows = pick(kind, json.clone(), search, sort).await?;
                 let now = self.now();
                 let mut state = self.state();
@@ -965,6 +988,15 @@ fn is_proper(action: &str, json: &str) -> bool {
         // One without listings is a channel without a guide.
         "get_short_epg" => is_list(json) || (json.starts_with('{') && !has(&["user_info"])),
         _ => is_list(json),
+    }
+}
+
+/// How long an answer is kept; None: it is not.
+fn kept_for(action: &str, json: &str) -> Option<u64> {
+    let is_of_title = matches!(action, "get_vod_info" | "get_series_info");
+    match is_proper(action, json) {
+        true => Some(KEPT_MS),
+        false => (!is_of_title).then_some(PAGE_MS),
     }
 }
 

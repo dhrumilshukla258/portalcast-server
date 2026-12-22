@@ -231,14 +231,30 @@ impl Paces {
         until.saturating_sub(self.clock.now())
     }
 
-    /// An admin's action: the next request may go out.
+    /// An admin's action: a pause the portal wants goes on, as in Node, but for no longer than Node's
+    /// longest. That is the way out when it asked for a day.
     pub(crate) fn lift(&self, portal: &str) {
         let pace = self.of(portal);
+        let latest = self.clock.now() + MAX_PAUSE_MS;
         let mut facts = locked(&pace.facts);
-        facts.paused_until = 0;
-        facts.asked_until = 0;
-        drop(facts);
-        self.pauses.keep_pause(portal, &Pause::default());
+        if facts.paused_until <= latest && facts.asked_until <= latest {
+            return;
+        }
+        facts.paused_until = facts.paused_until.min(latest);
+        facts.asked_until = facts.asked_until.min(latest);
+        self.keep(portal, &facts);
+    }
+
+    /// Writes a pause down, for after a restart.
+    fn keep(&self, portal: &str, facts: &Facts) {
+        let (now, wall) = (self.clock.now(), self.clock.wall());
+        let pause = Pause {
+            until: wall + facts.paused_until.saturating_sub(now),
+            asked_until: wall + facts.asked_until.saturating_sub(now),
+            strikes: facts.strikes,
+            widened: facts.widened,
+        };
+        self.pauses.keep_pause(portal, &pause);
     }
 
     /// portalPace.ts pacedRequest. `send` gets true for the background's: the pause here is its retry.
@@ -328,7 +344,10 @@ impl Paces {
         }
         if now < facts.paused_until {
             // The same burst; unless this one asks for longer.
-            facts.paused_until = facts.paused_until.max(facts.asked_until);
+            if facts.asked_until > facts.paused_until {
+                facts.paused_until = facts.asked_until;
+                self.keep(portal, &facts);
+            }
             return true;
         }
         let pause =
@@ -337,14 +356,8 @@ impl Paces {
         facts.widened = (self.gap(&facts) * 2).clamp(1000, MAX_GAP_MS);
         facts.paused_until = now + pause;
         let gap_ms = self.gap(&facts);
-        let kept = Pause {
-            until: wall + pause,
-            asked_until: wall + facts.asked_until.saturating_sub(now),
-            strikes: facts.strikes,
-            widened: facts.widened,
-        };
+        self.keep(portal, &facts);
         drop(facts);
-        self.pauses.keep_pause(portal, &kept);
         crate::front::log(serde_json::json!({
             "event": "portal_too_many_requests", "background_pauses_ms": pause, "then_one_every_ms": gap_ms,
         }));

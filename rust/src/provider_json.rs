@@ -10,49 +10,54 @@ use std::ops::Range;
 use std::sync::Arc;
 
 /// An answer's bytes as Node reads them: UTF-8 (what is not becomes U+FFFD), a mark before it left out.
-/// Err: JSON whose JavaScript form is not certain (nested deeper than 200).
-pub fn read_body(bytes: &[u8]) -> Result<Arc<str>, String> {
-    let whole = String::from_utf8_lossy(bytes);
-    let text = whole.strip_prefix('\u{feff}').unwrap_or(&whole);
-    Ok(match parsed(text)? {
-        Some(json) => json.into(),
-        None => quoted(text).into(),
-    })
+/// Err: JSON whose JavaScript form is not certain (nested deeper than 200). The bytes are used up: a
+/// list of channels is some 20 MB, and is held twice at most.
+pub fn read_body(bytes: Vec<u8>) -> Result<Arc<str>, String> {
+    let mut bytes = match String::from_utf8(bytes) {
+        Ok(text) => text.into_bytes(),
+        Err(odd) => String::from_utf8_lossy(odd.as_bytes())
+            .into_owned()
+            .into_bytes(),
+    };
+    let mark = "\u{feff}".as_bytes();
+    let skipped = if bytes.starts_with(mark) {
+        mark.len()
+    } else {
+        0
+    };
+    // As the one entry of the one entry of a list: an object that is an entry itself is given with its
+    // keys as they were written.
+    drop(bytes.splice(..skipped, *b"[["));
+    bytes.extend_from_slice(b"]]");
+    let mut json: Option<Arc<str>> = None;
+    let mut count = 0;
+    let is_list = each_item(Stored::Text(&bytes), &mut |item| {
+        count += 1;
+        json = inside(item.whole());
+        Ok(())
+    })?;
+    if is_list
+        && count == 1
+        && let Some(json) = json
+    {
+        return Ok(json);
+    }
+    let text = &bytes[2..bytes.len() - 2];
+    Ok(quoted(&String::from_utf8_lossy(text)).into())
+}
+
+/// The one value between the brackets. `1,2` is a list there, and no JSON.
+fn inside(list: &[u8]) -> Option<Arc<str>> {
+    let value = list.strip_prefix(b"[")?.strip_suffix(b"]")?;
+    if value.is_empty() || end_of(value, 0) != value.len() {
+        return None;
+    }
+    std::str::from_utf8(value).ok().map(Arc::from)
 }
 
 /// `JSON.stringify(text)`.
 pub fn quoted(text: &str) -> String {
     serde_json::Value::from(text).to_string()
-}
-
-/// None: not JSON.
-fn parsed(text: &str) -> Result<Option<String>, String> {
-    // As the one entry of the one entry of a list: an object that is an entry itself is given with its
-    // keys as they were written.
-    let mut list = Vec::with_capacity(text.len() + 4);
-    list.extend_from_slice(b"[[");
-    list.extend_from_slice(text.as_bytes());
-    list.extend_from_slice(b"]]");
-    let mut found = Vec::new();
-    let mut count = 0;
-    let is_list = each_item(Stored::Text(&list), &mut |item| {
-        count += 1;
-        if count == 1 {
-            found.extend_from_slice(item.whole());
-        }
-        Ok(())
-    })?;
-    drop(list);
-    if !is_list || count != 1 || found.len() < 3 {
-        return Ok(None);
-    }
-    found.pop();
-    found.remove(0);
-    // `1,2` is a list between brackets, and no JSON.
-    if end_of(&found, 0) != found.len() {
-        return Ok(None);
-    }
-    Ok(String::from_utf8(found).ok())
 }
 
 /// Where the value that starts at `at` ends, in text as `JSON.stringify` writes it.
@@ -177,7 +182,7 @@ mod tests {
     use super::*;
 
     fn read(text: &str) -> String {
-        read_body(text.as_bytes()).unwrap().to_string()
+        read_body(text.into()).unwrap().to_string()
     }
 
     #[test]

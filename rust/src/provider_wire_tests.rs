@@ -120,7 +120,7 @@ fn ask_as(asked: &Value) -> WireAsk {
 #[tokio::test]
 async fn answers_are_read_as_nodes_client_reads_them() {
     let cases = recorded();
-    assert_eq!(cases.len(), 39);
+    assert_eq!(cases.len(), 40);
     let mut checks = tokio::task::JoinSet::new();
     for case in cases {
         checks.spawn(check(case));
@@ -158,6 +158,7 @@ async fn check(case: Value) {
         }
         // Not told from a connection that was closed there: not tried again.
         Err(broken) if name == "reset in the body" => assert_eq!(broken, CUT.in_answer(200)),
+        Err(broken) if name == "br" => assert_eq!(broken, PACKED_AS_BR.in_answer(200)),
         // Node says of this one that the provider was not reached; it was, and is not asked again either.
         Err(broken) if name == "cut in a packed body" => assert_eq!(broken, CUT.in_answer(200)),
         Err(broken) => {
@@ -181,25 +182,17 @@ async fn check(case: Value) {
     assert_eq!(heard, asked.map(head_in).collect::<Vec<_>>(), "{name}");
 }
 
-/// A portal that packs as `br` is asked again without it, and not offered it any more.
-#[tokio::test]
-async fn br_is_offered_until_a_portal_takes_it() {
-    let packed = "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 1\r\n\r\nx";
-    let plain = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]";
-    let sends = [packed, plain]
-        .map(|text| serde_json::json!([{ "b64": crate::crypto::base64(text.as_bytes()) }]));
-    let (port, heard) = portal(sends.to_vec()).await;
-    let wire = wire(port, Power::ON);
-    let ask = ask_as(&recorded()[0]["asked"][0]);
-    for _ in 0..2 {
-        let got = wire.send(ask.clone()).await;
-        assert_eq!(&*got.ok().unwrap().data, "[]");
-    }
-    let heard = heard.lock().unwrap().clone();
-    let offers = heard
-        .iter()
-        .map(|head| head.contains("gzip, deflate, br\r\n"));
-    assert_eq!(offers.collect::<Vec<_>>(), [true, false, false]);
+/// Too much is an error, packed or not, and never the beginning of it.
+#[test]
+fn what_is_too_long_is_no_answer() {
+    let packed = |length: usize| {
+        let mut pack = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut pack, &vec![b'x'; length]).unwrap();
+        pack.finish().unwrap()
+    };
+    assert_eq!(unpacked(packed(1000), "gzip", 1000).unwrap().len(), 1000);
+    let got = unpacked(packed(1001), "gzip", 1000);
+    assert_eq!(got.unwrap_err().code, "ERR_TOO_LARGE");
 }
 
 /// With an outbound proxy or own certificates the provider would see another address from here.

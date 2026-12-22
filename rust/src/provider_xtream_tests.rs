@@ -8,7 +8,7 @@ use crate::provider_pace::{Knobs, Later};
 use crate::provider_stalker::tests::{
     Ends, TestClock, TestMemory, broken_of, compare, profile_of, run_steps, settle, wanted, way_of,
 };
-use crate::provider_wire::{Broken, Reply, TOO_SLOW};
+use crate::provider_wire::{Broken, PACKED_AS_BR, Reply, TOO_SLOW};
 use serde_json::json;
 
 const START: u64 = 1_800_000_000_000;
@@ -58,7 +58,7 @@ fn reply(status: u16, body: &str, retry_after: Option<&str>) -> Result<Reply, Br
     Ok(Reply {
         status,
         retry_after: retry_after.map(String::from),
-        data: read_body(body.as_bytes()).unwrap(),
+        data: read_body(body.into()).unwrap(),
     })
 }
 
@@ -138,7 +138,7 @@ async fn a_provider_is_asked_as_node_asks_it() {
     let all = recorded();
     let texts = all["texts"].as_array().unwrap();
     let sequences = all["sequences"].as_array().unwrap();
-    assert_eq!(sequences.len(), 306);
+    assert_eq!(sequences.len(), 310);
     // Every sequence that differs, not the first alone.
     let (mut lines, mut failed) = (Vec::new(), 0);
     for sequence in sequences {
@@ -291,6 +291,38 @@ async fn a_request_looks_as_nodes() {
     let headers = asked.headers.iter();
     let headers = headers.map(|(name, value)| (*name, value.as_str()));
     assert_eq!(headers.collect::<Vec<_>>(), node.collect::<Vec<_>>());
+}
+
+/// A provider that packs as `br` is asked once more without it, and not offered it any more.
+#[tokio::test]
+async fn br_is_offered_until_a_provider_takes_it() {
+    struct PacksAsBr(Mutex<Vec<bool>>);
+    impl Wire for PacksAsBr {
+        fn send(&self, ask: WireAsk) -> Later<Result<Reply, Broken>> {
+            let codings = ask.headers.iter().find(|(n, _)| *n == "Accept-Encoding");
+            let is_offered = codings.unwrap().1.ends_with(", br");
+            locked(&self.0).push(is_offered);
+            Box::pin(async move {
+                if is_offered {
+                    return Err(PACKED_AS_BR.in_answer(200));
+                }
+                reply(200, "[]", None)
+            })
+        }
+    }
+    let wire = Arc::new(PacksAsBr(Mutex::default()));
+    let xtream = Xtream::new(
+        wire.clone(),
+        TestClock::at(START),
+        Arc::new(TestMemory::default()),
+        Arc::new(Knobs::default),
+    );
+    xtream.switch(xtream_profile(&Value::Null, 0));
+    let account = xtream.account().unwrap();
+    for channel in ["71", "72"] {
+        assert!(account.guide(channel, Way::Person).await.is_ok());
+    }
+    assert_eq!(*locked(&wire.0), [true, false, false]);
 }
 
 fn heard(world: &World) -> Vec<(u64, String)> {

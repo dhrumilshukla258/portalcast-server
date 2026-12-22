@@ -5,7 +5,7 @@
 use super::*;
 use crate::provider_json::{quoted, read_body};
 use crate::provider_pace::{Later, Pause, Pauses};
-use crate::provider_wire::{Broken, CUT, Reply, TOO_SLOW};
+use crate::provider_wire::{Broken, CUT, PACKED_AS_BR, Reply, TOO_SLOW};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicU64;
@@ -145,7 +145,7 @@ fn said(after: u64, status: u16, body: &str) -> Said {
     let reply = Reply {
         status,
         retry_after: None,
-        data: read_body(body.as_bytes()).unwrap(),
+        data: read_body(body.into()).unwrap(),
     };
     Said {
         after,
@@ -166,7 +166,6 @@ struct Rules {
     newest: String,
     /// From a handshake's request to the end of the profile call after it.
     is_signing_in: bool,
-    handshakes: usize,
     broken: Vec<String>,
 }
 
@@ -178,7 +177,6 @@ impl Rules {
                 .push(format!("not the active portal: {heard:?}"));
         }
         if to.contains("action=handshake") {
-            self.handshakes += 1;
             self.is_signing_in = true;
         } else if !to.contains("action=get_profile") {
             if *token != self.newest {
@@ -349,6 +347,7 @@ fn world(began: u64, row: Option<&str>, knobs: Knobs, says: Says) -> World {
         token: token.to_string(),
         uid: String::new(),
         random: "".into(),
+        packs_as_br: false,
     });
     let stalker = Stalker::new(
         portal.clone(),
@@ -420,7 +419,7 @@ async fn a_portal_is_asked_as_node_asks_it() {
     let all: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let texts = all["texts"].as_array().unwrap();
     let sequences = all["sequences"].as_array().unwrap();
-    assert_eq!(sequences.len(), 323);
+    assert_eq!(sequences.len(), 330);
     // Every sequence that differs, not the first alone.
     let (mut lines, mut failed) = (Vec::new(), 0);
     for sequence in sequences {
@@ -525,7 +524,7 @@ async fn replay(sequence: &Value, texts: &[Value]) -> Vec<String> {
                 None => Ok(Reply {
                     status: ask["status"].as_u64().unwrap_or(200) as u16,
                     retry_after: ask["retry"].as_str().map(String::from),
-                    data: read_body(text_of(&ask["body"]).as_bytes()).unwrap(),
+                    data: read_body(text_of(&ask["body"]).into()).unwrap(),
                 }),
             };
             let heard: Heard = (
@@ -599,18 +598,49 @@ async fn replay(sequence: &Value, texts: &[Value]) -> Vec<String> {
     let what = "the stored token";
     compare(&mut differ, what, &row, wanted(sequence, "row_after"));
     compare_counts(&mut differ, sequence, &world);
-    // Whatever is recorded for Rust: never more sessions than Node, and the rules.
-    let of_node = sequence["asks"].as_array().unwrap().iter();
-    let of_node = of_node.filter(|ask| text_of(&ask["to"]).contains("action=handshake"));
-    let of_node = of_node.count();
-    let mut rules = locked(&world.portal.rules);
-    if rules.handshakes > of_node {
-        let handshakes = rules.handshakes;
-        differ.push(format!("{handshakes} handshakes, Node {of_node}"));
+    // Whatever is recorded for Rust: nothing is asked for more often than Node does, and the rules.
+    let mut of_node = BTreeMap::new();
+    for ask in sequence["asks"].as_array().unwrap() {
+        *of_node.entry(action_in(text_of(&ask["to"]))).or_default() += 1;
     }
+    differ.append(&mut asked_more(
+        &world.portal,
+        of_node,
+        &sequence["rust"]["more"],
+    ));
+    let mut rules = locked(&world.portal.rules);
     differ.append(&mut rules.broken);
     drop(rules);
     differ
+}
+
+fn action_in(to: &str) -> &str {
+    let action = to.split("action=").nth(1).unwrap_or_default();
+    action.split('&').next().unwrap_or_default()
+}
+
+/// What the portal was asked for more often than by Node, but for what `more` allows. A renewal is a
+/// get_profile where Node has a handshake and a get_profile: these two count together, too.
+fn asked_more(portal: &TestPortal, mut node: BTreeMap<&str, u64>, more: &Value) -> Vec<String> {
+    const SIGNS_IN: &str = "to sign in";
+    let mut rust: BTreeMap<String, u64> = BTreeMap::new();
+    for (_, to, _) in portal.heard() {
+        *rust.entry(action_in(&to).to_string()).or_default() += 1;
+    }
+    let of_node = |action: &str| node.get(action).copied().unwrap_or_default();
+    let both = of_node("handshake") + of_node("get_profile");
+    let profiles = rust.remove("get_profile").unwrap_or_default();
+    let handshakes = rust.get("handshake").copied().unwrap_or_default();
+    node.insert(SIGNS_IN, both);
+    rust.insert(SIGNS_IN.into(), profiles + handshakes);
+    let mut out = Vec::new();
+    for (action, n) in rust {
+        let of_node = node.get(action.as_str()).copied().unwrap_or_default();
+        if n > of_node + more[action.as_str()].as_u64().unwrap_or_default() {
+            out.push(format!("{action}: {n} times, Node {of_node}"));
+        }
+    }
+    out
 }
 
 fn compare_counts(differ: &mut Vec<String>, sequence: &Value, world: &World) {
@@ -928,12 +958,20 @@ async fn an_edit_while_signing_in_makes_no_second_device() {
 }
 
 /// The portal is away for an hour, then gives 502 or a maintenance page for two minutes, then is back. A
-/// viewer tries every 20 s.
+/// viewer tries every 20 s, as in the recording that says how often Node asks.
 #[tokio::test]
 async fn after_an_outage_a_viewer_plays_within_two_minutes() {
     const MINUTE: u64 = 60_000;
     let page = "<html>Maintenance</html>";
-    for (status, body) in [(502, ""), (200, page)] {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("rust/tests/cases/provider-stalker.json");
+    let all: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    for (name, status, body) in [("502", 502, ""), ("a maintenance page", 200, page)] {
+        let name = format!("an hour away, then {name} for two minutes, then back");
+        let mut sequences = all["sequences"].as_array().unwrap().iter();
+        let asked = &sequences.find(|s| s["name"] == *name).unwrap()["asked"];
+        let asked = asked.as_object().unwrap().iter();
+        let of_node = asked.map(|(action, n)| (action.as_str(), n.as_u64().unwrap()));
         let usual =
             portal_with(|_| said(40, 200, r#"{"js":{"cmd":"ffmpeg http://cdn.invalid/1"}}"#));
         let says: Says = Box::new(move |heard| match heard.0 / MINUTE {
@@ -971,16 +1009,22 @@ async fn after_an_outage_a_viewer_plays_within_two_minutes() {
         }
         let plays_from = plays_from.unwrap();
         assert!(plays_from <= 65 * MINUTE + 20_000, "from {plays_from}");
-        // The session outlives it: one handshake for the evening, or one more.
-        assert!(count_of(&world.portal, "action=handshake") <= 2);
-        let tries = count_of(&world.portal, "action=get_profile");
-        assert!(tries < 60, "{tries} calls to sign in");
+        // The session outlives it: one handshake for the evening.
+        assert_eq!(count_of(&world.portal, "action=handshake"), 1);
+        let more = asked_more(&world.portal, of_node.collect(), &Value::Null);
+        assert!(more.is_empty(), "{name}: {more:?}");
+        // Its hour was over at 60 minutes: from then on nothing but the renewal goes out.
+        let after = world.portal.heard().into_iter();
+        let mut after = after.filter(|(at, to, _)| {
+            (60 * MINUTE + 80..63 * MINUTE).contains(at) && !to.contains("action=get_profile")
+        });
+        assert_eq!(after.next(), None);
         let rules = locked(&world.portal.rules);
         assert!(rules.broken.is_empty(), "{:?}", rules.broken);
     }
 }
 
-/// A sign-in whose task dies: who waited fails, the next request signs in.
+/// A sign-in whose task dies: who waited fails, and nobody signs in for half a minute.
 #[tokio::test]
 async fn a_sign_in_that_dies_is_not_waited_for() {
     let died = AtomicBool::new(false);
@@ -992,11 +1036,13 @@ async fn a_sign_in_that_dies_is_not_waited_for() {
     });
     let world = world(START, None, Knobs::default(), says);
     world.stalker.switch(usual_profile());
-    for is_ok in [false, true] {
+    // The request that kills it is not noted.
+    for (is_ok, requests, wait) in [(false, 0, 1000), (false, 0, 30_000), (true, 3, 1000)] {
         let session = world.stalker.session().unwrap();
         let list = tokio::spawn(async move { session.channels(Way::Person).await });
-        world.clock.pass(1000).await;
+        world.clock.pass(wait).await;
         assert_eq!(list.await.unwrap().is_ok(), is_ok);
+        assert_eq!(world.portal.heard().len(), requests);
     }
 }
 
@@ -1063,6 +1109,139 @@ async fn a_pause_goes_on_after_a_restart() {
             "after {minutes} more minutes"
         );
     }
+}
+
+/// Two were under way: the second answer asks for an hour, within the minute of the first. The hour holds,
+/// after a restart too.
+#[tokio::test]
+async fn a_longer_pause_within_one_is_kept_too() {
+    let says = portal_with(|heard| {
+        let is_first = heard.1.contains("file_5");
+        let (after, wait) = if is_first { (10, "60") } else { (20, "3600") };
+        let reply = Reply {
+            retry_after: Some(wait.into()),
+            ..said(0, 429, "").what.unwrap()
+        };
+        Said {
+            after,
+            what: Ok(reply),
+        }
+    });
+    let world = world(START, Some("old"), Knobs::default(), says);
+    world.stalker.switch(usual_profile());
+    let link = |stalker: &Stalker, id: u64| {
+        let session = stalker.session().unwrap();
+        tokio::spawn(async move { session.movie_link(film(id)).await })
+    };
+    let both = [link(&world.stalker, 5), link(&world.stalker, 6)];
+    world.clock.pass(100_000).await;
+    for one in both {
+        assert_eq!(one.await.unwrap().err().unwrap().status(), Some(429));
+    }
+    let again = Stalker::new(
+        world.portal.clone(),
+        world.clock.clone(),
+        world.memory.clone(),
+        Arc::new(Knobs::default),
+    );
+    again.switch(usual_profile());
+    let tried = link(&again, 7);
+    world.clock.pass(100).await;
+    assert_eq!(tried.await.unwrap().err().unwrap().status(), Some(429));
+    assert_eq!(world.portal.heard().len(), 2);
+}
+
+/// A portal that packs its answers as `br` when that is offered.
+struct PacksAsBr {
+    portal: Arc<TestPortal>,
+    /// What was asked for, and whether `br` was offered.
+    asked: Mutex<Vec<(String, bool)>>,
+}
+
+impl Wire for PacksAsBr {
+    fn send(&self, ask: WireAsk) -> Later<Result<Reply, Broken>> {
+        let codings = ask.headers.iter().find(|(n, _)| *n == "Accept-Encoding");
+        let is_offered = codings.unwrap().1.ends_with(", br");
+        locked(&self.asked).push((action_in(&ask.url).to_string(), is_offered));
+        let answer = self.portal.send(ask);
+        Box::pin(async move {
+            let answer = answer.await;
+            if is_offered {
+                return Err(PACKED_AS_BR.in_answer(200));
+            }
+            answer
+        })
+    }
+}
+
+/// A list is asked for once more without it, a handshake and a play link are not. It is never offered
+/// again, after a restart neither.
+#[tokio::test]
+async fn br_is_offered_once_and_no_link_is_asked_for_twice() {
+    let says = || portal_with(|_| said(10, 200, r#"{"js":{"cmd":"ffmpeg http://cdn.invalid/1"}}"#));
+    let start = |row: Option<&str>| {
+        let world = world(START, row, Knobs::default(), says());
+        let wire = Arc::new(PacksAsBr {
+            portal: world.portal.clone(),
+            asked: Mutex::default(),
+        });
+        let (clock, memory) = (world.clock.clone(), world.memory.clone());
+        let knobs: KnobsNow = Arc::new(Knobs::default);
+        let stalker = Stalker::new(wire.clone(), clock, memory, knobs);
+        stalker.switch(usual_profile());
+        (world, wire, stalker)
+    };
+    let taken = |wire: &PacksAsBr| {
+        let asked = std::mem::take(&mut *locked(&wire.asked));
+        let asked = asked.iter().map(|(action, is_offered)| {
+            format!("{action}{}", if *is_offered { " br" } else { "" })
+        });
+        asked.collect::<Vec<_>>().join(", ")
+    };
+    let link = |stalker: &Stalker, id: u64| {
+        let session = stalker.session().unwrap();
+        tokio::spawn(async move { session.movie_link(film(id)).await })
+    };
+
+    // A play link.
+    let (world, wire, stalker) = start(Some("old"));
+    let first = link(&stalker, 5);
+    world.clock.pass(1000).await;
+    assert!(first.await.unwrap().err().unwrap().is_down());
+    assert_eq!(taken(&wire), "create_link br");
+    let second = link(&stalker, 5);
+    world.clock.pass(1000).await;
+    assert!(second.await.unwrap().is_ok());
+    assert_eq!(taken(&wire), "create_link");
+    let (clock, memory) = (world.clock.clone(), world.memory.clone());
+    let again = Stalker::new(wire.clone(), clock, memory, Arc::new(Knobs::default));
+    again.switch(usual_profile());
+    let third = link(&again, 6);
+    world.clock.pass(1000).await;
+    assert!(third.await.unwrap().is_ok());
+    assert_eq!(taken(&wire), "create_link");
+
+    // A list.
+    let (world, wire, stalker) = start(Some("old"));
+    let session = stalker.session().unwrap();
+    let list = tokio::spawn(async move { session.channels(Way::Person).await });
+    world.clock.pass(1000).await;
+    assert!(list.await.unwrap().is_ok());
+    assert_eq!(taken(&wire), "get_all_channels br, get_all_channels");
+
+    // A handshake: the next try is half a minute later.
+    let (world, wire, stalker) = start(None);
+    for (is_ok, asked) in [
+        (false, "handshake br"),
+        (false, ""),
+        (true, "handshake, get_profile, create_link"),
+    ] {
+        let one = link(&stalker, 5);
+        world.clock.pass(16_000).await;
+        assert_eq!(one.await.unwrap().is_ok(), is_ok);
+        assert_eq!(taken(&wire), asked);
+    }
+    assert!(locked(&world.memory.session).as_ref().unwrap().packs_as_br);
 }
 
 /// Its headers are Node's, in their order and spelling (rust/tests/cases/provider-wire.json).

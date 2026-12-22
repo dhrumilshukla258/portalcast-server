@@ -11,9 +11,9 @@
 //! - The time limit is for silence, as in Node: a long answer that keeps coming is not cut before
 //!   `WHOLE`.
 //! - One request is one request: trying again is provider_stalker.rs's. Only a kept connection that the
-//!   portal had closed meanwhile is replaced at once; Node waits a second there. And a portal that does
-//!   pack its answer as `br`, which nothing here unpacks, is asked once more without that word, and from
-//!   then on.
+//!   portal had closed meanwhile is replaced at once; Node waits a second there.
+//! - Nothing here unpacks `br`. An answer packed so is `PACKED_AS_BR`: whoever asked says what then, for
+//!   not every request may go out twice.
 //! - `Trouble` never holds an address, a command or a token: it may be logged.
 //!
 //! Unlike Node: a connection reset inside a body is not tried again (Node tells it from a closed one).
@@ -27,16 +27,15 @@ use crate::upstream::{Facts, Failed, Reach};
 use hyper::header::{self, HeaderMap, HeaderName};
 use std::io::Read;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::time::timeout;
 use url::Url;
 
 /// follow-redirects' own limit, which axios leaves as it is.
 const MAX_REDIRECTS: usize = 21;
-/// Node has no limit here; the largest channel lists are some 20 MB.
-const MAX_BODY: usize = 256 << 20;
-const MAX_UNPACKED: u64 = 1 << 30;
+/// The most an answer may hold, packed and unpacked: more is an error, never a part of it. Node has no
+/// limit here; the largest channel lists are some 20 MB.
+const MAX_BODY: usize = 128 << 20;
 /// No answer takes longer in all, redirects included (or twice the setting, when that is more).
 const WHOLE: Duration = Duration::from_secs(600);
 
@@ -197,7 +196,11 @@ impl Broken {
         }
     }
 
-    fn in_answer(self, status: u16) -> Self {
+    pub(crate) fn came_as_br(&self) -> bool {
+        self.code == PACKED_AS_BR.code
+    }
+
+    pub(crate) fn in_answer(self, status: u16) -> Self {
         Broken {
             status: Some(status),
             is_retried: false,
@@ -206,6 +209,8 @@ impl Broken {
     }
 }
 
+/// The answer came as `br`, which was offered as Node offers it.
+pub(crate) const PACKED_AS_BR: Broken = Broken::new("ERR_PACKED_AS_BR", false, true);
 pub(crate) const TOO_SLOW: Broken = Broken::new("ECONNABORTED", false, true);
 pub(crate) const CUT: Broken = Broken::new("ERR_BAD_RESPONSE", false, false);
 
@@ -302,6 +307,15 @@ impl Trouble {
     }
 }
 
+/// `Accept-Encoding` as Node writes it, and without what nothing here unpacks.
+pub(crate) fn codings(is_br_offered: bool) -> &'static str {
+    if is_br_offered {
+        "gzip, deflate, br"
+    } else {
+        "gzip, deflate"
+    }
+}
+
 pub trait Wire: Send + Sync {
     fn send(&self, ask: WireAsk) -> Later<Result<Reply, Broken>>;
 }
@@ -331,8 +345,6 @@ pub struct HttpWire {
     client: Arc<Client>,
     knobs: KnobsNow,
     power: Power,
-    /// The provider packs its answers as `br` when it may.
-    packs_as_br: Arc<AtomicBool>,
 }
 
 impl HttpWire {
@@ -341,27 +353,13 @@ impl HttpWire {
             client: Arc::new(client),
             knobs,
             power,
-            packs_as_br: Arc::default(),
         }
     }
 
-    async fn exchange(self, mut ask: WireAsk) -> Result<Reply, Broken> {
+    async fn exchange(self, ask: WireAsk) -> Result<Reply, Broken> {
         let limit = Duration::from_millis(ask.timeout_ms);
-        let whole = WHOLE.max(limit * 2);
-        let answer = async {
-            if self.packs_as_br.load(Ordering::Relaxed) {
-                without_br(&mut ask);
-            }
-            let answer = self.follow(&ask, limit).await?;
-            if coding_of(&answer) != "br" {
-                return Ok(answer);
-            }
-            self.packs_as_br.store(true, Ordering::Relaxed);
-            without_br(&mut ask);
-            self.follow(&ask, limit).await
-        };
-        let answer = timeout(whole, answer).await.map_err(|_| TOO_SLOW)??;
-        read(answer).await
+        let answer = timeout(WHOLE.max(limit * 2), self.follow(&ask, limit)).await;
+        read(answer.map_err(|_| TOO_SLOW)??).await
     }
 
     /// The answer at the end of the redirects.
@@ -398,14 +396,6 @@ impl Wire for HttpWire {
             return Box::pin(async { Err(Broken::new("ERR_SWITCHED_OFF", false, false)) });
         }
         Box::pin(self.clone().exchange(ask))
-    }
-}
-
-fn without_br(ask: &mut WireAsk) {
-    for (name, value) in &mut ask.headers {
-        if *name == "Accept-Encoding" {
-            *value = value.replace(", br", "");
-        }
     }
 }
 
@@ -467,13 +457,17 @@ async fn read(answer: Answer) -> Result<Reply, Broken> {
     let coding = coding_of(&answer);
     // A list of 20 MB takes a while: not on a thread that serves requests.
     let data = tokio::task::spawn_blocking(move || {
-        let bytes = unpacked(answer.body, &coding)?;
-        crate::provider_json::read_body(&bytes)
+        let bytes = unpacked(answer.body, &coding, MAX_BODY)?;
+        crate::provider_json::read_body(bytes)
             .map_err(|_| Broken::new("ERR_ODD_JSON", false, false))
     })
     .await
-    .unwrap_or(Err(CUT))
-    .map_err(|broken| broken.in_answer(status))?;
+    .unwrap_or(Err(CUT));
+    let data: Arc<str> = match data {
+        // What a refusal says is not read: its status is enough.
+        Err(broken) if broken.came_as_br() && !(200..300).contains(&status) => "\"\"".into(),
+        data => data.map_err(|broken| broken.in_answer(status))?,
+    };
     Ok(Reply {
         status,
         retry_after,
@@ -489,9 +483,11 @@ fn is_packed(coding: &str) -> bool {
 }
 
 /// The body unpacked as axios does: by what it begins with, and what is there of one cut short.
-fn unpacked(bytes: Vec<u8>, coding: &str) -> Result<Vec<u8>, Broken> {
-    if coding == "br" || coding == "zstd" {
-        return Err(Broken::new("ERR_CODING", false, false));
+fn unpacked(bytes: Vec<u8>, coding: &str, most: usize) -> Result<Vec<u8>, Broken> {
+    match coding {
+        "br" => return Err(PACKED_AS_BR),
+        "zstd" => return Err(Broken::new("ERR_CODING", false, false)),
+        _ => {}
     }
     if !is_packed(coding) || bytes.is_empty() {
         return Ok(bytes);
@@ -505,7 +501,13 @@ fn unpacked(bytes: Vec<u8>, coding: &str) -> Result<Vec<u8>, Broken> {
         Box::new(flate2::read::ZlibDecoder::new(packed))
     };
     let mut out = Vec::new();
-    match reader.take(MAX_UNPACKED).read_to_end(&mut out) {
+    // One more than may be: what is longer is an error, not the beginning of it.
+    let read = reader.take(most as u64 + 1).read_to_end(&mut out);
+    if out.len() > most {
+        return Err(Broken::new("ERR_TOO_LARGE", false, false));
+    }
+    match read {
+        // What is there of one cut short counts, as in Node.
         Err(error) if error.kind() != std::io::ErrorKind::UnexpectedEof => {
             Err(Broken::new("Z_DATA_ERROR", false, false))
         }
