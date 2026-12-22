@@ -15,22 +15,25 @@ fn after<'a>(text: &'a str, word: &str) -> Option<&'a str> {
     head.eq_ignore_ascii_case(word).then(|| &text[word.len()..])
 }
 
-/// `^\s*(?:ffmpeg|ffrt)\s+` taken off, when the text begins with it.
-fn without_player(text: &str) -> Option<&str> {
-    let text = js_trim(text);
-    ["ffmpeg", "ffrt"].iter().find_map(|player| {
-        let rest = after(text, player)?;
-        let link = js_trim(rest);
-        (link.len() < rest.len()).then_some(link)
-    })
+fn is_address(text: &str) -> bool {
+    after(text, "http://").is_some() || after(text, "https://").is_some()
 }
 
-/// isUpstreamLink: whether this is an address outside this server. `origin`: this server's own
-/// address, whose links are not.
+/// The address after a word that names a player, whatever it is ("ffmpeg http://…", "ffrt3 …").
+fn without_player(text: &str) -> Option<&str> {
+    let text = js_trim(text);
+    let is_first = after(text, "http:").is_some() || after(text, "https:").is_some();
+    let is_space = |c: char| js_trim(c.encode_utf8(&mut [0; 4])).is_empty();
+    let end = text.find(is_space).filter(|_| !is_first)?;
+    let link = js_trim(&text[end..]);
+    is_address(link).then_some(link)
+}
+
+/// isUpstreamLink, for all of Rust (lists, opened titles, saved progress): whether this is an address
+/// outside this server. `origin`: this server's own address, whose links are not.
 pub fn is_upstream_link(value: &str, origin: Option<&str>) -> bool {
     let bare = without_player(value);
-    let link = bare.unwrap_or_else(|| js_trim(value));
-    if after(link, "http://").is_none() && after(link, "https://").is_none() {
+    if bare.is_none() && !is_address(js_trim(value)) {
         return false;
     }
     // Node takes off the space before an address only together with the player's name.
@@ -80,9 +83,16 @@ mod tests {
             (" http://tv.invalid/a", true),
             ("ffmpeghttp://cdn.invalid/a", false),
             ("/media/file_7.mpg", false),
-            ("ffrt4 http://cdn.invalid", false),
+            ("ffrt4 http://cdn.invalid", true),
+            ("auto\thttps://cdn.invalid/a", true),
+            ("ffrt3 http://tv.invalid/a", false),
+            ("ffrt http://localhost/ch/7_", true),
+            ("two words http://cdn.invalid", false),
+            // The first one counts.
+            ("http://cdn.invalid/a http://tv.invalid/b", true),
+            ("auto rtmp://cdn.invalid/a", false),
             ("rtmp://cdn.invalid/a", false),
-            ("é http://cdn.invalid", false),
+            ("é http://cdn.invalid", true),
             ("ffmpeg ", false),
             ("  ", false),
             ("", false),

@@ -299,10 +299,6 @@ static CACHED_TMDB_PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^/api/images/tmdb/(w[0-9]+|original)/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp|svg)$")
         .expect("cached TMDB image path")
 });
-static UPSTREAM_LINK: LazyLock<Regex> = LazyLock::new(|| {
-    let s = r"[\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]";
-    Regex::new(&format!(r"(?i)^{s}*(?:ffmpeg{s}+|ffrt{s}+)?https?://")).expect("upstream link")
-});
 const TMDB_SIZES: &[&str] = &[
     "w45", "w92", "w154", "w185", "w300", "w342", "w500", "w780", "w1280", "h632", "original",
 ];
@@ -705,7 +701,7 @@ fn without_upstream_fields(item: &mut JsObject, ctx: &PageCtx) -> Option<()> {
     }
     if let Some(cmd) = item.get("cmd")
         && let Some(text) = raw_str(cmd)
-        && UPSTREAM_LINK.is_match(&text)
+        && crate::sealed_cmd::is_upstream_link(&text, None)
     {
         return None; // Node seals it (infra/sealedCmd.ts)
     }

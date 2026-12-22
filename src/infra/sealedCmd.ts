@@ -10,12 +10,14 @@
 import { encryptSecret, decryptSecret } from "@/auth/crypto";
 
 const PREFIX = "sealed:";
-const ABSOLUTE = /^\s*(?:ffmpeg\s+|ffrt\s+)?https?:\/\//i;
+/** A word before an address, whatever player it names ("ffmpeg http://…", "ffrt3 …", "auto …"). */
+const PLAYER = /^\s*(?!https?:)\S+\s+(?=https?:\/\/)/i;
 
 /** True for a link pointing outside this server (anything absolute not on `origin`). */
 export function isUpstreamLink(value: unknown, origin?: string): boolean {
-  if (typeof value !== "string" || !ABSOLUTE.test(value)) return false;
-  const url = value.replace(/^\s*(?:ffmpeg|ffrt)\s+/i, "");
+  if (typeof value !== "string") return false;
+  const url = value.replace(PLAYER, "");
+  if (!/^\s*https?:\/\//i.test(url)) return false;
   return !(origin && url.startsWith(origin));
 }
 

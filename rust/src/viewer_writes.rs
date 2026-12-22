@@ -250,24 +250,6 @@ fn seconds(value: Option<&str>) -> Option<f64> {
 
 // ── stream links ────────────────────────────────────────────────────────────────
 
-/// sealedCmd.ts isUpstreamLink: `^\s*(?:ffmpeg\s+|ffrt\s+)?https?://`, any case.
-fn is_upstream_link(value: &str) -> bool {
-    fn after<'a>(text: &'a str, word: &str) -> Option<&'a str> {
-        let head = text.get(..word.len())?;
-        head.eq_ignore_ascii_case(word).then(|| &text[word.len()..])
-    }
-    let text = js_trim(value);
-    let link = ["ffmpeg", "ffrt"]
-        .iter()
-        .find_map(|player| {
-            let rest = after(text, player)?;
-            let link = js_trim(rest);
-            (link.len() < rest.len()).then_some(link)
-        })
-        .unwrap_or(text);
-    after(link, "http://").is_some() || after(link, "https://").is_some()
-}
-
 /// A position's `meta` as stored: what the app sent, its stream link sealed (sealedCmd.ts), so no
 /// provider address is ever kept where someone could read it.
 fn meta_to_store(meta: Option<&str>, secret: &Secret) -> Option<String> {
@@ -282,7 +264,7 @@ fn meta_to_store(meta: Option<&str>, secret: &Secret) -> Option<String> {
         Some(text) => serde_json::from_str::<String>(text).ok()?,
         None => return Some(meta.into()),
     };
-    if !is_upstream_link(&link) {
+    if !crate::sealed_cmd::is_upstream_link(&link, None) {
         return Some(meta.into());
     }
     let sealed = crate::crypto::encrypt(&secret.encryption_key(), &link);
@@ -1079,30 +1061,6 @@ mod tests {
             Asked::read(&Method::PUT, "/api/user/progress", Some("a=1")),
             None
         );
-    }
-
-    #[test]
-    fn provider_links_are_told_from_others() {
-        for link in [
-            "http://cdn.example.invalid/x",
-            " \u{a0}HTTPS://cdn.example.invalid",
-            "ffmpeg http://cdn.example.invalid",
-            "FFrt \t http://cdn.example.invalid ",
-        ] {
-            assert!(is_upstream_link(link), "{link}");
-        }
-        for other in [
-            "",
-            "/media/file_1.mpg",
-            "sealed:AAAA",
-            "ffmpeghttp://cdn.example.invalid ",
-            "see http://cdn.example.invalid",
-            "http:/x",
-            "é",
-            "ffmpeg",
-        ] {
-            assert!(!is_upstream_link(other), "{other}");
-        }
     }
 
     #[test]
