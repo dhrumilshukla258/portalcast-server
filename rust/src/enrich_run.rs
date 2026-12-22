@@ -219,7 +219,7 @@ pub fn kept_key(kind: Kind, id: &str) -> String {
 }
 
 /// The categories of a kind that have a list, of every profile, as stored ("*" is the provider's "all").
-fn categories(c: &Connection, kind: Kind) -> rusqlite::Result<Vec<String>> {
+pub(crate) fn categories(c: &Connection, kind: Kind) -> rusqlite::Result<Vec<String>> {
     let all = list_store::genres(c, word(kind), None)?.into_iter();
     Ok(all
         .map(|g| g.id)
@@ -228,13 +228,17 @@ fn categories(c: &Connection, kind: Kind) -> rusqlite::Result<Vec<String>> {
 }
 
 /// A category's list as its text; None when there is none.
-fn list_of(c: &Connection, kind: Kind, category: &str) -> rusqlite::Result<Option<String>> {
+pub(crate) fn list_of(
+    c: &Connection,
+    kind: Kind,
+    category: &str,
+) -> rusqlite::Result<Option<String>> {
     let held = list_store::read(c, &format!("{}{category}", list_words(kind).0))?;
     Ok(held.map(|h| h.json).filter(|text| is_list(text)))
 }
 
 /// `String(item.stream_id)` or `series_id`; None when it has none.
-fn id_in(item: &str, kind: Kind) -> Option<String> {
+pub(crate) fn id_in(item: &str, kind: Kind) -> Option<String> {
     let id = member(item, list_words(kind).1).filter(|id| *id != "null")?;
     plain_text(id).filter(|id| !id.is_empty())
 }
@@ -1103,7 +1107,7 @@ fn fill_categories(c: &mut Connection, now: u64) -> rusqlite::Result<usize> {
 }
 
 /// Writes `rows` some at a time, so that a viewer's save never waits long.
-fn in_turns<T>(
+pub(crate) fn in_turns<T>(
     c: &mut Connection,
     rows: &[T],
     mut write: impl FnMut(&Connection, &T) -> rusqlite::Result<()>,

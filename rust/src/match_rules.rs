@@ -277,7 +277,7 @@ static KEY_YEAR: LazyLock<Regex> =
 
 /// seasonParts.ts seasonMarkerOf's `base`: the show's key without a season marker; None when the
 /// name has none. `name` passes `exact`.
-fn season_base(rules: &Rules, name: &str) -> Option<String> {
+pub(crate) fn season_base(rules: &Rules, name: &str) -> Option<String> {
     let key = rules.normalize_title_key(name);
     let key = MARKER_YEAR.replacen(&key, 1, "").into_owned();
     let found = MARKERS.iter().find_map(|re| re.find(&key))?;

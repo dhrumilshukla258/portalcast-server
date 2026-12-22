@@ -3477,7 +3477,7 @@ impl ImdbIndex {
     }
 
     /// imdbIndex.ts creditsOf: IMDb's people for these titles: directors (role 1) and cast (2).
-    fn credits_of(&self, ids: &[i64]) -> Option<HashMap<i64, Vec<(i32, u8)>>> {
+    pub(crate) fn credits_of(&self, ids: &[i64]) -> Option<HashMap<i64, Vec<(i32, u8)>>> {
         let mut out = HashMap::new();
         for chunk in ids.chunks(500) {
             let marks = vec!["?"; chunk.len()].join(",");
