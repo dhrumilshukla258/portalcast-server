@@ -1,9 +1,11 @@
 import { Channel } from "../models/Channel";
 import { Genre, GenreType } from "../models/Genre";
 import { EpgCache } from "../models/EpgCache";
-import { Op } from "sequelize";
-import { gzipSync, gunzipSync } from "zlib";
+import { Op, Transaction } from "sequelize";
+import { gzipSync, gunzipSync, createGzip } from "zlib";
+import { once } from "events";
 import { logger } from "@/infra/logger";
+import { withBusyRetry } from "@/infra/busyRetry";
 
 export async function writeJSON(filename: string, data: any) {
   try {
@@ -209,21 +211,60 @@ export async function writeEpgCache(
   cacheData: { timestamp: Date; data: any },
   profileId?: number,
 ): Promise<void> {
-  try {
-    // Always destroy old rows before inserting to prevent accumulation.
-    // profileId=undefined means "no active profile" — destroy the null-profileId row.
-    const destroyWhere = profileId !== undefined ? { profileId } : { profileId: null };
-    await EpgCache.destroy({ where: destroyWhere });
+  // Compressed before any row is touched: a failure here leaves the stored guide as it was.
+  await storeEpgGzip(cacheData.timestamp, gzipSync(JSON.stringify(cacheData.data)), profileId);
+}
 
-    const compressed = gzipSync(JSON.stringify(cacheData.data)).toString("base64");
-    await EpgCache.create({
-      timestamp: cacheData.timestamp,
-      data: compressed,
-      profileId: profileId !== undefined ? profileId : null,
-    });
-  } catch (error) {
-    throw error;
+/**
+ * Gzips text handed over in pieces, through a stream: the whole text never exists at once. The
+ * result is a gzip of the pieces' bytes joined, as gzipSync would make of the joined text.
+ */
+export async function gzipPieces(parts: Iterable<string | Buffer>): Promise<Buffer> {
+  const gz = createGzip();
+  const chunks: Buffer[] = [];
+  gz.on("data", (c: Buffer) => chunks.push(c));
+  const finished = new Promise<void>((resolve, reject) => { gz.on("end", resolve); gz.on("error", reject); });
+  finished.catch(() => {});
+  let n = 0;
+  try {
+    for (const part of parts) {
+      if (!gz.write(part)) await Promise.race([once(gz, "drain"), finished]);
+      if (++n % 256 === 0) await new Promise((r) => setImmediate(r));
+    }
+  } catch (e) {
+    gz.destroy();
+    throw e;
   }
+  gz.end();
+  await finished;
+  return Buffer.concat(chunks);
+}
+
+/** The guide as pieces of its JSON text (see content/epg.ts GuidePieces), stored as writeEpgCache stores it. */
+export async function writeEpgCacheParts(timestamp: Date, parts: Iterable<string | Buffer>, profileId?: number): Promise<void> {
+  await storeEpgGzip(timestamp, await gzipPieces(parts), profileId);
+}
+
+/**
+ * Replaces the profile's stored guide with an already compressed one. The old rows go and the new
+ * one comes in one transaction, so a failure keeps the old guide.
+ * profileId=undefined means "no active profile": the null-profileId row.
+ */
+async function storeEpgGzip(timestamp: Date, gz: Buffer, profileId?: number): Promise<void> {
+  const destroyWhere = profileId !== undefined ? { profileId } : { profileId: null };
+  const row = { timestamp, data: gz.toString("base64"), profileId: profileId !== undefined ? profileId : null };
+  const sequelize = EpgCache.sequelize;
+  if (!sequelize) {
+    await EpgCache.destroy({ where: destroyWhere });
+    await EpgCache.create(row);
+    return;
+  }
+  // A refresh can take hours: a busy database must not cost it.
+  await withBusyRetry("[EPG] store guide", () =>
+    sequelize.transaction({ type: Transaction.TYPES.IMMEDIATE }, async (transaction) => {
+      await EpgCache.destroy({ where: destroyWhere, transaction });
+      await EpgCache.create(row, { transaction });
+    }));
 }
 
 export async function readEpgCache(profileId?: number): Promise<any | null> {

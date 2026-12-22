@@ -580,3 +580,7 @@ tables recorded from Node over every code point (sports_fold.in). Recorded: 968 
 Behind the front door Node no longer holds the guide (epgServe.ts): built only when a request is left
 to Node, dropped after 5 idle minutes, no hourly matching. The guide's age is read from its row. Rust
 logs `guide_made` with its size and time.
+
+A guide refresh keeps each channel as packed JSON text instead of parsed programmes and gzips the row
+as a stream (epg.ts GuidePieces, storage.ts). Expected peak above idle: 30-40 MB instead of 350-550 MB
+(estimates; measure on the next refresh). The old guide now stays when a refresh fails while writing.

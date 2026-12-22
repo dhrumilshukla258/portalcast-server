@@ -3,8 +3,9 @@ import {
   readChannels,
   readGenres,
   readEpgCache,
-  writeEpgCache,
+  writeEpgCacheParts,
 } from "../infra/storage";
+import { deflateRawSync, inflateRawSync } from "zlib";
 import { serverManager } from "@/serverManager";
 import { Channel, EPG_List, Genre } from "@/types/domain";
 import { initialConfig } from "@/config/server";
@@ -52,6 +53,47 @@ export async function getEpgCache(): Promise<EpgCache | null> {
   }
 }
 
+/** What a refresh leaves behind: the guide is stored, not returned (it is large). */
+export interface EpgRefreshed { timestamp: Date }
+
+/** A key Object.keys puts first, in number order. */
+const isIndexKey = (k: string) => /^(0|[1-9][0-9]*)$/.test(k) && Number(k) <= 4294967294;
+/** Texts shorter than this are kept as they are; longer ones deflated (a channel's programmes repeat their keys). */
+const KEEP_PLAIN_BELOW = 200;
+/** `JSON.stringify` of an object keyed by channel id, built one channel at a time. */
+export class GuidePieces {
+  /** channel id -> its programmes' JSON text, deflated when long; undefined: left out (as JSON.stringify leaves out undefined). */
+  private pieces = new Map<string, string | Buffer | undefined>();
+
+  /** `data[id] = programmes`: a key keeps the place of its first assignment; the last value wins. */
+  set(id: string | number, programmes: unknown): void {
+    const key = String(id);
+    // On a plain object this sets the prototype and is not written.
+    if (key === "__proto__") return;
+    const text = JSON.stringify(programmes);
+    this.pieces.set(key, text === undefined || text.length < KEEP_PLAIN_BELOW ? text : deflateRawSync(text, { level: 1 }));
+  }
+
+  get size(): number { return this.pieces.size; }
+
+  /** The pieces of `JSON.stringify(data)`, keys in Object.keys order: whole-number ids first, ascending. */
+  *parts(): Generator<string | Buffer> {
+    const keys = [...this.pieces.keys()];
+    const index = keys.filter(isIndexKey).sort((a, b) => Number(a) - Number(b));
+    const ordered = index.concat(keys.filter((k) => !isIndexKey(k)));
+    let first = true;
+    yield "{";
+    for (const key of ordered) {
+      const piece = this.pieces.get(key);
+      if (piece === undefined) continue;
+      yield `${first ? "" : ","}${JSON.stringify(key)}:`;
+      first = false;
+      yield typeof piece === "string" ? piece : inflateRawSync(piece);
+    }
+    yield "}";
+  }
+}
+
 /**
  * Fetches EPG for all filtered channels and writes to cache for the active profile.
  * Its portal requests go through the background queue (services/portalPace.ts): one at a time,
@@ -59,7 +101,7 @@ export async function getEpgCache(): Promise<EpgCache | null> {
  * Channels known to have no guide are asked again only every epgEmptyRecheckHours (below);
  * `full` (Admin's "Refresh guide") asks every channel.
  */
-export function fetchAndCacheEpg(options: { full?: boolean } = {}): Promise<EpgCache> {
+export function fetchAndCacheEpg(options: { full?: boolean } = {}): Promise<EpgRefreshed> {
   return inBackground(() => fetchAndCacheEpgNow(options));
 }
 
@@ -81,7 +123,7 @@ export function skipEmpty(state: EmptyState, id: string, recheckMs: number, now 
   return recheckMs > 0 && !!e && e[0] >= EMPTY_IN_A_ROW && now - e[1] < recheckMs;
 }
 
-async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<EpgCache> {
+async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<EpgRefreshed> {
   logger.info("Fetching fresh EPG data...");
 
   const activeProfile = await ConfigProfile.findOne({ where: { isActive: true } });
@@ -105,7 +147,9 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
       })();
 
   const CONCURRENCY_LIMIT = 5; // Reduced slightly to give CPU breathing room
-  const epgData: Record<string, EPG_List[]> = {}; // Directly push to final object
+  // Each channel's answer becomes JSON text at once and the parsed programmes are let go: the
+  // refresh holds the guide's text, not hundreds of MB of objects.
+  const epgData = new GuidePieces();
 
   // Channels without a guide at the last refreshes keep their empty list without being asked.
   const recheckMs = Math.max(0, Number(setting<number>("epgEmptyRecheckHours")) || 0) * 3600_000;
@@ -113,7 +157,7 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
   const fetchNow = Date.now();
   const toFetch: Channel[] = [];
   for (const channel of filteredChannels) {
-    if (!options.full && skipEmpty(empty, String(channel.id), recheckMs, fetchNow)) epgData[channel.id] = [];
+    if (!options.full && skipEmpty(empty, String(channel.id), recheckMs, fetchNow)) epgData.set(channel.id, []);
     else toFetch.push(channel);
   }
   const skipped = filteredChannels.length - toFetch.length;
@@ -149,7 +193,7 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
 
     // FIX 2: Merge results into epgData immediately
     for (const res of chunkResults) {
-      epgData[res.id] = res.epg;
+      epgData.set(res.id, res.epg);
     }
 
     // FIX 3: THE MAGIC STICK - Yield control back to Event Loop
@@ -173,10 +217,11 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
     const served = await getEpgSnapshot().catch(() => null);
     for (const id of refused) {
       try {
-        epgData[id] = (await serverManager.getProvider().getEPG(id)).js || [];
-        noteAnswer(String(id), epgData[id]);
+        const programmes = (await serverManager.getProvider().getEPG(id)).js || [];
+        epgData.set(id, programmes);
+        noteAnswer(String(id), programmes);
       } catch (error) {
-        epgData[id] = served ? programmesOf(served, id) : [];
+        epgData.set(id, served ? programmesOf(served, id) : []);
         kept++;
         logger.warn(`EPG fetch: channel ${id} refused again, keeping its previous programmes: ${error}`);
       }
@@ -184,10 +229,11 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
   }
 
   // Behind the front door the held guide (built only to read refused channels back) goes now: it
-  // is the old guide, and the parsed programmes below are the refresh's peak.
+  // is the old guide, and memory is highest while the new one is written.
   dropEpgSnapshots();
-  const cache: EpgCache = { timestamp: new Date(), data: epgData };
-  await writeEpgCache(cache, profileId);
+  // Streamed through gzip into one transaction: a failure on the way keeps the stored guide.
+  const cache: EpgRefreshed = { timestamp: new Date() };
+  await writeEpgCacheParts(cache.timestamp, epgData.parts(), profileId);
   // Channels no longer listed are forgotten.
   const listed = new Set(filteredChannels.map((c) => String(c.id)));
   for (const id of Object.keys(empty)) if (!listed.has(id)) delete empty[id];
