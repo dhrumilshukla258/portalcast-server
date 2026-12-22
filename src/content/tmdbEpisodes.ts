@@ -10,7 +10,7 @@
 import { Op } from "sequelize";
 import { ContentMeta } from "@/models/ContentMeta";
 import { xtreamCache } from "@/services/xtreamCache";
-import { fetchTvSeason, TmdbEpisode } from "@/content/tmdb";
+import { fetchTvSeasonAsked, TmdbEpisode } from "@/content/tmdb";
 import { proxiedImageUrl } from "@/providers/portalAssets";
 import { logger } from "@/infra/logger";
 
@@ -167,9 +167,12 @@ async function seasonEpisodes(tmdbId: number, season: number): Promise<TmdbEpiso
   const key = `tmdb_tv_season_${tmdbId}_${season}`;
   const cached = await xtreamCache.get<SeasonCacheValue>(key);
   if (cached) return Array.isArray(cached) ? cached : null;
-  const fetched = await fetchTvSeason(tmdbId, season);
-  await xtreamCache.set(key, fetched && fetched.length > 0 ? fetched : { _none: true });
-  return fetched && fetched.length > 0 ? fetched : null;
+  const got = await fetchTvSeasonAsked(tmdbId, season);
+  // No answer (no key, timeout, 429...): nothing is kept, the next page view asks again.
+  if (got.state === "unanswered") return null;
+  const episodes = got.state === "found" && got.value.length > 0 ? got.value : null;
+  await xtreamCache.set(key, episodes ?? { _none: true });
+  return episodes;
 }
 
 /**

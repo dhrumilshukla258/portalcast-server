@@ -23,7 +23,7 @@ import { dataDir } from "@/infra/paths";
 import { logger } from "@/infra/logger";
 import { stripReleaseNoise } from "@/content/titleClean";
 import { setting } from "@/config/settings";
-import { findTmdbIdByImdb, fetchMetaByTmdbId, type TmdbMeta } from "@/content/tmdb";
+import { findTmdbIdByImdbAsked, lookupByTmdbId, type TmdbLookup } from "@/content/tmdb";
 
 export const IMDB_FILES = {
   ratings: "https://datasets.imdbws.com/title.ratings.tsv.gz",
@@ -490,26 +490,28 @@ export function imdbStats(): Readonly<typeof stats> {
  * A title's TMDB details found through IMDb (content/metaEnrichment.ts resolveMeta, before the
  * TMDB search): the IMDb title at the start of the name, then TMDB's title for that IMDb id.
  * Null when matching is off, nothing matched, or TMDB does not know the IMDb title: the caller
- * then searches TMDB as before. [tmdb] can be replaced in tests.
+ * then searches TMDB as before. "unanswered" when TMDB could not be asked: the caller must not
+ * store an outcome. [tmdb] can be replaced in tests.
  */
 export async function tmdbMetaViaImdb(
   kind: "movie" | "tv",
   name: string,
   year: string,
   people?: PortalPeople,
-  tmdb: { find: typeof findTmdbIdByImdb; details: typeof fetchMetaByTmdbId } = { find: findTmdbIdByImdb, details: fetchMetaByTmdbId },
-): Promise<TmdbMeta | null> {
+  tmdb: { find: typeof findTmdbIdByImdbAsked; details: typeof lookupByTmdbId } = { find: findTmdbIdByImdbAsked, details: lookupByTmdbId },
+): Promise<TmdbLookup | null> {
   if (!imdbMatchingOn()) return null;
   stats.tried++;
   const m = await matchImdb(name, kind === "movie" ? "movie" : "series", parseInt(year, 10) || 0, people).catch(() => null);
   if (!m) return null;
   stats.matched++;
-  const tmdbId = await tmdb.find(m.imdbId, kind).catch(() => null);
-  if (!tmdbId) return null;
-  const meta = await tmdb.details(kind, tmdbId).catch(() => null);
-  if (!meta) return null;
+  const id = await tmdb.find(m.imdbId, kind);
+  if (id.state === "unanswered") return id;
+  if (id.state !== "found") return null;
+  const got = await tmdb.details(kind, id.value);
+  if (got.state !== "found") return got.state === "none" ? null : got;
   stats.used++;
-  return meta.imdbId ? meta : { ...meta, imdbId: m.imdbId };
+  return { state: "found", value: got.value.imdbId ? got.value : { ...got.value, imdbId: m.imdbId } };
 }
 
 type Years = { year: number; endYear: number };

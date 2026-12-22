@@ -17,7 +17,7 @@ import { ofOtherProfile } from "@/providers/profileIds";
 import { UserProgress } from "@/models/UserProgress";
 import { readGenres } from "@/infra/storage";
 import { logger } from "@/infra/logger";
-import { fetchMovieMeta, fetchTVMeta, fetchMetaByTmdbId, TmdbMeta } from "@/content/tmdb";
+import { lookupMovie, lookupTV, lookupByTmdbId, fetchMetaByTmdbId, TmdbMeta, type TmdbLookup } from "@/content/tmdb";
 import { tmdbMetaViaImdb, matchImdb, imdbMatchingOn, imdbBuiltAt, creditsOf, peopleEvidence, portalPeopleHashes, imdbTitleYears, yearDecides, nameFits, type PortalPeople } from "@/content/imdbIndex";
 import { themesForKeywordIds } from "@/content/themes";
 import { ContentMeta, ContentType, ContentMetaSource } from "@/models/ContentMeta";
@@ -141,6 +141,32 @@ interface Resolved {
   imdbId: string | null;
   trailerKey: string | null;
   details: TitleDetails | null;
+  /**
+   * TMDB could not be asked (no key, timeout, 401/429/5xx): this is the portal's own data and
+   * says nothing about the title. It is stored without enrichedAt and nothing is cached, so
+   * the title is asked again in a later run.
+   */
+  unanswered?: boolean;
+}
+
+/** In a row without an answer from TMDB, a pass ends (one log line); see resolveMeta. */
+export const NO_ANSWER_LIMIT = 10;
+
+/**
+ * Counts the titles in a row TMDB gave no answer for during one pass. An answer, found or none,
+ * starts the count again. After [NO_ANSWER_LIMIT] the pass is [stopped]: it asks no more, titles
+ * not in the catalog yet are stored from the portal's data (still visible), the rest wait.
+ */
+export class AskState {
+  misses = 0;
+  stopped = false;
+  constructor(private readonly pass: string) {}
+  answered(): void { this.misses = 0; }
+  missed(reason: string): void {
+    if (++this.misses < NO_ANSWER_LIMIT || this.stopped) return;
+    this.stopped = true;
+    logger.warn(`[MetaEnrich] ${this.pass}: ${NO_ANSWER_LIMIT} titles in a row without an answer from TMDB (${reason}); asking no more in this pass, the open titles are tried in the next run`);
+  }
 }
 
 /** The portal's own plot, when it is a real sentence ("-" and blanks are not). */
@@ -163,6 +189,8 @@ async function resolveMeta(
   fallbackOverview: string | null = null,
   /** The portal's director and cast, as evidence for IMDb matching (content/imdbIndex.ts). */
   people?: PortalPeople,
+  /** The pass this belongs to; when it is stopped, TMDB is not asked (see AskState). */
+  ask?: AskState,
 ): Promise<Resolved> {
   let tmdb = await xtreamCache.get<TmdbMeta | { _not_found: true }>(cacheKey);
 
@@ -175,11 +203,39 @@ async function resolveMeta(
   // entries don't expire on plain .get() reads) — treat a legacy-shaped hit as a miss and
   // re-fetch fresh instead of degrading quietly.
   const isLegacyShape = tmdb && !("_not_found" in tmdb) && (!("originalLanguage" in tmdb) || !("releaseYear" in tmdb) || !("rating" in tmdb) || !("imdbId" in tmdb) || !("details" in tmdb));
+  const withoutTmdb = (unanswered: boolean): Resolved => ({
+    poster: fallbackPoster,
+    backdrop: null,
+    backdropHd: null,
+    year,
+    originalLanguage: null,
+    tmdbId: undefined,
+    source: fallbackGenres.length > 0 || fallbackCountries.length > 0 ? "provider" : "none",
+    genres: resolveFallbackGenres(fallbackGenres),
+    countries: fallbackCountries,
+    themes: [],
+    cast: null,
+    director: null,
+    overview: fallbackOverview,
+    rating: null,
+    ratingCount: null,
+    imdbId: null,
+    trailerKey: null,
+    details: null,
+    ...(unanswered ? { unanswered: true } : {}),
+  });
   if (!tmdb || isLegacyShape) {
+    if (ask?.stopped) return withoutTmdb(true);
     // IMDb first when it is on (content/imdbIndex.ts); otherwise, or when it finds nothing, the
     // TMDB search as before.
-    const fetched = (await tmdbMetaViaImdb(kind, name, year, people)) ?? (kind === "movie" ? await fetchMovieMeta(name, year) : await fetchTVMeta(name, year));
-    tmdb = fetched || { _not_found: true };
+    const got: TmdbLookup = (await tmdbMetaViaImdb(kind, name, year, people)) ?? (kind === "movie" ? await lookupMovie(name, year) : await lookupTV(name, year));
+    if (got.state === "unanswered") {
+      // Neither stored nor cached: the title stays open.
+      ask?.missed(got.reason);
+      return withoutTmdb(true);
+    }
+    ask?.answered();
+    tmdb = got.state === "found" ? got.value : { _not_found: true };
     await xtreamCache.set(cacheKey, tmdb);
     await sleep(THROTTLE_MS);
   }
@@ -212,26 +268,7 @@ async function resolveMeta(
     };
   }
 
-  return {
-    poster: fallbackPoster,
-    backdrop: null,
-    backdropHd: null,
-    year,
-    originalLanguage: null,
-    tmdbId: undefined,
-    source: fallbackGenres.length > 0 || fallbackCountries.length > 0 ? "provider" : "none",
-    genres: resolveFallbackGenres(fallbackGenres),
-    countries: fallbackCountries,
-    themes: [],
-    cast: null,
-    director: null,
-    overview: fallbackOverview,
-    rating: null,
-    ratingCount: null,
-    imdbId: null,
-    trailerKey: null,
-    details: null,
-  };
+  return withoutTmdb(false);
 }
 
 async function upsertContent(contentId: string, type: ContentType, name: string, resolved: Resolved, categoryId: string): Promise<void> {
@@ -243,7 +280,7 @@ async function upsertContent(contentId: string, type: ContentType, name: string,
   // without changing what gets written.
   await ContentMeta.sequelize!.transaction(async (transaction) => {
     // Custom artwork (content/customArt.ts) survives every refresh: kept aside, put back.
-    const before = await ContentMeta.findByPk(contentId, { attributes: ["poster", "backdrop", "backdropHd", "logo", "artLocked", "tmdbId"], transaction });
+    const before = await ContentMeta.findByPk(contentId, { attributes: ["poster", "backdrop", "backdropHd", "logo", "artLocked", "tmdbId", "enrichedAt"], transaction });
     const lock = lockOf(before);
     // Matched to a different title (or to none): what only the old title had goes first, so
     // the new one never shows its ratings, trailer or runtime. The backfills fill them again.
@@ -261,7 +298,8 @@ async function upsertContent(contentId: string, type: ContentType, name: string,
       originalLanguage: resolved.originalLanguage,
       tmdbId: resolved.tmdbId,
       source: resolved.source,
-      enrichedAt: new Date(),
+      // Without an answer from TMDB the title stays open (no enrichedAt, or the one it had).
+      enrichedAt: resolved.unanswered ? (before?.enrichedAt ?? null) : new Date(),
       // Prefixed with `type` and `year` — a movie and a series sharing the same
       // title (e.g. two completely unrelated "Ride or Die" entries) would
       // otherwise share a groupKey, and so would two totally unrelated shows
@@ -319,9 +357,12 @@ export async function enrichLocalTitle(opts: {
   if (opts.tmdbId) {
     const cached = await xtreamCache.get<any>(cacheKey);
     if (!cached || (!("_not_found" in cached) && !("imdbId" in cached))) {
-      const meta = await fetchMetaByTmdbId(kind, opts.tmdbId);
-      await xtreamCache.set(cacheKey, meta || { _not_found: true });
-      await sleep(THROTTLE_MS);
+      const got = await lookupByTmdbId(kind, opts.tmdbId);
+      // No answer: nothing is cached, the title stays open (resolveMeta then finds none either).
+      if (got.state !== "unanswered") {
+        await xtreamCache.set(cacheKey, got.state === "found" ? got.value : { _not_found: true });
+        await sleep(THROTTLE_MS);
+      }
     }
   }
   const resolved = await resolveMeta(kind, cacheKey, opts.name, opts.year || "", [], [], null, null);
@@ -388,7 +429,7 @@ async function backfillDetails(): Promise<void> {
   logger.info(`[MetaEnrich] details: ${filled} of ${rows.length} titles filled in`);
 }
 
-async function enrichMovies(): Promise<void> {
+export async function enrichMovies(ask: AskState): Promise<void> {
   const genres = await readGenres("movie");
   const seen = new Set<string>();
   let processed = 0;
@@ -406,6 +447,7 @@ async function enrichMovies(): Promise<void> {
       const contentId = `movie_${id}`;
       const existing = await ContentMeta.findByPk(contentId);
       if (existing?.enrichedAt) continue;
+      if (existing && ask.stopped) continue; // open, waits for the next run
 
       const name = m.name || `Movie_${id}`;
       const year = extractYear(m.year || m.added || "");
@@ -421,8 +463,11 @@ async function enrichMovies(): Promise<void> {
           m.stream_icon || null,
           portalPlot(m),
           { directors: m.director, cast: m.actors, imdbRating: m.rating_imdb },
+          ask,
         );
-        await upsertContent(contentId, "movie", name, resolved, String(genre.id));
+        // Open and already in the catalog: nothing new to write. A new title is stored from the
+        // portal's data without enrichedAt, so it shows in the lists and is asked again next run.
+        if (!(resolved.unanswered && existing)) await upsertContent(contentId, "movie", name, resolved, String(genre.id));
       } catch (e: any) {
         logger.error(`[MetaEnrich] movie ${name}: ${e.message}`);
       }
@@ -434,7 +479,7 @@ async function enrichMovies(): Promise<void> {
   logger.info(`[MetaEnrich] Movies done — processed ${processed}`);
 }
 
-async function enrichSeries(): Promise<void> {
+async function enrichSeries(ask: AskState): Promise<void> {
   const genres = await readGenres("series");
   const seen = new Set<number>();
   let processed = 0;
@@ -452,6 +497,7 @@ async function enrichSeries(): Promise<void> {
       const contentId = `series_${seriesId}`;
       const existing = await ContentMeta.findByPk(contentId);
       if (existing?.enrichedAt) continue;
+      if (existing && ask.stopped) continue; // open, waits for the next run
 
       const name = s.name || `Series_${seriesId}`;
       const year = extractYear(s.releaseDate || "");
@@ -467,8 +513,9 @@ async function enrichSeries(): Promise<void> {
           s.cover || null,
           portalPlot(s),
           { directors: s.director, cast: s.cast || s.actors, imdbRating: s.rating_imdb },
+          ask,
         );
-        await upsertContent(contentId, "series", name, resolved, String(genre.id));
+        if (!(resolved.unanswered && existing)) await upsertContent(contentId, "series", name, resolved, String(genre.id));
       } catch (e: any) {
         logger.error(`[MetaEnrich] series ${name}: ${e.message}`);
       }
@@ -992,7 +1039,9 @@ async function fixYearMismatches(): Promise<void> {
     return py === null || Math.abs(py - Number(r.year)) > 1;
   });
   let rematched = 0, cleared = 0;
+  const ask = new AskState("year fix");
   for (const row of wrong) {
+    if (ask.stopped) break;
     const kind = row.type === "movie" ? "movie" : "tv";
     const portalId = String(row.id).replace(/^(movie|series)_/, "");
     const cacheKey = kind === "movie" ? `tmdb_movie_${portalId}` : `tmdb_tv_${portalId}`;
@@ -1008,7 +1057,10 @@ async function fixYearMismatches(): Promise<void> {
         splitList(item?.country),
         item?.stream_icon || item?.cover || null,
         portalPlot(item),
+        undefined,
+        ask,
       );
+      if (resolved.unanswered) continue; // no answer: the title keeps the match it has
       if (resolved.tmdbId) rematched++; else cleared++;
       await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
     } catch (e: any) {
@@ -1342,6 +1394,8 @@ async function applyMatch(v: any, kind: "movie" | "tv", meta: TmdbMeta | null, l
     it?.stream_icon || it?.cover || v.poster || null, portalPlot(it),
     { directors: it?.director, cast: it?.actors || it?.cast, imdbRating: it?.rating_imdb },
   );
+  // TMDB could not be asked: the match stays as it was (an error to the admin, not a "none").
+  if (resolved.unanswered) throw new Error("TMDB does not answer; the match is unchanged, try again later");
   await withBusyRetry(`[MetaEnrich] fix match ${v.name}`, async () => {
     await upsertContent(v.id, v.type, v.name, resolved, v.portalCategoryId || "");
     await ContentMeta.update({ tmdbIdLocked: lockId ?? null }, { where: { id: v.id } });
@@ -1439,10 +1493,11 @@ async function rematchOneWordNames(): Promise<string> {
   let kept = 0, moved = 0, cleared = 0;
   for (const row of rows) {
     const kind = row.type === "movie" ? "movie" : "tv";
-    const meta = kind === "movie" ? await fetchMovieMeta(row.name, row.year || undefined) : await fetchTVMeta(row.name, row.year || undefined);
+    const got = kind === "movie" ? await lookupMovie(row.name, row.year || undefined) : await lookupTV(row.name, row.year || undefined);
     await sleep(THROTTLE_MS);
+    if (got.state === "unanswered") throw new Error("TMDB stopped answering; trying again on the next start");
+    const meta = got.state === "found" ? got.value : null;
     if (meta && Number(meta.tmdbId) === Number(row.tmdbId)) { kept++; continue; }
-    if (!meta && !(await tmdbReachable())) throw new Error("TMDB stopped answering; trying again on the next start");
     if (meta) {
       await applyMatch(row, kind, meta, null, lists);
       moved++;
@@ -1466,7 +1521,9 @@ export async function fixPortalMatch(contentId: string, tmdbId: number | null): 
     ? ((await ContentMeta.findAll({ where: { groupKey: row.groupKey, type: row.type, portalCategoryId: { [Op.ne]: LOCAL_CATEGORY } }, attributes, raw: true })) as any[])
     : [row];
   const kind = row.type === "movie" ? "movie" : "tv";
-  const meta = tmdbId ? await fetchMetaByTmdbId(kind, tmdbId) : null;
+  const got = tmdbId ? await lookupByTmdbId(kind, tmdbId) : null;
+  if (got?.state === "unanswered") throw new Error("TMDB does not answer; the match is unchanged, try again later");
+  const meta = got?.state === "found" ? got.value : null;
   if (tmdbId && !meta) throw new Error(`TMDB has no ${kind === "movie" ? "movie" : "series"} ${tmdbId}`);
   const lists = new Map<string, Map<string, any>>();
   let matched: number | null = null;
@@ -1537,8 +1594,8 @@ export async function imdbCorrectMatches(limit = 2000): Promise<string> {
     const cacheKey = kind === "movie" ? `tmdb_movie_${portalId}` : `tmdb_tv_${portalId}`;
     try {
       const fresh = await tmdbMetaViaImdb(kind, row.name, portalYear ? String(portalYear) : "", people);
-      if (!fresh || fresh.imdbId !== m.imdbId) continue; // TMDB must confirm the same IMDb title
-      await xtreamCache.set(cacheKey, fresh);
+      if (fresh?.state !== "found" || fresh.value.imdbId !== m.imdbId) continue; // TMDB must confirm the same IMDb title (no answer: left as it is)
+      await xtreamCache.set(cacheKey, fresh.value);
       const resolved = await resolveMeta(kind, cacheKey, row.name, portalYear ? String(portalYear) : "", [], [], row.poster || null, null, people);
       if (!resolved.tmdbId) continue;
       await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
@@ -1568,8 +1625,10 @@ export async function imdbRetryUnmatched(limit = 400): Promise<string> {
     raw: true,
   })) as any[];
   let found = 0, matched = 0;
+  const ask = new AskState("IMDb retry");
   const lists = new Map<string, Map<string, any>>(); // category list -> portal id -> item
   for (const row of rows) {
+    if (ask.stopped) break;
     const it = await portalListItem(lists, row).catch(() => undefined);
     const people: PortalPeople = { directors: it?.director, cast: it?.actors || it?.cast, imdbRating: it?.rating_imdb };
     const m = await matchImdb(row.name, row.type === "series" ? "series" : "movie", parseInt(String(row.year || ""), 10) || 0, people).catch(() => null);
@@ -1585,7 +1644,7 @@ export async function imdbRetryUnmatched(limit = 400): Promise<string> {
         ContentCountry.findAll({ where: { contentId: row.id }, attributes: ["value"], raw: true }),
       ]);
       const resolved = await resolveMeta(kind, cacheKey, row.name, row.year || "",
-        (genres as any[]).map((g) => g.value).filter((v) => v !== UNCATEGORIZED_GENRE), (countries as any[]).map((c) => c.value), row.poster || null, null, people);
+        (genres as any[]).map((g) => g.value).filter((v) => v !== UNCATEGORIZED_GENRE), (countries as any[]).map((c) => c.value), row.poster || null, null, people, ask);
       if (resolved.tmdbId) { matched++; await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || ""); }
     } catch (e: any) {
       logger.error(`[MetaEnrich] IMDb retry ${row.name}: ${e.message}`);
@@ -1611,7 +1670,9 @@ async function retryUnmatched(): Promise<void> {
   })) as any[];
   let tried = 0;
   let matched = 0;
+  const ask = new AskState("retry of unmatched titles");
   for (const row of rows) {
+    if (ask.stopped) break;
     const kind = row.type === "movie" ? "movie" : "tv";
     const old = stripReleaseNoise(row.name).toLowerCase();
     if (!tmdbQueries(row.name, row.year || undefined).some((q) => q.query.toLowerCase() !== old)) continue;
@@ -1631,6 +1692,9 @@ async function retryUnmatched(): Promise<void> {
         (genres as any[]).map((g) => g.value).filter((v) => v !== UNCATEGORIZED_GENRE),
         (countries as any[]).map((c) => c.value),
         row.poster || null,
+        null,
+        undefined,
+        ask,
       );
       tried++;
       if (resolved.tmdbId) {
@@ -1657,6 +1721,7 @@ async function recleanChannelNames(): Promise<void> {
   })) as any[];
   let recleaned = 0;
   let matched = 0;
+  const ask = new AskState("channel names re-cleaned");
   for (const row of rows) {
     const trimmed = displayNameOf(row.type, row.name);
     const hasChannel = !!channelOf(row.name);
@@ -1685,6 +1750,9 @@ async function recleanChannelNames(): Promise<void> {
         (genres as any[]).map((g) => g.value).filter((v) => v !== UNCATEGORIZED_GENRE),
         (countries as any[]).map((c) => c.value),
         row.poster || null,
+        null,
+        undefined,
+        ask,
       );
       if (resolved.tmdbId) matched++;
       // Also rewrites trimmedName and groupKey from the new cleaning.
@@ -1708,8 +1776,9 @@ export async function enrichContentMeta(options: { includeBackdropBackfill?: boo
     await enrichFromTvmaze();
     await syncImdbRatings();
     await enrichFromOmdb();
-    await enrichMovies();
-    await enrichSeries();
+    const ask = new AskState("enrichment");
+    await enrichMovies(ask);
+    await enrichSeries(ask);
     await backfillPortalCategoryIds();
     if (options.includeBackdropBackfill) {
       await backfillBackdrops();

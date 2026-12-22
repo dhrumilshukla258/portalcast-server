@@ -13,18 +13,35 @@ function cleanTitle(name: string): string {
   return stripReleaseNoise(name);
 }
 
-async function tmdbGet(path: string): Promise<any | null> {
+/**
+ * What TMDB said to one request: an answer ("found"), a clear "there is none" (404, or an empty
+ * result), or no answer at all ("unanswered": no key saved, timeout, network error, 401, 429,
+ * 5xx). Only the first two may be stored as the title's outcome; after "unanswered" the title
+ * stays open and is asked again in a later run. [reason] is for the log and never holds the key.
+ */
+export type Asked<T> = { state: "found"; value: T } | { state: "none" } | { state: "unanswered"; reason: string };
+export type TmdbLookup = Asked<TmdbMeta>;
+
+async function tmdbAsk(path: string): Promise<Asked<any>> {
   const tmdbApiToken = setting<string>("tmdbToken");
-  if (!tmdbApiToken) return null;
+  if (!tmdbApiToken) return { state: "unanswered", reason: "no TMDB key saved" };
   try {
     const { data } = await axios.get(`${TMDB_BASE}${path}`, {
       headers: { Authorization: `Bearer ${tmdbApiToken}` },
       timeout: 5000,
     });
-    return data;
-  } catch {
-    return null;
+    return data == null ? { state: "none" } : { state: "found", value: data };
+  } catch (e: any) {
+    const status = Number(e?.response?.status);
+    if (status === 404) return { state: "none" };
+    return { state: "unanswered", reason: status ? `TMDB answered ${status}` : "TMDB not reachable" };
   }
+}
+
+/** The answer's data, or null for both "none" and "no answer" (callers that never store an outcome). */
+async function tmdbGet(path: string): Promise<any | null> {
+  const a = await tmdbAsk(path);
+  return a.state === "found" ? a.value : null;
 }
 
 export interface TmdbMeta {
@@ -281,22 +298,23 @@ function buildMeta(detail: any, kind: "movie" | "tv"): TmdbMeta {
 // English ones — without it, TMDB defaults to only the title's *primary* language, and a
 // lot of catalog titles (esp. Indian/regional content) have zero backdrops tagged that way,
 // silently emptying the candidate list this was added to widen in the first place.
-async function fetchDetail(kind: "movie" | "tv", id: number): Promise<any | null> {
+async function fetchDetail(kind: "movie" | "tv", id: number): Promise<Asked<any>> {
   // release_dates / content_ratings carry the age rating; images include logos;
   // aggregate_credits gives a series' whole cast with their characters.
   const extra = kind === "movie" ? "release_dates" : "content_ratings,aggregate_credits";
-  return tmdbGet(
+  return tmdbAsk(
     `/${kind}/${id}?append_to_response=credits,videos,keywords,images,external_ids,${extra}&include_image_language=null,en`
   );
 }
 
-async function search(kind: "movie" | "tv", query: string, year?: string): Promise<any[]> {
+async function search(kind: "movie" | "tv", query: string, year?: string): Promise<Asked<any[]>> {
   const q = encodeURIComponent(query);
   const yearParam = kind === "movie"
     ? (year ? `&year=${year}` : "")
     : (year ? `&first_air_date_year=${year}` : "");
-  const data = await tmdbGet(`/search/${kind}?query=${q}&language=en-US${yearParam}`);
-  return Array.isArray(data?.results) ? data.results : [];
+  const a = await tmdbAsk(`/search/${kind}?query=${q}&language=en-US${yearParam}`);
+  if (a.state !== "found") return a;
+  return Array.isArray(a.value?.results) && a.value.results.length ? { state: "found", value: a.value.results } : { state: "none" };
 }
 
 // ---- what to search for --------------------------------------------------------------
@@ -428,18 +446,21 @@ export function pickResult(results: any[], q: TitleQuery, kind: "movie" | "tv", 
   return best;
 }
 
-async function fetchMeta(kind: "movie" | "tv", name: string, year?: string): Promise<TmdbMeta | null> {
+async function fetchMeta(kind: "movie" | "tv", name: string, year?: string): Promise<TmdbLookup> {
   let r: any = null;
   const titleYear = titleYearOf(name);
   for (const q of tmdbQueries(name, year)) {
-    r = pickResult(await search(kind, q.query, q.year), q, kind, titleYear, cleanTitle(name));
+    const found = await search(kind, q.query, q.year);
+    if (found.state === "unanswered") return found; // a later query might have found it: not "none"
+    r = found.state === "found" ? pickResult(found.value, q, kind, titleYear, cleanTitle(name)) : null;
     if (r) break;
   }
-  if (!r) return null;
+  if (!r) return { state: "none" };
+  return metaOf(kind, await fetchDetail(kind, r.id));
+}
 
-  const detail = await fetchDetail(kind, r.id);
-  if (!detail) return null;
-  return buildMeta(detail, kind);
+function metaOf(kind: "movie" | "tv", detail: Asked<any>): TmdbLookup {
+  return detail.state === "found" ? { state: "found", value: buildMeta(detail.value, kind) } : detail;
 }
 
 // ---- a person (person pages) -------------------------------------------------------------
@@ -587,24 +608,31 @@ export interface TmdbEpisode {
   airDate: string | null;
 }
 
-export async function fetchTvSeason(tmdbId: number, season: number): Promise<TmdbEpisode[] | null> {
-  const data = await tmdbGet(`/tv/${tmdbId}/season/${season}?language=en-US`);
-  if (!data || !Array.isArray(data.episodes)) return null;
-  return data.episodes.map((e: any) => ({
+/** One season's episodes; "none" when TMDB has no such season, "unanswered" when it could not be asked. */
+export async function fetchTvSeasonAsked(tmdbId: number, season: number): Promise<Asked<TmdbEpisode[]>> {
+  const a = await tmdbAsk(`/tv/${tmdbId}/season/${season}?language=en-US`);
+  if (a.state !== "found") return a;
+  if (!Array.isArray(a.value?.episodes)) return { state: "none" };
+  return { state: "found", value: a.value.episodes.map((e: any) => ({
     number: Number(e.episode_number) || 0,
     name: e.name || null,
     overview: e.overview || null,
     still: e.still_path ? `${IMG_BASE}/w400${e.still_path}` : null,
     runtime: typeof e.runtime === "number" && e.runtime > 0 ? e.runtime : null,
     airDate: e.air_date || null,
-  }));
+  })) };
 }
 
-export async function fetchMovieMeta(name: string, year?: string): Promise<TmdbMeta | null> {
+export async function fetchTvSeason(tmdbId: number, season: number): Promise<TmdbEpisode[] | null> {
+  const a = await fetchTvSeasonAsked(tmdbId, season);
+  return a.state === "found" ? a.value : null;
+}
+
+/** Found, none, or no answer: see [Asked]. What the enrichment passes use. */
+export function lookupMovie(name: string, year?: string): Promise<TmdbLookup> {
   return fetchMeta("movie", name, year);
 }
-
-export async function fetchTVMeta(name: string, year?: string): Promise<TmdbMeta | null> {
+export function lookupTV(name: string, year?: string): Promise<TmdbLookup> {
   return fetchMeta("tv", name, year);
 }
 
@@ -612,18 +640,39 @@ export async function fetchTVMeta(name: string, year?: string): Promise<TmdbMeta
 // "tmdb") — skips the search step entirely and goes straight to fetchDetail,
 // so a targeted backdrop refresh over already-enriched content doesn't waste
 // a search call (and its own risk of matching the wrong title) per row.
+export async function lookupByTmdbId(kind: "movie" | "tv", tmdbId: number): Promise<TmdbLookup> {
+  return metaOf(kind, await fetchDetail(kind, tmdbId));
+}
+
+// The same, for callers that only use a found title (nothing is stored on null).
+export async function fetchMovieMeta(name: string, year?: string): Promise<TmdbMeta | null> {
+  const a = await lookupMovie(name, year);
+  return a.state === "found" ? a.value : null;
+}
+
+export async function fetchTVMeta(name: string, year?: string): Promise<TmdbMeta | null> {
+  const a = await lookupTV(name, year);
+  return a.state === "found" ? a.value : null;
+}
+
 export async function fetchMetaByTmdbId(kind: "movie" | "tv", tmdbId: number): Promise<TmdbMeta | null> {
-  const detail = await fetchDetail(kind, tmdbId);
-  if (!detail) return null;
-  return buildMeta(detail, kind);
+  const a = await lookupByTmdbId(kind, tmdbId);
+  return a.state === "found" ? a.value : null;
+}
+
+/** The same, as an answer: used by the IMDb step, which must tell "none" from "no answer". */
+export async function findTmdbIdByImdbAsked(imdbId: string, kind: "movie" | "tv"): Promise<Asked<number>> {
+  if (!/^tt\d+$/.test(imdbId)) return { state: "none" };
+  const a = await tmdbAsk(`/find/${imdbId}?external_source=imdb_id`);
+  if (a.state !== "found") return a;
+  const list = kind === "movie" ? a.value?.movie_results : a.value?.tv_results;
+  return Array.isArray(list) && list[0]?.id ? { state: "found", value: Number(list[0].id) } : { state: "none" };
 }
 
 /** TMDB id of a title known by its IMDb id (an NFO file or a folder name may carry only that). */
 export async function findTmdbIdByImdb(imdbId: string, kind: "movie" | "tv"): Promise<number | null> {
-  if (!/^tt\d+$/.test(imdbId)) return null;
-  const data = await tmdbGet(`/find/${imdbId}?external_source=imdb_id`);
-  const list = kind === "movie" ? data?.movie_results : data?.tv_results;
-  return Array.isArray(list) && list[0]?.id ? Number(list[0].id) : null;
+  const a = await findTmdbIdByImdbAsked(imdbId, kind);
+  return a.state === "found" ? a.value : null;
 }
 
 export interface TmdbCandidate {
@@ -655,8 +704,9 @@ export async function searchTmdbCandidates(kind: "movie" | "tv", query: string, 
   const named = byId ? await tmdbGet(`/${kind}/${byId}`) : null;
   // A bare number can also be a title ("1917", "300"): searched as well.
   const byName = !id || /^\d+$/.test(query.trim());
-  const results = byName ? await search(kind, query, year || undefined) : [];
-  const more = byName && year ? await search(kind, query) : [];
+  const listOf = (a: Asked<any[]>): any[] => (a.state === "found" ? a.value : []);
+  const results = byName ? listOf(await search(kind, query, year || undefined)) : [];
+  const more = byName && year ? listOf(await search(kind, query)) : [];
   const seen = new Set<number>();
   return [...(named ? [named] : []), ...results, ...more]
     .filter((r: any) => r?.id && !seen.has(r.id) && seen.add(r.id))

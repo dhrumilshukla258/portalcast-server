@@ -1,0 +1,9 @@
+# Discover and TMDB enrichment: history (append only)
+
+2026-12-22: TMDB has three outcomes: found, none, no answer. Before, `tmdbGet` returned null for all of them and `resolveMeta`
+stored `{_not_found: true}` plus `enrichedAt`, so a title asked while the key was missing, the network down or TMDB answering
+401/429/5xx was never asked again and kept no poster or description. Now only found and none are stored; no answer leaves the
+title open (`enrichedAt` NULL, listed from portal data, asked again next run) and 10 in a row end the pass (`AskState`).
+Same fix for season episode caches (`_none`). Fix match / one-word re-match now report "TMDB does not answer" instead of
+unmatching. Titles already stored as not found are not retried (owner's decision). Checked by test/tmdb-no-answer.test.ts
+(stand-in TMDB, invented titles); `npx tsc --noEmit` clean. Not run: the other test files, no live data.

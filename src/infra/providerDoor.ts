@@ -19,7 +19,7 @@
 // and the reason as every log line does (logSafe.ts reasonOf: no address, no account).
 
 import type { Server } from "@hapi/hapi";
-import { fetchTvSeason } from "@/content/tmdb";
+import { fetchTvSeasonAsked } from "@/content/tmdb";
 import { behindFrontDoor, isFrontToken } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 import { reasonOf } from "@/infra/logSafe";
@@ -36,8 +36,10 @@ const linkArgs = ({ series, id, download, cmd }: Args) => ({ series, id: Number(
 
 /** content/tmdbEpisodes.ts seasonEpisodes, for a season that is not stored: TMDB is asked and the answer kept, "none" too. */
 async function tmdbSeason({ tmdbId, season }: Args): Promise<unknown> {
-  const episodes = await fetchTvSeason(Number(tmdbId), Number(season));
-  const found = episodes?.length ? episodes : null;
+  const got = await fetchTvSeasonAsked(Number(tmdbId), Number(season));
+  // No answer: nothing is kept (null), so the next view asks again.
+  if (got.state === "unanswered") return null;
+  const found = got.state === "found" && got.value.length ? got.value : null;
   await xtreamCache.set(`tmdb_tv_season_${Number(tmdbId)}_${Number(season)}`, found ?? { _none: true });
   return found;
 }
