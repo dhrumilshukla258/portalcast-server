@@ -1,0 +1,72 @@
+// What the Rust front door asks of the provider (rust/src/provider_door.rs):
+//
+//   POST /__front/provider {op, args} -> {ok: what the provider's client gave}
+//                                      | {down: true}            it cannot be reached
+//                                      | {failed: status | null}  it failed another way
+//
+// The session, the pace, the circuit breaker, kept answers and the sharing of equal requests at the
+// same moment are the provider client's (providers/), which every route here uses too: a question
+// from the front door costs the portal what the same question from a route here does.
+//
+// Only the front door may ask (infra/viewerSync.ts says how a call is told from a client's request).
+// `ok` holds the provider's addresses: it goes in the answer and nowhere else. The log gets the op
+// and a reason without an address or a host.
+
+import type { Server } from "@hapi/hapi";
+import { fetchTvSeason } from "@/content/tmdb";
+import { behindFrontDoor, isFrontToken } from "@/infra/frontDoor";
+import { logger } from "@/infra/logger";
+import { publicReason } from "@/infra/logSafe";
+import type { IProvider } from "@/providers/Provider";
+import { serverManager } from "@/serverManager";
+import { xtreamCache } from "@/services/xtreamCache";
+import { isProviderDown } from "@/streaming/providerDown";
+
+type Args = Record<string, any>;
+
+/** As /api/v2/movie-link gives them to the provider; `id` is a number or the text of one. */
+const linkArgs = ({ series, id, download, cmd }: Args) => ({ series, id: Number(id), download: Number(download ?? 0), cmd: cmd || undefined });
+
+/** content/tmdbEpisodes.ts seasonEpisodes, for a season that is not stored: TMDB is asked and the answer kept, "none" too. */
+async function tmdbSeason({ tmdbId, season }: Args): Promise<unknown> {
+  const episodes = await fetchTvSeason(Number(tmdbId), Number(season));
+  const found = episodes?.length ? episodes : null;
+  await xtreamCache.set(`tmdb_tv_season_${Number(tmdbId)}_${Number(season)}`, found ?? { _none: true });
+  return found;
+}
+
+const OPS: Record<string, (provider: IProvider, args: Args) => Promise<unknown>> = {
+  movies: (provider, args) => provider.getMovies(args as any),
+  series: (provider, args) => provider.getSeries(args as any),
+  movie_link: (provider, args) => provider.getMovieLink(linkArgs(args)),
+  series_link: (provider, args) => provider.getSeriesLink(linkArgs(args)),
+  expiry: (provider) => provider.getExpiry(),
+  tmdb_season: (_provider, args) => tmdbSeason(args),
+};
+
+/** `provider`: another one in tests. */
+export function registerProviderDoor(server: Server, provider: () => IProvider = () => serverManager.getProvider()): void {
+  if (!behindFrontDoor) return;
+  server.route({
+    method: "POST",
+    path: "/__front/provider",
+    handler: async (request, h) => {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      const { op, args } = (request.payload ?? {}) as { op?: unknown; args?: unknown };
+      const ask = typeof op === "string" && Object.hasOwn(OPS, op) ? OPS[op] : undefined;
+      if (!ask || !args || typeof args !== "object" || Array.isArray(args)) return h.response({ error: "Not a question for the provider" }).code(400);
+      try {
+        const ok = await ask(provider(), args);
+        // Written at once: requests that share an answer get the same object, and a route here changes it.
+        return h.response(JSON.stringify({ ok: ok ?? null })).type("application/json");
+      } catch (err: any) {
+        logger.warn(`[provider door] ${op}: ${publicReason(err)}`);
+        if (isProviderDown(err)) return { down: true };
+        const status = err?.response?.status;
+        return { failed: Number.isInteger(status) ? status : null };
+      }
+    },
+  });
+}

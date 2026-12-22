@@ -109,6 +109,8 @@ struct State {
     live_portal: bool,
     /// The Live TV list (channel_list.rs); None: left to Node.
     channels: Option<Arc<crate::channel_list::Channels>>,
+    /// Links to films and episodes (play_link.rs); None: left to Node.
+    links: Option<Arc<crate::play_link::PlayLinks>>,
     /// What the relays report to Node (stream_events.rs).
     events: Arc<crate::stream_events::StreamEvents>,
 }
@@ -278,6 +280,8 @@ async fn serve() -> ExitCode {
                 crate::db::database_path(),
             ))
         }),
+        links: (!left_to_node("links"))
+            .then(|| Arc::new(crate::play_link::PlayLinks::new(crate::db::database_path()))),
         events: events.clone(),
     });
     let channels = state.channels.clone();
@@ -509,6 +513,18 @@ impl NodeCalls {
         message: serde_json::Value,
         limit: Duration,
     ) -> Result<serde_json::Value, String> {
+        let text = self.text(path, message, limit, 1024 * 1024).await?;
+        serde_json::from_str(&text).map_err(|e| e.to_string())
+    }
+
+    /// The answer as Node wrote it, at most `most` bytes.
+    async fn text(
+        &self,
+        path: &str,
+        message: serde_json::Value,
+        limit: Duration,
+        most: usize,
+    ) -> Result<String, String> {
         let text = message.to_string();
         let request = Request::post(path)
             .header(header::HOST, "localhost")
@@ -529,9 +545,9 @@ impl NodeCalls {
             if response.status() != StatusCode::OK {
                 return Err(response.status().to_string());
             }
-            let body = http_body_util::Limited::new(response.into_body(), 1024 * 1024);
+            let body = http_body_util::Limited::new(response.into_body(), most);
             let bytes = body.collect().await.map_err(|e| e.to_string())?.to_bytes();
-            serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+            String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())
         };
         tokio::time::timeout(limit, answered)
             .await
@@ -547,6 +563,20 @@ impl crate::live_portal::PortalCalls for NodeCalls {
         limit: Duration,
     ) -> Result<serde_json::Value, String> {
         self.ask(path, message, limit).await
+    }
+}
+
+/// A long show's episode list is a few MB.
+const PROVIDER_ANSWER: usize = 32 * 1024 * 1024;
+
+impl crate::provider_door::AskText for NodeCalls {
+    async fn ask_text(
+        &self,
+        path: &'static str,
+        message: serde_json::Value,
+        limit: Duration,
+    ) -> Result<String, String> {
+        self.text(path, message, limit, PROVIDER_ANSWER).await
     }
 }
 
@@ -1069,6 +1099,27 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             Err(reason) => state.counts.left("channels", reason),
         }
     }
+    if let (Some(links), Some(Decision::Allowed { user })) = (&state.links, &access)
+        && gate == Gate::Pass
+        && crate::play_link::is_asked(&parts.method, parts.uri.path())
+    {
+        let started = std::time::Instant::now();
+        match link_answer(&parts, state, links, peer, user).await {
+            Ok(response) => {
+                let took = started.elapsed().as_millis();
+                state.access_log.line(format!(
+                    "{peer}: {} {}{} --> {} ({took} ms)",
+                    parts.method,
+                    parts.uri.path(),
+                    logged_query(parts.uri.query()),
+                    response.status().as_u16(),
+                ));
+                state.counts.answered("links", took);
+                return response;
+            }
+            Err(reason) => state.counts.left("links", reason),
+        }
+    }
     let guide = crate::guide::Asked::read(&parts.method, parts.uri.path(), parts.uri.query())
         .filter(|_| matches!(access, Some(Decision::Allowed { .. })));
     if let (Some(asked), Some(user)) = (guide, signed_in_as) {
@@ -1433,6 +1484,40 @@ async fn sports_answer(
             .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
     }
     Some(response)
+}
+
+/// The link to a film or an episode (play_link.rs). Err: why it is left to Node.
+async fn link_answer(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    links: &Arc<crate::play_link::PlayLinks>,
+    peer: IpAddr,
+    user: &serde_json::Value,
+) -> Result<Response<Body>, &'static str> {
+    let asked = crate::play_link::Asked::read(parts.uri.path(), parts.uri.query())?;
+    let id = user.get("userId").and_then(serde_json::Value::as_i64);
+    let id = id.ok_or("odd_value")?.to_string();
+    let viewer = crate::channel_list::viewer_label(user).ok_or("odd_value")?;
+    let stamp = state.stamps.get().ok_or("no_stamp")?.for_viewer(Some(&id));
+    let secret = state.secret.get().ok_or("no_secret")?;
+    let proto = parts
+        .headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    let request = crate::api::Asked {
+        method: &parts.method,
+        headers: &parts.headers,
+        secure: state.security.secure_request(&peer.to_string(), proto),
+    };
+    let ctx = crate::play_link::Ctx {
+        viewer: &viewer,
+        secret,
+        links_work: state.tokens.node_takes_part(),
+    };
+    let door = crate::provider_door::Door(state.calls.clone());
+    links
+        .answer(asked, &request, &stamp, &ctx, &state.tokens, &door)
+        .await
 }
 
 /// The Live TV list, made on a blocking thread. Err: why it is left to Node.

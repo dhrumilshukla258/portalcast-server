@@ -31,6 +31,7 @@ import { startHomeOnline } from "./infra/homeOnline";
 import { startSportsOnline } from "./infra/sportsOnline";
 import { registerStreamTokens } from "./infra/streamTokenOwner";
 import { registerLiveCalls } from "./infra/liveCalls";
+import { registerProviderDoor } from "./infra/providerDoor";
 import { registerViewerSync } from "./infra/viewerSync";
 import { suspiciousRequestReason } from "./infra/requestHygiene";
 import { recordFromRequest, isBanned, purgeOld as purgeOldSecurityEvents } from "./services/SecurityEvents";
@@ -186,6 +187,7 @@ const init = async () => {
   registerStreamTokens(server);
   registerViewerSync(server);
   registerLiveCalls(server);
+  registerProviderDoor(server);
   // The front door's gate reads the security settings: it reads them again when one changes.
   if (behindFrontDoor) onSettingChange(() => { frontDoorCall("POST", "/settings/changed").catch(() => {}); });
 

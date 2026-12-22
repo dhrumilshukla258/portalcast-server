@@ -696,3 +696,10 @@ instead of a second link, late answers from an old link are dropped, separate au
 link, ranges are cut from held segments, and a dead channel is asked for after 3 to 30 s, not at every
 poll. Node got the same for the renewal, the playlist check, the profile and the restart. Recorded again:
 49 channels, 245 requests. My Library passed (kiln 1635: 263 of 264, the last one this replay).
+
+## Links to films and episodes (step 34, 2026-12-22)
+
+play_link.rs makes them; provider_door.rs is the one way Rust asks the provider, through Node, and the
+opening of titles will use it too. The generator asked Node's route and the door from the same start and
+compared what the stand-in portal was asked: the same requests in the same order. Recorded: 184
+requests, 30 left to Node (gen-play-link.ts).
