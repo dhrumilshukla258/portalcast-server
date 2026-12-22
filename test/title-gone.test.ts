@@ -182,6 +182,6 @@ test("a provider that fails is not a provider without the title", async () => {
   const playlist = new M3uProvider();
   await assert.rejects(playlist.getMovies(film));
   await assert.rejects(playlist.getSeries(film));
-  assert.deepEqual((await playlist.getMovies({ category: "*", page: 1 })).js.data, []);
+  await assert.rejects(playlist.getMovies({ category: "*", page: 1 }), /could not be loaded/);
   await sequelize.close();
 });

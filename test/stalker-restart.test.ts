@@ -74,6 +74,13 @@ test("after a day, and the portal has forgotten it: then a handshake", async () 
   assert.deepEqual(await linkAfterRestart(), ["get_profile", "handshake", "get_profile", "create_link"]);
 });
 
+test("the note is about another token: renewed first", async () => {
+  await Token.destroy({ where: {} });
+  await Token.create({ token: "of before", isValid: true } as any);
+  assert.deepEqual(await linkAfterRestart(), ["get_profile", "create_link"]);
+  await written("of before");
+});
+
 test("another device's session is not used", async () => {
   initialConfig.mac = "another";
   assert.deepEqual(await linkAfterRestart(), ["handshake", "get_profile", "create_link"]);

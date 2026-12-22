@@ -42,8 +42,9 @@ test("playlist, guide and probe addresses", async () => {
     assert.deepEqual(await programmes("/list.m3u?a=1", `${own}/r?to=/guide.xml.gz`), ["Now"]);
     assert.deepEqual(await programmes("/r?a=2&to=/list.m3u", `${own}/guide.xml.gz`), ["Now"], "the playlist after a redirect");
     seen.length = 0;
-    assert.deepEqual(await programmes("/list.m3u?a=3", `${away}/guide.xml.gz`), []);
-    assert.deepEqual(await programmes("/list.m3u?a=4", `${own}/r?to=${encodeURIComponent(`${away}/guide.xml.gz`)}`), []);
+    // Refused is not "no programmes": the stored guide must not be emptied by it.
+    await assert.rejects(programmes("/list.m3u?a=3", `${away}/guide.xml.gz`), /ERR_ADDRESS_REFUSED/);
+    await assert.rejects(programmes("/list.m3u?a=4", `${own}/r?to=${encodeURIComponent(`${away}/guide.xml.gz`)}`), /ERR_ADDRESS_REFUSED/);
     assert.ok(!seen.includes("/guide.xml.gz"));
 
     assert.equal(await finalAddress(`${own}/film.mkv`), `${own}/film.mkv`);

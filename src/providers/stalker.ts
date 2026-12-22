@@ -267,17 +267,19 @@ export class StalkerAPI implements IProvider {
       const device = this.device();
       const found = await this.readNote();
       if (this.session !== before) return; // signed in meanwhile
-      const note = found && found.token === String(token) ? found : null; // null: of a version that noted nothing
-      if (note && note.device !== device) {
+      if (found && found.device !== device) {
         logger.info("[StalkerAPI] The stored token is another device's: not used");
         return;
       }
+      // Of another token: the server ended between the two writes. Whose it is, is known; since when, is not.
+      const note = found && found.token === String(token) ? found : null;
       this.lastKnown = { token, device };
       if (note) {
         this.uid = note.uid || this.uid;
         this.random = note.random || this.random;
       }
-      const left = note ? Math.min(TOKEN_MS, TOKEN_MS - (Date.now() - note.at)) : TOKEN_MS;
+      // Nothing noted at all: stored by a version that did not, and used as that version would.
+      const left = note ? Math.min(TOKEN_MS, TOKEN_MS - (Date.now() - note.at)) : found ? 0 : TOKEN_MS;
       logger.info(`[StalkerAPI] Restored the token from the DB (…${String(token).slice(-4)})${left > 0 ? "" : ", to be renewed"}`);
       if (left > 0) this.cache.set("auth_token", token, Math.ceil(left / 1000));
     } catch (err) {
