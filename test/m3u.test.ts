@@ -107,6 +107,13 @@ test("XMLTV: times with offsets, the window, names, entities, duplicates, chunks
   assert.equal(g.idByName.get("bbc 1"), "bbc1.uk");
 });
 
+test("XMLTV: a code that is no character costs that character, not the guide", () => {
+  const r = new XmltvReader(Date.UTC(2026, 9, 24, 18, 30, 0) / 1000);
+  r.push(`<programme start="20261024180000" stop="20261024190000" channel="a"><title>&#1114112;x&#x110000;y&#99999999999;&#x10FFFF;&#65;</title></programme>`);
+  r.push(`<programme start="20261024190000" stop="20261024200000" channel="a"><title>Next</title></programme>`);
+  assert.deepEqual(r.finish().byChannel.get("a")!.map((p) => p.title), ["\ufffdx\ufffdy\ufffd\u{10ffff}A", "Next"]);
+});
+
 test("provider: downloads the playlist and the gzipped guide, answers like Xtream", async () => {
   const now = Math.floor(Date.now() / 1000);
   const t = (s: number) => new Date(s * 1000).toISOString().replace(/[-:T]/g, "").slice(0, 14) + " +0000";

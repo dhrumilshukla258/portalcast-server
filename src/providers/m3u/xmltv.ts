@@ -24,11 +24,14 @@ export function xmltvTime(s: string): number {
   return utc - offset;
 }
 
+/** The character of a code; U+FFFD for a code that is none (String.fromCodePoint throws, which lost the whole guide). */
+const character = (code: number) => (code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd");
+
 function decode(s: string): string {
   return s
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => character(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => character(+d))
     .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
     .trim();
 }

@@ -45,7 +45,9 @@ async function written(token: string) {
 /** A new client, as after a restart, asks for a link. */
 async function linkAfterRestart(): Promise<string[]> {
   asked = [];
-  await new StalkerAPI().getMovieLink({ series: "0", id: 1, download: 0 });
+  const api = new StalkerAPI();
+  void api.loadTokenFromDB(); // as at start-up: nobody waits for it
+  await api.getMovieLink({ series: "0", id: 1, download: 0 });
   return asked;
 }
 

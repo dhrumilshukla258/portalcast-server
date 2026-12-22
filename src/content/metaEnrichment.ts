@@ -935,9 +935,11 @@ async function runFixups(): Promise<void> {
     await recomputeRepresentatives();
     clearDiscoverCache();
   });
-  // The first run read only object-shaped meta and sealed nothing: stored meta is JSON text.
+  // The first run read only object-shaped meta (stored meta is JSON text), the second knew only some
+  // players' names before a link.
   await step("seal-progress-links", async () => {});
-  await step("seal-progress-links-2", sealProgressLinks);
+  await step("seal-progress-links-2", async () => {});
+  await step("seal-progress-links-3", sealProgressLinks);
   await step("backfill-credits", backfillCreditsAndOverview);
   await step("fix-year-mismatches", fixYearMismatches);
   await step("backfill-ratings-creators", backfillRatingsAndCreators);

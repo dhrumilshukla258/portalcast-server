@@ -855,3 +855,9 @@ that admin, a device's id cannot be taken over from another account elsewhere, l
 queues and casts, nothing new for a banned address. Found in review: a full device list was queued for
 everyone at each `register`, so one viewer could fill the memory; now one list a second, which takes the place
 of the one before. About 280 bytes for a session (calculated). `RUST_LEAVE=sockets` gives it back to Node.
+
+2026-12-22: The Stalker client reads its stored token once, after the database is open (before: twice too
+early, with a warning each time), and logs a good renewal. A character code that is none no longer loses an
+XMLTV guide. Old progress rows are sealed once more, for any player's name before a link, keeping their time.
+Two-process test: the stand-in gives a list of qualities and the guide by its real action, and the front
+door's own counts must show that Rust played.

@@ -261,10 +261,7 @@ export class StalkerAPI implements IProvider {
     }
   }
 
-  constructor() {
-    this.loadTokenFromDB();
-  }
-
+  /** Once the database is open, before the first question (serverManager.initProvider). */
   loadTokenFromDB(): Promise<void> {
     const loading: Promise<void> = this.readStoredToken().finally(() => { if (this.loading === loading) this.loading = null; });
     this.loading = loading;
@@ -297,7 +294,7 @@ export class StalkerAPI implements IProvider {
       logger.info(`[StalkerAPI] Restored the token from the DB (…${String(token).slice(-4)})${left > 0 ? "" : ", to be renewed"}`);
       if (left > 0) this.cache.set("auth_token", token, Math.ceil(left / 1000));
     } catch (err) {
-      logger.warn("[StalkerAPI] Could not restore token from DB");
+      logger.warn(`[StalkerAPI] Could not restore token from DB: ${reasonOf(err)}`);
     }
   }
 
@@ -575,6 +572,7 @@ export class StalkerAPI implements IProvider {
           await this.__refreshToken(currentToken, abort.signal);
           assertCurrent();
           this.signedIn(currentToken, device);
+          logger.info("[StalkerAPI] Session renewed");
           return currentToken;
         } catch (refreshError) {
           assertCurrent();
@@ -608,6 +606,7 @@ export class StalkerAPI implements IProvider {
           assertCurrent();
           this.updateTokenInDB(token);
           this.signedIn(token, device);
+          logger.info("[StalkerAPI] Session renewed");
           return token;
         } catch (err) {
           assertCurrent();
@@ -642,6 +641,7 @@ export class StalkerAPI implements IProvider {
         }
         assertCurrent();
         this.signedIn(before, device);
+        logger.info("[StalkerAPI] Session renewed");
         this.signInFailed(refused); // no other handshake for a while
         return before;
       }

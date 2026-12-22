@@ -28,13 +28,14 @@ class ServerManager {
   static getInstance(): ServerManager {
     if (!ServerManager.instance) {
       ServerManager.instance = new ServerManager();
-      ServerManager.instance.initProvider();
+      ServerManager.instance.initProvider(false);
     }
     return ServerManager.instance;
   }
 
-  /** The client for the profile that is loaded. When the front door asks the provider, tellFrontDoor must follow. */
-  initProvider() {
+  /** The client for the profile that is loaded. When the front door asks the provider, tellFrontDoor must follow.
+   *  `databaseIsOpen`: false only while the modules load; the stored session is read by server.ts's call. */
+  initProvider(databaseIsOpen = true) {
     this.provider?.close?.();
     if (askedByRust && isRustKind()) {
       this.slot = activeSlot();
@@ -53,7 +54,7 @@ class ServerManager {
       logger.info("Initialized Xtream Codes Provider");
     } else {
       this.provider = stalkerApi;
-      stalkerApi.loadTokenFromDB();
+      if (databaseIsOpen) stalkerApi.loadTokenFromDB();
       logger.info("Initialized Stalker Provider");
     }
     // A profile other than the first sees its portal's ids in its own range (providers/profileIds.ts).

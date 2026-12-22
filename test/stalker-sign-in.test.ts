@@ -53,7 +53,6 @@ beforeEach(async () => {
   asked = [];
   resetPortalPaceForTests();
   api = new StalkerAPI();
-  await (api as any).loading; // there is no database here: no stored token
 });
 
 test("a blocked account is asked once, not by every request", async () => {

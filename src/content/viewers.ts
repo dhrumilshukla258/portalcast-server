@@ -338,7 +338,7 @@ export async function sealProgressLinks(): Promise<void> {
     if (!meta || typeof meta !== "object" || !isUpstreamLink(meta.cmd)) continue;
     row.meta = { ...meta, cmd: sealCmd(meta.cmd) };
     row.changed("meta", true);
-    await row.save();
+    await row.save({ silent: true }); // watched when it was: its place in Continue Watching stays
     sealed++;
   }
   logger.info(`[MetaEnrich] progress records: sealed the stream link in ${sealed} of ${rows.length}`);
