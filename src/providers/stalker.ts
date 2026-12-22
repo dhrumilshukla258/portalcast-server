@@ -28,7 +28,7 @@ import { notePortalLimit, pacedRequest, portalWantsQuiet } from "@/services/port
 import { SignInBrake, type SignInFailure } from "@/providers/signInBrake";
 import { monotonicMs } from "@/infra/monotonic";
 import { reasonOf } from "@/infra/logSafe";
-import { behindFrontDoor } from "@/infra/frontDoor";
+import { assertAskedHere } from "@/providers/askedHere";
 
 // p-limit is ESM-only (v4+); ts-node-dev runs this file as CommonJS, so a
 // static import throws ERR_REQUIRE_ESM at dev-server startup. Load it lazily
@@ -45,14 +45,6 @@ function getRequestLimit(): Promise<LimitFunction> {
   return requestLimitPromise;
 }
 const PROVIDER_TIMEOUT = () => setting<number>("providerTimeoutMs");
-
-// One portal account is one device. When the Rust front door asks the portal (its start-up value
-// PORTALCAST_PROVIDER=rust, which it hands on to this process), nothing here may: a second session
-// can lock the account.
-const ASKED_BY_RUST = behindFrontDoor && process.env.PORTALCAST_PROVIDER === "rust";
-function assertAskedHere(): void {
-  if (ASKED_BY_RUST) throw new Error("The portal is asked by the front door, not from here");
-}
 
 /** In a session younger than this, one question that is refused is refused for itself (a channel the
  *  account may not watch). Two different ones with no answer between: another device took the session. */

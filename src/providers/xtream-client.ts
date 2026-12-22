@@ -15,9 +15,11 @@ import axios from "axios";
 import { initialConfig } from "@/config/server";
 import NodeCache from "node-cache";
 import { logger } from "@/infra/logger";
+import { reasonOf } from "@/infra/logSafe";
 import { CircuitBreaker } from "@/streaming/circuitBreaker";
 import { requestMetrics, PortalRequestCategory } from "@/services/RequestMetrics";
 import { pacedRequest } from "@/services/portalPace";
+import { assertAskedHere } from "@/providers/askedHere";
 
 // Xtream's action names are explicit about what they're for, unlike the Stalker
 // portal's shared type:"vod" — so this classification is exact, not best-effort.
@@ -157,6 +159,7 @@ export class XtreamClient implements IProvider {
   // per channel per guide refresh and stored in EpgCache anyway — caching 10k parsed (and, with
   // NodeCache's clone-on-set, copied) EPG responses only held hundreds of MB for 6 h.
   private async makeRequest(params: Record<string, any>, opts: { cache?: boolean } = {}) {
+    assertAskedHere();
     this.lastRequestTime = Date.now();
     const useCache = opts.cache !== false;
     const cacheKey = this.getCacheKey(params);
@@ -301,6 +304,7 @@ export class XtreamClient implements IProvider {
     };
   }
 
+  /** A failure is one, not a channel without a guide: a refresh would store that (content/epg.ts). */
   async getEPG(channelId: string, date?: string): Promise<ArrayData<EPG_List>> {
     try {
       const data = await this.makeRequest({
@@ -309,6 +313,8 @@ export class XtreamClient implements IProvider {
         limit: 24,
       }, { cache: false });
 
+      // An account that has ended gets `{user_info: {auth: 0}}` to every question, with status 200.
+      if (!data || typeof data !== "object" || data.user_info) throw new Error("the answer is no guide");
       let listings: any[] = [];
       if (Array.isArray(data)) {
         listings = data;
@@ -330,8 +336,8 @@ export class XtreamClient implements IProvider {
 
       return { js: epgList };
     } catch (error) {
-      logger.error(`XtreamClient.getEPG failed for channel ${channelId}: ${error}`);
-      return { js: [] };
+      logger.error(`XtreamClient.getEPG failed for channel ${channelId}: ${reasonOf(error)}`);
+      throw error;
     }
   }
 

@@ -505,7 +505,7 @@ pub(crate) async fn run_steps(
 }
 
 /// What is recorded: as in Node, but where Rust does better on purpose (`rust` says why).
-fn wanted<'a>(sequence: &'a Value, what: &str) -> &'a Value {
+pub(crate) fn wanted<'a>(sequence: &'a Value, what: &str) -> &'a Value {
     sequence["rust"].get(what).unwrap_or(&sequence[what])
 }
 

@@ -1591,7 +1591,7 @@ impl Session {
     }
 }
 
-fn own_id(id: Param, slot: u64) -> Param {
+pub(crate) fn own_id(id: Param, slot: u64) -> Param {
     match id {
         Param::Text(id) => Param::Text(portal_id(&id, slot)),
         other => other,
