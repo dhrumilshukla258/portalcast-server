@@ -1,5 +1,5 @@
 ﻿import { unsealCmd } from "@/infra/sealedCmd";
-import { ServerRoute } from "@hapi/hapi";
+import { ResponseObject, ServerRoute } from "@hapi/hapi";
 import {
   writeJSON,
   readChannels,
@@ -119,7 +119,8 @@ export const downloadRoutes: ServerRoute[] = [
           const internalCmd = cmd && !/^https?:\/\//i.test(cmd) ? cmd : undefined;
           const found = await portalFile(id ? { id, series: series || "0", isSeries: isEpisode, cmd: internalCmd } : { path });
           if (!found) return h.response({ error: "Failed to resolve stream link for download" }).code(404);
-          const answer = h.response(found.file).passThrough(false).code(found.file.statusCode ?? 200);
+          // passThrough is missing in hapi's types: the file's own headers are not all wanted.
+          const answer: ResponseObject = (h.response(found.file) as any).passThrough(false).code(found.file.statusCode ?? 200);
           for (const name of ["content-type", "content-length", "accept-ranges", "content-range"]) {
             const value = found.file.headers[name];
             if (value) answer.header(name, String(value));
