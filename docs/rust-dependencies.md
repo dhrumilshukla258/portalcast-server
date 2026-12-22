@@ -40,7 +40,9 @@ Checks run on kiln only, never on a dev machine (shared baseline v1.1): commit, 
    area that uses it. The end-to-end tests (`rust/tests/front/*.rs`) run the program itself; which areas each file's requests go
    to stands in `END_TO_END` in that script: **a test that asks for something new gets its area there**. `start.rs` runs after
    any change to what the program does.
-3. What was left out is printed, and the slowest tests with their times. A round in which no test passed has failed.
+3. What was left out is printed, and the slowest tests with their times. A round in which no test passed has failed,
+   and so has one with fewer tests than `scripts/test-counts.json` keeps per crate (`npm run test:all` does the same for Node).
+   Whoever takes a test away on purpose changes that number in the same commit.
 
 Which tests passed with which code is kept in the target folder, per build machine; a new folder means every test.
 `rust-linux-all` runs every test, before a release. `node scripts/rust-areas.mjs <area ...>` prints what a change to an area

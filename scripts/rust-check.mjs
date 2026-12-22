@@ -6,12 +6,14 @@
 // - Day to day only the tests run whose code, or anything it uses, changed since they last passed
 //   (rust-areas.mjs). What passed is kept in the target folder, the one place kiln keeps between commits; without
 //   it every test runs. With --all every test runs, before a release.
-// - What is left out is printed, and a round in which no test ran has failed.
+// - What is left out is printed, and a round in which no test ran has failed. So has one with fewer tests than there
+//   were, run or left out (test-counts.mjs).
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { endToEnd, readAreas } from "./rust-areas.mjs";
+import { enoughTests } from "./test-counts.mjs";
 
 process.chdir(path.resolve(import.meta.dirname, ".."));
 const all = process.argv.includes("--all");
@@ -60,7 +62,7 @@ async function compile(args) {
   const ok = await cargo([...args, "--message-format=json"], (line) => {
     if (!line.startsWith("{")) return console.log(line);
     const { reason, message, executable, profile, target, manifest_path: manifest } = JSON.parse(line);
-    if (reason === "compiler-artifact" && executable && profile.test) programs.push({ file: executable, folder: path.dirname(manifest), whole: target.kind.includes("test") });
+    if (reason === "compiler-artifact" && executable && profile.test) programs.push({ file: executable, folder: path.dirname(manifest), whole: target.kind.includes("test"), name: target.name.replace(/^portalcast_/, "") });
     if (reason !== "compiler-message" || !["error", "warning", "error: internal compiler error"].includes(message.level)) return;
     const place = message.spans.find((s) => s.is_primary);
     // "aborting due to 2 previous errors", "3 warnings emitted": what cargo says itself.
@@ -121,14 +123,19 @@ async function tests() {
 
   // Every test with its program. Each file of the end-to-end tests (rust/tests/front) is an area of its own.
   const known = []; // { name, area, program }
+  const counts = {}; // crate → tests that are not `#[ignore]`d
   for (const program of programs) {
     const list = (line) => {
       const name = /^(\S.*): test$/.exec(line)?.[1];
       if (name) known.push({ name, area: program.whole ? endToEnd(name.split("::")[0]) : name.split("::")[0], program });
     };
-    if (!(await testProgram(program, ["--list", "--format", "terse"], list))) return { ok: false, note: `the tests of ${program.file} could not be listed` };
+    let ignored = 0;
+    const listed = (await testProgram(program, ["--list", "--format", "terse"], list)) && (await testProgram(program, ["--list", "--ignored", "--format", "terse"], (line) => (ignored += /: test$/.test(line) ? 1 : 0)));
+    counts[program.name] = known.filter((t) => t.program === program).length - ignored;
+    if (!listed) return { ok: false, note: `the tests of ${program.file} could not be listed` };
   }
   if (known.length === 0) return { ok: false, note: "no test was found" };
+  const isEnough = enoughTests("rust", counts);
   const byArea = Map.groupBy(known, (t) => t.area);
   // A test in a place the sources do not explain has no key, so it always runs.
   const keyOf = (area) => {
@@ -181,5 +188,6 @@ async function tests() {
   const count = (how) => chosen.filter((t) => ended(t) === how).length;
   const note = [`${count("ok")} passed`, count("FAILED") && `${count("FAILED")} failed`, count("ignored") && `${count("ignored")} ignored`,
     known.length > chosen.length && `${known.length - chosen.length} left out`].filter(Boolean).join(", ");
-  return { ok: ok && count("ok") > 0, note: count("ok") > 0 ? note : `no test passed (${note})` };
+  const lost = isEnough ? "" : "; FEWER TESTS THAN KEPT";
+  return { ok: ok && isEnough && count("ok") > 0, note: (count("ok") > 0 ? note : `no test passed (${note})`) + lost };
 }
