@@ -252,6 +252,12 @@ fn filled(value: Js<'_>) -> Result<Option<String>, Trouble> {
     is_true(value).then(|| template(value)).transpose()
 }
 
+/// `Number(page) || 1`: what is no number is the first page (slice_of takes none for it).
+fn number_of_page(page: Js<'_>) -> Js<'_> {
+    let number = as_number(page);
+    page.filter(|_| !number.is_nan() && number != 0.0)
+}
+
 /// An id as the library writes it.
 fn plain_id(text: &str) -> Option<u64> {
     let id: u64 = text.parse().ok()?;
@@ -425,7 +431,7 @@ impl Shelf {
             (group, library.text(movie.name))
         };
         let by_name = || self.movies_by_name();
-        let page = ask.page.as_deref();
+        let page = number_of_page(ask.page.as_deref());
         let (total, rows) = Pick::of(ask)?.page(library.movies.len(), by_name, about, page);
         let rows = rows.into_iter().map(|row| self.movie(&library.movies[row]));
         Ok(titles(total, rows))
@@ -433,7 +439,7 @@ impl Shelf {
 
     fn series(&self, ask: &TitleAsk) -> Result<String, Trouble> {
         let library = &self.library;
-        let page = ask.page.as_deref();
+        let page = number_of_page(ask.page.as_deref());
         let Some(id) = filled(ask.movie.as_deref())? else {
             let about = |row: usize| {
                 let show = &library.shows[row];
