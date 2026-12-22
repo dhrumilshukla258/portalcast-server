@@ -1,4 +1,4 @@
-//! "All Movies" / "All Series" (category "*") without a search, as Node's
+//! "All Movies" / "All Series" (category "*"), browsed or searched, as Node's
 //! src/content/catalog/all.ts allPage gives it over views.ts: the visible categories' lists in
 //! genre order, read from the catalog snapshot file, with the content manager's overrides
 //! (hidden and moved out dropped, renames, sort_order). rust/tests/cases/catalog-all.json is
@@ -12,42 +12,68 @@
 
 use crate::catalog_file::CatalogFile;
 use crate::catalog_groups::{order, strip_id, truthy};
+use crate::catalog_search::SearchView;
 use crate::js_json::{self, JsObject};
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
-/// The browse list: snapshot list entries in order, with their override names.
+/// The visible lists of one kind and what the overrides do to them. A position is a place in
+/// `raw`, the order search ranks ties by.
+#[derive(Default)]
 pub struct AllList {
-    entries: Vec<usize>,
-    /// Position in `entries` -> the override's display name.
-    names: HashMap<usize, String>,
+    /// Snapshot list entries: the visible categories' lists in genre order.
+    raw: Vec<u32>,
+    /// Positions in browse order; None when it is `raw` as it stands.
+    browse: Option<Vec<u32>>,
+    /// Positions an override hides or moves out.
+    dropped: HashSet<u32>,
+    /// Position -> the override's display name.
+    names: HashMap<u32, String>,
+    search: OnceLock<SearchView>,
 }
 
 impl AllList {
+    /// How many items browsing shows.
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.browse.as_ref().map_or(self.raw.len(), Vec::len)
     }
 
-    /// Entries `offset..offset + count` as JSON text (JSON.stringify of each item); None when
-    /// one cannot be written as Node writes it.
+    /// Browse items `offset..offset + count` as JSON text (JSON.stringify of each item); None
+    /// when one cannot be written as Node writes it.
     pub fn page(&self, cat: &CatalogFile, offset: usize, count: usize) -> Option<Vec<String>> {
-        let end = offset.saturating_add(count).min(self.entries.len());
+        let end = offset.saturating_add(count).min(self.len());
         (offset.min(end)..end)
-            .map(|i| {
-                let json = cat.list_item_json(self.entries[i]).ok()?;
-                match self.names.get(&i) {
-                    None => Some(json),
-                    Some(name) => {
-                        let mut o = JsObject::from_js(&json)?;
-                        o.set("name", Some(serde_json::to_string(name).ok()?));
-                        Some(o.to_json())
-                    }
-                }
+            .map(|i| match &self.browse {
+                Some(order) => self.item(cat, order[i]),
+                None => self.item(cat, u32::try_from(i).ok()?),
             })
             .collect()
+    }
+
+    /// The positions whose titles match `query`, best first, without what overrides hide
+    /// (views.ts search); None leaves the search to Node.
+    pub fn search(&self, cat: &CatalogFile, query: &str) -> Option<Vec<u32>> {
+        let view = self.search.get_or_init(|| SearchView::new(cat, &self.raw));
+        let mut found = view.search(cat, &self.raw, query)?;
+        found.retain(|p| !self.dropped.contains(p));
+        Some(found)
+    }
+
+    /// The item at a position, as JSON text.
+    pub fn item(&self, cat: &CatalogFile, position: u32) -> Option<String> {
+        let entry = *self.raw.get(position as usize)?;
+        let json = cat.list_item_json(entry as usize).ok()?;
+        match self.names.get(&position) {
+            None => Some(json),
+            Some(name) => {
+                let mut o = JsObject::from_js(&json)?;
+                o.set("name", Some(serde_json::to_string(name).ok()?));
+                Some(o.to_json())
+            }
+        }
     }
 }
 
@@ -239,14 +265,14 @@ pub fn all_list(
         let l = cat.list_category(c).ok()?;
         lists.entry((l.series, l.id)).or_insert(c);
     }
-    let mut raw: Vec<usize> = Vec::new();
+    let mut raw: Vec<u32> = Vec::new();
     for id in &cats {
         let &c = lists.get(&(series, id.clone()))?;
         if !list_is_current(conn, cat, &format!("{}{id}", prefix(series)), c, checks)? {
             return None;
         }
         let l = cat.list_category(c).ok()?;
-        raw.extend(l.start..l.end);
+        raw.extend(u32::try_from(l.start).ok()?..u32::try_from(l.end).ok()?);
     }
     if raw.is_empty() {
         return None;
@@ -289,8 +315,8 @@ pub fn all_list(
     }
     if all.is_empty() {
         return Some(AllList {
-            entries: raw,
-            names: HashMap::new(),
+            raw,
+            ..AllList::default()
         });
     }
     let text_of = |v: &Sql| -> Option<Option<String>> {
@@ -302,27 +328,29 @@ pub fn all_list(
     };
     let mut used: HashSet<String> = HashSet::new();
     let mut present: HashSet<String> = HashSet::new();
-    let mut entries = Vec::with_capacity(raw.len());
+    let mut shown: Vec<u32> = Vec::with_capacity(raw.len());
+    let mut dropped = HashSet::new();
     let mut keys: Vec<String> = Vec::with_capacity(raw.len());
     let mut names = HashMap::new();
-    for &k in &raw {
-        let id = parse_int_text(&cat.list_item_id(k).ok()?.unwrap_or_default())?;
+    for (position, &entry) in (0u32..).zip(&raw) {
+        let id = parse_int_text(&cat.list_item_id(entry as usize).ok()?.unwrap_or_default())?;
         let key = format!("{kind}_{id}");
         present.insert(id);
         let Some(ov) = all.get(&key) else {
-            entries.push(k);
+            shown.push(position);
             keys.push(key);
             continue;
         };
         used.insert(key.clone());
         let target = text_of(&ov.target)?;
         if truthy(&ov.hidden) || target.as_deref().is_some_and(|t| !t.is_empty() && t != "*") {
+            dropped.insert(position);
             continue;
         }
         if let Some(name) = text_of(&ov.name)?.filter(|n| !n.is_empty()) {
-            names.insert(entries.len(), name);
+            names.insert(position, name);
         }
-        entries.push(k);
+        shown.push(position);
         keys.push(key);
     }
     // Moved into "*" from another list: left to Node.
@@ -346,7 +374,13 @@ pub fn all_list(
         }
     }
     if !has_sort {
-        return Some(AllList { entries, names });
+        return Some(AllList {
+            raw,
+            browse: Some(shown),
+            dropped,
+            names,
+            search: OnceLock::new(),
+        });
     }
     let orders: Vec<f64> = keys
         .iter()
@@ -355,21 +389,18 @@ pub fn all_list(
             _ => Some(f64::INFINITY),
         })
         .collect::<Option<_>>()?;
-    let mut idx: Vec<usize> = (0..entries.len()).collect();
+    let mut idx: Vec<usize> = (0..shown.len()).collect();
     idx.sort_by(|&a, &b| {
         orders[a]
             .partial_cmp(&orders[b])
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    let mut sorted_names = HashMap::new();
-    for (to, &from) in idx.iter().enumerate() {
-        if let Some(n) = names.get(&from) {
-            sorted_names.insert(to, n.clone());
-        }
-    }
     Some(AllList {
-        entries: idx.iter().map(|&i| entries[i]).collect(),
-        names: sorted_names,
+        browse: Some(idx.iter().map(|&i| shown[i]).collect()),
+        raw,
+        dropped,
+        names,
+        search: OnceLock::new(),
     })
 }
 

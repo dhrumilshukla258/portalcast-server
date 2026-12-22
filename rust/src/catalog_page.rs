@@ -54,6 +54,8 @@ pub struct PageCtx<'a> {
     pub profile_id: i64,
     pub rules: &'a Rules,
     pub media_ids: &'a MediaIds,
+    /// On search results: the kind's category titles by id, for `version_label`.
+    pub categories: Option<&'a HashMap<String, String>>,
 }
 
 /// Whether every media_info id is stored as mediaInfo.ts normalizeId writes it (Node's lookup
@@ -744,6 +746,26 @@ fn with_video_info(conn: &Connection, items: &mut [JsObject], ctx: &PageCtx) -> 
     Some(())
 }
 
+/// versionLabel.ts withVersionLabels for one provider item; None for a local-library one.
+fn version_label(
+    item: &JsObject,
+    categories: &HashMap<String, String>,
+    rules: &Rules,
+) -> Option<String> {
+    let id = [item.get("stream_id"), item.get("series_id"), item.get("id")]
+        .into_iter()
+        .fold(None, coalesce);
+    let id = js_string_of(Some(id.unwrap_or("\"\"")))?;
+    // Local ("L<digits>"), or already measured: neither comes from a provider's list.
+    if id.starts_with('L') || item.get("video").is_some() {
+        return None;
+    }
+    let name = coalesce(coalesce(None, item.get("name")), item.get("title"));
+    let name = js_string_of(Some(name.filter(|n| *n != "null").unwrap_or("\"\"")))?;
+    let category = categories.get(&js_string_of(item.get("category_id"))?);
+    rules.version_label(&name, category.map(String::as_str), None)
+}
+
 /// The page's `data`: each catalog item (JSON as the list holds it) as Node sends it.
 pub fn page_data(
     conn: &Connection,
@@ -760,6 +782,12 @@ pub fn page_data(
     }
     if items.iter().any(|it| truthy(it.get("is_local"))) {
         return None;
+    }
+    if let Some(categories) = ctx.categories {
+        for item in &mut items {
+            let label = version_label(item, categories, ctx.rules)?;
+            item.set("version_label", Some(serde_json::to_string(&label).ok()?));
+        }
     }
     // Stored details: each item's own content id ("movie_<id>").
     let ids: Vec<Option<String>> = items
@@ -878,6 +906,7 @@ mod tests {
                 profile_id: case["profileId"].as_i64().unwrap(),
                 rules: &rules,
                 media_ids: &media_ids,
+                categories: None,
             };
             let kind = if case["kind"] == "series" {
                 Kind::Series

@@ -1,12 +1,12 @@
-//! GET /api/v2/movies and /api/v2/series with `category=*` ("All Movies" / "All Series") and
-//! no search: the whole answer, as Node's routes/stalkerV2/movies.ts and series.ts give it.
+//! GET /api/v2/movies and /api/v2/series with `category=*` ("All Movies" / "All Series",
+//! browsed or searched): the whole answer, as Node's routes/stalkerV2/movies.ts and series.ts give it.
 //! The list is catalog_all.rs, each item catalog_page.rs; this holds what they share between
 //! requests: the newest snapshot file Node saved, a connection of its own (a page never waits
 //! for, nor holds up, the gate's), and the browse list, kept until a list, an override or a
 //! genre changes. rust/tests/cases/catalog-route.json is recorded from Node's own routes.
 //!
-//! Left to Node (None): any other query (a search, a title's seasons or files, another
-//! category), an answer Node kept in content_cache for the same query, and whatever
+//! Left to Node (None): any other query (a title's seasons or files, another category),
+//! a search with characters outside ASCII or while there are local-library titles, an answer Node kept in content_cache for the same query, and whatever
 //! catalog_all.rs and catalog_page.rs leave to it.
 
 use crate::auth::{Outcome, reply};
@@ -18,7 +18,7 @@ use crate::title_clean::{Edits, RulesCache};
 use hyper::StatusCode;
 use hyper::header::{self, HeaderMap};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, SystemTime};
@@ -28,12 +28,16 @@ const PER_PAGE: usize = 14;
 /// The file blocks kept in memory for this route (catalog_file.rs tier 2). A page reads a few
 /// columns at 14 places, so a small cache does.
 const CACHE_BYTES: usize = 8 << 20;
+/// A longer search goes to Node.
+const MAX_SEARCH: usize = 200;
 
 /// What a request for a page of the "*" list asks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
     kind: Kind,
     page: usize,
+    /// The search, when there is one.
+    search: Option<String>,
     /// shared.ts generateCacheKey: the content_cache row Node would answer from.
     cache_key: String,
     /// The catalog version the app asks at (httpCaching.ts).
@@ -50,14 +54,10 @@ impl Asked {
             "/api/v2/series" => (Kind::Series, "series"),
             _ => return None,
         };
-        let mut given: BTreeMap<&str, &str> = BTreeMap::new();
+        let mut given: BTreeMap<&str, String> = BTreeMap::new();
         for pair in query?.split('&') {
             let (key, value) = pair.split_once('=')?;
-            let value = if value.eq_ignore_ascii_case("%2a") {
-                "*"
-            } else {
-                value
-            };
+            let value = decoded(value)?;
             let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'*');
             let ok = match key {
                 "category" => value == "*",
@@ -66,7 +66,7 @@ impl Asked {
                         && value.bytes().all(|b| b.is_ascii_digit())
                         && !value.starts_with('0')
                 }
-                "search" => value.is_empty(),
+                "search" => value.len() <= MAX_SEARCH,
                 "movieId" | "seasonId" | "episodeId" => value == "0",
                 "sort" | "pageAtaTime" | "v" => value.bytes().all(plain),
                 _ => false,
@@ -83,7 +83,8 @@ impl Asked {
             kind,
             page,
             cache_key: format!("{name}_{}", crate::md5::hex(json.as_bytes())),
-            version: given.get("v").map(ToString::to_string),
+            search: given.get("search").filter(|s| !s.is_empty()).cloned(),
+            version: given.get("v").cloned(),
             opens_title: given.contains_key("seasonId") || given.contains_key("episodeId"),
         })
     }
@@ -92,6 +93,30 @@ impl Asked {
     pub fn pinned(&self, current: Option<&str>) -> bool {
         current.is_some() && self.version.as_deref() == current && !self.opens_title
     }
+}
+
+/// A query value as hapi's URLSearchParams reads it; None unless it is printable ASCII.
+fn decoded(value: &str) -> Option<String> {
+    let mut out = String::with_capacity(value.len());
+    let mut bytes = value.bytes();
+    while let Some(b) = bytes.next() {
+        let b = match b {
+            b'+' => b' ',
+            b'%' => {
+                let digits = [bytes.next()?, bytes.next()?];
+                if !digits.iter().all(u8::is_ascii_hexdigit) {
+                    return None;
+                }
+                u8::from_str_radix(std::str::from_utf8(&digits).ok()?, 16).ok()?
+            }
+            b => b,
+        };
+        if !(b' '..=b'~').contains(&b) {
+            return None;
+        }
+        out.push(char::from(b));
+    }
+    Some(out)
 }
 
 /// publicUrl.ts getPublicOrigin: the configured address, else the one the request came to. None
@@ -272,7 +297,16 @@ impl Catalog {
             .optional()
             .ok()?;
         let profile = active.unwrap_or(0);
-        if kept_by_node(conn, &asked.cache_key, profile, ctx.now_ms)? {
+        let kind = match asked.kind {
+            Kind::Movie => "movie",
+            Kind::Series => "series",
+        };
+        // Node lists local-library matches first; a search never reads content_cache.
+        let stays = match asked.search {
+            Some(_) => has_local_titles(conn, kind)?,
+            None => kept_by_node(conn, &asked.cache_key, profile, ctx.now_ms)?,
+        };
+        if stays {
             return None;
         }
         let change: i64 = conn
@@ -294,7 +328,24 @@ impl Catalog {
                 list
             }
         };
-        let items = list.page(file, (asked.page - 1) * PER_PAGE, PER_PAGE)?;
+        let offset = (asked.page - 1) * PER_PAGE;
+        let (total, items, categories) = match &asked.search {
+            None => (list.len(), list.page(file, offset, PER_PAGE)?, None),
+            Some(query) => {
+                let found = list.search(file, query)?;
+                let items = found
+                    .iter()
+                    .skip(offset)
+                    .take(PER_PAGE)
+                    .map(|&p| list.item(file, p))
+                    .collect::<Option<Vec<_>>>()?;
+                (
+                    found.len(),
+                    items,
+                    Some(category_titles(conn, kind, profile)?),
+                )
+            }
+        };
         let rules = self.rules.get(ctx.title_words);
         let page_ctx = PageCtx {
             origin: ctx.origin,
@@ -304,6 +355,7 @@ impl Catalog {
             profile_id: profile,
             rules: &rules,
             media_ids: &self.media_ids,
+            categories: categories.as_ref(),
         };
         let data = page_data(conn, asked.kind, &items, &page_ctx)?;
         Some(reply(
@@ -311,7 +363,7 @@ impl Catalog {
             format!(
                 r#"{{"success":true,"page":{},"pageAtaTime":1,"total_items":{},"actual_length":{PER_PAGE},"total_loaded":{},"data":[{}],"errors":false,"isPortal":{}}}"#,
                 asked.page,
-                list.len(),
+                total,
                 data.len(),
                 data.join(","),
                 ctx.is_portal,
@@ -329,6 +381,36 @@ fn open(path: &Path) -> rusqlite::Result<Connection> {
     conn.busy_timeout(Duration::from_secs(5))?;
     conn.execute_batch("PRAGMA cache_size=-4096; PRAGMA mmap_size=0;")?;
     Ok(conn)
+}
+
+/// Whether the local library has titles of this kind (library/catalog.ts localMovieList).
+fn has_local_titles(conn: &Connection, kind: &str) -> Option<bool> {
+    conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM local_items WHERE kind = ?1 AND missingSince IS NULL)",
+    )
+    .ok()?
+    .query_row([kind], |r| r.get(0))
+    .ok()
+}
+
+/// versionLabel.ts categoryNames for one kind: the profile's category titles by id.
+fn category_titles(conn: &Connection, kind: &str, profile: i64) -> Option<HashMap<String, String>> {
+    let mut statement = conn
+        .prepare_cached(
+            "SELECT id, title FROM genres WHERE type = ?1 AND profileId = ?2 ORDER BY rowid",
+        )
+        .ok()?;
+    let mut rows = statement.query(rusqlite::params![kind, profile]).ok()?;
+    let mut titles = HashMap::new();
+    while let Some(row) = rows.next().ok()? {
+        let id: String = row.get(0).ok()?;
+        let title: Option<String> = row.get(1).ok()?;
+        titles.insert(
+            crate::catalog_groups::strip_id(&id, kind).to_string(),
+            title.unwrap_or_default(),
+        );
+    }
+    Some(titles)
 }
 
 /// Whether Node would answer from content_cache (both routes read it before the "*" list).
@@ -386,6 +468,12 @@ mod tests {
             Some(12)
         );
         assert_eq!(page("category=*&search=&movieId=0"), Some(1));
+        let search = |q: &str| Asked::read("/api/v2/movies", Some(q)).unwrap().search;
+        assert_eq!(search("category=*&search="), None);
+        assert_eq!(
+            search("category=*&search=fast+%26%20furious").as_deref(),
+            Some("fast & furious")
+        );
         for q in [
             "category=10",
             "page=1",
@@ -393,7 +481,9 @@ mod tests {
             "category=*&page=01",
             "category=*&page=x",
             "category=*&page=",
-            "category=*&search=a",
+            "category=*&search=caf%C3%A9",
+            "category=*&search=a%0Ab",
+            "category=*&search=50%",
             "category=*&movieId=5",
             "category=*&page=1&page=2",
             "category=*&other=1",
@@ -543,7 +633,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&folder);
         }
         assert!(
-            answered >= 12 && left >= 4,
+            answered >= 24 && left >= 5,
             "{answered} answered, {left} left"
         );
     }

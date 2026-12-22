@@ -426,3 +426,19 @@ gen-catalog-route.ts records 23 requests over 4 states (plain, overrides, answer
 list changed) from Node's own routes behind its GET caching: 19 answered here, 4 left to Node.
 front.rs tests the route end to end. Node still loads the snapshot (search, Discover), so memory
 goes down only when those readers move.
+
+kiln jobs 1349 (rust-linux: 12.7 s, 78 MB written, warm) and 1344 (linux: 11.4 s, 25 MB written, 36 of
+55 test files run) passed; pushed to beta as b67bfff.
+
+## Phase 4, step 18: title search in Rust (2026-12-22)
+
+The same two routes with `search=`: views.ts searchPositions over the snapshot's packed index
+(catalog_search.rs), the overrides' effect on matches (hidden and moved out dropped, renames
+shown; the match is on the provider's name, as in Node), and `version_label` on each result
+(title_clean.rs version_label, with the category's title as the first word on the audio).
+AllList now keeps the raw order (search ranks ties by it) and the browse order over it.
+Left to Node: a query with characters outside ASCII (it needs Unicode NFKD), one over 200
+characters, and searches while the local library has titles of that kind (Node lists them first).
+
+Recorded: gen-catalog-search.ts (positions for each query), gen-version-label.ts (2,400 labels),
+and whole search answers in gen-catalog-route.ts.

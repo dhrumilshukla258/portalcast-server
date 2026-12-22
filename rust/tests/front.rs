@@ -994,8 +994,15 @@ fn a_tv_gets_its_pairing_code_here() {
         year.contains("cache-control: private, max-age=31536000, immutable"),
         "{year}"
     );
-    let search = ask("category=*&search=show");
-    assert!(search.contains("x-from: fake-node"), "{search}");
+    let search = ask("category=*&search=show%20103");
+    assert!(!search.contains("x-from: fake-node"), "{search}");
+    assert_eq!(
+        json_body(&search)["data"][0]["name"],
+        "Show 103",
+        "{search}"
+    );
+    let season = ask("category=*&movieId=101");
+    assert!(season.contains("x-from: fake-node"), "{season}");
     // With a query, or signed out: Node.
     let odd = exchange(
         front.port,

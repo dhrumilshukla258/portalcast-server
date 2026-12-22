@@ -16,7 +16,7 @@
 use crate::settings::js_trim;
 use regex::{Captures, Regex};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// JavaScript's `\s`.
 const JS_S: &str = r"[\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]";
@@ -487,6 +487,10 @@ fn compile(js: &str, ignore_case: bool) -> Regex {
 
 /// The patterns built from the lists (defaults, with one portal's changes).
 pub struct Rules {
+    aliases: HashMap<String, String>,
+    quality_re: Regex,
+    language_token_re: Regex,
+    sub_tag_re: Regex,
     short_codes: HashSet<String>,
     variant_re: Regex,
     tag_before: Regex,
@@ -521,21 +525,30 @@ impl Rules {
             )
             .collect();
 
-        // spelling -> language, in insertion order (a Map).
+        // spelling -> language, in insertion order (a Map): the order, and the language
+        // (a later set wins).
         let mut spellings: Vec<String> = Vec::new();
+        let mut aliases: HashMap<String, String> = HashMap::new();
         let removed_spellings: HashSet<String> = e.lang_remove.iter().map(lower_trim).collect();
-        for (_, list) in LANGUAGE_ALIASES {
+        for (canonical, list) in LANGUAGE_ALIASES {
             for alias in *list {
                 let a = alias.to_lowercase();
-                if !removed_spellings.contains(&a) && !spellings.contains(&a) {
-                    spellings.push(a);
+                if !removed_spellings.contains(&a) {
+                    if !spellings.contains(&a) {
+                        spellings.push(a.clone());
+                    }
+                    aliases.insert(a, canonical.to_string());
                 }
             }
         }
         for (spelling, language) in &e.lang_add {
             let s = collapse_ascii_spaces(&js_trim(spelling).to_lowercase());
-            if !s.is_empty() && !js_trim(language).is_empty() && !spellings.contains(&s) {
-                spellings.push(s);
+            let language = js_trim(language);
+            if !s.is_empty() && !language.is_empty() {
+                if !spellings.contains(&s) {
+                    spellings.push(s.clone());
+                }
+                aliases.insert(s, language.to_string());
             }
         }
         let spelling_res: Vec<String> = spellings.iter().map(|s| escape_js(s)).collect();
@@ -580,6 +593,13 @@ impl Rules {
             .collect();
 
         Rules {
+            aliases,
+            quality_re: compile(&format!(r"\b({})\b", alt(quality_tags)), true),
+            language_token_re: compile(&format!(r"\b({language_alternation})\b"), true),
+            sub_tag_re: compile(
+                &format!(r"\b({language_alternation})\s+Sub(?:bed|titled)?\b"),
+                true,
+            ),
             short_codes: spellings
                 .iter()
                 .filter(|a| js_len(a) <= 3)
@@ -690,6 +710,78 @@ impl Rules {
         } else {
             collapsed.to_string()
         }
+    }
+
+    /// The language a matched spelling stands for (the aliases Map, keyed by lowercase).
+    fn alias_of(&self, spelling: &str) -> Option<&str> {
+        self.aliases
+            .get(&spelling.to_lowercase())
+            .map(String::as_str)
+    }
+
+    /// titleClean.ts extractQualityTags: the distinct tags in `name`, as written, in order.
+    fn quality_tags(&self, name: &str) -> Vec<String> {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut tags = Vec::new();
+        for m in self.quality_re.find_iter(name) {
+            let tag = js_trim(m.as_str());
+            if seen.insert(tag.to_uppercase()) {
+                tags.push(tag.to_string());
+            }
+        }
+        tags
+    }
+
+    /// titleClean.ts extractLanguageInfo: (audio, subtitles).
+    fn language_info(&self, name: &str) -> (Option<&str>, Option<&str>) {
+        let sub = self.sub_tag_re.captures(name);
+        let subtitles = sub.as_ref().and_then(|c| self.alias_of(c.get(1)?.as_str()));
+        let remaining = match sub.as_ref().and_then(|c| c.get(0)) {
+            Some(m) => format!("{}{}", &name[..m.start()], &name[m.end()..]),
+            None => name.to_string(),
+        };
+        let audio = remaining
+            .rfind(['-', '(', '['])
+            .and_then(|i| self.language_token_re.captures(&remaining[i..]))
+            .and_then(|c| self.alias_of(c.get(1)?.as_str()));
+        (audio, subtitles)
+    }
+
+    /// versionLabel.ts iptvVersionLabel. None (left to Node) where this cannot match Node exactly.
+    pub fn version_label(
+        &self,
+        name: &str,
+        category: Option<&str>,
+        measured: Option<&str>,
+    ) -> Option<String> {
+        let odd = ['\u{17f}', '\u{212a}'];
+        if name.contains(odd) || category.is_some_and(|c| c.contains(odd)) {
+            return None;
+        }
+        let category = category.filter(|c| !c.is_empty());
+        let measured = measured.filter(|m| !m.is_empty());
+        let category_audio = category
+            .and_then(|c| self.language_token_re.captures(c))
+            .and_then(|c| self.alias_of(c.get(1)?.as_str()));
+        let (title_audio, subtitles) = self.language_info(name);
+        let audio = category_audio.or(title_audio);
+        let language = match (audio, subtitles) {
+            (Some(a), Some(s)) if a != s => Some(format!("{a} (+ {s} Subtitles)")),
+            (Some(a), _) => Some(a.to_string()),
+            (None, Some(s)) => Some(format!("Original Audio ({s} Subtitles)")),
+            (None, None) => None,
+        };
+        let tags = match measured {
+            Some(m) => vec![m.to_string()],
+            None => self.quality_tags(name),
+        };
+        let joined = tags.join(" ");
+        Some(match language {
+            Some(l) if tags.is_empty() => l,
+            Some(l) => format!("{l} {joined}"),
+            None if tags.is_empty() => name.to_string(),
+            None => joined,
+        })
     }
 
     /// shared.ts withTitleKey: (`title_key`, `clean_name`) for an item's name and its year
@@ -823,6 +915,35 @@ mod tests {
             }
         }
         assert!(checked > 1000, "only {checked} names checked");
+    }
+
+    #[test]
+    fn version_labels_are_made_as_node_makes_them() {
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/rust/tests/cases/version-label.json"
+        ))
+        .expect("recorded cases (npx tsx rust/tests/cases/gen-version-label.ts)");
+        let all: Value = serde_json::from_str(&text).expect("cases JSON");
+        let mut answered = 0;
+        for set in all["sets"].as_array().expect("sets") {
+            let edits = Edits::from_stamp(&set["edits"]).expect("edits apply");
+            let rules = Rules::new(edits.as_ref());
+            for case in set["cases"].as_array().expect("cases") {
+                let name = case[0].as_str().expect("name");
+                let got = rules.version_label(name, case[1].as_str(), case[2].as_str());
+                if let Some(label) = got {
+                    assert_eq!(
+                        label,
+                        case[3].as_str().expect("label"),
+                        "{case} ({})",
+                        set["label"]
+                    );
+                    answered += 1;
+                }
+            }
+        }
+        assert!(answered > 2000, "only {answered} labels answered");
     }
 
     #[test]

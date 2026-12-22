@@ -13,6 +13,7 @@ mod catalog_file;
 mod catalog_groups;
 mod catalog_page;
 mod catalog_route;
+mod catalog_search;
 mod client_ip;
 mod control;
 mod crypto;

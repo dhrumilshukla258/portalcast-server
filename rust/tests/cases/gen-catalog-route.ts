@@ -23,7 +23,7 @@ const LISTS: Record<string, unknown[]> = {
   vod_streams_12: [movie(60, "Hidden one")],
   series_list_20: Array.from({ length: 16 }, (_, i) => show(i + 101, `Show ${i + 101}`)),
 };
-const TABLES = ["config_profiles", "genres", "genre_overrides", "content_overrides", "content_cache", "catalog_changes", "xtream_cache", "content_meta", "media_info"];
+const TABLES = ["config_profiles", "genres", "genre_overrides", "content_overrides", "content_cache", "catalog_changes", "xtream_cache", "content_meta", "media_info", "local_items"];
 
 interface Ask { url: string; headers?: Record<string, string>; publicBaseUrl?: string; node?: boolean }
 const PLAIN: Ask[] = [
@@ -41,7 +41,14 @@ const PLAIN: Ask[] = [
   { url: "/api/v2/movies?category=*", publicBaseUrl: "https://set.example.invalid/base" },
   { url: "/api/v2/series?category=*" },
   { url: "/api/v2/series?category=*&page=2&v=VERSION" },
-  { url: "/api/v2/movies?category=*&search=film", node: true },
+  { url: "/api/v2/movies?category=*&search=film" },
+  { url: "/api/v2/movies?category=*&search=film&page=2&v=VERSION" },
+  { url: "/api/v2/movies?category=*&page=1&search=othr+4k" },
+  { url: "/api/v2/movies?category=*&page=1&search=Film%2012%20hindi" },
+  { url: "/api/v2/movies?category=*&page=1&search=hidden" },
+  { url: "/api/v2/movies?category=*&page=1&search=film&page=1", node: true },
+  { url: "/api/v2/series?category=*&page=1&search=show%20103" },
+  { url: "/api/v2/movies?category=*&search=caf%C3%A9", node: true },
   { url: "/api/v2/movies?category=10&page=1", node: true },
 ];
 
@@ -62,7 +69,7 @@ async function main() {
   await run("INSERT INTO config_profiles (id, name, isActive, config, createdAt, updatedAt) VALUES (1, 'P1', 1, '{}', ?, ?)", [AT, AT]);
   await ConfigProfile.update({ name: "touch" }, { where: { id: 99 } }); // clears the active-profile memo
   for (const [id, type] of [["1_movie_10", "movie"], ["1_movie_11", "movie"], ["1_movie_12", "movie"], ["1_movie_*", "movie"], ["1_series_20", "series"]]) {
-    await run("INSERT INTO genres (id, title, number, alias, censored, type, profileId, createdAt, updatedAt) VALUES (?, ?, 1, ?, 0, ?, 1, ?, ?)", [id, `T ${id}`, id, type, AT, AT]);
+    await run("INSERT INTO genres (id, title, number, alias, censored, type, profileId, createdAt, updatedAt) VALUES (?, ?, 1, ?, 0, ?, 1, ?, ?)", [id, ({ "1_movie_10": "Hindi | Dubbed", "1_series_20": "Tamil" } as Record<string, string>)[id] ?? `T ${id}`, id, type, AT, AT]);
   }
   await Genre.update({ title: "touch" }, { where: { id: "none" } }); // clears the genres memo
   await GenreOverride.create({ genre_key: "p1:movie_12", hidden: true } as any);
@@ -124,7 +131,7 @@ async function main() {
 
   await ContentOverride.create({ item_key: "movie_2", item_type: "movie", display_name: "Renamed", hidden: false } as any);
   await ContentOverride.create({ item_key: "movie_3", item_type: "movie", hidden: true } as any);
-  await record("overrides", [{ url: "/api/v2/movies?category=*" }, { url: "/api/v2/movies?category=*&page=2" }]);
+  await record("overrides", [{ url: "/api/v2/movies?category=*" }, { url: "/api/v2/movies?category=*&page=2" }, { url: "/api/v2/movies?category=*&search=film" }, { url: "/api/v2/movies?category=*&search=renamed" }]);
 
   // Answers Node kept for the same query: a live one is Node's, an old one is not used.
   const kept = (page: string, ms: number) => ContentCache.create({ cacheKey: generateCacheKey("movies", { page, category: "*" }), profileId: 1, response: { kept: page }, expiresAt: new Date(nowMs + ms) } as any);
@@ -136,6 +143,10 @@ async function main() {
 
   await xtreamCache.set("vod_streams_11", [movie(90, "New one")]);
   await record("list changed", [{ url: "/api/v2/movies?category=*&page=3", node: true }, { url: "/api/v2/series?category=*" }]);
+
+  // A local-library title: its matches come first in Node's searches.
+  await run("INSERT INTO local_items (libraryId, kind, root, relPath, name, year, createdAt, updatedAt) VALUES (1, 'movie', '/m', 'Film.mkv', 'Film at home', '2020', ?, ?)", [AT, AT]);
+  await record("local titles", [{ url: "/api/v2/movies?category=*&search=film", node: true }, { url: "/api/v2/series?category=*&search=show" }]);
 
   fs.writeFileSync(path.join(here, "catalog-route.json"), JSON.stringify({ secret: SECRET, file, catalogVersion, nowMs, states }) + "\n");
   console.log(`${file}: ${fs.statSync(path.join(dir, file)).size} bytes; ${states.length} states; catalog-route.json: ${fs.statSync(path.join(here, "catalog-route.json")).size} bytes`);
