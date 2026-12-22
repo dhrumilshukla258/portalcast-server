@@ -113,7 +113,54 @@ fn kind_name(kind: Kind) -> &'static str {
     }
 }
 
+/// The lists of a message without the times they were fetched.
+fn charts_content(message: &Value) -> Value {
+    let countries: serde_json::Map<String, Value> = message["countries"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(c, v)| (c.clone(), v["lists"].clone()))
+        .collect();
+    json!({ "netflix": message["netflix"]["lists"], "countries": countries, "onAir": message["onAir"]["list"] })
+}
+
+/// One write of the kept file at a time.
+static KEEPING: Mutex<()> = Mutex::new(());
+
+fn kind_of(name: &str) -> Option<Kind> {
+    match name {
+        "movie" => Some(Kind::Movie),
+        "series" => Some(Kind::Series),
+        _ => None,
+    }
+}
+
 impl Chart {
+    /// What `wire` wrote; None for anything else.
+    fn from_wire(v: &Value) -> Option<Chart> {
+        let pairs = |name: &str| -> Option<Vec<(Kind, &Value)>> {
+            v[name]
+                .as_array()?
+                .iter()
+                .map(|p| Some((kind_of(p[0].as_str()?)?, &p[1])))
+                .collect()
+        };
+        let tmdb = pairs("tmdb")?
+            .into_iter()
+            .map(|(k, id)| Some((k, u32::try_from(id.as_u64()?).ok()?)))
+            .collect::<Option<Vec<_>>>()?;
+        let names = pairs("names")?
+            .into_iter()
+            .map(|(k, n)| Some((k, n.as_str()?.to_string())))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Chart {
+            key: v["key"].as_str()?.to_string(),
+            title: v["title"].as_str()?.to_string(),
+            tmdb,
+            names,
+        })
+    }
+
     /// homeOnline.ts wireChart.
     fn wire(&self) -> Value {
         let tmdb: Vec<Value> = self
@@ -304,6 +351,8 @@ type Ids = (Vec<u32>, Vec<u32>);
 #[derive(Default)]
 struct Trending {
     shown: Option<(u64, Option<Ids>)>,
+    /// `shown` came from the file kept by the last run: it stays while a new one is fetched.
+    restored: bool,
     running: Option<u64>,
 }
 
@@ -320,6 +369,10 @@ struct State {
     sent: Option<String>,
     sent_charts: Option<String>,
     sent_trending: Option<u64>,
+    /// What those two stood for when they were last set: Home's version moves only when the lists
+    /// themselves differ, not when a fetch brings the same ones again.
+    sent_trending_value: Option<Value>,
+    sent_charts_value: Option<Value>,
     /// homeOnline.ts createRefresher.
     failures: HashMap<String, (u32, u64)>,
     refreshing: HashSet<String>,
@@ -443,6 +496,9 @@ pub struct Parts {
     pub database: PathBuf,
     pub config: Arc<dyn Fn() -> Config + Send + Sync>,
     pub clock: Clock,
+    /// Where the last good lists are kept (Node keeps none: after a restart its first Home waits
+    /// for TMDB). Read at `start`, written whenever what Home is given changes. None: not kept.
+    pub keep: Option<PathBuf>,
 }
 
 pub struct OnlineLists {
@@ -452,6 +508,9 @@ pub struct OnlineLists {
     database: PathBuf,
     config: Arc<dyn Fn() -> Config + Send + Sync>,
     clock: Clock,
+    keep: Option<PathBuf>,
+    /// How long `want` waits for trending; a field so a test can shorten it.
+    wanted_wait: Duration,
     /// The most bytes of Netflix's file (packed or not); a field so a test can lower it.
     netflix_max: usize,
     state: Mutex<State>,
@@ -482,6 +541,8 @@ impl OnlineLists {
             database: parts.database,
             config: parts.config,
             clock: parts.clock,
+            keep: parts.keep,
+            wanted_wait: WANTED_WAIT,
             netflix_max: NETFLIX_MAX,
             state: Mutex::default(),
             changed: watch::channel(0).0,
@@ -499,6 +560,8 @@ impl OnlineLists {
     /// Publishes now and whenever a list changes (every second, as homeOnline.ts looks), and keeps
     /// the lists fresh (every minute).
     pub fn start(self: &Arc<Self>) {
+        self.restore();
+        self.publish();
         let me = self.clone();
         tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_secs(1));
@@ -539,9 +602,122 @@ impl OnlineLists {
         let trending = state.trending_at().unwrap_or(0);
         self.slot.set(online);
         state.sent = Some(stamp);
-        state.sent_charts = Some(live);
-        state.sent_trending = Some(trending);
+        let (trending_value, charts_value) = (
+            message["trending"]["value"].clone(),
+            charts_content(&message),
+        );
+        if state.sent_charts_value.as_ref() != Some(&charts_value) {
+            state.sent_charts = Some(live);
+            state.sent_charts_value = Some(charts_value);
+        }
+        if state.sent_trending_value.as_ref() != Some(&trending_value) {
+            state.sent_trending = Some(trending);
+            state.sent_trending_value = Some(trending_value);
+        }
+        drop(state);
+        self.keep_message(&message);
         true
+    }
+
+    /// Writes the message Home was given beside the database, for the next start (a file then a
+    /// rename, so a stop in the middle leaves the old one). Nothing is written for an empty one.
+    fn keep_message(&self, message: &Value) {
+        let Some(path) = self.keep.clone() else {
+            return;
+        };
+        let empty = ["trending", "netflix", "onAir"]
+            .iter()
+            .all(|k| message[*k].is_null())
+            && message["countries"]
+                .as_object()
+                .is_none_or(|c| c.is_empty());
+        if empty {
+            return;
+        }
+        let text = message.to_string();
+        let write = move || {
+            let _one = locked(&KEEPING);
+            let tmp = path.with_extension("tmp");
+            if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                handle.spawn_blocking(write);
+            }
+            Err(_) => write(),
+        }
+    }
+
+    /// Takes the lists kept by the last run, when nothing is held yet. They are as old as they were:
+    /// each source is fetched again when its TTL says so, and until then Home has them at once.
+    /// True when some were taken.
+    pub fn restore(&self) -> bool {
+        let Some(path) = &self.keep else {
+            return false;
+        };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return false;
+        };
+        let Ok(message) = serde_json::from_str::<Value>(&text) else {
+            return false;
+        };
+        let mut state = locked(&self.state);
+        if state.trending.shown.is_some() || state.netflix.at > 0 || !state.countries.is_empty() {
+            return false;
+        }
+        let at_of = |v: &Value| v["at"].as_u64().filter(|at| *at > 0);
+        let mut any = false;
+        let ids = |v: &Value| -> Option<Vec<u32>> {
+            v.as_array()?
+                .iter()
+                .map(|n| u32::try_from(n.as_u64()?).ok())
+                .collect()
+        };
+        if let (Some(at), Some(movie), Some(series)) = (
+            at_of(&message["trending"]),
+            ids(&message["trending"]["value"]["movie"]),
+            ids(&message["trending"]["value"]["series"]),
+        ) {
+            state.trending.shown = Some((at, Some((movie, series))));
+            state.trending.restored = true;
+            any = true;
+        }
+        if let Some(at) = at_of(&message["netflix"])
+            && let Some(lists) = message["netflix"]["lists"].as_object()
+        {
+            let charts: Option<Netflix> = lists
+                .iter()
+                .map(|(c, v)| Chart::from_wire(v).map(|chart| (c.clone(), chart)))
+                .collect();
+            if let Some(charts) = charts.filter(|c| !c.is_empty()) {
+                state.netflix.at = at;
+                state.netflix.value = Some(Arc::new(charts));
+                any = true;
+            }
+        }
+        for (country, v) in message["countries"].as_object().into_iter().flatten() {
+            let charts: Option<Vec<Chart>> = v["lists"]
+                .as_array()
+                .and_then(|l| l.iter().map(Chart::from_wire).collect());
+            if let (Some(at), Some(charts)) = (at_of(v), charts.filter(|c| !c.is_empty())) {
+                let entry = state.country(country);
+                entry.at = at;
+                entry.value = Some(Arc::new(charts));
+                state.asked.insert(country.clone(), at);
+                any = true;
+            }
+        }
+        if let (Some(at), Some(chart)) = (
+            at_of(&message["onAir"]),
+            Chart::from_wire(&message["onAir"]["list"]),
+        ) {
+            state.on_air.at = at;
+            state.on_air.value = Some(Arc::new(chart));
+            any = true;
+        }
+        any
     }
 
     /// The message `publish` would give now (infra/homeOnline.ts currentHomeOnline, with goAhead).
@@ -580,7 +756,7 @@ impl OnlineLists {
             .collect();
         self.charts_for(&wanted);
         self.ensure_trending();
-        self.settled(WANTED_WAIT).await;
+        self.settled(self.wanted_wait).await;
         self.publish();
         let state = locked(&self.state);
         state.trending.shown.is_some() && state.sent.is_some()
@@ -626,12 +802,16 @@ impl OnlineLists {
             {
                 return;
             }
-            state.trending.shown = None;
+            let keep = state.trending.restored;
+            if !keep {
+                state.trending.shown = None;
+            }
             state.trending.running = Some(now);
         }
+        let restore = locked(&self.state).trending.restored;
         let me = self.clone();
         tokio::spawn(async move {
-            me.fetch_trending(now, false).await;
+            me.fetch_trending(now, restore).await;
         });
     }
 
@@ -652,6 +832,7 @@ impl OnlineLists {
         {
             let mut state = locked(&self.state);
             state.trending.running = None;
+            state.trending.restored = false;
             let kept_old = matches!(&state.trending.shown, Some((_, Some(_))));
             match value {
                 Ok(list) if list.is_some() || !(restore && kept_old) => {
@@ -1231,5 +1412,406 @@ mod tests {
     fn the_key_is_not_in_the_config_debug() {
         let key = crate::tmdb_http::Key::new("secret-of-this-test").unwrap();
         assert!(!format!("{key:?}").contains("secret-of-this-test"));
+    }
+}
+
+/// The fetch loops against stand-in sites on this machine, with a clock moved by hand.
+#[cfg(test)]
+mod fetch_tests {
+    use super::*;
+    use crate::image_cache::tests::TempFolder;
+    use crate::subtitles::tests::Stub;
+    use crate::tmdb_http::stand_in_with;
+    use crate::upstream::Limits;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Instant;
+
+    const T0: u64 = 1_797_940_800_000;
+    const HOUR: u64 = 3_600_000;
+    const MOVIES: &str = "api.themoviedb.org/3/trending/movie/week";
+    const SERIES: &str = "api.themoviedb.org/3/trending/tv/week";
+    const AIR: &str = "api.themoviedb.org/3/tv/on_the_air";
+    const CINEMA: &str = "api.themoviedb.org/3/movie/now_playing";
+    const NETFLIX: &str = "www.netflix.com/tudum/top10/data/all-weeks-countries.tsv";
+    const FILE: &str =
+        "country_iso2\tweek\tcategory\tshow_title\nIN\tw1\tFilms\tA\nIN\tw1\tTV\tB\n";
+
+    struct Rig {
+        lists: Arc<OnlineLists>,
+        stub: Arc<Stub>,
+        clock: Arc<AtomicU64>,
+        slot: Arc<OnlineSlot>,
+        dir: TempFolder,
+    }
+
+    fn ids(list: &[u32]) -> Value {
+        let results: Vec<Value> = list.iter().map(|id| json!({ "id": id })).collect();
+        json!({ "text": json!({ "results": results, "total_pages": 1 }).to_string() })
+    }
+
+    fn good() -> Value {
+        json!({
+            MOVIES: ids(&[1, 2, 3]), SERIES: ids(&[4, 5]), AIR: ids(&[6]), CINEMA: ids(&[7, 8]),
+            NETFLIX: { "text": FILE },
+        })
+    }
+
+    fn rate_limited() -> Value {
+        json!({ "status": 429, "text": "slow down", "headers": { "retry-after": "1" } })
+    }
+
+    async fn rig(name: &str, tweak: impl FnOnce(&mut OnlineLists)) -> Rig {
+        let dir = TempFolder::new(name);
+        let database = dir.0.join("db.sqlite");
+        let conn = rusqlite::Connection::open(&database).unwrap();
+        conn.execute_batch(include_str!("../schema/schema.sql"))
+            .unwrap();
+        drop(conn);
+        let (stub, port) = Stub::start().await;
+        stub.show(good());
+        let limits = Limits {
+            first_byte: Duration::from_millis(800),
+            silent: Duration::from_millis(800),
+            ..LIMITS
+        };
+        let upstream = stand_in_with(port, &["api.themoviedb.org", "www.netflix.com"], limits);
+        let clock = Arc::new(AtomicU64::new(T0));
+        let (c, slot) = (clock.clone(), Arc::new(OnlineSlot::default()));
+        let key = Key::new("a-key-of-this-test");
+        let mut lists = OnlineLists::make(Parts {
+            upstream,
+            slot: slot.clone(),
+            database,
+            config: Arc::new(move || Config {
+                tmdb_key: key.clone(),
+                chart_country: "US".into(),
+                tz_offset_min: 0,
+            }),
+            clock: Arc::new(move || c.load(Ordering::SeqCst)),
+            keep: Some(dir.0.join("online-lists.json")),
+        });
+        tweak(&mut lists);
+        Rig {
+            lists: Arc::new(lists),
+            stub,
+            clock,
+            slot,
+            dir,
+        }
+    }
+
+    async fn until(what: &str, f: impl Fn() -> bool) {
+        for _ in 0..300 {
+            if f() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{what}");
+    }
+
+    async fn all_loaded(r: &Rig) {
+        let l = r.lists.clone();
+        until("the lists load", move || {
+            let m = l.message_now();
+            m["netflix"]["at"].is_u64()
+                && m["onAir"]["at"].is_u64()
+                && m["countries"]["IN"]["at"].is_u64()
+                && m["trending"]["value"].is_object()
+        })
+        .await;
+    }
+
+    fn page1(stub: &Stub, base: &str) -> usize {
+        stub.times(&format!("{base}?language=en-US&page=1"))
+    }
+
+    fn make_active(r: &Rig) {
+        let conn = rusqlite::Connection::open(r.dir.0.join("db.sqlite")).unwrap();
+        let when = crate::time::sequelize_date(T0);
+        conn.execute(
+            "INSERT INTO users (email, lastLogin, createdAt, updatedAt) VALUES ('a@b.invalid', ?1, ?1, ?1)",
+            [&when],
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn good_answers_reach_home_with_their_stamps() {
+        let r = rig("good", |_| {}).await;
+        assert!(r.lists.want(&["IN".to_string()]).await);
+        all_loaded(&r).await;
+        let m = r.lists.message_now();
+        assert_eq!(m["trending"]["value"]["movie"], json!([1, 2, 3]));
+        assert_eq!(m["countries"]["IN"]["lists"][0]["key"], "cinema:IN");
+        assert_eq!(
+            m["netflix"]["lists"]["IN"]["names"],
+            json!([["movie", "A"], ["series", "B"]])
+        );
+        r.lists.publish();
+        assert!(r.slot.get().is_some());
+        assert_eq!(r.lists.trending_stamp(), T0.to_string());
+        assert_eq!(r.lists.charts_stamp(), format!("{T0}.{T0}.{T0}"));
+    }
+
+    #[tokio::test]
+    async fn many_askers_cause_one_fetch() {
+        let r = rig("many", |_| {}).await;
+        let asks: Vec<_> = (0..10)
+            .map(|_| {
+                let l = r.lists.clone();
+                tokio::spawn(async move { l.want(&["IN".to_string()]).await })
+            })
+            .collect();
+        for a in asks {
+            assert!(a.await.unwrap());
+        }
+        all_loaded(&r).await;
+        assert_eq!(page1(&r.stub, MOVIES), 1);
+        assert_eq!(page1(&r.stub, SERIES), 1);
+        assert_eq!(
+            r.stub
+                .times("/3/movie/now_playing?language=en-US&region=IN&page=1"),
+            1
+        );
+        assert_eq!(r.stub.times("all-weeks-countries.tsv"), 1);
+    }
+
+    #[tokio::test]
+    async fn want_waits_at_most_its_time_for_trending() {
+        let r = rig("slow", |l| l.wanted_wait = Duration::from_millis(300)).await;
+        r.stub
+            .show(json!({ MOVIES: { "wait": 600, "text": ids(&[1])["text"] }, SERIES: ids(&[2]) }));
+        let began = Instant::now();
+        assert!(!r.lists.want(&["IN".to_string()]).await);
+        assert!(began.elapsed() < Duration::from_millis(1200));
+        // The fetch goes on, and Home has it once it comes.
+        let l = r.lists.clone();
+        until("trending arrives", move || {
+            l.message_now()["trending"]["value"].is_object()
+        })
+        .await;
+        assert!(r.lists.want(&["IN".to_string()]).await);
+    }
+
+    #[tokio::test]
+    async fn bad_answers_leave_no_list_and_are_asked_once() {
+        for (name, page) in [
+            ("429 with Retry-After", rate_limited()),
+            ("429 without", json!({ "status": 429, "text": "slow down" })),
+            ("cut off", json!({ "frame": "none" })),
+            ("never answers", json!({ "wait": 5000, "text": FILE })),
+            ("too large", json!({ "n": 2000 })),
+            (
+                "packed wrongly",
+                json!({ "text": FILE, "headers": { "content-encoding": "gzip" } }),
+            ),
+        ] {
+            let r = rig("bad", |l| l.netflix_max = 1000).await;
+            r.stub.show(json!({ NETFLIX: page, MOVIES: rate_limited(), SERIES: rate_limited(), AIR: rate_limited() }));
+            assert!(r.lists.want(&["IN".to_string()]).await, "{name}");
+            let l = r.lists.clone();
+            until(name, move || {
+                let m = l.message_now();
+                m["netflix"]["at"].is_u64()
+                    && m["onAir"]["at"].is_u64()
+                    && m["countries"]["IN"]["at"].is_u64()
+            })
+            .await;
+            let m = r.lists.message_now();
+            assert!(
+                m["netflix"]["lists"].as_object().unwrap().is_empty(),
+                "{name}"
+            );
+            assert!(
+                m["countries"]["IN"]["lists"].as_array().unwrap().is_empty(),
+                "{name}"
+            );
+            assert!(m["onAir"]["list"].is_null(), "{name}");
+            assert_eq!(r.stub.times("all-weeks-countries.tsv"), 1, "{name}");
+            assert_eq!(page1(&r.stub, AIR), 1, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_packed_file_is_read() {
+        let r = rig("packed", |_| {}).await;
+        r.stub.show(json!({ NETFLIX: { "text": FILE, "gzip": true }, MOVIES: ids(&[1]), SERIES: ids(&[2]) }));
+        r.lists.want(&[]).await;
+        let l = r.lists.clone();
+        until("netflix", move || {
+            l.message_now()["netflix"]["lists"]["IN"].is_object()
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn nothing_is_asked_without_a_key_and_nothing_when_left_to_node() {
+        let none = |l: &mut OnlineLists| {
+            let was = l.config.clone();
+            l.config = Arc::new(move || Config {
+                tmdb_key: None,
+                ..was()
+            });
+        };
+        let r = rig("nokey", none).await;
+        assert!(r.lists.want(&["IN".to_string()]).await);
+        let asked = page1(&r.stub, MOVIES) + page1(&r.stub, SERIES) + page1(&r.stub, AIR);
+        assert_eq!(asked, 0);
+        assert!(r.lists.message_now()["trending"]["value"].is_null());
+        assert!(!allowed(true));
+        let parts = |dir: &TempFolder| Parts {
+            upstream: outbound(),
+            slot: Arc::default(),
+            database: dir.0.join("x"),
+            config: Arc::new(|| Config {
+                tmdb_key: None,
+                chart_country: "US".into(),
+                tz_offset_min: 0,
+            }),
+            clock: Arc::new(|| T0),
+            keep: None,
+        };
+        assert!(OnlineLists::new(parts(&r.dir), true).is_none());
+    }
+
+    #[tokio::test]
+    async fn the_same_list_again_leaves_home_s_version_alone() {
+        let r = rig("same", |_| {}).await;
+        r.lists.want(&["IN".to_string()]).await;
+        all_loaded(&r).await;
+        r.lists.publish();
+        let (t, c) = (r.lists.trending_stamp(), r.lists.charts_stamp());
+        r.clock.store(T0 + 6 * HOUR, Ordering::SeqCst);
+        assert!(r.lists.refresh_trending().await);
+        assert!(r.lists.refresh_netflix().await);
+        assert!(r.lists.refresh_on_air().await);
+        assert!(r.lists.refresh_country("IN").await);
+        r.lists.publish();
+        // The lists were fetched again (their times moved), Home's version did not.
+        assert_eq!(r.lists.message_now()["trending"]["at"], T0 + 6 * HOUR);
+        assert_eq!((r.lists.trending_stamp(), r.lists.charts_stamp()), (t, c));
+        // A different list moves it.
+        r.stub
+            .show(json!({ MOVIES: ids(&[9]), SERIES: ids(&[4, 5]) }));
+        assert!(r.lists.refresh_trending().await);
+        r.lists.publish();
+        assert_eq!(r.lists.trending_stamp(), (T0 + 6 * HOUR).to_string());
+    }
+
+    #[tokio::test]
+    async fn a_failed_refresh_keeps_the_old_lists() {
+        let r = rig("keep", |_| {}).await;
+        r.lists.want(&["IN".to_string()]).await;
+        all_loaded(&r).await;
+        let before = r.lists.message_now();
+        r.clock.store(T0 + 30 * HOUR, Ordering::SeqCst);
+        r.stub.show(json!({ MOVIES: rate_limited(), SERIES: rate_limited(), AIR: rate_limited(), CINEMA: rate_limited(), NETFLIX: rate_limited() }));
+        assert!(!r.lists.refresh_trending().await);
+        assert!(!r.lists.refresh_netflix().await);
+        assert!(!r.lists.refresh_on_air().await);
+        assert!(!r.lists.refresh_country("IN").await);
+        let after = r.lists.message_now();
+        assert_eq!(after["trending"], before["trending"]);
+        assert_eq!(after["netflix"], before["netflix"]);
+        assert_eq!(after["countries"], before["countries"]);
+        assert_eq!(after["onAir"], before["onAir"]);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_refreshed_while_nobody_is_active() {
+        let r = rig("idle", |_| {}).await;
+        r.lists.want(&["IN".to_string()]).await;
+        all_loaded(&r).await;
+        r.clock.store(T0 + 20 * HOUR, Ordering::SeqCst);
+        r.lists.refresh_due().await;
+        assert_eq!(page1(&r.stub, MOVIES), 1);
+        assert_eq!(r.stub.times("all-weeks-countries.tsv"), 1);
+    }
+
+    #[tokio::test]
+    async fn refreshes_come_at_90_percent_and_back_off_after_failures() {
+        let r = rig("backoff", |_| {}).await;
+        make_active(&r);
+        r.lists.want(&["IN".to_string()]).await;
+        all_loaded(&r).await;
+        let due = T0 + 6 * HOUR * 9 / 10;
+        r.clock.store(due - 1, Ordering::SeqCst);
+        r.lists.refresh_due().await;
+        assert_eq!(page1(&r.stub, MOVIES), 1, "not yet at 90 %");
+        r.stub
+            .show(json!({ MOVIES: rate_limited(), SERIES: rate_limited() }));
+        let mut asked = Vec::new();
+        for minute in [0u64, 1, 14, 15, 16, 44, 45, 46, 104, 105] {
+            r.clock.store(due + minute * 60_000, Ordering::SeqCst);
+            r.lists.refresh_due().await;
+            asked.push(page1(&r.stub, MOVIES));
+        }
+        // Tries at 0, 15 (15 min after), 45 (30 after that), 105 (60 after that).
+        assert_eq!(asked, [1, 1, 1, 2, 2, 2, 3, 3, 3, 4]);
+        // An answer ends the back-off and moves the time.
+        r.stub.show(json!({ MOVIES: ids(&[1]), SERIES: ids(&[2]) }));
+        r.clock.store(due + 226 * 60_000, Ordering::SeqCst);
+        r.lists.refresh_due().await;
+        assert_eq!(r.lists.message_now()["trending"]["at"], due + 226 * 60_000);
+    }
+
+    #[tokio::test]
+    async fn a_country_nobody_asked_for_in_7_days_is_dropped() {
+        let r = rig("drop", |_| {}).await;
+        r.lists.want(&["IN".to_string()]).await;
+        all_loaded(&r).await;
+        r.clock.store(T0 + 8 * 24 * HOUR, Ordering::SeqCst);
+        r.lists.refresh_due().await;
+        assert!(
+            r.lists.message_now()["countries"]
+                .as_object()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_last_lists_come_back_after_a_restart() {
+        let r = rig("restart", |_| {}).await;
+        r.lists.want(&["IN".to_string()]).await;
+        all_loaded(&r).await;
+        r.lists.publish();
+        let file = r.dir.0.join("online-lists.json");
+        let before = r.lists.message_now();
+        let (f, b) = (file.clone(), before.clone());
+        until("the file is written", move || {
+            let text = std::fs::read_to_string(&f).ok();
+            text.and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .as_ref()
+                == Some(&b)
+        })
+        .await;
+        // A new run: the same file, a stand-in that answers slowly.
+        let again = rig("restart2", |l| l.keep = Some(file.clone())).await;
+        again.stub.show(json!({ MOVIES: { "wait": 600, "text": ids(&[1, 2, 3])["text"] }, SERIES: ids(&[4, 5]) }));
+        assert!(again.lists.restore());
+        again.lists.publish();
+        assert!(again.slot.get().is_some());
+        let m = again.lists.message_now();
+        assert_eq!(m["trending"], before["trending"]);
+        assert_eq!(m["netflix"], before["netflix"]);
+        assert_eq!(m["countries"], before["countries"]);
+        assert_eq!(m["onAir"], before["onAir"]);
+        assert_eq!(again.lists.trending_stamp(), r.lists.trending_stamp());
+        assert_eq!(again.lists.charts_stamp(), r.lists.charts_stamp());
+        // Past its TTL it is fetched again, and stays on show meanwhile.
+        again.clock.store(T0 + 7 * HOUR, Ordering::SeqCst);
+        again.lists.ensure_trending();
+        assert!(again.lists.message_now()["trending"]["value"].is_object());
+        let l = again.lists.clone();
+        until("fetched again", move || {
+            l.message_now()["trending"]["at"] == T0 + 7 * HOUR
+        })
+        .await;
+        // A file that is not ours gives nothing.
+        std::fs::write(&file, "{ not json").unwrap();
+        let broken = rig("restart3", |l| l.keep = Some(file.clone())).await;
+        assert!(!broken.lists.restore());
     }
 }

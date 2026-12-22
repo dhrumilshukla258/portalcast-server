@@ -831,3 +831,140 @@ mod tests {
         );
     }
 }
+
+/// The fetch loop against stand-in sites on this machine, with a clock moved by hand.
+#[cfg(test)]
+mod fetch_tests {
+    use super::*;
+    use crate::subtitles::tests::Stub;
+    use crate::tmdb_http::stand_in_with;
+    use crate::upstream::Limits;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    const T0: u64 = 1_797_940_800_000;
+    const DAY: u64 = 86_400_000;
+    const PAGE: &str = "sporting-events.org/data/premier-league.json";
+
+    struct Rig {
+        fetch: Arc<SportsFetch>,
+        stub: Arc<Stub>,
+        clock: Arc<AtomicU64>,
+        given: Arc<AtomicUsize>,
+    }
+
+    fn file() -> Value {
+        let event = json!({ "fixture": "A v B", "date_utc": "2026-12-25", "time_utc": "15:00", "match": 1 });
+        json!({ "text": json!({ "competition": "Premier League", "events": [event] }).to_string() })
+    }
+
+    async fn rig() -> Rig {
+        let (stub, port) = Stub::start().await;
+        stub.show(json!({ PAGE: file() }));
+        let limits = Limits {
+            first_byte: Duration::from_millis(800),
+            silent: Duration::from_millis(800),
+            ..crate::tmdb_http::LIMITS
+        };
+        let clock = Arc::new(AtomicU64::new(T0));
+        let (c, given) = (clock.clone(), Arc::new(AtomicUsize::new(0)));
+        let g = given.clone();
+        let fetch = SportsFetch::make(Parts {
+            upstream: stand_in_with(port, &["sporting-events.org"], limits),
+            database: PathBuf::from("no-such-file.sqlite"),
+            leagues: Arc::new(Vec::new),
+            skip: Arc::new(Vec::new),
+            sink: Arc::new(move |_| {
+                g.fetch_add(1, Ordering::SeqCst);
+            }),
+            clock: Arc::new(move || c.load(Ordering::SeqCst)),
+            gap: Duration::ZERO,
+        });
+        Rig {
+            fetch: Arc::new(fetch),
+            stub,
+            clock,
+            given,
+        }
+    }
+
+    fn slugs() -> Vec<String> {
+        vec!["premier-league".to_string()]
+    }
+
+    #[tokio::test]
+    async fn a_good_file_is_loaded_once_for_many_askers_and_given_to_sports() {
+        let r = rig().await;
+        let asks: Vec<_> = (0..10)
+            .map(|_| {
+                let f = r.fetch.clone();
+                tokio::spawn(async move { f.note_wanted(&slugs()).await })
+            })
+            .collect();
+        for a in asks {
+            a.await.unwrap();
+        }
+        assert_eq!(r.stub.times(PAGE), 1);
+        assert!(r.fetch.publish(true));
+        assert_eq!(r.given.load(Ordering::SeqCst), 1);
+        // Nothing new: nothing given again, nothing asked again.
+        assert!(!r.fetch.publish(false));
+        r.fetch.note_wanted(&slugs()).await;
+        assert_eq!(r.stub.times(PAGE), 1);
+        let held = locked(&r.fetch.state);
+        assert_eq!(held.leagues[0].games.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn bad_answers_give_no_league_and_are_asked_once() {
+        for (name, page) in [
+            (
+                "429 with Retry-After",
+                json!({ "status": 429, "text": "x", "headers": { "retry-after": "1" } }),
+            ),
+            ("429 without", json!({ "status": 429, "text": "x" })),
+            ("cut off", json!({ "frame": "none" })),
+            ("never answers", json!({ "wait": 5000, "text": "{}" })),
+            ("too large", json!({ "n": MAX_BYTES + 1 })),
+            ("not fixtures", json!({ "text": "{\"events\": 5}" })),
+        ] {
+            let r = rig().await;
+            r.stub.show(json!({ PAGE: page }));
+            r.fetch.note_wanted(&slugs()).await;
+            assert_eq!(r.stub.times(PAGE), 1, "{name}");
+            assert!(locked(&r.fetch.state).leagues.is_empty(), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_changed_setting_loads_again_and_the_hourly_job_waits_for_use() {
+        let r = rig().await;
+        r.fetch.note_wanted(&slugs()).await;
+        r.fetch.settings_changed();
+        r.fetch.note_wanted(&slugs()).await;
+        assert_eq!(r.stub.times(PAGE), 2);
+        // Four days on, nobody has opened Sports: the hourly job loads nothing.
+        r.clock.store(T0 + 4 * DAY, Ordering::SeqCst);
+        assert!(r.fetch.refresh().await.starts_with("skipped"));
+        assert_eq!(r.stub.times(PAGE), 2);
+        // Opened a day ago: it loads.
+        r.clock.store(T0 + DAY, Ordering::SeqCst);
+        assert_eq!(r.fetch.refresh().await, "loaded");
+        assert_eq!(r.stub.times(PAGE), 3);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_fetched_when_left_to_node() {
+        let r = rig().await;
+        let parts = Parts {
+            upstream: r.fetch.upstream.clone(),
+            database: PathBuf::from("x"),
+            leagues: Arc::new(Vec::new),
+            skip: Arc::new(Vec::new),
+            sink: Arc::new(|_| {}),
+            clock: Arc::new(|| T0),
+            gap: Duration::ZERO,
+        };
+        assert!(SportsFetch::new(parts, true).is_none());
+        assert_eq!(r.stub.times(PAGE), 0);
+    }
+}
