@@ -5,7 +5,8 @@
 //! Refusals (401, 403, no token in a proper answer) wait 30 s, twice as long each time, up to 30 min; a
 //! blocked account the longest at once. A portal that is away (no connection, 5xx, a maintenance page)
 //! waits 30 s, 1 min, then 2 min at most: nobody is to be kept out long after it is back. A success ends
-//! it, and an admin's action.
+//! it, and an admin's action. It holds over a restart (`Kept`): a server that starts again and again must
+//! not sign in each time.
 
 #![allow(dead_code)] // wired by the lead
 
@@ -25,8 +26,20 @@ pub enum Failure {
     Away,
 }
 
+/// A brake as it is kept over a restart: `until` is the wall clock's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    pub refusals: u32,
+    pub absences: u32,
+    pub until: u64,
+    pub is_away: bool,
+}
+
+/// Longer than any wait there is: the clock on the wall was set.
+const NO_WAIT_MS: u64 = 25 * 3600 * 1000;
+
 /// Times are the clock's (provider_pace.rs), which never goes back.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Brake {
     refusals: u32,
     absences: u32,
@@ -35,6 +48,27 @@ pub struct Brake {
 }
 
 impl Brake {
+    pub fn kept(&self, now: u64, wall: u64) -> Kept {
+        let left = self.until.saturating_sub(now);
+        Kept {
+            refusals: self.refusals,
+            absences: self.absences,
+            until: if left == 0 { 0 } else { wall + left },
+            is_away: self.is_away,
+        }
+    }
+
+    pub fn from_kept(kept: Kept, now: u64, wall: u64) -> Brake {
+        let left = kept.until.saturating_sub(wall);
+        let left = if left > NO_WAIT_MS { 0 } else { left };
+        Brake {
+            refusals: kept.refusals,
+            absences: kept.absences,
+            until: if left == 0 { 0 } else { now + left },
+            is_away: kept.is_away,
+        }
+    }
+
     /// Err while no sign-in may start.
     pub fn check(&self, now: u64) -> Result<(), Trouble> {
         if self.until > now {
@@ -90,5 +124,25 @@ mod tests {
         assert_eq!(brake.failed(Failure::Blocked, 0, 5), LONGEST_MS);
         assert!(brake.check(5 + LONGEST_MS).is_ok());
         assert_eq!(brake.failed(Failure::Away, 400_000, 0), 400_000);
+    }
+
+    #[test]
+    fn it_goes_on_after_a_restart() {
+        let mut brake = Brake::default();
+        brake.failed(Failure::Refused, 0, 1000);
+        brake.failed(Failure::Refused, 0, 1000);
+        // Ten seconds later, in a process whose clock begins elsewhere.
+        let kept = brake.kept(11_000, 5_000_000);
+        let mut brake = Brake::from_kept(kept, 7, 5_000_000);
+        assert!(brake.check(7 + 49_999).is_err());
+        assert!(brake.check(7 + 50_000).is_ok());
+        assert_eq!(brake.failed(Failure::Refused, 0, 0), 120_000);
+        // The clock on the wall was set back by days.
+        let far = Kept {
+            until: 5_000_000 + 2 * NO_WAIT_MS,
+            ..kept
+        };
+        assert!(Brake::from_kept(far, 7, 5_000_000).check(7).is_ok());
+        assert_eq!(Brake::default().kept(5, 9), Kept::default());
     }
 }

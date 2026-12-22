@@ -52,6 +52,17 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
     return;
   }
+  // The provider (src/providers/rust.ts): who asks it, and what the front door says to that.
+  if (req.url === "/test/provider") {
+    const profile = { reason: "start", defaults: { hostname: "portal.example.com", port: 80 }, direct: true };
+    control("POST", "/provider/switch", profile)
+      .then((took) => control("POST", "/provider/ask", { op: "channels", args: {}, background: false }).then((asked) => [took, asked]))
+      .then(([took, asked]) => {
+        const out = JSON.stringify({ side: process.env.PORTALCAST_PROVIDER, took, asked });
+        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+      });
+    return;
+  }
   // Node's answer stamp (src/infra/answerStamp.ts), as it sends it.
   if (req.url === "/test/stamp" || req.url === "/test/stamp-parts") {
     // The second carries the Home version in parts, as a Node that lets the front door write.

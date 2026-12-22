@@ -1,0 +1,220 @@
+//! Which client there is, and who is asked when there is none. No question here leads out: the wire is
+//! off without the start-up value (provider_wire.rs `Power`).
+
+use super::*;
+use crate::settings::Settings;
+use std::path::Path;
+
+const KEY: [u8; 32] = [7; 32];
+
+/// A data folder of its own, removed at the end.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Folder {
+        let mut random = [0; 8];
+        getrandom::fill(&mut random).unwrap();
+        let name = format!("provider-side-{:x}", u64::from_le_bytes(random));
+        let folder = crate::db::test_folder().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let conn = crate::db::for_tests(folder.join("database.db"));
+        conn.execute_batch(
+            "CREATE TABLE config_profiles (id INTEGER PRIMARY KEY, config JSON, isActive TINYINT(1));
+             CREATE TABLE tokens (token VARCHAR(255) UNIQUE PRIMARY KEY, isValid TINYINT(1) DEFAULT 1, createdAt DATETIME NOT NULL, updatedAt DATETIME NOT NULL);
+             CREATE TABLE system_config (key VARCHAR(255) PRIMARY KEY, value JSON, createdAt DATETIME, updatedAt DATETIME);
+             INSERT INTO system_config (key, value) VALUES ('profile_id_slots', '{\"1\":3}');",
+        )
+        .unwrap();
+        Folder(folder)
+    }
+
+    fn database(&self) -> PathBuf {
+        self.0.join("database.db")
+    }
+
+    fn side(&self) -> Arc<Side> {
+        side_on(&self.database())
+    }
+
+    fn has(&self, config: &Value) {
+        let conn = crate::db::for_tests(self.database());
+        conn.execute(
+            "INSERT OR REPLACE INTO config_profiles (id, config, isActive) VALUES (1, ?1, 1)",
+            [config.to_string()],
+        )
+        .unwrap();
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn side_on(database: &Path) -> Arc<Side> {
+    let security = Arc::new(Security::new(Settings::defaults()));
+    Side::new(database.to_path_buf(), KEY, security)
+}
+
+fn portal(mac: &str) -> Value {
+    json!({
+        "providerType": "stalker", "hostname": "portal.invalid", "port": 80,
+        "contextPath": "stalker_portal", "stbType": "MAG254", "mac": mac,
+    })
+}
+
+fn xtream() -> Value {
+    json!({
+        "providerType": "xtream", "hostname": "tv.invalid", "port": 80,
+        "username": "ann", "password": "word",
+    })
+}
+
+async fn says(side: &Side, op: &str) -> String {
+    let asked = json!({ "op": op, "args": { "cmd": "http://cdn.invalid/1", "ms": 5 } });
+    side.answer(&asked).await
+}
+
+const DOWN: &str = r#"{"down":true}"#;
+
+#[tokio::test]
+async fn the_client_is_the_active_profiles() {
+    let folder = Folder::new();
+    let side = folder.side();
+    assert_eq!(side.now(), Now::Nobody);
+    assert_eq!(says(&side, "channels").await, DOWN);
+    // No profile, then a playlist: Node's.
+    assert_eq!(side.switch(false, Value::Null, true).await, Ok(Now::Node));
+    let list = json!({
+        "providerType": "m3u", "hostname": "x.invalid", "port": 80, "m3uUrl": "http://x.invalid/a",
+    });
+    folder.has(&list);
+    // Even when only a proxy leads out.
+    assert_eq!(side.switch(true, Value::Null, false).await, Ok(Now::Node));
+    folder.has(&xtream());
+    assert_eq!(side.switch(true, Value::Null, true).await, Ok(Now::Xtream));
+    assert_eq!(
+        says(&side, "channel_link").await,
+        r#"{"ok":{"js":{"id":"0","name":"","cmd":"http://cdn.invalid/1"}},"slot":3}"#
+    );
+    assert_eq!(says(&side, "idle").await, r#"{"ok":true,"slot":0}"#);
+    assert_eq!(
+        says(&side, "nothing").await,
+        r#"{"failed":null,"paused":false}"#
+    );
+    folder.has(&portal("00:1A:79:00:00:09"));
+    assert_eq!(side.switch(true, Value::Null, true).await, Ok(Now::Stalker));
+    assert!(side.xtream.account().is_none());
+    assert!(says(&side, "pace").await.starts_with(r#"{"ok":["#));
+}
+
+/// What is saved does not open: there is no client, not the old one. When the server only says it
+/// again, the one there is stays.
+#[tokio::test]
+async fn a_switch_that_fails_leaves_nobody() {
+    let folder = Folder::new();
+    let side = folder.side();
+    folder.has(&portal("enc:damaged"));
+    assert!(side.switch(false, Value::Null, true).await.is_err());
+    assert_eq!(says(&side, "channels").await, DOWN);
+    folder.has(&portal("00:1A:79:00:00:09"));
+    assert_eq!(
+        side.switch(false, Value::Null, true).await,
+        Ok(Now::Stalker)
+    );
+    let session = side.stalker.session().unwrap();
+    folder.has(&portal("enc:damaged"));
+    assert!(side.switch(false, Value::Null, true).await.is_err());
+    let still = side.stalker.session().unwrap();
+    assert!(Arc::ptr_eq(&session, &still));
+    assert!(side.switch(true, Value::Null, true).await.is_err());
+    assert!(side.stalker.session().is_none());
+    assert_eq!(says(&side, "channels").await, DOWN);
+    // Only a proxy leads out, which Node alone may know.
+    folder.has(&portal("00:1A:79:00:00:09"));
+    assert!(side.switch(true, Value::Null, false).await.is_err());
+    assert_eq!(side.now(), Now::Nobody);
+}
+
+/// Two servers on one data folder: the second asks nobody until the first has gone.
+#[tokio::test]
+async fn one_server_alone_asks() {
+    let folder = Folder::new();
+    folder.has(&portal("00:1A:79:00:00:09"));
+    let first = folder.side();
+    assert_eq!(
+        first.switch(false, Value::Null, true).await,
+        Ok(Now::Stalker)
+    );
+    let second = folder.side();
+    assert!(second.switch(false, Value::Null, true).await.is_err());
+    assert_eq!(says(&second, "channels").await, DOWN);
+    first.stop().await;
+    drop(first);
+    assert_eq!(
+        second.switch(false, Value::Null, true).await,
+        Ok(Now::Stalker)
+    );
+}
+
+#[derive(Clone, Default)]
+struct Node(Arc<Mutex<Vec<String>>>);
+
+impl AskText for Node {
+    async fn ask_text(
+        &self,
+        path: &'static str,
+        message: Value,
+        _limit: Duration,
+    ) -> Result<String, String> {
+        locked(&self.0).push(format!("{path} {}", message["op"].as_str().unwrap_or("-")));
+        Ok(r#"{"ok":1}"#.into())
+    }
+}
+
+/// Rust's own routes: Node is asked for what is not the provider's, and for a playlist's titles.
+#[tokio::test]
+async fn the_door_leads_to_one_side() {
+    let folder = Folder::new();
+    folder.has(&xtream());
+    let side = folder.side();
+    let node = Node::default();
+    let doors = Doors {
+        node: Door(node.clone()),
+        side: Some(side.clone()),
+    };
+    let args = json!({ "id": 5, "series": "0" });
+    let answer = doors.ask_provider(Op::MovieLink, args.clone()).await;
+    assert!(matches!(answer, Answer::Down));
+    side.switch(false, Value::Null, true).await.unwrap();
+    // The wire is off, so the file's ending is not known.
+    match doors.ask_provider(Op::MovieLink, args.clone()).await {
+        Answer::Ok(given) => {
+            assert!(given.json.ends_with("/movie/ann/word/5.mp4\"}}"));
+            assert_eq!(given.slot, Some(3));
+        }
+        _ => panic!("no link"),
+    }
+    assert!(locked(&node.0).is_empty());
+    doors.ask_provider(Op::TmdbSeason, json!({})).await;
+    let message = json!({ "cmd": "x" });
+    let live = side.live_call("/__front/channel-link", &message).await;
+    assert!(live.unwrap().unwrap_err().starts_with("409"));
+    folder.has(&json!({
+        "providerType": "m3u", "hostname": "x.invalid", "port": 80, "m3uUrl": "http://x.invalid/a",
+    }));
+    side.switch(true, Value::Null, true).await.unwrap();
+    doors.ask_provider(Op::MovieLink, args).await;
+    assert!(
+        side.live_call("/__front/channel-link", &message)
+            .await
+            .is_none()
+    );
+    let asked = locked(&node.0).clone();
+    let want = [
+        "/__front/provider tmdb_season",
+        "/__front/provider movie_link",
+    ];
+    assert_eq!(asked, want);
+}

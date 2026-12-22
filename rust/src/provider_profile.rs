@@ -10,12 +10,15 @@
 //!   server's secret, or none at all, is an error, never a request with something else.
 //! - What a profile leaves out, but for the MAC, has the default Node has for it (`Defaults`, from Node: a
 //!   .env file is read there). Without them it is an error too.
+//! - **A sign-in is noted before it begins** (`system_config` `provider_sign_in`), as one that failed: a
+//!   process that ends in the middle leaves the wait behind, and the handshake's token when it had come.
 //!
 //! A profile holds the account: no Debug.
 
 #![allow(dead_code)] // wired by the lead
 
-use crate::provider_pace::{Pause, Pauses, locked};
+use crate::provider_brake;
+use crate::provider_pace::{Later, Pause, Pauses, locked};
 use crate::provider_wire::Param;
 use crate::settings::js_string;
 use crate::upstream::{Facts, Place, host_key};
@@ -23,8 +26,10 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::oneshot;
 
 /// What a profile starts with; nobody has a portal there.
 const NO_HOST: &str = "portal.example.com";
@@ -220,7 +225,9 @@ impl Profile {
             return Ok(None);
         }
         let slot = slot.ok_or("the profile has no id range yet")?;
-        if !is_direct {
+        let is_m3u = config.get("providerType").and_then(Value::as_str) == Some("m3u");
+        // Not for an M3U profile: Node asks for that one.
+        if !is_direct && !is_m3u {
             return Err("this server does not connect to the internet directly".into());
         }
         Profile::from_config((id, slot, is_direct), &config, key, defaults).map(Some)
@@ -258,8 +265,29 @@ pub struct Stored {
     pub packs_as_br: bool,
 }
 
+/// A handshake's token that still needs its profile call. It holds the token: no Debug.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Unfinished {
+    pub token: String,
+    pub random: Param,
+    /// Until when it may be used; the wall clock's.
+    pub until: u64,
+}
+
+/// How far signing in has come.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SignInNote {
+    pub brake: provider_brake::Kept,
+    pub unfinished: Option<Unfinished>,
+}
+
 /// What outlives this process: other ones in tests.
 pub trait Memory: Pauses {
+    /// How far `device` had come with signing in.
+    fn sign_in(&self, device: &str) -> Option<SignInNote>;
+    /// Instead of the one before. The answer: whether it is on the disk; it gets there without anybody
+    /// waiting, too.
+    fn keep_sign_in(&self, device: &str, note: &SignInNote) -> Later<bool>;
     /// The session of `device`, when it is the one that is kept. Another device's is cleared.
     fn session(&self, device: &str) -> Option<Stored>;
     /// Instead of the one before. Does not wait for the disk.
@@ -268,6 +296,9 @@ pub trait Memory: Pauses {
 
 const SESSION: &str = "stalker_session";
 const PAUSE: &str = "provider_pause";
+const SIGN_IN: &str = "provider_sign_in";
+/// A sign-in does not wait longer than this for its note.
+const NOTE_LIMIT: Duration = Duration::from_secs(5);
 /// A write is tried again after these: the database may be busy with a backup.
 const AGAIN: [Duration; 5] = [
     Duration::from_millis(500),
@@ -281,6 +312,7 @@ const AGAIN: [Duration; 5] = [
 #[derive(Clone, Default)]
 struct Newest {
     session: Option<(String, Stored)>,
+    sign_in: Option<(String, SignInNote)>,
     pause: Option<Value>,
 }
 
@@ -291,6 +323,8 @@ pub struct Kept {
     /// Closes what is kept beside the token (auth/crypto.ts).
     key: [u8; 32],
     newest: Arc<Mutex<Newest>>,
+    /// Writes under way.
+    writes: Arc<AtomicUsize>,
 }
 
 impl Kept {
@@ -299,11 +333,24 @@ impl Kept {
             database,
             key,
             newest: Arc::default(),
+            writes: Arc::default(),
         }
+    }
+
+    /// Waits until all is written, for `limit` at most.
+    pub async fn written(&self, limit: Duration) {
+        let all = async {
+            while self.writes.load(Ordering::Acquire) > 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let _ = tokio::time::timeout(limit, all).await;
     }
 
     fn write(&self) -> rusqlite::Result<()> {
         let mut conn = crate::db::open(&self.database)?;
+        // What is said to be written survives a power cut too; there are few such writes.
+        conn.execute_batch("PRAGMA synchronous=FULL")?;
         // Writes take turns here; each writes the newest there is by then.
         let change = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let newest = locked(&self.newest).clone();
@@ -332,17 +379,49 @@ impl Kept {
                 rusqlite::params![session.token, now],
             )?;
         }
+        if let Some((device, note)) = &newest.sign_in {
+            let unfinished = note.unfinished.as_ref().map(|unfinished| {
+                json!({
+                    "token": unfinished.token, "until": unfinished.until,
+                    "random": match &unfinished.random {
+                        Param::Text(text) => json!(text),
+                        _ => Value::Null,
+                    },
+                })
+            });
+            let brake = &note.brake;
+            let beside = json!({
+                "device": device, "refusals": brake.refusals, "absences": brake.absences,
+                "until": brake.until, "isAway": brake.is_away, "unfinished": unfinished,
+            });
+            let closed = crate::crypto::encrypt(&self.key, &beside.to_string());
+            put(SIGN_IN, &json!({ "enc": closed }))?;
+        }
         if let Some(pause) = &newest.pause {
             put(PAUSE, pause)?;
         }
         change.commit()
     }
 
-    fn write_soon(&self) {
+    /// The answer comes when it is written; an error: it could not be.
+    fn write_soon(&self) -> oneshot::Receiver<()> {
+        struct Under(Arc<AtomicUsize>);
+        impl Drop for Under {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
         let me = self.clone();
+        self.writes.fetch_add(1, Ordering::AcqRel);
+        let under = Under(self.writes.clone());
+        let (tell, written) = oneshot::channel();
         tokio::task::spawn_blocking(move || {
+            let _under = under;
             for again in AGAIN.iter().map(Some).chain([None]) {
-                let Err(error) = me.write() else { return };
+                let Err(error) = me.write() else {
+                    let _ = tell.send(());
+                    return;
+                };
                 let Some(again) = again else {
                     // The error names the statement, not what was to be written.
                     crate::front::log(json!({
@@ -353,6 +432,42 @@ impl Kept {
                 std::thread::sleep(*again);
             }
         });
+        written
+    }
+
+    /// What is beside `key`, opened; null: nothing that reads.
+    fn opened(&self, conn: &Connection, key: &str) -> rusqlite::Result<Value> {
+        let beside = stored(conn, key)?;
+        let text = beside["enc"]
+            .as_str()
+            .and_then(|closed| crate::crypto::decrypt(&self.key, closed));
+        Ok(text
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default())
+    }
+
+    fn read_sign_in(&self, device: &str) -> rusqlite::Result<Option<SignInNote>> {
+        let conn = crate::db::open(&self.database)?;
+        let beside = self.opened(&conn, SIGN_IN)?;
+        if beside["device"] != device {
+            return Ok(None);
+        }
+        let number = |name: &str| beside[name].as_u64().unwrap_or_default();
+        let count = |name: &str| u32::try_from(number(name)).unwrap_or_default();
+        let unfinished = &beside["unfinished"];
+        Ok(Some(SignInNote {
+            brake: provider_brake::Kept {
+                refusals: count("refusals"),
+                absences: count("absences"),
+                until: number("until"),
+                is_away: beside["isAway"] == true,
+            },
+            unfinished: unfinished["token"].as_str().map(|token| Unfinished {
+                token: token.to_string(),
+                random: random_of(&unfinished["random"]),
+                until: unfinished["until"].as_u64().unwrap_or_default(),
+            }),
+        }))
     }
 
     fn read_session(&self, device: &str) -> rusqlite::Result<Option<Stored>> {
@@ -365,21 +480,12 @@ impl Kept {
         let Some(token) = token.optional()?.filter(|t| !t.is_empty()) else {
             return Ok(None);
         };
-        let beside = stored(&conn, SESSION)?;
-        let beside = beside["enc"]
-            .as_str()
-            .and_then(|closed| crate::crypto::decrypt(&self.key, closed));
-        let beside: Value = beside
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let beside = self.opened(&conn, SESSION)?;
         if beside["device"] == device && beside["token"] == token.as_str() {
             return Ok(Some(Stored {
                 token,
                 uid: beside["uid"].as_str().unwrap_or_default().to_string(),
-                random: match &beside["random"] {
-                    Value::Null => Param::Undefined,
-                    random => Param::Text(js_string(random)),
-                },
+                random: random_of(&beside["random"]),
                 packs_as_br: beside["br"] == true,
             }));
         }
@@ -389,7 +495,36 @@ impl Kept {
     }
 }
 
+fn random_of(kept: &Value) -> Param {
+    match kept {
+        Value::Null => Param::Undefined,
+        random => Param::Text(js_string(random)),
+    }
+}
+
 impl Memory for Kept {
+    fn sign_in(&self, device: &str) -> Option<SignInNote> {
+        let newest = locked(&self.newest).sign_in.clone();
+        if let Some((whose, note)) = newest {
+            return (whose == device).then_some(note);
+        }
+        self.read_sign_in(device).unwrap_or_else(|error| {
+            crate::front::log(json!({
+                "event": "provider_sign_in_not_read", "error": error.to_string(),
+            }));
+            None
+        })
+    }
+
+    fn keep_sign_in(&self, device: &str, note: &SignInNote) -> Later<bool> {
+        locked(&self.newest).sign_in = Some((device.to_string(), note.clone()));
+        let written = self.write_soon();
+        Box::pin(async move {
+            let written = tokio::time::timeout(NOTE_LIMIT, written).await;
+            matches!(written, Ok(Ok(())))
+        })
+    }
+
     fn session(&self, device: &str) -> Option<Stored> {
         // It may not be written yet.
         let newest = locked(&self.newest).session.clone();
@@ -406,7 +541,7 @@ impl Memory for Kept {
 
     fn keep_session(&self, device: &str, session: &Stored) {
         locked(&self.newest).session = Some((device.to_string(), session.clone()));
-        self.write_soon();
+        drop(self.write_soon());
     }
 }
 
@@ -429,7 +564,7 @@ impl Pauses for Kept {
             "portal": hex_of(portal), "until": pause.until, "askedUntil": pause.asked_until,
             "strikes": pause.strikes, "widened": pause.widened,
         }));
-        self.write_soon();
+        drop(self.write_soon());
     }
 }
 
@@ -597,6 +732,37 @@ mod tests {
             .unwrap();
         assert!(again.session("a").is_none());
         assert_eq!(tokens_in(&file), 0);
+        let _ = std::fs::remove_file(&file);
+    }
+
+    /// On the disk when the answer says so, and only its own device's.
+    #[tokio::test]
+    async fn a_sign_in_is_noted_before_it_begins() {
+        let (first, file) = kept();
+        let note = SignInNote {
+            brake: provider_brake::Kept {
+                refusals: 3,
+                absences: 1,
+                until: 1_800_000_030_000,
+                is_away: true,
+            },
+            unfinished: Some(Unfinished {
+                token: "of the handshake".into(),
+                random: Param::Undefined,
+                until: 1_800_003_600_000,
+            }),
+        };
+        assert!(first.keep_sign_in("a", &note).await);
+        first.written(Duration::from_secs(5)).await;
+        let again = Kept::new(file.clone(), KEY);
+        assert!(again.sign_in("a") == Some(note));
+        assert!(again.sign_in("b").is_none());
+        // The token is closed in there.
+        let conn = crate::db::for_tests(&file);
+        let row = "SELECT value FROM system_config WHERE key = 'provider_sign_in'";
+        let row: String = conn.query_row(row, [], |r| r.get(0)).unwrap();
+        assert!(!row.contains("handshake"));
+        drop(conn);
         let _ = std::fs::remove_file(&file);
     }
 

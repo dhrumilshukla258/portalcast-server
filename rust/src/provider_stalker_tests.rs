@@ -99,6 +99,9 @@ pub(crate) struct TestMemory {
     /// Whose it is; None: the first who asks for it.
     device: Mutex<Option<String>>,
     pause: Mutex<Option<(String, Pause)>>,
+    sign_in: Mutex<Option<(String, SignInNote)>>,
+    /// Nothing reaches the disk.
+    is_full: AtomicBool,
 }
 
 impl TestMemory {
@@ -109,6 +112,20 @@ impl TestMemory {
 }
 
 impl Memory for TestMemory {
+    fn sign_in(&self, device: &str) -> Option<SignInNote> {
+        let kept = locked(&self.sign_in).clone();
+        kept.filter(|(whose, _)| whose == device)
+            .map(|(_, note)| note)
+    }
+
+    fn keep_sign_in(&self, device: &str, note: &SignInNote) -> Later<bool> {
+        let is_kept = !self.is_full.load(Ordering::SeqCst);
+        if is_kept {
+            *locked(&self.sign_in) = Some((device.to_string(), note.clone()));
+        }
+        Box::pin(async move { is_kept })
+    }
+
     fn session(&self, device: &str) -> Option<Stored> {
         let mut whose = locked(&self.device);
         if *whose.get_or_insert_with(|| device.to_string()) != *device {
@@ -1242,6 +1259,145 @@ async fn br_is_offered_once_and_no_link_is_asked_for_twice() {
         assert_eq!(taken(&wire), asked);
     }
     assert!(locked(&world.memory.session).as_ref().unwrap().packs_as_br);
+}
+
+/// The server started again: the same portal, the same disk.
+fn started_again(world: &World) -> Stalker {
+    let again = Stalker::new(
+        world.portal.clone(),
+        world.clock.clone(),
+        world.memory.clone(),
+        Arc::new(Knobs::default),
+    );
+    again.start(usual_profile());
+    again
+}
+
+/// A film's link asked for, and `ms` later whether it came.
+async fn plays(world: &World, stalker: &Stalker, ms: u64) -> bool {
+    let session = stalker.session().unwrap();
+    let link = tokio::spawn(async move { session.movie_link(film(5)).await });
+    world.clock.pass(ms).await;
+    link.await.unwrap().is_ok()
+}
+
+/// The server dies while its handshake is under way, at every start: the portal sees one now and then,
+/// ever less often, and not one at each start.
+#[tokio::test]
+async fn a_server_that_dies_again_and_again_does_not_sign_in_each_time() {
+    let world = world(
+        START,
+        None,
+        Knobs::default(),
+        portal_with(|_| said(10, 200, r#"{"js":{"cmd":"ffmpeg http://cdn.invalid/1"}}"#)),
+    );
+    // A start every two seconds, for ten minutes.
+    for _ in 0..300 {
+        let stalker = started_again(&world);
+        assert!(!plays_until_it_dies(&world, &stalker).await);
+        world.clock.pass(1980).await;
+    }
+    let handshakes = count_of(&world.portal, "action=handshake");
+    assert!((4..=6).contains(&handshakes), "{handshakes} in ten minutes");
+    // It stays up: the wait is over some time, and then all is well.
+    let stalker = started_again(&world);
+    world.clock.pass(31 * 60_000).await;
+    assert!(plays(&world, &stalker, 1000).await);
+    let note = world.memory.sign_in(&profile_of(&Value::Null, 0).device());
+    assert!(note == Some(SignInNote::default()), "nothing is left of it");
+}
+
+/// Twenty milliseconds: the handshake has gone out, its answer has not come.
+async fn plays_until_it_dies(world: &World, stalker: &Stalker) -> bool {
+    let session = stalker.session().unwrap();
+    let link = tokio::spawn(async move { session.movie_link(film(5)).await });
+    world.clock.pass(20).await;
+    let stop = stalker.stop(0);
+    let time = async { world.clock.pass(0).await };
+    tokio::join!(stop, time);
+    settle().await;
+    link.is_finished() && link.await.unwrap().is_ok()
+}
+
+/// The handshake was answered, the profile call was not: the next start goes on with that token.
+#[tokio::test]
+async fn a_cut_after_the_handshake_costs_no_second_one() {
+    let says = portal_with(|_| said(10, 200, r#"{"js":{"cmd":"ffmpeg http://cdn.invalid/1"}}"#));
+    let world = world(START, None, Knobs::default(), says);
+    let stalker = started_again(&world);
+    let session = stalker.session().unwrap();
+    let cut = tokio::spawn(async move { session.movie_link(film(5)).await });
+    world.clock.pass(60).await;
+    tokio::join!(stalker.stop(0), async { world.clock.pass(0).await });
+    assert!(cut.await.unwrap().is_err());
+    assert!(world.memory.tokens().is_empty());
+    let stalker = started_again(&world);
+    assert!(plays(&world, &stalker, 1000).await);
+    assert_eq!(count_of(&world.portal, "action=handshake"), 1);
+    assert_eq!(world.memory.tokens(), ["new 1"]);
+}
+
+/// Node says at the start which profile there is, twice when it isn't sure: no brake is lifted by that.
+/// An admin's action lifts it.
+#[tokio::test]
+async fn only_an_admin_lifts_the_brake() {
+    let says: Says = Box::new(|_| said(10, 403, ""));
+    let world = world(START, None, Knobs::default(), says);
+    let stalker = started_again(&world);
+    assert!(!plays(&world, &stalker, 100).await);
+    assert_eq!(world.portal.heard().len(), 1);
+    stalker.start(usual_profile());
+    assert!(!plays(&world, &stalker, 100).await);
+    let stalker = started_again(&world);
+    assert!(!plays(&world, &stalker, 100).await);
+    assert_eq!(world.portal.heard().len(), 1);
+    stalker.switch(usual_profile());
+    assert!(!plays(&world, &stalker, 100).await);
+    assert_eq!(world.portal.heard().len(), 2);
+}
+
+/// What can't be noted does not begin: no handshake goes out.
+#[tokio::test]
+async fn no_sign_in_without_its_note() {
+    let world = world(
+        START,
+        None,
+        Knobs::default(),
+        portal_with(|_| said(10, 200, r#"{"js":[]}"#)),
+    );
+    world.memory.is_full.store(true, Ordering::SeqCst);
+    let stalker = started_again(&world);
+    assert!(!plays(&world, &stalker, 100).await);
+    assert!(world.portal.heard().is_empty());
+}
+
+/// The end: the sign-in under way is waited for, and nothing new begins. While it is held neither.
+#[tokio::test]
+async fn at_the_end_a_sign_in_may_end() {
+    let says = portal_with(|_| said(10, 200, r#"{"js":{"cmd":"ffmpeg http://cdn.invalid/1"}}"#));
+    let world = world(START, None, Knobs::default(), says);
+    let stalker = Arc::new(started_again(&world));
+    stalker.hold();
+    assert!(!plays(&world, &stalker, 100).await);
+    assert!(world.portal.heard().is_empty());
+    stalker.start(usual_profile());
+    let session = stalker.session().unwrap();
+    let link = tokio::spawn(async move { session.movie_link(film(5)).await });
+    world.clock.pass(20).await;
+    let stop = tokio::spawn({
+        let stalker = stalker.clone();
+        async move { stalker.stop(4000).await }
+    });
+    world.clock.pass(1000).await;
+    assert!(
+        stop.is_finished(),
+        "it does not wait for longer than needed"
+    );
+    assert_eq!(link.await.unwrap().err(), Some(Trouble::Switched));
+    assert_eq!(world.memory.tokens(), ["new 1"]);
+    assert_eq!(count_of(&world.portal, "create_link"), 0);
+    assert!(!plays(&world, &stalker, 100).await);
+    assert_eq!(world.portal.heard().len(), 2);
 }
 
 /// Its headers are Node's, in their order and spelling (rust/tests/cases/provider-wire.json).

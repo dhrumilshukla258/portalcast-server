@@ -18,6 +18,10 @@
 //!   POST /sports/leagues    the leagues and games Sports uses (src/infra/sportsOnline.ts, sports.rs) -> 204
 //!   POST /home/online       {tzOffsetMin, chartCountry, trending, netflix, countries, onAir}: the online lists Home uses (home_facts.rs) -> 204
 //!   POST /db/backup         {folder, keep, day}: the nightly backup (backup.rs) -> {summary}
+//!   POST /provider/switch   {reason: "start" | "admin", defaults, direct}: which profile there is now (provider_side.rs) -> {ok, now} or {ok: false, why}
+//!   POST /provider/ask      {op, args, background}: a question for the provider -> {ok, slot}, {down} or {failed, paused}
+//!   POST /provider/download {id, series, isSeries, cmd} or {path}: a portal's file (provider_downloads.rs) -> its bytes, with `x-portalcast-ending`; 404 {error}, 502 {error}
+//!   (the last three: 404 when Node asks the provider itself)
 
 use crate::access_log::AccessLog;
 use crate::body::{self, Body};
@@ -55,6 +59,8 @@ pub struct Control {
     pub catalog: Arc<crate::catalog_route::Catalog>,
     /// The OpenSubtitles key built into the server, which only Node holds.
     pub built_in_key: Arc<std::sync::OnceLock<String>>,
+    /// The provider, when it is asked from here.
+    pub provider: Option<Arc<crate::provider_side::Side>>,
 }
 
 /// Where Node reaches the control socket.
@@ -101,8 +107,12 @@ fn status(code: StatusCode) -> Response<Body> {
 }
 
 fn json(value: &serde_json::Value) -> Response<Body> {
+    json_text(value.to_string())
+}
+
+fn json_text(text: String) -> Response<Body> {
     let mut response = Response::new(
-        Full::new(Bytes::from(value.to_string()))
+        Full::new(Bytes::from(text))
             .map_err(|never| match never {})
             .boxed_unsync(),
     );
@@ -307,6 +317,49 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 }
                 Err(_) => status(StatusCode::INTERNAL_SERVER_ERROR),
             }
+        }
+        (Method::POST, "/provider/switch") => {
+            let Some(side) = &control.provider else {
+                return status(StatusCode::NOT_FOUND);
+            };
+            let Some(mut asked) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            let by_hand = asked["reason"] == "admin";
+            let is_direct = asked["direct"] == true;
+            let defaults = asked["defaults"].take();
+            match side.switch(by_hand, defaults, is_direct).await {
+                Ok(now) => {
+                    let now = format!("{now:?}").to_lowercase();
+                    json(&serde_json::json!({ "ok": true, "now": now }))
+                }
+                Err(why) => json(&serde_json::json!({ "ok": false, "why": why })),
+            }
+        }
+        (Method::POST, "/provider/ask") => {
+            let Some(side) = &control.provider else {
+                return status(StatusCode::NOT_FOUND);
+            };
+            let Some(asked) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            json_text(side.answer(&asked).await)
+        }
+        (Method::POST, "/provider/download") => {
+            let Some(side) = &control.provider else {
+                return status(StatusCode::NOT_FOUND);
+            };
+            let Some(asked) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            let (code, why) = match side.download(&asked).await {
+                Ok(Some(file)) => return file,
+                Ok(None) => (StatusCode::NOT_FOUND, "no such file".to_string()),
+                Err(why) => (StatusCode::BAD_GATEWAY, why),
+            };
+            let mut response = json(&serde_json::json!({ "error": why }));
+            *response.status_mut() = code;
+            response
         }
         (Method::POST, "/settings/changed") => {
             control.settings_changed.notify_one();

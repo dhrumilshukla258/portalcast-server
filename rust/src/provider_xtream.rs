@@ -186,16 +186,36 @@ impl Xtream {
         }
     }
 
-    /// Takes the active profile (at the start, after a switch, after an edit). The same account only has
-    /// its lists forgotten. None, or a profile of another kind: there is no Xtream provider.
+    /// Takes the active profile after an admin's action (a switch, an edit). The same account only has its
+    /// lists and whatever failed before forgotten. None, or a profile of another kind: there is no Xtream
+    /// provider.
     pub fn switch(&self, profile: Option<Profile>) {
+        self.take(profile, true);
+    }
+
+    /// The same when the server starts: said again, it changes nothing.
+    pub fn start(&self, profile: Option<Profile>) {
+        self.take(profile, false);
+    }
+
+    /// From now on nothing is asked, until `switch`: the profile is about to change. Also the end.
+    pub fn hold(&self) {
+        if let Some(account) = self.account() {
+            account.is_held.store(true, Ordering::Release);
+        }
+    }
+
+    fn take(&self, profile: Option<Profile>, by_hand: bool) {
         let mut current = locked(&self.account);
         let profile = profile.filter(|profile| profile.kind == Kind::Xtream);
         if let (Some(account), Some(profile)) = (&*current, &profile)
             && account.is_that_of(profile)
         {
             account.slot.store(profile.slot, Ordering::Release);
-            account.forget();
+            if by_hand {
+                account.forget();
+            }
+            account.is_held.store(false, Ordering::Release);
             return;
         }
         if let Some(old) = current.take() {
@@ -209,6 +229,7 @@ impl Xtream {
                 slot: AtomicU64::new(profile.slot),
                 profile,
                 closed: AtomicBool::new(false),
+                is_held: AtomicBool::new(false),
                 packs_as_br: AtomicBool::new(false),
                 state: Mutex::default(),
             })
@@ -268,6 +289,8 @@ pub struct Account {
     base: String,
     facts: Arc<Facts>,
     closed: AtomicBool,
+    /// `Xtream::hold`.
+    is_held: AtomicBool,
     /// It packs its answers as `br` when that is offered, which nothing here unpacks.
     packs_as_br: AtomicBool,
     state: Mutex<State>,
@@ -294,7 +317,7 @@ impl Account {
     }
 
     fn check_open(&self) -> Result<(), Trouble> {
-        if self.closed.load(Ordering::Acquire) {
+        if self.closed.load(Ordering::Acquire) || self.is_held.load(Ordering::Acquire) {
             return Err(Trouble::Switched);
         }
         Ok(())

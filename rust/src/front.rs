@@ -46,8 +46,10 @@ use tokio::sync::Notify;
 /// Node's default header limit and header timeout, so clients see the same limits as before.
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(60);
+/// After a stop signal: for what has to be kept over a restart.
+const LAST_WORDS: Duration = Duration::from_secs(6);
 /// After a stop signal Node gets this long to exit once its stdin pipe closes.
-const NODE_STOP_TIMEOUT: Duration = Duration::from_secs(10);
+const NODE_STOP_TIMEOUT: Duration = Duration::from_secs(1);
 /// Start-up can run long storage migrations, so there is no deadline; this is how often a
 /// line says it is still waiting.
 const NODE_WAIT_LOG: Duration = Duration::from_secs(30);
@@ -155,7 +157,12 @@ pub fn run() -> ExitCode {
         .enable_all()
         .build();
     match runtime {
-        Ok(runtime) => runtime.block_on(serve()),
+        Ok(runtime) => {
+            let code = runtime.block_on(serve());
+            // A write that waits for a busy database must not hold the end up: the port is closed by now.
+            runtime.shutdown_timeout(Duration::from_secs(1));
+            code
+        }
         Err(error) => fail("runtime", &error.to_string()),
     }
 }
@@ -194,6 +201,24 @@ async fn serve() -> ExitCode {
     let tokens: Arc<crate::stream_tokens::StreamTokens> = Arc::default();
     let catalog = Arc::new(Catalog::new(crate::db::database_path()));
     let built_in_key: Arc<OnceLock<String>> = Arc::default();
+    // The schema before Node starts (schema.rs); then the gate reads the saved settings.
+    open_database(&security, &secret).await;
+    // Before Node: it says which profile there is while it starts.
+    let asks = match secret.get() {
+        Some(_) => crate::provider_side::Asks::at_start(),
+        None => crate::provider_side::Asks::Node,
+    };
+    log(serde_json::json!({ "event": "provider_asked_by", "side": asks.for_node() }));
+    let provider = secret
+        .get()
+        .filter(|_| asks == crate::provider_side::Asks::Rust);
+    let provider = provider.map(|secret| {
+        crate::provider_side::Side::new(
+            crate::db::database_path(),
+            secret.encryption_key(),
+            security.clone(),
+        )
+    });
     let control = Arc::new(Control {
         security: security.clone(),
         token: token_value.clone(),
@@ -207,12 +232,11 @@ async fn serve() -> ExitCode {
         tokens: tokens.clone(),
         catalog: catalog.clone(),
         built_in_key: built_in_key.clone(),
+        provider: provider.clone(),
     });
     tokio::spawn(sockets.control.serve(control));
-    // The schema before Node starts (schema.rs); then the gate reads the saved settings.
-    open_database(&security, &secret).await;
 
-    let mut child = match start_node(&token, &sockets.env) {
+    let mut child = match start_node(&token, &sockets.env, asks) {
         Ok(child) => child,
         Err(error) => return fail("node_start", &error),
     };
@@ -238,6 +262,7 @@ async fn serve() -> ExitCode {
     let calls = NodeCalls {
         upstream: upstream.clone(),
         token: token_value.clone(),
+        provider: provider.clone(),
     };
     tell_node(calls.clone(), &stamps);
     let writer =
@@ -262,7 +287,12 @@ async fn serve() -> ExitCode {
             !left_to_node("playlists"),
         ))
     });
-    tell_outbound(calls.clone(), images.clone(), relays.clone());
+    tell_outbound(
+        calls.clone(),
+        images.clone(),
+        relays.clone(),
+        provider.clone(),
+    );
     let small = (!left_to_node("small"))
         .then(|| Arc::new(crate::small_routes::Small::new(crate::db::database_path())));
     if let Some(small) = &small {
@@ -358,18 +388,26 @@ async fn serve() -> ExitCode {
     let code = tokio::select! {
         status = child.wait() => {
             log(serde_json::json!({ "event": "node_exited", "status": status.ok().and_then(|s| s.code()) }));
-            return ExitCode::FAILURE;
+            ExitCode::FAILURE
         }
         () = accept_loop(listener, state.clone()) => ExitCode::FAILURE,
         () = shutdown_signal() => ExitCode::SUCCESS,
     };
+    // Before Node goes, whose questions to the provider fail from here on: the provider's session and the
+    // last events. With what follows it takes eight seconds at most; Docker ends it after ten.
+    let last = security.clone();
+    let last = tokio::task::spawn_blocking(move || last.flush());
+    let session = async {
+        if let Some(provider) = &provider {
+            provider.stop().await;
+        }
+    };
+    let both = async { tokio::join!(session, last) };
+    let _ = tokio::time::timeout(LAST_WORDS, both).await;
     drop(pipe);
     if let Some(event) = counts.take() {
         log(event);
     }
-    // The last events before stopping.
-    let last = security.clone();
-    let _ = tokio::task::spawn_blocking(move || last.flush()).await;
     if tokio::time::timeout(NODE_STOP_TIMEOUT, child.wait())
         .await
         .is_err()
@@ -556,9 +594,19 @@ fn follow_catalog(catalog: Arc<Catalog>, discover: Arc<Discover>, stamps: Arc<St
 struct NodeCalls {
     upstream: Upstream,
     token: HeaderValue,
+    /// The provider, when it is asked from here and not by Node.
+    provider: Option<Arc<crate::provider_side::Side>>,
 }
 
 impl NodeCalls {
+    /// The way to the provider.
+    fn door(&self) -> crate::provider_side::Doors<NodeCalls> {
+        crate::provider_side::Doors {
+            node: crate::provider_door::Door(self.clone()),
+            side: self.provider.clone(),
+        }
+    }
+
     /// Posts `message` and waits for Node's 200, at most `limit`.
     async fn call(
         &self,
@@ -625,6 +673,12 @@ impl crate::live_portal::PortalCalls for NodeCalls {
         message: serde_json::Value,
         limit: Duration,
     ) -> Result<serde_json::Value, String> {
+        if let Some(provider) = &self.provider {
+            let here = tokio::time::timeout(limit, provider.live_call(path, &message)).await;
+            if let Some(answer) = here.map_err(|_| "no answer in time".to_string())? {
+                return answer;
+            }
+        }
         self.ask(path, message, limit).await
     }
 }
@@ -671,12 +725,20 @@ fn tell_outbound(
     calls: NodeCalls,
     images: Arc<crate::image_relay::Images>,
     relays: Option<Arc<crate::stream_relay::Relays>>,
+    provider: Option<Arc<crate::provider_side::Side>>,
 ) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(10)).await;
             let streams = relays.as_ref().and_then(|r| r.outbound());
-            for message in images.outbound().into_iter().chain(streams) {
+            let asked = provider.iter().flat_map(|provider| provider.outbound());
+            let messages: Vec<_> = images
+                .outbound()
+                .into_iter()
+                .chain(streams)
+                .chain(asked)
+                .collect();
+            for message in messages {
                 let limit = Duration::from_secs(5);
                 let _ = calls.call("/__front/outbound", message, limit).await;
             }
@@ -1099,7 +1161,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 iptv,
                 facts,
             };
-            let door = crate::provider_door::Door(state.calls.clone());
+            let door = state.calls.door();
             match small.answer(asked, &bytes, ctx, &door).await {
                 Ok(outcome) => {
                     let response = written(&parts, state, peer, user, outcome, false);
@@ -1899,7 +1961,7 @@ async fn title_answer(
         title_words: stamp.title_words.clone().ok_or("no_stamp")?,
         is_portal: stamp.is_portal.ok_or("no_stamp")?,
     };
-    let door = Arc::new(crate::provider_door::Door(state.calls.clone()));
+    let door = Arc::new(state.calls.door());
     let outcome = titles
         .answer(asked.clone(), ctx, door, state.calls.clone())
         .await?;
@@ -1980,7 +2042,7 @@ async fn link_answer(
         secret,
         links_work: state.tokens.node_takes_part(),
     };
-    let door = crate::provider_door::Door(state.calls.clone());
+    let door = state.calls.door();
     links
         .answer(asked, &request, &stamp, &ctx, &state.tokens, &door)
         .await
@@ -2723,11 +2785,17 @@ async fn sockets() -> Result<Sockets, String> {
     })
 }
 
-fn start_node(token: &str, env: &[(&'static str, String)]) -> Result<Child, String> {
+fn start_node(
+    token: &str,
+    env: &[(&'static str, String)],
+    asks: crate::provider_side::Asks,
+) -> Result<Child, String> {
     let mut command = Command::new(node_binary());
     command
         .arg(node_entry())
         .env("PORTALCAST_FRONT_TOKEN", token)
+        // Always spelled out: Node's .env file adds what is missing, and must not decide this.
+        .env("PORTALCAST_PROVIDER", asks.for_node())
         // The program Node may start for a catalog build (setting catalogBuild = rust).
         .envs(
             std::env::current_exe()
