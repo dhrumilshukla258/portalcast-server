@@ -121,11 +121,11 @@ pub fn run(
     let posters: Vec<String> = stmt
         .query_map([], |r| r.get::<_, rusqlite::types::Value>(0))
         .map_err(|e| e.to_string())?
-        .filter_map(|v| match v {
+        .map(|v| match v {
             // A value that is not text reads in Node as a string of its own; none of them is an address.
-            Ok(rusqlite::types::Value::Text(t)) => Some(Ok(t)),
-            Ok(_) => Some(Ok(String::new())),
-            Err(e) => Some(Err(e.to_string())),
+            Ok(rusqlite::types::Value::Text(t)) => Ok(t),
+            Ok(_) => Ok(String::new()),
+            Err(e) => Err(e.to_string()),
         })
         .collect::<Result<_, _>>()?;
     let (mut fetched, mut cached, mut missing, mut done) = (0usize, 0usize, 0usize, 0usize);

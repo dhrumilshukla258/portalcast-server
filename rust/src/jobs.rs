@@ -44,7 +44,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-const HOUR_MS: i64 = 3_600_000;
 /// A daily copy younger than this is this night's.
 const ONE_NIGHT: Duration = Duration::from_secs(6 * 3600);
 /// The longest sleep: also how soon a clock that was set is seen.
@@ -267,20 +266,17 @@ impl Core {
                 self.enqueue(i);
             }
         }
-        loop {
-            self.grant(mono);
-            if let Some(holder) = &self.holder {
-                // Node's turn can end by itself (not heard of): look again in a minute.
-                let is_node = matches!(holder, Holder::Node { .. });
-                return Next::Sleep(if is_node {
-                    Duration::from_secs(60)
-                } else {
-                    SLEEP_MOST
-                });
-            }
-            let Some(Entry::Rust(i)) = self.line.front() else {
-                break;
-            };
+        self.grant(mono);
+        if let Some(holder) = &self.holder {
+            // Node's turn can end by itself (not heard of): look again in a minute.
+            let is_node = matches!(holder, Holder::Node { .. });
+            return Next::Sleep(if is_node {
+                Duration::from_secs(60)
+            } else {
+                SLEEP_MOST
+            });
+        }
+        if let Some(Entry::Rust(i)) = self.line.front() {
             let i = *i;
             self.line.pop_front();
             let s = &mut self.state[i];
@@ -652,6 +648,8 @@ impl crate::poster_prefill::Outside for Live<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const HOUR_MS: i64 = 3_600_000;
 
     const T: i64 = 1_766_397_600_000; // 2025-12-22 10:00 UTC
 

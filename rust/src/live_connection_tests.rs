@@ -467,10 +467,8 @@ async fn an_admins_feeds_end_with_the_admin() {
     assert!(stage.heard().await.is_empty());
     assert_eq!(stage.live.devices()["logging"], false);
     // Started and stopped in one POST.
-    let both = format!(
-        "42[\"start_logging\",{{\"token\":\"{{token:admin2}}\"}}]\u{1e}42[\"stop_logging\"]"
-    );
-    stage.post("log", &both).await;
+    let both = "42[\"start_logging\",{\"token\":\"{token:admin2}\"}]\u{1e}42[\"stop_logging\"]";
+    stage.post("log", both).await;
     assert_eq!(stage.live.devices()["logging"], false);
 }
 
