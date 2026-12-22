@@ -101,6 +101,16 @@ function classifyStalkerRequest(params: Record<string, any>): PortalRequestCateg
   return "other";
 }
 
+/** The portals (scheme, host and port) that have packed an answer as `br`: the front door's client cannot
+ *  unpack that, and must not offer it to them (noteSession). */
+const packsAsBr = new Set<string>();
+
+/** Whether an answer came packed as `br`. The HTTP client takes the word out of `headers` when it unpacks. */
+export function cameAsBr(res: { request?: any }): boolean {
+  const raw: string[] = res.request?.res?.rawHeaders ?? [];
+  return raw.some((name, i) => i % 2 === 0 && /^content-encoding$/i.test(name) && /^\s*br\s*$/i.test(raw[i + 1] ?? ""));
+}
+
 async function httpRequest<T = any>(
   url: string,
   params: Record<string, any> = {},
@@ -126,6 +136,7 @@ async function httpRequest<T = any>(
       retry429: false, // services/portalPace.ts waits those out
     } as any)
     .then((res) => {
+      if (cameAsBr(res)) packsAsBr.add(new URL(url).origin);
       if (res.status !== 200) {
         throw new PortalStatusError(res.status);
       }
@@ -156,6 +167,8 @@ export class StalkerAPI implements IProvider {
   /** The session a refusal ended, until the new one is there: it goes on when the portal cannot be asked. */
   private replaced: { token: string; until: number } | null = null;
   private isTakenSignIn = false;
+  /** What noteSession wrote last. */
+  private noted: { token: string; device: string; br: boolean } | null = null;
   /** Raised by an admin's action: a sign-in begun before it changes nothing any more. */
   private generation = 0;
   private signInAbort: AbortController | null = null;
@@ -461,10 +474,13 @@ export class StalkerAPI implements IProvider {
     const assertCurrent = () => {
       if (generation !== this.generation) throw new SignInSupersededError("Superseded by an admin's action");
     };
+    // Whose session it will be: a profile saved meanwhile must not get it (noteSession).
+    let device = "";
     try {
       this.isProfileFetching = true;
       await this.superseded;
       assertCurrent();
+      device = this.device();
       try {
         await portalWantsQuiet(this.getBaseUrl());
       } catch (quiet) {
@@ -477,7 +493,7 @@ export class StalkerAPI implements IProvider {
         try {
           await this.__refreshToken(currentToken, abort.signal);
           assertCurrent();
-          this.signedIn(currentToken);
+          this.signedIn(currentToken, device);
           return currentToken;
         } catch (refreshError) {
           assertCurrent();
@@ -500,7 +516,7 @@ export class StalkerAPI implements IProvider {
           await this.__refreshToken(token, abort.signal);
           assertCurrent();
           this.updateTokenInDB(token);
-          this.signedIn(token);
+          this.signedIn(token, device);
           return token;
         } catch (err) {
           assertCurrent();
@@ -532,7 +548,7 @@ export class StalkerAPI implements IProvider {
       // Only now: a token the portal has not taken is no session to start with after a restart, nor one
       // for a profile whose MAC was corrected.
       this.updateTokenInDB(newToken);
-      this.signedIn(newToken);
+      this.signedIn(newToken, device);
       return newToken;
     } catch (err) {
       assertCurrent();
@@ -553,7 +569,7 @@ export class StalkerAPI implements IProvider {
     }
   }
 
-  private signedIn(token: string) {
+  private signedIn(token: string, device: string) {
     this.unfinished = null;
     this.cache.set("auth_token", token, 3600);
     this.session++;
@@ -562,7 +578,7 @@ export class StalkerAPI implements IProvider {
     // The hour was over: whatever refused before has nothing to do with this session.
     if (!this.isTakenSignIn) this.takenAgainMs = TAKEN_AGAIN_MS;
     this.signInBrake.reset();
-    void this.noteSession(token);
+    void this.noteSession(token, device);
   }
 
   /** The device this client is for the portal (rust/src/provider_profile.rs `device`: the same text). */
@@ -576,9 +592,11 @@ export class StalkerAPI implements IProvider {
    * Whose session the row in `tokens` is, with what else belongs to it, for the front door's client: it
    * may only go on with a session of its own device. Not read here.
    */
-  private async noteSession(token: string) {
+  private async noteSession(token: string, device: string) {
     try {
-      const session = { device: this.device(), token: String(token), uid: this.uid, random: this.random };
+      const br = packsAsBr.has(new URL(this.getBaseUrl()).origin);
+      this.noted = { token, device, br };
+      const session = { device, token: String(token), uid: this.uid, random: this.random, br };
       await SystemConfig.upsert({ key: "stalker_session", value: { enc: encryptSecret(JSON.stringify(session)) } });
     } catch (e) {
       logger.warn(`[StalkerAPI] Could not note whose session it is: ${reasonOf(e)}`);
@@ -898,6 +916,10 @@ export class StalkerAPI implements IProvider {
 
           this.breaker.recordSuccess();
           this.refusedQuestion = null;
+          // The portal packed this answer as `br`, which it had not done when the session was noted.
+          if (this.noted && !this.noted.br && this.noted.token === token && packsAsBr.has(new URL(url).origin)) {
+            void this.noteSession(this.noted.token, this.noted.device);
+          }
           if (again === "taken") this.takenAgainMs = TAKEN_AGAIN_MS;
           if (linkKind) recordLinkTime(linkKind, Date.now() - linkStart, true);
           if (cacheable) {

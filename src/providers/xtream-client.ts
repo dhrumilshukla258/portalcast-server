@@ -102,12 +102,17 @@ function decodeBase64Title(s: string): string {
 
 const PROVIDER_TIMEOUT = () => setting<number>("providerTimeoutMs");
 
+/** How long an answer is kept; something else in the place of a list only so long that not every page view asks. */
+const LIST_TTL_S = 6 * 3600;
+const PAGE_TTL_S = 60;
+const LISTS = new Set(["get_live_categories", "get_live_streams", "get_vod_categories", "get_vod_streams", "get_series_categories", "get_series"]);
+
 export class XtreamClient implements IProvider {
   private baseUrl: string;
   private username: string;
   private password: string;
   private lastRequestTime: number = 0;
-  private cache = new NodeCache({ stdTTL: 21600, checkperiod: 60 });
+  private cache = new NodeCache({ stdTTL: LIST_TTL_S, checkperiod: 60 });
   private inFlight = new Map<string, Promise<any>>();
   private breaker = new CircuitBreaker("XtreamClient");
 
@@ -193,7 +198,10 @@ export class XtreamClient implements IProvider {
       }))
       .then((response) => {
         this.breaker.recordSuccess();
-        if (useCache) this.cache.set(cacheKey, response.data);
+        if (useCache) {
+          const isPage = LISTS.has(params.action) && !Array.isArray(response.data);
+          this.cache.set(cacheKey, response.data, isPage ? PAGE_TTL_S : LIST_TTL_S);
+        }
         requestMetrics.record(classifyXtreamRequest(params), "success");
         return response.data;
       })
@@ -224,6 +232,16 @@ export class XtreamClient implements IProvider {
     throw new Error(`XtreamClient ${params.action}: the answer is not about a title`);
   }
 
+  /**
+   * A list, empty when the provider has none. An error page, or the account refused with status 200, is a
+   * failure: as an empty list it would say that everything is gone.
+   */
+  private async list(params: Record<string, any>): Promise<any[]> {
+    const data = await this.makeRequest(params);
+    if (Array.isArray(data)) return data;
+    throw new Error(`XtreamClient ${params.action}: the answer is no list`);
+  }
+
   async getToken(refreshToken: boolean): Promise<string | null> {
     const data = await this.makeRequest({});
     if (data.user_info && data.user_info.auth === 1) {
@@ -250,12 +268,7 @@ export class XtreamClient implements IProvider {
   }
 
   async getChannelGroups(): Promise<Data<Genre[]>> {
-    const data = await this.makeRequest({ action: "get_live_categories" });
-    
-    if (!Array.isArray(data)) {
-      logger.warn(`XtreamClient.getChannelGroups expected an array, got: ${typeof data}`);
-      return { js: [] };
-    }
+    const data = await this.list({ action: "get_live_categories" });
 
     const genres: Genre[] = data.map((item: any) => ({
       id: item.category_id,
@@ -268,12 +281,7 @@ export class XtreamClient implements IProvider {
   }
 
   async getChannels(): Promise<Data<Programs<Channel>>> {
-    const data = await this.makeRequest({ action: "get_live_streams" });
-    
-    if (!Array.isArray(data)) {
-      logger.warn(`XtreamClient.getChannels expected an array, got: ${typeof data}`);
-      return { js: { total_items: 0, max_page_items: 0, data: [] } };
-    }
+    const data = await this.list({ action: "get_live_streams" });
 
     const channels: Channel[] = data.map((item: any) => ({
       id: item.stream_id,
@@ -342,12 +350,7 @@ export class XtreamClient implements IProvider {
   }
 
   async getMoviesGroups(): Promise<Data<Genre[]>> {
-    const data = await this.makeRequest({ action: "get_vod_categories" });
-    
-    if (!Array.isArray(data)) {
-      logger.warn(`XtreamClient.getMoviesGroups expected an array, got: ${typeof data}`);
-      return { js: [] };
-    }
+    const data = await this.list({ action: "get_vod_categories" });
 
     const genres: Genre[] = data.map((item: any) => ({
       id: item.category_id,
@@ -418,12 +421,7 @@ export class XtreamClient implements IProvider {
     let filteredVideos = this.getProcessedList(processedKey);
 
     if (!filteredVideos) {
-      const data = await this.makeRequest(reqParams);
-
-      if (!Array.isArray(data)) {
-        logger.warn(`XtreamClient.getMovies expected an array, got: ${typeof data}`);
-        return { js: { total_items: 0, max_page_items: 0, data: [] } };
-      }
+      const data = await this.list(reqParams);
 
       const videos: Video[] = data.map((item: any) => ({
         id: item.stream_id,
@@ -504,12 +502,7 @@ export class XtreamClient implements IProvider {
   }
 
   async getSeriesGroups(): Promise<Data<Genre[]>> {
-    const data = await this.makeRequest({ action: "get_series_categories" });
-    
-    if (!Array.isArray(data)) {
-      logger.warn(`XtreamClient.getSeriesGroups expected an array, got: ${typeof data}`);
-      return { js: [] };
-    }
+    const data = await this.list({ action: "get_series_categories" });
 
     const genres: Genre[] = data.map((item: any) => ({
       id: item.category_id,
@@ -686,12 +679,7 @@ export class XtreamClient implements IProvider {
     let filteredSeries = this.getProcessedList(processedKey);
 
     if (!filteredSeries) {
-      const data = await this.makeRequest(reqParams);
-
-      if (!Array.isArray(data)) {
-        logger.warn(`XtreamClient.getSeries expected an array, got: ${typeof data}`);
-        return { js: { total_items: 0, max_page_items: 0, data: [] } };
-      }
+      const data = await this.list(reqParams);
 
       const series: Video[] = data.map((item: any) => ({
         id: item.series_id,
