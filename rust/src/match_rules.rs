@@ -1101,9 +1101,16 @@ mod tests {
         }
         for case in all["numbers"].as_array().expect("numbers") {
             let got = js_number(s(&case[0])).expect("a plain number");
-            match case[1].as_f64() {
-                Some(want) => assert_eq!(got.to_bits(), want.to_bits(), "{:?}", case[0]),
-                None => assert!(got.is_nan(), "{:?}", case[0]),
+            // JSON cannot hold NaN (null here) or the infinities (written as text).
+            let want = match &case[1] {
+                Value::String(t) if t == "Infinity" => f64::INFINITY,
+                Value::String(t) if t == "-Infinity" => f64::NEG_INFINITY,
+                v => v.as_f64().unwrap_or(f64::NAN),
+            };
+            if want.is_nan() {
+                assert!(got.is_nan(), "number {:?}", case[0]);
+            } else {
+                assert_eq!(got.to_bits(), want.to_bits(), "number {:?}", case[0]);
             }
         }
         for case in all["uris"].as_array().expect("uris") {

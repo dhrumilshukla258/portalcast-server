@@ -1192,9 +1192,18 @@ mod tests {
         }
         assert!(genders > 15, "only {genders} genders");
         for case in all["persons"].as_array().expect("persons") {
-            let got = person_of(&case[0]).expect("a plain answer");
+            let Some(got) = person_of(&case[0]) else {
+                // Left to Node, rightly: only a name that is not text (Node keeps it as it is).
+                let name = &case[0]["name"];
+                assert!(
+                    !name.is_null() && !name.is_string(),
+                    "person {} left to Node",
+                    case[0]
+                );
+                continue;
+            };
             let want = (!case[1].is_null()).then(|| case[1].clone());
-            assert_eq!(got.map(|p| p.to_json()), want, "{}", case[0]);
+            assert_eq!(got.map(|p| p.to_json()), want, "person {}", case[0]);
         }
         for case in all["seasons"].as_array().expect("seasons") {
             assert_eq!(

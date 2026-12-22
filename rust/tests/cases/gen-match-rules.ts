@@ -409,7 +409,7 @@ async function main() {
     const p = String(i?.plot ?? i?.description ?? "").trim();
     return [i, p && p !== "-" && p.toLowerCase() !== "no description available" ? p : null];
   });
-  const numbers = ["", " 12 ", "1e3", "0x1f", "0b101", "0o17", "-5", "+5", "5.", ".5", "abc", "1_0", "Infinity", "-Infinity", "12px", "0.1", "007", "1e", "  \n", "2016", "1E-2", "0x", "- 5"].map((s) => { const n = Number(s); return [s, Number.isNaN(n) ? null : n]; });
+  const numbers = ["", " 12 ", "1e3", "0x1f", "0b101", "0o17", "-5", "+5", "5.", ".5", "abc", "1_0", "Infinity", "-Infinity", "12px", "0.1", "007", "1e", "  \n", "2016", "1E-2", "0x", "- 5"].map((s) => { const n = Number(s); return [s, Number.isNaN(n) ? null : Number.isFinite(n) ? n : String(n)]; });
   const uris = ["a b", "é", "Don't (Look) Up!", "a&b=c", "日本", "~*-_.", "100%", "x/y?z", "𝔖"].map((s) => [s, encodeURIComponent(s)]);
 
   // ── TMDB answers ──
