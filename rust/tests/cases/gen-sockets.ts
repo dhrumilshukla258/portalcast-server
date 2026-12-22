@@ -367,7 +367,7 @@ async function main() {
     await setAccounts();
   }
   const client = await realClient(plain);
-  cases.push({ name: "the real client", origins: [], steps: [{ open: "web", peer: "198.51.100.1" }, ...client.steps, { post: "web", bodies: client.goodbye, said: client.goodbye.map(() => [200, "ok"]), heard: {}, alive: [] }], refused: client.refused });
+  cases.push({ name: "the real client", origins: [], steps: [{ open: "web", peer: "198.51.100.1", heard: {}, alive: ["web"] }, ...client.steps, { post: "web", bodies: client.goodbye, said: client.goodbye.map(() => [200, "ok"]), heard: {}, alive: [] }], refused: client.refused });
   await saveSetting("allowedOrigins", ORIGINS);
   const listed = await start();
   for (const c of CORS) cases.push({ name: c.name, origins: ORIGINS, steps: await play(listed, c.steps) });

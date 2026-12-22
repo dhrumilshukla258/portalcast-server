@@ -1,9 +1,11 @@
 //! live_connection.rs against rust/tests/cases/sockets.json (every recorded step, in its order), and what
 //! Node does not do: limits, hanging up, an admin's feeds after the admin is gone.
 //!
-//! Where Rust differs from the recording on purpose:
+//! Changes of the devices, which `keep` tells a moment later, are told at each step here (`heard`). Where
+//! Rust differs from the recording on purpose:
 //! - a session Node has given up (`closing`: its next GET is told so) is forgotten at once;
-//! - an app whose account was just switched off is not told the devices once more.
+//! - an app whose account was just switched off is not told the devices once more;
+//! - an id is only taken over from the same account or address: all apps of a case come from one.
 
 use super::*;
 use std::collections::HashMap;
@@ -53,6 +55,9 @@ struct Stage {
     /// Ids and tokens, and how the recording writes them.
     labels: Vec<(String, String)>,
     waiting: HashMap<String, JoinHandle<Said>>,
+    /// The address all come from, whoever connects; None: that one.
+    client: Option<String>,
+    is_banned: bool,
 }
 
 impl Stage {
@@ -92,6 +97,8 @@ impl Stage {
             sids: Vec::new(),
             labels: Vec::new(),
             waiting: HashMap::new(),
+            client: None,
+            is_banned: false,
         }
     }
 
@@ -158,10 +165,16 @@ impl Stage {
         let body = Full::new(Bytes::from(body.to_string()))
             .map_err(|never| match never {})
             .boxed_unsync();
-        let peer = peer.to_string();
+        let peer: IpAddr = peer.parse().unwrap();
+        let client = self.client.clone().unwrap_or_else(|| peer.to_string());
+        let is_banned = self.is_banned;
         tokio::spawn(async move {
-            let address: IpAddr = peer.parse().unwrap();
-            let answer = live.answer(&parts, body, address, &peer).await;
+            let from = Asker {
+                peer,
+                client: &client,
+                is_banned,
+            };
+            let answer = live.answer(&parts, body, from).await;
             let (parts, body) = answer.into_parts();
             let bytes = body.collect().await.unwrap().to_bytes();
             Said {
@@ -211,6 +224,7 @@ impl Stage {
 
     /// What each app is told since the last call.
     async fn heard(&mut self) -> HashMap<String, String> {
+        self.live.hall().tell_devices();
         for _ in 0..20 {
             tokio::task::yield_now().await;
         }
@@ -231,7 +245,7 @@ impl Stage {
             }
             let id = self.id(&who);
             let more = self.live.hall().sessions.taken(&id);
-            told.extend(more.map(|text| String::from_utf8(text.to_vec()).unwrap()));
+            told.extend(more);
             if !told.is_empty() {
                 let shown = self.shown(&who, &told.join("\u{1e}"));
                 heard.insert(who, shown);
@@ -266,6 +280,7 @@ async fn every_recorded_step_is_answered_as_node_does() {
     for case in data["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let mut stage = Stage::new(&data, strings(&case["origins"]), Limits::default());
+        stage.client = Some("192.0.2.1".into());
         let mut closing: Vec<String> = Vec::new();
         for (i, step) in case["steps"].as_array().unwrap().iter().enumerate() {
             steps += 1;
@@ -525,22 +540,16 @@ async fn slow_flooding_and_too_many_apps_are_dropped() {
     stage.post("slow", slow).await;
     stage.enter("quick", "other").await;
     let news = br#"{"room":"signed-in","event":"config_changed","data":1}"#;
-    let mut told = Vec::new();
     let quick = stage.id("quick");
     stage.heard().await;
     for _ in 0..11 {
         assert!(stage.is_alive("slow"));
         assert!(stage.live.push(news));
-        let text = stage.live.hall().sessions.taken(&quick).unwrap();
-        told.push(String::from_utf8(text.to_vec()).unwrap());
+        assert!(stage.live.hall().sessions.taken(&quick).is_some());
     }
     assert!(!stage.is_alive("slow"));
     // The others hear that its device is gone.
-    assert!(
-        told.last()
-            .unwrap()
-            .ends_with("42[\"active_user_count\",0]")
-    );
+    assert!(stage.heard().await["quick"].ends_with("42[\"active_user_count\",0]"));
 
     let flood = ["3"; 21].join("\u{1e}");
     assert_eq!(stage.post("quick", &flood).await.0, 200);
@@ -594,10 +603,269 @@ fn names_are_cut_as_javascript_counts() {
     assert_eq!(cut("é", 5), "é");
 }
 
-/// A session costs a quarter of a kilobyte here, and a device its texts more (the waiting GET's
+/// A session costs less than a third of a kilobyte here, and a device its texts more (the waiting GET's
 /// connection costs what any connection does).
 #[test]
 fn a_session_is_small() {
     let size = engine::size_of_one::<Seat>();
-    assert!(size <= 288, "{size} bytes");
+    assert!(size <= 320, "{size} bytes");
+}
+
+fn device(id: &str, name: &str) -> String {
+    format!("42[\"register\",{{\"id\":\"{id}\",\"name\":\"{name}\",\"type\":\"receiver\"}}]")
+}
+
+fn cast(target: &str, payload: &str) -> String {
+    format!(
+        "42[\"cast_command\",{{\"targetDeviceId\":\"{target}\",\"command\":\"play\",\"payload\":\"{payload}\"}}]"
+    )
+}
+
+fn count(text: &str, event: &str) -> usize {
+    text.split('\u{1e}')
+        .filter(|packet| packet.starts_with(&start_of(event)))
+        .count()
+}
+
+#[tokio::test]
+async fn many_changes_are_told_as_one_list() {
+    let mut stage = stage(Limits::default());
+    stage.enter("a", "viewer").await;
+    stage.enter("b", "other").await;
+    stage.heard().await;
+    let renamed: Vec<String> = (0..100).map(|i| device("a", &format!("A{i}"))).collect();
+    assert_eq!(stage.post("a", &renamed.join("\u{1e}")).await.0, 200);
+    // Nothing is queued for anyone until it is told.
+    let b = stage.id("b");
+    assert!(stage.live.hall().sessions.taken(&b).is_none());
+    // Told twice before it is fetched: only the newest is kept.
+    stage.live.hall().tell_devices();
+    stage.post("a", &device("a", "last")).await;
+    let heard = stage.heard().await;
+    for event in [
+        "receivers_updated",
+        "active_devices_updated",
+        "active_user_count",
+    ] {
+        assert_eq!(count(&heard["b"], event), 1, "{event}");
+    }
+    assert!(heard["b"].contains("\"last\"") && !heard["b"].contains("\"A99\""));
+    // The same again is no change.
+    stage.post("a", &device("a", "last")).await;
+    assert!(!stage.live.hall().is_changed);
+    assert!(stage.heard().await.is_empty());
+    // Asked for many times in one POST: answered once.
+    let asked = ["42[\"get_active_devices\"]"; 50].join("\u{1e}");
+    stage.post("b", &asked).await;
+    assert_eq!(count(&stage.heard().await["b"], "active_devices_list"), 1);
+}
+
+#[tokio::test]
+async fn the_task_tells_changes_by_itself() {
+    let mut stage = stage(Limits::default());
+    let keeping = tokio::spawn(stage.live.clone().keep());
+    stage.enter("a", "viewer").await;
+    let waiting = stage.start_get("a");
+    stage.post("a", &device("a", "A")).await;
+    let said = tokio::time::timeout(Duration::from_secs(5), waiting).await;
+    let text = said.unwrap().unwrap().text;
+    assert_eq!(count(&text, "active_devices_updated"), 1, "{text}");
+    keeping.abort();
+}
+
+#[tokio::test]
+async fn unsigned_apps_make_room_and_must_join_again_after_leaving() {
+    let limits = Limits {
+        in_all: 3,
+        per_address: 3,
+        ..Limits::default()
+    };
+    let mut stage = stage(limits);
+    stage.enter("in", "viewer").await;
+    for who in ["old", "young"] {
+        stage.open(who, "192.0.2.7").await;
+        stage.post(who, "40").await;
+    }
+    let peer: IpAddr = "192.0.2.8".parse().unwrap();
+    // All of them are young.
+    assert_eq!(stage.open("early", "192.0.2.8").await.status, 503);
+    let later = stage.live.now() + 11_000;
+    assert!(stage.live.hall().open(peer, peer, later).is_ok());
+    assert!(stage.is_alive("in"));
+    assert!(stage.is_alive("old") != stage.is_alive("young"));
+    assert!(stage.live.hall().open(peer, peer, later).is_ok());
+    assert!(!stage.is_alive("old") && !stage.is_alive("young"));
+    // Those two have only just come, and who is signed in stays.
+    assert!(stage.live.hall().open(peer, peer, later).is_err());
+    assert!(stage.is_alive("in"));
+
+    assert_eq!(stage.post("in", "41").await.0, 200);
+    let gone = stage.live.now() + engine::JOIN_WITHIN;
+    stage.live.hall().sweep(gone);
+    assert!(!stage.is_alive("in"));
+}
+
+#[tokio::test]
+async fn an_answer_that_is_not_read_ends_the_session_and_frees_it() {
+    let mut stage = stage(Limits::default());
+    stage.enter("tv", "viewer").await;
+    let tv = stage.id("tv");
+    let large = format!("4{}", "x".repeat(500_000));
+    let parcel = {
+        let mut hall = stage.live.hall();
+        hall.sessions.push(&tv, large.into());
+        match hall.sessions.get(&tv) {
+            Got::Now(parcel) => parcel,
+            _ => panic!("not answered"),
+        }
+    };
+    let now = stage.live.now();
+    stage.live.hall().sweep(now);
+    assert!(stage.is_alive("tv"));
+    stage.live.hall().sweep(now + 31_000);
+    assert!(!stage.is_alive("tv"));
+    // The connection is broken off, not ended as if that were all.
+    assert!(parcel.collect().await.is_err());
+}
+
+#[tokio::test]
+async fn a_cast_never_ends_the_session_it_is_for() {
+    let limits = Limits {
+        queued_packets: 10,
+        ..Limits::default()
+    };
+    let mut stage = stage(limits);
+    stage.enter("tv", "viewer").await;
+    stage.enter("phone", "other").await;
+    stage.post("tv", &device("tv", "TV")).await;
+    stage.heard().await;
+    for _ in 0..15 {
+        assert_eq!(stage.post("phone", &cast("tv", "x")).await.0, 200);
+    }
+    assert!(stage.is_alive("tv"));
+    let heard = stage.heard().await;
+    assert_eq!(count(&heard["tv"], "receive_cast_command"), 5);
+    // Fetched each time: as many as one app may send.
+    for _ in 0..15 {
+        stage.post("phone", &cast("tv", "x")).await;
+        stage.heard().await;
+    }
+    stage.post("phone", &cast("tv", "x")).await;
+    assert!(stage.heard().await.is_empty());
+    let phone = stage.id("phone");
+    let hall = &mut stage.live.hall();
+    assert_eq!(hall.sessions.seat(&phone).unwrap().casts, MAX_CASTS);
+}
+
+#[tokio::test]
+async fn a_cast_has_a_size() {
+    let mut stage = stage(Limits::default());
+    stage.enter("tv", "viewer").await;
+    stage.post("tv", &device("tv", "TV")).await;
+    stage.heard().await;
+    stage.post("tv", &cast("tv", &"x".repeat(MAX_CAST))).await;
+    assert!(stage.heard().await.is_empty());
+    stage
+        .post("tv", &cast("tv", &"x".repeat(MAX_CAST - 200)))
+        .await;
+    assert_eq!(stage.heard().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_device_is_only_taken_over_by_its_own() {
+    let mut stage = stage(Limits::default());
+    let sign_in =
+        |token: &str| format!("42[\"join_user_room\",{{\"token\":\"{{token:{token}}}\"}}]");
+    for (who, token, address) in [
+        ("tv", "viewer", "192.0.2.1"),
+        ("thief", "other", "192.0.2.2"),
+        ("guest", "admin", "192.0.2.3"),
+        ("phone", "viewer", "192.0.2.4"),
+    ] {
+        stage.open(who, address).await;
+        stage.post(who, "40").await;
+        stage.post(who, &sign_in(token)).await;
+    }
+    stage.post("tv", &device("tv", "TV")).await;
+    stage.post("thief", &device("tv", "Thief")).await;
+    assert_eq!(stage.live.devices()["devices"], 2);
+    // A new name puts it at the end of the list, but it is still the older one.
+    stage.post("tv", &device("tv", "TV 2")).await;
+    stage.heard().await;
+    let told = |heard: HashMap<String, String>| {
+        let mut who: Vec<String> = heard.into_keys().collect();
+        who.sort();
+        who
+    };
+    // One's own account first, then the older one.
+    for (from, to) in [("phone", "tv"), ("guest", "tv"), ("thief", "thief")] {
+        stage.post(from, &cast("tv", "x")).await;
+        assert_eq!(told(stage.heard().await), [to], "{from}");
+    }
+    // The same account, elsewhere: the TV after a reconnect.
+    stage.post("phone", &device("tv", "TV 3")).await;
+    assert_eq!(stage.live.devices()["devices"], 2);
+    stage.heard().await;
+    stage.post("phone", &cast("tv", "x")).await;
+    assert_eq!(told(stage.heard().await), ["phone"]);
+    // Another account at the same address: someone else signed in on that TV.
+    stage.open("next", "192.0.2.4").await;
+    stage.post("next", "40").await;
+    stage.post("next", &sign_in("admin2")).await;
+    stage.post("next", &device("tv", "TV 4")).await;
+    assert_eq!(stage.live.devices()["devices"], 2);
+}
+
+#[tokio::test]
+async fn the_admin_passwords_rights_end_with_its_token() {
+    let mut stage = stage(Limits::default());
+    stage.enter("owner", "password").await;
+    stage.enter("admin", "admin").await;
+    stage.enter("viewer", "viewer").await;
+    stage.post("owner", &device("owner", "Owner")).await;
+    for (who, token) in [("owner", "password"), ("admin", "admin")] {
+        let follow = format!("42[\"start_logging\",{{\"token\":\"{{token:{token}}}\"}}]");
+        stage.post(who, &follow).await;
+    }
+    stage.heard().await;
+    let now_s = crate::time::now_ms() / 1000;
+    let line = br#"{"room":"logging","event":"server_log","data":1}"#;
+    stage.live.hall().expire(now_s + 3000);
+    assert!(stage.live.push(line));
+    assert_eq!(stage.heard().await.len(), 2);
+
+    stage.live.hall().expire(now_s + 3700);
+    assert_eq!(stage.live.devices()["logging"], false);
+    assert_eq!(stage.live.devices()["devices"], 0);
+    let heard = stage.heard().await;
+    assert!(!heard.contains_key("owner"));
+    // Accounts stay signed in, the admin's as an admin.
+    assert!(heard.contains_key("viewer"));
+    let admin = stage.id("admin");
+    let hall = &mut stage.live.hall();
+    assert!(hall.sessions.seat(&admin).unwrap().caller.unwrap().admin);
+}
+
+#[tokio::test]
+async fn a_banned_address_opens_nothing_new() {
+    let origin = "https://a.example";
+    let mut stage = Stage::new(&recorded(), vec![origin.into()], Limits::default());
+    stage.enter("app", "viewer").await;
+    stage.is_banned = true;
+    let headers = serde_json::json!({ "origin": origin });
+    let said = stage.ask("GET", POLL, &headers, "", "192.0.2.1");
+    let said = said.await.unwrap();
+    assert_eq!(said.status, 429);
+    assert_eq!(said.headers["access-control-allow-origin"], origin);
+    assert_eq!(stage.post("app", "3").await.0, 200);
+    // An upgrade is refused like any other transport.
+    let socket = "?EIO=4&transport=websocket";
+    let asked = stage.ask(
+        "GET",
+        socket,
+        &serde_json::json!({ "upgrade": "websocket" }),
+        "",
+        "192.0.2.1",
+    );
+    assert_eq!(asked.await.unwrap().status, 400);
 }

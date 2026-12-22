@@ -6,8 +6,9 @@
 //   GET  /live/devices  -> {devices, logging, portalMetrics}
 //
 // Messages go out in order, one call at a time. Log lines and portal requests are only sent while an admin
-// follows them, which is looked at every two seconds; they are the first to go when too much waits. Nothing
-// is sent again after a failed call: apps read the settings and preferences anew when they come back.
+// follows them, which is looked at every two seconds; they are the first to go when too much waits. Of
+// everything else only the newest for each room waits: it says what is so now. Nothing is sent again after a
+// failed call: apps read the settings and preferences anew when they come back.
 
 import { frontDoorCall } from "@/infra/frontDoor";
 import { logger, setLogBroadcaster } from "@/infra/logger";
@@ -27,7 +28,8 @@ const MAX_FEED = 500;
 const MAX_TOGETHER = 100;
 
 class LiveSender {
-  private waiting: Message[] = [];
+  /** By room and event, in the order they came. */
+  private waiting = new Map<string, Message>();
   private feed: Message[] = [];
   private timer: NodeJS.Timeout | null = null;
   private isSending = false;
@@ -80,7 +82,9 @@ class LiveSender {
   }
 
   private tell(message: Message) {
-    this.waiting.push(message);
+    const key = `${message.room} ${message.event}`;
+    this.waiting.delete(key);
+    this.waiting.set(key, message);
     void this.send();
   }
 
@@ -89,8 +93,10 @@ class LiveSender {
     this.isSending = true;
     if (this.timer) clearTimeout(this.timer);
     try {
-      while (this.waiting.length || this.feed.length) {
-        const next = this.waiting.length ? this.waiting.shift()! : this.feed.splice(0, MAX_TOGETHER);
+      while (this.waiting.size || this.feed.length) {
+        const [first] = this.waiting;
+        if (first) this.waiting.delete(first[0]);
+        const next = first ? first[1] : this.feed.splice(0, MAX_TOGETHER);
         try {
           await frontDoorCall("POST", "/live/push", next);
           this.isFailing = false;

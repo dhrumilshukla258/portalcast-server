@@ -14,13 +14,25 @@
 //! A session ends when the app says so or hangs up on a waiting GET, when no answer to a ping comes, when
 //! it never joins, sends what is no packet or too many of them, or does not fetch what is queued for it.
 //! Its next request is then answered with "Session ID unknown", and the app connects anew.
+//!
+//! What is kept for an app is bounded while it is being queued, not afterwards, and counts until hyper has
+//! taken it for the connection: `Parcel` is the body of an answer and tells how much of it is left. A large
+//! one the app stops reading is given up after half a minute, and its session with it.
+//!
+//! A page's waiting GET takes one of the six connections a browser opens to a host over HTTP/1.1 (a
+//! WebSocket took none of them). Over HTTP/2, as behind most proxies, there is no such limit.
 
 #![allow(dead_code)] // wired by the lead
 
+use crate::body::BoxError;
 use bytes::{Bytes, BytesMut};
-use std::collections::HashMap;
+use hyper::body::{Frame, SizeHint};
+use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv6Addr};
 use std::ops::Range;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll};
 use tokio::sync::oneshot;
 
 /// The times and the size socket.io has by default, which the handshake tells the apps.
@@ -38,6 +50,14 @@ const SEPARATOR: char = '\u{1e}';
 
 /// The packets of a session are counted over this long.
 const WINDOW: u64 = 10_000;
+/// What hyper takes of an answer at a time. An answer no larger than this is gone at once.
+const PIECE: usize = 16 * 1024;
+/// Packets are put together in one answer up to this size; the rest waits for the next GET.
+const MAX_ANSWER: usize = MAX_PAYLOAD;
+/// An app that takes nothing of its answer for this long is given up.
+const STALLED: u64 = 30_000;
+/// A session this young is not put out for another one.
+const MIN_STAY: u64 = 10_000;
 /// Deeper JSON is refused.
 const MAX_DEPTH: usize = 128;
 const MAX_NAMESPACE: usize = 200;
@@ -48,7 +68,7 @@ pub struct Limits {
     /// one address behind a proxy the server was not told to trust, so this is no small number.
     pub in_all: usize,
     pub per_address: usize,
-    /// What may be queued for an app that does not fetch it.
+    /// What may be kept for an app that does not fetch it, with what is on its way.
     pub queued_packets: usize,
     pub queued_bytes: usize,
     /// Packets from one app within ten seconds.
@@ -97,11 +117,17 @@ pub enum Refusal {
     BadRequest,
     Protocol,
     Full,
+    /// The address is banned (security.rs): no new session.
+    Banned,
 }
 
 impl Refusal {
     pub fn status(self) -> u16 {
-        if self == Refusal::Full { 503 } else { 400 }
+        match self {
+            Refusal::Full => 503,
+            Refusal::Banned => 429,
+            _ => 400,
+        }
     }
 
     pub fn json(self) -> &'static str {
@@ -112,6 +138,7 @@ impl Refusal {
             Refusal::BadRequest => r#"{"code":3,"message":"Bad request"}"#,
             Refusal::Protocol => r#"{"code":5,"message":"Unsupported protocol version"}"#,
             Refusal::Full => r#"{"code":4,"message":"Too many connections"}"#,
+            Refusal::Banned => r#"{"code":4,"message":"Forbidden"}"#,
         }
     }
 }
@@ -136,18 +163,146 @@ pub fn counted(address: &str) -> IpAddr {
     }
 }
 
+// ── answers ─────────────────────────────────────────────────────────────────────
+
+/// What is left of one answer.
+#[derive(Default)]
+struct Load {
+    packets: VecDeque<Bytes>,
+    /// Bytes, with what parts the packets.
+    left: usize,
+    is_given_up: bool,
+}
+
+impl Load {
+    /// The next `PIECE` of the body, put together from the packets.
+    fn next(&mut self) -> Option<Bytes> {
+        let mut piece = BytesMut::new();
+        while piece.len() < PIECE
+            && let Some(first) = self.packets.front_mut()
+        {
+            let room = PIECE - piece.len();
+            if first.len() > room {
+                piece.extend_from_slice(&first.split_to(room));
+            } else {
+                piece.extend_from_slice(first);
+                self.packets.pop_front();
+                if !self.packets.is_empty() {
+                    piece.extend_from_slice(&[SEPARATOR as u8]);
+                }
+            }
+        }
+        self.left -= piece.len();
+        (!piece.is_empty()).then(|| piece.freeze())
+    }
+}
+
+#[derive(Default)]
+struct Flight(Mutex<Load>);
+
+impl Flight {
+    fn load(&self) -> MutexGuard<'_, Load> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn left(&self) -> usize {
+        self.load().left
+    }
+
+    /// Frees what is left; hyper breaks the connection off when it asks for more.
+    fn give_up(&self) {
+        *self.load() = Load {
+            is_given_up: true,
+            ..Load::default()
+        };
+    }
+}
+
+/// The body a GET is answered with. The packets are those of the queue, not copies: they are put
+/// together piece by piece as the connection takes them.
+pub struct Parcel(Arc<Flight>);
+
+impl Parcel {
+    fn new(packets: VecDeque<Bytes>) -> Parcel {
+        let bytes: usize = packets.iter().map(|packet| packet.len() + 1).sum();
+        let load = Load {
+            packets,
+            left: bytes.saturating_sub(1),
+            is_given_up: false,
+        };
+        Parcel(Arc::new(Flight(Mutex::new(load))))
+    }
+
+    pub fn of(packet: &'static str) -> Parcel {
+        Parcel::new(VecDeque::from([Bytes::from_static(packet.as_bytes())]))
+    }
+
+    #[cfg(test)]
+    pub fn text(self) -> String {
+        let mut text = Vec::new();
+        while let Some(piece) = self.0.load().next() {
+            text.extend_from_slice(&piece);
+        }
+        String::from_utf8(text).unwrap()
+    }
+}
+
+impl hyper::body::Body for Parcel {
+    type Data = Bytes;
+    type Error = BoxError;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+        let mut load = self.0.load();
+        if load.is_given_up {
+            return Poll::Ready(Some(Err("the app stopped reading".into())));
+        }
+        Poll::Ready(load.next().map(|piece| Ok(Frame::data(piece))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        let load = self.0.load();
+        load.left == 0 && !load.is_given_up
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.0.left() as u64)
+    }
+}
+
+impl Drop for Parcel {
+    fn drop(&mut self) {
+        // The app has all of it, or hung up.
+        *self.0.load() = Load::default();
+    }
+}
+
+/// A large answer under way, and since when nothing more of it was taken.
+struct Watched {
+    flight: Arc<Flight>,
+    left: usize,
+    since: u64,
+}
+
 // ── sessions ────────────────────────────────────────────────────────────────────
 
 struct Session<S> {
     address: IpAddr,
     queue: Vec<Bytes>,
     queued_bytes: usize,
+    /// The last large answer.
+    flight: Option<Arc<Flight>>,
     /// The GET that waits, and the number of the last one.
-    get: Option<oneshot::Sender<Bytes>>,
+    get: Option<oneshot::Sender<Parcel>>,
     get_number: u32,
     is_posting: bool,
     /// Something was queued since `settle`.
     is_touched: bool,
+    /// More was to be queued than may be: it ends at `settle`.
+    is_over: bool,
+    opened: u64,
     /// When the next ping goes out, or, while an answer to one is awaited, when that is over.
     due: u64,
     awaits_pong: bool,
@@ -160,33 +315,72 @@ struct Session<S> {
 }
 
 impl<S> Session<S> {
-    /// Everything queued, as one body; the queue keeps no memory.
-    fn take(&mut self) -> Bytes {
-        self.queued_bytes = 0;
-        let queue = std::mem::take(&mut self.queue);
-        if let [only] = &queue[..] {
-            return only.clone();
-        }
-        let size = queue.iter().map(|packet| packet.len() + 1).sum();
-        let mut body = BytesMut::with_capacity(size);
-        for (i, packet) in queue.iter().enumerate() {
-            if i > 0 {
-                body.extend_from_slice(&[SEPARATOR as u8]);
+    fn in_flight(&self) -> usize {
+        self.flight.as_ref().map_or(0, |flight| flight.left())
+    }
+
+    /// A large answer is still under way, and what waits is large too.
+    fn is_clogged(&self) -> bool {
+        self.queued_bytes > PIECE && self.in_flight() > 0
+    }
+
+    /// Whether `bytes` more may be kept in 1/`share` of what is allowed.
+    fn has_room(&self, bytes: usize, limits: &Limits, share: usize) -> bool {
+        self.queue.len() < limits.queued_packets / share
+            && self.queued_bytes + self.in_flight() + bytes <= limits.queued_bytes / share
+    }
+
+    /// What is queued, as one answer; an empty queue keeps no memory.
+    fn take(&mut self, watched: &mut Vec<Watched>) -> Parcel {
+        let mut bytes = 0;
+        let mut fits = 0;
+        for packet in &self.queue {
+            // One packet alone may be larger.
+            if fits > 0 && bytes + packet.len() > MAX_ANSWER {
+                break;
             }
-            body.extend_from_slice(packet);
+            bytes += packet.len() + 1;
+            fits += 1;
         }
-        body.freeze()
+        self.queued_bytes -= bytes;
+        let packets = if fits == self.queue.len() {
+            std::mem::take(&mut self.queue).into()
+        } else {
+            self.queue.drain(..fits).collect()
+        };
+        let parcel = Parcel::new(packets);
+        if bytes > PIECE {
+            self.flight = Some(parcel.0.clone());
+            watched.push(Watched {
+                flight: parcel.0.clone(),
+                left: usize::MAX,
+                since: 0,
+            });
+        }
+        parcel
+    }
+
+    /// Takes back what is queued of an event whose packets start like this.
+    fn forget(&mut self, start: &str) {
+        let bytes = &mut self.queued_bytes;
+        self.queue.retain(|packet| {
+            let is_kept = !packet.starts_with(start.as_bytes());
+            if !is_kept {
+                *bytes -= packet.len() + 1;
+            }
+            is_kept
+        });
     }
 }
 
 /// What a GET is answered with.
 pub enum Got {
     Unknown,
-    /// One waits already: the session is to be closed.
+    /// One waits already, or a large answer is not read and there is more: the session is to be closed.
     Overlap,
-    Now(Bytes),
+    Now(Parcel),
     /// The answer comes; the number tells this GET from later ones (`is_last_get`).
-    Later(oneshot::Receiver<Bytes>, u32),
+    Later(oneshot::Receiver<Parcel>, u32),
 }
 
 #[derive(Debug, PartialEq)]
@@ -201,6 +395,7 @@ pub struct Sessions<S> {
     all: HashMap<Id, Session<S>>,
     addresses: HashMap<IpAddr, usize>,
     touched: Vec<Id>,
+    watched: Vec<Watched>,
     limits: Limits,
 }
 
@@ -210,12 +405,30 @@ impl<S> Sessions<S> {
             all: HashMap::new(),
             addresses: HashMap::new(),
             touched: Vec::new(),
+            watched: Vec::new(),
             limits,
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.all.is_empty()
+        self.all.is_empty() && self.watched.is_empty()
+    }
+
+    /// Who has to go so that `address` can open one more: when all places are taken, or all of its own,
+    /// the one that has been there longest of those `may_go` takes. None: nobody has to, or nobody can.
+    pub fn in_the_way(&self, address: IpAddr, now: u64, may_go: impl Fn(&S) -> bool) -> Option<Id> {
+        let from_there = self.addresses.get(&address).copied().unwrap_or(0);
+        let is_theirs = from_there >= self.limits.per_address;
+        if !is_theirs && self.all.len() < self.limits.in_all {
+            return None;
+        }
+        let candidates = self.all.iter().filter(|(_, session)| {
+            (!is_theirs || session.address == address)
+                && now.saturating_sub(session.opened) >= MIN_STAY
+                && may_go(&session.seat)
+        });
+        let oldest = candidates.min_by_key(|(_, session)| session.opened);
+        oldest.map(|(id, _)| *id)
     }
 
     pub fn open(&mut self, address: IpAddr, seat: S, now: u64) -> Result<Id, Refusal> {
@@ -228,10 +441,13 @@ impl<S> Sessions<S> {
             address,
             queue: Vec::new(),
             queued_bytes: 0,
+            flight: None,
             get: None,
             get_number: 0,
             is_posting: false,
             is_touched: false,
+            is_over: false,
+            opened: now,
             due: now + PING_EVERY,
             awaits_pong: false,
             is_extended: false,
@@ -247,6 +463,11 @@ impl<S> Sessions<S> {
 
     pub fn seat(&mut self, id: &Id) -> Option<&mut S> {
         self.all.get_mut(id).map(|session| &mut session.seat)
+    }
+
+    /// The address it is counted under.
+    pub fn address(&self, id: &Id) -> Option<IpAddr> {
+        self.all.get(id).map(|session| session.address)
     }
 
     pub fn seats(&self) -> impl Iterator<Item = &S> {
@@ -270,16 +491,23 @@ impl<S> Sessions<S> {
         }
     }
 
+    /// It has left, and must join again to stay.
+    pub fn left(&mut self, id: &Id, now: u64) {
+        if let Some(session) = self.all.get_mut(id) {
+            session.join_by = Some(now + JOIN_WITHIN);
+        }
+    }
+
     pub fn get(&mut self, id: &Id) -> Got {
         let Some(session) = self.all.get_mut(id) else {
             return Got::Unknown;
         };
-        if session.get.is_some() {
+        if session.get.is_some() || session.is_clogged() {
             return Got::Overlap;
         }
         session.get_number = session.get_number.wrapping_add(1);
         if !session.queue.is_empty() {
-            return Got::Now(session.take());
+            return Got::Now(session.take(&mut self.watched));
         }
         let (answer, waiting) = oneshot::channel();
         session.get = Some(answer);
@@ -288,9 +516,10 @@ impl<S> Sessions<S> {
 
     /// What is queued, for a test that looks without asking.
     #[cfg(test)]
-    pub fn taken(&mut self, id: &Id) -> Option<Bytes> {
+    pub fn taken(&mut self, id: &Id) -> Option<String> {
         let session = self.all.get_mut(id)?;
-        (!session.queue.is_empty()).then(|| session.take())
+        let is_empty = session.queue.is_empty();
+        (!is_empty).then(|| session.take(&mut self.watched).text())
     }
 
     pub fn is_last_get(&self, id: &Id, number: u32) -> bool {
@@ -339,7 +568,25 @@ impl<S> Sessions<S> {
     /// Queues a packet for one session; it goes out at `settle`.
     pub fn push(&mut self, id: &Id, packet: Bytes) {
         if let Some(session) = self.all.get_mut(id) {
-            queue(&mut self.touched, *id, session, packet);
+            queue(&mut self.touched, &self.limits, *id, session, packet);
+        }
+    }
+
+    /// The same, but only while no more than half of what may be kept is: what one app sends another
+    /// must not end the other's session. Otherwise it is dropped.
+    pub fn push_if_room(&mut self, id: &Id, packet: Bytes) {
+        if let Some(session) = self.all.get_mut(id)
+            && session.has_room(packet.len() + 1, &self.limits, 2)
+        {
+            queue(&mut self.touched, &self.limits, *id, session, packet);
+        }
+    }
+
+    /// The same, in place of those queued that start with `start`: only the newest counts.
+    pub fn push_newest(&mut self, id: &Id, start: &str, packet: Bytes) {
+        if let Some(session) = self.all.get_mut(id) {
+            session.forget(start);
+            queue(&mut self.touched, &self.limits, *id, session, packet);
         }
     }
 
@@ -347,13 +594,25 @@ impl<S> Sessions<S> {
     pub fn push_where(&mut self, packet: &Bytes, pick: impl Fn(&S) -> bool) {
         for (id, session) in &mut self.all {
             if pick(&session.seat) {
-                queue(&mut self.touched, *id, session, packet.clone());
+                let packet = packet.clone();
+                queue(&mut self.touched, &self.limits, *id, session, packet);
             }
         }
     }
 
-    /// Answers the GETs that have waited for what was queued. Gives back the sessions that have too much
-    /// queued and no GET to take it: the caller closes them, and calls this again if that queued more.
+    /// Both: the newest, for everyone `pick` takes.
+    pub fn push_newest_where(&mut self, start: &str, packet: &Bytes, pick: impl Fn(&S) -> bool) {
+        for (id, session) in &mut self.all {
+            if pick(&session.seat) {
+                session.forget(start);
+                let packet = packet.clone();
+                queue(&mut self.touched, &self.limits, *id, session, packet);
+            }
+        }
+    }
+
+    /// Answers the GETs that have waited for what was queued. Gives back the sessions that do not fetch
+    /// what is kept for them: the caller closes them, and calls this again if that queued more.
     pub fn settle(&mut self) -> Vec<Id> {
         let mut slow = Vec::new();
         for id in std::mem::take(&mut self.touched) {
@@ -361,17 +620,18 @@ impl<S> Sessions<S> {
                 continue;
             };
             session.is_touched = false;
-            if session.queue.is_empty() {
-                continue;
-            }
-            if let Some(get) = session.get.take() {
-                // Should the app be gone, its GET ends the session itself.
-                let _ = get.send(session.take());
-            } else if session.queue.len() > self.limits.queued_packets
-                // One packet alone may be as large as an app can send it.
-                || (session.queue.len() > 1 && session.queued_bytes > self.limits.queued_bytes)
-            {
+            if session.is_over {
                 slow.push(id);
+            } else if !session.queue.is_empty()
+                && let Some(get) = session.get.take()
+            {
+                if session.is_clogged() {
+                    session.get = Some(get);
+                    slow.push(id);
+                } else {
+                    // Should the app be gone, its GET ends the session itself.
+                    let _ = get.send(session.take(&mut self.watched));
+                }
             }
         }
         slow
@@ -387,16 +647,31 @@ impl<S> Sessions<S> {
             }
         }
         if let Some(get) = session.get {
-            let _ = get.send(Bytes::from_static(last.as_bytes()));
+            let _ = get.send(Parcel::of(last));
         }
         Some(session.seat)
     }
 
     /// Queues the pings that are due, and gives back the sessions whose time is over.
     pub fn sweep(&mut self, now: u64) -> Vec<Id> {
+        let mut given_up = Vec::new();
+        self.watched.retain_mut(|watched| {
+            let left = watched.flight.left();
+            if left != watched.left {
+                watched.left = left;
+                watched.since = now;
+            } else if now.saturating_sub(watched.since) >= STALLED {
+                watched.flight.give_up();
+                given_up.push(watched.flight.clone());
+                return false;
+            }
+            left > 0
+        });
         let mut over = Vec::new();
         for (id, session) in &mut self.all {
-            let is_late = session.awaits_pong && now >= session.due;
+            let is_late = session.awaits_pong && now >= session.due
+                || (session.flight.as_ref())
+                    .is_some_and(|flight| given_up.iter().any(|given| Arc::ptr_eq(given, flight)));
             if is_late || session.join_by.is_some_and(|by| now >= by) {
                 over.push(*id);
             } else if now >= session.due {
@@ -404,16 +679,34 @@ impl<S> Sessions<S> {
                 session.is_extended = false;
                 session.due = now + PONG_WITHIN;
                 let ping = Bytes::from_static(PING.as_bytes());
-                queue(&mut self.touched, *id, session, ping);
+                queue(&mut self.touched, &self.limits, *id, session, ping);
             }
         }
         over
     }
 }
 
-fn queue<S>(touched: &mut Vec<Id>, id: Id, session: &mut Session<S>, packet: Bytes) {
-    session.queued_bytes += packet.len() + 1;
-    session.queue.push(packet);
+/// Keeps `packet` for the app, or, when that is more than may be kept, nothing any more.
+fn queue<S>(
+    touched: &mut Vec<Id>,
+    limits: &Limits,
+    id: Id,
+    session: &mut Session<S>,
+    packet: Bytes,
+) {
+    if session.is_over {
+        return;
+    }
+    let bytes = packet.len() + 1;
+    // One packet alone may be as large as an app can send it.
+    if session.has_room(bytes, limits, 1) || session.queue.is_empty() && session.in_flight() == 0 {
+        session.queued_bytes += bytes;
+        session.queue.push(packet);
+    } else {
+        session.is_over = true;
+        session.queued_bytes = 0;
+        session.queue = Vec::new();
+    }
     if !session.is_touched {
         session.is_touched = true;
         touched.push(id);
@@ -691,12 +984,12 @@ mod tests {
     /// The body of a GET that is answered at once.
     fn now(got: Got) -> String {
         match got {
-            Got::Now(body) => String::from_utf8(body.to_vec()).unwrap(),
+            Got::Now(parcel) => parcel.text(),
             _ => panic!("not answered at once"),
         }
     }
 
-    fn later(got: Got) -> oneshot::Receiver<Bytes> {
+    fn later(got: Got) -> oneshot::Receiver<Parcel> {
         match got {
             Got::Later(waiting, _) => waiting,
             _ => panic!("it does not wait"),
@@ -829,10 +1122,10 @@ mod tests {
         sessions.push_where(&"4c".into(), |()| true);
         sessions.push(&id, "4d".into());
         assert!(sessions.settle().is_empty());
-        assert_eq!(waiting.try_recv().unwrap(), "4c\u{1e}4d");
+        assert_eq!(waiting.try_recv().unwrap().text(), "4c\u{1e}4d");
         let mut waiting = later(sessions.get(&id));
         sessions.close(&id, NOOP);
-        assert_eq!(waiting.try_recv().unwrap(), "6");
+        assert_eq!(waiting.try_recv().unwrap().text(), "6");
         assert!(matches!(sessions.get(&id), Got::Unknown));
         assert_eq!(sessions.start_post(&id), Posting::Unknown);
     }
@@ -869,7 +1162,7 @@ mod tests {
         let mut waiting = later(sessions.get(&id));
         assert!(sessions.sweep(PING_EVERY).is_empty());
         sessions.settle();
-        assert_eq!(waiting.try_recv().unwrap(), "2");
+        assert_eq!(waiting.try_recv().unwrap().text(), "2");
         // Answered: the next ping comes 25 s after the answer.
         assert!(sessions.heard(&id, true, PING_EVERY + 100));
         assert!(sessions.sweep(2 * PING_EVERY + 99).is_empty());
@@ -900,5 +1193,126 @@ mod tests {
         assert_eq!(sessions.start_post(&id), Posting::Overlap);
         sessions.end_post(&id);
         assert_eq!(sessions.start_post(&id), Posting::Begun);
+    }
+
+    const ROOMY: Limits = Limits {
+        in_all: 4,
+        per_address: 2,
+        queued_packets: 100,
+        queued_bytes: 2 * MAX_PAYLOAD,
+        sent: 100,
+    };
+
+    fn large(letter: u8) -> Bytes {
+        Bytes::from(vec![letter; 700_000])
+    }
+
+    #[test]
+    fn one_answer_is_no_larger_than_a_packet_may_be() {
+        let mut sessions = Sessions::new(ROOMY);
+        let id = opened(&mut sessions, "192.0.2.1", 0);
+        for packet in [large(b'a'), large(b'b'), "4c".into()] {
+            sessions.push(&id, packet);
+        }
+        assert!(sessions.settle().is_empty());
+        let first = now(sessions.get(&id));
+        assert!(first.len() == 700_000 && first.starts_with('a'));
+        let rest = now(sessions.get(&id));
+        assert!(rest.starts_with('b') && rest.ends_with("b\u{1e}4c"));
+        assert_eq!(rest.len(), 700_003);
+        let session = &sessions.all[&id];
+        assert!(session.queue.is_empty() && session.queued_bytes == 0);
+    }
+
+    #[test]
+    fn what_is_under_way_counts_until_it_is_taken() {
+        let mut sessions = Sessions::new(ROOMY);
+        let id = opened(&mut sessions, "192.0.2.1", 0);
+        sessions.joined(&id);
+        sessions.push(&id, large(b'a'));
+        let Got::Now(parcel) = sessions.get(&id) else {
+            panic!("not answered");
+        };
+        assert_eq!(sessions.all[&id].in_flight(), 700_000);
+        // Something small may follow, something large may not.
+        sessions.push(&id, "4b".into());
+        assert_eq!(now(sessions.get(&id)), "4b");
+        sessions.push(&id, large(b'c'));
+        assert!(matches!(sessions.get(&id), Got::Overlap));
+        // Nor may more be kept than is allowed with it.
+        sessions.push(&id, large(b'd'));
+        assert!(sessions.settle() == [id]);
+        assert_eq!(sessions.all[&id].queued_bytes, 0);
+        drop(parcel);
+        assert_eq!(sessions.all[&id].in_flight(), 0);
+    }
+
+    #[test]
+    fn an_answer_nobody_reads_is_given_up() {
+        let mut sessions = Sessions::new(ROOMY);
+        let id = opened(&mut sessions, "192.0.2.1", 0);
+        sessions.joined(&id);
+        sessions.push(&id, large(b'a'));
+        let Got::Now(parcel) = sessions.get(&id) else {
+            panic!("not answered");
+        };
+        assert!(sessions.sweep(1000).is_empty());
+        assert!(sessions.sweep(20_000).is_empty());
+        // It took some.
+        assert_eq!(parcel.0.load().next().unwrap().len(), PIECE);
+        assert!(sessions.sweep(24_000).is_empty());
+        assert!(sessions.heard(&id, true, 24_000));
+        assert!(sessions.sweep(24_000 + STALLED - 6000).is_empty());
+        assert!(sessions.heard(&id, true, 48_000));
+        assert!(sessions.sweep(24_000 + STALLED) == [id]);
+        assert_eq!(parcel.0.left(), 0);
+        assert!(parcel.0.load().is_given_up);
+        assert!(parcel.0.load().packets.is_empty());
+        assert!(sessions.watched.is_empty());
+        // Of a session that has ended too: what it left behind does not stay.
+        sessions.close(&id, CLOSE);
+        assert!(sessions.is_empty());
+    }
+
+    #[test]
+    fn the_newest_takes_the_place_of_what_waits() {
+        let mut sessions = Sessions::new(SMALL);
+        let id = opened(&mut sessions, "192.0.2.1", 0);
+        for packet in ["42[\"a\",1]", "42[\"b\"]", "42[\"a\",2]", "42[\"a\",3]"] {
+            sessions.push_newest(&id, &packet[..5], packet.into());
+        }
+        assert!(sessions.settle().is_empty());
+        let bytes = sessions.all[&id].queued_bytes;
+        let text = now(sessions.get(&id));
+        assert_eq!(text, "42[\"b\"]\u{1e}42[\"a\",3]");
+        assert_eq!(bytes, text.len() + 1);
+    }
+
+    #[test]
+    fn the_oldest_that_may_go_makes_room() {
+        let mut sessions: Sessions<bool> = Sessions::new(SMALL);
+        let open = |sessions: &mut Sessions<bool>, address: &str, may_go, now| {
+            sessions.open(counted(address), may_go, now).unwrap()
+        };
+        let signed_in = open(&mut sessions, "192.0.2.1", false, 0);
+        let old = open(&mut sessions, "192.0.2.2", true, 1000);
+        let own = open(&mut sessions, "192.0.2.1", true, 2000);
+        let who = |sessions: &Sessions<bool>, address: &str, now| {
+            sessions.in_the_way(counted(address), now, |may_go| *may_go)
+        };
+        // There is room, but not for more from this address.
+        assert!(who(&sessions, "192.0.2.3", 60_000).is_none());
+        assert!(who(&sessions, "192.0.2.1", 60_000) == Some(own));
+        assert!(who(&sessions, "192.0.2.1", 2000 + MIN_STAY - 1).is_none());
+        open(&mut sessions, "192.0.2.3", true, 3000);
+        assert!(who(&sessions, "192.0.2.4", 60_000) == Some(old));
+        assert!(old != signed_in);
+        // Leaving takes back the right to stay.
+        sessions.joined(&old);
+        sessions.heard(&old, true, 40_000);
+        assert!(!sessions.sweep(47_000).contains(&old));
+        sessions.left(&old, 47_000);
+        sessions.heard(&old, true, 70_000);
+        assert!(sessions.sweep(47_000 + JOIN_WITHIN).contains(&old));
     }
 }
