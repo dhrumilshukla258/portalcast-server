@@ -6,7 +6,7 @@ Related: [[skill-stalker-provider]], [[skill-content-lifecycle]], [[skill-conten
 
 > **Scope.** This server does not emulate the Xtream Codes API towards players, export M3U/XMLTV playlists or generate `.strm` files. Every client logs in through the server's own user system and uses `/api/v2/*`. This doc covers only the **upstream provider** and its **cache**.
 >
-> **Rust side.** `rust/src/provider_xtream.rs` is a client of the same provider, written and switched off (`Power::Off`); nothing there asks a provider yet (see `docs/rust-server-plan.md`). `rust/tests/cases/provider-xtream.json` records what Node asks. Change both together. Rust's title opening reads `portal_series_source` (`title_open.rs`).
+> **Which side asks.** Node (`xtream-client.ts`), or Rust (`rust/src/provider_xtream.rs`) with `PORTALCAST_PROVIDER=rust`: see "Which side asks the portal" in [[skill-stalker-provider]]. Downloads stay in Node; the account's end is asked by Rust and written as text by Node. `rust/tests/cases/provider-xtream.json` records what Node asks: change both together. Rust's title opening reads `portal_series_source` (`title_open.rs`).
 
 ---
 
@@ -24,6 +24,8 @@ Reads from `initialConfig`: `hostname`, `port`, `https`, `username`, `password`.
 4. Circuit breaker check — if OPEN, immediately throws (avoids hammering a failing portal; tunable in Admin › Settings, `CB_FAILURE_THRESHOLD`, `CB_FAILURE_WINDOW_MS`, `CB_COOLDOWN_MS`)
 5. Fire `axios.get` to the portal's `player_api.php` with `VLC/3.0.16` User-Agent (maximizes portal compatibility)
 6. On success: `breaker.recordSuccess()` + cache result; on failure: `breaker.recordFailure()` + clean up `inFlight`
+
+**Something else in the place of a list is a failure, not an empty list** (an error page, `{}`, `null`, `{"user_info":{"auth":0}}`): `list()` throws, and it is kept for 60 s only. `[]` is an empty list. The same holds for a channel's guide, so a refresh cannot store "no programmes" for everything (`test/xtream-guide.test.ts`).
 
 ### Key methods
 
@@ -137,4 +139,4 @@ Manual (`POST /api/v2/catchup-scan`, `src/routes/stalkerV2/maintenance.ts`) and 
 - `src/models/XtreamCache.ts` — Sequelize model
 - `src/routes/stalkerV2/movies.ts`, `series.ts`, `maintenance.ts` — the `/api/v2` consumers of the cache (browse, warm/catchup/clear endpoints)
 - `src/streaming/circuitBreaker.ts` — Reusable `CircuitBreaker` class (configurable via `CB_*` env vars)
-- `rust/src/provider_xtream.rs` — Rust's client (switched off)
+- `rust/src/provider_xtream.rs` — Rust's client; `src/providers/rust.ts` — the way there from Node

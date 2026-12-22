@@ -250,6 +250,13 @@ impl Xtream {
     pub fn pace(&self) -> Vec<(u64, u64, u32)> {
         self.parts.paces.state()
     }
+
+    /// For how long the account that was refused is left alone, and why (`Brake::left`).
+    pub fn account_waits(&self) -> Option<(u64, &'static str)> {
+        let account = self.account()?;
+        let now = account.now();
+        account.state().brake.left(now)
+    }
 }
 
 impl ProviderDoor for Xtream {
@@ -321,6 +328,14 @@ impl Account {
             return Err(Trouble::Switched);
         }
         Ok(())
+    }
+
+    pub(crate) fn facts(&self) -> &Facts {
+        &self.facts
+    }
+
+    pub(crate) fn may_reach_home(&self) -> bool {
+        (self.parts.knobs)().home_network_streams
     }
 
     // ---- requests -------------------------------------------------------------------------------

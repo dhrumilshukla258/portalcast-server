@@ -99,6 +99,8 @@ async fn the_client_is_the_active_profiles() {
         r#"{"ok":{"js":{"id":"0","name":"","cmd":"http://cdn.invalid/1"}},"slot":3}"#
     );
     assert_eq!(says(&side, "idle").await, r#"{"ok":true,"slot":0}"#);
+    // The wire is off here.
+    assert_eq!(says(&side, "alive").await, r#"{"ok":false,"slot":0}"#);
     assert_eq!(
         says(&side, "nothing").await,
         r#"{"failed":null,"paused":false}"#
@@ -106,7 +108,10 @@ async fn the_client_is_the_active_profiles() {
     folder.has(&portal("00:1A:79:00:00:09"));
     assert_eq!(side.switch(true, Value::Null, true).await, Ok(Now::Stalker));
     assert!(side.xtream.account().is_none());
-    assert!(says(&side, "pace").await.starts_with(r#"{"ok":["#));
+    let pace: Value = serde_json::from_str(&says(&side, "pace").await).unwrap();
+    assert_eq!(pace["ok"]["signIn"], Value::Null);
+    assert_eq!(pace["ok"]["hasNoLocks"], false);
+    assert!(pace["ok"]["portals"].is_array());
 }
 
 /// What is saved does not open: there is no client, not the old one. When the server only says it
@@ -148,7 +153,8 @@ async fn one_server_alone_asks() {
         Ok(Now::Stalker)
     );
     let second = folder.side();
-    assert!(second.switch(false, Value::Null, true).await.is_err());
+    let why = second.switch(false, Value::Null, true).await.unwrap_err();
+    assert!(why.starts_with("another server"), "{why}");
     assert_eq!(says(&second, "channels").await, DOWN);
     first.stop().await;
     drop(first);
@@ -156,6 +162,36 @@ async fn one_server_alone_asks() {
         second.switch(false, Value::Null, true).await,
         Ok(Now::Stalker)
     );
+}
+
+/// A playlist needs no lock: Node downloads it, whoever holds the other one. And a lock that can't be
+/// made is said to be that, not another server.
+#[tokio::test]
+async fn the_lock_is_for_those_who_ask() {
+    let folder = Folder::new();
+    folder.has(&xtream());
+    let first = folder.side();
+    assert_eq!(
+        first.switch(false, Value::Null, true).await,
+        Ok(Now::Xtream)
+    );
+    let second = folder.side();
+    folder.has(&json!({
+        "providerType": "m3u", "hostname": "x.invalid", "port": 80, "m3uUrl": "http://x.invalid/a",
+    }));
+    assert_eq!(second.switch(false, Value::Null, true).await, Ok(Now::Node));
+    // The first lets it go when it has no client any more.
+    assert_eq!(first.switch(true, Value::Null, true).await, Ok(Now::Node));
+    folder.has(&xtream());
+    assert_eq!(
+        second.switch(true, Value::Null, true).await,
+        Ok(Now::Xtream)
+    );
+    drop(second);
+    std::fs::remove_file(folder.0.join(LOCK)).unwrap();
+    std::fs::create_dir(folder.0.join(LOCK)).unwrap();
+    let why = first.switch(true, Value::Null, true).await.unwrap_err();
+    assert!(why.starts_with("provider.lock in the data folder"), "{why}");
 }
 
 #[derive(Clone, Default)]

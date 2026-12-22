@@ -825,3 +825,16 @@ ordinary change on the faster worker: build and tests 52 s (kiln 1833) instead o
 The Stalker client in Rust, second version, still switched off: the brake, its own wire (requests byte for
 byte as Node's), a session that belongs to one device, on only with `PORTALCAST_PROVIDER=rust`. 323
 sequences, 25 of them stricter than Node on purpose.
+
+The providers' session can move to Rust, off by default (`PORTALCAST_PROVIDER=rust`). One side asks a
+provider, never both: with it on, Node's routes, jobs, downloads and health check go through Rust, and Node
+opens no connection to the portal. The brake on signing in, an unfinished sign-in and the portal's pause
+survive a restart, and a sign-in is on the disk before its handshake goes out, so a server that dies in the
+middle does not sign in at every start. A download is one request for each file, and the MAC and token go to
+the portal's own host only. M3U stays in Node. Stalker: 330 recorded sequences, Xtream: 310 (kiln 1899);
+three independent reviews. rust/tests/both runs both real programs against stand-in portals.
+
+Faults found on the way and fixed in Node, in use today: an Xtream or M3U error page counted as an empty
+list, which could have stored an empty guide; a failed M3U guide was downloaded again for every channel; an
+M3U client went on after its profile was replaced; an error page could switch an Xtream provider to "series
+mixed into films" for 30 days.

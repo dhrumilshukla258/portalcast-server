@@ -50,6 +50,23 @@ run = [
 keep = ["node_modules"]
 key = ["package-lock.json"]
 
+# Both real programs with stand-in portals (rust/tests/both): before anything that changes who asks a
+# provider, how the server starts or how it stops. Not day to day.
+[platform.both]
+needs = ["linux"]
+toolchains = ["rust", "node", "sqlite3-napi6"]
+path = ["${toolchain.node}/bin"]
+rustc_cache = true
+build = "cargo build --locked"
+test.host = ["npm run build", "node --test rust/tests/both/two-processes.test.mjs"]
+[platform.both.install]
+run = [
+  "npm ci --offline --ignore-scripts",
+  "node -e require('fs').cpSync(process.argv[1],'node_modules/sqlite3/build',{recursive:true}) ${toolchain.sqlite3-napi6}/build",
+]
+keep = ["node_modules"]
+key = ["package-lock.json"]
+
 # A new sqlite3 version needs its napi-v6 linux-x64 prebuild vaulted. Ask rumble.
 
 # The Rust server binary (Cargo.toml at the root, sources in rust/src). The warm target folder

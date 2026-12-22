@@ -33,6 +33,7 @@ pub struct Kept {
     pub absences: u32,
     pub until: u64,
     pub is_away: bool,
+    pub is_blocked: bool,
 }
 
 /// Longer than any wait there is: the clock on the wall was set.
@@ -45,6 +46,7 @@ pub struct Brake {
     absences: u32,
     until: u64,
     is_away: bool,
+    is_blocked: bool,
 }
 
 impl Brake {
@@ -55,7 +57,19 @@ impl Brake {
             absences: self.absences,
             until: if left == 0 { 0 } else { wall + left },
             is_away: self.is_away,
+            is_blocked: self.is_blocked,
         }
+    }
+
+    /// For Admin's overview: for how long nobody signs in, and why. None: whoever needs to may.
+    pub fn left(&self, now: u64) -> Option<(u64, &'static str)> {
+        let left = self.until.saturating_sub(now);
+        let why = match (self.is_away, self.is_blocked) {
+            (true, _) => "away",
+            (_, true) => "blocked",
+            _ => "refused",
+        };
+        (left > 0).then_some((left, why))
     }
 
     pub fn from_kept(kept: Kept, now: u64, wall: u64) -> Brake {
@@ -66,6 +80,7 @@ impl Brake {
             absences: kept.absences,
             until: if left == 0 { 0 } else { now + left },
             is_away: kept.is_away,
+            is_blocked: kept.is_blocked,
         }
     }
 
@@ -98,6 +113,7 @@ impl Brake {
         let wait = wait.max(at_least);
         self.until = now + wait;
         self.is_away = failure == Failure::Away;
+        self.is_blocked = failure == Failure::Blocked;
         wait
     }
 
@@ -122,6 +138,8 @@ mod tests {
         assert_eq!(waits, [30, 60, 120, 240, 480, 960, 1800, 1800]);
         brake.reset();
         assert_eq!(brake.failed(Failure::Blocked, 0, 5), LONGEST_MS);
+        assert_eq!(brake.left(5), Some((LONGEST_MS, "blocked")));
+        assert_eq!(brake.left(5 + LONGEST_MS), None);
         assert!(brake.check(5 + LONGEST_MS).is_ok());
         assert_eq!(brake.failed(Failure::Away, 400_000, 0), 400_000);
     }

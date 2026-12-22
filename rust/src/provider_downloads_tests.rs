@@ -223,6 +223,33 @@ async fn what_is_no_download_is_taken_as_it_is_played() {
     assert!(heard[0].contains("token=a+session"));
 }
 
+/// Whether the provider is there: any answer says so, and nothing in the question says who asks.
+#[tokio::test]
+async fn a_knock_is_nobodys() {
+    let (port, heard) = server(&[]).await;
+    let names = [(
+        "portal.invalid".to_string(),
+        vec!["1.1.1.1".parse().unwrap()],
+    )];
+    let detour = Detour {
+        port,
+        dead: Vec::new(),
+        connected: Arc::default(),
+    };
+    let files = Files {
+        upstream: Upstream::detoured(HashMap::from(names), Limits::IMAGES, detour),
+        power: Power::ON,
+    };
+    let there = profile_of(&Value::Null, 0).facts();
+    assert!(files.knock(&there, true).await, "a 404 is an answer");
+    let nowhere = profile_of(&json!({ "hostname": "none.invalid" }), 0).facts();
+    assert!(!files.knock(&nowhere, true).await);
+    let heard = heard.lock().unwrap().clone();
+    assert_eq!(heard.len(), 1);
+    assert!(heard[0].starts_with("GET / HTTP/1.1\r\n"));
+    assert!(!heard[0].to_lowercase().contains("mac"));
+}
+
 #[test]
 fn addresses_are_read_as_node_reads_them() {
     let (root, base) = ("http://p.invalid:80", "http://p.invalid:80/portal");

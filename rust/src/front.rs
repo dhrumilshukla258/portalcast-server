@@ -46,10 +46,12 @@ use tokio::sync::Notify;
 /// Node's default header limit and header timeout, so clients see the same limits as before.
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(60);
-/// After a stop signal: for what has to be kept over a restart.
-const LAST_WORDS: Duration = Duration::from_secs(6);
 /// After a stop signal Node gets this long to exit once its stdin pipe closes.
-const NODE_STOP_TIMEOUT: Duration = Duration::from_secs(1);
+const NODE_STOP_TIMEOUT: Duration = Duration::from_secs(10);
+/// When the provider is asked from here, what has to be kept over a restart gets this long, and Node this
+/// long after it: eight seconds in all, for Docker ends it after ten.
+const LAST_WORDS: Duration = Duration::from_secs(6);
+const NODE_STOP_TIMEOUT_THEN: Duration = Duration::from_secs(1);
 /// Start-up can run long storage migrations, so there is no deadline; this is how often a
 /// line says it is still waiting.
 const NODE_WAIT_LOG: Duration = Duration::from_secs(30);
@@ -159,8 +161,10 @@ pub fn run() -> ExitCode {
     match runtime {
         Ok(runtime) => {
             let code = runtime.block_on(serve());
-            // A write that waits for a busy database must not hold the end up: the port is closed by now.
-            runtime.shutdown_timeout(Duration::from_secs(1));
+            if crate::provider_wire::Power::at_start().is_on() {
+                // A write that waits for a busy database must not hold the end up.
+                runtime.shutdown_timeout(Duration::from_secs(1));
+            }
             code
         }
         Err(error) => fail("runtime", &error.to_string()),
@@ -388,30 +392,33 @@ async fn serve() -> ExitCode {
     let code = tokio::select! {
         status = child.wait() => {
             log(serde_json::json!({ "event": "node_exited", "status": status.ok().and_then(|s| s.code()) }));
+            if provider.is_none() {
+                return ExitCode::FAILURE;
+            }
             ExitCode::FAILURE
         }
         () = accept_loop(listener, state.clone()) => ExitCode::FAILURE,
         () = shutdown_signal() => ExitCode::SUCCESS,
     };
-    // Before Node goes, whose questions to the provider fail from here on: the provider's session and the
-    // last events. With what follows it takes eight seconds at most; Docker ends it after ten.
     let last = security.clone();
-    let last = tokio::task::spawn_blocking(move || last.flush());
-    let session = async {
-        if let Some(provider) = &provider {
-            provider.stop().await;
-        }
+    let last = move || last.flush();
+    let node_has = if let Some(provider) = &provider {
+        // Before Node goes, whose questions to the provider fail from here on: the provider's session and
+        // the last events.
+        let last = tokio::task::spawn_blocking(last);
+        let both = async { tokio::join!(provider.stop(), last) };
+        let _ = tokio::time::timeout(LAST_WORDS, both).await;
+        drop(pipe);
+        NODE_STOP_TIMEOUT_THEN
+    } else {
+        drop(pipe);
+        let _ = tokio::task::spawn_blocking(last).await;
+        NODE_STOP_TIMEOUT
     };
-    let both = async { tokio::join!(session, last) };
-    let _ = tokio::time::timeout(LAST_WORDS, both).await;
-    drop(pipe);
     if let Some(event) = counts.take() {
         log(event);
     }
-    if tokio::time::timeout(NODE_STOP_TIMEOUT, child.wait())
-        .await
-        .is_err()
-    {
+    if tokio::time::timeout(node_has, child.wait()).await.is_err() {
         let _ = child.kill().await;
     }
     #[cfg(unix)]

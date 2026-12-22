@@ -23,6 +23,7 @@ use crate::security::Security;
 use serde_json::{Value, json};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -85,8 +86,10 @@ pub struct Side {
     database: PathBuf,
     key: [u8; 32],
     now: Mutex<Now>,
-    /// Held as long as this runs.
+    /// Held as long as there is a client.
     lock: Mutex<Option<File>>,
+    /// The file system can't lock: a second server would not be noticed.
+    has_no_locks: AtomicBool,
     /// One switch after the other.
     switching: tokio::sync::Mutex<()>,
 }
@@ -126,6 +129,7 @@ impl Side {
             key,
             now: Mutex::new(Now::Nobody),
             lock: Mutex::default(),
+            has_no_locks: AtomicBool::new(false),
             switching: tokio::sync::Mutex::default(),
         })
     }
@@ -134,11 +138,12 @@ impl Side {
         *locked(&self.now)
     }
 
-    /// Whether this server alone asks. A file system without locks can't tell: then it does.
-    fn has_lock(&self) -> bool {
+    /// Makes sure that this server alone asks. A file system without locks can't tell: then it does, and
+    /// Admin's overview says so.
+    fn take_lock(&self) -> Result<(), String> {
         let mut lock = locked(&self.lock);
         if lock.is_some() {
-            return true;
+            return Ok(());
         }
         let path = self.database.with_file_name(LOCK);
         let file = File::options()
@@ -146,16 +151,19 @@ impl Side {
             .truncate(false)
             .write(true)
             .open(path);
-        let Ok(file) = file else { return false };
-        match file.try_lock() {
-            Err(TryLockError::WouldBlock) => return false,
-            Err(TryLockError::Error(error)) => crate::front::log(json!({
-                "event": "provider_lock_unknown", "error": error.to_string(),
-            })),
-            Ok(()) => {}
+        let file = file.map_err(|error| format!("{LOCK} in the data folder: {error}"))?;
+        let locked = file.try_lock();
+        if let Err(TryLockError::WouldBlock) = locked {
+            return Err("another server on this data folder asks the provider".into());
         }
+        if let Err(TryLockError::Error(error)) = &locked {
+            crate::front::log(json!({
+                "event": "provider_lock_unknown", "error": error.to_string(),
+            }));
+        }
+        self.has_no_locks.store(locked.is_err(), Ordering::Release);
         *lock = Some(file);
-        true
+        Ok(())
     }
 
     /// Takes the active profile from the database. `by_hand`: an admin saved or switched it, so what
@@ -191,9 +199,6 @@ impl Side {
     }
 
     fn take(&self, by_hand: bool, defaults: &Defaults, is_direct: bool) -> Result<Now, String> {
-        if !self.has_lock() {
-            return Err("another server on this data folder asks the provider".into());
-        }
         let conn = crate::db::open(&self.database).map_err(|e| e.to_string())?;
         let is_direct = is_direct && crate::upstream::environment_is_direct();
         let profile = Profile::active(&conn, &self.key, defaults, is_direct)?;
@@ -203,6 +208,13 @@ impl Side {
             Some(Kind::Xtream) => Now::Xtream,
             Some(Kind::M3u) | None => Now::Node,
         };
+        if now == Now::Node {
+            // Nobody is asked from here.
+            *locked(&self.lock) = None;
+            self.has_no_locks.store(false, Ordering::Release);
+        } else {
+            self.take_lock()?;
+        }
         // Each takes only its own kind, and lets the other go.
         if by_hand {
             self.stalker.switch(profile.clone());
@@ -239,6 +251,10 @@ impl Side {
             true => Way::Background,
             false => Way::Person,
         };
+        if op == "alive" {
+            let json = self.is_alive().await.to_string();
+            return format!("{{\"ok\":{json},\"slot\":0}}");
+        }
         let got = match self.now() {
             Now::Stalker => self.ask_stalker(op, &asked["args"], way).await,
             Now::Xtream => self.ask_xtream(op, &asked["args"], way).await,
@@ -251,6 +267,30 @@ impl Side {
                 let is_paused = matches!(trouble, Trouble::Paused { .. });
                 json!({ "failed": trouble.status(), "paused": is_paused }).to_string()
             }
+        }
+    }
+
+    /// For the health check (src/services/portalHealth.ts), when nothing was asked for a while.
+    async fn is_alive(&self) -> bool {
+        const NAME: &str = "portal health";
+        match self.now() {
+            Now::Stalker => {
+                let Some(session) = self.stalker.session() else {
+                    return false;
+                };
+                self.stalker.counts().asked(NAME);
+                let home_network = session.may_reach_home();
+                self.files.knock(session.facts(), home_network).await
+            }
+            Now::Xtream => {
+                let Some(account) = self.xtream.account() else {
+                    return false;
+                };
+                self.xtream.counts().asked(NAME);
+                let home_network = account.may_reach_home();
+                self.files.knock(account.facts(), home_network).await
+            }
+            Now::Nobody | Now::Node => false,
         }
     }
 
@@ -287,7 +327,10 @@ impl Side {
                 Ok(plain("null".into()))
             }
             "idle" => Ok(plain(session.is_idle(ms_of(args)).to_string())),
-            "pace" => Ok(plain(pace_of(self.stalker.pace()))),
+            "pace" => {
+                let waits = self.stalker.sign_in_waits();
+                Ok(plain(self.pace_of(self.stalker.pace(), waits)))
+            }
             _ => Err(Trouble::Unreadable("no such question")),
         }
     }
@@ -318,7 +361,10 @@ impl Side {
                 Ok(plain("null".into()))
             }
             "idle" => Ok(plain(account.is_idle(ms_of(args)).to_string())),
-            "pace" => Ok(plain(pace_of(self.xtream.pace()))),
+            "pace" => {
+                let waits = self.xtream.account_waits();
+                Ok(plain(self.pace_of(self.xtream.pace(), waits)))
+            }
             _ => Err(Trouble::Unreadable("no such question")),
         }
     }
@@ -332,6 +378,21 @@ impl Side {
         };
         let session = session.ok_or("the provider is no portal now")?;
         self.files.file(&session, asked).await
+    }
+
+    /// For Admin's overview: `{portals, signIn, hasNoLocks}`. `portals` as portalPaceState gives it;
+    /// `signIn`: `{forMs, why}` while a failed sign-in is waited out, for then nobody should go back to
+    /// Node, which knows nothing of it.
+    fn pace_of(&self, portals: Vec<(u64, u64, u32)>, waits: Option<(u64, &'static str)>) -> String {
+        let portals = portals.iter().map(|(gap, paused, strikes)| {
+            json!({ "gapMs": gap, "pausedForMs": paused, "strikes": strikes })
+        });
+        json!({
+            "portals": portals.collect::<Vec<_>>(),
+            "signIn": waits.map(|(ms, why)| json!({ "forMs": ms, "why": why })),
+            "hasNoLocks": self.has_no_locks.load(Ordering::Acquire),
+        })
+        .to_string()
     }
 
     // ---- Rust's own ---------------------------------------------------------------------------------
@@ -370,14 +431,6 @@ fn times_of(args: &Value) -> Option<(u64, u64)> {
 
 fn ms_of(args: &Value) -> u64 {
     args["ms"].as_u64().unwrap_or(30_000)
-}
-
-/// As portalPaceState gives it.
-fn pace_of(all: Vec<(u64, u64, u32)>) -> String {
-    let all = all.iter().map(
-        |(gap, paused, strikes)| json!({ "gapMs": gap, "pausedForMs": paused, "strikes": strikes }),
-    );
-    Value::from(all.collect::<Vec<_>>()).to_string()
 }
 
 /// The door of Rust's routes: to here, or to Node.

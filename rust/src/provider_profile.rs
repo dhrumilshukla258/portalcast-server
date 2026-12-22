@@ -392,7 +392,8 @@ impl Kept {
             let brake = &note.brake;
             let beside = json!({
                 "device": device, "refusals": brake.refusals, "absences": brake.absences,
-                "until": brake.until, "isAway": brake.is_away, "unfinished": unfinished,
+                "until": brake.until, "isAway": brake.is_away, "isBlocked": brake.is_blocked,
+                "unfinished": unfinished,
             });
             let closed = crate::crypto::encrypt(&self.key, &beside.to_string());
             put(SIGN_IN, &json!({ "enc": closed }))?;
@@ -461,6 +462,7 @@ impl Kept {
                 absences: count("absences"),
                 until: number("until"),
                 is_away: beside["isAway"] == true,
+                is_blocked: beside["isBlocked"] == true,
             },
             unfinished: unfinished["token"].as_str().map(|token| Unfinished {
                 token: token.to_string(),
@@ -745,6 +747,7 @@ mod tests {
                 absences: 1,
                 until: 1_800_000_030_000,
                 is_away: true,
+                is_blocked: false,
             },
             unfinished: Some(Unfinished {
                 token: "of the handshake".into(),

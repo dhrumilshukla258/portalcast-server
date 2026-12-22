@@ -625,6 +625,13 @@ impl Stalker {
     pub fn pace(&self) -> Vec<(u64, u64, u32)> {
         self.parts.paces.state()
     }
+
+    /// For how long nobody signs in now, and why (`Brake::left`).
+    pub fn sign_in_waits(&self) -> Option<(u64, &'static str)> {
+        let session = self.session()?;
+        let now = session.now();
+        session.state().brake.left(now)
+    }
 }
 
 impl ProviderDoor for Stalker {

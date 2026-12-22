@@ -4,6 +4,28 @@ Covers `StalkerAPI`, token management, the brake on sign-ins, caching strategy, 
 
 Related: [[skill-xtream-provider]], [[skill-stream-tokens]]
 
+## Which side asks the portal
+
+One portal account is one device: exactly one process asks it. `PORTALCAST_PROVIDER` in the container's environment decides at start (`rust/src/provider_side.rs` `Asks`); both sides log it.
+
+| | Unset (default) | `rust` |
+|---|---|---|
+| Asks the portal | Node, `src/providers/stalker.ts` (below) | Rust, `rust/src/provider_stalker.rs` |
+| Rust's routes | through Node (`/__front/provider`, `/__front/channel-link`) | in the same process |
+| Node's routes and jobs | directly | `src/providers/rust.ts` `RustProvider` -> `POST /provider/ask` on the control socket |
+| Downloads | Node, with the session's headers to every host | `rust/src/provider_downloads.rs`: one request per file, MAC and token to the portal's own host only |
+
+With `rust`:
+
+- **Never both, never back.** `assertAskedHere` makes the clients in Node refuse. What fails in Rust has failed. Node does not even open a connection to the portal (`rust/tests/both/two-processes.test.mjs`).
+- Stalker and Xtream only; an M3U profile stays in Node. Not with an outbound proxy or own certificates, nor when Node serves HTTPS itself: then Node asks.
+- Node tells Rust the profile (`/provider/switch`): `start` changes nothing when repeated, `admin` stops the old client first and lifts what failed before. Without a client (the MAC does not open, another server holds `provider.lock`) IPTV is offline, nobody asks, and it is tried again every minute.
+- Kept over a restart, by device: the token (`tokens`, `stalker_session`), the brake and an unfinished sign-in (`provider_sign_in`), the portal's pause (`provider_pause`). A sign-in is on the disk before its handshake goes out.
+- Rust never asks more often than Node would, but for the cases listed in `rust/tests/cases/gen-provider-stalker.ts` (`more`).
+- **Back:** unset it and restart. Not while Admin > Overview says that signing in waits or that background work pauses: Node knows neither.
+
+The rest of this page describes the client in Node, whose behaviour the Rust one has unless its header says otherwise.
+
 ---
 
 ## StalkerAPI (`src/providers/stalker.ts`)
@@ -39,7 +61,6 @@ One portal account is one device. Too many sign-ins, or two sessions at once, ca
 - A handshake whose profile call failed for a passing reason is finished later with the same token, not started again.
 - A live link is asked for again only when the answer held none, and once after a 5xx. Never after a refusal or a 429.
 - A token is stored only once the portal has accepted it. A guide refresh that was mostly refused is tried again after 30 min, then 1, 2 and at most 3 h (src/content/guideWait.ts); every 30 min while the provider is away, and at once after an admin's action.
-- `PORTALCAST_PROVIDER=rust` (behind the front door) makes this client refuse to send. Not in use yet.
 
 Tests: test/stalker-sign-in.test.ts.
 

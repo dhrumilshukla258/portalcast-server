@@ -12,7 +12,7 @@ use crate::body::{Body, BoxError};
 use crate::provider_json::{is_truthy, member, plain_text};
 use crate::provider_stalker::{LinkAsk, Session};
 use crate::provider_wire::{Param, Power, Trouble, query};
-use crate::upstream::{Ask, Got, Limits, Reach, Reading, Upstream};
+use crate::upstream::{Ask, Facts, Got, Limits, Reach, Reading, Upstream};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Limited};
 use hyper::body::Frame;
@@ -36,6 +36,8 @@ const PLAYLISTS: usize = 5;
 const PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
 /// Until the portal answers, and between two pieces of a file.
 const SILENT: Duration = Duration::from_secs(120);
+/// How long a provider may take to show that it is there (portalHealth.ts).
+const KNOCK: Duration = Duration::from_secs(6);
 /// Headers of a request to the portal that say nothing about a file, or that this client writes itself.
 const NOT_FOR_FILES: [&str; 4] = ["Accept-Encoding", "Connection", "Content-Type", "Host"];
 /// What a device says to any host.
@@ -103,6 +105,26 @@ impl Files {
             upstream: Upstream::new(Arc::default(), limits),
             power,
         }
+    }
+
+    /// Whether the provider's server answers at all, whatever it says. Nothing tells it who asks.
+    pub async fn knock(&self, facts: &Facts, home_network: bool) -> bool {
+        let Ok(url) = Url::parse(&format!("{}/", facts.base)) else {
+            return false;
+        };
+        if !self.power.is_on() {
+            return false;
+        }
+        let ask = Ask {
+            method: Method::GET,
+            url: &url,
+            headers: HeaderMap::new(),
+            body: None,
+            reach: Reach::Relay { home_network },
+            first_byte: None,
+        };
+        let answer = tokio::time::timeout(KNOCK, self.upstream.open(ask, facts)).await;
+        matches!(answer, Ok(Ok(_)))
     }
 
     /// `{id, series, isSeries, cmd}` or `{path}`. None: there is no such file.

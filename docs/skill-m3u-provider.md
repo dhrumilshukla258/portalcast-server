@@ -39,8 +39,10 @@ The same name twice in a group gets its own id (`|1`, `|2`…).
   User-Agent as Xtream's are.
 - The library is kept in memory with id tables, and saved to `<data>/m3u/library-<hash>.json`
   so a restart serves at once; refreshed when a day old (checked hourly, in the background); a
-  failed download keeps the previous library. Limits: 512 MB playlist, 1 GB guide, 120 s idle.
+  failed download keeps the previous library, and the next try waits (30 s, then longer). Without a
+  library, or when the guide could not be had, the answer is a failure, not an empty list. Limits: 512 MB playlist, 1 GB guide, 120 s idle.
 - The guide is read 6 h back to 2 days ahead, refreshed every 6 h, de-duplicated; channels match
   by `tvg-id`, else by display name. `localGuide` tells the guide fetch to skip the pacing pauses
   meant for portals.
+- Node downloads it with `PORTALCAST_PROVIDER=rust` too: a playlist has no session.
 - `/api/v2/provider-key` (`src/routes/providerConfig.ts`) hashes the playlist link; the portal health check pings its host.
