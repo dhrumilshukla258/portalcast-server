@@ -1,38 +1,45 @@
 // Node's side of the jobs the Rust front door runs (rust/src/jobs.rs): backup, integrity counts, image
 // clean-up, poster pre-fill, page-answer clean-up. Rust keeps their schedule and the one queue; Node's
 // own jobs (services/jobs.ts) wait for their turn in it, so no two jobs of the two programs run at once.
-// Without the front door, or with RUST_LEAVE=jobs, none of this does anything and Node runs every job.
+// Without the front door, or with RUST_LEAVE=jobs, none of this does anything and Node runs every job. The
+// front door says which at each start (PORTALCAST_JOBS, rust/src/front.rs start_node): a call that fails
+// never makes this server run a job that Rust runs too.
 //
 //   rustJobsOn()            once at start, before the jobs are registered: true when Rust has the five
 //   acquireTurn()/releaseTurn()   around each of Node's jobs (jobs.ts drain)
 //   refreshJobs(), listAllJobs(), runJobNowAny(), lastIntegrityAny()   what Admin shows and starts
-//   jobsInternalRoutes      the integrity repairs, which only Rust may ask for (the tables are Node's)
+//   registerJobCalls()      what only Rust may ask for: the integrity repairs (the tables are Node's), and a
+//                           poster where Rust's own fetch leaves it to Node (an outbound proxy)
 
 import crypto from "crypto";
-import type { ServerRoute } from "@hapi/hapi";
+import type { Server } from "@hapi/hapi";
 import { behindFrontDoor, frontDoorCall, isFrontToken } from "@/infra/frontDoor";
 import { removeOrphanTags } from "@/content/tags";
 import { mergeNameOnlyPeople } from "@/content/people";
+import { prefetchToDisk } from "@/content/imageCache";
+import { logger } from "@/infra/logger";
 import type { IntegrityReport } from "@/services/integrity";
+import type { listJobs } from "@/services/jobs";
 
 /** The order Admin shows the jobs in: the order server.ts registers them. */
 const ORDER = ["backup", "integrity", "library-scan", "image-cache", "poster-prefill", "people", "people-gender", "sports", "provider-dates",
   "new-episodes", "imdb-titles", "imdb-unmatched", "imdb-verify", "page-cache"];
 
-interface JobItem { name: string; [key: string]: unknown }
-let rustOwns = false;
+type JobItem = ReturnType<typeof listJobs>[number];
+const rustOwns = behindFrontDoor && process.env.PORTALCAST_JOBS === "rust";
 let snapshot: { items: JobItem[]; integrity: IntegrityReport | null } = { items: [], integrity: null };
 
 /** Asks Rust, and gives back whatever it held for Node before (Node has just started). */
 export async function rustJobsOn(): Promise<boolean> {
-  if (!behindFrontDoor) return false;
+  if (!rustOwns) return false;
   try {
-    rustOwns = (await frontDoorCall("POST", "/jobs/hello", {}))?.rust === true;
-  } catch {
-    rustOwns = false;
+    await frontDoorCall("POST", "/jobs/hello", {});
+  } catch (err: any) {
+    // The jobs are Rust's all the same; what it held for a Node before this one it takes back by itself.
+    logger.warn(`[jobs] the front door did not answer: ${err?.message ?? err}`);
   }
-  if (rustOwns) await refreshJobs();
-  return rustOwns;
+  await refreshJobs();
+  return true;
 }
 
 const keepAlive = new Map<number, NodeJS.Timeout>();
@@ -79,7 +86,7 @@ export async function refreshJobs(): Promise<void> {
 }
 
 /** Node's jobs and Rust's, in the order they are registered in; the form of listJobs(). */
-export function listAllJobs<T extends { name: string }>(local: T[]): (T | JobItem)[] {
+export function listAllJobs(local: JobItem[]): JobItem[] {
   if (!rustOwns) return local;
   const all = [...local, ...snapshot.items];
   const rank = (name: string) => { const i = ORDER.indexOf(name); return i < 0 ? ORDER.length : i; };
@@ -105,17 +112,23 @@ export function lastIntegrityAny(local: IntegrityReport | null): IntegrityReport
   return rustOwns ? snapshot.integrity : local;
 }
 
-/** Rust's integrity job asks for the repairs here (it never touches these tables itself). Only with this start's token. */
-export const jobsInternalRoutes: ServerRoute[] = [
-  {
+/** Only with this start's token, which no client knows. */
+export function registerJobCalls(server: Server): void {
+  if (!behindFrontDoor) return;
+  const route = (path: string, answer: (body: any) => Promise<object>) => server.route({
     method: "POST",
-    path: "/internal/jobs/repair",
+    path,
     handler: async (request, h) => {
-      if (!isFrontToken(String(request.headers["x-portalcast-jobs"] ?? ""))) return h.response({ error: "Not found" }).code(404);
-      const body = (request.payload ?? {}) as { orphanTags?: boolean; nameOnlyDuplicates?: boolean };
-      const orphanTags = body.orphanTags ? await removeOrphanTags() : 0;
-      const nameOnlyDuplicates = body.nameOnlyDuplicates ? await mergeNameOnlyPeople() : 0;
-      return { orphanTags, nameOnlyDuplicates };
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      return answer(request.payload ?? {});
     },
-  },
-];
+  });
+  route("/__front/jobs-repair", async (body) => ({
+    orphanTags: body.orphanTags ? await removeOrphanTags() : 0,
+    nameOnlyDuplicates: body.nameOnlyDuplicates ? await mergeNameOnlyPeople() : 0,
+  }));
+  // The card's size, as posterPrefill.ts asks for it.
+  route("/__front/jobs-poster", async (body) => ({ result: await prefetchToDisk("w342", String(body.file)) }));
+}

@@ -1,4 +1,3 @@
-#![allow(dead_code)] // wired by the lead
 //! The server's local time, as Node's `Date` has it (jobs.ts nextDueFor uses `setHours` and `setDate`):
 //! the zone comes from `TZ` and the system's zone files, no crate.
 //!
@@ -303,6 +302,7 @@ impl Zone {
     }
 
     /// A zone from its changes: `before` holds until the first, then each `(at, offset)`. For tests.
+    #[cfg(test)]
     pub fn from_changes(before: i64, changes: &[(i64, i64)]) -> Zone {
         let mut kinds = vec![before];
         let mut which = Vec::new();

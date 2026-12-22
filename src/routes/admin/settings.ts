@@ -1,4 +1,5 @@
 import { listJobs, runJobNow } from "@/services/jobs";
+import { listAllJobs, refreshJobs, runJobNowAny } from "@/services/jobsRust";
 import { ServerRoute } from "@hapi/hapi";
 import nodemailer from "nodemailer";
 import { requireAdmin } from "@/auth/jwt";
@@ -12,22 +13,25 @@ import { logger } from "@/infra/logger";
 // security log with the setting's name, never its value.
 export const settingsRoutes: ServerRoute[] = [
   {
-    // Background jobs (services/jobs.ts): schedule, last result, "Run now".
+    // Background jobs (services/jobs.ts, and Rust's: jobsRust.ts): schedule, last result, "Run now".
     method: "GET",
     path: "/api/admin/jobs",
-    handler: (request, h) => {
+    handler: async (request, h) => {
       if (!requireAdmin(request)) return h.response({ error: "Forbidden" }).code(403);
-      return { items: listJobs() };
+      await refreshJobs();
+      return { items: listAllJobs(listJobs()) };
     },
   },
   {
     method: "POST",
     path: "/api/admin/jobs/{name}/run",
-    handler: (request, h) => {
+    handler: async (request, h) => {
       if (!requireAdmin(request)) return h.response({ error: "Forbidden" }).code(403);
       const name = String(request.params.name);
-      if (!listJobs().some((j) => j.name === name)) return h.response({ error: "Unknown job" }).code(404);
-      return { started: runJobNow(name), items: listJobs() };
+      await refreshJobs();
+      if (!listAllJobs(listJobs()).some((j) => j.name === name)) return h.response({ error: "Unknown job" }).code(404);
+      const started = await runJobNowAny(name, runJobNow);
+      return { started, items: listAllJobs(listJobs()) };
     },
   },
   {

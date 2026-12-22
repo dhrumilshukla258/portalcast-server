@@ -19,6 +19,7 @@ import { scanLibraries } from "./content/library/scanner";
 import { setupRoutes, needsSetup } from "./routes/account/setup";
 import { setupGuideRoutes } from "./routes/admin/setupGuide";
 import { registerJob, startJobs, runJobNow } from "./services/jobs";
+import { registerJobCalls, rustJobsOn } from "./services/jobsRust";
 import { prefillCardPosters } from "./content/posterPrefill";
 import { runIntegrityCheck } from "./services/integrity";
 import { backupDatabase } from "./services/backup";
@@ -129,11 +130,17 @@ const init = async () => {
   await runStorageMigrations(sequelize);
 
   // Background jobs (services/jobs.ts). The runner starts after the server is listening.
-  registerJob({ name: "backup", label: "Back up the database", dailyAtHour: 4, run: backupDatabase });
-  registerJob({ name: "integrity", label: "Check stored data for repeats", dailyAtHour: 5, run: runIntegrityCheck });
+  // The nightly ones are Rust's behind the front door (services/jobsRust.ts).
+  const nightlyHere = !(await rustJobsOn());
+  if (nightlyHere) {
+    registerJob({ name: "backup", label: "Back up the database", dailyAtHour: 4, run: backupDatabase });
+    registerJob({ name: "integrity", label: "Check stored data for repeats", dailyAtHour: 5, run: runIntegrityCheck });
+  }
   registerJob({ name: "library-scan", label: "Scan local libraries", dailyAtHour: 3, run: () => scanLibraries() });
-  registerJob({ name: "image-cache", label: "Trim the image cache", dailyAtHour: 5, run: evictImageCache });
-  registerJob({ name: "poster-prefill", label: "Fetch card posters ahead (w342)", dailyAtHour: 2, run: prefillCardPosters });
+  if (nightlyHere) {
+    registerJob({ name: "image-cache", label: "Trim the image cache", dailyAtHour: 5, run: evictImageCache });
+    registerJob({ name: "poster-prefill", label: "Fetch card posters ahead (w342)", dailyAtHour: 2, run: prefillCardPosters });
+  }
   registerJob({
     name: "people", label: "Remove unused cast lists", dailyAtHour: 5,
     run: async () => { const r = await tidyPeople(); markPeopleChanged(); return r; },
@@ -164,7 +171,7 @@ const init = async () => {
   onSettingChange((key) => { if (key === "imdbMatching" && setting<boolean>("imdbMatching") && !imdbIndexReady()) runJobNow("imdb-titles"); });
   // Missing at start-up: built after the start-up warm-ups, not on top of them.
   setTimeout(() => { if (setting<boolean>("imdbMatching") && !imdbIndexReady()) runJobNow("imdb-titles"); }, 10 * 60_000).unref?.();
-  registerJob({
+  if (nightlyHere) registerJob({
     name: "page-cache", label: "Remove expired page answers", dailyAtHour: 5,
     run: async () => frontCleansUp ? (await frontDoorCall("POST", "/cleanup/pages", {}, 3_600_000)).summary : `${await ContentCache.destroy({ where: { expiresAt: { [Op.lt]: new Date() } } })} removed`,
   });
@@ -193,6 +200,7 @@ const init = async () => {
   registerLiveCalls(server);
   registerProviderDoor(server);
   registerTitleCalls(server);
+  registerJobCalls(server);
   // The front door's gate reads the security settings: it reads them again when one changes.
   if (behindFrontDoor) onSettingChange(() => { frontDoorCall("POST", "/settings/changed").catch(() => {}); });
 

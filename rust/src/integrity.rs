@@ -1,10 +1,9 @@
-#![allow(dead_code)] // wired by the lead
 //! The nightly data check (src/services/integrity.ts): counts what should never exist, on its own
 //! read-only connection, and keeps the report Admin › Overview shows.
 //!
 //! **The repairs stay Node's**: it owns those tables (content/tags.ts removeOrphanTags, content/people.ts
-//! mergeNameOnlyPeople). When the counts say something is repairable, `repair` asks Node (the lead
-//! wires that call, see jobs.rs), and the counts are read again, exactly as Node's job does.
+//! mergeNameOnlyPeople). When the counts say something is repairable, `repair` asks Node
+//! (front.rs start_jobs), and the counts are read again, exactly as Node's job does.
 
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};

@@ -48,6 +48,8 @@ use tokio::sync::Notify;
 /// Node's default header limit and header timeout, so clients see the same limits as before.
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long the first requests wait for Node's facts.
+const FACTS_WAIT: Duration = Duration::from_secs(1);
 /// After a stop signal Node gets this long to exit once its stdin pipe closes.
 const NODE_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 /// When the provider is asked from here, what has to be kept over a restart gets this long, and Node this
@@ -240,6 +242,18 @@ async fn serve() -> ExitCode {
     if let Some(live) = &live_connection {
         tokio::spawn(live.clone().keep());
     }
+    let images = crate::image_relay::Images::new(Arc::default(), IMAGES_IN_MEMORY);
+    let calls = NodeCalls {
+        upstream: sockets.upstream.clone(),
+        token: token_value.clone(),
+        provider: provider.clone(),
+    };
+    let jobs = start_jobs(&security, &stamps, &images, &calls);
+    // What this start does itself; Node is told, and does the rest.
+    let here = Here {
+        live: live_connection.is_some(),
+        jobs: jobs.is_some(),
+    };
     let control = Arc::new(Control {
         security: security.clone(),
         token: token_value.clone(),
@@ -255,11 +269,11 @@ async fn serve() -> ExitCode {
         built_in_key: built_in_key.clone(),
         provider: provider.clone(),
         live_connection: live_connection.clone(),
+        jobs,
     });
     tokio::spawn(sockets.control.serve(control));
 
-    let is_live_here = live_connection.is_some();
-    let mut child = match start_node(&token, &sockets.env, asks, is_live_here) {
+    let mut child = match start_node(&token, &sockets.env, asks, here) {
         Ok(child) => child,
         Err(error) => return fail("node_start", &error),
     };
@@ -282,15 +296,9 @@ async fn serve() -> ExitCode {
 
     let counts = Arc::new(crate::left_to_node::Counts::default());
     count_hourly(counts.clone());
-    let calls = NodeCalls {
-        upstream: upstream.clone(),
-        token: token_value.clone(),
-        provider: provider.clone(),
-    };
     tell_node(calls.clone(), &stamps);
     let writer =
         crate::viewer_writes::Writer::new(crate::db::database_path(), stamps.counters.clone());
-    let images = crate::image_relay::Images::new(Arc::default(), IMAGES_IN_MEMORY);
     let events: Arc<crate::stream_events::StreamEvents> = Arc::default();
     {
         let calls = calls.clone();
@@ -409,6 +417,10 @@ async fn serve() -> ExitCode {
         state.discover.clone(),
         state.stamps.clone(),
     );
+    let answers = async {
+        wait_for_facts(&state).await;
+        accept_loop(listener, state.clone()).await;
+    };
     let code = tokio::select! {
         status = child.wait() => {
             log(serde_json::json!({ "event": "node_exited", "status": status.ok().and_then(|s| s.code()) }));
@@ -417,7 +429,7 @@ async fn serve() -> ExitCode {
             }
             ExitCode::FAILURE
         }
-        () = accept_loop(listener, state.clone()) => ExitCode::FAILURE,
+        () = answers => ExitCode::FAILURE,
         () = shutdown_signal() => ExitCode::SUCCESS,
     };
     let last = security.clone();
@@ -450,6 +462,88 @@ async fn serve() -> ExitCode {
         }
     }
     code
+}
+
+/// Starts the nightly jobs (jobs.rs). None: they stay Node's.
+fn start_jobs(
+    security: &Arc<Security>,
+    stamps: &Arc<Stamps>,
+    images: &Arc<crate::image_relay::Images>,
+    calls: &NodeCalls,
+) -> Option<Arc<crate::jobs::Jobs>> {
+    use crate::integrity::{Repair, Repaired};
+    use crate::poster_prefill::Fetched;
+    // The jobs have a thread of their own, which waits for these.
+    let runtime = tokio::runtime::Handle::current();
+    let security = security.clone();
+    let plan = move || {
+        let settings = security.settings();
+        crate::jobs::Plan {
+            backup_folder: settings.text("backupFolder").into(),
+            backup_keep: settings.number("backupKeep"),
+            image_gb: settings.number("imageCacheGb"),
+            image_folder: settings.text("imageCacheFolder").into(),
+        }
+    };
+    let (stamps, images) = (stamps.clone(), images.clone());
+    let (node, waits) = (calls.clone(), runtime.clone());
+    let fetch = move |file: &str| {
+        waits.block_on(async {
+            let facts = stamps.get().and_then(|stamp| stamp.upstream.clone());
+            let here = match &facts {
+                Some(facts) => images.poster(file, facts).await,
+                None => Err("no_stamp"),
+            };
+            match here {
+                Ok(Some(bytes)) => Fetched::Image(bytes),
+                Ok(None) => Fetched::Nothing,
+                Err(_) => {
+                    let message = serde_json::json!({ "file": file });
+                    let limit = Duration::from_secs(30);
+                    match node.ask("/__front/jobs-poster", message, limit).await {
+                        Ok(said) if said["result"] != "missing" => Fetched::Saved,
+                        _ => Fetched::Nothing,
+                    }
+                }
+            }
+        })
+    };
+    let node = calls.clone();
+    let repair = move |wanted: Repair| -> Result<Repaired, String> {
+        let message = serde_json::json!({
+            "orphanTags": wanted.orphan_tags,
+            "nameOnlyDuplicates": wanted.name_only_duplicates,
+        });
+        // Large tables: this takes as long as it takes.
+        let limit = Duration::from_secs(3600);
+        let said = runtime.block_on(node.ask("/__front/jobs-repair", message, limit))?;
+        let count = |name: &str| said[name].as_i64().unwrap_or(0);
+        Ok(Repaired {
+            orphan_tags: count("orphanTags"),
+            name_only_duplicates: count("nameOnlyDuplicates"),
+        })
+    };
+    crate::jobs::Jobs::start(crate::jobs::Env {
+        database: crate::db::database_path(),
+        plan: Box::new(plan),
+        fetch: Box::new(fetch),
+        repair: Box::new(repair),
+    })
+}
+
+/// Right after it begins to answer, Node sends the active profile's facts and says that it takes stream
+/// links made here. A film or a channel asked for before that would go to Node, which would fetch it
+/// itself. Whoever connects meanwhile waits to be accepted; a second at most, for Node may never send them.
+async fn wait_for_facts(state: &State) {
+    let has_all = || state.stamps.envelope().is_some() && state.tokens.node_takes_part();
+    let wait = async {
+        while !has_all() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    if tokio::time::timeout(FACTS_WAIT, wait).await.is_err() {
+        log(serde_json::json!({ "event": "front_without_facts" }));
+    }
 }
 
 /// Opens the database (creating its folder, as Node does), brings its schema to Node's
@@ -2847,12 +2941,20 @@ async fn sockets() -> Result<Sockets, String> {
     })
 }
 
+/// Which areas this start holds itself, that Node must know of before its first request.
+#[derive(Clone, Copy)]
+struct Here {
+    live: bool,
+    jobs: bool,
+}
+
 fn start_node(
     token: &str,
     env: &[(&'static str, String)],
     asks: crate::provider_side::Asks,
-    is_live_here: bool,
+    here: Here,
 ) -> Result<Child, String> {
+    let side = |is_here: bool| if is_here { "rust" } else { "node" };
     let mut command = Command::new(node_binary());
     command
         .arg(node_entry())
@@ -2860,10 +2962,9 @@ fn start_node(
         // Always spelled out: Node's .env file adds what is missing, and must not decide this.
         .env("PORTALCAST_PROVIDER", asks.for_node())
         // Who holds the live connection (src/services/SocketService.ts).
-        .env(
-            "PORTALCAST_LIVE",
-            if is_live_here { "rust" } else { "node" },
-        )
+        .env("PORTALCAST_LIVE", side(here.live))
+        // Who runs the nightly jobs (src/services/jobsRust.ts).
+        .env("PORTALCAST_JOBS", side(here.jobs))
         // The program Node may start for a catalog build (setting catalogBuild = rust).
         .envs(
             std::env::current_exe()

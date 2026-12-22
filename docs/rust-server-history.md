@@ -861,3 +861,10 @@ early, with a warning each time), and logs a good renewal. A character code that
 XMLTV guide. Old progress rows are sealed once more, for any player's name before a link, keeping their time.
 Two-process test: the stand-in gives a list of qualities and the guide by its real action, and the front
 door's own counts must show that Rust played.
+
+The five nightly jobs run in Rust, with a clock of our own for the local hour (zone files, no crate) and one
+queue for both programs. Recorded from Node: the integrity counts and report, the pre-fill's order and files,
+the list Admin shows (rust/tests/cases/jobs.json). Node learns at its start who has the jobs, so a failed call
+cannot make both run one; a nightly backup is skipped when a daily copy is less than six hours old, which
+covers the night of an update. Integrity repairs stay with Node, which owns the tables. `RUST_LEAVE=jobs`
+gives them back.

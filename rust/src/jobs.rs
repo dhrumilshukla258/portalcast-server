@@ -1,4 +1,3 @@
-#![allow(dead_code)] // wired by the lead
 //! What runs when: the nightly jobs Rust has taken over from Node's runner (src/services/jobs.ts),
 //! and the one queue both programs take their turn in.
 //!
@@ -17,6 +16,11 @@
 //! Node held. **The limit**: a turn held for 6 h is taken back (the longest job is the 3-hour pre-fill),
 //! so a job without an end cannot block the queue for ever. Rust's own jobs run in one worker; the
 //! backup, counts and clean-ups end by themselves, the pre-fill by its 3-hour budget.
+//!
+//! **One backup a night**: which program has the jobs is settled before Node starts and told it in
+//! `PORTALCAST_JOBS`, never guessed from a call that failed. And a nightly backup looks for the last copy:
+//! one made less than `ONE_NIGHT` ago (by the version before an update, or with a zone read another way) is
+//! this night's. "Run now" always makes one.
 //!
 //! **The clock**: no job waits for it. The backup runs every night, as Node's does, and names and removes
 //! files as backup.rs does. No database is read with the queue's lock held.
@@ -41,6 +45,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const HOUR_MS: i64 = 3_600_000;
+/// A daily copy younger than this is this night's.
+const ONE_NIGHT: Duration = Duration::from_secs(6 * 3600);
 /// The longest sleep: also how soon a clock that was set is seen.
 const SLEEP_MOST: Duration = Duration::from_secs(3600);
 /// A held turn request lasts this long; Node asks again at once.
@@ -91,6 +97,8 @@ const DEFS: [Def; 5] = [
 struct State {
     running: bool,
     queued: bool,
+    /// Asked for with "Run now".
+    by_hand: bool,
     last_start: Option<i64>,
     last_end: Option<i64>,
     last_result: Option<String>,
@@ -165,7 +173,10 @@ impl Core {
 
     /// "Run now". None: no such job.
     pub fn run_now(&mut self, name: &str) -> Option<bool> {
-        Some(self.enqueue(Self::index(name)?))
+        let i = Self::index(name)?;
+        let started = self.enqueue(i);
+        self.state[i].by_hand |= started;
+        Some(started)
     }
 
     fn expire(&mut self, mono: u64) {
@@ -294,6 +305,7 @@ impl Core {
             Outcome::Failed(text) => s.last_error = Some(text.chars().take(300).collect()),
         }
         s.running = false;
+        s.by_hand = false;
         s.last_end = Some(now);
         s.next_due = self.zone.next_daily(DEFS[i].hour, now);
         if matches!(self.holder, Some(Holder::Rust(h)) if h == i) {
@@ -339,7 +351,7 @@ pub struct Plan {
     pub image_folder: String,
 }
 
-type Fetch = Box<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
+type Fetch = Box<dyn Fn(&str) -> crate::poster_prefill::Fetched + Send + Sync>;
 type Repairer = Box<dyn Fn(Repair) -> Result<Repaired, String> + Send + Sync>;
 
 pub struct Env {
@@ -419,8 +431,9 @@ impl Jobs {
             let step = core.next(now, self.mono());
             match step {
                 Next::Run(i) => {
+                    let by_hand = core.state[i].by_hand;
                     drop(core);
-                    let outcome = self.run(i);
+                    let outcome = self.run(i, by_hand);
                     core = self.core();
                     core.finish(i, crate::time::now_ms() as i64, outcome);
                     self.changed.notify_waiters();
@@ -436,9 +449,10 @@ impl Jobs {
         }
     }
 
-    fn run(&self, i: usize) -> Outcome {
+    fn run(&self, i: usize, by_hand: bool) -> Outcome {
         let name = DEFS[i].name;
-        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.job(name)));
+        let done =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.job(name, by_hand)));
         let result = done.unwrap_or_else(|_| Err("the job broke off".into()));
         crate::front::log(match &result {
             Ok(summary) => json!({ "event": "job", "name": name, "summary": summary }),
@@ -450,7 +464,7 @@ impl Jobs {
         }
     }
 
-    fn job(&self, name: &str) -> Result<String, String> {
+    fn job(&self, name: &str, by_hand: bool) -> Result<String, String> {
         let plan = (self.env.plan)();
         let db = &self.env.database;
         let now = crate::time::now_ms();
@@ -469,6 +483,14 @@ impl Jobs {
                 } else {
                     0
                 };
+                if !by_hand
+                    && keep > 0
+                    && let Some(age) = crate::backup::since_last(&folder)
+                    && age < ONE_NIGHT
+                {
+                    let minutes = age.as_secs() / 60;
+                    return Ok(format!("there is one from {minutes} min ago"));
+                }
                 let day = crate::time::iso(now)[..10].to_string();
                 crate::backup::run(db, &folder, keep, &day)
             }
@@ -616,7 +638,7 @@ struct Live<'a> {
 }
 
 impl crate::poster_prefill::Outside for Live<'_> {
-    fn fetch(&mut self, file: &str) -> Option<Vec<u8>> {
+    fn fetch(&mut self, file: &str) -> crate::poster_prefill::Fetched {
         (self.fetch)(file)
     }
     fn pause(&mut self, how_long: Duration) {
@@ -773,11 +795,46 @@ mod tests {
     }
 
     #[test]
+    fn one_night_has_one_backup_and_run_now_another() {
+        let dir = crate::db::test_folder().join(format!("pc-jobs-night-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let database = dir.join("database.db");
+        crate::db::for_tests(&database)
+            .execute_batch("CREATE TABLE t (x)")
+            .unwrap();
+        let env = Env {
+            database,
+            plan: Box::new(|| Plan {
+                backup_keep: 7.0,
+                ..Plan::default()
+            }),
+            fetch: Box::new(|_| crate::poster_prefill::Fetched::Nothing),
+            repair: Box::new(|_| Err("none".into())),
+        };
+        let jobs = Jobs::with_zone(env, Zone::utc());
+        assert!(jobs.job("backup", false).unwrap().contains("checked"));
+        assert_eq!(
+            jobs.job("backup", false).unwrap(),
+            "there is one from 0 min ago"
+        );
+        assert!(jobs.job("backup", true).unwrap().contains("checked"));
+        // Asked for by hand: for that run only.
+        let mut core = core_at(Zone::utc(), T);
+        assert_eq!(core.run_now("backup"), Some(true));
+        assert_eq!(core.next(T, 0), Next::Run(0));
+        assert!(core.state[0].by_hand);
+        core.finish(0, T, Outcome::Done(String::new()));
+        assert!(!core.state[0].by_hand);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn answers_for_node() {
         let env = Env {
             database: PathBuf::from("none.db"),
             plan: Box::new(Plan::default),
-            fetch: Box::new(|_| None),
+            fetch: Box::new(|_| crate::poster_prefill::Fetched::Nothing),
             repair: Box::new(|_| Err("none".into())),
         };
         let jobs = Jobs::with_zone(env, Zone::utc());
@@ -852,7 +909,7 @@ mod tests {
         let env = Env {
             database: PathBuf::from("none.db"),
             plan: Box::new(Plan::default),
-            fetch: Box::new(|_| None),
+            fetch: Box::new(|_| crate::poster_prefill::Fetched::Nothing),
             repair: Box::new(|_| Err("none".into())),
         };
         let jobs = Jobs::with_zone(env, Zone::utc());

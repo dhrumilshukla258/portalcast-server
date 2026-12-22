@@ -8,7 +8,11 @@
 // New background work registers here. The older timers in server.ts (EPG refresh,
 // catalog warm-up, enrichment) still run on their own and move here as they are touched.
 
+// Behind the front door the nightly jobs are Rust's (rust/src/jobs.rs), and those here wait for their turn
+// in its queue (jobsRust.ts).
+
 import { logger } from "@/infra/logger";
+import { acquireTurn, releaseTurn } from "@/services/jobsRust";
 
 export interface JobDef {
   name: string;
@@ -72,6 +76,7 @@ async function drain(): Promise<void> {
       const name = queue.shift();
       if (name === undefined) return;
       const s = jobs.get(name)!;
+      const turn = await acquireTurn();
       s.queued = false;
       s.running = true;
       s.lastStart = Date.now();
@@ -86,6 +91,7 @@ async function drain(): Promise<void> {
         s.running = false;
         s.lastEnd = Date.now();
         s.nextDue = nextDueFor(s.def, s.lastEnd);
+        await releaseTurn(turn);
       }
     }
   } finally {

@@ -1,5 +1,4 @@
-//! The nightly database backup (src/services/backup.ts schedules it; Node's job runner and
-//! Admin › Jobs are unchanged). A consistent copy made with SQLite's VACUUM INTO (safe while
+//! The nightly database backup, run by jobs.rs (`RUST_LEAVE=jobs`: by Node, over the control socket). A consistent copy made with SQLite's VACUUM INTO (safe while
 //! the server writes), checked with `PRAGMA quick_check` before it counts: only a sound copy
 //! replaces today's file and lets the oldest go. The last `keep` days are kept, as
 //! `portalcast-YYYY-MM-DD.db`. secret.key is never copied (a backup beside its key would
@@ -46,6 +45,19 @@ fn quick_check(path: &Path) -> Result<(), String> {
     } else {
         Err(found.join("; "))
     }
+}
+
+/// How long ago the newest daily copy in `folder` was made; None: there is none, or its time is ahead.
+pub fn since_last(folder: &Path) -> Option<std::time::Duration> {
+    let daily = std::fs::read_dir(folder).ok()?.filter_map(|entry| {
+        let entry = entry.ok()?;
+        let is_daily = entry.file_name().to_str().is_some_and(is_daily);
+        if !is_daily {
+            return None;
+        }
+        entry.metadata().ok()?.modified().ok()
+    });
+    daily.max()?.elapsed().ok()
 }
 
 /// Copies the database into `folder`, checks the copy, keeps the last `keep` days. Returns
@@ -105,6 +117,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_newest_daily_copy_has_an_age() {
+        let dir = scratch("age");
+        assert!(since_last(&dir.join("none")).is_none());
+        std::fs::write(dir.join("portalcast-before-x-2026-12-04.db"), "x").unwrap();
+        std::fs::write(dir.join("portalcast-2026-12-04.db.partial"), "x").unwrap();
+        assert!(since_last(&dir).is_none());
+        std::fs::write(dir.join("portalcast-2026-12-04.db"), "x").unwrap();
+        assert!(since_last(&dir).unwrap() < std::time::Duration::from_secs(60));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -13,8 +13,8 @@ Related: [[skill-admin-dashboard]], [[skill-auth-system]], [[skill-database]], [
 | `src/config/providerSecrets.ts` | Encryption and masking of IPTV provider credentials |
 | `src/infra/serverSecret.ts` | The server secret: `JWT_SECRET`, else a generated `secret.key` |
 | `src/infra/paths.ts` | The data folder: database, key file, uploads, backups |
-| `src/services/jobs.ts` | The background job runner |
-| `src/services/backup.ts` | Schedules the nightly database backup; the copy is made and checked by `rust/src/backup.rs` |
+| `src/services/jobs.ts` | The background job runner; the nightly jobs run in Rust behind the front door (`rust/src/jobs.rs`, Node's side `src/services/jobsRust.ts`) |
+| `src/services/backup.ts` | The database backup where Node runs the nightly jobs; the copy is made and checked by `rust/src/backup.rs` |
 | `rust/src/settings.rs` | The settings Rust reads |
 
 ## Reading a setting
@@ -64,11 +64,12 @@ The IPTV profile's password, user name, MAC, device ids and serial are stored as
 
 `registerJob({ name, label, dailyAtHour | everyMs, run })`, then `startJobs()` after the server is listening.
 
-- Jobs run one at a time.
+- Jobs run one at a time, Rust's and Node's together: one queue, held by Rust (`rust/src/jobs.rs` says how a turn is taken and given back).
+- Rust runs backup, integrity check, image folder, poster pre-fill and page answers, at the server's local hour (`TZ`). Without the front door, with `RUST_LEAVE=jobs` or with a time zone Rust cannot read, Node runs them (`registerJob` in `server.ts`).
 - Nothing waits for viewers: jobs are built to run alongside them.
 - Admin › Settings lists each job with its schedule, last result or error, and a **Run now** button.
-- Jobs are registered in `server.ts` (`registerJob(...)`: backup, integrity check, library scan, image cache, imports and lookups; the list in Admin › Settings is the source). The older timers in `server.ts` (EPG refresh, catalog warm-up, enrichment) still run on their own and move here as they are touched.
+- Jobs are registered in `server.ts` (`registerJob(...)`: library scan, imports and lookups; the list in Admin › Settings is the source). The older timers in `server.ts` (EPG refresh, catalog warm-up, enrichment) still run on their own and move here as they are touched.
 
 ## Backups
 
-`backupDatabase()` (`src/services/backup.ts`) asks the Rust backup (`rust/src/backup.rs`) behind the front door (otherwise it makes the copy itself the same way). The copy is `portalcast-YYYY-MM-DD.db` written as above with `VACUUM INTO` (a consistent copy while the server keeps writing), checked with `quick_check`, and only a sound copy replaces today's file and lets the oldest go. It keeps the newest `backupKeep` (default 7; 0 = off). Folder: the `backupFolder` setting, default `<data folder>/backups`. Restore: stop the server, replace `database.db` with a backup, start it.
+Nightly at 04:00, by `rust/src/backup.rs` (without the front door `src/services/backup.ts` makes the copy the same way). A nightly run is skipped when a daily copy is less than six hours old, so an update never makes two in one night; "Run now" always makes one. The copy is `portalcast-YYYY-MM-DD.db` written as above with `VACUUM INTO` (a consistent copy while the server keeps writing), checked with `quick_check`, and only a sound copy replaces today's file and lets the oldest go. It keeps the newest `backupKeep` (default 7; 0 = off). Folder: the `backupFolder` setting, default `<data folder>/backups`. Restore: stop the server, replace `database.db` with a backup, start it.

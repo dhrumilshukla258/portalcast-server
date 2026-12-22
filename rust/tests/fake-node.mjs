@@ -63,6 +63,22 @@ const server = http.createServer((req, res) => {
       });
     return;
   }
+  // The nightly jobs (src/services/jobsRust.ts): one call to the control socket, and what it said.
+  if (req.url?.startsWith("/test/jobs?")) {
+    const asked = new URL(req.url, "http://x").searchParams;
+    const body = asked.get("body");
+    control(asked.get("method"), asked.get("path"), body ? JSON.parse(body) : undefined).then((said) => {
+      const out = JSON.stringify({ jobs: process.env.PORTALCAST_JOBS, status: said.status, said: said.text ? JSON.parse(said.text) : null });
+      res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    });
+    return;
+  }
+  if (req.url === "/__front/jobs-repair") {
+    const isRust = req.headers["x-portalcast-call"] === process.env.PORTALCAST_FRONT_TOKEN;
+    const out = JSON.stringify({ orphanTags: isRust ? 3 : 0, nameOnlyDuplicates: 0 });
+    res.writeHead(isRust ? 200 : 404, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    return;
+  }
   // The provider (src/providers/rust.ts): who asks it, and what the front door says to that.
   if (req.url === "/test/provider") {
     const profile = { reason: "start", defaults: { hostname: "portal.example.com", port: 80 }, direct: true };

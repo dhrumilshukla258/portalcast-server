@@ -373,6 +373,23 @@ impl Images {
         }
     }
 
+    /// A card's poster (w500) for the nightly pre-fill, not kept in memory: its caller saves it. None: there
+    /// is no such image, or TMDB does not answer. Err: why Node has to fetch it.
+    pub async fn poster(&self, file: &str, facts: &Facts) -> Result<Option<Vec<u8>>, &'static str> {
+        if !self.direct || !facts.direct {
+            return Err("proxy");
+        }
+        if !TMDB_FILE.is_match(file) {
+            return Ok(None);
+        }
+        let address = format!("https://image.tmdb.org/t/p/w500/{file}");
+        match self.fetch(&address, Source::Tmdb, facts).await {
+            Fetched::Image(bytes, _) => Ok(Some(bytes)),
+            Fetched::Missing | Fetched::Unreachable => Ok(None),
+            Fetched::Node(why) => Err(why),
+        }
+    }
+
     async fn tmdb(
         self: &Arc<Self>,
         size: &str,

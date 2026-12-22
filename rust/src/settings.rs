@@ -62,7 +62,7 @@ const fn flag(key: &'static str, default: bool) -> Def {
     }
 }
 
-fn defs() -> [Def; 35] {
+fn defs() -> [Def; 37] {
     [
         Def {
             key: "trustedProxies",
@@ -101,6 +101,8 @@ fn defs() -> [Def; 35] {
         flag("jellyfinAdmins", false),
         number("imageCacheGb", None, 200.0),
         text("imageCacheFolder", None),
+        text("backupFolder", None),
+        number("backupKeep", None, 7.0),
         text("openSubtitlesKey", Some("OPENSUBTITLES_API_KEY")),
         text("subdlKey", Some("SUBDL_API_KEY")),
         text("customArtFolder", None),

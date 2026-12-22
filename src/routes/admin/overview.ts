@@ -10,6 +10,7 @@ import { StreamFailure } from "@/models/StreamFailure";
 import { SecurityEvent } from "@/models/SecurityEvent";
 import { LocalItem } from "@/models/LocalItem";
 import { listJobs } from "@/services/jobs";
+import { lastIntegrityAny, listAllJobs, refreshJobs } from "@/services/jobsRust";
 import { iptvHealth } from "@/services/portalHealth";
 import { outboundStats } from "@/services/outboundTraffic";
 import { streamTracker } from "@/services/StreamTracker";
@@ -90,7 +91,8 @@ export const overviewRoutes: ServerRoute[] = [
       if (!requireAdmin(request)) return h.response({ error: "Forbidden" }).code(403);
       try {
         const c = await loadCounts();
-        const jobs = listJobs();
+        await refreshJobs();
+        const jobs = listAllJobs(listJobs());
         const failedJobs = jobs.filter((j) => j.lastError && !j.running).map((j) => ({ name: j.name, label: j.label, error: j.lastError }));
         const runningJobs = jobs.filter((j) => j.running).map((j) => j.label);
         const metrics = requestMetrics.snapshot();
@@ -123,7 +125,7 @@ export const overviewRoutes: ServerRoute[] = [
             // The front door's: a sign-in that waits, a pause, no client, no file locks (providers/rust.ts).
             providerNotes: pace.askedBy === "rust" ? providerNotes(pace, serverManager.missing) : [],
             // Repeats or orphans the nightly integrity job could not repair (normally 0).
-            dataIssues: lastIntegrity()?.issues ?? 0,
+            dataIssues: lastIntegrityAny(lastIntegrity())?.issues ?? 0,
             // Answers from the in-memory catalog that differed from the database (normally 0).
             catalogDifferences: snap ? shadow.differed : 0,
           },

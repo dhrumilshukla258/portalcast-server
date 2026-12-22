@@ -1,11 +1,10 @@
-#![allow(dead_code)] // wired by the lead
 //! The nightly card-poster pre-fill (src/content/posterPrefill.ts): the w342 poster of every representative
 //! title goes into the image cache folder (stored as the w500 copy, content/imageCache.ts storedSize),
 //! newest first, 2 a second when TMDB is asked, at most 3 hours a night. Straight to disk, never into the
 //! memory the viewers' images use.
 //!
-//! The download is `Outside::fetch`, which the lead wires to the same TMDB fetch the image relay uses
-//! (`https://image.tmdb.org/t/p/w500/<file>`); None is anything that is not an image (Node: "unavailable").
+//! The download is `Outside::fetch`: the image relay's own TMDB fetch (image_relay.rs `poster`). Where that
+//! leaves an image to Node (an outbound proxy, a TLS it does not speak), Node fetches and saves it.
 
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
@@ -17,10 +16,19 @@ const SIZE_STORED: &str = "w500";
 const PAUSE: Duration = Duration::from_millis(500);
 pub const BUDGET: Duration = Duration::from_secs(3 * 60 * 60);
 
+/// What was got of one file.
+pub enum Fetched {
+    Image(Vec<u8>),
+    /// Node has saved it itself.
+    Saved,
+    /// Anything that is not an image (Node: "unavailable").
+    Nothing,
+}
+
 /// What the pass needs from outside.
 pub trait Outside {
     /// The image at `https://image.tmdb.org/t/p/w500/<file>`.
-    fn fetch(&mut self, file: &str) -> Option<Vec<u8>>;
+    fn fetch(&mut self, file: &str) -> Fetched;
     fn pause(&mut self, how_long: Duration);
     /// Time since the pass began.
     fn elapsed(&self) -> Duration;
@@ -138,12 +146,13 @@ pub fn run(
                 Got::Cached
             } else {
                 match outside.fetch(file) {
-                    Some(bytes) => {
+                    Fetched::Image(bytes) => {
                         // Saved in the background in Node, and counted either way.
                         let _ = save(&target, &bytes);
                         Got::Fetched
                     }
-                    None => Got::Missing,
+                    Fetched::Saved => Got::Fetched,
+                    Fetched::Nothing => Got::Missing,
                 }
             }
         };
@@ -187,12 +196,13 @@ mod tests {
     }
 
     impl Outside for Stand {
-        fn fetch(&mut self, file: &str) -> Option<Vec<u8>> {
+        fn fetch(&mut self, file: &str) -> Fetched {
             self.asked.push(file.to_string());
-            self.has
-                .iter()
-                .any(|f| f == file)
-                .then(|| file.as_bytes().to_vec())
+            if self.has.iter().any(|f| f == file) {
+                Fetched::Image(file.as_bytes().to_vec())
+            } else {
+                Fetched::Nothing
+            }
         }
         fn pause(&mut self, how_long: Duration) {
             self.paused += how_long;

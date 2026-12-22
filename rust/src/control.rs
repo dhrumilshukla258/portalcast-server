@@ -25,6 +25,7 @@
 //!   POST /live/push         {room, event, data} or a list of them: for the apps' live connection (live_connection.rs) -> 204
 //!   GET  /live/devices      -> {devices, logging, portalMetrics}
 //!   (these two: 404 when Node holds the live connection itself)
+//!   /jobs/hello, /jobs/list, /jobs/turn, /jobs/done, /jobs/run   the nightly jobs and the one queue (jobs.rs)
 
 use crate::access_log::AccessLog;
 use crate::body::{self, Body};
@@ -66,6 +67,8 @@ pub struct Control {
     pub provider: Option<Arc<crate::provider_side::Side>>,
     /// The apps' live connection, when it is held here.
     pub live_connection: Option<Arc<crate::live_connection::LiveConnection>>,
+    /// The nightly jobs, when they run here.
+    pub jobs: Option<Arc<crate::jobs::Jobs>>,
 }
 
 /// Where Node reaches the control socket.
@@ -312,6 +315,27 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 status(StatusCode::NO_CONTENT)
             } else {
                 status(StatusCode::BAD_REQUEST)
+            }
+        }
+        (method, path) if path.starts_with("/jobs/") => {
+            let message = if method == Method::POST {
+                read_json(request).await
+            } else {
+                Some(serde_json::Value::Null)
+            };
+            let Some(message) = message else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            // Awaited here, on the connection's own task: a turn asked for ends when Node hangs up.
+            let jobs = control.jobs.as_ref();
+            match crate::jobs::answer(jobs, method.as_str(), path, &message).await {
+                Some((code, answer)) => {
+                    let mut response = json(&answer);
+                    *response.status_mut() =
+                        StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+                    response
+                }
+                None => status(StatusCode::BAD_REQUEST),
             }
         }
         (Method::GET, "/live/devices") => match &control.live_connection {
