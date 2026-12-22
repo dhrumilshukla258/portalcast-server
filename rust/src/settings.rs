@@ -62,7 +62,7 @@ const fn flag(key: &'static str, default: bool) -> Def {
     }
 }
 
-fn defs() -> [Def; 18] {
+fn defs() -> [Def; 20] {
     [
         Def {
             key: "trustedProxies",
