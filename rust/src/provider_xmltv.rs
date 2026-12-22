@@ -9,8 +9,7 @@
 //!   once.
 //!
 //! Better than Node on purpose (`rust` in the recording): an element that closes itself (`<programme …/>`)
-//! does not take the next one's title and place; a character code that is none becomes U+FFFD instead of
-//! failing the whole guide. Half a surrogate pair is U+FFFD too. And what never ends really is dropped.
+//! does not take the next one's title and place. Half a surrogate pair is U+FFFD. And what never ends really is dropped.
 
 #![allow(dead_code)] // provider_m3u.rs will use it
 

@@ -473,6 +473,7 @@ async function main() {
     const wrote = sequence.portal ?? usual();
     const asks = wire.answer((a) => { const r = wrote(a); return r.retry && /GMT$/.test(r.retry) ? { ...r, retry: new Date(Date.parse(r.retry) + shift).toUTCString() } : r; });
     const api: any = new StalkerAPI();
+    api.loadTokenFromDB();
     (stalkerApi as any).getChannelLink = (...a: any[]) => api.getChannelLink(...a);
     let provider: any = scopeProvider(api, slot);
     const before = outboundStats().thisHour;

@@ -43,7 +43,6 @@ async function portal(name) {
   const film = { id: "501", name: `Film of ${name}`, cmd: "/media/501.mpg", category_id: "12", screenshot_uri: "", year: "2020", added: "2026-01-01 00:00:00" };
   const channel = { id: "71", name: `Channel of ${name}`, number: "1", cmd: "ffrt http://localhost/ch/71", logo: "", tv_genre_id: "1", censored: 0 };
   const now = Math.floor(Date.now() / 1000);
-  // With the name of a player before it, as some portals write a link.
   // With a player's name before it, as some portals write a link.
   const link = (q) => ({ id: "1", cmd: q.type === "itv" ? `ffmpeg ${me.base}/live/71.m3u8?key=${me.asked.length}` : `ffmpeg ${me.base}/files/film.mp4?key=${me.asked.length}` });
   const answers = {
@@ -52,13 +51,16 @@ async function portal(name) {
     get_all_channels: () => ({ data: [channel] }),
     get_categories: (q) => (q.type === "vod" ? [{ id: "12", title: "Films", censored: 0 }] : []),
     get_ordered_list: (q) => ({ total_items: q.type === "vod" ? 1 : 0, max_page_items: 14, data: q.type === "vod" && Number(q.p || 1) <= 1 && !Number(q.movie_id || 0) ? [film] : [] }),
-    get_epg: () => [{ id: "1", ch_id: "71", name: `News of ${name}`, start_timestamp: String(now - 600), stop_timestamp: String(now + 3600) }],
+    get_all_program_for_ch: () => [{ id: "1", ch_id: "71", name: `News of ${name}`, start_timestamp: String(now - 600), stop_timestamp: String(now + 3600) }],
     create_link: link,
   };
   const files = {
-    "/live/71.m3u8": "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts\n#EXTINF:4,\nc.ts\n",
+    // A link leads to the list of qualities: one that leads to the segments at once is played by neither side.
+    "/live/71.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nmedia.m3u8\n",
+    "/live/media.m3u8": "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts\n#EXTINF:4,\nc.ts\n",
     "/live/a.ts": "segment a", "/live/b.ts": "segment b", "/live/c.ts": "segment c", "/files/film.mp4": `the film of ${name}`,
   };
+  const kinds = { m3u8: "application/vnd.apple.mpegurl", ts: "video/mp2t", mp4: "video/mp4" };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://portal");
     const q = Object.fromEntries(url.searchParams);
@@ -67,7 +69,7 @@ async function portal(name) {
     me.asked.push({ action, type: q.type, token });
     const send = (body, type = "application/json") => res.writeHead(200, { "content-type": type }).end(body);
     if (url.pathname !== "/stalker_portal/server/load.php") {
-      if (files[url.pathname]) return send(files[url.pathname], url.pathname.endsWith("m3u8") ? "application/vnd.apple.mpegurl" : "video/mp4");
+      if (files[url.pathname]) return send(files[url.pathname], kinds[url.pathname.split(".").pop()]);
       return res.writeHead(url.pathname === "/" ? 200 : 404).end();
     }
     if (me.hangs) return; // it took the question, and says nothing
@@ -131,6 +133,9 @@ async function start() {
     if (!isUp) throw new Error(`the server ended while it started: ${JSON.stringify(await ended)}`);
     return fetch(`${server.base}/api/health`).then((r) => r.ok, () => false);
   }, 60_000);
+  // Node tells the front door the active profile's facts right after it answers. A request before that goes to
+  // Node, and it would pass a film on itself.
+  await sleep(1000);
 }
 
 /** How long it took to end. */
@@ -197,7 +202,10 @@ async function viewerDoesAll(from) {
   const { js } = await api("GET", `/api/v2/movie-link?id=${film}&series=0&download=0`);
   assert.equal(await api("GET", js.cmd), `the film of ${from.name}`);
 
-  const list = await api("GET", channel.cmd);
+  const qualities = String(await api("GET", channel.cmd));
+  const quality = qualities.split("\n").find((line) => line.startsWith("/live.m3u8"));
+  assert.ok(quality, `a quality in ${qualities}`);
+  const list = await api("GET", quality.trim());
   const segment = String(list).split("\n").find((line) => line.includes("/player/"));
   assert.ok(segment, `a segment in ${list}`);
   assert.match(await api("GET", segment.trim()), /^segment [abc]$/);
@@ -211,6 +219,18 @@ async function viewerDoesAll(from) {
   await until("the guide", async () => JSON.stringify(await api("GET", "/api/v2/epg")).includes(`News of ${from.name}`));
   assert.equal((await api("GET", "/api/v2/expiry")).expiry, "January 1, 2030");
   return film;
+}
+
+/** The front door answered these itself, as on a real evening, and left none to Node: its own counts
+ *  (left_to_node.rs), written when it stops. */
+function rustPlayed() {
+  const lines = fs.readFileSync(logFile, "utf8").split("\n").filter((line) => line.startsWith("{") && line.includes('"event":"routes"'));
+  assert.ok(lines.length, "the counts are in the log");
+  const { routes } = JSON.parse(lines[0]);
+  for (const route of ["links", "relays", "live"]) {
+    assert.ok(routes[route]?.answered > 0, `${route}: ${JSON.stringify(routes)}`);
+    assert.equal(routes[route].left, 0, `${route}: ${JSON.stringify(routes[route])}`);
+  }
 }
 
 const portals = [];
@@ -299,5 +319,6 @@ test("one side asks the portal, over everything a server does", { timeout: 120_0
   await asking;
   assert.ok(took < 8000, `${took} ms`);
   nodeStaysAway();
+  rustPlayed();
   failed = false;
 });

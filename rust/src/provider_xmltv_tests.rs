@@ -83,7 +83,7 @@ fn junk_is_let_go() {
 fn titles_are_held_once() {
     let mut text = String::new();
     for hour in 0..24 {
-        text += &programme(&format!("20270115{hour:02}0000"), "The same long title");
+        text += &programme(&format!("20270116{hour:02}0000"), "The same long title");
     }
     let guide = made(text.as_bytes(), 1000, NOW);
     assert_eq!(guide.of("a").unwrap().len(), 24);

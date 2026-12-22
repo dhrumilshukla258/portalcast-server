@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/provider-xmltv.json: what the REAL src/providers/m3u/xmltv.ts keeps of guides, for
 // rust/src/provider_xmltv.rs. `guide`: {programmes: {channel: [[start, stop, title]]}, names: {name: channel}}.
-// `rust`: where Rust does better on purpose, by hand. An error of Node's (the whole guide is lost) is null.
+// `rust`: where Rust does better on purpose, by hand.
 //
 // Every name here is invented; nothing is downloaded.
 // Run: npx tsx rust/tests/cases/gen-provider-xmltv.ts
@@ -72,18 +72,16 @@ add("order and doubles", ["20270115100000 C", "20270115080000 A", "2027011510000
 add("more than a channel may have", Array.from({ length: 230 }, (_, i) => programme(`P${229 - i}`, `start="2027011${5 + Math.floor((229 - i) / 144)}${String(Math.floor(((229 - i) % 144) / 6)).padStart(2, "0")}${String(((229 - i) % 6) * 10).padStart(2, "0")}00" channel="${i % 40 === 0 ? "b" : "a"}"`)).join(""));
 add("one that never ends, then others", `<channel id="x"><display-name>lost</display-name>${programme("kept")}${programme("kept too", `start="20270115090000" channel="b"`)}`);
 add("one that holds another", `<programme start="20270115080000" channel="a"><programme start="20270115090000" channel="b"><title>inner</title></programme>`);
+add("a code that is no character", programme("a&#1114112;b&#x110000;c&#99999999999;") + programme("next", `start="20270115090000" channel="a"`));
 
 // ---- where Rust does better ------------------------------------------------------------------
-const T8 = NOW, T9 = NOW + 3600;
+const T9 = NOW + 3600;
 add("one that closes itself does not take the next one's title", `<programme start="20270115080000" channel="a"/>${programme("B", `start="20270115090000" channel="b"`)}<channel id="x"/><channel id="y"><display-name>Y</display-name></channel>`, { programmes: { b: [[T9, T9 + 1800, "B"]] }, names: { y: "y" } });
-add("a code that is no character", programme("a&#1114112;b&#x110000;c&#99999999999;") + programme("next", `start="20270115090000" channel="a"`), { programmes: { a: [[T8, T9, "a�b�c�"], [T9, T9 + 1800, "next"]] }, names: {} });
 
-// Half a pair is written as an escape by Node; Rust has U+FFFD in its place.
+// Half a surrogate pair is no text for a JSON reader outside JavaScript: U+FFFD stands for it here, and in Rust.
 const half = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 for (const c of cases) {
-  if (!c.guide || c.rust) continue;
-  const text = JSON.stringify(c.guide, (_, v) => (typeof v === "string" ? v.replace(half, "�") : v));
-  if (text !== JSON.stringify(c.guide)) c.rust = JSON.parse(text);
+  if (c.guide) c.guide = JSON.parse(JSON.stringify(c.guide, (_, v) => (typeof v === "string" ? v.replace(half, "�") : v)));
 }
 for (const c of cases) if (!c.guide && !c.rust) throw new Error(`Node lost the whole guide: ${c.name}`);
 const file = path.join(here, "provider-xmltv.json");
