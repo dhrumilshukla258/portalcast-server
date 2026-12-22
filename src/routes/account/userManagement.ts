@@ -215,6 +215,10 @@ export const userManagementRoutes: ServerRoute[] = [
         if (!user) {
           return h.response({ error: "User not found" }).code(404);
         }
+        // Nothing is changed for a request that is refused.
+        if (password && password.trim().length < MIN_PASSWORD) {
+          return h.response({ error: SHORT_PASSWORD }).code(400);
+        }
 
         if (Number(user.id) === Number(userPayload.userId)) {
           if (isActive === false) {
@@ -233,15 +237,11 @@ export const userManagementRoutes: ServerRoute[] = [
         if (name !== undefined) user.name = name.trim();
         if (role !== undefined) user.role = role;
         if (isActive !== undefined) user.isActive = !!isActive;
-        forgetAccountStatus(user.id);
         if (isActive === false || (role !== undefined && role !== "admin" && user.changed("role"))) {
           await revokeAllForUser(user.id, isActive === false ? "account disabled" : "role changed");
         }
 
         if (password) {
-          if (password.trim().length < MIN_PASSWORD) {
-            return h.response({ error: SHORT_PASSWORD }).code(400);
-          }
           const { hash, salt } = hashPassword(password);
           user.passwordHash = hash;
           user.salt = salt;
@@ -255,10 +255,11 @@ export const userManagementRoutes: ServerRoute[] = [
             await user.save({ transaction });
             await revokeAllForUser(user.id, "password set by admin", transaction);
           });
-          forgetAccountStatus(user.id);
         } else {
           await user.save();
         }
+        // Only now: what is read again is what was saved.
+        forgetAccountStatus(user.id);
 
         // Trigger the approval email if the status changed from inactive to active
         if (isNewlyApproved) {

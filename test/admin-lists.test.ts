@@ -63,4 +63,13 @@ test("the config stamp is a keyed digest, the same for the same config and not t
   assert.notEqual(configStamp(cfg), configStamp({ ...cfg, password: "q" }));
   assert.notEqual(configStamp(cfg), crypto.createHash("md5").update(JSON.stringify(cfg)).digest("hex"));
   assert.equal(configStamp(cfg).length, 64);
+  // Its key signs stamps only: no stamp is a signature a sign-in token could carry.
+  const { verifyJWT } = await import("../src/auth/jwt");
+  const { serverSecret } = await import("../src/infra/serverSecret");
+  assert.notEqual(configStamp(cfg), crypto.createHmac("sha256", serverSecret).update(JSON.stringify(cfg)).digest("hex"));
+  const body = Buffer.from(JSON.stringify({ role: "admin" })).toString("base64url");
+  const text = JSON.stringify({ a: `x.${body}` });
+  const [head] = text.split(".");
+  const sig = crypto.createHmac("sha256", serverSecret).update(`${head}.${body}`).digest("base64url");
+  assert.equal(verifyJWT(`${head}.${body}.${sig}`), false, "only base64url parts are read");
 });
