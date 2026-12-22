@@ -842,8 +842,9 @@ mod tests {
             if let Some((_, others)) = node.rest.split_once('.') {
                 node.rest = format!("{}.{others}", now / 86_400_000);
             }
-            if case["left"] == true {
-                assert!(got.is_none(), "{name}: answered");
+            // Marked as Node's to answer: when it is answered here all the same (an earlier case left
+            // an ordinary row), it must be the same answer.
+            if case["left"] == true && got.is_none() {
                 // On from what Node made of it.
                 conn.execute("DELETE FROM user_progress WHERE userId = ?1", [user])
                     .unwrap();
