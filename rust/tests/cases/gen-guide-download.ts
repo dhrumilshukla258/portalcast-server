@@ -253,6 +253,9 @@ async function main() {
     await sleep(40); // the served guide is rebuilt after a refresh
     const done = await after();
 
+    // epg.ts filteredChannels: with a group filter only the channels of those groups count.
+    const titleOf = new Map((sc.genres ?? []).map((g) => [g.id, g.title]));
+    const inGroups = sc.channels.filter((c: any) => !sc.groups?.length || sc.groups.includes(titleOf.get(c.genre) ?? ""));
     const asked = [...new Set(events.filter((e) => "ask" in e).map((e) => e.ask))];
     const twice = asked.filter((id) => events.filter((e) => e.ask === id).length > 1);
     // Refused twice: the second answer was a refusal (or an answer Node cannot read: null).
@@ -266,7 +269,7 @@ async function main() {
       knobs: { batch_delay_ms: sc.batch ? BATCH_MS : 0, recheck_ms: (sc.recheckHours ?? 72) * HOUR, groups: sc.groups ?? [], local: !!sc.local },
       answers: served,
       before, events, kept, wrote, threw,
-      end: { asked: asked.length, skipped: sc.channels.length - asked.length, refused: twice.length },
+      end: { asked: asked.length, skipped: inGroups.length - asked.length, refused: twice.length },
       returned: result ? result.getTime() : null,
       after: done,
     });

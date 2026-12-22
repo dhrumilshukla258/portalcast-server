@@ -1101,15 +1101,13 @@ mod tests {
 
     // ── what the recording does not reach ──────────────────────────────────────
 
-    /// `n` titles `movie:<i>` with one person each (TMDB person 5000 + i), none with a gender.
+    /// `n` titles `movie:<i>` from 1 with one person each (TMDB person 5000 + i), none with a gender.
     fn titles_of_people(n: usize) -> Value {
-        let people: Vec<Value> = (0..n)
-            .map(
-                |i| json!({ "id": i + 1, "tmdbPersonId": 5000 + i, "name": format!("Person {i}") }),
-            )
+        let people: Vec<Value> = (1..=n)
+            .map(|i| json!({ "id": i, "tmdbPersonId": 5000 + i, "name": format!("Person {i}") }))
             .collect();
-        let credits: Vec<Value> = (0..n)
-            .map(|i| json!({ "titleKey": format!("movie:{i}"), "personId": i + 1, "kind": "cast", "sortOrder": 0 }))
+        let credits: Vec<Value> = (1..=n)
+            .map(|i| json!({ "titleKey": format!("movie:{i}"), "personId": i, "kind": "cast", "sortOrder": 0 }))
             .collect();
         json!({ "people": people, "title_people": credits })
     }
