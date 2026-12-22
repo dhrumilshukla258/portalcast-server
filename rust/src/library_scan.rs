@@ -11,8 +11,10 @@
 //!
 //! **What is not seen is not gone.** A folder or file that could not be read is noted (`Walked::unread`), and
 //! nothing in it, or that it is part of, is marked. A library folder that is away, or empty while it had
-//! files, is left alone. A file is only "broken" when it is still there after ffprobe failed. Nothing is
-//! removed while the clock is in doubt (cleanup.rs), nor by a date no clock of a server can have written.
+//! files, is left alone. Titles that went, many at once or out of a folder that is empty now, are kept a
+//! month: that is how a share that is not mounted looks. A file is only "broken" when it is still there after
+//! ffprobe failed; one ffprobe was too slow for is tried again. Nothing is removed while the clock is in
+//! doubt (cleanup.rs), nor by a date no clock of a server can have written.
 //!
 //! **It stays inside.** Links are not followed, as in Node, whatever they lead to; before a file is probed it
 //! is looked up once more with every link followed. The depth is bounded, and so is what is read of a file.
@@ -71,6 +73,16 @@ use tokio::time::timeout;
 const DAY: u64 = 24 * 60 * 60 * 1000;
 /// How long a title that is not seen any more is kept.
 const GRACE: u64 = 7 * DAY;
+/// The same for titles of which `MANY` went at once, at least one in `MANY_OF` of the folder's: rather a
+/// share or a disk that is away than so many films deleted.
+const GRACE_OF_MANY: u64 = 30 * DAY;
+const MANY: usize = 5;
+const MANY_OF: usize = 10;
+/// Rows written in one transaction, and the pause for others to write in between.
+const AT_ONCE: usize = 200;
+const PAUSE: Duration = Duration::from_millis(20);
+/// Files in a row ffprobe was too slow for, after which the rest waits for the next scan.
+const SLOW_MOST: usize = 5;
 /// The first of January 2025: My Library is younger than that.
 const FIRST_DATE: u64 = 1_735_689_600_000;
 /// Folders below a library's folder, and below a show's, that are read.
@@ -194,6 +206,9 @@ pub struct Walked {
     pub titles: Vec<FoundTitle>,
     /// Folders and files that could not be read, below the library's folder ("" is that one itself).
     pub unread: Vec<PathBuf>,
+    /// Folders with nothing in them at all. A share that is not mounted is one too, and says so without an
+    /// error: what was in them is missing, but kept for `GRACE_OF_MANY`.
+    pub empty: Vec<PathBuf>,
 }
 
 /// A listed folder. Only what has a name this server can store, and no links.
@@ -203,6 +218,8 @@ struct Folder {
     /// By their names' bytes.
     files: Vec<String>,
     folders: Vec<String>,
+    /// Not even a link, or a name this server cannot store.
+    is_empty: bool,
 }
 
 fn join(rel: &str, name: &str) -> String {
@@ -222,10 +239,12 @@ impl Folder {
             root.join(rel)
         };
         let (mut files, mut folders) = (Vec::new(), Vec::new());
+        let mut is_empty = true;
         watch.step()?;
         for entry in fs::read_dir(&path).map_err(|_| Unread)? {
             watch.step()?;
             let entry = entry.map_err(|_| Unread)?;
+            is_empty = false;
             let kind = entry.file_type().map_err(|_| Unread)?;
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
@@ -243,6 +262,7 @@ impl Folder {
             path,
             files,
             folders,
+            is_empty,
         })
     }
 
@@ -381,6 +401,14 @@ impl Walk<'_> {
         self.out.unread.push(PathBuf::from(rel));
     }
 
+    fn read(&mut self, rel: &str) -> Result<Folder, Unread> {
+        let folder = Folder::read(self.root, rel, self.watch)?;
+        if folder.is_empty {
+            self.out.empty.push(PathBuf::from(rel));
+        }
+        Ok(folder)
+    }
+
     fn file(
         &mut self,
         folder: &Folder,
@@ -405,7 +433,7 @@ impl Walk<'_> {
 
     /// scanner.ts walk: a folder whose videos carry its name is one title, else each video is one.
     fn films(&mut self, rel: &str, name: &str, depth: usize) {
-        let Ok(folder) = Folder::read(self.root, rel, self.watch) else {
+        let Ok(folder) = self.read(rel) else {
             return self.unread(rel);
         };
         let videos: Vec<&str> = folder.videos().collect();
@@ -520,7 +548,7 @@ impl Walk<'_> {
 
     /// scanner.ts walkSeries: each folder is a show.
     fn shows(&mut self) {
-        let Ok(folder) = Folder::read(self.root, "", self.watch) else {
+        let Ok(folder) = self.read("") else {
             return self.unread("");
         };
         for name in &folder.folders {
@@ -532,7 +560,7 @@ impl Walk<'_> {
     }
 
     fn show(&mut self, name: &str) -> Result<(), Unread> {
-        let folder = Folder::read(self.root, name, self.watch)?;
+        let folder = self.read(name)?;
         let nfo = folder.nfo("tvshow.nfo", self.watch)?;
         let art = folder.art(self.watch)?;
         let mut files = Vec::new();
@@ -551,7 +579,7 @@ impl Walk<'_> {
     ) -> Result<(), Unread> {
         let rel = &folder.rel;
         let pictures = if folder.folders.iter().any(|f| f == "metadata") {
-            Some(Folder::read(self.root, &join(rel, "metadata"), self.watch)?)
+            Some(self.read(&join(rel, "metadata"))?)
         } else {
             None
         };
@@ -592,7 +620,7 @@ impl Walk<'_> {
                 continue;
             }
             let rel = join(rel, name);
-            let below = Folder::read(self.root, &rel, self.watch);
+            let below = self.read(&rel);
             let read = below.and_then(|f| self.episodes(&f, depth + 1, own.or(season), files));
             if read.is_err() {
                 self.unread(&rel);
@@ -806,6 +834,10 @@ fn word(kind: Kind) -> &'static str {
     }
 }
 
+fn content_id(kind: Kind, item: i64) -> String {
+    format!("{}_L{item}", word(kind))
+}
+
 /// A row of `libraries`.
 #[derive(Clone, Debug)]
 pub struct Library {
@@ -863,7 +895,7 @@ pub struct Item {
 impl Item {
     /// Its row in the catalog: "movie_L5".
     pub fn content_id(&self) -> String {
-        format!("{}_L{}", word(self.kind), self.id)
+        content_id(self.kind, self.id)
     }
 
     pub fn is_matched(&self) -> bool {
@@ -902,15 +934,37 @@ pub(crate) fn items(
     condition: &str,
     args: impl rusqlite::Params,
 ) -> rusqlite::Result<Vec<Item>> {
-    c.prepare(&format!(
+    c.prepare_cached(&format!(
         "SELECT id, libraryId, kind, root, relPath, name, year, tmdbIdHint, tmdbIdLocked, matchedTmdbId, matchedAt, CAST(art AS TEXT), CAST(nfo AS TEXT), missingSince FROM local_items WHERE {condition} ORDER BY id"
     ))?
     .query_map(args, Item::of)?
     .collect()
 }
 
+/// The ids of what a library has from one folder, by its place there.
+struct Known {
+    items: HashMap<String, i64>,
+    files: HashMap<String, i64>,
+}
+
+impl Known {
+    fn read(c: &Connection, library: i64, root: &str) -> rusqlite::Result<Known> {
+        let ids = |table: &str| -> rusqlite::Result<HashMap<String, i64>> {
+            // Of two rows with one place the older one counts, as in `store_title`.
+            let mut read = c.prepare(&format!(
+                "SELECT IFNULL(relPath, ''), id FROM {table} WHERE libraryId = ?1 AND root = ?2 ORDER BY id DESC"
+            ))?;
+            let rows = read.query_map(params![library, root], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect()
+        };
+        Ok(Known {
+            items: ids("local_items")?,
+            files: ids("media_files")?,
+        })
+    }
+}
+
 /// What is known of a file.
-#[derive(Clone, Copy)]
 struct KnownFile {
     id: i64,
     size: Option<i64>,
@@ -918,37 +972,24 @@ struct KnownFile {
     is_probed: bool,
 }
 
-/// What a library has from one folder, by its place there.
-struct Known {
-    items: HashMap<String, Item>,
-    files: HashMap<String, KnownFile>,
-}
-
-impl Known {
-    fn read(c: &Connection, library: i64, root: &str) -> rusqlite::Result<Known> {
-        let mut known = Known {
-            items: HashMap::new(),
-            files: HashMap::new(),
-        };
-        for item in items(c, "libraryId = ?1 AND root = ?2", params![library, root])? {
-            known.items.entry(item.rel.clone()).or_insert(item);
-        }
-        let mut read = c.prepare(
-            "SELECT id, relPath, size, mtimeMs, probedAt IS NOT NULL FROM media_files WHERE libraryId = ?1 AND root = ?2 ORDER BY id",
-        )?;
-        let mut rows = read.query(params![library, root])?;
-        while let Some(r) = rows.next()? {
-            let file = KnownFile {
-                id: r.get(0)?,
-                size: r.get(2)?,
-                mtime_ms: r.get(3)?,
-                is_probed: r.get(4)?,
-            };
-            let rel: Option<String> = r.get(1)?;
-            known.files.entry(rel.unwrap_or_default()).or_insert(file);
-        }
-        Ok(known)
-    }
+fn known_file(
+    c: &Connection,
+    library: i64,
+    root: &str,
+    rel: &str,
+) -> rusqlite::Result<Option<KnownFile>> {
+    let mut read = c.prepare_cached(
+        "SELECT id, size, mtimeMs, probedAt IS NOT NULL FROM media_files WHERE libraryId = ?1 AND root = ?2 AND relPath = ?3 ORDER BY id LIMIT 1",
+    )?;
+    read.query_row(params![library, root, rel], |r| {
+        Ok(KnownFile {
+            id: r.get(0)?,
+            size: r.get(1)?,
+            mtime_ms: r.get(2)?,
+            is_probed: r.get(3)?,
+        })
+    })
+    .optional()
 }
 
 /// A title as it is stored now, and its files' ids with whether each has to be probed.
@@ -959,17 +1000,19 @@ struct Stored {
 }
 
 /// A title's row and its files', in one transaction. A file that is new or changed is stored as not probed:
-/// whatever ends the scan before it was, the next one does it.
+/// whatever ends the scan before it was, the next one does it. What is there is looked up in the same
+/// transaction: a scan takes hours, and an admin may say which title it is meanwhile.
 fn store_title(
     c: &mut Connection,
     library: &Library,
     root: &str,
-    known: &Known,
     t: &FoundTitle,
     now: u64,
 ) -> rusqlite::Result<Stored> {
     let tx = writing(c)?;
-    let before = known.items.get(&t.rel);
+    let same_place = "libraryId = ?1 AND root = ?2 AND relPath = ?3";
+    let before = items(&tx, same_place, params![library.id, root, t.rel])?;
+    let before = before.first();
     let is_renamed = |i: &Item| i.name != t.name || i.year != t.year || i.hint != t.tmdb_id;
     let mut columns: Columns = vec![
         ("name", t.name.clone().into()),
@@ -1016,7 +1059,8 @@ fn store_title(
 
     let mut files = Vec::with_capacity(t.files.len());
     for f in &t.files {
-        let known = known.files.get(&f.rel);
+        let known = known_file(&tx, library.id, root, &f.rel)?;
+        let known = known.as_ref();
         let is_same = known.is_some_and(|k| {
             let is_near = |at: f64| (at - f.mtime_ms).abs() <= 1.0;
             k.size == Some(f.size) && k.mtime_ms.is_some_and(is_near)
@@ -1265,73 +1309,155 @@ pub struct Synced {
     pub is_complete: bool,
 }
 
-/// Marks what a library had from `root` and was not seen, and removes titles that were not for a week.
-/// `unread`: places nothing is known of. How many files were marked, and titles removed.
-fn settle_missing(
-    c: &mut Connection,
+/// What a scan did not see, looked for without holding anybody up.
+#[derive(Debug, Default)]
+struct Gone {
+    files: Vec<i64>,
+    /// Titles whose week begins now, with the date that is there.
+    titles: Vec<(i64, Option<String>)>,
+    /// Titles whose week is over.
+    old: Vec<(i64, Option<String>)>,
+}
+
+/// `walked`: which places are unread, so that nothing is known of them, and which are empty.
+fn find_gone(
+    c: &Connection,
     library: i64,
     root: &str,
     seen: &Synced,
-    unread: &[PathBuf],
+    walked: &Walked,
     now: u64,
-) -> rusqlite::Result<(usize, usize)> {
-    let is_in = |rel: &str| unread.iter().any(|u| Path::new(rel).starts_with(u));
-    // Of a title that has a place nobody could look into, too.
-    let is_around = |rel: &str| unread.iter().any(|u| u.starts_with(rel));
-    let is_trusted = clock_is_trusted(c, now)?;
-    let mut old = Vec::new();
-    let mut missing = 0;
-    let tx = writing(c)?;
-    let files: Vec<(i64, Option<String>)> = tx
-        .prepare("SELECT id, relPath FROM media_files WHERE libraryId = ?1 AND root = ?2 AND missingSince IS NULL")?
+) -> rusqlite::Result<Gone> {
+    let is_in = |rel: &str, places: &[PathBuf]| {
+        let mut places = places.iter();
+        places.any(|place| Path::new(rel).starts_with(place))
+    };
+    // A title may also have such a place in its folder.
+    let is_at = |rel: &str, places: &[PathBuf]| {
+        is_in(rel, places) || places.iter().any(|place| place.starts_with(rel))
+    };
+    let files: Vec<(i64, String)> = c
+        .prepare("SELECT id, IFNULL(relPath, '') FROM media_files WHERE libraryId = ?1 AND root = ?2 AND missingSince IS NULL")?
         .query_map(params![library, root], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
-    let since = [("missingSince", sql_date(Some(now)))];
-    for (id, rel) in files {
-        if !seen.files.contains(&id) && !is_in(&rel.unwrap_or_default()) {
-            update_row(&tx, "media_files", id.into(), &since, now)?;
-            missing += 1;
-        }
+    let titles: Vec<(i64, String, Option<String>)> = c
+        .prepare("SELECT id, IFNULL(relPath, ''), missingSince FROM local_items WHERE libraryId = ?1 AND root = ?2")?
+        .query_map(params![library, root], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut gone = Gone {
+        files: files
+            .into_iter()
+            .filter(|(id, rel)| !seen.files.contains(id) && !is_in(rel, &walked.unread))
+            .map(|(id, _)| id)
+            .collect(),
+        ..Gone::default()
+    };
+    let is_trusted = clock_is_trusted(c, now)?;
+    // Titles that went in one scan have one date.
+    let mut together: HashMap<String, usize> = HashMap::new();
+    for since in titles.iter().filter_map(|(_, _, since)| since.as_ref()) {
+        *together.entry(since.clone()).or_default() += 1;
     }
-    for item in items(&tx, "libraryId = ?1 AND root = ?2", params![library, root])? {
-        if seen.items.contains(&item.id) || is_in(&item.rel) || is_around(&item.rel) {
+    let all = titles.len();
+    for (id, rel, since) in titles {
+        if seen.items.contains(&id) || is_at(&rel, &walked.unread) {
             continue;
         }
+        let at = since.as_deref().and_then(parse_sequelize_date);
         // A date only a wrong clock can have written counts for nothing: the week begins now.
-        let at = item
-            .missing_since
-            .filter(|at| (FIRST_DATE..=now).contains(at));
-        match at {
-            None => {
-                update_row(&tx, "local_items", item.id.into(), &since, now)?;
-            }
-            Some(at) if now - at > GRACE => old.push(item.id),
-            Some(_) => {}
+        let Some(at) = at.filter(|at| (FIRST_DATE..=now).contains(at)) else {
+            gone.titles.push((id, since));
+            continue;
+        };
+        let with_it = since.as_ref().and_then(|since| together.get(since));
+        let are_many = with_it.is_some_and(|n| *n >= MANY && *n * MANY_OF >= all);
+        let is_long = are_many || is_at(&rel, &walked.empty);
+        let grace = if is_long { GRACE_OF_MANY } else { GRACE };
+        if is_trusted && now - at > grace {
+            gone.old.push((id, since));
         }
     }
-    tx.commit()?;
-    if !is_trusted {
-        return Ok((missing, 0));
+    Ok(gone)
+}
+
+/// Marks what a library had from `root` and was not seen, and removes titles that were not for a week
+/// (`GRACE_OF_MANY` when a good part went at once, or left an empty folder). How many files were marked, and titles removed. Each
+/// row is looked at again when it is written, a few in one transaction.
+async fn settle_missing<M: Matcher>(
+    x: &ScanCtx<'_, M>,
+    library: i64,
+    root: &str,
+    seen: &Synced,
+    walked: &Walked,
+) -> Result<(usize, usize), String> {
+    const FILE: &str = "UPDATE media_files SET missingSince = ?2, updatedAt = ?2 WHERE id = ?1 AND missingSince IS NULL";
+    const TITLE: &str = "UPDATE local_items SET missingSince = ?2, updatedAt = ?2 WHERE id = ?1 AND missingSince IS ?3";
+    let now = x.now();
+    let gone = x
+        .with_db(|c| find_gone(c, library, root, seen, walked, now))
+        .await?;
+    let date = sequelize_date(now);
+    let (mut missing, mut removed) = (0, 0);
+    for some in gone.files.chunks(AT_ONCE) {
+        let mark = |c: &mut Connection| -> rusqlite::Result<usize> {
+            let tx = writing(c)?;
+            let mut marked = 0;
+            for id in some {
+                marked += tx.prepare_cached(FILE)?.execute(params![id, date])?;
+            }
+            tx.commit()?;
+            Ok(marked)
+        };
+        missing += x.with_db(mark).await?;
+        tokio::time::sleep(PAUSE).await;
     }
-    for id in &old {
-        remove_item(c, *id)?;
+    for some in gone.titles.chunks(AT_ONCE) {
+        let mark = |c: &mut Connection| -> rusqlite::Result<()> {
+            let tx = writing(c)?;
+            for (id, since) in some {
+                tx.prepare_cached(TITLE)?
+                    .execute(params![id, date, since])?;
+            }
+            tx.commit()
+        };
+        x.with_db(mark).await?;
+        tokio::time::sleep(PAUSE).await;
     }
-    Ok((missing, old.len()))
+    for (id, since) in &gone.old {
+        let is_removed = x.with_db(|c| remove_if(c, *id, Some(since.as_deref())));
+        removed += usize::from(is_removed.await?);
+    }
+    Ok((missing, removed))
 }
 
 /// scanner.ts removeItem: a title, its files' rows and its place in the catalog. What a viewer has of it
 /// (progress, My List) stays.
 pub fn remove_item(c: &mut Connection, id: i64) -> rusqlite::Result<()> {
+    remove_if(c, id, None).map(|_| ())
+}
+
+/// `since`: only while that is still the date it is missing since. Whether it was removed.
+fn remove_if(c: &mut Connection, id: i64, since: Option<Option<&str>>) -> rusqlite::Result<bool> {
     let tx = writing(c)?;
-    let Some(item) = items(&tx, "id = ?1", [id])?.pop() else {
-        return Ok(());
+    let row: Option<(Option<String>, Option<String>)> = tx
+        .prepare_cached("SELECT kind, missingSince FROM local_items WHERE id = ?1")?
+        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let Some((kind, is_since)) = row else {
+        return Ok(false);
     };
-    let content_id = item.content_id();
+    if since.is_some_and(|since| since != is_since.as_deref()) {
+        return Ok(false);
+    }
+    let content_id = content_id(kind_of(kind.as_deref()), id);
     tx.execute("DELETE FROM media_files WHERE itemId = ?1", [id])?;
     remove_tags(&tx, &content_id)?;
     tx.execute("DELETE FROM content_meta WHERE id = ?1", [content_id])?;
     tx.execute("DELETE FROM local_items WHERE id = ?1", [id])?;
-    tx.commit()
+    tx.commit()?;
+    Ok(true)
 }
 
 /// scanner.ts removeLibraryContent: every title of a library that is being deleted. Not during a scan.
@@ -1564,44 +1690,74 @@ pub async fn decorate<M: Matcher>(
     let is_due = item
         .matched_at
         .is_none_or(|at| !item.is_matched() && x.now().saturating_sub(at) > DAY);
-    if is_due {
-        let tmdb_id = item.pin.or(item.hint);
-        let imdb = imdb.filter(|_| tmdb_id.is_none_or(|id| id == 0));
-        if let Err(why) = match_item(x, item, tmdb_id, imdb).await {
-            crate::front::log(
-                json!({ "event": "library_match_failed", "item": item.id, "error": why }),
-            );
-        }
+    if is_due && let Err(why) = match_item(x, item, None, imdb).await {
+        crate::front::log(
+            json!({ "event": "library_match_failed", "item": item.id, "error": why }),
+        );
     }
     let now = x.now();
     x.with_db(|c| dress(c, item, now)).await
 }
 
+/// One title is matched at a time: a scan's match and an admin's of the same title never cross.
+static MATCHING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Another program (Node) may still write a pin meanwhile: then it is matched again, by that.
+const MATCH_TRIES: usize = 3;
+
+/// The TMDB id the admin chose for a title. The outer None: there is no such title.
+fn pin_of(c: &Connection, id: i64) -> rusqlite::Result<Option<Option<i64>>> {
+    let mut read = c.prepare_cached("SELECT tmdbIdLocked FROM local_items WHERE id = ?1")?;
+    read.query_row([id], |r| r.get(0)).optional()
+}
+
+/// `chosen`: what the admin says now, which is kept as the title's pin; else the pin that is there counts,
+/// and is never written.
 async fn match_item<M: Matcher>(
     x: &ScanCtx<'_, M>,
     item: &mut Item,
-    tmdb_id: Option<i64>,
+    chosen: Option<Option<i64>>,
     imdb: Option<&str>,
 ) -> Result<(), String> {
+    let _one = MATCHING.lock().await;
     let id = item.content_id();
-    let title = LocalTitle {
-        id: &id,
-        kind: item.kind,
-        name: &item.name,
-        year: item.year.as_deref(),
-        tmdb_id,
-    };
-    let matched = x.matcher.local_title(&title, imdb).await?;
-    let now = x.now();
-    let columns = [
-        ("matchedTmdbId", Sql::from(matched)),
-        ("matchedAt", sql_date(Some(now))),
-        ("tmdbIdLocked", item.pin.into()),
-    ];
-    x.with_db(|c| update_row(c, "local_items", item.id.into(), &columns, now))
-        .await?;
-    (item.matched, item.matched_at) = (matched, Some(now));
-    Ok(())
+    for _ in 0..MATCH_TRIES {
+        let Some(held) = x.with_db(|c| pin_of(c, item.id)).await? else {
+            return Err("the title is gone".into());
+        };
+        let pin = chosen.unwrap_or(held);
+        let tmdb_id = pin.or(item.hint);
+        let title = LocalTitle {
+            id: &id,
+            kind: item.kind,
+            name: &item.name,
+            year: item.year.as_deref(),
+            tmdb_id,
+        };
+        let imdb = imdb.filter(|_| tmdb_id.is_none_or(|id| id == 0));
+        let matched = x.matcher.local_title(&title, imdb).await?;
+        let now = x.now();
+        let mut columns: Columns = vec![
+            ("matchedTmdbId", matched.into()),
+            ("matchedAt", sql_date(Some(now))),
+        ];
+        if chosen.is_some() {
+            columns.push(("tmdbIdLocked", pin.into()));
+        }
+        let store = |c: &mut Connection| -> rusqlite::Result<bool> {
+            let tx = writing(c)?;
+            if pin_of(&tx, item.id)? != Some(held) {
+                return Ok(false);
+            }
+            update_row(&tx, "local_items", item.id.into(), &columns, now)?;
+            tx.commit()?;
+            Ok(true)
+        };
+        if x.with_db(store).await? {
+            (item.pin, item.matched, item.matched_at) = (pin, matched, Some(now));
+            return Ok(());
+        }
+    }
+    Err("its match was changed meanwhile".into())
 }
 
 /// scanner.ts fixMatch: the admin says which title it is; None: as its folder says, or by its name. None in
@@ -1615,26 +1771,32 @@ pub async fn fix_item<M: Matcher>(
     let Some(mut item) = found.into_iter().next() else {
         return Ok(None);
     };
-    item.pin = pin;
-    let tmdb_id = pin.or(item.hint);
-    match_item(x, &mut item, tmdb_id, None).await?;
+    match_item(x, &mut item, Some(pin), None).await?;
     let now = x.now();
     x.with_db(|c| dress(c, &item, now)).await?;
     x.with_db(choose_shown).await?;
     Ok(Some(item))
 }
 
-/// Looks into the new and changed files of a title. `is_away`: the disk stopped answering, or there is no
-/// ffprobe; what is open stays so until the next scan.
+/// How the probing of a library folder goes.
+#[derive(Default)]
+struct Course {
+    /// The disk stopped answering, or there is no ffprobe: what is open stays so until the next scan.
+    is_over: bool,
+    /// Files in a row ffprobe was too slow for.
+    slow: usize,
+}
+
+/// Looks into the new and changed files of a title.
 async fn probe_files<M: Matcher>(
     x: &ScanCtx<'_, M>,
     root: &Path,
     files: &[(&FoundFile, i64)],
-    is_away: &mut bool,
+    course: &mut Course,
     sum: &mut Summary,
 ) -> Result<(), String> {
     for (file, id) in files {
-        if *is_away {
+        if course.is_over {
             return Ok(());
         }
         if (x.is_streaming)() {
@@ -1647,11 +1809,15 @@ async fn probe_files<M: Matcher>(
             seen.await
         };
         match look().await {
-            None => *is_away = true,
+            None => course.is_over = true,
             // Still being copied, or moved since: the next scan sees it as it is then.
             Some(false) => {}
             Some(true) => {
                 let said = (x.probe)(path.clone()).await;
+                course.slow = match said {
+                    Err(Failed::Slow) => course.slow + 1,
+                    _ => 0,
+                };
                 let read = said.and_then(|said| {
                     library_probe::read(&said)
                         .ok_or(Failed::File("ffprobe's answer is not readable"))
@@ -1659,14 +1825,20 @@ async fn probe_files<M: Matcher>(
                 let mut columns: Columns = match read {
                     Err(Failed::NotThere) => {
                         crate::front::log(json!({ "event": "library_probe_missing" }));
-                        *is_away = true;
+                        course.is_over = true;
+                        continue;
+                    }
+                    // Not the file's fault, as far as anyone knows.
+                    Err(Failed::Slow) => {
+                        crate::front::log(json!({ "event": "library_probe_slow", "file": id }));
+                        course.is_over = course.slow >= SLOW_MOST;
                         continue;
                     }
                     Err(Failed::File(why)) => match look().await {
                         Some(true) => vec![("probeError", why.to_string().into())],
                         Some(false) => continue,
                         None => {
-                            *is_away = true;
+                            course.is_over = true;
                             continue;
                         }
                     },
@@ -1736,17 +1908,15 @@ async fn scan_folder<M: Matcher>(
     // By their places, so that a title that cannot be stored now is not taken for a missing one.
     let mut seen = Synced::default();
     for t in &walked.titles {
-        seen.items.extend(known.items.get(&t.rel).map(|i| i.id));
+        seen.items.extend(known.items.get(&t.rel));
         let files = t.files.iter().filter_map(|f| known.files.get(&f.rel));
-        seen.files.extend(files.map(|f| f.id));
+        seen.files.extend(files);
     }
-    let mut is_away = false;
+    let mut course = Course::default();
     for t in &walked.titles {
         sum.titles += 1;
         let now = x.now();
-        let stored = x
-            .with_db(|c| store_title(c, library, root, &known, t, now))
-            .await;
+        let stored = x.with_db(|c| store_title(c, library, root, t, now)).await;
         let done = match stored {
             Err(why) => Err(why),
             Ok(stored) => {
@@ -1758,7 +1928,7 @@ async fn scan_folder<M: Matcher>(
                     .filter(|(_, (_, is_open))| *is_open)
                     .map(|(file, (id, _))| (file, *id))
                     .collect();
-                let probed = probe_files(x, &folder, &open, &mut is_away, sum).await;
+                let probed = probe_files(x, &folder, &open, &mut course, sum).await;
                 let mut item = stored.item;
                 let dressed = decorate(x, &mut item, t.imdb_id.as_deref()).await;
                 sum.count(&item);
@@ -1772,9 +1942,7 @@ async fn scan_folder<M: Matcher>(
             );
         }
     }
-    let now = x.now();
-    let settled = x.with_db(|c| settle_missing(c, library.id, root, &seen, &walked.unread, now));
-    let (missing, removed) = settled.await?;
+    let (missing, removed) = settle_missing(x, library.id, root, &seen, &walked).await?;
     sum.missing += missing;
     sum.removed += removed;
     Ok(())
@@ -1794,9 +1962,8 @@ async fn scan_library<M: Matcher, J: Jellyfin>(
     };
     let seen = jellyfin.sync(library, &mut sum).await;
     if seen.is_complete {
-        let now = x.now();
-        let settled = x.with_db(|c| settle_missing(c, library.id, JELLYFIN, &seen, &[], now));
-        let (missing, removed) = settled.await?;
+        let (missing, removed) =
+            settle_missing(x, library.id, JELLYFIN, &seen, &Walked::default()).await?;
         sum.missing += missing;
         sum.removed += removed;
     }
@@ -2155,6 +2322,23 @@ mod tests {
             }
         }
 
+        /// As after a scan that saw nothing, but could not look into `unread`.
+        async fn settle(&self, folder: &str, unread: &str) -> (usize, usize) {
+            let run = self.run();
+            let matcher = ByTmdb(&run);
+            let (probe, is_streaming) = (self.ffprobe(), || false);
+            let x = self.ctx(&matcher, &*probe, &is_streaming);
+            let root = self.path(folder);
+            let root = root.to_str().unwrap();
+            let walked = Walked {
+                unread: vec![unread.into()],
+                ..Walked::default()
+            };
+            let seen = Synced::default();
+            let settled = settle_missing(&x, 1, root, &seen, &walked);
+            settled.await.unwrap()
+        }
+
         fn later(&self, ms: u64) {
             self.web.now.fetch_add(ms, Ordering::SeqCst);
         }
@@ -2355,17 +2539,8 @@ mod tests {
             server.put(rel, FILM);
         }
         server.scan().await;
-        {
-            let root = server.path("films");
-            let mut conn = locked(&server.db);
-            let mut settle = |unread: &str| {
-                let (root, unread) = (root.to_str().unwrap(), [PathBuf::from(unread)]);
-                let none = Synced::default();
-                settle_missing(&mut conn, 1, root, &none, &unread, NOW + DAY).unwrap()
-            };
-            assert_eq!(settle(""), (0, 0));
-            assert_eq!(settle("a"), (2, 0));
-        }
+        assert_eq!(server.settle("films", "").await, (0, 0));
+        assert_eq!(server.settle("films", "a").await, (2, 0));
         let missing = |table: &str| {
             server.count(&format!(
                 "SELECT COUNT(*) FROM {table} WHERE missingSince IS NOT NULL"
@@ -2380,19 +2555,186 @@ mod tests {
         assert_eq!(server.count("SELECT MAX(id) FROM local_items"), 3);
     }
 
-    #[test]
-    fn a_title_with_a_part_nobody_could_read_is_around_it() {
+    #[tokio::test]
+    async fn a_title_with_a_part_nobody_could_read_is_around_it() {
         let server = Server::new("around", Stand::new(None));
-        let sql = "INSERT INTO local_items (libraryId, kind, root, relPath, createdAt, updatedAt) VALUES (1, 'series', 'r', ?1, '', '')";
-        let mut conn = locked(&server.db);
+        let sql = "INSERT INTO local_items (libraryId, kind, root, relPath, createdAt, updatedAt) VALUES (1, 'series', ?1, ?2, '', '')";
+        let root = server.path("shows");
+        let root = root.to_str().unwrap();
         for rel in ["Show", "Showing"] {
-            conn.execute(sql, [rel]).unwrap();
+            locked(&server.db).execute(sql, [root, rel]).unwrap();
         }
-        let unread = [Path::new("Show").join("Season 1")];
-        settle_missing(&mut conn, 1, "r", &Synced::default(), &unread, NOW).unwrap();
-        let missing: Vec<Item> = items(&conn, "missingSince IS NOT NULL", []).unwrap();
+        server.settle("shows", "Show/Season 1").await;
+        let missing = items(&locked(&server.db), "missingSince IS NOT NULL", []).unwrap();
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].rel, "Showing");
+    }
+
+    #[tokio::test]
+    async fn what_was_in_an_empty_folder_is_away_for_a_month() {
+        let server = Server::with_a_film("share");
+        for i in 0..3 {
+            server.put(&format!("films/share/Zorblat {i} (2001)/film.mkv"), FILM);
+        }
+        server.scan().await;
+        let (share, elsewhere) = (server.path("films/share"), server.path("elsewhere"));
+        let unmount = || {
+            fs::rename(&share, &elsewhere).unwrap();
+            fs::create_dir(&share).unwrap();
+        };
+        let after = async |days: u64| {
+            server.later(days * DAY);
+            server.trust_the_clock(server.web.now_ms());
+            server.scan().await;
+            let there = "SELECT COUNT(*) FROM local_items WHERE missingSince IS NULL";
+            let all = "SELECT COUNT(*) FROM local_items";
+            (server.count(there), server.count(all))
+        };
+        unmount();
+        assert_eq!(after(0).await, (1, 4));
+        assert_eq!(after(29).await, (1, 4));
+        // Seen in between: the same titles, and the month begins again.
+        fs::remove_dir(&share).unwrap();
+        fs::rename(&elsewhere, &share).unwrap();
+        assert_eq!(after(0).await, (4, 4));
+        assert_eq!(server.count("SELECT MAX(id) FROM local_items"), 4);
+        unmount();
+        assert_eq!(after(1).await, (1, 4));
+        assert_eq!(after(30).await, (1, 4));
+        assert_eq!(after(1).await, (1, 1));
+    }
+
+    #[tokio::test]
+    async fn many_titles_gone_at_once_are_kept_a_month() {
+        let server = Server::with_a_film("many");
+        for i in 0..MANY {
+            server.put(&format!("films/share/Zorblat {i} (2001).mkv"), FILM);
+        }
+        server.scan().await;
+        server.take_away("films/share");
+        server.scan().await;
+        let titles = "SELECT COUNT(*) FROM local_items";
+        for (days, left) in [(8, 6), (21, 6), (2, 1)] {
+            server.later(days * DAY);
+            server.trust_the_clock(server.web.now_ms());
+            server.scan().await;
+            assert_eq!(server.count(titles), left, "{days}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_scan_keeps_what_the_admin_said_meanwhile() {
+        let server = Server::with_a_film("pin");
+        server.scan().await;
+        let root = server.path("films");
+        let library = libraries(&locked(&server.db), None).unwrap().remove(0);
+        let mut title = walk_films(&root).titles.remove(0);
+        let store = |title: &FoundTitle| {
+            let root = root.to_str().unwrap();
+            store_title(&mut locked(&server.db), &library, root, title, NOW).unwrap()
+        };
+        // Read before the admin chose, matched after.
+        let mut item = store(&title).item;
+        let choose = "UPDATE local_items SET tmdbIdLocked = 700";
+        locked(&server.db).execute_batch(choose).unwrap();
+        locked(&server.web.asked).clear();
+        item.matched_at = None;
+        let run = server.run();
+        let matcher = ByTmdb(&run);
+        let (probe, is_streaming) = (server.ffprobe(), || false);
+        let x = server.ctx(&matcher, &*probe, &is_streaming);
+        decorate(&x, &mut item, None).await.unwrap();
+        let asked = locked(&server.web.asked)[0].1.clone();
+        assert!(asked.starts_with("/movie/700?"), "{asked}");
+        title.name = "Another Name".into();
+        let stored = store(&title);
+        assert_eq!((stored.item.pin, stored.is_new), (Some(700), false));
+        assert_eq!(server.count("SELECT tmdbIdLocked FROM local_items"), 700);
+        assert_eq!(server.count("SELECT COUNT(*) FROM local_items"), 1);
+        assert_eq!(server.count("SELECT COUNT(*) FROM media_files"), 1);
+    }
+
+    /// The admin chooses another title while the first match is asked for.
+    struct Crossed<'a> {
+        server: &'a Server,
+        asked: Mutex<Vec<Option<i64>>>,
+    }
+
+    impl Pace for Crossed<'_> {
+        fn now_ms(&self) -> u64 {
+            NOW
+        }
+
+        async fn wait(&self, _: u64) {}
+    }
+
+    impl Matcher for Crossed<'_> {
+        async fn local_title(
+            &self,
+            t: &LocalTitle<'_>,
+            _: Option<&str>,
+        ) -> Result<Option<i64>, String> {
+            let mut asked = locked(&self.asked);
+            if asked.is_empty() {
+                let choose = "UPDATE local_items SET tmdbIdLocked = 700";
+                locked(&self.server.db).execute_batch(choose).unwrap();
+            }
+            asked.push(t.tmdb_id);
+            Ok(t.tmdb_id.or(Some(5)))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_match_that_crosses_the_admins_is_made_again() {
+        let server = Server::with_a_film("crossed");
+        let matcher = Crossed {
+            server: &server,
+            asked: Mutex::default(),
+        };
+        let (probe, is_streaming) = (server.ffprobe(), || false);
+        let x = ScanCtx {
+            matcher: &matcher,
+            db: &server.db,
+            disks: &server.disks,
+            probe: &*probe,
+            is_streaming: &is_streaming,
+        };
+        scan(&x, None::<&NoJellyfin>, None).await.unwrap();
+        assert_eq!(*locked(&matcher.asked), [None, Some(700)]);
+        let sql =
+            "SELECT COUNT(*) FROM local_items WHERE tmdbIdLocked = 700 AND matchedTmdbId = 700";
+        assert_eq!(server.count(sql), 1);
+    }
+
+    #[tokio::test]
+    async fn a_slow_disk_makes_no_file_a_broken_one() {
+        let server = Server::with_a_film("slow");
+        for i in 0..SLOW_MOST + 2 {
+            server.put(&format!("films/Zorblat {i} (2001).mkv"), FILM);
+        }
+        let asked = Arc::new(Mutex::new(0));
+        let count = asked.clone();
+        let slow: Box<Probe> = Box::new(move |_| {
+            *locked(&count) += 1;
+            Box::pin(async { Err(Failed::Slow) })
+        });
+        server.scan_with(&*slow, None).await.unwrap();
+        assert_eq!(*locked(&asked), SLOW_MOST);
+        let open = "SELECT COUNT(*) FROM media_files WHERE probedAt IS NULL AND probeError IS NULL";
+        assert_eq!(server.count(open), 8);
+        server.scan().await;
+        assert_eq!(server.count(open), 0);
+    }
+
+    #[tokio::test]
+    async fn what_was_seen_again_meanwhile_is_not_removed() {
+        let server = Server::with_a_film("again");
+        server.scan().await;
+        let mut conn = locked(&server.db);
+        let long_ago = Some(Some("2026-12-01 00:00:00.000 +00:00"));
+        assert!(!remove_if(&mut conn, 1, long_ago).unwrap());
+        assert!(remove_if(&mut conn, 1, None).unwrap());
+        assert!(!remove_if(&mut conn, 1, None).unwrap());
     }
 
     #[test]
@@ -2587,6 +2929,7 @@ mod tests {
             path: PathBuf::new(),
             files,
             folders: Vec::new(),
+            is_empty: false,
         };
         folder.files.sort_unstable();
         let subtitles = Subtitles::of(&folder);

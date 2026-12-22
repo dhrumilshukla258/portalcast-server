@@ -32,6 +32,8 @@ pub enum Failed {
     NotThere,
     /// It could not read this file. The text is for the row, and names no path.
     File(&'static str),
+    /// It took too long: the disk may be slow, so nothing is known of the file.
+    Slow,
 }
 
 pub type Probing = Pin<Box<dyn Future<Output = Result<Vec<u8>, Failed>> + Send>>;
@@ -71,7 +73,7 @@ pub async fn run(program: &[OsString], path: &Path, limit: Duration) -> Result<V
     };
     match timeout(limit, said).await {
         Ok(said) => said.ok_or(Failed::File("ffprobe could not read it")),
-        Err(_) => Err(Failed::File("ffprobe took too long")),
+        Err(_) => Err(Failed::Slow),
     }
 }
 
@@ -254,7 +256,7 @@ mod tests {
         assert_eq!(much, Err(Failed::File("ffprobe could not read it")));
         let hangs = file("d.mkv", json!({ "hang": true }));
         let hangs = ask(hangs, Duration::from_millis(500)).await;
-        assert_eq!(hangs, Err(Failed::File("ffprobe took too long")));
+        assert_eq!(hangs, Err(Failed::Slow));
         let none = run(&["no-such-program-here".into()], &folder.0, limit).await;
         assert_eq!(none, Err(Failed::NotThere));
     }

@@ -29,3 +29,6 @@ removed. Tests: test/title-keep.test.ts; tmdb-no-answer, fix-match, rematch-stal
 "certain" empty answer needs total_items present and 0; a pass no longer overwrites a pin or a Fix match's cached answer; a 404 on
 a search is no answer; a title back with a pin is looked up by the pin and stored open with it on no answer. Tests in
 title-gone, tmdb-no-answer, title-keep.
+
+2026-12-22, fix-up steps (Node): a step is not done when its pass stopped or more than 2 % (at least 10) of its titles got no
+answer; the year fix leaves a title without a provider list entry and its step open. Test: tmdb-no-answer.

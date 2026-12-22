@@ -295,6 +295,23 @@ export async function deleteProgress(userId: number | undefined, profileId: numb
   for (const fn of listeners) fn(userId!, profileId!);
 }
 
+/** An account that goes: its rows on every profile, in the caller's transaction. What this returns is called
+ *  once that is committed: only then does the store forget them. */
+export async function deleteAllProgressOf(userId: number, transaction: Transaction): Promise<() => void> {
+  const removed = await stored({ userId }, transaction);
+  await UserProgress.destroy({ where: { userId }, transaction });
+  return () => {
+    for (const profileId of new Set(removed.map((r) => r.profileId))) {
+      const key = viewerKey(userId, profileId);
+      viewers.delete(key);
+      ownGeneration.set(key, (ownGeneration.get(key) ?? 0) + 1);
+      for (const fn of listeners) fn(userId, profileId);
+    }
+    if (removed.length) generation++;
+    if (removed.some(isWatched)) watchedGeneration++;
+  };
+}
+
 /** A title removed from the catalog: its rows go for every viewer. Returns how many. */
 export async function deleteProgressForMedia(mediaId: string): Promise<number> {
   const affected = await viewersWith(mediaId);

@@ -246,3 +246,16 @@ test("a Fix match made while TMDB is being asked is not overwritten", async () =
   const again: any = await ContentMeta.findByPk("movie_950", { raw: true });
   assert.equal(Number(again.tmdbId), 777);
 });
+
+test("a fix-up step is not done when titles had no list entry or more than 2 % (at least 10) got no answer", async () => {
+  const { fixYearMismatches, tooManyOpen } = await import("../src/content/metaEnrichment");
+  assert.equal(tooManyOpen(9, 100), false, "fewer than 10");
+  assert.equal(tooManyOpen(10, 1000), false, "2 % or less");
+  assert.equal(tooManyOpen(10, 400), true);
+  // A matched title whose name year and stored year disagree, with no entry in the provider's list: left, the step stays open.
+  await xtreamCache.set("vod_streams_5", []);
+  await ContentMeta.upsert({ id: "movie_960", type: "movie", name: "Quixel Karz 2002", portalCategoryId: "5", year: "1980", tmdbId: 55, source: "tmdb" } as any);
+  mode = "ok";
+  assert.equal(await fixYearMismatches(), false);
+  assert.equal(Number(((await ContentMeta.findByPk("movie_960", { raw: true })) as any).tmdbId), 55, "the title is left as it is");
+});

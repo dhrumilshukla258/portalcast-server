@@ -13,6 +13,21 @@ import { socketService } from "@/services/SocketService";
 import { streamTracker } from "@/services/StreamTracker";
 import { requestMetrics } from "@/services/RequestMetrics";
 import { SubtitleChoice } from "@/models/SubtitleChoice";
+import { deleteAllProgressOf } from "@/content/viewers";
+import { deleteAllListsOf } from "@/content/myList";
+import crypto from "crypto";
+
+/** A session as the admin page reads it: its name and who watches, never the stream's own address. */
+export function publicSession(s: ReturnType<typeof streamTracker.list>[number]) {
+  return {
+    ...s,
+    key: crypto.createHash("sha256").update(s.key).digest("hex").slice(0, 16),
+    resource: "unknown",
+  };
+}
+
+/** The user fields the admin page may have. */
+export const USER_FIELDS = ["id", "email", "name", "role", "isActive", "avatarUrl", "preferences", "lastLogin", "createdAt", "updatedAt"] as const;
 
 export const userManagementRoutes: ServerRoute[] = [
   {
@@ -23,7 +38,7 @@ export const userManagementRoutes: ServerRoute[] = [
       if (!userPayload) {
         return h.response({ error: "Forbidden" }).code(403);
       }
-      return { count: streamTracker.count(), sessions: streamTracker.list() };
+      return { count: streamTracker.count(), sessions: streamTracker.list().map(publicSession) };
     },
   },
   {
@@ -103,6 +118,7 @@ export const userManagementRoutes: ServerRoute[] = [
 
       try {
         const users = await User.findAll({
+          attributes: [...USER_FIELDS],
           order: [["createdAt", "DESC"]]
         });
         // Same raw-model-array serialization quirk as GET /api/user/progress
@@ -289,9 +305,16 @@ export const userManagementRoutes: ServerRoute[] = [
 
         await revokeAllForUser(user.id, "account deleted");
         forgetAccountStatus(user.id);
-        // Their subtitle choices go too (they counted toward what everyone sees first).
-        await SubtitleChoice.destroy({ where: { userId: user.id } });
-        await user.destroy();
+        // Their progress, My List and subtitle choices (which counted toward what everyone sees first)
+        // go with the account, in one transaction; nobody else's rows are touched.
+        const forget = await User.sequelize!.transaction(async (transaction) => {
+          const done = await deleteAllProgressOf(user.id, transaction);
+          await deleteAllListsOf(user.id, transaction);
+          await SubtitleChoice.destroy({ where: { userId: user.id }, transaction });
+          await user.destroy({ transaction });
+          return done;
+        });
+        forget();
         return { success: true, message: "User deleted successfully" };
       } catch (error) {
         logger.error({ err: error }, "Error deleting user");

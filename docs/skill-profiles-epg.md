@@ -54,7 +54,7 @@ profiles never share them, every profile but the first sees its portal's ids mov
 3. `serverManager.reloadConfig()` reinitializes the provider with the new credentials (the old Stalker watchdog stops)
 4. `stalkerApi.clearCache()` clears the in-memory cache
 5. Rebuilds the catalog snapshot (`rebuildCatalogSoon`)
-6. Broadcasts `config_changed` (`{ timestamp, hash }`) to signed-in sockets; clients re-initialize
+6. Broadcasts `config_changed` (`{ timestamp, hash }`, `hash` = `configStamp(config)`, `src/infra/configStamp.ts`: an HMAC-SHA256 with the server secret; clients only compare it) to signed-in sockets; clients re-initialize
 
 No server restart. The route is `src/routes/account/profiles.ts`; all profile routes need admin.
 

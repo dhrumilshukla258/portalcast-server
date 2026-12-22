@@ -33,7 +33,7 @@ use crate::time::{iso, parse_sequelize_date};
 use crate::title_people::{pack_photo, unique_tmdb_person};
 use crate::tmdb_http::Said;
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -87,8 +87,12 @@ fn read_record(c: &Connection) -> rusqlite::Result<Record> {
     Ok(Record { titles, refused })
 }
 
-fn write_record(c: &Connection, titles: i64, refused: Option<(u64, i64)>) -> rusqlite::Result<()> {
-    let mut value = json!({ "titles": titles });
+fn write_record(
+    c: &Connection,
+    titles: Option<i64>,
+    refused: Option<(u64, i64)>,
+) -> rusqlite::Result<()> {
+    let mut value = json!({ "titles": titles }); // null: no count yet
     if let Some((at, seen)) = refused {
         value["refusedAt"] = json!(at);
         value["refusedTitles"] = json!(seen);
@@ -106,40 +110,92 @@ fn count_titles(c: &Connection) -> rusqlite::Result<i64> {
     c.query_row("SELECT COUNT(*) FROM content_meta", [], |r| r.get(0))
 }
 
-/// Whether what is not in `content_meta` may be deleted: it is not empty (never), and not down by more than
-/// a tenth since `tidy` last ran. A refusal is noted with its time (and logged once); the same small size
-/// `ACCEPT_AFTER_MS` later is the new size (logged). Writes the note: the caller commits.
-fn decide(c: &Connection, now: u64) -> rusqlite::Result<bool> {
+/// Rows of a table, and how many of them would go.
+struct Share {
+    total: i64,
+    going: i64,
+}
+
+/// Rows deleted in one write lock, so that a viewer's save never waits long for it.
+const CHUNK: usize = 500;
+
+/// Whether what is not in `content_meta` may be deleted: it is not empty (never), not down by more than a
+/// tenth since `tidy` last ran, and, with no such record, no more than a tenth of the rows go. A refusal
+/// is noted with its time (and logged once); the same small size `ACCEPT_AFTER_MS` later is the new size
+/// (logged). Writes the note: the caller commits. Some(titles): yes, with that many titles.
+fn decide(c: &Connection, now: u64, share: &Share) -> rusqlite::Result<Option<i64>> {
     let titles = count_titles(c)?;
     if titles == 0 {
-        return Ok(false);
+        return Ok(None);
     }
     let record = read_record(c)?;
-    let Some(last) = record.titles else {
-        return Ok(true);
+    let small = match record.titles {
+        Some(last) => (last - titles) * 10 > last,
+        None => share.going * 10 > share.total,
     };
-    if (last - titles) * 10 <= last {
-        return Ok(true);
+    if !small {
+        return Ok(Some(titles));
     }
     match record.refused {
         Some((at, seen)) if (titles - seen).abs() * 100 <= seen * ACCEPT_WITHIN_PERCENT => {
             if now.saturating_sub(at) < ACCEPT_AFTER_MS {
-                return Ok(false);
+                return Ok(None);
             }
-            write_record(c, titles, None)?;
+            write_record(c, Some(titles), None)?;
             crate::front::log(json!({
-                "event": "people_tidy_accepted", "titles": titles, "was": last, "refusedAt": at
+                "event": "people_tidy_accepted", "titles": titles, "was": record.titles, "refusedAt": at
             }));
-            Ok(true)
+            Ok(Some(titles))
         }
         _ => {
-            write_record(c, last, Some((now, titles)))?;
+            write_record(c, record.titles, Some((now, titles)))?;
             crate::front::log(json!({
-                "event": "people_tidy_refused", "titles": titles, "was": last
+                "event": "people_tidy_refused", "titles": titles, "was": record.titles,
+                "going": share.going, "of": share.total
             }));
-            Ok(false)
+            Ok(None)
         }
     }
+}
+
+/// Deletes the rows `ids` (rowids) of `from` that still meet `cond`, `CHUNK` at a time with one statement
+/// each, in its own short write. With a `guard` (the titles `content_meta` had when it was decided) it stops
+/// when `content_meta` is empty or down by over a tenth since.
+fn drop_rows(
+    c: &mut Connection,
+    from: &str,
+    cond: &str,
+    ids: &[i64],
+    guard: Option<i64>,
+) -> rusqlite::Result<usize> {
+    let mut removed = 0;
+    for chunk in ids.chunks(CHUNK) {
+        let t = immediate(c)?;
+        if let Some(titles) = guard {
+            let now = count_titles(&t)?;
+            if now == 0 || (titles - now) * 10 > titles {
+                break;
+            }
+        }
+        let marks = vec!["?"; chunk.len()].join(",");
+        let sql = format!("DELETE FROM {from} WHERE rowid IN ({marks}) AND {cond}");
+        removed += t.prepare_cached(&sql)?.execute(params_from_iter(chunk))?;
+        t.commit()?;
+    }
+    Ok(removed)
+}
+
+/// A list of `title_people` whose title is gone: not by id, and not by `<type>:<tmdbId>`. Looked up by
+/// the indexes of `content_meta` row by row (measured over 130,000 titles: a chunk of 500 in 3 ms, where
+/// building the list of every title's key for each statement took half a second).
+const LIST_GONE: &str = "title_people.titleKey NOT IN (SELECT id FROM content_meta)
+    AND NOT EXISTS (SELECT 1 FROM content_meta m
+        WHERE m.type = substr(title_people.titleKey, 1, instr(title_people.titleKey, ':') - 1)
+        AND m.tmdbId = CAST(substr(title_people.titleKey, instr(title_people.titleKey, ':') + 1) AS INTEGER)
+        AND m.type || ':' || m.tmdbId = title_people.titleKey)";
+
+fn ids_of(c: &Connection, sql: &str) -> rusqlite::Result<Vec<i64>> {
+    c.prepare(sql)?.query_map([], |r| r.get(0))?.collect()
 }
 
 /// people.ts tidyPeople: lists of titles no longer in the catalog go, then persons in no list. Returns
@@ -148,26 +204,31 @@ pub fn tidy(c: &mut Connection) -> rusqlite::Result<(usize, usize)> {
     tidy_at(c, crate::time::now_ms())
 }
 
-/// `tidy` at the time `now` (milliseconds since 1970).
+/// `tidy` at the time `now` (milliseconds since 1970). Not one big write: what goes is found first, then
+/// deleted 500 rows at a time, each row checked again inside.
 pub fn tidy_at(c: &mut Connection, now: u64) -> rusqlite::Result<(usize, usize)> {
+    let lists = ids_of(
+        c,
+        &format!("SELECT rowid FROM title_people WHERE {LIST_GONE}"),
+    )?;
+    let share = Share {
+        total: c.query_row("SELECT COUNT(*) FROM title_people", [], |r| r.get(0))?,
+        going: lists.len() as i64,
+    };
     let t = immediate(c)?;
-    if !decide(&t, now)? {
-        t.commit()?;
-        return Ok((0, 0));
-    }
-    let lists = t.execute(
-        "DELETE FROM title_people WHERE titleKey NOT IN (
-            SELECT id FROM content_meta
-            UNION SELECT type || ':' || tmdbId FROM content_meta WHERE tmdbId IS NOT NULL)",
-        [],
-    )?;
-    let persons = t.execute(
-        "DELETE FROM people WHERE id NOT IN (SELECT personId FROM title_people)",
-        [],
-    )?;
-    write_record(&t, count_titles(&t)?, None)?;
+    let go = decide(&t, now, &share)?;
     t.commit()?;
-    Ok((lists, persons))
+    let Some(titles) = go else {
+        return Ok((0, 0));
+    };
+    let removed = drop_rows(c, "title_people", LIST_GONE, &lists, Some(titles))?;
+    let no_list = "NOT EXISTS (SELECT 1 FROM title_people t WHERE t.personId = people.id)";
+    let persons = ids_of(c, &format!("SELECT id FROM people WHERE {no_list}"))?;
+    let gone = drop_rows(c, "people", no_list, &persons, None)?;
+    let t = immediate(c)?;
+    write_record(&t, Some(count_titles(&t)?), None)?;
+    t.commit()?;
+    Ok((removed, gone))
 }
 
 /// people.ts mergeNameOnlyPeople: persons without a TMDB id are folded into the TMDB person of the same name
@@ -202,22 +263,33 @@ pub fn remove_orphan_tags(c: &mut Connection) -> rusqlite::Result<usize> {
     remove_orphan_tags_at(c, crate::time::now_ms())
 }
 
-/// `remove_orphan_tags` at the time `now` (milliseconds since 1970).
+/// `remove_orphan_tags` at the time `now` (milliseconds since 1970); chunked as `tidy_at`.
 pub fn remove_orphan_tags_at(c: &mut Connection, now: u64) -> rusqlite::Result<usize> {
-    let t = immediate(c)?;
-    let go = decide(&t, now)?;
-    t.commit()?;
-    if !go {
-        return Ok(0);
-    }
-    let mut removed = 0;
-    for table in ["content_genres", "content_countries", "content_themes"] {
-        let t = immediate(c)?;
-        removed += t.execute(
-            &format!("DELETE FROM `{table}` WHERE contentId NOT IN (SELECT id FROM content_meta)"),
-            [],
+    let tables = ["content_genres", "content_countries", "content_themes"];
+    let mut found = Vec::new();
+    let mut share = Share { total: 0, going: 0 };
+    for table in tables {
+        let ids = ids_of(
+            c,
+            &format!(
+                "SELECT rowid FROM `{table}` WHERE contentId NOT IN (SELECT id FROM content_meta)"
+            ),
         )?;
-        t.commit()?;
+        let sql = format!("SELECT COUNT(*) FROM `{table}`");
+        share.total += c.query_row(&sql, [], |r| r.get::<_, i64>(0))?;
+        share.going += ids.len() as i64;
+        found.push((table, ids));
+    }
+    let t = immediate(c)?;
+    let go = decide(&t, now, &share)?;
+    t.commit()?;
+    let Some(titles) = go else {
+        return Ok(0);
+    };
+    let mut removed = 0;
+    for (table, ids) in found {
+        let cond = "contentId NOT IN (SELECT id FROM content_meta)";
+        removed += drop_rows(c, &format!("`{table}`"), cond, &ids, Some(titles))?;
     }
     Ok(removed)
 }
@@ -921,19 +993,32 @@ mod tests {
         serde_json::from_str(&text).unwrap()
     }
 
+    /// A run before this one: what `content_meta` holds is the count to compare with.
+    fn seed(conn: &Connection) {
+        if read_record(conn).unwrap().titles.is_none() {
+            write_record(conn, Some(count_titles(conn).unwrap()), None).unwrap();
+        }
+    }
+
     /// One recorded step; what it answers.
     async fn take(db: &TempDb, step: &Value, label: &str) -> Value {
         let now = step["now"].as_u64().unwrap();
         let web = Stand::new(now, step["asks"].as_array().unwrap());
         let answer = match step["do"].as_str().unwrap() {
             "tidy" => {
-                let (lists, persons) = tidy(&mut db.open()).unwrap();
+                let mut conn = db.open();
+                seed(&conn);
+                let (lists, persons) = tidy(&mut conn).unwrap();
                 json!(format!(
                     "{lists} title lists and {persons} persons no longer used removed"
                 ))
             }
             "merge" => json!(merge_name_only(&mut db.open()).unwrap()),
-            "orphans" => json!(remove_orphan_tags(&mut db.open()).unwrap()),
+            "orphans" => {
+                let mut conn = db.open();
+                seed(&conn);
+                json!(remove_orphan_tags(&mut conn).unwrap())
+            }
             "sql" => {
                 db.open()
                     .execute_batch(step["sql"].as_str().unwrap())
@@ -1043,7 +1128,8 @@ mod tests {
         let db = TempDb::new(&scenario(GONE)["before"]);
         let mut conn = db.open();
         let t0 = 1_800_000_000_000;
-        // The first run has nothing to compare with: 21 titles are noted.
+        // A run before this one noted the 21 titles.
+        seed(&conn);
         assert_eq!(tidy_at(&mut conn, t0).unwrap(), (3, 3));
         assert_eq!(record_of(&conn), (21, None, None));
         // 2 of 21 titles gone is 9.5 per cent: it goes through.
@@ -1074,6 +1160,7 @@ mod tests {
         let db = TempDb::new(&scenario(GONE)["before"]);
         let mut conn = db.open();
         let t0 = 1_800_000_000_000;
+        seed(&conn);
         tidy_at(&mut conn, t0).unwrap();
         delete_titles(&conn, &["movie_1", "movie_2", "movie_3", "movie_4"]);
         assert_eq!(tidy_at(&mut conn, t0 + DAY_MS).unwrap(), (0, 0));
@@ -1097,6 +1184,81 @@ mod tests {
         );
         assert_eq!(dump(&conn), before);
         assert_eq!(record_of(&conn), (21, Some(t2), Some(12)));
+    }
+
+    #[test]
+    fn a_first_run_that_would_delete_over_a_tenth_waits_a_week() {
+        let db = TempDb::new(&scenario(GONE)["before"]);
+        let mut conn = db.open();
+        let t0 = 1_800_000_000_000;
+        let before = dump(&conn);
+        // No record: 3 of 9 list rows would go.
+        assert_eq!(tidy_at(&mut conn, t0).unwrap(), (0, 0));
+        assert_eq!(remove_orphan_tags_at(&mut conn, t0).unwrap(), 0);
+        assert_eq!(tidy_at(&mut conn, t0 + 6 * DAY_MS).unwrap(), (0, 0));
+        assert_eq!(dump(&conn), before);
+        let sql = "SELECT CAST(value AS TEXT) FROM system_config WHERE key = ?1";
+        let text: String = conn.query_row(sql, [TIDY_KEY], |r| r.get(0)).unwrap();
+        let note: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(note["titles"], Value::Null);
+        assert_eq!(
+            (note["refusedAt"].as_u64(), note["refusedTitles"].as_i64()),
+            (Some(t0), Some(21))
+        );
+        // The same size a week later is accepted.
+        assert_eq!(tidy_at(&mut conn, t0 + 7 * DAY_MS).unwrap(), (3, 3));
+        assert_eq!(record_of(&conn), (21, None, None));
+    }
+
+    /// 1,200 lists of titles that are gone and one that is not.
+    fn many_gone() -> Value {
+        let title = json!({ "id": "movie_1", "type": "movie", "name": "A", "source": "tmdb", "tmdbId": 901 });
+        let people: Vec<Value> = (1..=1201)
+            .map(|i| json!({ "id": i, "tmdbPersonId": 9000 + i, "name": format!("Person {i}") }))
+            .collect();
+        let mut credits: Vec<Value> = (1..=1200)
+            .map(|i| json!({ "titleKey": format!("movie:{}", 10_000 + i), "personId": i, "kind": "cast", "sortOrder": 0 }))
+            .collect();
+        credits.push(
+            json!({ "titleKey": "movie:901", "personId": 1201, "kind": "cast", "sortOrder": 0 }),
+        );
+        json!({ "content_meta": [title], "people": people, "title_people": credits })
+    }
+
+    #[test]
+    fn a_long_clean_out_is_done_in_chunks_and_stops_when_the_titles_are_gone() {
+        let db = TempDb::new(&many_gone());
+        let mut conn = db.open();
+        seed(&conn);
+        let ids = ids_of(
+            &conn,
+            &format!("SELECT rowid FROM title_people WHERE {LIST_GONE}"),
+        )
+        .unwrap();
+        assert_eq!(ids.len(), 1200);
+        // The guard: more than a tenth of the titles gone since it was decided, or none left.
+        assert_eq!(
+            drop_rows(&mut conn, "title_people", LIST_GONE, &ids, Some(100)).unwrap(),
+            0
+        );
+        conn.execute_batch("DELETE FROM content_meta").unwrap();
+        assert_eq!(
+            drop_rows(&mut conn, "title_people", LIST_GONE, &ids, Some(1)).unwrap(),
+            0
+        );
+        conn.execute_batch(
+            "INSERT INTO content_meta (id, type, name, source, tmdbId, createdAt, updatedAt) VALUES ('movie_1', 'movie', 'A', 'tmdb', 901, '', '')",
+        )
+        .unwrap();
+        // A row that came back into the catalog in between is left.
+        conn.execute_batch("UPDATE title_people SET titleKey = 'movie:901' WHERE rowid = 5")
+            .unwrap();
+        assert_eq!(
+            drop_rows(&mut conn, "title_people", LIST_GONE, &ids, Some(1)).unwrap(),
+            1199
+        );
+        let (lists, persons) = tidy_at(&mut conn, 1_800_000_000_000).unwrap();
+        assert_eq!((lists, persons), (0, 1199));
     }
 
     // ── what the recording does not reach ──────────────────────────────────────
