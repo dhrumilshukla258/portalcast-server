@@ -42,7 +42,7 @@ import { logger } from "@/infra/logger";
 import { editsOne, normalizeText } from "@/content/searchIndex";
 import { unpackPhoto, readGenders, readRoleCounts } from "@/content/people";
 import { setting } from "@/config/settings";
-import { catalogSnapshot, catalogReady, onCatalogSwap } from "@/content/catalog/store";
+import { catalogSnapshot, catalogReady, onCatalogSwap, loadCatalog, catalogHoldsPeople, withHeavyLock } from "@/content/catalog/store";
 import type { CatalogSnapshot } from "@/content/catalog/snapshot";
 
 const KIND_CAST = 1, KIND_DIRECTOR = 2, KIND_CREATOR = 4, KIND_WRITER = 8;
@@ -558,7 +558,13 @@ const MAX_ANSWERS = 5000;
 
 /** The snapshot's index (made once per snapshot), or null when the snapshot is off or not ready. */
 let fromSnap: { snap: CatalogSnapshot; index: PeopleIndex } | null = null;
-onCatalogSwap(() => { fromSnap = null; });
+// Nothing here may keep a snapshot that was replaced or let go (held on demand): the answers and
+// the People tab's extras are tied to the index made from it.
+onCatalogSwap(() => {
+  fromSnap = null;
+  if (answersOf && answersOf !== index) { answers.clear(); answersOf = null; }
+  if (extrasOf && extrasOf !== index) extrasOf = null;
+});
 function snapshotIndex(): PeopleIndex | null {
   if (!setting<boolean>("catalogSnapshot")) return null;
   const snap = catalogSnapshot();
@@ -573,13 +579,14 @@ function activeIndex(): PeopleIndex | null {
 /** Builds a new index in a worker and swaps it in. Not with the snapshot on (it holds the
  *  index), unless the snapshot could not be built at all. */
 export async function buildPeopleIndex(): Promise<void> {
-  if (setting<boolean>("catalogSnapshot") && (await catalogReady())) return;
+  if (setting<boolean>("catalogSnapshot")) await catalogReady();
+  if (catalogHoldsPeople()) return;
   if (building) { dirty = true; return; }
   building = true;
   dirty = false;
   const t0 = Date.now();
   try {
-    const { packed, readMs, terms, heapMb } = await buildInWorker();
+    const { packed, readMs, terms, heapMb } = await withHeavyLock(buildInWorker); // one big thing at a time
     index = new PeopleIndex(fromWorker(packed));
     lastBuild = Date.now();
     // The People tab's genders and role counts, read now rather than on its first page.
@@ -596,7 +603,7 @@ export async function buildPeopleIndex(): Promise<void> {
 
 /** People data changed: rebuild soon, at most every 15 minutes (the snapshot rebuilds itself). */
 export function markPeopleChanged(): void {
-  if (setting<boolean>("catalogSnapshot") && catalogSnapshot()) return;
+  if (catalogHoldsPeople()) return;
   dirty = true;
   if (timer) return;
   const wait = Math.max(60_000, lastBuild + MIN_REBUILD_MS - Date.now());
@@ -605,6 +612,17 @@ export function markPeopleChanged(): void {
     if (dirty) void buildPeopleIndex();
   }, wait);
   timer.unref?.();
+}
+
+/**
+ * Makes the snapshot's people data available to the sync readers below. Held on demand it is loaded
+ * here when it is not (and kept for 5 idle minutes); a failure is logged and the readers then
+ * answer "not ready", which is never kept (see the search route). Call before searchPeople /
+ * peopleIndexReady.
+ */
+export async function loadPeopleSource(): Promise<void> {
+  if (!catalogHoldsPeople()) return;
+  await loadCatalog().catch((e) => logger.warn(`[people] the snapshot could not be loaded: ${e?.message ?? e}`));
 }
 
 /** Ranked people for `query` (cached); empty until the first build finishes. */
@@ -677,6 +695,7 @@ export interface PeopleBrowse {
  * watched).
  */
 export async function browsePeople(role: PeopleRole, offset: number, limit: number, boost?: Map<number, number>, kind: PeopleKind = "all"): Promise<PeopleBrowse | null> {
+  await loadPeopleSource();
   const idx = activeIndex();
   if (!idx) return null;
   // A new index can hold new people: their roles and genders are read again.

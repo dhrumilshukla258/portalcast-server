@@ -14,7 +14,7 @@ import { ContentGenre } from "@/models/ContentGenre";
 import { ContentCountry } from "@/models/ContentCountry";
 import { peopleOf, personCredits, unpackPhoto, type PersonRow, type PersonCredit } from "@/content/people";
 import type { CatalogSnapshot } from "./snapshot";
-import { catalogReady, catalogChanges, onCatalogSwap, COPY_COLUMNS, type CatalogChanges } from "./store";
+import { catalogReady, catalogChanges, onCatalogSwap, holdOnDemand, COPY_COLUMNS, type CatalogChanges } from "./store";
 import { shadowCheck } from "./shadow";
 
 export interface TitleRows {
@@ -24,9 +24,11 @@ export interface TitleRows {
   countries: Map<string, string[]>;
 }
 
-/** The snapshot and what changed since, or null when the snapshot is off or not there. */
+/** The snapshot and what changed since, or null when the snapshot is off, not there, or held on demand. */
 async function source(): Promise<{ snap: CatalogSnapshot; changes: CatalogChanges } | null> {
-  if (!setting<boolean>("catalogSnapshot")) return null;
+  // Held on demand, the snapshot is not for cards, details, cast and persons: the database answers
+  // (the same answers; the snapshot is only a faster way to read them).
+  if (!setting<boolean>("catalogSnapshot") || holdOnDemand()) return null;
   const snap = await catalogReady();
   const changes = snap ? await catalogChanges() : null;
   return snap && changes && changes.snap === snap ? { snap, changes } : null;

@@ -22,14 +22,14 @@ import { xtreamCache, xtreamCacheKeyVersion } from "@/services/xtreamCache";
 import { contentKey, getHiddenGenreIds, overridesGeneration, getAllContentOverrides } from "@/content/overrides";
 import { normalizeText, editsOne, STOP_WORDS, MIN_FUZZY_LEN } from "@/content/searchIndex";
 import type { CatalogSnapshot } from "./snapshot";
-import { catalogSnapshot, listMatchesSnapshot, markListMatches } from "./store";
+import { catalogSnapshot, listMatchesSnapshot, markListMatches, onCatalogSwap } from "./store";
 
 export type CatalogType = "movie" | "series";
 
 const PREFIX: Record<CatalogType, string> = { movie: "vod_streams_", series: "series_list_" };
 const ID_FIELD: Record<CatalogType, string> = { movie: "stream_id", series: "series_id" };
-const listKey = (type: CatalogType, genreId: string) => PREFIX[type] + genreId;
-const itemIdOf = (type: CatalogType, item: any): string => String(item?.[ID_FIELD[type]]);
+export const listKey = (type: CatalogType, genreId: string) => PREFIX[type] + genreId;
+export const itemIdOf = (type: CatalogType, item: any): string => String(item?.[ID_FIELD[type]]);
 /** Override key exactly as applyPortalItemOverrides computes it (contentKey of parseInt(id)). */
 const overrideKeyOfId = (type: CatalogType, id: string): string => contentKey(type, String(parseInt(id)));
 
@@ -44,6 +44,8 @@ export interface PagedList {
 interface ChangedList { snap: CatalogSnapshot; version: string; list: any[] | null }
 const changed = new Map<string, ChangedList>();
 const checking = new Map<string, Promise<ChangedList | null>>();
+// A snapshot let go (held on demand) or replaced: nothing here may keep it.
+onCatalogSwap(() => { views.clear(); changed.clear(); });
 const categoryIndex = new WeakMap<CatalogSnapshot, Map<string, number>>();
 
 function snapshotCategory(snap: CatalogSnapshot, key: string): number {
@@ -71,6 +73,7 @@ function sameAsSnapshot(snap: CatalogSnapshot, c: number, list: any[] | null): b
 
 /** null: the snapshot's list is current. Otherwise the list as the cache has it now. */
 async function currentList(snap: CatalogSnapshot, key: string): Promise<ChangedList | null> {
+  if (snap !== catalogSnapshot()) return null; // let go (held on demand) or replaced: nothing is kept for it
   const version = xtreamCacheKeyVersion(key);
   if (listMatchesSnapshot(key, version)) return null;
   const have = changed.get(key);
@@ -84,11 +87,11 @@ async function currentList(snap: CatalogSnapshot, key: string): Promise<ChangedL
       // `version` was read before the list: a write during the read shows as a newer version.
       if (sameAsSnapshot(snap, snapshotCategory(snap, key), list)) {
         markListMatches(snap, key, version);
-        changed.delete(key);
+        if (snap === catalogSnapshot()) changed.delete(key);
         return null;
       }
       const entry = { snap, version, list };
-      changed.set(key, entry);
+      if (snap === catalogSnapshot()) changed.set(key, entry); // not for a snapshot that was let go meanwhile
       return entry;
     })().finally(() => checking.delete(job));
     checking.set(job, p);
@@ -426,8 +429,8 @@ const building = new Map<string, Promise<AllView>>();
  * The "*" catalog of `type` from the snapshot, or null when there is no snapshot yet or the
  * catalog is empty (callers then answer as before).
  */
-export async function allView(type: CatalogType, profileId: number | undefined): Promise<AllView | null> {
-  const snap = catalogSnapshot();
+export async function allView(type: CatalogType, profileId: number | undefined, held: CatalogSnapshot | null = catalogSnapshot()): Promise<AllView | null> {
+  const snap = held;
   if (!snap) return null;
   const genres = await readGenres(type, profileId);
   const hidden = await getHiddenGenreIds(type);
@@ -445,7 +448,7 @@ export async function allView(type: CatalogType, profileId: number | undefined):
         cat, c: snapshotCategory(snap, listKey(type, cat)), list: states[i]?.list ?? null, fromSnapshot: !states[i],
       }));
       const view = new AllView(fp, type, snap, parts);
-      views.set(slot, view);
+      if (snap === catalogSnapshot()) views.set(slot, view);
       return view;
     }).finally(() => building.delete(job));
     building.set(job, p);

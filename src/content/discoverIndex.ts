@@ -33,6 +33,7 @@ import { getActiveProfileId } from "@/routes/stalkerV2/shared";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "@/db";
 import { logger } from "@/infra/logger";
+import { holdOnDemand, withHeavyLock } from "@/content/catalog/store";
 
 export type TagKind = "genre" | "country" | "theme" | "network";
 type TypeKey = "all" | "movie" | "series";
@@ -116,7 +117,9 @@ export async function getDiscoverIndex(): Promise<DiscoverIndex> {
   if (current) return current;
   if (building) return building;
   const gen = generation;
-  building = buildIndex()
+  // Held on demand, one big thing at a time (catalog/store.ts). Not otherwise: a request that
+  // needs the index would then wait for a routine catalog build, which it does not today.
+  building = (holdOnDemand() ? withHeavyLock(buildIndex) : buildIndex())
     .then((idx) => {
       if (gen === generation) current = idx;
       return idx;

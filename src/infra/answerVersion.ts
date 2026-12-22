@@ -24,7 +24,7 @@
 import crypto from "crypto";
 import { setting } from "@/config/settings";
 import { overridesGeneration } from "@/content/overrides";
-import { catalogSnapshot, knownCatalogChange } from "@/content/catalog/store";
+import { heldCatalog, knownCatalogChange } from "@/content/catalog/store";
 import { viewerGeneration } from "@/content/viewers";
 import { homeVersionOf, homeVersionParts } from "@/content/home";
 import { getActiveProfileId } from "@/routes/stalkerV2/shared";
@@ -39,7 +39,9 @@ export function bumpAnswerInputs(): void {
 
 /** The current catalog answer version, or null when there is none (in-memory catalog off). */
 export async function catalogAnswerVersion(): Promise<string | null> {
-  if (!setting<boolean>("catalogSnapshot") || !catalogSnapshot()) return null;
+  // A usable snapshot exists: a kept file (whether or not Node holds it in memory) or a loaded one
+  // whose file could not be written.
+  if (!setting<boolean>("catalogSnapshot") || heldCatalog() === null) return null;
   const seq = knownCatalogChange();
   if (seq === null) return null;
   return `${BOOT}.${seq}.${overridesGeneration()}.${inputs}.${(await getActiveProfileId()) ?? 0}`;

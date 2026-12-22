@@ -69,9 +69,10 @@ export interface BuildOutput {
 /** Chunk size of pooled text: 2^23 bytes. Stored in the snapshot (section meta.chunkBits). */
 export const CHUNK_BITS = 23;
 
-function workerMain(): void {
+// Takes its port and data as arguments so the same source runs in a worker thread (buildSnapshot)
+// and in a child process (buildProcess.ts, which passes a port that writes the file and prints).
+function workerMain(parentPort: any, workerData: any): void {
   /* eslint-disable @typescript-eslint/no-require-imports */
-  const { parentPort, workerData } = require("worker_threads");
   const sqlite3 = require(workerData.sqlite3);
   const zlib = require("zlib");
   const input = workerData.input;
@@ -674,13 +675,19 @@ function workerMain(): void {
   });
 }
 
+/** The builder as source text, up to (not including) the call: the worker thread and the child
+ *  process both evaluate it. `var __name`: esbuild (tsx, tsup) may wrap named functions in a
+ *  __name() helper that does not exist inside the eval'd code. The title normalizer is passed
+ *  as source too: one implementation for the index and queries. */
+export function builderSource(): { prelude: string; main: string } {
+  return { prelude: `var __name = (f) => f;\nglobalThis.__normalizeText = ${normalizeText.toString()};`, main: workerMain.toString() };
+}
+
 /** Builds the sections in a worker; the main thread only receives the buffers. */
 export function buildSnapshot(input: BuildInput): Promise<BuildOutput> {
   return new Promise((resolve, reject) => {
-    // `var __name`: esbuild (tsx, tsup) may wrap named functions in a __name() helper that
-    // does not exist inside the eval'd worker.
-    // The title normalizer is passed as source too: one implementation for the index and queries.
-    const source = `var __name = (f) => f;\nglobalThis.__normalizeText = ${normalizeText.toString()};\n(${workerMain.toString()})();`;
+    const { prelude, main } = builderSource();
+    const source = `${prelude}\nconst __wt = require("worker_threads");\n(${main})(__wt.parentPort, __wt.workerData);`;
     const worker = new Worker(source, {
       eval: true,
       workerData: { input, sqlite3: require.resolve("sqlite3"), chunkBits: input.chunkBits ?? CHUNK_BITS, checksum: CHECKSUM },

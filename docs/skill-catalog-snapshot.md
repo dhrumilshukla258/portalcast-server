@@ -98,7 +98,17 @@ With the snapshot on, every /api answer carries `X-Catalog-Version` (Home also `
 
 Memory budget once Phase 1b removes the old views: about 320 MB steady, about 680 MB at the peak of a rebuild (old and new snapshot side by side), inside the 1 GB container limit.
 
+## Without holding it in memory
+
+Two settings (group Catalog), both at today's behaviour by default; why and the numbers: rust-node-light-plan.md.
+
+- `catalogBuild`: `worker`, or `process`: a child Node process builds the file, writes it and exits (`buildProcess.ts`), so the build's memory never belongs to the server. Same bytes as the worker's file. It gets no secrets in its environment; after two failures in a row the worker is used until the restart.
+- `catalogHold`: `always`, or `onDemand` (only behind the Rust front door without TLS in Node; otherwise `always`): the server keeps the file's version and header. Cards, details, cast and category lookups read the database; the "All" pages and people search load the snapshot when asked and drop it after 5 idle minutes. Builds, loads and index builds take turns (`withHeavyLock`).
+
+The answer version and the rebuild poll go by the newest usable copy, the file's or the one in memory (`heldCatalog`), never by whether one is loaded.
+
 ## Tests
 
 - `test/catalog.test.ts`: a small database with the edge cases (texts across chunk ends with 128-byte chunks, empty vs NULL text, leading BOM, multi-byte text, numbers that do or do not fit 32 bits, orphan tags and credits, sparse person details, list entries of every shape including `null` and arrays, compressed cache values), the file round trip, and a damaged file being refused.
 - On a copy of the live data (bench script, not in the repo): every copy and column, every tag in order, credits of 5,000 random titles, every person, every list entry and 296k single fields compared with the database: 0 differences; a reloaded file is identical section by section.
+- `test/catalog-process.test.ts`, `test/catalog-hold.test.ts`, `test/catalog-hold-late.test.ts`: the child's file equals the worker's, a killed child leaves nothing, loading on demand and dropping, broken files, switching both ways.

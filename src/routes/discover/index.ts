@@ -1,6 +1,6 @@
 import { fetchPerson } from "@/content/tmdb";
 import { personDetails } from "@/content/people";
-import { searchPeople, peopleIndexReady, browsePeople, PEOPLE_ROLES, PEOPLE_KINDS, type PeopleRole, type PeopleKind } from "@/content/peopleSearch";
+import { searchPeople, peopleIndexReady, browsePeople, loadPeopleSource, PEOPLE_ROLES, PEOPLE_KINDS, type PeopleRole, type PeopleKind } from "@/content/peopleSearch";
 import { getCached, setCached } from "@/services/discoverCache";
 import { titleKeyOf } from "@/content/people";
 import { LOCAL_CATEGORY } from "@/content/metaEnrichment";
@@ -301,9 +301,10 @@ export const peopleBrowseRoute = {
 export const peopleSearchRoute = {
   method: "GET" as const,
   path: "/api/v2/search/people",
-  handler: async (request: any) => {
+  handler: async (request: any, h: any) => {
     const q = String(request.query.q ?? "").slice(0, 100);
     const limit = Math.min(60, Math.max(1, Number(request.query.limit) || 30));
+    await loadPeopleSource();
     const { people, featured } = searchPeople(q, limit);
     const origin = getPublicOrigin(request);
     const photo = (p: string | null) => (p ? proxiedImageUrl(p, origin) : null);
@@ -312,11 +313,12 @@ export const peopleSearchRoute = {
       const p = await personPage(featured.id, origin);
       if (p?.knownFor.length) featuredOut = { id: featured.id, name: featured.name, credits: p.knownFor.slice(0, FEATURED_TITLES), total: p.knownFor.length };
     }
-    return {
-      people: people.map((p) => ({ ...p, photo: photo(p.photo) })),
-      featured: featuredOut,
-      ready: peopleIndexReady(),
-    };
+    const ready = peopleIndexReady();
+    const body = { people: people.map((p) => ({ ...p, photo: photo(p.photo) })), featured: featuredOut, ready };
+    // An answer made without an index is empty because nothing was ready, not because nobody matches:
+    // it must not be kept (no year at the current version, no max-age; infra/httpCaching.ts leaves
+    // an answer with its own Cache-Control alone).
+    return ready ? body : h.response(body).header("Cache-Control", "no-store");
   },
 };
 

@@ -16,7 +16,7 @@ import { socketService } from "@/services/SocketService";
 import { logger } from "@/infra/logger";
 import { lastIntegrity } from "@/services/integrity";
 import { setting } from "@/config/settings";
-import { catalogSnapshot } from "@/content/catalog/store";
+import { heldCatalog } from "@/content/catalog/store";
 import { shadowStatus } from "@/content/catalog/shadow";
 import { memoryNow } from "@/infra/memory";
 
@@ -86,7 +86,7 @@ export const overviewRoutes: ServerRoute[] = [
         const metrics = requestMetrics.snapshot();
         const health = iptvHealth();
         const mem = memoryNow();
-        const snap = setting<boolean>("catalogSnapshot") ? catalogSnapshot() : null;
+        const snap = setting<boolean>("catalogSnapshot") ? heldCatalog() : null;
         const shadow = shadowStatus();
         return {
           health: {

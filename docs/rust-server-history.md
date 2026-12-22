@@ -508,3 +508,11 @@ planning rust-node-light-plan.md; Node still has it).
 - js_json.rs writes fractions as JavaScript does (ratings are often fractions); exponents stay out.
 - left_to_node.rs: one `routes` log line an hour with, per route, answers, times, and what was left
   to Node and why.
+
+## Node without the catalog in memory: the settings (2026-12-22)
+
+Steps 3 and 4 of rust-node-light-plan.md: `catalogBuild` and `catalogHold`, both off by default. An
+independent review before the first run found 11 faults, 3 of them with the defaults (people search
+30 s later after a restart, endless rebuilds when the folder cannot be written, waiting on a retry);
+all fixed, with tests. To be switched on for the owner's server only when the `routes` counts show
+Rust leaves little to Node.

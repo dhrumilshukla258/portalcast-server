@@ -3,6 +3,13 @@
 // routes onto it: running beside today's in-memory views would cost ~160 MB more on a 1 GB
 // container, so it goes live together with the readers that let those views be retired.
 //
+// Two ways to hold it (setting `catalogHold`): "always" keeps the loaded snapshot (`current`) for
+// good; "onDemand" (behind the Rust front door only) keeps just the version and header of the
+// finished file (`kept`) and loads the snapshot when a reader asks (loadCatalog), dropping it after
+// 5 idle minutes. Everything that depends on "a usable file exists" (the answer version, the poll,
+// rebuildCatalogSoon) reads `kept`, not `current`. One lock (withHeavyLock) keeps a build, a load and
+// an index build from running together.
+//
 // Rebuilds on change (merged: 60 s after the last change, at most every 10 min). Between
 // rebuilds, readers check each category list against the cache version the snapshot matches
 // (listMatchesSnapshot) and read a changed list from the cache instead (catalog/views.ts).
@@ -11,13 +18,15 @@ import path from "path";
 import { sequelize } from "@/db";
 import { dataDir, databasePath } from "@/infra/paths";
 import { logger } from "@/infra/logger";
-import { setting } from "@/config/settings";
+import { setting, onSettingChange } from "@/config/settings";
+import { behindFrontDoor, frontDoorTls } from "@/infra/frontDoor";
 import { readGenres } from "@/infra/storage";
 import { buildSnapshot, type ColumnSpec } from "./builder";
 import { CatalogSnapshot } from "./snapshot";
 import { setChangeCapture, latestChange, pruneChanges, listChangesSince, changesSince } from "./changes";
 import { xtreamCacheKeyVersion } from "@/services/xtreamCache";
-import { listSnapshotFiles, readSnapshotFile, writeSnapshotFile } from "./format";
+import { listSnapshotFiles, readSnapshotFile, readSnapshotHeader, writeSnapshotFile, type FileHeader } from "./format";
+import { buildSnapshotInProcess, processBuildRunning, stopProcessBuild } from "./buildProcess";
 
 /** content_meta columns the snapshot holds (bookkeeping timestamps left out). */
 export const COPY_COLUMNS: ColumnSpec[] = [
@@ -34,6 +43,8 @@ const DIR = () => path.join(dataDir, "catalog");
 const POLL_MS = 5_000;
 const QUIET_MS = 60_000;
 const MIN_REBUILD_MS = 10 * 60_000;
+/** A reader that finds no file starts a build at most this often. */
+const RETRY_BUILD_MS = 60_000;
 
 let current: CatalogSnapshot | null = null;
 let building = false;
@@ -47,6 +58,64 @@ let knownChange: number | null = null;
 let lastStatus: Record<string, unknown> = {};
 /** Per category list cache key: the xtreamCache write version the current snapshot holds. */
 let listVersions = new Map<string, string>();
+/** Child builds that failed in a row; two in a row and the worker is used until restart (setting `catalogBuild`). */
+let childFailures = 0;
+let childDisabled = false;
+let childBuild = buildSnapshotInProcess;
+
+/** The newest usable file: set only once it is complete on disk, so a version never exists without it. */
+export interface KeptCatalog { version: number; builtAt: string; file: string; counts: Record<string, number>; bytes: number }
+let kept: KeptCatalog | null = null;
+export const keptCatalog = (): KeptCatalog | null => kept;
+export const keptCatalogVersion = (): number | null => kept?.version ?? null;
+/** The newer of the kept file and the loaded snapshot (a loaded one whose file could not be written still counts). */
+export function heldCatalog(): { version: number; bytes: number } | null {
+  if (current && (!kept || current.version >= kept.version)) return { version: current.version, bytes: current.bytes };
+  return kept ? { version: kept.version, bytes: kept.bytes } : null;
+}
+async function setKept(header: Pick<FileHeader, "version" | "builtAt" | "counts">, file: string): Promise<void> {
+  const bytes = await import("fs").then((fs) => fs.promises.stat(file)).then((st) => st.size, () => 0);
+  kept = { version: header.version, builtAt: header.builtAt, file, counts: header.counts, bytes };
+}
+
+let holdAllowedOverride: boolean | null = null;
+/** Tests: the front door is not there, so the hold setting is honoured on request. */
+export function setHoldAllowedForTest(v: boolean | null): void { holdAllowedOverride = v; }
+/** "onDemand" is honoured only behind the Rust front door, which answers from the file, and not with TLS. */
+export function holdOnDemand(): boolean {
+  return !!setting<boolean>("catalogSnapshot") && setting<string>("catalogHold") === "onDemand" && (holdAllowedOverride ?? (behindFrontDoor && !frontDoorTls));
+}
+/** The snapshot's data serves people search: loaded, or kept as a file that is loaded when asked. */
+export function catalogHoldsPeople(): boolean {
+  return !!setting<boolean>("catalogSnapshot") && (current !== null || kept !== null);
+}
+
+// One big thing at a time: a build, a snapshot load and an index build run one after another (FIFO).
+let lockTail: Promise<unknown> = Promise.resolve();
+let heavy = 0;
+export function withHeavyLock<T>(fn: () => Promise<T>): Promise<T> {
+  heavy++;
+  const run = lockTail.then(fn);
+  lockTail = run.then(() => undefined, () => undefined);
+  return run.finally(() => { heavy--; });
+}
+
+let clock: () => number = Date.now;
+/** Tests: the clock the idle drop reads. */
+export function setCatalogClockForTest(fn: (() => number) | null): void { clock = fn ?? Date.now; }
+const IDLE_MS = 5 * 60_000;
+const IDLE_CHECK_MS = 30_000;
+let lastUsed = 0;
+let started = false;
+let idleTimer: NodeJS.Timeout | null = null;
+let inflight: Promise<void> | null = null;
+let buildReason = "";
+let lastBuildTry = 0;
+let stoppedForRead = false;
+let stoppedOnce = false;
+let lastRunStopped = false;
+/** Tests: replaces the child build. */
+export function setChildBuildForTest(fn: typeof buildSnapshotInProcess): void { childBuild = fn; }
 
 /** The change-log position last seen, for answer versions (infra/answerVersion.ts). */
 export function knownCatalogChange(): number | null {
@@ -146,7 +215,7 @@ function snapshotListKeys(snap: CatalogSnapshot): string[] {
 }
 
 export function catalogStatus(): Record<string, unknown> {
-  return { enabled: !!setting<boolean>("catalogSnapshot"), version: current?.version ?? null, ...lastStatus };
+  return { enabled: !!setting<boolean>("catalogSnapshot"), version: heldCatalog()?.version ?? null, loaded: current !== null, ...lastStatus };
 }
 
 async function genreIds(type: "movie" | "series"): Promise<string[]> {
@@ -155,22 +224,64 @@ async function genreIds(type: "movie" | "series"): Promise<string[]> {
   return genres.map((g: any) => String(g.id)).filter((id: string) => id && id !== "*");
 }
 
-/** Builds a new snapshot in a worker, swaps it in, saves it. */
-export async function rebuildCatalogSnapshot(reason: string): Promise<void> {
-  if (building) return;
+/** Every snapshot file but the one just written (older ones, and ones from before the change log restarted). */
+async function removeOtherSnapshots(keep: string): Promise<void> {
+  const fsp = (await import("fs")).promises;
+  for (const old of await listSnapshotFiles(DIR())) if (path.basename(old.file) !== path.basename(keep)) await fsp.rm(old.file, { force: true });
+}
+
+/** Lets go of the loaded snapshot (and, through the swap listeners, everything made from it). */
+function dropCurrent(): void {
+  current = null;
+  listVersions = new Map();
+  swapped();
+}
+
+/**
+ * Builds a new snapshot (in a worker thread, or a child process: setting `catalogBuild`), saves it
+ * and, when the snapshot is held always, swaps it in. Held on demand, the build first drops a
+ * loaded snapshot and the finished file is only recorded (`kept`), never loaded here.
+ * One build at a time; the work runs under the heavy lock.
+ */
+export function rebuildCatalogSnapshot(reason: string): Promise<void> {
+  if (building) return inflight ?? Promise.resolve();
   building = true;
+  buildReason = reason;
   pendingSince = 0;
+  lastBuildTry = Date.now();
+  const p: Promise<void> = withHeavyLock(() => runBuild(reason)).finally(() => {
+    building = false;
+    buildReason = "";
+    if (inflight === p) inflight = null;
+    if (!lastRunStopped) stoppedOnce = false;
+    lastRunStopped = false;
+    stoppedForRead = false;
+    applyHold();
+    if (again) { const r = again; again = null; void rebuildCatalogSnapshot(r); }
+  });
+  inflight = p;
+  return p;
+}
+
+async function runBuild(reason: string): Promise<void> {
   const t0 = Date.now();
   const rss0 = process.memoryUsage().rss;
   let peak = rss0;
   const sampler = setInterval(() => { peak = Math.max(peak, process.memoryUsage().rss); }, 50);
   sampler.unref?.();
   try {
+    const onDemand = holdOnDemand();
+    if (onDemand && current) dropCurrent(); // a build first drops a snapshot loaded on demand
     const genres = { movie: await genreIds("movie"), series: await genreIds("series") };
-    // Recorded before the worker opens its read transaction: a list written after this point
-    // has a newer version and is read from the cache until the next rebuild.
+    // Recorded before the build opens its read transaction (a worker's or a child's, which starts
+    // after this line): a list written after this point has a newer version and is read from the
+    // cache until the next rebuild.
     const versions = new Map<string, string>();
     for (const type of ["movie", "series"] as const) for (const id of genres[type]) versions.set(listKeyOf(type, id), xtreamCacheKeyVersion(listKeyOf(type, id)));
+    if (setting<string>("catalogBuild") === "process" && !childDisabled) {
+      await rebuildInChild(reason, genres, versions, t0, () => Math.round((peak - rss0) / 1048576), onDemand);
+      return;
+    }
     const out = await buildSnapshot({
       dbPath: databasePath,
       copyColumns: COPY_COLUMNS,
@@ -178,43 +289,211 @@ export async function rebuildCatalogSnapshot(reason: string): Promise<void> {
     });
     const builtAt = new Date().toISOString();
     const swapStart = performance.now();
-    current = new CatalogSnapshot(out.version, builtAt, out.counts, out.sections);
-    swapped();
-    listVersions = versions;
+    let bytes = 0;
+    if (onDemand) {
+      for (const sec of Object.values(out.sections)) bytes += sec.byteLength;
+    } else {
+      current = new CatalogSnapshot(out.version, builtAt, out.counts, out.sections);
+      swapped();
+      listVersions = versions;
+      bytes = current.bytes;
+    }
     if (knownChange === null || out.version > knownChange) knownChange = out.version;
     const swapMs = performance.now() - swapStart;
     lastBuildAt = Date.now();
-    clearInterval(sampler);
-    const mb = current.bytes / 1048576;
+    const mb = bytes / 1048576;
     lastStatus = {
-      builtAt, reason, buildMs: lastBuildAt - t0, readMs: out.readMs, swapMs: Math.round(swapMs * 10) / 10,
+      builtAt, reason, build: "worker", buildMs: lastBuildAt - t0, readMs: out.readMs, swapMs: Math.round(swapMs * 10) / 10,
       peakMbOverStart: Math.round((peak - rss0) / 1048576), workerHeapMb: out.heapMb, stages: out.stages, sizeMb: Math.round(mb * 10) / 10, counts: out.counts,
     };
     logger.info(
       `[catalog] snapshot v${out.version} (${reason}): ${out.counts.copies} copies, ${out.counts.people} people, ${out.counts.credits} credits, ` +
       `${out.counts.listItems} list entries, ${out.counts.strings} distinct strings; ${mb.toFixed(1)} MB; built in ${lastBuildAt - t0} ms ` +
-      `(worker heap ${out.heapMb} MB, peak +${lastStatus.peakMbOverStart} MB, swap ${lastStatus.swapMs} ms)`,
+      `(worker heap ${out.heapMb} MB, peak +${lastStatus.peakMbOverStart} MB, swap ${lastStatus.swapMs} ms${onDemand ? ", not kept in memory" : ""})`,
     );
     // Saved without blocking; the older files are removed after the new one is complete.
     const file = await writeSnapshotFile(DIR(), { version: out.version, builtAt, checksum: out.checksum, counts: out.counts }, out.sections);
-    for (const old of (await listSnapshotFiles(DIR())).slice(1)) await import("fs").then((fs) => fs.promises.rm(old.file, { force: true }));
+    await setKept({ version: out.version, builtAt, counts: out.counts }, file);
+    await removeOtherSnapshots(file);
     logger.info(`[catalog] saved ${path.basename(file)}`);
     await pruneChanges(sequelize).catch(() => undefined);
   } catch (e: any) {
-    clearInterval(sampler);
     logger.warn(`[catalog] snapshot build failed (${reason}); keeping the previous one: ${e?.message ?? e}`);
   } finally {
-    building = false;
-    if (again) { const r = again; again = null; void rebuildCatalogSnapshot(r); }
+    clearInterval(sampler);
   }
 }
+
+/**
+ * The child-process build: the child writes the finished file. Held always, it is then loaded from
+ * there; held on demand, only its header is read and recorded (the sections never come here). Any
+ * failure keeps the previous snapshot and logs one line; the second in a row switches to the worker
+ * until restart. A child stopped on purpose for a reader (stopRoutineBuildForRead) is no failure.
+ * `versions` was recorded by the caller before this runs, hence before the child opens its read
+ * transaction: a list written after that has a newer cache version than the one recorded, so it
+ * reads as changed and is served from the cache until the next rebuild.
+ */
+async function rebuildInChild(reason: string, genres: { movie: string[]; series: string[] }, versions: Map<string, string>, t0: number, peakMb: () => number, onDemand: boolean): Promise<void> {
+  let file = "", done = false;
+  try {
+    const out = await childBuild({ dbPath: databasePath, copyColumns: COPY_COLUMNS, genres }, DIR());
+    file = out.file;
+    let header: Pick<FileHeader, "version" | "builtAt" | "counts" | "checksum">;
+    let bytes = 0;
+    const swapStart = performance.now();
+    if (onDemand) {
+      header = await readSnapshotHeader(file);
+      bytes = (await import("fs").then((fs) => fs.promises.stat(file))).size;
+    } else {
+      const loaded = await readSnapshotFile(file);
+      header = loaded.header;
+      if (header.version !== out.version || header.checksum !== out.checksum) throw new Error("the file is not the one the child reported");
+      current = new CatalogSnapshot(header.version, header.builtAt, header.counts, loaded.sections);
+      swapped();
+      listVersions = versions;
+      bytes = current.bytes;
+    }
+    if (header.version !== out.version || header.checksum !== out.checksum) throw new Error("the file is not the one the child reported");
+    done = true;
+    await setKept(header, file);
+    if (knownChange === null || header.version > knownChange) knownChange = header.version;
+    const swapMs = Math.round((performance.now() - swapStart) * 10) / 10;
+    childFailures = 0;
+    lastBuildAt = Date.now();
+    const mb = bytes / 1048576;
+    lastStatus = {
+      builtAt: header.builtAt, reason, build: "process", buildMs: lastBuildAt - t0, readMs: out.readMs, swapMs,
+      peakMbOverStart: peakMb(), workerHeapMb: out.heapMb, stages: out.stages, sizeMb: Math.round(mb * 10) / 10, counts: out.counts,
+    };
+    logger.info(
+      `[catalog] snapshot v${header.version} (${reason}, child process): ${out.counts.copies} copies, ${out.counts.people} people, ${out.counts.credits} credits, ` +
+      `${out.counts.listItems} list entries, ${out.counts.strings} distinct strings; ${mb.toFixed(1)} MB; built in ${lastBuildAt - t0} ms ` +
+      `(child heap ${out.heapMb} MB, this process peak +${lastStatus.peakMbOverStart} MB, ${onDemand ? "kept as a file" : `load ${swapMs} ms`})`,
+    );
+    logger.info(`[catalog] saved ${path.basename(file)}`);
+    await removeOtherSnapshots(file);
+    await pruneChanges(sequelize).catch(() => undefined);
+  } catch (e: any) {
+    // A file that did not check out is removed; one already recorded stays.
+    if (file && !done) await (await import("fs")).promises.rm(file, { force: true }).catch(() => undefined);
+    if (stoppedForRead) {
+      stoppedForRead = false;
+      lastRunStopped = true;
+      // No `again` here: the next build would start before the reader gets the lock. The poll sees the
+      // changes still pending and starts it again.
+      logger.info(`[catalog] build (${reason}) stopped for a request that needs the snapshot; the poll starts it again`);
+      return;
+    }
+    childFailures++;
+    logger.warn(`[catalog] child build failed (${reason}, ${childFailures} in a row); keeping the previous snapshot: ${e?.message ?? e}`);
+    if (childFailures >= 2) { childDisabled = true; logger.warn("[catalog] two child builds failed in a row; building in a worker until restart"); }
+  }
+}
+
+const ROUTINE_REASONS = new Set(["changes", "stale file"]);
+/** A request waits for the snapshot while a routine build runs: that build is stopped, once (the next one runs through). */
+function stopRoutineBuildForRead(): void {
+  if (!building || !ROUTINE_REASONS.has(buildReason) || !processBuildRunning() || stoppedOnce) return;
+  stoppedOnce = true;
+  stoppedForRead = true;
+  stopProcessBuild();
+}
+
+/** Loads the snapshot from the kept file into `current` (the caller holds the heavy lock). */
+async function installFromFile(file: string, atStart: boolean): Promise<FileHeader> {
+  const t0 = Date.now();
+  const { header, sections } = await readSnapshotFile(file);
+  const loaded = new CatalogSnapshot(header.version, header.builtAt, header.counts, sections);
+  // Versions first, then the log: a list written in between is caught by one or the other.
+  const versions = new Map<string, string>();
+  for (const key of snapshotListKeys(loaded)) versions.set(key, xtreamCacheKeyVersion(key));
+  for (const key of await listChangesSince(sequelize, header.version)) versions.delete(key);
+  current = loaded;
+  swapped();
+  listVersions = versions;
+  knownChange = Math.max(knownChange ?? 0, header.version, await latestChange(sequelize));
+  if (atStart) {
+    lastBuildAt = Date.now();
+    lastStatus = { loadedFrom: path.basename(file), loadMs: Date.now() - t0, sizeMb: Math.round(loaded.bytes / 104857.6) / 10, counts: header.counts };
+  }
+  logger.info(`[catalog] loaded ${path.basename(file)} in ${Date.now() - t0} ms${atStart ? "" : " (on demand)"}`);
+  return header;
+}
+
+/**
+ * The snapshot for a reader that needs its data ("All" pages, people search). Held always: the
+ * loaded one. Held on demand: loaded now if it is not (one shared load, under the heavy lock) and
+ * dropped after 5 idle minutes; a first build or a profile switch in progress is waited for, and a
+ * routine build is stopped once. A file that fails its checks is removed and rebuilt once, then
+ * the load is tried again. Null only when the snapshot is off or (held always) could not be built;
+ * held on demand it throws instead, so no caller falls back to building the union.
+ */
+export async function loadCatalog(): Promise<CatalogSnapshot | null> {
+  await ready;
+  // Switched on without a restart: nothing was started (no change log), so no version exists yet.
+  if (!setting<boolean>("catalogSnapshot") || !started) return null;
+  lastUsed = clock();
+  if (current) return current;
+  stopRoutineBuildForRead();
+  const onDemand = holdOnDemand();
+  if (inflight && (onDemand || kept)) await inflight;
+  if (current) return current;
+  if (!kept && onDemand && Date.now() - lastBuildTry >= RETRY_BUILD_MS) await rebuildCatalogSnapshot("no file");
+  for (let attempt = 0; attempt < 2 && kept; attempt++) {
+    try {
+      // The snapshot is taken inside the lock callback: once the lock is released it may be dropped again.
+      const got: { snap: CatalogSnapshot | null } = { snap: null };
+      await withHeavyLock(async () => {
+        if (!current && kept) await installFromFile(kept.file, false);
+        got.snap = current;
+        if (got.snap) lastUsed = clock();
+      });
+      if (got.snap) return got.snap;
+    } catch (e: any) {
+      // Only a file that is bad (gone, wrong format, checksum) is given up; any other error (memory,
+      // database) is the caller's, and the file stays.
+      if (!BAD_FILE.test(String(e?.message ?? e))) throw e;
+      // The version must not outlive a file that cannot be read: forget it, rebuild once.
+      const bad = kept?.file;
+      kept = null;
+      logger.warn(`[catalog] kept snapshot not usable (${e?.message ?? e}); building a new one`);
+      if (bad) await import("fs").then((fs) => fs.promises.rm(bad, { force: true })).catch(() => undefined);
+      if (attempt === 0) await rebuildCatalogSnapshot("file unusable");
+    }
+  }
+  if (current) return current;
+  if (onDemand) throw new Error("the catalog snapshot is not available");
+  return null;
+}
+
+/** Errors that mean the snapshot file itself is bad (see readSnapshotFile / readSnapshotHeader). */
+const BAD_FILE = /ENOENT|not a snapshot file|snapshot format|checksum mismatch|cut short|header too large|unknown section type|JSON/i;
+
+/** Held on demand and unused for 5 minutes: lets the loaded snapshot go. Called by a timer. */
+export function checkCatalogIdle(): void {
+  if (!current || !holdOnDemand() || building || heavy > 0) return;
+  if (clock() - lastUsed < IDLE_MS) return;
+  dropCurrent();
+  logger.info("[catalog] snapshot not used for 5 minutes; dropped from memory (the file stays)");
+}
+
+/** The hold setting changed (or a build ended): drop what on demand does not keep, or load what always keeps. */
+function applyHold(): void {
+  if (!started || building || !setting<boolean>("catalogSnapshot")) return;
+  if (holdOnDemand()) {
+    if (current) { dropCurrent(); logger.info("[catalog] snapshot held on demand now; dropped from memory"); }
+  } else if (!current && kept) {
+    void loadCatalog().catch((e) => logger.warn(`[catalog] loading the snapshot failed: ${e?.message ?? e}`));
+  }
+}
+onSettingChange((key) => { if (key === "catalogHold") applyHold(); });
 
 /**
  * Rebuilds now, or right after the build that is running: for a change no table shows, such as
  * the active profile (the snapshot holds the active profile's categories).
  */
 export function rebuildCatalogSoon(reason: string): void {
-  if (!setting<boolean>("catalogSnapshot") || !current) return;
+  if (!setting<boolean>("catalogSnapshot") || !heldCatalog()) return;
   if (building) { again = reason; return; }
   void rebuildCatalogSnapshot(reason);
 }
@@ -224,7 +503,8 @@ async function poll(): Promise<void> {
   let v: number;
   try { v = await latestChange(sequelize); } catch { return; }
   if (knownChange === null || v > knownChange) knownChange = v;
-  if (current && v <= current.version) { pendingSince = 0; return; }
+  const held = heldCatalog();
+  if (held && v <= held.version) { pendingSince = 0; return; }
   const now = Date.now();
   if (!pendingSince) pendingSince = now;
   // Rebuild once the changes have stopped for a minute, and not more often than every 10 min.
@@ -241,35 +521,39 @@ export async function startCatalogSnapshot(): Promise<void> {
     markReady();
   }
   if (!on) return;
+  started = true;
+  idleTimer = setInterval(checkCatalogIdle, IDLE_CHECK_MS);
+  idleTimer.unref?.();
   // A file older than the database is served (lists are checked per request, see views.ts)
   // while a current one is built.
-  if (current && current.version < (await latestChange(sequelize))) void rebuildCatalogSnapshot("stale file");
+  const held = heldCatalog();
+  if (held && held.version < (await latestChange(sequelize))) void rebuildCatalogSnapshot("stale file");
   pollTimer = setInterval(() => void poll(), POLL_MS);
   pollTimer.unref?.();
 }
 
 async function loadOrBuild(): Promise<void> {
   const dbVersion = await latestChange(sequelize);
-  const saved = (await listSnapshotFiles(DIR()))[0];
+  // A file newer than the database is from before the change log restarted: not usable (the build removes it).
+  const saved = (await listSnapshotFiles(DIR())).find((f) => f.version <= dbVersion);
   if (saved) {
     const t0 = Date.now();
     try {
-      const { header, sections } = await readSnapshotFile(saved.file);
-      const loaded = new CatalogSnapshot(header.version, header.builtAt, header.counts, sections);
-      // Versions first, then the log: a list written in between is caught by one or the other.
-      const versions = new Map<string, string>();
-      for (const key of snapshotListKeys(loaded)) versions.set(key, xtreamCacheKeyVersion(key));
-      for (const key of await listChangesSince(sequelize, header.version)) versions.delete(key);
-      current = loaded;
-      swapped();
-      listVersions = versions;
-      knownChange = Math.max(knownChange ?? 0, header.version, await latestChange(sequelize));
-      lastBuildAt = Date.now();
-      lastStatus = { loadedFrom: path.basename(saved.file), loadMs: Date.now() - t0, sizeMb: Math.round(current.bytes / 104857.6) / 10, counts: header.counts };
-      logger.info(`[catalog] loaded ${path.basename(saved.file)} in ${Date.now() - t0} ms (database at v${dbVersion})`);
+      if (holdOnDemand()) {
+        // Only the header: the front door checks the file's data when it opens it.
+        const header = await readSnapshotHeader(saved.file);
+        await setKept(header, saved.file);
+        knownChange = Math.max(knownChange ?? 0, header.version, dbVersion);
+        lastBuildAt = Date.now();
+        lastStatus = { loadedFrom: path.basename(saved.file), loadMs: Date.now() - t0, counts: header.counts, loaded: false };
+        logger.info(`[catalog] kept ${path.basename(saved.file)} (v${header.version}, not loaded; database at v${dbVersion})`);
+      } else {
+        const header = await installFromFile(saved.file, true);
+        await setKept(header, saved.file);
+      }
     } catch (e: any) {
       logger.warn(`[catalog] saved snapshot not usable (${e?.message ?? e}); building a new one`);
     }
   }
-  if (!current) await rebuildCatalogSnapshot("start");
+  if (!kept && !current) await rebuildCatalogSnapshot("start");
 }
