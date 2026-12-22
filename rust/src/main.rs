@@ -10,6 +10,7 @@ mod backup;
 mod body;
 mod cards;
 mod catalog_all;
+mod catalog_category;
 mod catalog_file;
 mod catalog_groups;
 mod catalog_page;

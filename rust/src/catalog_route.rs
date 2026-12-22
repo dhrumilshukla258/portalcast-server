@@ -36,6 +36,8 @@ const MAX_SEARCH: usize = 200;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
     kind: Kind,
+    /// "*" for all, else one of the provider's categories.
+    category: String,
     page: usize,
     /// The search, when there is one.
     search: Option<String>,
@@ -61,7 +63,13 @@ impl Asked {
             let value = decoded(value)?;
             let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'*');
             let ok = match key {
-                "category" => value == "*",
+                // A provider category's id; "0" is a redirect, "vcat_" one of our own.
+                "category" => {
+                    value == "*"
+                        || (!value.is_empty()
+                            && value.bytes().all(|b| b.is_ascii_digit())
+                            && value.bytes().any(|b| b != b'0'))
+                }
                 "page" => {
                     (1..=6).contains(&value.len())
                         && value.bytes().all(|b| b.is_ascii_digit())
@@ -77,11 +85,16 @@ impl Asked {
                 return None;
             }
         }
-        given.get("category")?;
+        let category = given.get("category")?.clone();
+        // A search inside one category is another list in Node (filterBySearch).
+        if category != "*" && given.get("search").is_some_and(|s| !s.is_empty()) {
+            return None;
+        }
         let page = given.get("page").map_or(Some(1), |p| p.parse().ok())?;
         let json = serde_json::to_string(&given).ok()?;
         Some(Asked {
             kind,
+            category,
             page,
             cache_key: format!("{name}_{}", crate::md5::hex(json.as_bytes())),
             search: given.get("search").filter(|s| !s.is_empty()).cloned(),
@@ -357,6 +370,20 @@ impl Catalog {
         if stays {
             return None;
         }
+        let offset = (asked.page - 1) * PER_PAGE;
+        if asked.category != "*" {
+            let list = crate::catalog_category::category_list(
+                conn,
+                file,
+                asked.kind == Kind::Series,
+                &asked.category,
+                ctx.series_flag,
+                &self.checks,
+                ctx.now_ms,
+            )?;
+            let items = list.page(file, offset, PER_PAGE)?;
+            return self.enveloped(conn, asked, ctx, profile, (list.len(), &items, None));
+        }
         let change: i64 = conn
             .prepare_cached(
                 "SELECT IFNULL(MAX(seq), 0) FROM catalog_changes WHERE tbl IN ('list', 'override', 'genre_override', 'genres')",
@@ -376,7 +403,6 @@ impl Catalog {
                 list
             }
         };
-        let offset = (asked.page - 1) * PER_PAGE;
         let (total, items, categories) = match &asked.search {
             None => (list.len(), list.page(file, offset, PER_PAGE)?, None),
             Some(query) => {
@@ -394,6 +420,25 @@ impl Catalog {
                 )
             }
         };
+        self.enveloped(
+            conn,
+            asked,
+            ctx,
+            profile,
+            (total, &items, categories.as_ref()),
+        )
+    }
+
+    /// The items as they go out, in the answer both routes give: how many there are in all, this
+    /// page's, and on search results the category titles.
+    fn enveloped(
+        &self,
+        conn: &Connection,
+        asked: &Asked,
+        ctx: &Ctx,
+        profile: i64,
+        (total, items, categories): (usize, &[String], Option<&HashMap<String, String>>),
+    ) -> Option<Outcome> {
         let rules = self.rules.get(ctx.title_words);
         let page_ctx = PageCtx {
             images: ImageCtx {
@@ -405,9 +450,9 @@ impl Catalog {
             profile_id: profile,
             rules: &rules,
             media_ids: &self.media_ids,
-            categories: categories.as_ref(),
+            categories,
         };
-        let data = page_data(conn, asked.kind, &items, &page_ctx)?;
+        let data = page_data(conn, asked.kind, items, &page_ctx)?;
         Some(reply(
             StatusCode::OK,
             format!(
@@ -525,7 +570,9 @@ pub(crate) mod tests {
             Some("fast & furious")
         );
         for q in [
-            "category=10",
+            "category=0",
+            "category=vcat_1",
+            "category=10&search=a",
             "page=1",
             "category=*&page=0",
             "category=*&page=01",
@@ -613,8 +660,15 @@ pub(crate) mod tests {
         conn.execute_batch("PRAGMA foreign_keys=OFF; BEGIN")
             .unwrap();
         for (table, rows) in tables.as_object().unwrap() {
+            // Dates a recording leaves out, which the schema wants.
+            let dated = conn
+                .prepare(&format!("SELECT createdAt, updatedAt FROM `{table}`"))
+                .is_ok();
             for row in rows.as_array().unwrap() {
-                let row = row.as_object().unwrap();
+                let mut row = row.as_object().unwrap().clone();
+                for date in ["createdAt", "updatedAt"].iter().filter(|_| dated) {
+                    row.entry(*date).or_insert_with(|| "".into());
+                }
                 let names: Vec<String> = row.keys().map(|k| format!("`{k}`")).collect();
                 let marks = vec!["?"; row.len()].join(", ");
                 conn.execute(

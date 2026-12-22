@@ -375,6 +375,11 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(include_str!("../schema/schema.sql"))
             .unwrap();
+        // Node's temporary database had duplicate tag rows, which the index forbids.
+        for table in ["genres", "countries", "themes"] {
+            conn.execute_batch(&format!("DROP INDEX `idx_content_{table}_value_contentId`"))
+                .unwrap();
+        }
         fill(&conn, &data["tables"]);
         let idx = recorded(&data["index"]);
         let mut answered = 0;

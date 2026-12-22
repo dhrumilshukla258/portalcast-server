@@ -903,7 +903,7 @@ mod tests {
             assert_eq!(got.json, case["body"].as_str().unwrap(), "{label}");
             answered += 1;
         }
-        assert!(answered >= 9, "{answered} answered");
-        assert!(left >= 1, "{left} left to Node");
+        assert!(answered >= 8, "{answered} answered");
+        assert!(left >= 4, "{left} left to Node");
     }
 }

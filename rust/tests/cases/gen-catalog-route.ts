@@ -49,7 +49,11 @@ const PLAIN: Ask[] = [
   { url: "/api/v2/movies?category=*&page=1&search=film&page=1", node: true },
   { url: "/api/v2/series?category=*&page=1&search=show%20103" },
   { url: "/api/v2/movies?category=*&search=caf%C3%A9", node: true },
-  { url: "/api/v2/movies?category=10&page=1", node: true },
+  { url: "/api/v2/movies?category=10&page=1" },
+  { url: "/api/v2/movies?category=10&page=2&v=VERSION" },
+  { url: "/api/v2/movies?category=11&sort=added" },
+  { url: "/api/v2/series?category=20&page=2" },
+  { url: "/api/v2/movies?category=10&search=film", node: true },
 ];
 
 async function main() {
