@@ -61,6 +61,7 @@ const server = http.createServer((req, res) => {
       viewers: { head: "boot.7.0.0.1.2.", own: { 1: 5 }, tail: ".0.1.0.20426.1.c" },
       isPortal: true,
       channelGroups: [],
+      titleWords: null,
     }).then((r) => {
       const out = JSON.stringify({ status: r.status });
       res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);

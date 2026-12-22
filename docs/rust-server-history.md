@@ -402,3 +402,27 @@ Owner: build and test under a minute, only the changed code tested, fewer disk w
 - `rust-linux` makes a dev build, with line tables only; the fat-LTO binary moved to `rust-release`.
 - First run (job 1325, nothing remembered yet): passed, all 55 files, npm test 20.6 s, 234 MB written.
 - `linux-all` runs every Node test: kiln takes `--cmd` only from admins.
+- Second run (job 1328) ran on a new build machine whose glibc was too old for the sqlite3 build:
+  45 tests failed there, none on vm104. Kiln stopped that machine; the time is measured on the next job.
+  `rust-linux` first run (job 1326): passed, build 17.6 s cold, 375 MB written.
+
+## Phase 4, step 17: "All Movies" / "All Series" answered in Rust (2026-12-22)
+
+GET /api/v2/movies and /api/v2/series with `category=*` and no search are the first catalog pages
+served from the snapshot file (catalog_route.rs, over steps 12-16).
+- The query is read strictly: only the parameters the apps send, once each, in plain characters. A
+  search, a title's seasons or files, another category, or anything unusual goes to Node.
+- Node reads content_cache before the "*" list, so a live row for the same query is left to Node;
+  its key is an MD5 of the query (md5.rs, written here rather than adding a crate).
+- The page address follows publicUrl.ts (configured, x-forwarded-*, Host); repeated headers go to Node.
+- The snapshot file is opened in the background (opening reads all of it to check it), looked for
+  every 2 s, and only while Node's stamp carries a catalog version: without the in-memory catalog
+  nothing logs changes. The browse list is kept until a list, override, genre or the active
+  profile changes. Queries run on a read-only connection of its own (4 MB cache, no memory map).
+- An answer is kept for a year only when `v` is the current version and that version did not move
+  while the answer was made.
+
+gen-catalog-route.ts records 23 requests over 4 states (plain, overrides, answers Node kept, a
+list changed) from Node's own routes behind its GET caching: 19 answered here, 4 left to Node.
+front.rs tests the route end to end. Node still loads the snapshot (search, Discover), so memory
+goes down only when those readers move.

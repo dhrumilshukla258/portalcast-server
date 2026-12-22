@@ -30,6 +30,10 @@ pub struct Stamp {
     /// The Live TV groups the active profile's config lists (config/server.ts initialConfig
     /// `groups`; empty: all); None from a Node that does not send it.
     pub channel_groups: Option<Vec<serde_json::Value>>,
+    /// The title word changes title cleaning uses (content/titleClean.ts; Some(None): the
+    /// defaults); None from a Node that does not send them, or when Rust cannot apply them
+    /// exactly.
+    pub title_words: Option<Option<crate::title_clean::Edits>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -70,6 +74,9 @@ impl Stamp {
                 .get("channelGroups")
                 .and_then(serde_json::Value::as_array)
                 .cloned(),
+            title_words: value
+                .get("titleWords")
+                .and_then(crate::title_clean::Edits::from_stamp),
         })
     }
 
@@ -192,15 +199,27 @@ pub fn answer(
     response
 }
 
+/// How long an app may keep a cached answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Keep {
+    /// The route's own time (httpCaching.ts RULES).
+    Seconds(u32),
+    /// Asked for at the current catalog version: the address changes with the answer.
+    Year,
+}
+
 /// A 200 JSON answer of a route Node caches (src/infra/httpCaching.ts RULES), as Node sends it
 /// (rust/tests/cases/http-caching.json is recorded from it): a weak ETag of the body,
-/// `private, max-age=N, must-revalidate` and `Vary: Authorization`; an If-None-Match that
+/// `private, max-age=N, must-revalidate` (or a year) and `Vary: Authorization`; an If-None-Match that
 /// names the ETag (or `*`) gets a 304 with no body, which carries only these, CORS and X-IPTV.
-pub fn cached(asked: &Asked, stamp: Option<&Stamp>, json: String, max_age: u32) -> Response<Body> {
+pub fn cached(asked: &Asked, stamp: Option<&Stamp>, json: String, keep: Keep) -> Response<Body> {
     use sha1::{Digest, Sha1};
     let hash = Sha1::digest(json.as_bytes());
     let etag = format!("W/\"{}\"", &crate::secret::b64url(&hash)[..22]);
-    let cache_control = format!("private, max-age={max_age}, must-revalidate");
+    let cache_control = match keep {
+        Keep::Seconds(n) => format!("private, max-age={n}, must-revalidate"),
+        Keep::Year => "private, max-age=31536000, immutable".to_string(),
+    };
     let matches = asked
         .headers
         .get(header::IF_NONE_MATCH)
@@ -364,7 +383,7 @@ mod tests {
                 &asked,
                 Some(&stamp),
                 case["json"].as_str().unwrap().to_string(),
-                max_age,
+                Keep::Seconds(max_age),
             );
             assert_eq!(
                 got.status().as_u16() as u64,
@@ -490,6 +509,7 @@ mod tests {
             viewers: None,
             is_portal: None,
             channel_groups: None,
+            title_words: None,
         };
         let got = answer(&asked, Some(&stamp), StatusCode::UNAUTHORIZED, error("x"));
         let h = got.headers();

@@ -1,0 +1,550 @@
+//! GET /api/v2/movies and /api/v2/series with `category=*` ("All Movies" / "All Series") and
+//! no search: the whole answer, as Node's routes/stalkerV2/movies.ts and series.ts give it.
+//! The list is catalog_all.rs, each item catalog_page.rs; this holds what they share between
+//! requests: the newest snapshot file Node saved, a connection of its own (a page never waits
+//! for, nor holds up, the gate's), and the browse list, kept until a list, an override or a
+//! genre changes. rust/tests/cases/catalog-route.json is recorded from Node's own routes.
+//!
+//! Left to Node (None): any other query (a search, a title's seasons or files, another
+//! category), an answer Node kept in content_cache for the same query, and whatever
+//! catalog_all.rs and catalog_page.rs leave to it.
+
+use crate::auth::{Outcome, reply};
+use crate::catalog_all::{AllList, ListChecks, all_list};
+use crate::catalog_file::{CatalogFile, Tiers};
+use crate::catalog_page::{Kind, MediaIds, PageCtx, page_data};
+use crate::secret::Secret;
+use crate::title_clean::{Edits, RulesCache};
+use hyper::StatusCode;
+use hyper::header::{self, HeaderMap};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::{Duration, SystemTime};
+
+/// itemsPerApiPage in both routes.
+const PER_PAGE: usize = 14;
+/// The file blocks kept in memory for this route (catalog_file.rs tier 2). A page reads a few
+/// columns at 14 places, so a small cache does.
+const CACHE_BYTES: usize = 8 << 20;
+
+/// What a request for a page of the "*" list asks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    kind: Kind,
+    page: usize,
+    /// shared.ts generateCacheKey: the content_cache row Node would answer from.
+    cache_key: String,
+    /// The catalog version the app asks at (httpCaching.ts).
+    version: Option<String>,
+    /// httpCaching.ts opensTitle: such an answer is not kept for a year.
+    opens_title: bool,
+}
+
+impl Asked {
+    /// The request, when it is one for a page of the "*" list that this reads as hapi does.
+    pub fn read(path: &str, query: Option<&str>) -> Option<Asked> {
+        let (kind, name) = match path {
+            "/api/v2/movies" => (Kind::Movie, "movies"),
+            "/api/v2/series" => (Kind::Series, "series"),
+            _ => return None,
+        };
+        let mut given: BTreeMap<&str, &str> = BTreeMap::new();
+        for pair in query?.split('&') {
+            let (key, value) = pair.split_once('=')?;
+            let value = if value.eq_ignore_ascii_case("%2a") {
+                "*"
+            } else {
+                value
+            };
+            let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'*');
+            let ok = match key {
+                "category" => value == "*",
+                "page" => {
+                    (1..=6).contains(&value.len())
+                        && value.bytes().all(|b| b.is_ascii_digit())
+                        && !value.starts_with('0')
+                }
+                "search" => value.is_empty(),
+                "movieId" | "seasonId" | "episodeId" => value == "0",
+                "sort" | "pageAtaTime" | "v" => value.bytes().all(plain),
+                _ => false,
+            };
+            // A repeated name is a list to hapi.
+            if !ok || given.insert(key, value).is_some() {
+                return None;
+            }
+        }
+        given.get("category")?;
+        let page = given.get("page").map_or(Some(1), |p| p.parse().ok())?;
+        let json = serde_json::to_string(&given).ok()?;
+        Some(Asked {
+            kind,
+            page,
+            cache_key: format!("{name}_{}", crate::md5::hex(json.as_bytes())),
+            version: given.get("v").map(ToString::to_string),
+            opens_title: given.contains_key("seasonId") || given.contains_key("episodeId"),
+        })
+    }
+
+    /// Asked for at the current version: the answer cannot change at this address.
+    pub fn pinned(&self, current: Option<&str>) -> bool {
+        current.is_some() && self.version.as_deref() == current && !self.opens_title
+    }
+}
+
+/// publicUrl.ts getPublicOrigin: the configured address, else the one the request came to. None
+/// where Node may read the headers another way (repeated, or a host with unusual characters).
+pub fn origin(configured: &str, headers: &HeaderMap) -> Option<String> {
+    if !configured.is_empty() {
+        return crate::auth::public_origin(configured);
+    }
+    // The header's only value: Some(None) when it is not sent.
+    let only = |name: &str| -> Option<Option<&str>> {
+        let mut values = headers.get_all(name).iter();
+        let Some(first) = values.next() else {
+            return Some(None);
+        };
+        values
+            .next()
+            .is_none()
+            .then(|| first.to_str().ok())
+            .flatten()
+            .map(Some)
+    };
+    // The first of a proxy's list; an empty header counts as none.
+    let forwarded = |name: &str| -> Option<Option<&str>> {
+        Some(
+            only(name)?
+                .filter(|v| !v.is_empty())
+                .map(|v| v.split(',').next().unwrap_or("").trim()),
+        )
+    };
+    let proto = match forwarded("x-forwarded-proto")? {
+        Some("https") => "https",
+        _ => "http",
+    };
+    let host = match forwarded("x-forwarded-host")? {
+        Some(host) => host,
+        None => only(header::HOST.as_str())??,
+    };
+    let plain =
+        |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']');
+    (!host.is_empty() && host.bytes().all(plain)).then(|| format!("{proto}://{host}"))
+}
+
+/// What an answer needs besides the database and the snapshot.
+pub struct Ctx<'a> {
+    pub origin: &'a str,
+    pub secret: &'a Secret,
+    /// Setting imageCacheGb > 0.
+    pub image_cache: bool,
+    pub series_flag: &'a str,
+    /// The stamp's title word changes; None: the defaults.
+    pub title_words: Option<&'a Edits>,
+    pub is_portal: bool,
+    pub now_ms: u64,
+}
+
+/// A snapshot file as last seen: Node may write another under the same name.
+type Seen = (PathBuf, Option<SystemTime>, u64);
+
+struct Held {
+    file: Arc<CatalogFile>,
+    /// Counts the files opened, so a list made from an earlier one is not used.
+    number: u64,
+}
+
+/// What a browse list was made from: the file, the active profile, the latest change.
+type MadeFrom = (u64, Option<i64>, i64);
+type KeptList = Option<(MadeFrom, Arc<AllList>)>;
+
+#[derive(Default)]
+struct Work {
+    conn: Option<Connection>,
+    movies: KeptList,
+    series: KeptList,
+}
+
+pub struct Catalog {
+    database: PathBuf,
+    folder: PathBuf,
+    seen: Mutex<Option<Seen>>,
+    held: RwLock<Option<Held>>,
+    /// Files opened so far.
+    opened: std::sync::atomic::AtomicU64,
+    work: Mutex<Work>,
+    checks: ListChecks,
+    media_ids: MediaIds,
+    rules: RulesCache,
+}
+
+impl Catalog {
+    /// The snapshot files are in `catalog/` beside the database (catalog/store.ts DIR).
+    pub fn new(database: PathBuf) -> Catalog {
+        let folder = database.parent().unwrap_or(Path::new(".")).join("catalog");
+        Catalog {
+            database,
+            folder,
+            seen: Mutex::default(),
+            held: RwLock::default(),
+            opened: std::sync::atomic::AtomicU64::default(),
+            work: Mutex::default(),
+            checks: ListChecks::default(),
+            media_ids: MediaIds::new(),
+            rules: RulesCache::new(),
+        }
+    }
+
+    /// Lets go of everything held: the in-memory catalog is off, so nothing logs changes.
+    pub fn close(&self) {
+        *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *self.held.write().unwrap_or_else(PoisonError::into_inner) = None;
+        *self.work.lock().unwrap_or_else(PoisonError::into_inner) = Work::default();
+    }
+
+    /// Opens the newest snapshot file when it is not the one held, and gives its version.
+    /// Opening reads the whole file to check it, so this runs in the background, never in a
+    /// request.
+    pub fn refresh(&self) -> Result<Option<i64>, String> {
+        let Some(newest) = newest_file(&self.folder) else {
+            return Ok(None);
+        };
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if seen.as_ref() == Some(&newest) {
+            return Ok(None);
+        }
+        // A file that cannot be used is not tried again until it changes.
+        *seen = Some(newest.clone());
+        let tiers = Tiers {
+            resident: Vec::new(),
+            cache_bytes: CACHE_BYTES,
+        };
+        let file = CatalogFile::open(&newest.0, &tiers)?;
+        let version = file.version;
+        let number = self
+            .opened
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        *self.held.write().unwrap_or_else(PoisonError::into_inner) = Some(Held {
+            file: Arc::new(file),
+            number,
+        });
+        Ok(Some(version))
+    }
+
+    pub fn answer(&self, asked: &Asked, ctx: &Ctx) -> Option<Outcome> {
+        let (file, number) = {
+            let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+            let held = held.as_ref()?;
+            (held.file.clone(), held.number)
+        };
+        let mut work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        let Work {
+            conn,
+            movies,
+            series,
+        } = &mut *work;
+        if conn.is_none() {
+            *conn = Some(open(&self.database).ok()?);
+        }
+        // One read transaction: the list and its items are from the same moment.
+        let tx = conn.as_ref()?.unchecked_transaction().ok()?;
+        let kept = match asked.kind {
+            Kind::Movie => movies,
+            Kind::Series => series,
+        };
+        self.page(&tx, (&file, number), kept, asked, ctx)
+    }
+
+    fn page(
+        &self,
+        conn: &Connection,
+        (file, number): (&CatalogFile, u64),
+        kept: &mut KeptList,
+        asked: &Asked,
+        ctx: &Ctx,
+    ) -> Option<Outcome> {
+        let active: Option<i64> = conn
+            .prepare_cached("SELECT id FROM config_profiles WHERE isActive = 1 LIMIT 1")
+            .ok()?
+            .query_row([], |r| r.get(0))
+            .optional()
+            .ok()?;
+        let profile = active.unwrap_or(0);
+        if kept_by_node(conn, &asked.cache_key, profile, ctx.now_ms)? {
+            return None;
+        }
+        let change: i64 = conn
+            .prepare_cached(
+                "SELECT IFNULL(MAX(seq), 0) FROM catalog_changes WHERE tbl IN ('list', 'override', 'genre_override', 'genres')",
+            )
+            .ok()?
+            .query_row([], |r| r.get(0))
+            .ok()?;
+        let made_from = (number, active, change);
+        let list = match kept {
+            Some((from, list)) if *from == made_from => list.clone(),
+            _ => {
+                // The old list goes first: two are never held.
+                *kept = None;
+                let series = asked.kind == Kind::Series;
+                let list = Arc::new(all_list(conn, file, series, profile, active, &self.checks)?);
+                *kept = Some((made_from, list.clone()));
+                list
+            }
+        };
+        let items = list.page(file, (asked.page - 1) * PER_PAGE, PER_PAGE)?;
+        let rules = self.rules.get(ctx.title_words);
+        let page_ctx = PageCtx {
+            origin: ctx.origin,
+            secret: ctx.secret,
+            image_cache: ctx.image_cache,
+            series_flag: ctx.series_flag,
+            profile_id: profile,
+            rules: &rules,
+            media_ids: &self.media_ids,
+        };
+        let data = page_data(conn, asked.kind, &items, &page_ctx)?;
+        Some(reply(
+            StatusCode::OK,
+            format!(
+                r#"{{"success":true,"page":{},"pageAtaTime":1,"total_items":{},"actual_length":{PER_PAGE},"total_loaded":{},"data":[{}],"errors":false,"isPortal":{}}}"#,
+                asked.page,
+                list.len(),
+                data.len(),
+                data.join(","),
+                ctx.is_portal,
+            ),
+        ))
+    }
+}
+
+/// A read-only connection with a small page cache and no memory map: a page reads a few rows.
+fn open(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.execute_batch("PRAGMA cache_size=-4096; PRAGMA mmap_size=0;")?;
+    Ok(conn)
+}
+
+/// Whether Node would answer from content_cache (both routes read it before the "*" list).
+fn kept_by_node(conn: &Connection, key: &str, profile: i64, now_ms: u64) -> Option<bool> {
+    use rusqlite::types::Value;
+    let expires: Option<Value> = conn
+        .prepare_cached(
+            "SELECT expiresAt FROM content_cache WHERE cacheKey = ?1 AND profileId = ?2",
+        )
+        .ok()?
+        .query_row(rusqlite::params![key, profile], |r| r.get(0))
+        .optional()
+        .ok()?;
+    match expires {
+        None => Some(false),
+        Some(Value::Text(t)) => Some(crate::time::parse_sequelize_date(&t)? > now_ms),
+        Some(_) => None,
+    }
+}
+
+/// The newest of format.ts listSnapshotFiles.
+fn newest_file(folder: &Path) -> Option<Seen> {
+    let mut best: Option<(u64, PathBuf)> = None;
+    for entry in std::fs::read_dir(folder).ok()?.flatten() {
+        let name = entry.file_name();
+        let version: Option<u64> = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("snapshot-")?.strip_suffix(".bin"))
+            .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|v| v.parse().ok());
+        if let Some(version) = version
+            && best.as_ref().is_none_or(|(b, _)| version > *b)
+        {
+            best = Some((version, entry.path()));
+        }
+    }
+    let path = best?.1;
+    let meta = std::fs::metadata(&path).ok()?;
+    Some((path, meta.modified().ok(), meta.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyper::header::{HeaderName, HeaderValue};
+    use rusqlite::types::Value as Sql;
+    use serde_json::Value;
+
+    #[test]
+    fn only_pages_of_the_all_list_are_read() {
+        let page = |q: &str| Asked::read("/api/v2/movies", Some(q)).map(|a| a.page);
+        assert_eq!(page("category=*"), Some(1));
+        assert_eq!(
+            page("category=%2A&page=12&pageAtaTime=1&sort=added&v=ab.1.2.3.4"),
+            Some(12)
+        );
+        assert_eq!(page("category=*&search=&movieId=0"), Some(1));
+        for q in [
+            "category=10",
+            "page=1",
+            "category=*&page=0",
+            "category=*&page=01",
+            "category=*&page=x",
+            "category=*&page=",
+            "category=*&search=a",
+            "category=*&movieId=5",
+            "category=*&page=1&page=2",
+            "category=*&other=1",
+            "category=*&",
+            "category",
+            "category=*&sort=a%20b",
+            "category=*&page=1234567",
+        ] {
+            assert_eq!(page(q), None, "{q}");
+        }
+        assert_eq!(Asked::read("/api/v2/movies", None), None);
+        assert_eq!(Asked::read("/api/v2/groups", Some("category=*")), None);
+    }
+
+    #[test]
+    fn a_year_only_at_the_current_version() {
+        let at = |q: &str| Asked::read("/api/v2/series", Some(q)).unwrap();
+        assert!(at("category=*&v=a.1").pinned(Some("a.1")));
+        assert!(!at("category=*&v=a.1").pinned(Some("a.2")));
+        assert!(!at("category=*&v=a.1").pinned(None));
+        assert!(!at("category=*").pinned(Some("a.1")));
+        assert!(!at("category=*").pinned(None));
+        assert!(!at("category=*&v=a.1&seasonId=0").pinned(Some("a.1")));
+    }
+
+    #[test]
+    fn unclear_addresses_are_left_to_node() {
+        let mut h = HeaderMap::new();
+        assert_eq!(origin("", &h), None);
+        h.insert("host", HeaderValue::from_static("a.example:3000"));
+        assert_eq!(origin("", &h).as_deref(), Some("http://a.example:3000"));
+        assert_eq!(origin("ftp://a.example", &h), None);
+        h.append("x-forwarded-host", HeaderValue::from_static("b.example"));
+        h.append("x-forwarded-host", HeaderValue::from_static("c.example"));
+        assert_eq!(origin("", &h), None);
+        h.insert("x-forwarded-host", HeaderValue::from_static("b/\"x"));
+        assert_eq!(origin("", &h), None);
+    }
+
+    fn sql(v: &Value) -> Sql {
+        match v {
+            Value::Null => Sql::Null,
+            Value::Bool(b) => Sql::Integer(i64::from(*b)),
+            Value::String(s) => Sql::Text(s.clone()),
+            Value::Number(n) => n
+                .as_i64()
+                .map_or_else(|| Sql::Real(n.as_f64().unwrap()), Sql::Integer),
+            // A Buffer as JSON.stringify writes it.
+            _ => Sql::Blob(
+                v["data"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|b| b.as_u64().unwrap() as u8)
+                    .collect(),
+            ),
+        }
+    }
+
+    /// A database file as Node had it, with the snapshot Node built beside it.
+    fn install(dir: &Path, snapshot: &Path, tables: &Value) -> PathBuf {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir.join("catalog")).unwrap();
+        let name = snapshot.file_name().unwrap();
+        std::fs::copy(snapshot, dir.join("catalog").join(name)).unwrap();
+        let path = dir.join("database.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(include_str!("../schema/schema.sql"))
+            .unwrap();
+        conn.execute_batch(
+            "CREATE TABLE catalog_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT, key TEXT, at INTEGER); PRAGMA foreign_keys=OFF; BEGIN",
+        )
+        .unwrap();
+        for (table, rows) in tables.as_object().unwrap() {
+            for row in rows.as_array().unwrap() {
+                let row = row.as_object().unwrap();
+                let names: Vec<String> = row.keys().map(|k| format!("`{k}`")).collect();
+                let marks = vec!["?"; row.len()].join(", ");
+                conn.execute(
+                    &format!(
+                        "INSERT INTO `{table}` ({}) VALUES ({marks})",
+                        names.join(", ")
+                    ),
+                    rusqlite::params_from_iter(row.values().map(sql)),
+                )
+                .unwrap();
+            }
+        }
+        conn.execute_batch("COMMIT").unwrap();
+        path
+    }
+
+    #[test]
+    fn answers_match_nodes_routes() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let text = std::fs::read_to_string(dir.join("catalog-route.json")).unwrap();
+        let data: Value = serde_json::from_str(&text).unwrap();
+        let secret = Secret::from_value(data["secret"].as_str().unwrap());
+        let snapshot = dir
+            .join("catalog-route")
+            .join(data["file"].as_str().unwrap());
+        let version = data["catalogVersion"].as_str().unwrap();
+        let (mut answered, mut left) = (0, 0);
+        for (i, state) in data["states"].as_array().unwrap().iter().enumerate() {
+            let name = state["name"].as_str().unwrap();
+            let folder =
+                std::env::temp_dir().join(format!("pc-catalog-route-{}-{i}", std::process::id()));
+            let catalog = Catalog::new(install(&folder, &snapshot, &state["tables"]));
+            assert!(catalog.refresh().unwrap().is_some(), "{name}: opened");
+            assert_eq!(catalog.refresh(), Ok(None), "{name}: held");
+            for case in state["cases"].as_array().unwrap() {
+                let url = case["url"].as_str().unwrap();
+                let label = format!("{name}: {url}");
+                let (path, query) = url.split_once('?').unwrap();
+                let mut headers = HeaderMap::new();
+                for (k, v) in case["headers"].as_object().unwrap() {
+                    headers.insert(
+                        HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                        HeaderValue::from_str(v.as_str().unwrap()).unwrap(),
+                    );
+                }
+                let got = Asked::read(path, Some(query)).and_then(|asked| {
+                    let origin = origin(case["publicBaseUrl"].as_str().unwrap(), &headers)?;
+                    let ctx = Ctx {
+                        origin: &origin,
+                        secret: &secret,
+                        image_cache: true,
+                        series_flag: "is_series",
+                        title_words: None,
+                        is_portal: case["isPortal"].as_bool().unwrap(),
+                        now_ms: data["nowMs"].as_u64().unwrap(),
+                    };
+                    Some((catalog.answer(&asked, &ctx)?, asked))
+                });
+                let Some((outcome, asked)) = got else {
+                    assert_eq!(case["node"], true, "{label}: left to Node");
+                    left += 1;
+                    continue;
+                };
+                assert_ne!(case["node"], true, "{label}: answered");
+                assert_eq!(outcome.json, case["body"].as_str().unwrap(), "{label}");
+                let year = case["cacheControl"].as_str().unwrap().contains("immutable");
+                assert_eq!(asked.pinned(Some(version)), year, "{label}: for a year");
+                answered += 1;
+            }
+            catalog.close();
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+        assert!(
+            answered >= 12 && left >= 4,
+            "{answered} answered, {left} left"
+        );
+    }
+}

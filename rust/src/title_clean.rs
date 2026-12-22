@@ -13,8 +13,6 @@
 //! ASCII letter and JavaScript's does not (U+017F, U+212A), and changes with a word that is not
 //! ASCII (case folding beyond ASCII differs between the two).
 
-#![allow(dead_code)] // the All pages take it in the next step
-
 use crate::settings::js_trim;
 use regex::{Captures, Regex};
 use serde_json::Value;

@@ -186,9 +186,10 @@ true now; update it in place and add the step to the history.
 | Route gate: who may reach each API route (`x-portalcast-access`) | route_gate.rs |
 | Web app files | web_app.rs |
 | Database schema before Node starts; server secret; login tokens; checked nightly backups | schema.rs, secret.rs, backup.rs |
-| Reading Node's catalog snapshot file in three tiers: named sections held, a capped block cache, the file (no route uses it yet) | catalog_file.rs |
-| The "All Movies" / "All Series" list without a search: visible lists from the snapshot, content overrides (no route uses it yet) | catalog_all.rs |
-| What each item of those pages gets: stored details and signed image addresses, the title group's rating, title key and clean name (with the profile's title words from the answer stamp), video info (no route uses it yet) | catalog_page.rs, title_clean.rs |
+| Reading Node's catalog snapshot file in three tiers: named sections held, a capped block cache, the file | catalog_file.rs |
+| The "All Movies" / "All Series" list without a search: visible lists from the snapshot, content overrides | catalog_all.rs |
+| What each item of those pages gets: stored details and signed image addresses, the title group's rating, title key and clean name (with the profile's title words from the answer stamp), video info | catalog_page.rs, title_clean.rs |
+| Those pages' whole answers: the snapshot file kept open (2 s look for a newer one, 8 MB block cache), a read-only connection of its own, the list kept until a list, override or genre changes | catalog_route.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 
 **Routes Rust answers** (front.rs ANSWERED, ANSWERED_GET, ANSWERED_OPEN_GET, CACHED):
@@ -197,6 +198,7 @@ true now; update it in place and add the step to the history.
 - GET /api/user/profile
 - GET /api/auth/: google/client-id, jellyfin/enabled, setup/status
 - GET /api/v2/movie-groups, /api/v2/series-groups, /api/v2/groups (cached 600 s; `?all=true` stays with Node)
+- GET /api/v2/movies, /api/v2/series with `category=*` and no search or title (cached 60 s; a year at the current `v`)
 
 **How a route moves:** a generator (rust/tests/cases/gen-*.ts) runs the real Node handler and
 records the answers; the Rust port must give the same bytes, and leaves to Node every input it
@@ -227,7 +229,7 @@ loads the snapshot. The plan:
    ids (copy.byId, copy.byGroup, copy.id) 1.5 MB, a number column of a copy 0.5-1 MB, tags
    ~4.5 MB, text starts (pool.start) 11 MB, the text itself 107 MB (never held whole).
 2. The "All Movies" / "All Series" pages and search (the list without a search is done, step
-   15; each item's changes, step 16; next: the route itself, then search) (/api/v2/movies, /api/v2/series with
+   15; each item's changes, step 16; the route, step 17; next: search) (/api/v2/movies, /api/v2/series with
    `category=*`), with Node's answers recorded as before. A page answer is built from, each a
    piece to port with its own recorded cases, in this order: the view (views.ts: browse
    order, overrides, lists written since the build), title search (the snapshot's index,

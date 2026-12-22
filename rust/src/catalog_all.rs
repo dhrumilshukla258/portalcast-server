@@ -10,8 +10,6 @@
 //! read as Node does, and a rename of an entry that is not an object. An empty catalog is None
 //! too (Node then answers another way).
 
-#![allow(dead_code)] // the route takes it in the next step
-
 use crate::catalog_file::CatalogFile;
 use crate::catalog_groups::{order, strip_id, truthy};
 use crate::js_json::{self, JsObject};

@@ -943,6 +943,59 @@ fn a_tv_gets_its_pairing_code_here() {
         "",
     );
     assert!(all.contains("x-from: fake-node"), "{all}");
+    // "All Series": from Node's snapshot file once it is there; a search stays with Node.
+    conn.execute_batch(
+        "CREATE TABLE catalog_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, UNIQUE (tbl, key));
+         INSERT INTO genres (id, title, number, alias, censored, type, profileId, createdAt, updatedAt) VALUES ('1_series_20', 'Drama', 1, 'drama', 0, 'series', 1, 'c', 'u');",
+    )
+    .unwrap();
+    let ask = |query: &str| {
+        exchange(
+            front.port,
+            &format!("GET /api/v2/series?{query} HTTP/1.1\r\nAuthorization: Bearer {access}\r\n"),
+            "",
+        )
+    };
+    let before = ask("category=*&page=2");
+    assert!(before.contains("x-from: fake-node"), "{before}");
+    let recorded =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/catalog-route");
+    std::fs::create_dir_all(front.data.join("catalog")).unwrap();
+    for file in std::fs::read_dir(recorded).unwrap().flatten() {
+        std::fs::copy(
+            file.path(),
+            front.data.join("catalog").join(file.file_name()),
+        )
+        .unwrap();
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut series = ask("category=*&page=2");
+    while series.contains("x-from: fake-node") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+        series = ask("category=*&page=2");
+    }
+    assert!(!series.contains("x-from: fake-node"), "{series}");
+    assert!(
+        series.contains("cache-control: private, max-age=60, must-revalidate"),
+        "{series}"
+    );
+    let page = json_body(&series);
+    assert_eq!(page["total_items"], 16, "{series}");
+    assert_eq!(page["data"][0]["name"], "Show 115", "{series}");
+    assert!(
+        page["data"][0]["screenshot_uri"]
+            .as_str()
+            .unwrap()
+            .starts_with("http://localhost/api/images/proxy?"),
+        "{series}"
+    );
+    let year = ask("category=*&page=2&v=boot.7.0.0.1");
+    assert!(
+        year.contains("cache-control: private, max-age=31536000, immutable"),
+        "{year}"
+    );
+    let search = ask("category=*&search=show");
+    assert!(search.contains("x-from: fake-node"), "{search}");
     // With a query, or signed out: Node.
     let odd = exchange(
         front.port,

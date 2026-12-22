@@ -15,8 +15,6 @@
 //! characters the two URL parsers may read differently, stored values of a type Node would turn
 //! into something else (text in a number column), and media_info ids not stored in normal form.
 
-#![allow(dead_code)] // the route takes it in the next step
-
 use crate::js_json::{JsObject, falsy};
 use crate::secret::{Secret, b64url};
 use crate::settings::js_trim;

@@ -20,6 +20,7 @@
 use crate::access_log::{AccessLog, logged_query};
 use crate::api::Stamps;
 use crate::body::{self, Body, BoxError};
+use crate::catalog_route::Catalog;
 use crate::control::{Control, Listener};
 use crate::route_gate::{Accounts, Decision};
 use crate::secret::Secret;
@@ -50,6 +51,9 @@ const NODE_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 /// line says it is still waiting.
 const NODE_WAIT_LOG: Duration = Duration::from_secs(30);
 
+/// How often the front door looks for a newer catalog snapshot file.
+const CATALOG_LOOK: Duration = Duration::from_secs(2);
+
 const FRONT: HeaderName = HeaderName::from_static("x-portalcast-front");
 const PEER: HeaderName = HeaderName::from_static("x-portalcast-peer");
 const GATE: HeaderName = HeaderName::from_static("x-portalcast-gate");
@@ -76,6 +80,8 @@ struct State {
     accounts: Arc<Accounts>,
     stamps: Arc<Stamps>,
     google: crate::google::GoogleKeys,
+    /// The "All Movies" / "All Series" pages (catalog_route.rs).
+    catalog: Arc<Catalog>,
 }
 
 /// Where Node and the control socket listen.
@@ -187,7 +193,9 @@ async fn serve() -> ExitCode {
         accounts,
         stamps,
         google: crate::google::GoogleKeys::default(),
+        catalog: Arc::new(Catalog::new(crate::db::database_path())),
     });
+    follow_catalog(state.catalog.clone(), state.stamps.clone());
     let code = tokio::select! {
         status = child.wait() => {
             log(serde_json::json!({ "event": "node_exited", "status": status.ok().and_then(|s| s.code()) }));
@@ -311,6 +319,36 @@ fn spawn_upkeep(
             tick.tick().await;
             let s = security.clone();
             let _ = tokio::task::spawn_blocking(move || s.purge_old()).await;
+        }
+    });
+}
+
+/// Keeps the newest catalog snapshot file open while Node's in-memory catalog is on (its
+/// answer stamp then carries a catalog version); without it nothing logs catalog changes.
+fn follow_catalog(catalog: Arc<Catalog>, stamps: Arc<Stamps>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(CATALOG_LOOK);
+        loop {
+            tick.tick().await;
+            let on = stamps.get().is_some_and(|s| s.catalog_version.is_some());
+            let catalog = catalog.clone();
+            let looked = tokio::task::spawn_blocking(move || {
+                if on {
+                    return catalog.refresh();
+                }
+                catalog.close();
+                Ok(None)
+            })
+            .await;
+            match looked {
+                Ok(Ok(Some(version))) => {
+                    log(serde_json::json!({ "event": "catalog_opened", "version": version }))
+                }
+                Ok(Err(error)) => {
+                    log(serde_json::json!({ "event": "catalog_unusable", "error": error }))
+                }
+                _ => {}
+            }
         }
     });
 }
@@ -727,14 +765,19 @@ const ANSWERED: [&str; 8] = [
     "/api/auth/jellyfin",
 ];
 /// GET routes answered here for a signed-in viewer the gate let through (a live account).
-const ANSWERED_GET: [&str; 4] = [
+const ANSWERED_GET: [&str; 6] = [
     "/api/user/profile",
+    // Only the "All" pages (catalog_route.rs Asked::read).
+    "/api/v2/movies",
+    "/api/v2/series",
     "/api/v2/movie-groups",
     "/api/v2/series-groups",
     "/api/v2/groups",
 ];
 /// Routes Node caches (src/infra/httpCaching.ts RULES): seconds an app may keep the answer.
-const CACHED: [(&str, u32); 3] = [
+const CACHED: [(&str, u32); 5] = [
+    ("/api/v2/movies", 60),
+    ("/api/v2/series", 60),
     ("/api/v2/movie-groups", 600),
     ("/api/v2/series-groups", 600),
     ("/api/v2/groups", 600),
@@ -763,8 +806,14 @@ fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
         } else {
             ANSWERED_OPEN_GET.contains(&path) && authorization.is_none_or(|v| v.to_str().is_ok())
         };
+        // The "All" pages are told apart by their query; every other route takes none.
+        let asks = if matches!(path, "/api/v2/movies" | "/api/v2/series") {
+            crate::catalog_route::Asked::read(path, parts.uri.query()).is_some()
+        } else {
+            parts.uri.query().is_none()
+        };
         return caller
-            && parts.uri.query().is_none()
+            && asks
             && h.get(header::CONTENT_LENGTH)
                 .is_none_or(|v| v.as_bytes() == b"0")
             && !h.contains_key(header::TRANSFER_ENCODING)
@@ -848,8 +897,19 @@ async fn answer_here(
     // Jellyfin is asked first (its answer can take seconds); the database part follows.
     let jellyfin_config = crate::auth::JellyfinConfig::from(&settings);
     let admin_password_set = login_config.admin_password.is_some();
-    let is_portal = state.stamps.get().and_then(|s| s.is_portal);
-    let channel_groups = state.stamps.get().and_then(|s| s.channel_groups);
+    let made_at = state.stamps.get()?;
+    let is_portal = made_at.is_portal;
+    let channel_groups = made_at.channel_groups.clone();
+    let all_page = match crate::catalog_route::Asked::read(&path, parts.uri.query()) {
+        None => None,
+        Some(asked) => {
+            let origin =
+                crate::catalog_route::origin(settings.text("publicBaseUrl"), &parts.headers)?;
+            Some((asked, origin, made_at.title_words.clone()?))
+        }
+    };
+    let pinned_at = all_page.as_ref().map(|(asked, ..)| asked.clone());
+    let catalog = state.catalog.clone();
     let open_get = match path.as_str() {
         "/api/auth/google/client-id" => Some(crate::sign_in_page::google_client_id(&settings)),
         "/api/auth/jellyfin/enabled" => Some(crate::sign_in_page::jellyfin_enabled(&settings)),
@@ -886,6 +946,18 @@ async fn answer_here(
             now_ms,
             ip: &ip,
         };
+        if let Some((asked, origin, title_words)) = &all_page {
+            let ctx = crate::catalog_route::Ctx {
+                origin,
+                secret: &secret,
+                image_cache: settings.number("imageCacheGb") > 0.0,
+                series_flag: settings.text("seriesFlag"),
+                title_words: title_words.as_ref(),
+                is_portal: is_portal?,
+                now_ms,
+            };
+            return catalog.answer(asked, &ctx);
+        }
         if path == "/api/auth/login" {
             // It locks the database itself, and not while the password is checked.
             return crate::auth::login(&db, &ctx, &login_config, &body);
@@ -966,7 +1038,16 @@ async fn answer_here(
     let cached = CACHED.iter().find(|(p, _)| *p == parts.uri.path());
     Some(match cached {
         Some((_, max_age)) if outcome.status == StatusCode::OK => {
-            crate::api::cached(&asked, stamp.as_ref(), outcome.json, *max_age)
+            // For a year only when the version did not move while the answer was made.
+            let now = stamp.as_ref().and_then(|s| s.catalog_version.as_deref());
+            let keep = if now == made_at.catalog_version.as_deref()
+                && pinned_at.is_some_and(|a| a.pinned(now))
+            {
+                crate::api::Keep::Year
+            } else {
+                crate::api::Keep::Seconds(*max_age)
+            };
+            crate::api::cached(&asked, stamp.as_ref(), outcome.json, keep)
         }
         _ => crate::api::answer(&asked, stamp.as_ref(), outcome.status, outcome.json),
     })
