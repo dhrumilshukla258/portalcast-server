@@ -6,6 +6,7 @@
 //!   zone folders that has it (`ZONEINFO`, `/usr/share/zoneinfo`, `/usr/share/lib/zoneinfo`,
 //!   `/usr/lib/zoneinfo`, `/var/db/timezone/zoneinfo` (macOS), `/etc/zoneinfo`). `UTC`, an empty `TZ` and a
 //!   name no folder has (a wrong one) are UTC, as in Node.
+//! - `TZ` as a rule (`IST-5:30`, `EST5EDT,M3.2.0,M11.1.0`) that no folder has as a file: not known.
 //! - `TZ` not set: the file `/etc/localtime`, else UTC.
 //! - **Not known** (an `Err`, and Rust then runs no job, Node keeps them all): no zone folder at all for a
 //!   zone that is not UTC (a container without `tzdata`, where Node's own ICU still knows the zone), and
@@ -442,6 +443,9 @@ impl Zone {
         if let Some(zone) = Zone::named(name, folders) {
             return Ok(zone);
         }
+        if name.contains(|c: char| c.is_ascii_digit() || matches!(c, ':' | ',' | '<')) {
+            return Err(format!("{name} is not the name of a zone"));
+        }
         // A folder that exists and does not have the name: a wrong name, which is UTC for Node too.
         // No folder at all: Node's own ICU may know it and this cannot.
         if folders.iter().any(|f| f.is_dir()) {
@@ -759,6 +763,18 @@ mod tests {
         ] {
             assert_eq!(ny(Some(tz)).unwrap().offset(summer), 0, "{tz}");
         }
+        // A rule is no name; what a folder has under such a name is.
+        for tz in [
+            "IST-5:30",
+            "EST5EDT",
+            "UTC+3",
+            "<+03>-3",
+            "CET-1CEST,M3.5.0,M10.5.0/3",
+        ] {
+            assert!(ny(Some(tz)).is_err(), "{tz}");
+        }
+        std::fs::write(dir.join("EST5EDT"), tzif("EST5EDT,M3.2.0,M11.1.0")).unwrap();
+        assert_eq!(ny(Some("EST5EDT")).unwrap().offset(summer), -14_400);
         // The system's own file when TZ is missing (not on Windows).
         std::fs::write(dir.join("localtime"), tzif("EST5EDT,M3.2.0,M11.1.0")).unwrap();
         let own = Zone::from_environment(None, &folders, &dir.join("localtime"));

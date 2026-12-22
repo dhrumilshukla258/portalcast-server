@@ -669,7 +669,9 @@ impl OnlineLists {
         if state.trending.shown.is_some() || state.netflix.at > 0 || !state.countries.is_empty() {
             return false;
         }
-        let at_of = |v: &Value| v["at"].as_u64().filter(|at| *at > 0);
+        // A time ahead (the clock was wrong when it was kept) would never run out.
+        let now = self.now();
+        let at_of = |v: &Value| v["at"].as_u64().filter(|at| (1..=now).contains(at));
         let mut any = false;
         let ids = |v: &Value| -> Option<Vec<u32>> {
             v.as_array()?
@@ -843,8 +845,9 @@ impl OnlineLists {
                 Ok(_) => {}
                 Err(odd) => {
                     warn("trending", odd.0);
+                    // No list, but asked: else every Home would ask again.
                     if !(restore && kept_old) {
-                        state.trending.shown = None;
+                        state.trending.shown = Some((at, None));
                     }
                 }
             }
@@ -1649,6 +1652,33 @@ mod fetch_tests {
             l.message_now()["netflix"]["lists"]["IN"].is_object()
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn a_trending_answer_that_makes_no_sense_is_not_asked_for_again_at_once() {
+        let r = rig("odd", |_| {}).await;
+        let odd = json!({ "results": [{ "id": -1.5 }], "total_pages": 1 }).to_string();
+        r.stub
+            .show(json!({ MOVIES: { "text": odd }, SERIES: ids(&[4]) }));
+        assert!(r.lists.want(&[]).await, "Home is made without it");
+        assert!(r.lists.message_now()["trending"]["value"].is_null());
+        assert_eq!(r.lists.message_now()["trending"]["at"], T0);
+        r.lists.want(&[]).await;
+        assert_eq!(page1(&r.stub, MOVIES), 1);
+    }
+
+    #[tokio::test]
+    async fn kept_lists_from_a_time_ahead_are_not_taken() {
+        let r = rig("ahead", |_| {}).await;
+        let file = r.dir.0.join("ahead.json");
+        let list = json!({ "movie": [1], "series": [2] });
+        for (at, taken) in [(T0 + 1, false), (T0, true)] {
+            let kept = json!({ "trending": { "at": at, "value": list } }).to_string();
+            std::fs::write(&file, kept).unwrap();
+            let path = file.clone();
+            let next = rig("ahead2", move |l| l.keep = Some(path)).await;
+            assert_eq!(next.lists.restore(), taken, "{at}");
+        }
     }
 
     #[tokio::test]

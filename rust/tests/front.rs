@@ -523,6 +523,41 @@ fn the_online_lists_can_be_left_to_node() {
 
 #[cfg(unix)]
 #[test]
+fn without_the_saved_settings_node_keeps_the_jobs_and_the_lists() {
+    let front = start_prepared(&[("TZ", "UTC")], |data| {
+        let text = "this is no database, however long it goes on".repeat(100);
+        std::fs::write(data.join("database.db"), text).unwrap();
+        Stdio::inherit()
+    });
+    let told = json_body(&exchange(front.port, "GET /test/online HTTP/1.1\r\n", ""));
+    assert_eq!(told["online"], "node");
+    assert_eq!(
+        jobs_call(&front, "POST", "/jobs/hello", "{}")["jobs"],
+        "node"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn what_only_nodes_env_file_says_leaves_them_to_node() {
+    let file = std::env::temp_dir().join(format!("pc-front-env-{}", std::process::id()));
+    std::fs::write(&file, "TMDB_API_READ_TOKEN=x\n").unwrap();
+    let front = start_with(&[
+        ("TZ", "UTC"),
+        ("DOTENV_CONFIG_PATH", file.to_str().unwrap()),
+    ]);
+    let told = json_body(&exchange(front.port, "GET /test/online HTTP/1.1\r\n", ""));
+    assert_eq!(told["online"], "node");
+    // The jobs do not go by that key.
+    assert_eq!(
+        jobs_call(&front, "POST", "/jobs/hello", "{}")["jobs"],
+        "rust"
+    );
+    let _ = std::fs::remove_file(file);
+}
+
+#[cfg(unix)]
+#[test]
 fn everything_on_starts_without_a_line_about_a_failure() {
     let front = start_prepared(&[("TZ", "UTC"), ("PORTALCAST_PROVIDER", "rust")], |data| {
         std::fs::File::create(data.join("front.log"))

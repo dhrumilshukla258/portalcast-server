@@ -60,16 +60,59 @@ pub fn since_last(folder: &Path) -> Option<std::time::Duration> {
     daily.max()?.elapsed().ok()
 }
 
-/// Copies the database into `folder`, checks the copy, keeps the last `keep` days. Returns
-/// the summary Node logs and shows in Admin › Jobs.
-pub fn run(database: &Path, folder: &Path, keep: usize, day: &str) -> Result<String, String> {
-    if keep == 0 {
+/// What the admin saved for `backupKeep`, read now: `Some(None)` when nothing was saved (the default
+/// counts), None when that cannot be read. Without knowing it no old copy may go.
+pub fn saved_keep(database: &Path) -> Option<Option<f64>> {
+    let conn = crate::db::open(database).ok()?;
+    let row = conn.query_row(
+        "SELECT value FROM system_config WHERE key = 'setting:backupKeep'",
+        [],
+        |row| row.get::<_, Option<String>>(0),
+    );
+    match row {
+        Err(rusqlite::Error::QueryReturnedNoRows) => Some(None),
+        Err(_) => None,
+        Ok(text) => {
+            let saved: serde_json::Value = serde_json::from_str(&text?).ok()?;
+            Some(Some(saved.get("v")?.as_f64()?))
+        }
+    }
+}
+
+/// Half a copy that a stop or a crash left behind, of any day.
+fn remove_partial(folder: &Path) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let day = name.to_str().and_then(|n| n.strip_suffix(".partial"));
+        if day.is_some_and(is_daily) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Copies the database into `folder`, checks the copy, keeps the last `keep` days, or, when None, all of
+/// them. Returns the summary shown in Admin › Jobs. One runs at a time (jobs.rs).
+pub fn run(
+    database: &Path,
+    folder: &Path,
+    keep: Option<usize>,
+    day: &str,
+) -> Result<String, String> {
+    if keep == Some(0) {
         return Ok("backups are off (keep = 0)".into());
     }
     std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    remove_partial(folder);
+    let copied = copy(database, folder, keep, day);
+    if copied.is_err() {
+        remove_partial(folder);
+    }
+    copied
+}
+
+fn copy(database: &Path, folder: &Path, keep: Option<usize>, day: &str) -> Result<String, String> {
     let target = folder.join(format!("portalcast-{day}.db"));
     let temp = folder.join(format!("portalcast-{day}.db.partial"));
-    let _ = std::fs::remove_file(&temp);
 
     let started = Instant::now();
     let conn = crate::db::open(database).map_err(|e| e.to_string())?;
@@ -77,12 +120,9 @@ pub fn run(database: &Path, folder: &Path, keep: usize, day: &str) -> Result<Str
     conn.execute("VACUUM INTO ?1", [temp.to_string_lossy()])
         .map_err(|e| e.to_string())?;
     drop(conn);
-    if let Err(problem) = quick_check(&temp) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(format!(
-            "the copy failed its integrity check, earlier backups kept: {problem}"
-        ));
-    }
+    quick_check(&temp).map_err(|problem| {
+        format!("the copy failed its integrity check, earlier backups kept: {problem}")
+    })?;
     std::fs::rename(&temp, &target).map_err(|e| e.to_string())?;
     let bytes = std::fs::metadata(&target).map_err(|e| e.to_string())?.len();
 
@@ -93,7 +133,7 @@ pub fn run(database: &Path, folder: &Path, keep: usize, day: &str) -> Result<Str
         .collect();
     daily.sort_unstable_by(|a, b| b.cmp(a));
     let mut removed = 0;
-    for name in daily.iter().skip(keep) {
+    for name in daily.iter().skip(keep.unwrap_or(usize::MAX)) {
         match std::fs::remove_file(folder.join(name)) {
             Ok(()) => removed += 1,
             Err(e) => crate::front::log(
@@ -101,8 +141,12 @@ pub fn run(database: &Path, folder: &Path, keep: usize, day: &str) -> Result<Str
             ),
         }
     }
+    let old = match keep {
+        Some(_) => format!("{removed} old backup(s) removed"),
+        None => "none removed: how many to keep could not be read".into(),
+    };
     Ok(format!(
-        "{:.1} MB in {:.1} s, checked, {removed} old backup(s) removed",
+        "{:.1} MB in {:.1} s, checked, {old}",
         bytes as f64 / 1_048_576.0,
         started.elapsed().as_secs_f64()
     ))
@@ -153,7 +197,14 @@ mod tests {
             std::fs::write(folder.join(format!("portalcast-{day}.db")), b"old").unwrap();
         }
         std::fs::write(folder.join("portalcast-before-x-2026-01-01.db"), b"kept").unwrap();
-        let summary = run(&db, &folder, 2, "2026-12-04").unwrap();
+        // Left by a run that was stopped, days ago.
+        std::fs::write(folder.join("portalcast-2026-12-01.db.partial"), b"half").unwrap();
+        // How many to keep is not known: none goes.
+        let summary = run(&db, &folder, None, "2026-12-03").unwrap();
+        assert!(summary.contains("checked, none removed"), "{summary}");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 5);
+        std::fs::remove_file(folder.join("portalcast-2026-12-03.db")).unwrap();
+        let summary = run(&db, &folder, Some(2), "2026-12-04").unwrap();
         assert!(
             summary.ends_with("checked, 2 old backup(s) removed"),
             "{summary}"
@@ -175,9 +226,57 @@ mod tests {
         let x: i64 = copy.query_row("SELECT x FROM t", [], |r| r.get(0)).unwrap();
         assert_eq!(x, 42);
         assert_eq!(
-            run(&db, &folder, 0, "2026-12-05").unwrap(),
+            run(&db, &folder, Some(0), "2026-12-05").unwrap(),
             "backups are off (keep = 0)"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_nothing_and_takes_nothing() {
+        let dir = scratch("failed");
+        let db = dir.join("database.db");
+        std::fs::write(
+            &db,
+            "this is no database, however long it goes on".repeat(100),
+        )
+        .unwrap();
+        let folder = dir.join("backups");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("portalcast-2026-12-02.db"), b"old").unwrap();
+        std::fs::write(folder.join("portalcast-2026-12-03.db.partial"), b"half").unwrap();
+        assert!(run(&db, &folder, Some(1), "2026-12-04").is_err());
+        let names: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, ["portalcast-2026-12-02.db"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn how_many_to_keep_is_read_or_unknown() {
+        let dir = scratch("saved");
+        let db = dir.join("database.db");
+        let conn = Connection::open(&db).unwrap();
+        assert_eq!(saved_keep(&db), None, "no table");
+        conn.execute_batch(include_str!("../schema/schema.sql"))
+            .unwrap();
+        assert_eq!(saved_keep(&db), Some(None));
+        for (saved, want) in [
+            (r#"{"v":30}"#, Some(Some(30.0))),
+            (r#"{"v":0}"#, Some(Some(0.0))),
+            (r#"{"v":"many"}"#, None),
+            ("{", None),
+        ] {
+            conn.execute(
+                "INSERT OR REPLACE INTO system_config (key, value, createdAt, updatedAt) VALUES ('setting:backupKeep', ?1, '', '')",
+                [saved],
+            )
+            .unwrap();
+            assert_eq!(saved_keep(&db), want, "{saved}");
+        }
+        drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

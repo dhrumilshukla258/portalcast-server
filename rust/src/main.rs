@@ -30,6 +30,7 @@ mod db;
 mod discover_index;
 mod discover_route;
 mod engine_polling;
+mod env_file;
 mod episode_info;
 mod front;
 mod google;

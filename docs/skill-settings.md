@@ -65,7 +65,8 @@ The IPTV profile's password, user name, MAC, device ids and serial are stored as
 `registerJob({ name, label, dailyAtHour | everyMs, run })`, then `startJobs()` after the server is listening.
 
 - Jobs run one at a time, Rust's and Node's together: one queue, held by Rust (`rust/src/jobs.rs` says how a turn is taken and given back).
-- Rust runs backup, integrity check, image folder, poster pre-fill and page answers, at the server's local hour (`TZ`). Without the front door, with `RUST_LEAVE=jobs` or with a time zone Rust cannot read, Node runs them (`registerJob` in `server.ts`).
+- Rust runs backup, integrity check, image folder, poster pre-fill and page answers, at the server's local hour (`TZ`). Without the front door, with `RUST_LEAVE=jobs`, when the saved settings cannot be read at the start, or with a time zone Rust cannot read, Node runs them (`registerJob` in `server.ts`).
+- Only Node reads a `.env` file. Where such a file alone sets `TZ` (jobs and online lists) or the TMDB key, the chart country or an outbound proxy (online lists), that area stays with Node (`rust/src/env_file.rs`; log lines `jobs_left_to_node`, `online_left_to_node`).
 - Nothing waits for viewers: jobs are built to run alongside them.
 - Admin › Settings lists each job with its schedule, last result or error, and a **Run now** button.
 - Jobs are registered in `server.ts` (`registerJob(...)`: library scan, imports and lookups; the list in Admin › Settings is the source). The older timers in `server.ts` (EPG refresh, catalog warm-up, enrichment) still run on their own and move here as they are touched.

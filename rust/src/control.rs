@@ -373,7 +373,7 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 return status(StatusCode::BAD_REQUEST);
             };
             let database = control.database.clone();
-            let keep = if keep > 0.0 { keep as usize } else { 0 };
+            let keep = Some(if keep > 0.0 { keep as usize } else { 0 });
             let done = tokio::task::spawn_blocking(move || {
                 crate::backup::run(&database, std::path::Path::new(&folder), keep, &day)
             })

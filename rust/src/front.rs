@@ -481,22 +481,26 @@ struct Fetched {
 }
 
 /// Starts the fetches of Home's online lists and of Sports' leagues. None: both stay Node's
-/// (`RUST_LEAVE=online`, an outbound proxy or own certificates, or a time zone this cannot read: Home's day
-/// begins at the server's midnight, and both sides must mean the same one).
+/// (`RUST_LEAVE=online`, an outbound proxy or own certificates, no settings read, something of it only in
+/// Node's `.env` file, or a time zone this cannot read: Home's day begins at the server's midnight, and both
+/// sides must mean the same one).
 fn start_online(
     security: &Arc<Security>,
     slot: &Arc<crate::home_facts::OnlineSlot>,
     sports: &Arc<crate::sports::Sports>,
 ) -> Option<Fetched> {
     use crate::{online_lists, sports_fetch};
-    let left = left_to_node("online");
-    let zone = match crate::local_time::Zone::system() {
+    if left_to_node("online") {
+        return None;
+    }
+    let zone = settings_are_known(security, &crate::env_file::ONLINE)
+        .and_then(|()| crate::local_time::Zone::system());
+    let zone = match zone {
         Ok(zone) => zone,
-        Err(why) if !left => {
+        Err(why) => {
             log(serde_json::json!({ "event": "online_left_to_node", "why": why }));
             return None;
         }
-        Err(_) => return None,
     };
     let database = crate::db::database_path();
     let clock: online_lists::Clock = Arc::new(crate::time::now_ms);
@@ -522,7 +526,7 @@ fn start_online(
                 .parent()
                 .map(|folder| folder.join("online-lists.json")),
         },
-        left,
+        false,
     )?;
     let (settings, names, sports) = (security.clone(), security.clone(), sports.clone());
     let skipped = crate::sports_skip::Skipped::new(database.clone());
@@ -540,7 +544,7 @@ fn start_online(
             clock,
             gap: sports_fetch::FETCH_GAP,
         },
-        left,
+        false,
     )?;
     lists.start();
     fetch.start();
@@ -571,6 +575,19 @@ async fn tell_home_stamps(lists: Arc<crate::online_lists::OnlineLists>, calls: N
     }
 }
 
+/// Whether this process knows what an area goes by. Not when the database or the saved settings could not
+/// be read at the start: the defaults are not what the admin chose (a backup folder, how many to keep). Nor
+/// when one of `names` is only in Node's `.env` file. Err: why.
+fn settings_are_known(security: &Security, names: &[&'static str]) -> Result<(), String> {
+    if security.db().is_none() {
+        return Err("the saved settings could not be read".into());
+    }
+    match crate::env_file::only_node_has(names) {
+        Some(name) => Err(format!("{name} is only in the .env file")),
+        None => Ok(()),
+    }
+}
+
 /// Starts the nightly jobs (jobs.rs). None: they stay Node's.
 fn start_jobs(
     security: &Arc<Security>,
@@ -580,6 +597,12 @@ fn start_jobs(
 ) -> Option<Arc<crate::jobs::Jobs>> {
     use crate::integrity::{Repair, Repaired};
     use crate::poster_prefill::Fetched;
+    if let Err(why) = settings_are_known(security, &crate::env_file::ZONE)
+        && !left_to_node("jobs")
+    {
+        log(serde_json::json!({ "event": "jobs_left_to_node", "why": why }));
+        return None;
+    }
     // The jobs have a thread of their own, which waits for these.
     let runtime = tokio::runtime::Handle::current();
     let security = security.clone();

@@ -22,6 +22,7 @@ import crypto from "crypto";
 import { setting, onSettingChange } from "@/config/settings";
 import { logger } from "@/infra/logger";
 import { behindFrontDoor } from "@/infra/frontDoor";
+import { onlineFromRust } from "@/content/onlineFromRust";
 import { getEpgSnapshot, forEachProgramme, guideEnd, type Snapshot } from "@/content/epgServe";
 import { readChannels, readGenres } from "@/infra/storage";
 import { ConfigProfile } from "@/models/ConfigProfile";
@@ -682,6 +683,14 @@ async function matchesFor(games: Game[]): Promise<{ matches: Map<string, GameMat
 }
 
 /**
+ * Whether a request loads the leagues again: none loaded yet, the setting changed, one is missing, or, where
+ * the front door does the hourly fetch and has left this request here, the last load is over an hour old.
+ */
+export function mustLoad(state: { updatedAt: number; settingsChanged: boolean; hasAll: boolean; hourlyElsewhere: boolean }, now: number): boolean {
+  return state.updatedAt === 0 || state.settingsChanged || !state.hasAll || (state.hourlyElsewhere && now - state.updatedAt > HOUR_MS);
+}
+
+/**
  * GET /api/v2/sports: games from 6 hours ago to `days` ahead (not finished), with channels,
  * for `chosen` (the viewer's leagues; null: the admin's defaults).
  */
@@ -690,7 +699,7 @@ export async function sportsAnswer(days: number, chosen: string[] | null = null)
   scheduleHourly();
   const slugs = chosen && chosen.length ? chosen : configuredLeagues();
   for (const s of slugs) requested.set(s, Date.now());
-  if (updatedAt === 0 || settingsChanged || slugs.some((s) => !leagues.has(s))) {
+  if (mustLoad({ updatedAt, settingsChanged, hasAll: slugs.every((s) => leagues.has(s)), hourlyElsewhere: onlineFromRust }, Date.now())) {
     await Promise.race([loadOnce().catch(() => ""), new Promise((r) => setTimeout(r, FIRST_WAIT_MS))]);
   }
   const now = Date.now();

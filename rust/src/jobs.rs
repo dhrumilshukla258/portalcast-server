@@ -474,13 +474,11 @@ impl Jobs {
                 } else {
                     std::path::absolute(configured).unwrap_or_else(|_| PathBuf::from(configured))
                 };
-                let keep = if plan.backup_keep > 0.0 {
-                    plan.backup_keep as usize
-                } else {
-                    0
-                };
+                // Read again now; None: not known, and then no old copy goes.
+                let saved = crate::backup::saved_keep(db);
+                let keep = saved.map(|saved| saved.unwrap_or(plan.backup_keep).max(0.0) as usize);
                 if !by_hand
-                    && keep > 0
+                    && keep != Some(0)
                     && let Some(age) = crate::backup::since_last(&folder)
                     && age < ONE_NIGHT
                 {

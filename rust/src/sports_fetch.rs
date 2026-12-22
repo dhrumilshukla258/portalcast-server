@@ -4,9 +4,9 @@
 //! (sports.rs) as the very message Node sent (`POST /sports/leagues`) through `Leagues::from_json`.
 //!
 //! What Node does, kept: leagues are those the admin chose and those a viewer asked for in the last
-//! 3 days; one file at a time, 500 ms apart; a file that fails keeps that league's games and is not
-//! tried again until the next load (the hourly one, while Sports is in use); a request for a league
-//! that is not loaded waits for a load for at most 8 s (`note_wanted`); at start (15 s after) the
+//! 3 days; one file at a time, 500 ms apart; a file that fails keeps that league's games until the next
+//! load (every hour, while Sports is in use), but a league that has none yet is not loaded, and the next
+//! request for it loads again; such a request waits for at most 8 s (`note_wanted`); at start (15 s after) the
 //! leagues every viewer chose are loaded, so the first open of Sports never waits for the site.
 //!
 //! A text this cannot hold as Node does (a cut in the middle of a character pair) makes the message

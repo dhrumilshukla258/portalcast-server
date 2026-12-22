@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { onlineListsOf } from "../src/content/onlineFromRust";
+import { mustLoad } from "../src/content/sports";
 import type { HomeOnline } from "../src/infra/homeOnline";
 
 const chart = (key: string, more: Partial<HomeOnline["countries"][string]["lists"][number]> = {}) => ({ key, title: key, tmdb: [], names: [], ...more });
@@ -25,4 +26,14 @@ test("a Home gets its countries' lists in the order it has them when they are fe
 test("nothing fetched yet is nothing", () => {
   const empty: HomeOnline = { tzOffsetMin: 0, chartCountry: "US", trending: null, netflix: null, countries: {}, onAir: null };
   assert.deepEqual(onlineListsOf(empty, ["US"]), { trending: null, charts: [] });
+});
+
+test("Sports left to this server loads again when nobody here does it every hour", () => {
+  const HOUR = 3600_000, now = 100 * HOUR;
+  const loaded = { updatedAt: now - 2 * HOUR, settingsChanged: false, hasAll: true, hourlyElsewhere: true };
+  assert.equal(mustLoad(loaded, now), true);
+  assert.equal(mustLoad({ ...loaded, hourlyElsewhere: false }, now), false);
+  assert.equal(mustLoad({ ...loaded, updatedAt: now - HOUR }, now), false);
+  assert.equal(mustLoad({ ...loaded, hourlyElsewhere: false, hasAll: false }, now), true);
+  assert.equal(mustLoad({ ...loaded, hourlyElsewhere: false, updatedAt: 0 }, now), true);
 });
