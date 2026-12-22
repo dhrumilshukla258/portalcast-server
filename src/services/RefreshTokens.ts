@@ -37,8 +37,8 @@ export function refreshTtlFor(clientType: string | undefined): number {
   return clientType === "tv" ? REFRESH_TTL_SECONDS.tv : REFRESH_TTL_SECONDS.web;
 }
 
-async function store(token: string, userId: number, family: string, clientType: string | undefined, expiresAt: Date, ip?: string | null, createdAt = new Date(), transaction?: Transaction): Promise<void> {
-  await RefreshToken.create({ tokenHash: hashOf(token), userId, family, clientType: clientType ?? null, expiresAt, ip: ip ?? null, createdAt }, { transaction });
+async function store(token: string, userId: number, family: string, clientType: string | undefined, expiresAt: Date, ip?: string | null, createdAt = new Date(), lastUsedAt: Date | null = null, transaction?: Transaction): Promise<void> {
+  await RefreshToken.create({ tokenHash: hashOf(token), userId, family, clientType: clientType ?? null, expiresAt, ip: ip ?? null, createdAt, lastUsedAt }, { transaction });
 }
 
 /** A brand-new session (sign-in, pairing). */
@@ -155,7 +155,8 @@ async function rotate(token: string, ip?: string | null): Promise<RefreshOutcome
     }
 
     const refreshToken = nextOf(family);
-    if (!isStored) await store(refreshToken, userId, family, clientType, expiresAt, ip, made, transaction);
+    // A repeat's successor that is stored now counts for those 30 s, not for as long as it is unused.
+    if (!isStored) await store(refreshToken, userId, family, clientType, expiresAt, ip, made, repeated === null ? null : now, transaction);
     return { ok: true, userId, clientType, refreshToken, rt: hashOf(refreshToken), repeated };
   });
 }
@@ -191,8 +192,9 @@ export async function activeSessions(userId: number) {
   });
 }
 
-/** Drop rows expired or revoked for a week (daily cleanup): a clock a few days ahead ends no sign-in. */
+/** Drop rows expired or revoked for a week (daily cleanup): a clock a few days ahead ends no sign-in. A rotated one stays
+ *  60 days: an app that lost the answer and was off so long still gets it (rust/src/cleanup.rs). */
 export async function purgeRefreshTokens(): Promise<number> {
-  const old = new Date(Date.now() - 7 * 86400 * 1000);
-  return RefreshToken.destroy({ where: { [Op.or]: [{ expiresAt: { [Op.lt]: old } }, { revokedAt: { [Op.lt]: old } }] } });
+  const before = (days: number) => ({ [Op.lt]: new Date(Date.now() - days * 86400 * 1000) });
+  return RefreshToken.destroy({ where: { [Op.or]: [{ expiresAt: before(7) }, { revokedAt: before(60) }, { revokedAt: before(7), revokedReason: { [Op.or]: [{ [Op.ne]: "rotated" }, { [Op.is]: null }] } }] } });
 }

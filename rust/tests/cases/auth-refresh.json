@@ -21,10 +21,10 @@
   },
   {
    "userId": 42,
-   "family": "66bb1c3a-8337-4b27-9ec8-78d321b145dc",
+   "family": "100e2b13-efdd-41d2-8a87-f82233000379",
    "exp": 1800000001,
    "hash": "17b9639c99eebb8bf27dc599a4ae762accf05843cd8d926270098df9403f6c83",
-   "sha256": "a75de57f8b19651729f042f73f6394e1e0ece98e49c2dcb3f2e3f44d8dfae5c2"
+   "sha256": "9792fb6aaf57ac9a554740e60581923772b2495dc777079d3779d4197ff40241"
   },
   {
    "userId": 7,
@@ -2579,7 +2579,7 @@
      "family": "famA",
      "clientType": null,
      "expiresIn": 1728000,
-     "lastUsedAt": null,
+     "lastUsedAt": "now",
      "revokedAt": null,
      "revokedReason": null,
      "ip": "127.0.0.1",
@@ -2834,7 +2834,7 @@
      "family": "famA",
      "clientType": null,
      "expiresIn": 1728000,
-     "lastUsedAt": null,
+     "lastUsedAt": "now",
      "revokedAt": null,
      "revokedReason": null,
      "ip": "127.0.0.1",
@@ -3421,7 +3421,7 @@
      "family": "famA",
      "clientType": null,
      "expiresIn": 1728000,
-     "lastUsedAt": null,
+     "lastUsedAt": "now",
      "revokedAt": null,
      "revokedReason": null,
      "ip": "127.0.0.1",
@@ -3724,7 +3724,7 @@
      "family": "famA",
      "clientType": null,
      "expiresIn": 1728000,
-     "lastUsedAt": null,
+     "lastUsedAt": "now",
      "revokedAt": "now",
      "revokedReason": "account disabled",
      "ip": "127.0.0.1",

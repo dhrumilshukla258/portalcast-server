@@ -181,6 +181,8 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
         let mut made = now.clone();
         let mut event: Option<Event> = None;
         let mut is_stored = false;
+        // Of a repeat's successor that is stored now: it counts for those 30 s, not for as long as it is unused.
+        let mut used: Option<&str> = None;
         let row: Option<(String, Option<String>, Option<String>)> = tx
             .query_row(
                 "SELECT family, revokedAt, revokedReason FROM refresh_tokens WHERE tokenHash = ?1",
@@ -223,6 +225,7 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
                     ));
                 }
                 is_stored = next.is_some();
+                used = Some(&now);
                 let first = match next {
                     Some((.., ip)) => ip,
                     None => tx.query_row(
@@ -267,8 +270,8 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
         let next_hash = token_hash(&next);
         if !is_stored {
             tx.execute(
-                "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, ip, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-                params![next_hash, user_id, family, client_type, sequelize_date(expires_ms), ctx.ip, made],
+                "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, ip, createdAt, updatedAt, lastUsedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
+                params![next_hash, user_id, family, client_type, sequelize_date(expires_ms), ctx.ip, made, used],
             )?;
         }
         let ended_s = sign_ins_ended(&tx, user_id)?.flatten();

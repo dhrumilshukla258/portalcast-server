@@ -43,7 +43,7 @@ struct Rule {
 }
 
 /// server.ts runDbCleanup, RefreshTokens.ts purgeRefreshTokens, StreamFailures.ts purgeStaleFailures.
-const DAILY: [Rule; 5] = [
+const DAILY: [Rule; 6] = [
     Rule {
         table: "epg_cache",
         past: &[("updatedAt", 7 * DAY_MS)],
@@ -59,8 +59,15 @@ const DAILY: [Rule; 5] = [
     },
     Rule {
         table: "refresh_tokens",
-        past: &[("expiresAt", 7 * DAY_MS), ("revokedAt", 7 * DAY_MS)],
+        past: &[("expiresAt", 7 * DAY_MS), ("revokedAt", 60 * DAY_MS)],
         only: "1",
+        keeps_some: true,
+    },
+    // A rotated one stays longer: an app that lost the answer and was off so long still gets it (auth.rs).
+    Rule {
+        table: "refresh_tokens",
+        past: &[("revokedAt", 7 * DAY_MS)],
+        only: "revokedReason IS NOT 'rotated'",
         keeps_some: true,
     },
     // Rows of hidden titles stay: they say why the title is hidden.

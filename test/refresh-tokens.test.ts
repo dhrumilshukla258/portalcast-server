@@ -112,7 +112,6 @@ test("rows of the version before: its random successor counts for 30 s, and it g
   await RefreshToken.update({ tokenHash: "f".repeat(64) }, { where: { tokenHash: old!.tokenHash } });
   const pair = await next(first);
   assert.equal(await next(first), pair, "from now on the same one");
-  await RefreshToken.destroy({ where: { tokenHash: (await rows()).at(-1)!.tokenHash } });
   await later(31);
   assert.equal(await refused(first), "reuse");
   // Ours, to that version, is a live row like any other: nothing in it is new.
