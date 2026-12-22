@@ -282,6 +282,10 @@ async function openReader(): Promise<any | null> {
   reader = await new Promise((res, rej) => { const d = new sqlite3.Database(DB_FILE(), sqlite3.OPEN_READONLY, (e) => (e ? rej(e) : res(d))); });
   return reader;
 }
+/** The index was replaced from outside (the Rust front door built it): the next question opens the new file. */
+export async function closeImdbReader(): Promise<void> {
+  await closeReader();
+}
 async function closeReader(): Promise<void> {
   if (!reader) return;
   const r = reader; reader = null;

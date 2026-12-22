@@ -46,7 +46,7 @@ client --> Rust (public port) --> areas Rust answers
 
 ### Ways back
 
-- **One area:** `RUST_LEAVE=<area,...>` in the service's environment leaves it to Node at the next start. Areas: `tokens`, `relays`, `playlists`, `live`, `portal-live`, `channels`, `links`, `titles`, `small`, `library`, `subtitles`, `sockets`, `jobs`, `online`, `accounts` (what each covers: the table below).
+- **One area:** `RUST_LEAVE=<area,...>` in the service's environment leaves it to Node at the next start. Areas: `tokens`, `relays`, `playlists`, `live`, `portal-live`, `channels`, `links`, `titles`, `small`, `library`, `subtitles`, `sockets`, `jobs`, `imdb`, `online`, `accounts` (what each covers: the table below).
 - **No Rust at all:** `command: ["node", "dist/server.js"]` in the compose service.
 - **Previous image:** note the running image's digest before a deploy and put it back in the `image:` line.
 - Rust's database changes are additive (tables, columns, indexes); the previous image runs on them unchanged.

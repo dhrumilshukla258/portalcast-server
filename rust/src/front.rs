@@ -258,6 +258,7 @@ async fn serve() -> ExitCode {
     let here = Here {
         live: live_connection.is_some(),
         jobs: jobs.is_some(),
+        imdb: jobs.is_some() && !left_to_node("imdb"),
         online: fetched.is_some(),
     };
     let control = Arc::new(Control {
@@ -291,7 +292,12 @@ async fn serve() -> ExitCode {
         let _ = child.kill().await;
         return fail("node_health", &error);
     }
-    spawn_upkeep(security.clone(), settings_changed, secret.clone());
+    spawn_upkeep(
+        security.clone(),
+        settings_changed,
+        secret.clone(),
+        jobs.clone(),
+    );
     let listener = match TcpListener::bind(("0.0.0.0", port)).await {
         Ok(listener) => listener,
         Err(error) => {
@@ -623,6 +629,7 @@ fn start_jobs(
             backup_keep: settings.number("backupKeep"),
             image_gb: settings.number("imageCacheGb"),
             image_folder: settings.text("imageCacheFolder").into(),
+            imdb_matching: settings.flag("imdbMatching"),
         }
     };
     let (stamps, images) = (stamps.clone(), images.clone());
@@ -648,6 +655,32 @@ fn start_jobs(
             }
         })
     };
+    let (imdb_node, imdb_waits) = (calls.clone(), runtime.clone());
+    let imdb = move |year: i64| -> Result<String, String> {
+        let database = crate::db::database_path();
+        let dir = database.parent().ok_or("no data folder")?.to_path_buf();
+        let program = std::env::current_exe().map_err(|e| e.to_string())?;
+        let built = crate::imdb_build::run_child(&program, &dir, year, &mut |text| {
+            log(serde_json::json!({ "event": "imdb_build", "progress": text }));
+        })?;
+        crate::imdb_build::put_in_place(&built.tmp, &dir.join("imdb.db"))
+            .map_err(|e| e.to_string())?;
+        log(
+            serde_json::json!({ "event": "imdb_built", "written": built.written, "peakMb": built.peak_mb, "ms": built.ms }),
+        );
+        // Node closes its reader and runs imdb-unmatched and imdb-verify. The new index is in place already:
+        // a call that fails is logged, and Node's reader opens the file again when it is next closed.
+        let message = serde_json::json!({});
+        let told = imdb_waits.block_on(imdb_node.ask(
+            "/__front/imdb-built",
+            message,
+            Duration::from_secs(60),
+        ));
+        if let Err(why) = told {
+            log(serde_json::json!({ "event": "imdb_built_not_told", "why": why }));
+        }
+        Ok(built.summary())
+    };
     let node = calls.clone();
     let repair = move |wanted: Repair| -> Result<Repaired, String> {
         let message = serde_json::json!({
@@ -668,6 +701,8 @@ fn start_jobs(
         plan: Box::new(plan),
         fetch: Box::new(fetch),
         repair: Box::new(repair),
+        imdb: Box::new(imdb),
+        imdb_here: !left_to_node("imdb"),
     })
 }
 
@@ -742,7 +777,15 @@ fn spawn_upkeep(
     security: Arc<Security>,
     settings_changed: Arc<Notify>,
     secret: Arc<OnceLock<crate::secret::Secret>>,
+    jobs: Option<Arc<crate::jobs::Jobs>>,
 ) {
+    // server.ts: no IMDb index 10 minutes after the start, and matching on: build one (after the warm-ups).
+    if let Some(jobs) = jobs.clone() {
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(600)).await;
+            let _ = tokio::task::spawn_blocking(move || jobs.imdb_wanted()).await;
+        });
+    }
     let s = security.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(2));
@@ -776,6 +819,10 @@ fn spawn_upkeep(
                 }
             })
             .await;
+            // Turned on, or still missing: the build starts at once (Node: onSettingChange).
+            if let Some(jobs) = jobs.clone() {
+                let _ = tokio::task::spawn_blocking(move || jobs.imdb_wanted()).await;
+            }
         }
     });
     tokio::spawn(async move {
@@ -3330,6 +3377,7 @@ async fn sockets() -> Result<Sockets, String> {
 struct Here {
     live: bool,
     jobs: bool,
+    imdb: bool,
     online: bool,
 }
 
@@ -3350,6 +3398,8 @@ fn start_node(
         .env("PORTALCAST_LIVE", side(here.live))
         // Who runs the nightly jobs (src/services/jobsRust.ts).
         .env("PORTALCAST_JOBS", side(here.jobs))
+        // Who builds the IMDb index (src/services/jobsRust.ts imdbFromRust).
+        .env("PORTALCAST_IMDB", side(here.imdb))
         // Who fetches the online lists of Home and Sports (src/content/onlineFromRust.ts).
         .env("PORTALCAST_ONLINE", side(here.online))
         // The program Node may start for a catalog build (setting catalogBuild = rust).

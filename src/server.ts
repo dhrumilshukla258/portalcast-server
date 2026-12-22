@@ -19,7 +19,7 @@ import { scanLibraries } from "./content/library/scanner";
 import { setupRoutes, needsSetup, noteSetup } from "./routes/account/setup";
 import { setupGuideRoutes } from "./routes/admin/setupGuide";
 import { registerJob, startJobs, runJobNow } from "./services/jobs";
-import { registerJobCalls, rustJobsOn } from "./services/jobsRust";
+import { registerJobCalls, rustJobsOn, imdbFromRust } from "./services/jobsRust";
 import { prefillCardPosters } from "./content/posterPrefill";
 import { runIntegrityCheck } from "./services/integrity";
 import { backupDatabase } from "./services/backup";
@@ -82,7 +82,7 @@ import { overviewRoutes } from "./routes/admin/overview";
 import { migrateToProfiles, loadActiveProfileFromDB, encryptStoredCredentials } from "./config/server";
 import { warmVodCache, warmSeriesCache, warmSeriesInfoCache, cleanupGenres } from "./services/xtreamCache";
 import { enrichContentMeta, sweepStaleContent, recleanForWords, imdbRetryUnmatched, imdbCorrectMatches } from "./content/metaEnrichment";
-import { buildImdbIndex, imdbIndexReady } from "./content/imdbIndex";
+import { buildImdbIndex, imdbIndexReady, closeImdbReader } from "./content/imdbIndex";
 import { fetchAndCacheEpg } from "./content/epg";
 import { epgGuideStamp } from "./content/epgServe";
 import { EpgCache } from "./models/EpgCache";
@@ -156,7 +156,8 @@ const init = async () => {
   // IMDb matching (setting imdbMatching, off by default; content/imdbIndex.ts): the files are
   // downloaded and indexed weekly, and at once when the setting is turned on (or the index is
   // missing at start-up); titles TMDB never matched are tried against it a few hundred at a time.
-  registerJob({
+  // With the front door building it (rust/src/imdb_build.rs, job in rust/src/jobs.rs) Node registers neither the job nor its triggers.
+  if (!imdbFromRust) registerJob({
     name: "imdb-titles", label: "Download IMDb titles and build the match index (when IMDb matching is on)", everyMs: 7 * 24 * 60 * 60 * 1000,
     run: async () => {
       if (!setting<boolean>("imdbMatching")) return "IMDb matching is off";
@@ -170,9 +171,9 @@ const init = async () => {
   });
   registerJob({ name: "imdb-unmatched", label: "Try titles TMDB never matched against IMDb", everyMs: 6 * 60 * 60 * 1000, run: () => imdbRetryUnmatched() });
   registerJob({ name: "imdb-verify", label: "Correct matches the portal's own people or year contradict (IMDb)", everyMs: 6 * 60 * 60 * 1000, run: () => imdbCorrectMatches() });
-  onSettingChange((key) => { if (key === "imdbMatching" && setting<boolean>("imdbMatching") && !imdbIndexReady()) runJobNow("imdb-titles"); });
+  if (!imdbFromRust) onSettingChange((key) => { if (key === "imdbMatching" && setting<boolean>("imdbMatching") && !imdbIndexReady()) runJobNow("imdb-titles"); });
   // Missing at start-up: built after the start-up warm-ups, not on top of them.
-  setTimeout(() => { if (setting<boolean>("imdbMatching") && !imdbIndexReady()) runJobNow("imdb-titles"); }, 10 * 60_000).unref?.();
+  if (!imdbFromRust) setTimeout(() => { if (setting<boolean>("imdbMatching") && !imdbIndexReady()) runJobNow("imdb-titles"); }, 10 * 60_000).unref?.();
   if (nightlyHere) registerJob({
     name: "page-cache", label: "Remove expired page answers", dailyAtHour: 5,
     run: async () => frontCleansUp ? (await frontDoorCall("POST", "/cleanup/pages", {}, 3_600_000)).summary : `${await ContentCache.destroy({ where: { expiresAt: { [Op.lt]: new Date() } } })} removed`,
@@ -202,7 +203,7 @@ const init = async () => {
   registerLiveCalls(server);
   registerProviderDoor(server);
   registerTitleCalls(server);
-  registerJobCalls(server);
+  registerJobCalls(server, async () => { await closeImdbReader(); runJobNow("imdb-unmatched"); runJobNow("imdb-verify"); });
   // The front door's gate reads the security settings: it reads them again when one changes.
   if (behindFrontDoor) onSettingChange(() => { frontDoorCall("POST", "/settings/changed").catch(() => {}); });
 

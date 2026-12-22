@@ -149,5 +149,9 @@ fn main() -> std::process::ExitCode {
     if std::env::args().nth(1).as_deref() == Some("catalog-build") {
         return catalog_build::run();
     }
+    // Node's way back from the IMDb index build is RUST_LEAVE=imdb; the program is started by the weekly job.
+    if std::env::args().nth(1).as_deref() == Some("imdb-build") {
+        return imdb_build::run();
+    }
     front::run()
 }

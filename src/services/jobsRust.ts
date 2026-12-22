@@ -27,6 +27,8 @@ const ORDER = ["backup", "integrity", "library-scan", "image-cache", "poster-pre
 
 type JobItem = ReturnType<typeof listJobs>[number];
 const rustOwns = behindFrontDoor && process.env.PORTALCAST_JOBS === "rust";
+/** Rust builds the IMDb index (job "imdb-titles", rust/src/imdb_build.rs): Node keeps only the two matching jobs. RUST_LEAVE=imdb is the way back. */
+export const imdbFromRust = rustOwns && process.env.PORTALCAST_IMDB === "rust";
 let snapshot: { items: JobItem[]; integrity: IntegrityReport | null } = { items: [], integrity: null };
 
 /** Asks Rust, and gives back whatever it held for Node before (Node has just started). */
@@ -113,7 +115,7 @@ export function lastIntegrityAny(local: IntegrityReport | null): IntegrityReport
 }
 
 /** Only with this start's token, which no client knows. */
-export function registerJobCalls(server: Server): void {
+export function registerJobCalls(server: Server, onImdbBuilt: () => Promise<void>): void {
   if (!behindFrontDoor) return;
   const route = (path: string, answer: (body: any) => Promise<object>) => server.route({
     method: "POST",
@@ -129,6 +131,8 @@ export function registerJobCalls(server: Server): void {
     orphanTags: body.orphanTags ? await removeOrphanTags() : 0,
     nameOnlyDuplicates: body.nameOnlyDuplicates ? await mergeNameOnlyPeople() : 0,
   }));
+  // A new imdb.db is in place: the reader is closed, and the two matching passes run now.
+  route("/__front/imdb-built", async () => { await onImdbBuilt(); return {}; });
   // The card's size, as posterPrefill.ts asks for it.
   route("/__front/jobs-poster", async (body) => ({ result: await prefetchToDisk("w342", String(body.file)) }));
 }

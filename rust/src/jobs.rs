@@ -61,34 +61,58 @@ struct Def {
     name: &'static str,
     label: &'static str,
     hour: i64,
+    /// Set: the job runs this often (jobs.ts `everyMs`), `hour` is not used.
+    every_ms: Option<i64>,
+}
+
+impl Def {
+    /// jobs.ts nextDueFor.
+    fn next_due(&self, zone: &Zone, from: i64) -> i64 {
+        match self.every_ms {
+            Some(ms) => from + ms,
+            None => zone.next_daily(self.hour, from),
+        }
+    }
 }
 
 /// In the order server.ts registers them (which is the order Admin shows).
-const DEFS: [Def; 5] = [
+const DEFS: [Def; 6] = [
     Def {
         name: "backup",
         label: "Back up the database",
         hour: 4,
+        every_ms: None,
     },
     Def {
         name: "integrity",
         label: "Check stored data for repeats",
         hour: 5,
+        every_ms: None,
     },
     Def {
         name: "image-cache",
         label: "Trim the image cache",
         hour: 5,
+        every_ms: None,
     },
     Def {
         name: "poster-prefill",
         label: "Fetch card posters ahead (w342)",
         hour: 2,
+        every_ms: None,
     },
     Def {
         name: "page-cache",
         label: "Remove expired page answers",
         hour: 5,
+        every_ms: None,
+    },
+    // The one weekly job (imdb_build.rs): a process of its own builds imdb.db when IMDb matching is on.
+    Def {
+        name: "imdb-titles",
+        label: "Download IMDb titles and build the match index (when IMDb matching is on)",
+        hour: 0,
+        every_ms: Some(7 * 24 * 3_600_000),
     },
 ];
 
@@ -142,7 +166,7 @@ impl Core {
         let state = DEFS
             .iter()
             .map(|d| State {
-                next_due: zone.next_daily(d.hour, now),
+                next_due: d.next_due(&zone, now),
                 ..State::default()
             })
             .collect();
@@ -303,7 +327,7 @@ impl Core {
         s.running = false;
         s.by_hand = false;
         s.last_end = Some(now);
-        s.next_due = self.zone.next_daily(DEFS[i].hour, now);
+        s.next_due = DEFS[i].next_due(&self.zone, now);
         if matches!(self.holder, Some(Holder::Rust(h)) if h == i) {
             self.holder = None;
         }
@@ -318,7 +342,10 @@ impl Core {
                 json!({
                     "name": d.name,
                     "label": d.label,
-                    "schedule": format!("daily at {:02}:00", d.hour),
+                    "schedule": match d.every_ms {
+                        Some(ms) => format!("every {} min", ms / 60_000),
+                        None => format!("daily at {:02}:00", d.hour),
+                    },
                     "running": s.running,
                     "queued": s.queued,
                     "lastStart": s.last_start.map(iso),
@@ -345,6 +372,8 @@ pub struct Plan {
     pub image_gb: f64,
     /// `imageCacheFolder`, as set.
     pub image_folder: String,
+    /// `imdbMatching`.
+    pub imdb_matching: bool,
 }
 
 type Fetch = Box<dyn Fn(&str) -> crate::poster_prefill::Fetched + Send + Sync>;
@@ -357,6 +386,10 @@ pub struct Env {
     pub fetch: Fetch,
     /// Node's repairs for the integrity check.
     pub repair: Repairer,
+    /// Builds the IMDb index for the given year (the server's local one), puts it in place and tells Node.
+    pub imdb: Box<dyn Fn(i64) -> Result<String, String> + Send + Sync>,
+    /// False with `RUST_LEAVE=imdb`: the job is Node's again and is not listed here.
+    pub imdb_here: bool,
 }
 
 pub struct Jobs {
@@ -516,7 +549,28 @@ impl Jobs {
                     &mut outside,
                 )
             }
+            "imdb-titles" => {
+                if !self.env.imdb_here || !plan.imdb_matching {
+                    return Ok("IMDb matching is off".into());
+                }
+                let year = self.core().zone.fields(now as i64).year;
+                (self.env.imdb)(year)
+            }
             _ => Err("no such job".into()),
+        }
+    }
+
+    /// server.ts "turned on, or missing 10 minutes after the start": on, and no index: builds one at once (a
+    /// job already running or waiting is left alone). Called after every settings reload.
+    pub fn imdb_wanted(&self) {
+        let dir = self
+            .env
+            .database
+            .parent()
+            .unwrap_or(std::path::Path::new("."));
+        if self.env.imdb_here && (self.env.plan)().imdb_matching && !dir.join("imdb.db").exists() {
+            self.core().run_now("imdb-titles");
+            self.poke();
         }
     }
 
@@ -532,7 +586,9 @@ impl Jobs {
             ("GET", "/jobs/list") => {
                 let core = self.core();
                 let report = core.integrity.as_ref().map(Report::to_json);
-                json!({ "items": core.list(), "integrity": report })
+                let mut items = core.list();
+                items.retain(|j| self.env.imdb_here || j["name"] != "imdb-titles");
+                json!({ "items": items, "integrity": report })
             }
             ("POST", "/jobs/turn") => {
                 let ticket = body.get("ticket").and_then(Value::as_u64)?;
@@ -807,6 +863,8 @@ mod tests {
             }),
             fetch: Box::new(|_| crate::poster_prefill::Fetched::Nothing),
             repair: Box::new(|_| Err("none".into())),
+            imdb: Box::new(|_| Err("none".into())),
+            imdb_here: false,
         };
         let jobs = Jobs::with_zone(env, Zone::utc());
         assert!(jobs.job("backup", false).unwrap().contains("checked"));
@@ -832,6 +890,8 @@ mod tests {
             plan: Box::new(Plan::default),
             fetch: Box::new(|_| crate::poster_prefill::Fetched::Nothing),
             repair: Box::new(|_| Err("none".into())),
+            imdb: Box::new(|_| Err("none".into())),
+            imdb_here: false,
         };
         let jobs = Jobs::with_zone(env, Zone::utc());
         let ask = |m: &str, p: &str, b: Value| jobs.answer_now(m, p, &b);
@@ -907,6 +967,8 @@ mod tests {
             plan: Box::new(Plan::default),
             fetch: Box::new(|_| crate::poster_prefill::Fetched::Nothing),
             repair: Box::new(|_| Err("none".into())),
+            imdb: Box::new(|_| Err("none".into())),
+            imdb_here: false,
         };
         let jobs = Jobs::with_zone(env, Zone::utc());
         let first = 101;
@@ -952,6 +1014,7 @@ mod tests {
             .collect();
         let mine: Vec<(String, String, i64)> = DEFS
             .iter()
+            .filter(|d| d.every_ms.is_none())
             .map(|d| (d.name.to_string(), d.label.to_string(), d.hour))
             .collect();
         assert_eq!(mine, defs);
@@ -996,5 +1059,73 @@ mod tests {
             let rust = &core.list()[index];
             assert_eq!(rust, &step["item"], "step {i}");
         }
+    }
+
+    #[test]
+    fn a_weekly_job_is_due_a_week_after_the_start_and_after_each_run() {
+        let mut core = core_at(Zone::utc(), T);
+        assert_eq!(due(&core, "imdb-titles"), "2025-12-29T10:00:00.000Z");
+        let item = core.list().into_iter().find(|j| j["name"] == "imdb-titles");
+        assert_eq!(item.unwrap()["schedule"], "every 10080 min");
+        assert_eq!(core.run_now("imdb-titles"), Some(true));
+        assert_eq!(core.run_now("imdb-titles"), Some(false), "waiting");
+        let index = DEFS.iter().position(|d| d.name == "imdb-titles").unwrap();
+        assert_eq!(core.next(T + 60_000, 0), Next::Run(index));
+        core.finish(index, T + 3 * 60_000, Outcome::Done("7 titles".into()));
+        assert_eq!(due(&core, "imdb-titles"), "2025-12-29T10:03:00.000Z");
+    }
+
+    #[test]
+    fn the_imdb_job_does_nothing_when_off_and_builds_when_on_and_missing() {
+        let dir = crate::db::test_folder().join(format!("pc-jobs-imdb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let on = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = on.clone();
+        let env = Env {
+            database: dir.join("database.db"),
+            plan: Box::new(move || Plan {
+                imdb_matching: flag.load(std::sync::atomic::Ordering::SeqCst),
+                ..Plan::default()
+            }),
+            fetch: Box::new(|_| crate::poster_prefill::Fetched::Nothing),
+            repair: Box::new(|_| Err("none".into())),
+            imdb: Box::new(|year| Ok(format!("built for {year}"))),
+            imdb_here: true,
+        };
+        let jobs = Jobs::with_zone(env, Zone::utc());
+        let queued = |jobs: &Jobs| {
+            let list = jobs.core().list();
+            list.iter().find(|j| j["name"] == "imdb-titles").unwrap()["queued"] == true
+        };
+        assert_eq!(
+            jobs.job("imdb-titles", false).unwrap(),
+            "IMDb matching is off"
+        );
+        jobs.imdb_wanted();
+        assert!(!queued(&jobs), "off: nothing is asked for");
+        on.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(
+            jobs.job("imdb-titles", false)
+                .unwrap()
+                .starts_with("built for 20")
+        );
+        std::fs::write(dir.join("imdb.db"), b"x").unwrap();
+        jobs.imdb_wanted();
+        assert!(!queued(&jobs), "there is an index");
+        std::fs::remove_file(dir.join("imdb.db")).unwrap();
+        jobs.imdb_wanted();
+        assert!(queued(&jobs), "on and missing");
+        // With RUST_LEAVE=imdb the job is not listed.
+        let (code, listed) = jobs.answer_now("GET", "/jobs/list", &json!({})).unwrap();
+        assert_eq!(code, 200);
+        assert!(
+            listed["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|j| j["name"] == "imdb-titles")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

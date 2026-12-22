@@ -905,3 +905,15 @@ IPv6 /64, a sign-in costs the same work whatever is stored, and what follows an 
 settings) is done also when the caller has hung up. `users.signInsEndedAt` (new column) ends an account's
 access tokens with its sign-ins. The end of the first set-up is remembered. Node's own routes do the same.
 Recorded again: accounts (71 cases), auth-login (22), auth-pairing (36), route-gate (1352), sign-in-page (19).
+
+2026-12-22: The IMDb index (`imdb.db`) is built by Rust once a week, in a process of its own (`portalcast
+imdb-build`, a job in jobs.rs), when IMDb matching is on. It replays 20 recorded builds of Node's; on purpose
+otherwise: an index without titles, or with less than half of the last one's, never replaces a good one.
+Names are written once instead of three times. Node closes its reader and runs its two matching jobs when told.
+`RUST_LEAVE=imdb` gives the build back.
+
+2026-12-22: Written and not used yet, each recorded from Node and read by an independent reviewer: the provider's
+lists (list_store, list_warm, list_catchup), the guide download, storing titles and people, the enrichment
+runs. The catalog keeper can run beside Node and only compare (`PORTALCAST_KEEPER=shadow`). The review found
+faults Node had too; corrected in both: a title that came and went could end a viewer's progress early, a match
+made by hand could be overwritten by a pass, and a TMDB that did not answer counted as "not found".
