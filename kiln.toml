@@ -67,6 +67,27 @@ run = [
 keep = ["node_modules"]
 key = ["package-lock.json"]
 
+# Time and memory of the M3U client in both programs, with 100,000 entries and a guide of 50 MB made up here
+# (scripts/bench/m3u-files.mjs): one JSON line a step in the job's log. By hand, never day to day.
+[platform.measure]
+needs = ["linux"]
+toolchains = ["rust", "node", "sqlite3-napi6"]
+path = ["${toolchain.node}/bin"]
+rustc_cache = true
+build = "cargo test --locked --profile measure --features measure --bin portalcast --no-run"
+test.host = [
+  "node scripts/bench/m3u-files.mjs",
+  "cargo test --locked --profile measure --features measure --bin portalcast provider_m3u::measure -- --nocapture",
+  "node --expose-gc --import tsx scripts/bench/m3u-node.ts",
+]
+[platform.measure.install]
+run = [
+  "npm ci --offline --ignore-scripts",
+  "node -e require('fs').cpSync(process.argv[1],'node_modules/sqlite3/build',{recursive:true}) ${toolchain.sqlite3-napi6}/build",
+]
+keep = ["node_modules"]
+key = ["package-lock.json"]
+
 # A new sqlite3 version needs its napi-v6 linux-x64 prebuild vaulted. Ask rumble.
 
 # The Rust server binary (Cargo.toml at the root, sources in rust/src). The warm target folder

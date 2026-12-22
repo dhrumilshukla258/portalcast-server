@@ -18,7 +18,7 @@ One portal account is one device: exactly one process asks it. `PORTALCAST_PROVI
 With `rust`:
 
 - **Never both, never back.** `assertAskedHere` makes the clients in Node refuse. What fails in Rust has failed. Node does not even open a connection to the portal (`rust/tests/both/two-processes.test.mjs`).
-- Stalker and Xtream only; an M3U profile stays in Node. Not with an outbound proxy or own certificates, nor when Node serves HTTPS itself: then Node asks.
+- Stalker and Xtream only; a playlist has `PORTALCAST_M3U` ([[skill-m3u-provider]]). Not with an outbound proxy or own certificates, nor when Node serves HTTPS itself: then Node asks.
 - Node tells Rust the profile (`/provider/switch`): `start` changes nothing when repeated, `admin` stops the old client first and lifts what failed before. Without a client (the MAC does not open, another server holds `provider.lock`) IPTV is offline, nobody asks, and it is tried again every minute.
 - Kept over a restart, by device: the token (`tokens`, `stalker_session`), the brake and an unfinished sign-in (`provider_sign_in`), the portal's pause (`provider_pause`). A sign-in is on the disk before its handshake goes out. The token row is never deleted, only replaced: some portals give no new token as long as the old session lives. A token without a readable note is renewed first, another device's is not used, and when the rows can't be read there is no client until they can.
 - Rust never asks more often than Node would, but for the cases listed in `rust/tests/cases/gen-provider-stalker.ts` (`more`).

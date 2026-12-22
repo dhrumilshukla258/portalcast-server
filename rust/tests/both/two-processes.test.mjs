@@ -4,6 +4,7 @@
 //   - Node opens no connection to a portal, whatever is done;
 //   - a portal sees one sign-in, over a restart too, and never a token it has replaced;
 //   - after a switch the old portal hears nothing more;
+//   - a playlist is downloaded once, by Rust too (PORTALCAST_M3U=rust);
 //   - killed in the middle of a sign-in, it does not sign in at the next start but when the wait is over;
 //   - it stops within eight seconds, even while a portal lets it wait for a sign-in.
 // Then the way there and back, Node -> Rust -> Node on one data folder, with a portal that gives no token as
@@ -103,6 +104,29 @@ async function portal(name) {
   return me;
 }
 
+/** A playlist's server: a channel, a film, and the guide the list names. */
+async function lists() {
+  const me = { name: "lists", asked: [], wrong: [] };
+  const time = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, "").slice(0, 14) + " +0000";
+  const server = http.createServer((req, res) => {
+    me.asked.push(req.url);
+    if (req.url === "/list.m3u" && req.headers.authorization !== `Basic ${Buffer.from("ann:a word").toString("base64")}`) me.wrong.push("the list without the account");
+    const files = {
+      "/list.m3u": `#EXTM3U url-tvg="${me.base}/guide.xml"\n#EXTINF:-1 tvg-id="one" group-title="News",Channel of lists\n${me.base}/live.ts\n#EXTINF:-1 group-title="Films",Film of lists\n${me.base}/film.mp4\n`,
+      "/guide.xml": `<tv><programme channel="one" start="${time(Date.now() - 600_000)}" stop="${time(Date.now() + 3600_000)}"><title>News of lists</title></programme></tv>`,
+      "/film.mp4": "the film of lists",
+    };
+    res.writeHead(files[req.url] ? 200 : 404).end(files[req.url]);
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  me.port = server.address().port;
+  me.base = `http://127.0.0.1:${me.port}`;
+  me.count = (url) => me.asked.filter((asked) => asked === url).length;
+  me.close = () => { server.closeAllConnections(); server.close(); };
+  me.config = { providerType: "m3u", m3uUrl: `http://ann:a%20word@127.0.0.1:${me.port}/list.m3u`, xmltvUrl: "", groups: [], tokens: [], playCensored: true };
+  return me;
+}
+
 // ---- the server --------------------------------------------------------------------------------
 const folders = [];
 let folder, waysOut, logFile;
@@ -134,7 +158,7 @@ async function start(asks = "rust") {
   const env = {
     PATH: process.env.PATH, HOME: folder, TMPDIR: folder,
     PORT: String(port), SQLITE_DB_PATH: path.join(folder, "data"), PORTALCAST_PUBLIC: path.join(folder, "public"),
-    PORTALCAST_NODE: process.execPath, PORTALCAST_NODE_ENTRY: NODE_ENTRY, PORTALCAST_PROVIDER: asks,
+    PORTALCAST_NODE: process.execPath, PORTALCAST_NODE_ENTRY: NODE_ENTRY, PORTALCAST_PROVIDER: asks, PORTALCAST_M3U: asks,
     NODE_OPTIONS: `--require ${path.join(import.meta.dirname, "ways-out.cjs")}`, PC_TEST_WAYS_OUT: waysOut,
     PORTAL_BACKGROUND_GAP_MS: "0", EPG_FETCH_BATCH_DELAY_MS: "0",
   };
@@ -253,6 +277,28 @@ async function viewerDoesAll(from) {
   return film;
 }
 
+/** A playlist in a portal's place: its channel, its film, its guide, each file downloaded once. */
+async function playlistPlays(from) {
+  await api("GET", "/api/v2/groups");
+  const [channel] = await api("GET", "/api/v2/channels");
+  assert.equal(channel.name, "Channel of lists");
+  const [group] = await api("GET", "/api/v2/refresh-movie-groups");
+  const films = await until("the playlist's film", async () => {
+    const page = await api("GET", `/api/v2/movies?category=${group.id}&page=1`);
+    return page.data?.length ? page.data : null;
+  });
+  assert.equal(films[0].name, "Film of lists");
+  const { js } = await api("GET", playLink(String(films[0].id)));
+  assert.equal(await api("GET", js.cmd), "the film of lists");
+  await api("POST", "/api/v2/refresh-epg");
+  await until("the playlist's guide", async () => JSON.stringify(await api("GET", "/api/v2/epg")).includes("News of lists"));
+  assert.equal((await api("GET", "/api/v2/expiry")).expiry, null);
+  const { needs, today } = await api("GET", "/api/admin/overview");
+  assert.equal(today.provider.askedBy, "rust");
+  assert.deepEqual(needs.providerNotes, []);
+  assert.deepEqual([from.count("/list.m3u"), from.count("/guide.xml")], [1, 1]);
+}
+
 /** The front door answered these itself, as on a real evening, and left none to Node: its own counts
  *  (left_to_node.rs), written when it stops. */
 function rustPlayed() {
@@ -285,8 +331,8 @@ const onNewInstall = (name, body) => test(name, { timeout: 120_000 }, async () =
 });
 
 onNewInstall("one side asks the portal, over everything a server does", async () => {
-  const [one, two] = [await portal("one"), await portal("two")];
-  portals.push(one, two);
+  const [one, two, list] = [await portal("one"), await portal("two"), await lists()];
+  portals.push(one, two, list);
   const nodeStaysAway = () => {
     const ways = fs.readFileSync(waysOut, "utf8").split("\n").filter(Boolean);
     const toPortals = ways.filter((way) => portals.some((p) => way.endsWith(`:${p.port}`)));
@@ -298,18 +344,24 @@ onNewInstall("one side asks the portal, over everything a server does", async ()
   };
 
   await start();
-  const ids = await setUp(one, two);
+  const ids = await setUp(one, two, list);
 
   await api("POST", `/api/profiles/${ids[0]}/activate`);
   await viewerDoesAll(one);
   assert.equal(one.count("handshake"), 1);
   assert.deepEqual(two.asked, [], "not its turn yet");
+  assert.deepEqual(list.asked, [], "nor the playlist's");
   allIsWell();
 
-  await api("POST", `/api/profiles/${ids[1]}/activate`);
+  await api("POST", `/api/profiles/${ids[2]}/activate`);
   // What was under way is answered; from then on the old portal hears nothing.
   await sleep(100);
   const before = one.asked.length;
+  await playlistPlays(list);
+  assert.equal(one.asked.length, before, "a playlist is there now");
+  allIsWell();
+
+  await api("POST", `/api/profiles/${ids[1]}/activate`);
   const film = await viewerDoesAll(two);
   assert.equal(one.asked.length, before, JSON.stringify(one.asked.slice(before)));
   assert.equal(two.count("handshake"), 1);

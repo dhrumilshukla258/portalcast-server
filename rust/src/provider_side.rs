@@ -2,7 +2,8 @@
 //! (src/providers/rust.ts). On with the start-up value `PORTALCAST_PROVIDER=rust` alone, which Node gets
 //! from here (`Asks`): never both, for one account is one device.
 //!
-//! - **Stalker and Xtream.** With an M3U profile, or none, Node goes on as it is: a playlist has no session.
+//! - **M3U apart.** A playlist has no session: it has a start-up value of its own, `PORTALCAST_M3U=rust`, and
+//!   needs no lock. With a profile of a kind that is not asked from here, or none, Node goes on as it is.
 //! - **There is no other way.** What fails here is not asked by Node instead. Without a client (the
 //!   profile does not open, another server holds the lock) the provider is "down", and nobody asks it.
 //! - Node says when the profile is there (`switch`), at the start and after an admin's action. The first
@@ -14,6 +15,7 @@ use crate::provider_door::{self, Answer, AskText, Door, Op, ProviderDoor};
 use crate::provider_downloads::Files;
 use crate::provider_http::Client;
 use crate::provider_json::quoted;
+use crate::provider_m3u::M3u;
 use crate::provider_pace::{Knobs, KnobsNow, SystemClock, Way, locked};
 use crate::provider_profile::{Defaults, Kept, Kind, Profile};
 use crate::provider_stalker::{Given, LinkAsk, ListAsk, Stalker, param_of};
@@ -34,35 +36,50 @@ const LOCK: &str = "provider.lock";
 /// Where Node writes a day as text (src/infra/providerDoor.ts).
 const DATE: &str = "/__front/date";
 
-/// Who asks the provider in this run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Asks {
-    Rust,
-    Node,
+/// What is asked from here in this run; Node asks the rest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Asks {
+    /// Stalker and Xtream.
+    pub accounts: bool,
+    pub playlists: bool,
 }
 
 impl Asks {
     /// Decided once. Node is told in its environment, so its own .env file has no say.
     pub fn at_start() -> Asks {
-        let is_wanted = Power::at_start().is_on();
+        let wanted = Asks {
+            accounts: Power::at_start().is_on(),
+            playlists: Power::for_playlists().is_on(),
+        };
         let is_direct = crate::upstream::environment_is_direct();
-        if is_wanted && !is_direct {
+        if is_direct {
+            return wanted;
+        }
+        if wanted.any() {
             crate::front::log(json!({
                 "event": "provider_left_to_node", "why": "an outbound proxy or own certificates are set",
             }));
         }
-        if is_wanted && is_direct {
-            Asks::Rust
-        } else {
-            Asks::Node
-        }
+        Asks::default()
     }
 
-    /// `PORTALCAST_PROVIDER` for Node (src/providers/askedHere.ts).
-    pub fn for_node(self) -> &'static str {
-        match self {
-            Asks::Rust => "rust",
-            Asks::Node => "node",
+    pub fn any(self) -> bool {
+        self.accounts || self.playlists
+    }
+
+    /// For Node's environment (src/providers/askedHere.ts).
+    pub fn for_node(self) -> [(&'static str, &'static str); 2] {
+        let side = |is_here: bool| if is_here { "rust" } else { "node" };
+        [
+            ("PORTALCAST_PROVIDER", side(self.accounts)),
+            ("PORTALCAST_M3U", side(self.playlists)),
+        ]
+    }
+
+    fn is_ours(self, kind: Kind) -> bool {
+        match kind {
+            Kind::Stalker | Kind::Xtream => self.accounts,
+            Kind::M3u => self.playlists,
         }
     }
 }
@@ -74,19 +91,25 @@ pub enum Now {
     Nobody,
     Stalker,
     Xtream,
-    /// An M3U profile, or none.
+    M3u,
+    /// A profile of a kind that Node asks, or none.
     Node,
 }
 
 pub struct Side {
+    asks: Asks,
     stalker: Stalker,
     xtream: Xtream,
+    m3u: M3u,
     kept: Arc<Kept>,
     files: Files,
+    /// To see whether a playlist's server is there.
+    playlist_server: Files,
+    knobs: KnobsNow,
     database: PathBuf,
     key: [u8; 32],
     now: Mutex<Now>,
-    /// Held as long as there is a client.
+    /// Held as long as there is a client with an account.
     lock: Mutex<Option<File>>,
     /// The file system can't lock: a second server would not be noticed.
     has_no_locks: AtomicBool,
@@ -114,17 +137,24 @@ fn knobs_of(security: Arc<Security>) -> KnobsNow {
 
 impl Side {
     /// Without a profile: it asks nobody until `switch`. `key`: opens the stored credentials.
-    pub fn new(database: PathBuf, key: [u8; 32], security: Arc<Security>) -> Arc<Side> {
+    pub fn new(database: PathBuf, key: [u8; 32], security: Arc<Security>, asks: Asks) -> Arc<Side> {
         let knobs = knobs_of(security);
         let client = Client::new(Arc::default());
         let wire = Arc::new(HttpWire::new(client, knobs.clone(), Power::at_start()));
         let kept = Arc::new(Kept::new(database.clone(), key));
         let clock = Arc::new(SystemClock::default());
+        let client = Client::new(Arc::default());
+        let playlists = HttpWire::new(client, knobs.clone(), Power::for_playlists());
+        let data = database.parent().map(PathBuf::from).unwrap_or_default();
         Arc::new(Side {
+            asks,
             stalker: Stalker::new(wire.clone(), clock.clone(), kept.clone(), knobs.clone()),
-            xtream: Xtream::new(wire, clock, kept.clone(), knobs),
+            xtream: Xtream::new(wire, clock.clone(), kept.clone(), knobs.clone()),
+            m3u: M3u::new(Arc::new(playlists), clock, data),
             kept,
             files: Files::new(Power::at_start()),
+            playlist_server: Files::new(Power::for_playlists()),
+            knobs,
             database,
             key,
             now: Mutex::new(Now::Nobody),
@@ -188,6 +218,7 @@ impl Side {
             // Never the old one.
             self.stalker.start(None);
             self.xtream.start(None);
+            self.m3u.start(None);
             *locked(&self.now) = Now::Nobody;
         }
         let why = taken.as_ref().err();
@@ -201,15 +232,17 @@ impl Side {
     fn take(&self, by_hand: bool, defaults: &Defaults, is_direct: bool) -> Result<Now, String> {
         let conn = crate::db::open(&self.database).map_err(|e| e.to_string())?;
         let is_direct = is_direct && crate::upstream::environment_is_direct();
-        let profile = Profile::active(&conn, &self.key, defaults, is_direct)?;
+        let is_ours = |kind| self.asks.is_ours(kind);
+        let profile = Profile::active(&conn, &self.key, defaults, is_direct, is_ours)?;
         drop(conn);
         let now = match profile.as_ref().map(|profile| profile.kind) {
             Some(Kind::Stalker) => Now::Stalker,
             Some(Kind::Xtream) => Now::Xtream,
-            Some(Kind::M3u) | None => Now::Node,
+            Some(Kind::M3u) => Now::M3u,
+            None => Now::Node,
         };
-        if now == Now::Node {
-            // Nobody is asked from here.
+        if matches!(now, Now::Node | Now::M3u) {
+            // No account is asked from here.
             *locked(&self.lock) = None;
             self.has_no_locks.store(false, Ordering::Release);
         } else {
@@ -218,10 +251,12 @@ impl Side {
         // Each takes only its own kind, and lets the other go.
         if by_hand {
             no_error(self.stalker.switch(profile.clone()))?;
-            self.xtream.switch(profile);
+            self.xtream.switch(profile.clone());
+            self.m3u.switch(profile);
         } else {
             no_error(self.stalker.start(profile.clone()))?;
-            self.xtream.start(profile);
+            self.xtream.start(profile.clone());
+            self.m3u.start(profile);
         }
         *locked(&self.now) = now;
         Ok(now)
@@ -231,13 +266,19 @@ impl Side {
     /// is to be kept is on the disk.
     pub async fn stop(&self) {
         self.xtream.hold();
+        self.m3u.start(None);
         self.stalker.stop(LAST_SIGN_IN_MS).await;
         self.kept.written(LAST_WRITES).await;
     }
 
     /// For Node's counts (`POST /__front/outbound`).
     pub fn outbound(&self) -> impl Iterator<Item = Value> {
-        let all = [self.stalker.counts().take(), self.xtream.counts().take()];
+        let all = [
+            self.stalker.counts(),
+            self.xtream.counts(),
+            self.m3u.counts(),
+        ];
+        let all = all.map(|counts| counts.take());
         all.into_iter().flatten()
     }
 
@@ -258,6 +299,7 @@ impl Side {
         let got = match self.now() {
             Now::Stalker => self.ask_stalker(op, &asked["args"], way).await,
             Now::Xtream => self.ask_xtream(op, &asked["args"], way).await,
+            Now::M3u => self.ask_m3u(op, &asked["args"]).await,
             Now::Nobody | Now::Node => Err(Trouble::Away),
         };
         match got {
@@ -289,6 +331,18 @@ impl Side {
                 self.xtream.counts().asked(NAME);
                 let home_network = account.may_reach_home();
                 self.files.knock(account.facts(), home_network).await
+            }
+            Now::M3u => {
+                let Some(list) = self.m3u.list() else {
+                    return false;
+                };
+                let Some((url, facts)) = list.server() else {
+                    return false;
+                };
+                self.m3u.counts().asked(NAME);
+                let home_network = (self.knobs)().home_network_streams;
+                let server = &self.playlist_server;
+                server.knock_at(&url, facts, home_network).await
             }
             Now::Nobody | Now::Node => false,
         }
@@ -329,7 +383,7 @@ impl Side {
             "idle" => Ok(plain(session.is_idle(ms_of(args)).to_string())),
             "pace" => {
                 let waits = self.stalker.sign_in_waits();
-                Ok(plain(self.pace_of(self.stalker.pace(), waits)))
+                Ok(plain(self.pace_of(self.stalker.pace(), waits, None)))
             }
             _ => Err(Trouble::Unreadable("no such question")),
         }
@@ -363,7 +417,37 @@ impl Side {
             "idle" => Ok(plain(account.is_idle(ms_of(args)).to_string())),
             "pace" => {
                 let waits = self.xtream.account_waits();
-                Ok(plain(self.pace_of(self.xtream.pace(), waits)))
+                Ok(plain(self.pace_of(self.xtream.pace(), waits, None)))
+            }
+            _ => Err(Trouble::Unreadable("no such question")),
+        }
+    }
+
+    async fn ask_m3u(&self, op: &str, args: &Value) -> Result<Given, Trouble> {
+        let list = self.m3u.list().ok_or(Trouble::Switched)?;
+        let text = |name: &str| args[name].as_str().unwrap_or_default();
+        match op {
+            "movies" => list.movies(TitleAsk::from_args(args)).await,
+            "series" => list.series(TitleAsk::from_args(args)).await,
+            "movie_link" => list.movie_link(LinkAsk::from_args(args)).await,
+            "series_link" => list.series_link(LinkAsk::from_args(args)).await,
+            "channel_groups" => list.channel_groups().await,
+            "channels" => list.channels().await,
+            "movie_groups" => list.movie_groups().await,
+            "series_groups" => list.series_groups().await,
+            "epg" => list.guide(text("id")).await,
+            "channel_link" => Ok(list.channel_link(text("cmd"))),
+            "vod_link" => Ok(list.command_link(text("cmd"))),
+            "expiry" => Ok(list.expiry()),
+            "token" => Ok(list.token()),
+            "forget" => {
+                list.forget();
+                Ok(plain("null".into()))
+            }
+            "idle" => Ok(plain(list.is_idle(ms_of(args)).to_string())),
+            "pace" => {
+                let [playlist, guide] = list.waits();
+                Ok(plain(self.pace_of(Vec::new(), playlist, guide)))
             }
             _ => Err(Trouble::Unreadable("no such question")),
         }
@@ -380,16 +464,18 @@ impl Side {
         self.files.file(&session, asked).await
     }
 
-    /// For Admin's overview: `{portals, signIn, hasNoLocks}`. `portals` as portalPaceState gives it;
+    /// For Admin's overview: `{portals, signIn, guide, hasNoLocks}`. `portals` as portalPaceState gives it;
     /// `signIn`: `{forMs, why}` while a failed sign-in is waited out, for then nobody should go back to
-    /// Node, which knows nothing of it.
-    fn pace_of(&self, portals: Vec<(u64, u64, u32)>, waits: Option<(u64, &'static str)>) -> String {
+    /// Node, which knows nothing of it. For a playlist: its download, and `guide` that of the guide.
+    fn pace_of(&self, portals: Vec<(u64, u64, u32)>, sign_in: Waits, guide: Waits) -> String {
+        let waits = |waits: Waits| waits.map(|(ms, why)| json!({ "forMs": ms, "why": why }));
         let portals = portals.iter().map(|(gap, paused, strikes)| {
             json!({ "gapMs": gap, "pausedForMs": paused, "strikes": strikes })
         });
         json!({
             "portals": portals.collect::<Vec<_>>(),
-            "signIn": waits.map(|(ms, why)| json!({ "forMs": ms, "why": why })),
+            "signIn": waits(sign_in),
+            "guide": waits(guide),
             "hasNoLocks": self.has_no_locks.load(Ordering::Acquire),
         })
         .to_string()
@@ -412,11 +498,14 @@ impl Side {
                 Some(Ok(json!({ "url": url })))
             }
             // As liveCalls.ts: the live route knows what to do.
-            (Now::Xtream, _) => Some(Err("409 the provider is no portal".into())),
+            (Now::Xtream | Now::M3u, _) => Some(Err("409 the provider is no portal".into())),
             _ => Some(Err("the provider is not asked now".into())),
         }
     }
 }
+
+/// For how long something that failed is not tried again, and why.
+type Waits = Option<(u64, &'static str)>;
 
 fn no_error(why: Option<String>) -> Result<(), String> {
     why.map_or(Ok(()), Err)
@@ -473,6 +562,7 @@ impl<C: AskText> ProviderDoor for Doors<C> {
                 Answer::Ok(provider_door::Given { json, slot: None })
             }
             (Now::Xtream, _) => side.xtream.ask_provider(op, args).await,
+            (Now::M3u, _) => side.m3u.ask_provider(op, args).await,
         }
     }
 }

@@ -8,7 +8,7 @@ import { initialConfig, loadActiveProfileFromDB } from "@/config/server";
 import { logger } from "@/infra/logger";
 import { scopeProvider } from "@/providers/profileIds";
 import { activeSlot } from "@/config/profileSlots";
-import { askedByRust } from "@/providers/askedHere";
+import { askedByRust, playlistsByRust } from "@/providers/askedHere";
 import { isRustKind, RustProvider, takeProfile } from "@/providers/rust";
 import { providerIsMissing } from "@/services/portalHealth";
 
@@ -37,14 +37,15 @@ class ServerManager {
    *  `databaseIsOpen`: false only while the modules load; the stored session is read by server.ts's call. */
   initProvider(databaseIsOpen = true) {
     this.provider?.close?.();
-    if (askedByRust && isRustKind()) {
+    // The portal's client is always there: whoever comes now, it lets the profile of before go.
+    stalkerApi.stopWatchdog();
+    stalkerApi.clearCache();
+    if (isRustKind()) {
       this.slot = activeSlot();
       this.provider = new RustProvider(this.slot);
       logger.info("Initialized the provider: the front door asks it");
       return;
     }
-    stalkerApi.stopWatchdog();
-    stalkerApi.clearCache();
 
     if (initialConfig.providerType === "m3u") {
       this.provider = new M3uProvider();
@@ -63,19 +64,20 @@ class ServerManager {
   }
 
   /**
-   * The front door takes the active profile, when it is the side that asks. Without a client there the
+   * The front door takes the active profile, or hears that it is none of its own. Without a client there the
    * provider counts as offline, and the front door is told again every minute; that asks the provider
    * nothing. Of two calls at once the later one's answer counts.
    */
   async tellFrontDoor(reason: "start" | "admin"): Promise<void> {
-    if (!askedByRust) return;
+    if (!askedByRust && !playlistsByRust) return;
     if (this.again) clearTimeout(this.again);
     this.again = null;
     const mine = ++this.told;
     const why = await takeProfile(reason);
     if (mine !== this.told) return;
-    this.missing = why;
-    providerIsMissing(why !== null);
+    // A profile this process asks for itself has its client here, whatever the front door says.
+    this.missing = isRustKind() ? why : null;
+    providerIsMissing(this.missing !== null);
     if (why === null) return;
     logger.error(`[provider] the front door has no client for the active profile: ${why}. Nobody asks the provider until it has; tried again in a minute`);
     this.again = setTimeout(() => void this.tellFrontDoor("start"), 60_000);

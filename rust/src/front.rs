@@ -218,17 +218,19 @@ async fn serve() -> ExitCode {
     // Before Node: it says which profile there is while it starts.
     let asks = match secret.get() {
         Some(_) => crate::provider_side::Asks::at_start(),
-        None => crate::provider_side::Asks::Node,
+        None => crate::provider_side::Asks::default(),
     };
-    log(serde_json::json!({ "event": "provider_asked_by", "side": asks.for_node() }));
-    let provider = secret
-        .get()
-        .filter(|_| asks == crate::provider_side::Asks::Rust);
+    let [(_, accounts), (_, playlists)] = asks.for_node();
+    log(
+        serde_json::json!({ "event": "provider_asked_by", "side": accounts, "playlists": playlists }),
+    );
+    let provider = secret.get().filter(|_| asks.any());
     let provider = provider.map(|secret| {
         crate::provider_side::Side::new(
             crate::db::database_path(),
             secret.encryption_key(),
             security.clone(),
+            asks,
         )
     });
     // Without a secret nobody could sign in on it here.
@@ -443,7 +445,8 @@ async fn serve() -> ExitCode {
     };
     let last = security.clone();
     let last = move || last.flush();
-    let node_has = if let Some(provider) = &provider {
+    // A playlist has no session that would have to be kept.
+    let node_has = if let Some(provider) = provider.as_ref().filter(|_| asks.accounts) {
         // Before Node goes, whose questions to the provider fail from here on: the provider's session and
         // the last events.
         let last = tokio::task::spawn_blocking(last);
@@ -3098,7 +3101,7 @@ fn start_node(
         .arg(node_entry())
         .env("PORTALCAST_FRONT_TOKEN", token)
         // Always spelled out: Node's .env file adds what is missing, and must not decide this.
-        .env("PORTALCAST_PROVIDER", asks.for_node())
+        .envs(asks.for_node())
         // Who holds the live connection (src/services/SocketService.ts).
         .env("PORTALCAST_LIVE", side(here.live))
         // Who runs the nightly jobs (src/services/jobsRust.ts).

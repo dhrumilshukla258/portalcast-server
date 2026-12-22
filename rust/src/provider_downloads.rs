@@ -112,12 +112,17 @@ impl Files {
         let Ok(url) = Url::parse(&format!("{}/", facts.base)) else {
             return false;
         };
+        self.knock_at(&url, facts, home_network).await
+    }
+
+    /// The same at another address: a playlist's server.
+    pub async fn knock_at(&self, url: &Url, facts: &Facts, home_network: bool) -> bool {
         if !self.power.is_on() {
             return false;
         }
         let ask = Ask {
             method: Method::GET,
-            url: &url,
+            url,
             headers: HeaderMap::new(),
             body: None,
             reach: Reach::Relay { home_network },

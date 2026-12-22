@@ -22,6 +22,10 @@ path = "rust/src/main.rs"
 name = "front"
 path = "rust/tests/front.rs"
 
+[features]
+# Tests that print time and memory with large made-up files (kiln platform `measure`); nothing in the program.
+measure = []
+
 [dependencies]
 tokio = { version = "1.54", features = [
   "rt-multi-thread",
@@ -77,3 +81,12 @@ debug = false
 [profile.dev.package."*"]
 debug = false
 opt-level = 2
+
+# As fast as the shipped program, but for what makes that build slow: for the measuring tests.
+[profile.measure]
+inherits = "release"
+lto = false
+codegen-units = 16
+debug = false
+split-debuginfo = "off"
+strip = false

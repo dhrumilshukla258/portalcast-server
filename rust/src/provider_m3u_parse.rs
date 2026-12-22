@@ -13,8 +13,6 @@
 //! Otherwise than Node: half a surrogate pair, left when a name of more than 300 characters is cut, is
 //! U+FFFD in the name. Its id is made with the half.
 
-#![allow(dead_code)] // provider_m3u.rs will use it
-
 use crate::provider_json::{entries, is_list, members, quoted};
 use crate::provider_values::template;
 use crate::settings::js_trim;

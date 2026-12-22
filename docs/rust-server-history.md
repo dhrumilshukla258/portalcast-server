@@ -886,3 +886,8 @@ device's is left alone, and when the rows can't be read there is no client until
 logged (`provider_session_renewed`). Rehearsed: Node, Rust, Node again on one data folder, with a portal
 that gives no token while the old session lives. The wave of nightly jobs, online lists and the live
 connection was reviewed and passed the rehearsal and a clean start of both programs (kiln 2050, 2054).
+
+2026-12-22: M3U playlists can be downloaded and answered by Rust, with a start-up value of their own
+(`PORTALCAST_M3U=rust`, off). No lock, no session, the same library file on both sides. Admin says when a
+failed download is waited out. kiln platform `measure` compares time and memory of both programs with
+100,000 entries and a 50 MB guide.

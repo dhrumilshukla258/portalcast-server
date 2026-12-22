@@ -11,8 +11,6 @@
 //! Better than Node on purpose (`rust` in the recording): an element that closes itself (`<programme …/>`)
 //! does not take the next one's title and place. Half a surrogate pair is U+FFFD. And what never ends really is dropped.
 
-#![allow(dead_code)] // provider_m3u.rs will use it
-
 use crate::provider_m3u_parse::{Cut, Span, Text, is_space, is_word, piece};
 use crate::provider_xtream::days_to;
 use crate::settings::js_trim;

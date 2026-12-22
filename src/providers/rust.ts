@@ -3,7 +3,7 @@
 // provider. One portal account is one device, so there is no way back from here to stalker.ts or
 // xtream-client.ts: what fails in Rust has failed.
 //
-// Stalker and Xtream only; an M3U playlist has no session and stays with m3u/provider.ts. The answers
+// Stalker and Xtream go together; M3U playlists have a start-up value of their own (askedHere.ts). The answers
 // have this profile's ids already (profileIds.ts is not put around this one).
 
 import { initialConfig, providerDefaults } from "@/config/server";
@@ -12,6 +12,7 @@ import { frontDoorCall, frontDoorStream } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 import { reasonOf } from "@/infra/logSafe";
 import { upstreamFacts } from "@/infra/upstreamGuard";
+import { askedByRust, playlistsByRust } from "@/providers/askedHere";
 import type { IProvider } from "@/providers/Provider";
 import { isBackground, type PortalPace } from "@/services/portalPace";
 
@@ -19,13 +20,18 @@ import { isBackground, type PortalPace } from "@/services/portalPace";
 const ASK_MS = 6 * 3600_000;
 const SWITCH_MS = 30_000;
 
-/** Which providers Rust asks, when it asks at all. */
-export const isRustKind = (): boolean => initialConfig.providerType !== "m3u";
+const isPlaylist = (): boolean => initialConfig.providerType === "m3u";
+/** Whether the front door asks the active profile's provider. */
+export const isRustKind = (): boolean => (isPlaylist() ? playlistsByRust : askedByRust);
 
-/** What Admin's overview shows of the side that asks. `signIn`: a failed sign-in is waited out. */
+type Wait = { forMs: number; why: "refused" | "blocked" | "away" } | null;
+
+/** What Admin's overview shows of the side that asks. `signIn`: a failed sign-in is waited out; for a playlist
+ *  a failed download, and `guide` the same for its guide. */
 export interface RustPace {
   portals: PortalPace[];
-  signIn: { forMs: number; why: "refused" | "blocked" | "away" } | null;
+  signIn: Wait;
+  guide?: Wait;
   /** The data folder can't lock files: a second server on it would not be noticed. */
   hasNoLocks: boolean;
 }
@@ -41,6 +47,8 @@ function failure({ down, failed, paused }: { down?: boolean; failed?: number | n
 const listArgs = ({ category, page, movieId, seasonId, episodeId, search, sort }: any) => ({ category, page, movieId, seasonId, episodeId, search, sort });
 
 export class RustProvider implements IProvider {
+  /** A playlist's guide is in the front door's memory: fetching it needs no pauses. */
+  readonly localGuide = isPlaylist();
   /** `slot`: the id range of the profile it is for (config/profileSlots.ts). */
   constructor(private readonly slot: number, private readonly call: typeof frontDoorCall = frontDoorCall) {}
 
@@ -108,8 +116,16 @@ const minutes = (ms: number) => { const n = Math.max(1, Math.ceil(ms / 60_000));
 const WAITS_BECAUSE = { refused: "it refused the account", blocked: "it says that the account is blocked", away: "it could not be reached" };
 
 /** What an admin has to know before anything is restarted or switched back, in plain words. */
-export function providerNotes(pace: RustPace, missing: string | null): string[] {
+export function providerNotes(pace: RustPace, missing: string | null, ofPlaylist = isPlaylist()): string[] {
   const notes: string[] = [];
+  if (ofPlaylist) {
+    const said = { refused: "its server refuses it", blocked: "its server refuses it", away: "it could not be downloaded" };
+    if (missing) notes.push(`Nobody downloads the playlist: ${missing}`);
+    for (const [what, wait] of [["playlist", pace.signIn], ["guide", pace.guide]] as const) {
+      if (wait) notes.push(`The ${what} is tried again in ${minutes(wait.forMs)}: ${said[wait.why]}. What was there before stays`);
+    }
+    return notes;
+  }
   if (missing) notes.push(`Nobody asks the provider: ${missing}`);
   if (pace.signIn) notes.push(`Signing in to the provider waits ${minutes(pace.signIn.forMs)}: ${WAITS_BECAUSE[pace.signIn.why]}. Don't change which side asks it until then`);
   const paused = Math.max(0, ...pace.portals.map((p) => p.pausedForMs));

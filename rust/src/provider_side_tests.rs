@@ -53,8 +53,20 @@ impl Drop for Folder {
 }
 
 fn side_on(database: &Path) -> Arc<Side> {
+    let asks = Asks {
+        accounts: true,
+        playlists: false,
+    };
+    side_asking(database, asks)
+}
+
+fn side_asking(database: &Path, asks: Asks) -> Arc<Side> {
     let security = Arc::new(Security::new(Settings::defaults()));
-    Side::new(database.to_path_buf(), KEY, security)
+    Side::new(database.to_path_buf(), KEY, security, asks)
+}
+
+fn playlist() -> Value {
+    json!({ "providerType": "m3u", "m3uUrl": "http://x.invalid/a" })
 }
 
 fn portal(mac: &str) -> Value {
@@ -214,6 +226,47 @@ async fn the_lock_is_for_those_who_ask() {
     std::fs::create_dir(folder.0.join(LOCK)).unwrap();
     let why = first.switch(true, Value::Null, true).await.unwrap_err();
     assert!(why.starts_with("provider.lock in the data folder"), "{why}");
+}
+
+/// Playlists alone: a profile with an account is Node's, whatever is wrong with it, and there is no lock.
+#[tokio::test]
+async fn playlists_move_alone() {
+    let folder = Folder::new();
+    let asks = Asks {
+        accounts: false,
+        playlists: true,
+    };
+    let side = side_asking(&folder.database(), asks);
+    folder.has(&portal("enc:damaged"));
+    assert_eq!(side.switch(false, Value::Null, false).await, Ok(Now::Node));
+    folder.has(&playlist());
+    assert!(side.switch(true, Value::Null, false).await.is_err());
+    assert_eq!(side.switch(true, Value::Null, true).await, Ok(Now::M3u));
+    assert!(!folder.0.join(LOCK).exists());
+    // The wire is off, so the list can't be had: that is waited out, and Admin is told.
+    assert_eq!(says(&side, "channels").await, DOWN);
+    let pace: Value = serde_json::from_str(&says(&side, "pace").await).unwrap();
+    assert_eq!(pace["ok"]["signIn"]["why"], "away");
+    assert_eq!(pace["ok"]["guide"], Value::Null);
+    assert_eq!(says(&side, "expiry").await, r#"{"ok":null,"slot":0}"#);
+    assert_eq!(says(&side, "alive").await, r#"{"ok":false,"slot":0}"#);
+    let message = json!({ "cmd": "x" });
+    let live = side.live_call("/__front/channel-link", &message).await;
+    assert!(live.unwrap().unwrap_err().starts_with("409"));
+    // Rust's own routes ask here too; TMDB is Node's to ask.
+    let node = Node::default();
+    let doors = Doors {
+        node: Door(node.clone()),
+        side: Some(side.clone()),
+    };
+    let answer = doors.ask_provider(Op::Movies, json!({})).await;
+    assert!(matches!(answer, Answer::Down));
+    assert!(locked(&node.0).is_empty());
+    folder.has(&xtream());
+    assert_eq!(side.switch(true, Value::Null, true).await, Ok(Now::Node));
+    assert!(side.m3u.list().is_none());
+    doors.ask_provider(Op::Movies, json!({})).await;
+    assert_eq!(locked(&node.0).len(), 1);
 }
 
 #[derive(Clone, Default)]

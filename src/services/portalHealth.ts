@@ -13,7 +13,6 @@ import { portalContact } from "@/services/outboundTraffic";
 import axios from "axios";
 import { initialConfig } from "@/config/server";
 import { logger } from "@/infra/logger";
-import { askedByRust } from "@/providers/askedHere";
 import { isRustKind, providerAnswers } from "@/providers/rust";
 
 const EVERY_MS = 60_000;
@@ -74,7 +73,7 @@ async function check(): Promise<void> {
   let ok = false;
   try {
     // The front door asks the provider, for this too.
-    if (askedByRust && isRustKind()) ok = await providerAnswers();
+    if (isRustKind()) ok = await providerAnswers();
     else {
       await axios
         .get(base, { timeout: TIMEOUT_MS, maxRedirects: 0, validateStatus: () => true, responseType: "stream", countAs: "portal health" } as any)

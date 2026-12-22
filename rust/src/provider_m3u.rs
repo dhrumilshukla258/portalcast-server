@@ -14,14 +14,13 @@
 //!   requests. It may say nothing for two minutes, in the middle too, where Node waits for ever.
 //! - **Links hold the account.** The one in the address (`http://user:password@…`) goes to that host as
 //!   `Authorization` and nowhere else. No Debug, and the log has numbers and reasons only.
-//! - It has no session: a second download disturbs nobody. It can move to Rust and back at any time.
+//! - It has no session: a second download disturbs nobody. So it has a start-up value of its own
+//!   (`PORTALCAST_M3U=rust`, provider_side.rs), and can move to Rust and back at any time.
 //!
 //! Otherwise than Node:
 //! - The same profile saved again keeps its library and guide; only the waits end.
 //! - Only gzip is asked for, and recognised by the file's first bytes, whatever the headers say.
 //! - `data:` links are not read.
-
-#![allow(dead_code)] // connected in the next step
 
 use crate::provider_brake::{Brake, Failure};
 use crate::provider_counts::Counts;
@@ -891,9 +890,19 @@ impl List {
         asked.is_none_or(|at| now.saturating_sub(at) > ms)
     }
 
-    /// For how long the playlist is not downloaded, and why (`Brake::left`).
-    pub fn waits(&self) -> Option<(u64, &'static str)> {
-        self.state().brake.left(self.parts.clock.now())
+    /// For how long the playlist and the guide are not downloaded, and why (`Brake::left`).
+    pub fn waits(&self) -> [Option<(u64, &'static str)>; 2] {
+        let (state, now) = (self.state(), self.parts.clock.now());
+        [state.brake.left(now), state.guide_brake.left(now)]
+    }
+
+    /// The first page of the playlist's server, and what may be asked for from here.
+    pub fn server(&self) -> Option<(Url, &Facts)> {
+        let url = Url::parse(&self.profile.m3u_url).ok()?.join("/").ok()?;
+        let mut url = Some(url).filter(|url| url.has_host())?;
+        url.set_username("").ok()?;
+        url.set_password(None).ok()?;
+        Some((url, &self.facts))
     }
 
     pub fn token(&self) -> Given {
@@ -1015,3 +1024,7 @@ fn log_failure(event: &str, why: NoFile, wait: Option<u64>) {
 #[cfg(test)]
 #[path = "provider_m3u_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "measure"))]
+#[path = "provider_m3u_measure.rs"]
+mod measure;

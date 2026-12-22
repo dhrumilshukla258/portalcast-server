@@ -166,12 +166,13 @@ impl Profile {
         let needed = |name: &str| -> Result<String, String> {
             field(name)?.ok_or(format!("the profile has no {name}"))
         };
-        let kind = match field("providerType")?.as_deref() {
-            Some("xtream") => Kind::Xtream,
-            Some("m3u") => Kind::M3u,
-            _ => Kind::Stalker,
-        };
+        let kind = kind_in(config, defaults);
         let is_portal = kind == Kind::Stalker;
+        // A playlist has its own links.
+        let of_server = |name: &str| match kind {
+            Kind::M3u => Ok(field(name)?.unwrap_or_default()),
+            _ => needed(name),
+        };
         let of_portal = |name: &str| match is_portal {
             true => needed(name),
             false => Ok(String::new()),
@@ -190,8 +191,8 @@ impl Profile {
             id,
             slot,
             kind,
-            hostname: needed("hostname")?,
-            port: needed("port")?,
+            hostname: of_server("hostname")?,
+            port: of_server("port")?,
             context_path: of_portal("contextPath")?,
             mac: of_portal("mac")?,
             stb_type: of_portal("stbType")?,
@@ -212,7 +213,8 @@ impl Profile {
         Ok(profile)
     }
 
-    /// The active profile. Ok(None): there is none, or it names no provider yet. Err: no client may be
+    /// The active profile. Ok(None): there is none, it names no provider yet, or it is of a kind that is
+    /// not asked from here (`is_ours`), whose fields are not looked at. Err: no client may be
     /// made of it (a field that does not open or is missing; no id range yet, which Node gives,
     /// profileSlots.ts slotFor; the database). `is_direct`: `upstream::environment_is_direct` and Node's
     /// own word (`Facts::direct`).
@@ -221,6 +223,7 @@ impl Profile {
         key: &[u8; 32],
         defaults: &Defaults,
         is_direct: bool,
+        is_ours: impl Fn(Kind) -> bool,
     ) -> Result<Option<Profile>, String> {
         let said = |error: rusqlite::Error| error.to_string();
         let row = conn
@@ -241,22 +244,34 @@ impl Profile {
         if let Value::String(text) = &config {
             config = serde_json::from_str(text).map_err(|e| e.to_string())?;
         }
+        let kind = kind_in(&config, defaults);
+        if !is_ours(kind) {
+            return Ok(None);
+        }
         let is_named = |name: Option<&Value>| {
             name.is_some_and(|host| host.as_str().is_some_and(|h| !h.is_empty() && h != NO_HOST))
         };
         let host = config
             .get("hostname")
             .or_else(|| defaults.0.get("hostname"));
-        if config.get("providerType").and_then(Value::as_str) != Some("m3u") && !is_named(host) {
+        if kind != Kind::M3u && !is_named(host) {
             return Ok(None);
         }
         let slot = slot.ok_or("the profile has no id range yet")?;
-        let is_m3u = config.get("providerType").and_then(Value::as_str) == Some("m3u");
-        // Not for an M3U profile: Node asks for that one.
-        if !is_direct && !is_m3u {
+        if !is_direct {
             return Err("this server does not connect to the internet directly".into());
         }
         Profile::from_config((id, slot, is_direct), &config, key, defaults).map(Some)
+    }
+}
+
+fn kind_in(config: &Value, defaults: &Defaults) -> Kind {
+    let kind = config.get("providerType");
+    let kind = kind.or_else(|| defaults.0.get("providerType"));
+    match kind.and_then(Value::as_str) {
+        Some("xtream") => Kind::Xtream,
+        Some("m3u") => Kind::M3u,
+        _ => Kind::Stalker,
     }
 }
 
@@ -644,7 +659,7 @@ mod tests {
     }
 
     fn active(conn: &Connection) -> Result<Option<Profile>, String> {
-        Profile::active(conn, &KEY, &Defaults::default(), true)
+        Profile::active(conn, &KEY, &Defaults::default(), true, |_| true)
     }
 
     fn portal() -> Value {
@@ -688,7 +703,7 @@ mod tests {
         let conn = database();
         let refused = |config: &Value, is_direct: bool| {
             put(&conn, 1, config);
-            let got = Profile::active(&conn, &KEY, &Defaults::default(), is_direct);
+            let got = Profile::active(&conn, &KEY, &Defaults::default(), is_direct, |_| true);
             got.err().unwrap_or_default()
         };
         let mut config = portal();
@@ -711,7 +726,7 @@ mod tests {
         assert_eq!(refused(&config, true), "the profile has no stbType");
         let defaults =
             Defaults::from_json(json!({ "stbType": "MAG322", "mac": "00:1A:79:00:00:07" }));
-        let profile = Profile::active(&conn, &KEY, &defaults, true)
+        let profile = Profile::active(&conn, &KEY, &defaults, true, |_| true)
             .unwrap()
             .unwrap();
         assert_eq!(profile.stb_type, "MAG322");
@@ -719,11 +734,36 @@ mod tests {
         // But for the MAC: Node's may be another portal's device.
         config.as_object_mut().unwrap().remove("mac");
         put(&conn, 1, &config);
-        let got = Profile::active(&conn, &KEY, &defaults, true);
+        let got = Profile::active(&conn, &KEY, &defaults, true, |_| true);
         assert_eq!(got.err().unwrap(), "the profile has no mac");
         // One that names no provider yet is none, and no error.
         put(&conn, 1, &json!({ "hostname": NO_HOST }));
         assert!(active(&conn).unwrap().is_none());
+    }
+
+    /// A playlist's links are opened; a profile Node asks for is not even read.
+    #[test]
+    fn a_playlist_has_links_of_its_own() {
+        let conn = database();
+        let link = "http://ann:word@lists.invalid/get.php";
+        let mut config = json!({
+            "providerType": "m3u", "m3uUrl": format!("enc:{}", encrypt(&KEY, &format!(" {link} "))),
+            "xmltvUrl": "https://guide.invalid/a.xml",
+        });
+        put(&conn, 1, &config);
+        let profile = active(&conn).unwrap().unwrap();
+        assert_eq!((profile.kind, &*profile.m3u_url), (Kind::M3u, link));
+        let facts = profile.facts();
+        let provider = facts.provider.unwrap();
+        assert_eq!((&*provider.host, provider.port), ("lists.invalid", 80));
+        let guide = facts.guide.unwrap();
+        assert_eq!((&*guide.host, guide.port), ("guide.invalid", 443));
+        config["m3uUrl"] = format!("enc:{}", encrypt(&[8; 32], link)).into();
+        put(&conn, 1, &config);
+        assert_eq!(active(&conn).err().unwrap(), "m3uUrl does not open");
+        let is_ours = |kind| kind != Kind::M3u;
+        let got = Profile::active(&conn, &KEY, &Defaults::default(), false, is_ours);
+        assert!(got.unwrap().is_none());
     }
 
     /// Recorded from Node: createHash("sha256").update(JSON.stringify(parts)).

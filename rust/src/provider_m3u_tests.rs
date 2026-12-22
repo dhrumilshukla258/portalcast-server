@@ -264,6 +264,9 @@ async fn the_account_is_a_header() {
     let mut headers: Vec<_> = headers.map(|(name, value)| json!([name, value])).collect();
     headers.sort_by_key(ToString::to_string);
     assert_eq!(Value::from(headers), wire["headers"]);
+    // Whether the server is there is asked without it.
+    let list = world.list();
+    assert_eq!(list.server().unwrap().0.as_str(), "http://lists.invalid/");
     let coding = ask.headers.iter().find(|(n, _)| *n == "Accept-Encoding");
     assert_eq!(coding.unwrap().1, "gzip");
     // What cannot be asked for from here is a failure, and nobody is asked.
@@ -280,12 +283,12 @@ async fn a_switch_ends_what_was_under_way() {
     let world = World::new("switch", &json!({}), 0, &at(LIST, json!({ "status": 404 })));
     let old = world.list();
     assert!(old.channels().await.is_err());
-    assert_eq!(old.waits(), Some((30_000, "refused")));
+    assert_eq!(old.waits(), [Some((30_000, "refused")), None]);
     let mut again = world.profile.clone();
     again.slot = 3;
     world.m3u.switch(Some(again));
     assert!(Arc::ptr_eq(&old, &world.list()));
-    assert_eq!((old.waits(), old.slot()), (None, 3));
+    assert_eq!((old.waits(), old.slot()), ([None, None], 3));
 
     let (pipe, pieces) = mpsc::channel(1);
     let download = Download {
@@ -342,7 +345,7 @@ async fn a_file_has_its_limits() {
     let page = json!({ "text": ONE, "coding": "br" });
     let world = World::new("coding", &json!({}), 0, &at(LIST, page));
     assert!(world.list().channels().await.is_err());
-    assert_eq!(world.list().waits(), Some((30_000, "away")));
+    assert_eq!(world.list().waits(), [Some((30_000, "away")), None]);
 }
 
 /// Nobody has to ask: an open list is looked at every hour.
