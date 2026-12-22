@@ -141,6 +141,11 @@ fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.sync_all()
 }
 
+/// Removes a file `write_file` made that no row names.
+pub fn discard(folder: &Path, id: &str, name: &str) {
+    let _ = fs::remove_file(folder.join(id).join(name));
+}
+
 /// Removes a title's files of one kind, but for `keep`. One that cannot be removed stays: nothing names it.
 pub fn sweep(folder: &Path, id: &str, kind: ArtKind, keep: Option<&str>) {
     if !is_title_id(id) {
@@ -267,13 +272,7 @@ fn write_row(
 
 /// customArt.ts setCustomArt, the rows: the title and its other versions show the file `name` and keep it. In a
 /// transaction that writes.
-pub fn point(
-    c: &Connection,
-    id: &str,
-    kind: ArtKind,
-    name: &str,
-    now: u64,
-) -> Result<(), Refused> {
+pub fn point(c: &Connection, id: &str, kind: ArtKind, name: &str, now: u64) -> Result<(), Refused> {
     let titles = versions(c, id)?;
     if titles.is_empty() {
         return Err(Refused::new(404, "Unknown title"));
@@ -509,7 +508,12 @@ pub(crate) mod tests {
         assert_eq!(write(JPG).unwrap(), "poster.5.jpg");
         assert_eq!(write(PNG).unwrap(), "poster.6.png");
         write_file(&folder.0, "movie_1", ArtKind::Logo, PNG, 5).unwrap();
-        for bytes in [&b"GIF89a and more than that"[..], b"<svg>", b"", b"BM and more than that"] {
+        for bytes in [
+            &b"GIF89a and more than that"[..],
+            b"<svg>",
+            b"",
+            b"BM and more than that",
+        ] {
             assert!(write(bytes).is_err());
         }
         fs::write(folder.0.join("movie_1/poster.7.png.part"), "half").unwrap();
@@ -522,7 +526,16 @@ pub(crate) mod tests {
     #[test]
     fn a_title_without_a_plain_id_has_no_folder() {
         let folder = Folder::new();
-        for id in ["", "movie_", "movie_..", "movie_a/b", "movie_a\\b", "../movie_1", "movie_\u{e9}", "other_1"] {
+        for id in [
+            "",
+            "movie_",
+            "movie_..",
+            "movie_a/b",
+            "movie_a\\b",
+            "../movie_1",
+            "movie_\u{e9}",
+            "other_1",
+        ] {
             assert!(!is_title_id(id), "{id}");
             assert!(write_file(&folder.0, id, ArtKind::Poster, PNG, 5).is_err());
         }
@@ -550,7 +563,10 @@ pub(crate) mod tests {
         .unwrap();
         write_file(&folder.0, "movie_2", ArtKind::Poster, PNG, 5).unwrap();
         assert_eq!(fs::read(other.0.join("poster.1.png")).unwrap(), b"theirs");
-        assert_eq!(fs::read(folder.0.join("movie_2/poster.5.png")).unwrap(), PNG);
+        assert_eq!(
+            fs::read(folder.0.join("movie_2/poster.5.png")).unwrap(),
+            PNG
+        );
         // The folder of all may be one: the owner set it.
         let way = folder.0.join("way");
         symlink(&other.0, &way).unwrap();
@@ -604,13 +620,43 @@ pub(crate) mod tests {
     #[test]
     fn a_reset_frees_all_who_show_the_picture_and_no_other() {
         let c = database(&[
-            ("movie_1", "g", Some(7), json!({ "poster": "poster.png", "v": 1 })),
-            ("movie_2", "g", None, json!({ "logo": "logo.png", "poster": "@movie_1", "v": 1 })),
+            (
+                "movie_1",
+                "g",
+                Some(7),
+                json!({ "poster": "poster.png", "v": 1 }),
+            ),
+            (
+                "movie_2",
+                "g",
+                None,
+                json!({ "logo": "logo.png", "poster": "@movie_1", "v": 1 }),
+            ),
             // Of other groups by now.
-            ("movie_3", "h", Some(8), json!({ "poster": "@movie_1", "v": 1 })),
-            ("movie_4", "i", Some(8), json!({ "poster": "@movie_3", "v": 1 })),
-            ("movie_5", "j", Some(9), json!({ "poster": "poster.png", "logo": "@movie_1", "v": 1 })),
-            ("movie_6", "k", None, json!({ "poster": "@movie_5", "v": 1 })),
+            (
+                "movie_3",
+                "h",
+                Some(8),
+                json!({ "poster": "@movie_1", "v": 1 }),
+            ),
+            (
+                "movie_4",
+                "i",
+                Some(8),
+                json!({ "poster": "@movie_3", "v": 1 }),
+            ),
+            (
+                "movie_5",
+                "j",
+                Some(9),
+                json!({ "poster": "poster.png", "logo": "@movie_1", "v": 1 }),
+            ),
+            (
+                "movie_6",
+                "k",
+                None,
+                json!({ "poster": "@movie_5", "v": 1 }),
+            ),
         ]);
         let plan = plan(&c, "movie_2", ArtKind::Poster).unwrap();
         assert_eq!(plan.titles, ["movie_1", "movie_2", "movie_3", "movie_4"]);
@@ -631,7 +677,10 @@ pub(crate) mod tests {
         automatic.insert((false, 8), Automatic::default());
         reset(&c, &plan, ArtKind::Poster, &automatic, 0).unwrap();
         assert_eq!(row(&c, "movie_1"), (json!(null), Some("seven".into())));
-        assert_eq!(row(&c, "movie_2"), (json!({ "logo": "logo.png", "v": 1 }), None));
+        assert_eq!(
+            row(&c, "movie_2"),
+            (json!({ "logo": "logo.png", "v": 1 }), None)
+        );
         assert_eq!(row(&c, "movie_3"), (json!(null), None));
         assert_eq!(row(&c, "movie_4"), (json!(null), None));
         for id in ["movie_5", "movie_6"] {

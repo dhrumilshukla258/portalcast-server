@@ -175,7 +175,7 @@ const CHANNEL_SINGLES: &[&str] = &[
 ];
 
 /// channelNames.ts CHANNELS: canonical name, then the spellings portals use (lowercase).
-const CHANNELS: &[(&str, &[&str])] = &[
+pub(crate) const CHANNELS: &[(&str, &[&str])] = &[
     ("HUM TV", &["hum tv drama", "hum tv", "hum"]),
     (
         "ARY Digital",
