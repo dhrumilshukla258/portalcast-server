@@ -746,7 +746,7 @@ mod tests {
     /// Rows as the recording holds them: whole numbers without a fraction.
     fn rows(conn: &Connection, sql: &str, user: i64) -> Vec<Value> {
         let mut stmt = conn.prepare(sql).unwrap();
-        let names: Vec<String> = stmt.column_names().iter().map(|n| n.to_string()).collect();
+        let names: Vec<String> = stmt.column_names().map(|n| n.to_string()).collect();
         let mut rows = stmt.query([user]).unwrap();
         let mut out = Vec::new();
         while let Some(row) = rows.next().unwrap() {
