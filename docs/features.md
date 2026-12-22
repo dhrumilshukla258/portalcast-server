@@ -265,7 +265,7 @@ The server can be reached simultaneously via LAN `ip:port` and an HTTPS domain b
 2. `X-Forwarded-Proto` / `X-Forwarded-Host` headers set by the reverse proxy
 3. The `Host` header of the incoming request
 
-**Affected URLs:** stream URLs handed to the web UI (`/live.m3u8`, `/api/proxy`), proxied image URLs, password-reset links, and TV device-pairing verification links.
+**Affected URLs:** stream URLs handed to the web UI (`/live.m3u8`, `/api/proxy`), proxied image URLs, and TV device-pairing verification links. Password-reset mails use the configured address (1) only; without one the mail gives the path to add to the usual address.
 
 **Proxy configuration:**
 - **Caddy** — a plain `reverse_proxy` block is enough (it preserves `Host` and sets `X-Forwarded-Proto` by default)

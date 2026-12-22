@@ -35,6 +35,14 @@ function parseBaseUrl(raw: string): { proto: "http" | "https"; host: string } | 
   }
 }
 
+/**
+ * The public address from the settings alone (null: none is set). For what is sent to somebody
+ * else, such as a mail; the other functions below take what the request says when none is set.
+ */
+export function configuredOrigin(): string | null {
+  const o = baseUrlOverride();
+  return o ? `${o.proto}://${o.host}` : null;
+}
 
 export function getPublicProto(request: Request): "http" | "https" {
   { const o = baseUrlOverride(); if (o) return o.proto; }

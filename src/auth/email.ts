@@ -114,7 +114,8 @@ export async function sendUserApprovedEmail(name: string, email: string): Promis
   }
 }
 
-export async function sendPasswordResetEmail(name: string, email: string, resetLink: string): Promise<void> {
+/** `origin`: the public address from the settings; null: the mail says where to put the rest. */
+export async function sendPasswordResetEmail(name: string, email: string, origin: string | null, token: string): Promise<void> {
   const host = setting<string>("smtpHost");
   const port = setting<number>("smtpPort");
   const user = setting<string>("smtpUser");
@@ -136,22 +137,34 @@ export async function sendPasswordResetEmail(name: string, email: string, resetL
     },
   });
 
+  const place = `/#/reset-password?token=${token}`;
+  const link = `${origin}${place}`;
+  const how = origin
+    ? `Please use the following link to reset your password:\n\n${link}`
+    : `Please open Portalcast at the address you always use, and add this to the end of that address:\n\n${place}`;
+  const howHtml = origin
+    ? `<p>Click the button below to choose a new password. This link is valid for 1 hour:</p>
+      <div style="text-align: center; margin: 24px 0;">
+        <a href="${link}" style="background-color: #4f46e5; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;">Reset Password</a>
+      </div>`
+    : "<p>Open Portalcast at the address you always use, and add the line below to the end of that address. It is valid for 1 hour:</p>";
+  const afterHtml = origin
+    ? `If you're having trouble clicking the button, copy and paste the URL below into your web browser:<br/>
+        <a href="${link}" style="color: #4f46e5;">${link}</a>`
+    : place;
+
   const mailOptions = {
     from,
     to: email,
     subject: "Portalcast - Reset Your Password",
-    text: `Hello ${name},\n\nYou requested a password reset for your Portalcast account.\n\nPlease use the following link to reset your password:\n\n${resetLink}\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team`,
+    text: `Hello ${name},\n\nYou requested a password reset for your Portalcast account.\n\n${how}\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team`,
     html: `<div style="font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;">
       <h2 style="color: #4f46e5; margin-top: 0;">Reset Your Password</h2>
       <p>Hello ${name},</p>
       <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>
-      <p>Click the button below to choose a new password. This link is valid for 1 hour:</p>
-      <div style="text-align: center; margin: 24px 0;">
-        <a href="${resetLink}" style="background-color: #4f46e5; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;">Reset Password</a>
-      </div>
+      ${howHtml}
       <p style="font-size: 12px; color: #64748b; line-height: 1.5;">
-        If you're having trouble clicking the button, copy and paste the URL below into your web browser:<br/>
-        <a href="${resetLink}" style="color: #4f46e5;">${resetLink}</a>
+        ${afterHtml}
       </p>
       <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
       <p style="font-size: 12px; color: #64748b;">

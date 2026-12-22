@@ -12,7 +12,7 @@ import { createJWT, verifyJWT, authCheck, secureCompare } from "../../auth/jwt";
 import { v4 as uuidv4 } from "uuid";
 import { verifyPassword, hashPassword } from "../../auth/password";
 import { sendAdminApprovalRequest, sendPasswordResetEmail } from "../../auth/email";
-import { getPublicOrigin } from "../../infra/publicUrl";
+import { configuredOrigin, getPublicOrigin } from "../../infra/publicUrl";
 import { jellyfinConfig, jellyfinAuthenticate } from "@/content/library/jellyfin";
 import { encryptSecret } from "@/auth/crypto";
 
@@ -368,8 +368,7 @@ export const authRoutes: ServerRoute[] = [
         user.resetTokenExpires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
         await user.save();
 
-        const resetLink = `${getPublicOrigin(request)}/#/reset-password?token=${resetToken}`;
-        sendPasswordResetEmail(user.name, user.email, resetLink).catch(err => {
+        sendPasswordResetEmail(user.name, user.email, configuredOrigin(), resetToken).catch(err => {
           logger.error({ err }, "Failed to send password reset email");
         });
 
