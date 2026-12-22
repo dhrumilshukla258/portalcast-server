@@ -345,7 +345,11 @@ async fn serve() -> ExitCode {
             }
         }
     });
-    keep_guide_ready(state.guides.clone(), state.catalog.clone());
+    keep_guide_ready(
+        state.guides.clone(),
+        state.catalog.clone(),
+        state.sports.clone(),
+    );
     follow_catalog(
         state.catalog.clone(),
         state.discover.clone(),
@@ -484,15 +488,23 @@ fn spawn_upkeep(
 /// Keeps the newest catalog snapshot file open while Node's in-memory catalog is on (its
 /// answer stamp then carries a catalog version); without it nothing logs catalog changes.
 /// Makes the TV guide ahead of the first viewer, a minute after the start and whenever Node has stored
-/// a new one: it takes seconds for a big one (`guide_made`).
-fn keep_guide_ready(guides: Arc<crate::guide::Guides>, catalog: Arc<Catalog>) {
+/// a new one: it takes seconds for a big one (`guide_made`). Then the hour's games of Sports.
+fn keep_guide_ready(
+    guides: Arc<crate::guide::Guides>,
+    catalog: Arc<Catalog>,
+    sports: Arc<crate::sports::Sports>,
+) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
             let (guides, catalog) = (guides.clone(), catalog.clone());
+            let sports = sports.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 if let Ok(conn) = catalog.open() {
-                    guides.current(&conn, crate::time::now_ms());
+                    let now = crate::time::now_ms();
+                    if let crate::guide::Current::Ready(guide) = guides.current(&conn, now) {
+                        sports.warm(&*guide, i64::try_from(now).unwrap_or(0));
+                    }
                 }
             })
             .await;
@@ -2161,6 +2173,20 @@ fn discover_asked(parts: &hyper::http::request::Parts) -> Option<crate::discover
 /// Whether this request goes to a route answered here: a POST to one of them with a JSON body
 /// of known, small length, from a caller without a valid token (whose Home version only Node
 /// knows), once Node has sent its answer stamp and the database and secret are open.
+/// The catalog version an app adds to a list of categories it may keep: `?v=<version>`, and nothing else.
+fn groups_version<'a>(path: &str, query: Option<&'a str>) -> Option<&'a str> {
+    let is_plain = |v: &&str| {
+        let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_');
+        !v.is_empty() && v.bytes().all(plain)
+    };
+    matches!(
+        path,
+        "/api/v2/groups" | "/api/v2/movie-groups" | "/api/v2/series-groups"
+    )
+    .then_some(query?.strip_prefix("v=")?)
+    .filter(is_plain)
+}
+
 fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
     if discover_asked(parts).is_some() {
         let h = &parts.headers;
@@ -2192,7 +2218,7 @@ fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
                 crate::catalog_route::Asked::read(path, query).is_some()
             }
             "/api/v2/discover/details" => crate::title_details::Asked::read(path, query).is_some(),
-            _ => query.is_none(),
+            _ => query.is_none() || groups_version(path, query).is_some(),
         };
         return caller
             && asks
@@ -2334,6 +2360,7 @@ async fn answer_here(
                 .as_ref()
                 .and_then(|(asked, ..)| asked.pins_at())
         })
+        .or_else(|| groups_version(&path, parts.uri.query()))
         .map(str::to_string);
     let catalog = state.catalog.clone();
     let open_get = match path.as_str() {

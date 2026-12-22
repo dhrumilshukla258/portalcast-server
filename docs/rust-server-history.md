@@ -787,3 +787,10 @@ Subtitles, after an independent review: a refused jump goes on with the old read
 speak to is Node's, logins are looked up before anyone waits and shared per viewer, at most 2
 conversions per stream and 4 per viewer (a further one ends the oldest), a failure is shared by all who
 waited, and what is kept has byte budgets.
+
+The first hour with viewers, counted (`routes`, 4ff07f7): 212 of 215 requests answered in Rust. Left: 3 group
+lists, because apps add `v=<version>`; answered here now. Slow: Sports 4.7 s, the guide 2.7 s, both only for
+the first viewer. Sports now reads each programme name once however often it occurs, and guide and Sports
+are made ahead (a minute after the start, after each refresh, and each hour while Sports is in use).
+Correction to step 38's note on working builds: they still write about 497 MB on the slower machine after
+an ordinary change (kiln 1790); neither debug information nor the incremental cache is the reason.

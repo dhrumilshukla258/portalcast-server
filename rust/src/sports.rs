@@ -284,6 +284,8 @@ pub struct Sports {
     matches: Kept<MatchSet>,
     guide_games: Kept<Option<Vec<GuideGame>>>,
     told: Mutex<Told>,
+    /// When Sports was asked for last, in ms; 0: not since the start.
+    asked_at: std::sync::atomic::AtomicI64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -354,6 +356,21 @@ impl Sports {
             .clone()
     }
 
+    /// Makes the hour's games ahead of the first viewer, for a day after the start or the last time
+    /// someone looked: it takes seconds over a big guide.
+    pub fn warm<G: GuideWalk>(&self, guide: &G, now_ms: i64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        // A start counts as a look.
+        let _ = self.asked_at.compare_exchange(0, now_ms, Relaxed, Relaxed);
+        if now_ms - self.asked_at.load(Relaxed) > 24 * HOUR_MS {
+            return;
+        }
+        if let Some(leagues) = self.current().filter(|l| l.exact && l.updated_at != 0) {
+            self.matches_for(&leagues, guide, now_ms);
+            self.guide_games(&leagues, guide, now_ms);
+        }
+    }
+
     /// Which leagues are due to be told to Node (not told in the last 10 minutes), marking them.
     /// None: nothing is due.
     fn due(&self, slugs: &[String], now_ms: i64) -> Option<Vec<String>> {
@@ -389,6 +406,8 @@ impl Sports {
         wanted: &W,
         now_ms: i64,
     ) -> Option<Outcome> {
+        self.asked_at
+            .store(now_ms, std::sync::atomic::Ordering::Relaxed);
         let mut leagues = self.current()?;
         if !leagues.exact {
             return None;

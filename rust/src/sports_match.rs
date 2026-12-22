@@ -321,6 +321,8 @@ pub fn match_games<G: GuideWalk>(
         by_game: HashMap::new(),
         exact: true,
     };
+    // A guide repeats its names many times over, and the windows overlap: each name is read once.
+    let mut lives: HashMap<String, String> = HashMap::new();
     for w in &windows {
         guide.for_each(w.from, w.to, &mut |channel, name, start, _stop| {
             if skip.contains(channel) {
@@ -329,7 +331,10 @@ pub fn match_games<G: GuideWalk>(
             if w.starts_inside && (start < w.from || start >= w.to) {
                 return;
             }
-            let p = live_name(name);
+            if !lives.contains_key(name) {
+                lives.insert(name.to_string(), live_name(name));
+            }
+            let p = &lives[name];
             if p.is_empty() {
                 return;
             }
@@ -916,11 +921,20 @@ pub fn guide_games_all<G: GuideWalk>(
     now_sec: i64,
 ) -> Option<Vec<GuideGame>> {
     let mut programmes: Vec<GuideProgramme> = Vec::new();
+    let mut known: HashMap<String, bool> = HashMap::new();
     guide.for_each(
         now_sec - 4 * 3600,
         guide.end() + 1,
         &mut |channel, name, start, stop| {
-            if !skip.contains(channel) && PRE.is_match(&norm(name)) {
+            if skip.contains(channel) {
+                return;
+            }
+            let is_sport = known.get(name).copied().unwrap_or_else(|| {
+                let is_sport = PRE.is_match(&norm(name));
+                known.insert(name.to_string(), is_sport);
+                is_sport
+            });
+            if is_sport {
                 programmes.push(GuideProgramme {
                     channel_id: channel.to_string(),
                     name: name.to_string(),
