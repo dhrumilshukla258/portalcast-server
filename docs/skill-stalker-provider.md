@@ -47,7 +47,7 @@ Configured entirely through the browser UI's profile form — `POST`/`PUT /api/p
 
 ### Token management
 - Token is fetched via `getToken()` and cached in `NodeCache` under `"auth_token"` (1h TTL)
-- **An empty cache is no reason for a handshake.** The last token the portal took (`lastKnown`, after a restart the row in `tokens`) is renewed with one `get_profile` when its hour is over; only if the portal refuses it is there a handshake. While the portal is away it is neither used nor replaced. `system_config` `stalker_session` says whose it is and since when: another device's is not used
+- **An empty cache is no reason for a handshake.** The last token the portal took (`lastKnown`, after a restart the row in `tokens`) is renewed with one `get_profile` when its hour is over; only if the portal refuses it is there a handshake. While the portal is away it is neither used nor replaced. A page or another odd answer three times in a row counts as refused. `system_config` `stalker_session` says whose it is and since when: another device's is not used
 - A handshake answered without a token is a refusal; the log names the answer's fields (never values). If the portal never refused the session there was, that one is renewed and goes on
 - Token refresh is protected by `profileRefreshPromise` — concurrent callers share one in-flight refresh
 - `isProfileFetching` flag prevents re-entrant fetches

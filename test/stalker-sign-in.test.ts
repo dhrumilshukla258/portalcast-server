@@ -337,3 +337,24 @@ test("a request that waited for its turn does not go out when the breaker opened
   assert.ok(stopped > 0, "some had to wait, and were not sent");
   assert.equal(count("create_link") + stopped, 12);
 });
+
+test("a dead session answered with a page: after three renewals a handshake; not when nobody answers", async () => {
+  await link(1);
+  shift += 61 * MIN;
+  asked = [];
+  let old = true;
+  portal = (action) => (action === "handshake" ? (old = false, undefined) : action === "get_profile" && old ? { body: "<html>" } : undefined);
+  for (let i = 0; i < 3; i++) { await fails(link(1)); shift += 3 * MIN; }
+  assert.deepEqual(asked, ["get_profile", "get_profile", "get_profile"]);
+  await link(1);
+  assert.deepEqual(asked.slice(3), ["handshake", "get_profile", "create_link"]);
+
+  shift += 61 * MIN;
+  asked = [];
+  portal = () => ({ code: "ECONNREFUSED" });
+  for (let i = 0; i < 6; i++) { await fails(link(1)); shift += 3 * MIN; }
+  assert.equal(count("handshake"), 0);
+  portal = () => undefined;
+  await link(1);
+  assert.equal(count("handshake"), 0, "the session of before goes on");
+});

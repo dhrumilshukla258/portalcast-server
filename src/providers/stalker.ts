@@ -80,6 +80,12 @@ function failureOf(err: unknown): SignInFailure {
   return isAway ? "away" : "refused";
 }
 
+/** The portal was reached and said something, if not what was asked. A 429 says nothing about the token. */
+const wasAnswered = (err: unknown): boolean =>
+  !axios.isAxiosError(err) ? !(err instanceof PortalStatusError && err.portalStatus === 429) : !!err.response && err.response.status !== 429;
+/** So many such answers in a row to the renewal of a token whose hour is over, and it counts as refused. */
+const UNCLEAR_ANSWERS = 3;
+
 const isRefusalText = (answer: unknown) => typeof answer === "string" && answer.startsWith("Authorization failed.");
 /** Throws unless the portal answered a sign-in call with an object. */
 function assertAnswer(answer: unknown): void {
@@ -180,6 +186,8 @@ export class StalkerAPI implements IProvider {
   /** The last token the portal took and has not refused since, and whose it is. It outlives its hour in the
    *  cache: then it is renewed, for an empty cache is no reason for a handshake. */
   private lastKnown: { token: string; device: string } | null = null;
+  /** Answers in a row to its renewal that were neither yes nor no. */
+  private unclearAnswers = 0;
   /** While the stored token is read: no sign-in begins before that. */
   private loading: Promise<void> | null = null;
   /** What noteSession wrote last. */
@@ -555,7 +563,12 @@ export class StalkerAPI implements IProvider {
         } catch (refreshError) {
           assertCurrent();
           if (failureOf(refreshError) === "away") {
-            if (!cachedToken) throw refreshError; // tried again when the brake lets go
+            if (!cachedToken) {
+              // Tried again when the brake lets go. But some portals say no to a dead token with a page:
+              // answered so a few times in a row, it is given up, and the next try is a handshake.
+              if (wasAnswered(refreshError) && ++this.unclearAnswers >= UNCLEAR_ANSWERS) this.lastKnown = null;
+              throw refreshError;
+            }
             // The session may be as good as before: it is renewed later, without a new one.
             this.unfinished = { token: currentToken, at: monotonicMs() };
             this.signInFailed(refreshError);
@@ -644,6 +657,7 @@ export class StalkerAPI implements IProvider {
   private signedIn(token: string, device: string) {
     this.unfinished = null;
     this.lastKnown = { token, device };
+    this.unclearAnswers = 0;
     this.cache.set("auth_token", token, TOKEN_MS / 1000);
     this.session++;
     this.sessionProvenAt = monotonicMs();
