@@ -1,6 +1,6 @@
 import { forgetGuideWaits } from "@/content/guideWait";
 import { uploadsDir } from "@/infra/paths";
-import { hasPlaceholder, maskConfig, PLACEHOLDER_MESSAGE, unmaskConfig } from "@/config/providerSecrets";
+import { maskConfig, restorePart } from "@/config/providerSecrets";
 import { ServerRoute } from "@hapi/hapi";
 import { sniffRasterImage } from "@/infra/sniffImage";
 import { recordFromRequest } from "@/services/SecurityEvents";
@@ -55,8 +55,8 @@ export const configRoutes: ServerRoute[] = [
       if (!requireAdmin(request)) return h.response({ error: "Forbidden" }).code(403);
       try {
         const activeProfile = await ConfigProfile.findOne({ where: { isActive: true } });
-        const newConfig = unmaskConfig(request.payload as any, activeProfile?.config);
-        if (hasPlaceholder(newConfig)) return h.response({ error: PLACEHOLDER_MESSAGE }).code(400);
+        const { config: newConfig, why } = restorePart(request.payload, activeProfile?.config);
+        if (why) return h.response({ error: why }).code(400);
         let finalConfig = activeProfile ? { ...activeProfile.config } : newConfig;
 
         if (activeProfile) {

@@ -261,7 +261,23 @@ impl Side {
         defaults: Value,
         is_direct: bool,
     ) -> Result<Now, String> {
+        let always = || true;
+        let made = self.switch_if(by_hand, defaults, is_direct, &always);
+        made.await.unwrap_or(Err("the switch was given up".into()))
+    }
+
+    /// The same if `is_wanted` still says so once it is this one's turn. None: it does not, and nothing was done.
+    pub async fn switch_if(
+        self: &Arc<Self>,
+        by_hand: bool,
+        defaults: Value,
+        is_direct: bool,
+        is_wanted: &(dyn Fn() -> bool + Sync),
+    ) -> Option<Result<Now, String>> {
         let _one = self.switching.lock().await;
+        if !is_wanted() {
+            return None;
+        }
         if by_hand {
             *locked(&self.asked) = None;
             self.stalker.hold();
@@ -286,7 +302,7 @@ impl Side {
             "event": "provider_profile", "asked_by": "rust", "by_hand": by_hand,
             "now": format!("{:?}", self.now()).to_lowercase(), "error": why,
         }));
-        taken
+        Some(taken)
     }
 
     fn take(&self, by_hand: bool, defaults: &Defaults, is_direct: bool) -> Result<Now, String> {

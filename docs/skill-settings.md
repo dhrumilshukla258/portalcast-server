@@ -50,7 +50,7 @@ Shown read-only in the page because they are needed before the server starts: th
 
 ## Provider credentials
 
-The IPTV profile's password, user name, MAC, device ids and serial are stored as `enc:<AES-GCM>` inside `config_profiles.config`. The `ConfigProfile` model's getter and setter decrypt and encrypt, so `profile.config` is plain everywhere in code. Existing plain values are encrypted once at startup (`encryptStoredCredentials()`). `GET /api/config` and `/api/profiles` send the password as `********`; a form that sends the placeholder back keeps the stored password.
+The IPTV profile's password, user name, MAC, device ids and serial are stored as `enc:<AES-GCM>` inside `config_profiles.config`. The `ConfigProfile` model's getter and setter decrypt and encrypt, so `profile.config` is plain everywhere in code. Existing plain values are encrypted once at startup (`encryptStoredCredentials()`). `GET /api/config` and `/api/profiles` send the password as `********`; a form that sends the placeholder back keeps the stored password. It is kept only for the same server (scheme, host, port; http may become https) and, inside a link, at the same place; at a new address it has to be typed again (`restoreConfig()`).
 
 ## Embedded subtitle probe
 
