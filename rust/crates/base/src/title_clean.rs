@@ -26,7 +26,7 @@ const JS_DOT: &str = r"[^\n\r\x{2028}\x{2029}]";
 /// titleClean.ts NEVER: an emptied list matches nothing.
 const NEVER: &str = "(?!x)x";
 
-const LANGUAGE_ALIASES: &[(&str, &[&str])] = &[
+pub const LANGUAGE_ALIASES: &[(&str, &[&str])] = &[
     (
         "Hindi",
         &[
@@ -64,7 +64,7 @@ const LANGUAGE_ALIASES: &[(&str, &[&str])] = &[
     ("Korean", &["korean"]),
 ];
 
-const QUALITY_TAGS: &[&str] = &[
+pub const QUALITY_TAGS: &[&str] = &[
     r"Dual\s*Audio",
     "Dubbed",
     "Dubb?",
@@ -101,7 +101,7 @@ const QUALITY_TAGS: &[&str] = &[
     r"Web\s*Series",
 ];
 
-const CHANNEL_FAMILIES: &[(&str, &[&str])] = &[
+pub const CHANNEL_FAMILIES: &[(&str, &[&str])] = &[
     (
         "Colors",
         &[
@@ -147,7 +147,7 @@ const CHANNEL_FAMILIES: &[(&str, &[&str])] = &[
     ("ETV", &["Telugu", "Plus", "Andhra"]),
 ];
 
-const CHANNEL_SINGLES: &[&str] = &[
+pub const CHANNEL_SINGLES: &[&str] = &[
     r"Life\s+OK",
     "Asianet",
     r"Vijay\s*TV",
@@ -398,7 +398,7 @@ fn escape_js(s: &str) -> String {
 }
 
 /// titleClean.ts wordOf: a list entry as people write it.
-fn word_of(fragment: &str) -> String {
+pub fn word_of(fragment: &str) -> String {
     fragment
         .replace(r"\s*", " ")
         .replace(r"\s+", " ")
@@ -519,8 +519,14 @@ fn translate(js: &str, ignore_case: bool) -> String {
 }
 
 /// A pattern written as JavaScript pattern text, in this engine's syntax (see `translate`).
+/// For patterns of the code itself.
 pub fn compile(js: &str, ignore_case: bool) -> Regex {
-    Regex::new(&translate(js, ignore_case)).expect("title cleaning pattern")
+    try_compile(js, ignore_case).expect("title cleaning pattern")
+}
+
+/// `compile` for a pattern with an admin's words in it. Err: larger than the engine takes.
+pub fn try_compile(js: &str, ignore_case: bool) -> Result<Regex, regex::Error> {
+    Regex::new(&translate(js, ignore_case))
 }
 
 /// titleClean.ts ISO_LANGUAGE_NAMES, in its order (a name's first code is its code).
@@ -647,7 +653,19 @@ pub struct Rules {
 }
 
 impl Rules {
+    /// The rules with these changes; without them when they cannot be made (too many words: refused when they are
+    /// saved, so only older ones).
     pub fn new(edits: Option<&Edits>) -> Rules {
+        Self::try_new(edits).unwrap_or_else(|error| {
+            crate::log::log(serde_json::json!({
+                "event": "title_words_not_used", "error": error.to_string(),
+            }));
+            Self::try_new(None).expect("the rules without changes")
+        })
+    }
+
+    /// Err: these changes make a pattern larger than the engine takes.
+    pub fn try_new(edits: Option<&Edits>) -> Result<Rules, regex::Error> {
         let empty = Edits::default();
         let e = edits.unwrap_or(&empty);
         let lower_trim = |s: &String| js_trim(s).to_lowercase();
@@ -733,36 +751,39 @@ impl Rules {
             .collect();
 
         let channel_aliases = channel_aliases(e);
-        Rules {
+        Ok(Rules {
             aliases,
-            quality_re: compile(&format!(r"\b({})\b", alt(quality_tags)), true),
-            language_token_re: compile(&format!(r"\b({language_alternation})\b"), true),
-            sub_tag_re: compile(
+            quality_re: try_compile(&format!(r"\b({})\b", alt(quality_tags)), true)?,
+            language_token_re: try_compile(&format!(r"\b({language_alternation})\b"), true)?,
+            sub_tag_re: try_compile(
                 &format!(r"\b({language_alternation})\s+Sub(?:bed|titled)?\b"),
                 true,
-            ),
+            )?,
             short_codes: spellings
                 .iter()
                 .filter(|a| js_len(a) <= 3)
                 .cloned()
                 .collect(),
-            variant_re: compile(&format!(r"\b({variant_alternation})\b"), true),
-            tag_before: compile(&format!(r"\b(?:{neighbour_tags})$"), true),
-            tag_after: compile(&format!(r"^(?:{neighbour_tags})\b"), true),
-            channel_prefix_re: compile(
+            variant_re: try_compile(&format!(r"\b({variant_alternation})\b"), true)?,
+            tag_before: try_compile(&format!(r"\b(?:{neighbour_tags})$"), true)?,
+            tag_after: try_compile(&format!(r"^(?:{neighbour_tags})\b"), true)?,
+            channel_prefix_re: try_compile(
                 &format!(r"^({})\b\s*([:|\-])?\s*", alt(channel_prefixes)),
                 true,
-            ),
-            split_re: compile(&split_pattern(&channel_aliases), true),
-            only_year_re: compile(r"^[\s(\[]*(?:19|20)\d{2}[\s)\]]*$", false),
-            turkish_tag_re: compile(r"\s*[-–(\[]\s*turkish\s*[)\]]?\s*$", true),
-            turkish_label_re: compile(r"^\s*(?:turkish(?:\s+dramas?)?|web\s+series)\s*:\s*", true),
-            empty_brackets_re: compile(r"[\[\(]\s*[\]\)]", false),
-            spaces_re: compile(r"\s+", false),
-            edge_re: compile(r"^[\s\-:|,]+|[\s\-:|,]+$", false),
-            colon_re: compile(r"\s*:\s*", false),
+            )?,
+            split_re: try_compile(&split_pattern(&channel_aliases), true)?,
+            only_year_re: try_compile(r"^[\s(\[]*(?:19|20)\d{2}[\s)\]]*$", false)?,
+            turkish_tag_re: try_compile(r"\s*[-–(\[]\s*turkish\s*[)\]]?\s*$", true)?,
+            turkish_label_re: try_compile(
+                r"^\s*(?:turkish(?:\s+dramas?)?|web\s+series)\s*:\s*",
+                true,
+            )?,
+            empty_brackets_re: try_compile(r"[\[\(]\s*[\]\)]", false)?,
+            spaces_re: try_compile(r"\s+", false)?,
+            edge_re: try_compile(r"^[\s\-:|,]+|[\s\-:|,]+$", false)?,
+            colon_re: try_compile(r"\s*:\s*", false)?,
             channel_canon: channel_aliases.into_iter().collect(),
-        }
+        })
     }
 
     /// channelNames.ts splitChannel: (the spelling matched, the title after it), when there is one.
@@ -1255,5 +1276,27 @@ mod tests {
         }
         assert!(checked >= 300, "only {checked} names checked");
         assert!(left >= 1, "no name was left to Node");
+    }
+
+    #[test]
+    fn words_no_pattern_can_hold_leave_the_rules_as_they_were() {
+        let edits = Edits {
+            tags_add: (0..5_000)
+                .map(|n| format!("{n}{}", "word".repeat(60)))
+                .collect(),
+            ..Edits::default()
+        };
+        assert!(Rules::try_new(Some(&edits)).is_err());
+        let (kept, usual) = (Rules::new(Some(&edits)), Rules::new(None));
+        for name in [
+            "Heat (1995) 4K HDR",
+            "EN - The Wire S01 1080p",
+            "Dune Hindi Dubbed",
+        ] {
+            assert_eq!(
+                kept.strip_release_noise(name),
+                usual.strip_release_noise(name)
+            );
+        }
     }
 }

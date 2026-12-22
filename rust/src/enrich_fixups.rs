@@ -50,7 +50,7 @@ use crate::sealed_cmd::{is_upstream_link, seal};
 use crate::secret::Secret;
 use crate::settings::{js_string, js_trim};
 use crate::time::sequelize_date;
-use crate::title_clean::{Rules, compile, exact};
+use crate::title_clean::{Rules, compile, exact, try_compile};
 use crate::title_store::{Merges, store_details};
 use crate::tmdb_meta::Meta;
 use regex::Regex;
@@ -353,7 +353,8 @@ fn group_of(rules: &Rules, merges: &Merges, row: &Row, tmdb_id: Option<i64>) -> 
 
 /// `regroup`, then which copy of each title is shown. `also`: a JavaScript pattern, in any case.
 async fn regroup_all<W: Web>(x: &Run<'_, W>, also: Option<&str>) -> Result<usize, Trouble> {
-    let also = also.map(|js| compile(js, true));
+    // Too many words for one pattern: every title is looked at again.
+    let also = also.map(|js| try_compile(js, true).unwrap_or_else(|_| compile("", false)));
     let changed = patiently(x, || {
         let now = x.web.now_ms();
         x.with_db(|c| regroup(c, x.rules, also.as_ref(), now))
