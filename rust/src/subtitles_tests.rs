@@ -9,6 +9,7 @@ use crate::stream_events::StreamEvents;
 use crate::stream_tokens::StreamTokens;
 use crate::subtitle_search::ServerKey;
 use crate::upstream::{Detour, Place as Host};
+use portalcast_base::testing::side_by_side;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::IpAddr;
@@ -447,12 +448,40 @@ async fn read(response: Response<crate::body::Body>) -> Option<Sent> {
     })
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn answers_are_nodes() {
+#[test]
+fn answers_are_nodes() {
     let all = recorded();
-    let folder = TempFolder::new("subtitles");
+    // What a request finds kept comes from those before it, but not across these borders: what is said of films
+    // (in two parts), a film's tracks, and what the routes under /api/v2 answer.
+    let starts = |with: &str| {
+        let cases = all["cases"].as_array().unwrap();
+        let is_first = |c: &Value| c["name"].as_str().unwrap().starts_with(with);
+        cases.iter().position(is_first).unwrap()
+    };
+    let borders = [
+        0,
+        starts("info: slow"),
+        starts("track: a track"),
+        starts("search: "),
+        usize::MAX,
+    ];
+    let (mut answered, mut left, mut gated) = (0, 0, 0);
+    for part in side_by_side(4, |n| replay_part(&all, borders[n]..borders[n + 1])) {
+        answered += part.0;
+        left += part.1;
+        gated += part.2;
+    }
+    assert!(
+        answered >= 250 && left >= 20 && gated >= 4,
+        "{answered} answered, {left} left, {gated} stopped by the gate"
+    );
+}
+
+/// How many were answered, left to Node, and stopped by the gate.
+async fn replay_part(all: &Value, part: std::ops::Range<usize>) -> (usize, usize, usize) {
+    let folder = TempFolder::new(&format!("subtitles-{}", part.start));
     let secret = Secret::from_value(all["sealedWith"].as_str().unwrap());
-    let database = build(&all, &folder.0, &secret);
+    let database = build(all, &folder.0, &secret);
     let conn = Connection::open(&database).unwrap();
     let (stub, port) = Stub::start().await;
     let library = Library::new(database.clone(), Arc::default());
@@ -480,7 +509,7 @@ async fn answers_are_nodes() {
     let (mut files, mut choices) = (names_of_files(&conn), json!([]));
     let (mut answered, mut left, mut gated) = (0, 0, 0);
     let mut wrong = Wrong::default();
-    for case in all["cases"].as_array().unwrap() {
+    for (at, case) in all["cases"].as_array().unwrap().iter().enumerate() {
         let name = case["name"].as_str().unwrap();
         let text = |key: &str| case[key].as_str();
         let is_left = case.get("left").is_some();
@@ -497,6 +526,10 @@ async fn answers_are_nodes() {
                     _ => format!("http://{JELLYFIN}"),
                 };
             }
+        }
+        // The settings go on from the cases before, also those of other parts.
+        if !part.contains(&at) {
+            continue;
         }
         let path = text("path").unwrap();
         let method: Method = text("method").unwrap_or("GET").parse().unwrap();
@@ -723,10 +756,7 @@ async fn answers_are_nodes() {
         *subtitles.conn.lock().await = None;
     }
     wrong.tell();
-    assert!(
-        answered >= 250 && left >= 20 && gated >= 4,
-        "{answered} answered, {left} left, {gated} stopped by the gate"
-    );
+    (answered, left, gated)
 }
 
 #[test]

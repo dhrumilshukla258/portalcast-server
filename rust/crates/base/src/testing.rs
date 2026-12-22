@@ -3,11 +3,39 @@
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
 use serde_json::Value;
+use std::panic::resume_unwind;
 use std::path::PathBuf;
 
 /// Where the recorded cases lie (rust/tests/cases), for every crate.
 pub fn cases() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/cases"))
+}
+
+/// Runs `work(0)` to `work(parts - 1)` at the same time, each in a thread and a runtime of its own, for replays
+/// that mostly wait. Gives what each part gives, in order; a part that fails fails the test.
+pub fn side_by_side<T, F>(parts: usize, work: impl Fn(usize) -> F + Sync) -> Vec<T>
+where
+    T: Send,
+    F: Future<Output = T>,
+{
+    std::thread::scope(|scope| {
+        let work = &work;
+        let run = move |part: usize| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(work(part))
+        };
+        let running: Vec<_> = (0..parts)
+            .map(|part| scope.spawn(move || run(part)))
+            .collect();
+        running
+            .into_iter()
+            .map(|part| part.join().unwrap_or_else(|failed| resume_unwind(failed)))
+            .collect()
+    })
 }
 
 fn sql(v: &Value) -> Sql {

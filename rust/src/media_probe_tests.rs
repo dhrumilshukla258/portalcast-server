@@ -117,12 +117,14 @@ async fn a_track_is_broken_off_at_its_limit() {
     assert_eq!(prober.conversions.available_permits(), 1);
 }
 
-/// Nobody asks this track's body for more. The limits leave the stand-in program time to start on a
-/// busy machine: it has said its first words before one of them ends it.
-async fn ends_unread(convert: Duration, idle: Duration) {
+/// Nobody asks this track's body for more. What it stands idle is counted from its first words, however long the
+/// stand-in program takes to say them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_track_nobody_reads_ends_for_standing_idle() {
     let bounds = Bounds {
-        convert,
-        idle,
+        convert: Duration::from_secs(60),
+        idle: Duration::from_secs(1),
+        first_words: Duration::from_secs(30),
         ..Bounds::default()
     };
     let (stub, prober) = prober(bounds).await;
@@ -134,14 +136,21 @@ async fn ends_unread(convert: Duration, idle: Duration) {
     assert!(body.frame().await.unwrap().is_err());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+/// The limit is counted from the start of the program, so this is without one.
+#[tokio::test]
 async fn a_track_nobody_reads_ends_by_its_limit() {
-    ends_unread(Duration::from_secs(8), Duration::from_secs(60)).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_track_nobody_reads_ends_for_standing_idle() {
-    ends_unread(Duration::from_secs(60), Duration::from_secs(5)).await;
+    let (held, let_go) = tokio::sync::oneshot::channel::<()>();
+    let never = async move {
+        let _held = held;
+        std::future::pending::<Result<Bytes, BoxError>>().await
+    };
+    let limit = Duration::from_millis(300);
+    let never = Late(Some(Box::pin(never))).boxed_unsync();
+    let mut body = Leash::new(never, limit, Duration::from_secs(60)).boxed_unsync();
+    let let_go = timeout(Duration::from_secs(10), let_go).await;
+    assert!(let_go.expect("nobody ended it").is_err());
+    assert!(body.frame().await.unwrap().is_err());
+    assert!(body.frame().await.is_none());
 }
 
 #[tokio::test]

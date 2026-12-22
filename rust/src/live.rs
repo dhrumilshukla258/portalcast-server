@@ -873,6 +873,7 @@ mod tests {
     use crate::stream_events::StreamEvents;
     use crate::stream_relay::tests::{follow_events, lines_of, log_of, set_up, sha1, words};
     use crate::stream_tokens::{Part, StreamTokens};
+    use portalcast_base::testing::side_by_side;
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
 
@@ -966,14 +967,29 @@ mod tests {
 
     /// Every channel's requests in turn: what was asked of the provider, the status, headers and bytes,
     /// the links (the same ones again where Node gives the same again), what is counted, and the log.
-    #[tokio::test]
-    async fn channels_are_answered_as_node_answers_them() {
+    #[test]
+    fn channels_are_answered_as_node_answers_them() {
         let all = recorded();
         let (mut answered, mut left) = (0, 0);
-        for scenario in all["scenarios"].as_array().unwrap() {
+        for part in side_by_side(PARTS, |part| replay_part(&all, part)) {
+            answered += part.0;
+            left += part.1;
+        }
+        assert!(answered >= 100, "{answered} answered");
+        assert_eq!(left, 12, "left to Node");
+    }
+
+    /// The scenarios know nothing of each other, and most of their time is waiting.
+    const PARTS: usize = 6;
+
+    /// How many were answered, and left to Node.
+    async fn replay_part(all: &Value, part: usize) -> (usize, usize) {
+        let (mut answered, mut left) = (0, 0);
+        let scenarios = all["scenarios"].as_array().unwrap().iter();
+        for scenario in scenarios.skip(part).step_by(PARTS) {
             let head = &scenario["head"];
             let about = head["name"].as_str().unwrap();
-            let setup = set_up(&all, head).await;
+            let setup = set_up(all, head).await;
             let live = Live::default();
             let tokens = StreamTokens::default();
             let ids = made(head, &tokens);
@@ -1154,8 +1170,7 @@ mod tests {
             }
             teller.abort();
         }
-        assert!(answered >= 100, "{answered} answered");
-        assert_eq!(left, 12, "left to Node");
+        (answered, left)
     }
 
     fn touches_of(message: &Value) -> Value {

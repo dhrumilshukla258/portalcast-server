@@ -6,6 +6,7 @@ use crate::stream_events::StreamEvents;
 use crate::stream_relay::tests::{Setup, follow_events, lines_of, log_of, set_up, sha1, words};
 use crate::stream_tokens::{Found, Part};
 use hyper::header::HeaderName;
+use portalcast_base::testing::side_by_side;
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -527,17 +528,35 @@ async fn is_soon(is_so: impl Fn() -> bool) -> bool {
 /// Every channel's requests in turn: what was asked of the portal and the CDN, the status, headers
 /// and bytes, the links (the same ones again where Node gives the same again), what is counted,
 /// the channel told, and the log. Where Rust does better on purpose, `rust` says what it does.
-#[tokio::test]
-async fn channels_are_answered_as_node_answers_them() {
+#[test]
+fn channels_are_answered_as_node_answers_them() {
     let all = recorded();
     let (mut answered, mut left, mut wrong) = (0, 0, Vec::new());
-    for scenario in all["scenarios"].as_array().unwrap() {
+    for part in side_by_side(PARTS, |part| replay_part(&all, part)) {
+        answered += part.0;
+        left += part.1;
+        wrong.extend(part.2);
+    }
+    let count = wrong.len();
+    assert!(wrong.is_empty(), "{count} differ\n{}", wrong.join("\n"));
+    assert!(answered >= 200, "{answered} answered");
+    assert_eq!(left, 6, "left to Node");
+}
+
+/// The scenarios know nothing of each other, and most of their time is waiting.
+const PARTS: usize = 8;
+
+/// Answered, left to Node, and what differs.
+async fn replay_part(all: &Value, part: usize) -> (usize, usize, Vec<String>) {
+    let (mut answered, mut left, mut wrong) = (0, 0, Vec::new());
+    let scenarios = all["scenarios"].as_array().unwrap().iter();
+    for scenario in scenarios.skip(part).step_by(PARTS) {
         let head = &scenario["head"];
-        let viewer = Viewer::new(&all, head, Duration::ZERO).await;
+        let viewer = Viewer::new(all, head, Duration::ZERO).await;
         crate::stream_events::away_from_a_new_count().await;
         let (teller, mut told) = follow_events(&viewer.events);
         let mut replay = Replay {
-            all: &all,
+            all,
             ids: made(head, &viewer.tokens),
             viewer,
             node: Node::default(),
@@ -581,10 +600,7 @@ async fn channels_are_answered_as_node_answers_them() {
         }
         teller.abort();
     }
-    let count = wrong.len();
-    assert!(wrong.is_empty(), "{count} differ\n{}", wrong.join("\n"));
-    assert!(answered >= 200, "{answered} answered");
-    assert_eq!(left, 6, "left to Node");
+    (answered, left, wrong)
 }
 
 /// What Node was told of this step: a result at once, "Now watching" every 2 s.

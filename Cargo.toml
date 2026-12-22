@@ -117,6 +117,10 @@ debug = false
 debug = false
 opt-level = 2
 
+# Rarely changed, and every test runs it (password hashes, JSON, title words): seconds of test time for one of compiling.
+[profile.dev.package.portalcast-base]
+opt-level = 1
+
 # As fast as the shipped program, but for what makes that build slow: for the measuring tests.
 [profile.measure]
 inherits = "release"

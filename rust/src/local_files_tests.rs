@@ -7,6 +7,7 @@ use crate::image_cache::tests::TempFolder;
 use crate::stream_relay::tests::{follow_events, lines_of, words};
 use crate::stream_tokens::Token;
 use crate::upstream::Detour;
+use portalcast_base::testing::side_by_side;
 use sha1::{Digest, Sha1};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -342,11 +343,27 @@ struct Told {
     told: tokio::sync::mpsc::UnboundedReceiver<Value>,
 }
 
-#[tokio::test]
-async fn the_library_is_sent_as_node_sends_it() {
+#[test]
+fn the_library_is_sent_as_node_sends_it() {
     let all = recorded();
-    let folder = TempFolder::new("local-files");
-    build(&all, &folder.0);
+    let (mut answered, mut left) = (0, 0);
+    for part in side_by_side(PARTS, |part| replay_part(&all, part)) {
+        answered += part.0;
+        left += part.1;
+    }
+    assert!(
+        answered >= 280 && left == 28,
+        "{answered} answered, {left} left"
+    );
+}
+
+/// The requests know nothing of each other: each part has a library and a stand-in of its own.
+const PARTS: usize = 4;
+
+/// How many were answered, and left to Node.
+async fn replay_part(all: &Value, part: usize) -> (usize, usize) {
+    let folder = TempFolder::new(&format!("local-files-{part}"));
+    build(all, &folder.0);
     let secret = Secret::from_value(all["sealedWith"].as_str().unwrap());
     let login = all["login"].as_str().unwrap();
     let (stub, port) = Stub::start().await;
@@ -372,7 +389,7 @@ async fn the_library_is_sent_as_node_sends_it() {
         }};
     }
     let (mut answered, mut left) = (0, 0);
-    for case in cases {
+    for case in cases.iter().skip(part).step_by(PARTS) {
         let name = case["name"].as_str().unwrap();
         if cfg!(windows) && name.contains(" link ") {
             continue; // no links without more rights there
@@ -596,10 +613,15 @@ async fn the_library_is_sent_as_node_sends_it() {
         answered += 1;
     }
     // "Now watching" is told every two seconds: all cases wait for it together.
-    tokio::time::sleep(Duration::from_secs(4)).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
     for mut told in tellers {
         let name = &told.name;
-        let message = told.told.try_recv().unwrap_or_default();
+        let message = if told.touches.as_array().is_none_or(Vec::is_empty) {
+            told.told.try_recv().unwrap_or_default()
+        } else {
+            let message = tokio::time::timeout(Duration::from_secs(10), told.told.recv());
+            message.await.ok().flatten().unwrap_or_default()
+        };
         let seen = message["touches"].as_array().into_iter().flatten().map(|t| {
             json!({
                 "type": t["type"], "ip": t["ip"], "resource": t["resource"], "user": t["user"],
@@ -621,10 +643,7 @@ async fn the_library_is_sent_as_node_sends_it() {
         wrong.len(),
         wrong.join("\n")
     );
-    assert!(
-        answered >= 280 && left == 28,
-        "{answered} answered, {left} left"
-    );
+    (answered, left)
 }
 
 #[test]

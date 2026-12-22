@@ -791,6 +791,7 @@ pub(crate) mod tests {
     use crate::stream_tokens::{Meta, Own};
     use crate::upstream::Detour;
     use crate::upstream::tests::names;
+    use portalcast_base::testing::side_by_side;
     use serde_json::Value;
     use sha1::{Digest, Sha1};
     use std::collections::BTreeMap;
@@ -1093,9 +1094,23 @@ pub(crate) mod tests {
 
     /// Every recorded request, on the recorded provider: what was asked of it, the status, headers and
     /// bytes, the links, what is counted, and the log.
-    #[tokio::test]
-    async fn streams_are_answered_as_node_answers_them() {
+    #[test]
+    fn streams_are_answered_as_node_answers_them() {
         let all = recorded();
+        let (mut answered, mut left) = (0, 0);
+        for part in side_by_side(PARTS, |part| replay_part(&all, part)) {
+            answered += part.0;
+            left += part.1;
+        }
+        assert!(answered >= 170, "{answered} answered");
+        assert_eq!(left, 11, "left to Node");
+    }
+
+    /// The requests know nothing of each other, and most of their time is waiting.
+    const PARTS: usize = 4;
+
+    /// How many were answered, and left to Node.
+    async fn replay_part(all: &Value, part: usize) -> (usize, usize) {
         let stamp = Stamp {
             iptv: "online".into(),
             ..Stamp::default()
@@ -1103,13 +1118,14 @@ pub(crate) mod tests {
         let (mut answered, mut left) = (0, 0);
         for scenario in all["scenarios"].as_array().unwrap() {
             let about = scenario["head"]["name"].as_str().unwrap();
-            for case in scenario["cases"].as_array().unwrap() {
+            let cases = scenario["cases"].as_array().unwrap().iter();
+            for case in cases.skip(part).step_by(PARTS) {
                 if case["leaves"].is_number() {
                     continue; // the_provider_is_let_go_when_the_app_leaves
                 }
                 let name = format!("{about}: {}", case["name"]);
                 // Its own connections: none is kept from the case before.
-                let setup = set_up(&all, &scenario["head"]).await;
+                let setup = set_up(all, &scenario["head"]).await;
                 *setup.provider.pages.lock().unwrap() = case["pages"].clone();
                 let tokens = StreamTokens::default();
                 let token = token_of(case, &tokens);
@@ -1293,8 +1309,7 @@ pub(crate) mod tests {
                 answered += 1;
             }
         }
-        assert!(answered >= 170, "{answered} answered");
-        assert_eq!(left, 11, "left to Node");
+        (answered, left)
     }
 
     /// A film too large for any buffer, and what is asked for it.
