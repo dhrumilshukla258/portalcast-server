@@ -17,8 +17,11 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 const FAIL_WINDOW_MS: u64 = 15 * 60 * 1000;
 const RETENTION_DAYS: u64 = 30;
+/// An unknown stream link is noted once in this time per address: a player asks for its old one again and again.
+const OLD_LINK_EVERY_MS: u64 = 60 * 1000;
 
-/// Failures that count toward a ban (throttling itself and admin actions do not).
+/// Failures that count toward a ban (throttling itself and admin actions do not; nor does an unknown stream link:
+/// after a restart every link an app has kept is one, and nobody guesses 128 random bits).
 const BANNABLE: &[&str] = &[
     "login_failed",
     "login_disabled",
@@ -28,7 +31,6 @@ const BANNABLE: &[&str] = &[
     "refresh_invalid",
     "refresh_reuse",
     "pairing_code_invalid",
-    "stream_token_invalid",
     "image_proxy_blocked",
     "reset_token_invalid",
     "suspicious_request",
@@ -116,6 +118,8 @@ struct Pending {
 struct State {
     pending: Vec<Pending>,
     failures: HashMap<String, Vec<u64>>,
+    /// When an unknown stream link was last noted, per address.
+    old_links: HashMap<String, u64>,
     /// In the order bans were made, as Node's Map keeps them (Admin › Security lists them so).
     bans: Vec<Ban>,
     stream_buckets: HashMap<String, Bucket>,
@@ -382,6 +386,13 @@ impl Security {
         let mut ban_now = None;
         {
             let mut state = self.state();
+            if kind == "stream_token_invalid" {
+                let noted = state.old_links.get(&ip);
+                if noted.is_some_and(|noted| at.saturating_sub(*noted) < OLD_LINK_EVERY_MS) {
+                    return;
+                }
+                state.old_links.insert(ip.clone(), at);
+            }
             state.pending.push(Pending { event, at });
             if bannable {
                 let list = state.failures.entry(ip.clone()).or_default();
@@ -492,6 +503,9 @@ impl Security {
         let stream_window = config.settings.number("rateLimitWindowMs");
         let auth_window = config.settings.number("adminLoginRateLimitWindowMs");
         let mut state = self.state();
+        state
+            .old_links
+            .retain(|_, noted| now.saturating_sub(*noted) < OLD_LINK_EVERY_MS);
         state.failures.retain(|_, list| {
             list.retain(|t| now.saturating_sub(*t) < FAIL_WINDOW_MS);
             !list.is_empty()
@@ -585,6 +599,20 @@ mod tests {
             ip: ip.into(),
             ..Event::default()
         });
+    }
+
+    #[test]
+    fn old_stream_links_ban_nobody() {
+        let s = security();
+        for _ in 0..200 {
+            s.record(Event {
+                kind: "stream_token_invalid".into(),
+                ip: "203.0.113.9".into(),
+                ..Event::default()
+            });
+        }
+        assert!(!s.is_banned("203.0.113.9"));
+        assert_eq!(s.state().pending.len(), 1, "noted once a minute");
     }
 
     #[test]

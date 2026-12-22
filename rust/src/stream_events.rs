@@ -49,7 +49,7 @@ pub(crate) async fn away_from_a_new_count() {
 }
 
 /// What a route answered here records when it refuses a link, as proxy.ts and live.ts do:
-/// nothing for a token that ended by age, and only an unknown one counts toward a ban. Call it with
+/// nothing for a token that ended by age, and none of it counts toward a ban (security.rs). Call it with
 /// `Found::Unknown` only once Node does not have the token either; a route that leaves those to Node
 /// leaves it their event too.
 pub fn refusal(found: &Found, path: &str, ip: &str, agent: Option<&str>) -> Option<Event> {

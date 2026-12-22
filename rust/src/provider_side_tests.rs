@@ -269,6 +269,31 @@ async fn playlists_move_alone() {
     assert_eq!(locked(&node.0).len(), 1);
 }
 
+/// That a title is gone is Node's to hear, whoever asks the provider: only questions about live are answered here.
+#[tokio::test]
+async fn a_title_that_is_gone_is_told_to_node() {
+    let folder = Folder::new();
+    folder.has(&xtream());
+    let asks = Asks {
+        accounts: true,
+        playlists: true,
+    };
+    let side = side_asking(&folder.database(), asks);
+    let gone = json!({ "id": "movie_5", "category": "1", "slot": 3, "titles": 0 });
+    let is_told = async || side.live_call("/__front/title-gone", &gone).await.is_none();
+    assert_eq!(side.now(), Now::Nobody);
+    assert!(is_told().await);
+    for (profile, now) in [
+        (xtream(), Now::Xtream),
+        (portal("00:1A:79:00:00:09"), Now::Stalker),
+        (playlist(), Now::M3u),
+    ] {
+        folder.has(&profile);
+        assert_eq!(side.switch(true, Value::Null, true).await, Ok(now));
+        assert!(is_told().await, "{now:?}");
+    }
+}
+
 #[derive(Clone, Default)]
 struct Node(Arc<Mutex<Vec<String>>>);
 

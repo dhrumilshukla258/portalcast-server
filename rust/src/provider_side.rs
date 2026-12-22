@@ -493,7 +493,8 @@ impl Side {
 
     // ---- Rust's own ---------------------------------------------------------------------------------
 
-    /// What live_portal.rs asks Node (src/infra/liveCalls.ts), answered here. None: it is Node's.
+    /// What live_portal.rs asks Node (src/infra/liveCalls.ts), answered here. None: it is Node's, as is every other
+    /// question (a title that is gone, title_open.rs).
     pub async fn live_call(&self, path: &str, message: &Value) -> Option<Result<Value, String>> {
         match (self.now(), path) {
             (Now::Node, _) => None,
@@ -508,8 +509,13 @@ impl Side {
                 Some(Ok(json!({ "url": url })))
             }
             // As liveCalls.ts: the live route knows what to do.
-            (Now::Xtream | Now::M3u, _) => Some(Err("409 the provider is no portal".into())),
-            _ => Some(Err("the provider is not asked now".into())),
+            (Now::Xtream | Now::M3u, "/__front/channel-link") => {
+                Some(Err("409 the provider is no portal".into()))
+            }
+            (Now::Nobody, "/__front/channel-link") => {
+                Some(Err("the provider is not asked now".into()))
+            }
+            _ => None,
         }
     }
 }

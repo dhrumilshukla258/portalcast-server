@@ -19,7 +19,8 @@ const accounts: Record<number, { isActive: boolean; role: string; endedS?: numbe
   4: { isActive: true, role: "null" }, // a NULL role reads as "null" (String(null))
 };
 
-const callers: { name: string; fields: [string, unknown][] | null; raw?: string }[] = [
+/** `ago`: how many seconds ago the token ended. `spoiled`: its last sign is another one. */
+const callers: { name: string; fields: [string, unknown][] | null; raw?: string; ago?: number; spoiled?: true }[] = [
   { name: "none", fields: null },
   { name: "garbage", fields: null, raw: "Bearer not-a-token" },
   { name: "basic", fields: null, raw: "Basic dXNlcjpwYXNz" },
@@ -33,6 +34,8 @@ const callers: { name: string; fields: [string, unknown][] | null; raw?: string 
   { name: "signed-in-since", fields: [["userId", 6], ["role", "user"]] },
   { name: "refresh-token", fields: [["userId", 2], ["type", "refresh"], ["clientType", "web"]] },
   { name: "bootstrap-admin", fields: [["role", "admin"]] },
+  { name: "expired", fields: [["userId", 2], ["role", "user"]], ago: 1 },
+  { name: "expired-and-forged", fields: [["userId", 2], ["role", "user"]], ago: 1, spoiled: true },
 ];
 const paths = [
   "/", "/api", "/apix", "/v2/x", "/api/health", "/api/auth/login", "/api/auth/device/authorize", "/api/images/tmdb/x.jpg",
@@ -41,6 +44,8 @@ const paths = [
   "/api/v2/reset-movies", "/api/v2/get-token", "/api/user/progress", "/api/v2/media-info", "/api/v2/subtitles/kept",
 ];
 const methods = ["get", "post", "delete", "head"];
+
+const spoil = (token: string) => token.slice(0, -5) + (token.at(-5) === "A" ? "B" : "A") + token.slice(-4);
 
 async function main() {
   const { decideAccess } = await import("../../../src/auth/routeGate");
@@ -51,7 +56,8 @@ async function main() {
   };
   const cases = [];
   for (const caller of callers) {
-    const authorization = caller.raw ?? (caller.fields ? `Bearer ${createJWT(Object.fromEntries(caller.fields), 3600)}` : undefined);
+    const token = caller.fields && createJWT(Object.fromEntries(caller.fields), caller.ago ? -caller.ago : 3600);
+    const authorization = caller.raw ?? (token ? `Bearer ${caller.spoiled ? spoil(token) : token}` : undefined);
     for (const path of paths) {
       for (const method of methods) {
         const answer = await decideAccess(method, path, authorization, status);

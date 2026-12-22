@@ -63,10 +63,11 @@ const RETENTION_DAYS = 30;
 const FLUSH_MS = 2000;
 const MEMORY_RECENT = 500;
 
-/** Failures that count toward a ban (noise like throttling itself does not). */
+/** Failures that count toward a ban (noise like throttling itself does not; nor does an unknown stream link: after a
+ *  restart every link an app has kept is one). rust/src/security.rs has the same list. */
 const BANNABLE: ReadonlySet<SecurityKind> = new Set([
   "login_failed", "login_disabled", "google_token_invalid", "token_invalid", "forbidden",
-  "refresh_invalid", "refresh_reuse", "pairing_code_invalid", "stream_token_invalid",
+  "refresh_invalid", "refresh_reuse", "pairing_code_invalid",
   "image_proxy_blocked", "reset_token_invalid", "suspicious_request", "unknown_api_path",
 ]);
 

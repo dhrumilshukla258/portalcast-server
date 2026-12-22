@@ -917,3 +917,10 @@ lists (list_store, list_warm, list_catchup), the guide download, storing titles 
 runs. The catalog keeper can run beside Node and only compare (`PORTALCAST_KEEPER=shadow`). The review found
 faults Node had too; corrected in both: a title that came and went could end a viewer's progress early, a match
 made by hand could be overwritten by a pass, and a TMDB that did not answer counted as "not found".
+
+2026-12-22: Small release on d4f2069. A title that is gone at the provider is told to Node again (`provider_side.rs` `live_call` answered every
+question of the front door, not only those about live), so an opened one leaves the lists at once; found by the rehearsal of the
+titles' hand-over. Old stream links and expired sign-ins of ours count toward no ban, and an unknown link is noted once a minute per
+address: after a restart every link an app has kept is unknown, and twenty of them banned a viewer outside the home for an
+hour. Making the active profile active again keeps it active, and a profile that leaves a field out does not get it from the one
+before (`test/switch-profile.test.ts`).

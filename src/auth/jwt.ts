@@ -32,6 +32,20 @@ export function createJWT(payload: JWTPayload, expiresInSeconds?: number): strin
 }
 
 export function verifyJWT(token: string): JWTPayload | false {
+  const payload = signedPayload(token);
+  return payload && !isExpired(payload) ? payload : false;
+}
+
+/** A sign-in of ours whose time is over: an app that slept sends one with each of its first requests. */
+export function isExpiredBearer(header: string): boolean {
+  const payload = header.startsWith("Bearer ") && signedPayload(header.split(" ")[1]);
+  return !!payload && isExpired(payload);
+}
+
+const isExpired = (payload: JWTPayload): boolean => !!payload.exp && payload.exp < Math.floor(Date.now() / 1000);
+
+/** The payload of a token of ours, expired or not. */
+function signedPayload(token: string): JWTPayload | false {
   try {
     const parts = token.split('.');
     if (parts.length !== 3) return false;
@@ -40,11 +54,7 @@ export function verifyJWT(token: string): JWTPayload | false {
     const providedBuf = Buffer.from(parts[2]);
     const validSig = sigBuf.length === providedBuf.length && crypto.timingSafeEqual(sigBuf, providedBuf);
     if (validSig) {
-      const payload: JWTPayload = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
-      if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) {
-        return false; // expired
-      }
-      return payload;
+      return JSON.parse(Buffer.from(parts[1], 'base64url').toString()) as JWTPayload;
     }
     return false;
   } catch {
