@@ -246,7 +246,7 @@ fn failed(error: &str) -> ExitCode {
 }
 
 /// The most memory this process has had, in MB (0 where the system does not say).
-fn peak_mb() -> u64 {
+pub(crate) fn peak_mb() -> u64 {
     std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|s| {

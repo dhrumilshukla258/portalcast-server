@@ -21,6 +21,7 @@ use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Response, StatusCode};
 use regex::Regex;
 use rusqlite::Connection;
+use rusqlite::types::Value as Sql;
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 use std::path::Path;
@@ -126,17 +127,34 @@ fn of_title(conn: &Connection, id: i64, kind: &str) -> Result<Found, Left> {
     Ok(Found::Here(name.clone(), place))
 }
 
+/// JSON as its column holds it.
+fn json(cell: Sql) -> Result<Value, Left> {
+    match text(cell)? {
+        Some(json) => serde_json::from_str(&json).map_err(|_| "odd_value"),
+        None => Ok(Value::Null),
+    }
+}
+
+/// What the admin chose for a title that is hidden now (title_store.rs, customArt.ts readKept): other
+/// versions still use its picture.
+fn kept_lock(conn: &Connection, id: &str) -> Result<Value, Left> {
+    let sql = "SELECT value FROM system_config WHERE key = ?1";
+    match cells(conn, sql, format!("kept_title:{id}"))? {
+        Some([kept]) => Ok(json(kept)?
+            .get_mut("artLocked")
+            .map_or(Value::Null, Value::take)),
+        None => Ok(Value::Null),
+    }
+}
+
 /// customArtPath: the picture chosen for a title, or for another version of it (`@<content id>`).
 fn chosen(conn: &Connection, folder: &Path, id: String, kind: &str) -> Result<Found, Left> {
     let mut id = id;
     for _ in 0..STEPS {
         let sql = "SELECT artLocked FROM content_meta WHERE id = ?1";
-        let Some([lock]) = cells(conn, sql, &id)? else {
-            return Ok(Found::None);
-        };
-        let mut lock: Value = match text(lock)? {
-            Some(json) => serde_json::from_str(&json).map_err(|_| "odd_value")?,
-            None => Value::Null,
+        let mut lock = match cells(conn, sql, &id)? {
+            Some([lock]) => json(lock)?,
+            None => kept_lock(conn, &id)?,
         };
         if let Value::String(json) = &lock {
             lock = serde_json::from_str(json).unwrap_or(Value::Null);
@@ -289,6 +307,45 @@ mod tests {
             "g12.poster.1",
         ] {
             assert_eq!(of(text), None, "{text}");
+        }
+    }
+
+    /// Written from customArtPath, not recorded.
+    #[test]
+    fn a_hidden_titles_picture_is_still_found() {
+        let conn = Connection::open_in_memory().unwrap();
+        assert!(crate::schema::prepare(&conn).failures.is_empty());
+        conn.execute_batch(
+            r#"INSERT INTO content_meta (id, artLocked, createdAt, updatedAt) VALUES
+                 ('movie_2', '{"poster":"@movie_1","logo":"@movie_3","v":3}', '', ''), ('movie_4', NULL, '', '');
+               INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES
+                 ('kept_title:movie_1', '{"artLocked":{"poster":"poster.png","v":3},"tmdbIdLocked":9,"poster":"p"}', '', ''),
+                 ('kept_title:movie_4', '{"artLocked":{"poster":"old.png"}}', '', ''),
+                 ('kept_title:movie_5', 'null', '', ''), ('kept_title:movie_6', '{"artLocked":null}', '', '');"#,
+        )
+        .unwrap();
+        let name = |id: &str, kind: &str| match chosen(
+            &conn,
+            Path::new("/custom"),
+            id.to_string(),
+            kind,
+        ) {
+            Ok(Found::Here(name, _)) => Some(name),
+            Ok(_) => None,
+            Err(why) => panic!("{id}: {why}"),
+        };
+        assert_eq!(name("movie_2", "poster").as_deref(), Some("poster.png"));
+        assert_eq!(name("movie_1", "poster").as_deref(), Some("poster.png"));
+        // Kept without this picture, not kept at all, or the title has a row: that one counts.
+        for (id, kind) in [
+            ("movie_1", "logo"),
+            ("movie_2", "logo"),
+            ("movie_3", "poster"),
+            ("movie_4", "poster"),
+            ("movie_5", "poster"),
+            ("movie_6", "poster"),
+        ] {
+            assert_eq!(name(id, kind), None, "{id} {kind}");
         }
     }
 }

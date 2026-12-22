@@ -304,6 +304,13 @@ async fn serve() -> ExitCode {
     let counts = Arc::new(crate::left_to_node::Counts::default());
     count_hourly(counts.clone());
     tell_node(calls.clone(), &stamps);
+    // Compares its own catalog versions with Node's and logs where they differ; it writes nothing.
+    if env("PORTALCAST_KEEPER").as_deref() == Some("shadow") {
+        let database = crate::db::database_path();
+        let keeper =
+            crate::catalog_keeper::Keeper::shadow(database, stamps.clone(), catalog.clone());
+        tokio::spawn(keeper.run());
+    }
     if let Some(fetched) = &fetched {
         tokio::spawn(tell_home_stamps(fetched.lists.clone(), calls.clone()));
     }
