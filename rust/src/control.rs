@@ -308,9 +308,10 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
             let message = Limited::new(request.into_body(), crate::live_connection::MAX_PUSH)
                 .collect()
                 .await;
-            match message {
-                Ok(message) if live.push(&message.to_bytes()) => status(StatusCode::NO_CONTENT),
-                _ => status(StatusCode::BAD_REQUEST),
+            if message.is_ok_and(|message| live.push(&message.to_bytes())) {
+                status(StatusCode::NO_CONTENT)
+            } else {
+                status(StatusCode::BAD_REQUEST)
             }
         }
         (Method::GET, "/live/devices") => match &control.live_connection {
