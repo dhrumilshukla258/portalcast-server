@@ -748,9 +748,16 @@ mod tests {
         // And a turn held for 6 h is taken back even when asked about.
         let mut core = core_at(Zone::utc(), at(0, 3, 30));
         assert!(core.node_turn(1, 0));
-        assert!(core.node_turn(1, LEASE_MS - 1_000));
-        assert!(!core.node_turn(2, LEASE_MS - 1_000));
+        // Node keeps asking about 1 (and 2 keeps its place) every 30 s for the whole 6 h.
+        let mut at_ms = 0;
+        while at_ms < LEASE_MS - 30_000 {
+            at_ms += 30_000;
+            assert!(core.node_turn(1, at_ms));
+            assert!(!core.node_turn(2, at_ms));
+        }
+        // The turn is taken back although it was asked about; 2 was first in line.
         assert!(core.node_turn(2, LEASE_MS + 1_000));
+        assert!(!core.node_turn(1, LEASE_MS + 1_000), "1 is behind 2 now");
     }
 
     #[test]
@@ -863,10 +870,8 @@ mod tests {
         assert!(block(jobs.turn(second)));
         thread.join().unwrap();
         // A third waits and its connection ends: it leaves the line, the holder is still the second.
-        let ended = block(tokio::time::timeout(
-            Duration::from_millis(50),
-            jobs.turn(303),
-        ));
+        let ended =
+            block(async { tokio::time::timeout(Duration::from_millis(50), jobs.turn(303)).await });
         assert!(ended.is_err());
         let core = jobs.core();
         assert!(core.line.iter().all(|e| matches!(e, Entry::Rust(_))));
