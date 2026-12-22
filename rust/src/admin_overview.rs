@@ -15,6 +15,7 @@
 
 #![allow(dead_code)] // wired by the lead
 
+use crate::admin::{Refused, Said};
 use crate::log::{self, Level};
 use crate::portal_figures::Figures;
 use crate::portal_health::Health;
@@ -240,6 +241,17 @@ pub struct Ctx<'a> {
 
 fn note(text: &str) -> String {
     log::clean(text).chars().take(NOTE_UNITS).collect()
+}
+
+/// The three routes of the `figures` area (admin.rs ROUTES), all GET; None for any other path. Who may ask
+/// was settled by the route gate and `admin::must_be_admin`, which the caller runs first.
+pub fn answer(path: &str, x: &Ctx<'_>) -> Option<Said> {
+    Some(match path {
+        "/api/admin/overview" => overview(x).map_or_else(|e| Refused::from(e).into(), Said::ok),
+        "/api/admin/streams" => Said::ok(x.watching.streams_json(x.now)),
+        "/api/admin/portal-metrics" => Said::ok(x.figures.snapshot(x.now)),
+        _ => return None,
+    })
 }
 
 /// `GET /api/admin/overview`; the error is the database's.

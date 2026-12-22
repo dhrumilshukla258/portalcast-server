@@ -7,8 +7,9 @@
 //! at most `MAX_SESSIONS` are kept (a new one past that is not noted) and a text is cut to `MAX_TEXT`
 //! characters, so the memory is bounded whatever clients send.
 //!
-//! What goes out never holds the client's address or the session key (which has it): a session has an
-//! opaque `key`, and `resource` is "unknown" (the page shows it only when a title has no name).
+//! What goes out to an admin holds the client's address (the page shows it) but not the session key
+//! (which holds the resource too): a session has an opaque `key`, and `resource` is "unknown" (the page
+//! shows it only when a title has no name).
 
 #![allow(dead_code)] // wired by the lead
 
@@ -147,6 +148,7 @@ impl Watching {
                 json!({
                     "key": format!("s{}", s.seq),
                     "type": s.transport,
+                    "ip": s.ip,
                     "resource": "unknown",
                     "user": s.user,
                     "kind": s.kind,
@@ -286,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn what_goes_out_has_no_address_or_key() {
+    fn what_goes_out_has_no_resource_or_key() {
         let seen = Watching::new(DEFAULT_IDLE_MS);
         seen.touch(
             "live",
@@ -297,12 +299,12 @@ mod tests {
             T0,
         );
         let out = seen.streams_json(T0 + 1);
-        assert!(!out.contains("203.0.113.7"));
+        assert!(!out.contains("chan-9"));
         let parsed: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(parsed["count"], 1);
         assert_eq!(parsed["sessions"][0]["resource"], "unknown");
+        assert_eq!(parsed["sessions"][0]["ip"], "203.0.113.7");
         assert_eq!(parsed["sessions"][0]["label"], "News");
-        assert!(parsed["sessions"][0].get("ip").is_none());
     }
 
     #[test]
