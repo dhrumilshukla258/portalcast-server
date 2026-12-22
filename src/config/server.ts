@@ -3,6 +3,7 @@ import { hasPlainCredentials } from "@/config/providerSecrets";
 import { setting } from "@/config/settings";
 import fs from "fs";
 import { AppConfig, Config } from "@/types/domain";
+import { Op, Transaction } from "sequelize";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { Token } from "@/models/Token";
 import { logger } from "@/infra/logger";
@@ -187,10 +188,12 @@ export async function switchProfile(profileId: number) {
     // Before the switch, so a profile that cannot get an id range is not made active.
     await slotFor(profile.id);
 
-    await ConfigProfile.update({ isActive: false }, { where: {} });
-
-    profile.isActive = true;
-    await profile.save();
+    // Both together, and by id: the profile may be the active one already, and `save` writes only what is new to it.
+    await ConfigProfile.sequelize!.transaction({ type: Transaction.TYPES.IMMEDIATE }, async (transaction) => {
+      await ConfigProfile.update({ isActive: false }, { where: { id: { [Op.ne]: profile.id }, isActive: true }, transaction });
+      await ConfigProfile.update({ isActive: true }, { where: { id: profile.id }, transaction });
+    });
+    await profile.reload();
 
     logger.info(`✅ Switched to profile: "${profile.name}"`);
     await loadActiveProfileFromDB();
