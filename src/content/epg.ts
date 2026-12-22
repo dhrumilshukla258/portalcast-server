@@ -14,6 +14,7 @@ import { logger } from "@/infra/logger";
 import { primeEpgSnapshot, getEpgSnapshot, programmesOf, dropEpgSnapshots } from "@/content/epgServe";
 import { inBackground } from "@/services/portalPace";
 import { SystemConfig } from "@/models/SystemConfig";
+import { EpgCache as StoredGuide } from "@/models/EpgCache";
 
 const CACHE_DURATION_MS = 12 * 60 * 60 * 1000;
 // Pause between 5-channel batches of the EPG fetch, to stay gentle on the portal. Overridable
@@ -52,6 +53,13 @@ export async function getEpgCache(): Promise<EpgCache | null> {
     return null;
   }
 }
+
+/** The time of a first guide most of whose channels were refused: served, but due again (the background
+ *  refresh asks after 6 h, BackgroundJobService.ts). */
+const DUE_AGAIN_MS = 7 * 60 * 60 * 1000;
+
+/** Most channels were refused (signing in is paused, the provider is down): no refresh worth the name. */
+export const mostRefused = (refused: number, asked: number): boolean => refused * 2 > asked;
 
 /** What a refresh leaves behind: the guide is stored, not returned (it is large). */
 export interface EpgRefreshed { timestamp: Date }
@@ -210,11 +218,12 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
   }
 
   let kept = 0;
+  let served: Awaited<ReturnType<typeof getEpgSnapshot>> | null = null;
   if (refused.length > 0) {
     logger.info(`EPG fetch: asking again for ${refused.length} channels the portal refused`);
     // The served guide holds each channel's running and upcoming programmes in compact columns;
     // reading one channel back costs only its own programmes.
-    const served = await getEpgSnapshot().catch(() => null);
+    served = await getEpgSnapshot().catch(() => null);
     for (const id of refused) {
       try {
         const programmes = (await serverManager.getProvider().getEPG(id)).js || [];
@@ -232,13 +241,18 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
   // is the old guide, and memory is highest while the new one is written.
   dropEpgSnapshots();
   // Streamed through gzip into one transaction: a failure on the way keeps the stored guide.
-  const cache: EpgRefreshed = { timestamp: new Date() };
-  await writeEpgCacheParts(cache.timestamp, epgData.parts(), profileId);
+  // Most channels refused: the guide keeps its time, so that the next check asks again.
+  const failed = mostRefused(kept, toFetch.length);
+  const old = failed ? await StoredGuide.findOne({ where: { profileId: profileId ?? null }, order: [["timestamp", "DESC"]], attributes: ["timestamp"] }) : null;
+  const cache: EpgRefreshed = { timestamp: !failed ? new Date() : old ? new Date(old.timestamp) : new Date(Date.now() - DUE_AGAIN_MS) };
+  // A stored guide too old to be read back stays as it is: the refused channels would lose theirs.
+  if (!old || served) await writeEpgCacheParts(cache.timestamp, epgData.parts(), profileId);
   // Channels no longer listed are forgotten.
   const listed = new Set(filteredChannels.map((c) => String(c.id)));
   for (const id of Object.keys(empty)) if (!listed.has(id)) delete empty[id];
   await SystemConfig.upsert({ key: EMPTY_KEY(profileId), value: empty }).catch((e) => logger.warn(`EPG: could not keep the channels without a guide: ${e?.message ?? e}`));
 
+  if (failed) logger.warn(`EPG: ${kept} of ${toFetch.length} channels were refused: the guide counts as not refreshed, and is asked for again.`);
   logger.info(`EPG cache updated: ${filteredChannels.length} channels${skipped ? ` (${skipped} without a guide not asked)` : ""} in ${Math.round((Date.now() - startedAt) / 60000)} min${refused.length ? `; ${refused.length - kept} refused at first and fetched again, ${kept} kept their previous programmes` : ""}.`);
   // Rebuild the served snapshot (full-guide gzip + programme windows) now, not on the first
   // client request after the refresh.

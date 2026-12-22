@@ -1,6 +1,6 @@
 # Stalker Provider — Skill Reference
 
-Covers `StalkerAPI`, token management, watchdog keep-alive, caching strategy, and Stalker-specific routes. Key commits: `3dda72c`, `0d5cfbe`, `79f33b5`.
+Covers `StalkerAPI`, token management, the brake on sign-ins, caching strategy, and Stalker-specific routes. Key commits: `3dda72c`, `0d5cfbe`, `79f33b5`.
 
 Related: [[skill-xtream-provider]], [[skill-stream-tokens]]
 
@@ -29,15 +29,21 @@ Configured entirely through the browser UI's profile form — `POST`/`PUT /api/p
 - Token refresh is protected by `profileRefreshPromise` — concurrent callers share one in-flight refresh
 - `isProfileFetching` flag prevents re-entrant fetches
 
+### Signing in, and its brake (`src/providers/signInBrake.ts`)
+
+One portal account is one device. Too many sign-ins, or two sessions at once, can lock the owner out for good, so:
+
+- **After a failed sign-in no new one starts** for 30 s, twice as long after each further failure, up to 30 min (2 min when the portal could not be reached at all). A blocked account waits 30 min at once. Every request shares the wait. A success ends it, and so does an admin's action (get-token, a saved or switched profile, clear-cache).
+- **A refused question is not a dead session.** In a session younger than 5 minutes a 401 or 403 is returned as it is. Only when two different questions are refused with no answer in between is there one new sign-in, at least 30 s after the last; if it did not help, that time doubles.
+- A handshake whose profile call failed for a passing reason is finished later with the same token, not started again.
+- A live link is asked for again only when the answer held none, never after an error.
+- `PORTALCAST_PROVIDER=rust` (behind the front door) makes this client refuse to send. Not in use yet.
+
+Tests: test/stalker-sign-in.test.ts.
+
 ### Watchdog
-Stalker portals require periodic keep-alive signals (`type=watchdog, action=get_events`) or they drop the session.
 
-```
-startWatchdog(interval = 30)  →  runs every 30 seconds
-stopWatchdog()                →  called on provider teardown / profile switch
-```
-
-Watchdog sends `cur_play_type=1` and `event_active_id={activeChannelId}`. Call `setActiveChannel(id)` whenever the user starts watching a channel so the portal knows what's playing.
+`startWatchdog` has no caller: no keep-alive is sent, and sessions last without it. `setActiveChannel(id)` only notes the channel. Don't start it without trying it on a real portal.
 
 ### Circuit breaker
 
@@ -113,7 +119,7 @@ Live stream via `GET /live.m3u8?t={token}&id=...` — **`cmd` is never a client-
 ## Provider Switching
 
 Switching the active profile:
-1. Calls `stopWatchdog()` on the current `StalkerAPI` instance
+1. Ends whatever the old portal had (sign-in brake, token, kept lists)
 2. Clears in-memory `NodeCache`
 3. Reinitializes the provider (new credentials)
 4. Broadcasts `config-change` event via WebSocket (all connected clients re-initialize)

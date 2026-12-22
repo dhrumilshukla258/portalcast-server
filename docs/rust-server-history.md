@@ -794,3 +794,11 @@ the first viewer. Sports now reads each programme name once however often it occ
 are made ahead (a minute after the start, after each refresh, and each hour while Sports is in use).
 Correction to step 38's note on working builds: they still write about 497 MB on the slower machine after
 an ordinary change (kiln 1790); neither debug information nor the incremental cache is the reason.
+
+Subtitles, Sports ahead of time and versioned group lists went to beta as 2bf24e3 (1795 rust-linux, 1796
+linux; the image's own ffmpeg read nine kinds of film and refused a playlist).
+
+A brake on signing in to a Stalker portal, in Node (docs/skill-stalker-provider.md), from a review of the
+Rust client: a blocked account met by a guide refresh is one sign-in now instead of thousands. Over the 294
+recorded sequences 114 handshakes instead of 145 and 1,231 requests instead of 1,345. A guide refresh that
+was mostly refused is not stored as a fresh one.

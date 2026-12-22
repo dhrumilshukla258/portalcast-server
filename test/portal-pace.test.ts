@@ -44,11 +44,35 @@ test("a 429 pauses the queue for Retry-After, then the request is sent again", a
 });
 
 test("what a person waits on is never queued, but its 429 pauses the background", async () => {
-  await assert.rejects(pacedRequest("x", async (background) => { assert.equal(background, false); throw tooMany("5"); }));
-  assert.ok(portalPaceState()[0].pausedForMs > 4000);
+  await assert.rejects(pacedRequest("x", async (background) => { assert.equal(background, false); throw tooMany(); }));
+  assert.ok(portalPaceState()[0].pausedForMs > 50_000);
   const t0 = Date.now();
   assert.equal(await pacedRequest("x", async () => "now"), "now");
   assert.ok(Date.now() - t0 < 100);
+});
+
+test("the time a portal asks for holds for people too: a short one is waited out", async () => {
+  await assert.rejects(pacedRequest("x", async () => { throw tooMany("0.2"); }));
+  const t0 = Date.now();
+  assert.equal(await pacedRequest("x", async () => "later"), "later");
+  assert.ok(Date.now() - t0 >= 150);
+});
+
+test("a longer one fails at once, without asking", async () => {
+  await assert.rejects(pacedRequest("x", async () => { throw tooMany("300"); }));
+  let calls = 0;
+  await assert.rejects(pacedRequest("x", async () => { calls++; return "asked"; }, { retry: true }), (err: any) => err.response?.status === 429 && err.notSent === true);
+  assert.equal(calls, 0);
+});
+
+test("with `retry` a person's request is sent once more, no more", async () => {
+  let calls = 0;
+  const out = await pacedRequest("x", async () => { if (++calls === 1) throw tooMany("0.1"); return "ok"; }, { retry: true });
+  assert.equal(out, "ok");
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(pacedRequest("y", async () => { calls++; throw tooMany("0.1"); }, { retry: true }));
+  assert.equal(calls, 2);
 });
 
 test("other errors are not retried", async () => {

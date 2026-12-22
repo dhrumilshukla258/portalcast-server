@@ -32,7 +32,8 @@ httpClient.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    const shouldRetry = error.response?.status === 429 || !error.response;
+    // `retry429: false`: who asked waits out a 429 itself (services/portalPace.ts).
+    const shouldRetry = (error.response?.status === 429 && config.retry429 !== false) || !error.response;
 
     if (shouldRetry) {
       config.__retryCount = (config.__retryCount || 0) + 1;
