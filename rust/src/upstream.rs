@@ -236,7 +236,8 @@ impl Resolver {
     }
 
     /// Every address of a host. A name without one is not asked for again for a while.
-    pub async fn addresses_of(&self, host: &str) -> Found {
+    #[cfg(test)]
+    async fn addresses_of(&self, host: &str) -> Found {
         self.find(host, true).await
     }
 
@@ -1257,7 +1258,7 @@ pub(crate) mod tests {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let noted = requests.clone();
         tokio::spawn(async move {
-            for connection in 1.. {
+            for connection in 1..100 {
                 let (mut tcp, _) = listener.accept().await.unwrap();
                 let noted = noted.clone();
                 tokio::spawn(async move {
