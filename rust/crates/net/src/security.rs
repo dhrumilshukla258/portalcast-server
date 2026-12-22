@@ -16,7 +16,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 const FAIL_WINDOW_MS: u64 = 15 * 60 * 1000;
-const RETENTION_DAYS: u64 = 30;
 /// An unknown stream link is noted once in this time per address: a player asks for its old one again and again.
 const OLD_LINK_EVERY_MS: u64 = 60 * 1000;
 
@@ -557,22 +556,6 @@ impl Security {
             log(
                 serde_json::json!({ "event": "security", "message": format!("could not store {count} events: {error}") }),
             );
-        }
-    }
-
-    /// Deletes events older than 30 days (Node's nightly cleanup did this before).
-    pub fn purge_old(&self) {
-        let Some(db) = self.db.get() else { return };
-        let cutoff = sequelize_date(now_ms().saturating_sub(RETENTION_DAYS * 86_400_000));
-        let conn = db.lock().unwrap_or_else(|e| e.into_inner());
-        match conn.execute("DELETE FROM security_events WHERE createdAt < ?1", [cutoff]) {
-            Ok(n) if n > 0 => log(
-                serde_json::json!({ "event": "cleanup", "message": format!("Purged {n} security event(s) older than 30 days.") }),
-            ),
-            Ok(_) => {}
-            Err(error) => log(
-                serde_json::json!({ "event": "cleanup", "message": format!("security_events purge failed: {error}") }),
-            ),
         }
     }
 }

@@ -5,10 +5,13 @@
 //! Refresh tokens are recorded by SHA-256 in `refresh_tokens`. A refresh accepts a token only
 //! if its record exists and is not revoked, then rotates it: the old record is revoked, a new
 //! token in the same family keeps the same final expiry. A revoked token presented again
-//! revokes its whole family (stolen), except the one last rotated, for 30 s and at most 3 times,
-//! while its family is alive: a second browser tab asked with it too, or the answer got lost. It
-//! gets a pair of its own. A rotation also ends the family's other live tokens of 30 s and older
-//! (`superseded`): such second pairs, or a thief's; one presented again is a reuse too. Tokens from before records existed (no `jti`) are
+//! revokes its whole family (stolen), except the one just rotated: its answer got lost, or a second
+//! tab asked at the same moment. A successor is signed from the token before it (`successor`), so such a repeat gets
+//! the very same one again and stores nothing: within 30 s of the rotation, and later as long as the successor's
+//! access token (`rt` names it) was never accepted (route_gate.rs `note_use`). A successor that is not there was made
+//! by an older version, at random: then a repeat counts for 30 s and at most 3 times. A rotation also ends the
+//! family's other live tokens of 30 s and older (`superseded`); one presented again is a reuse too. Tokens from before
+//! records existed (no `jti`) are
 //! accepted until they expire and get a family on first use. Sign-out revokes the family.
 //!
 //! POST /api/auth/login (rust/tests/cases/auth-login.json): the admin password (ADMIN_PASSWORD)
@@ -60,7 +63,13 @@ fn json_of(v: rusqlite::types::Value) -> Value {
 const REPEAT_MS: u64 = 30_000;
 const MAX_REPEATS: i64 = 3;
 
-/// This rotated token may be answered once more (services/RefreshTokens.ts mayRepeat).
+/// Either way: a request that began first may come second.
+fn is_just_now(revoked: &str, now_ms: u64) -> bool {
+    parse_sequelize_date(revoked).is_some_and(|at| at.abs_diff(now_ms) < REPEAT_MS)
+}
+
+/// This rotated token, whose successor an older version made, may be answered once more (services/RefreshTokens.ts
+/// mayRepeat).
 fn may_repeat(
     conn: &Connection,
     hash: &str,
@@ -68,8 +77,7 @@ fn may_repeat(
     revoked: &str,
     now_ms: u64,
 ) -> rusqlite::Result<bool> {
-    // Either way: a request that began first may come second.
-    if parse_sequelize_date(revoked).is_none_or(|at| at.abs_diff(now_ms) >= REPEAT_MS) {
+    if !is_just_now(revoked, now_ms) {
         return Ok(false);
     }
     let (rotated_since, alive, made_since): (i64, i64, i64) = conn.query_row(
@@ -82,6 +90,28 @@ fn may_repeat(
     )?;
     // The rotation made one, each repeat one more.
     Ok(rotated_since == 0 && alive > 0 && made_since <= MAX_REPEATS)
+}
+
+/// The refresh token that follows the one with this hash (services/RefreshTokens.ts successorOf): the same fields and
+/// the same end, so both programs always make the same one.
+fn successor(
+    secret: &Secret,
+    hash: &str,
+    user_id: &Value,
+    client_type: Option<&str>,
+    family: &str,
+    expires_s: u64,
+) -> String {
+    let mut fields = vec![
+        ("userId", user_id.clone()),
+        ("type", Value::from("refresh")),
+    ];
+    if let Some(client_type) = client_type {
+        fields.push(("clientType", client_type.into()));
+    }
+    fields.push(("jti", secret.successor_jti(hash).into()));
+    fields.push(("fam", family.into()));
+    secret.sign(&fields, expires_s, 0)
 }
 
 /// POST /api/auth/refresh with this JSON body.
@@ -130,6 +160,19 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
     if expires_ms <= ctx.now_ms {
         return Some(failed("expired", Some(user_id)));
     }
+    // Same final expiry as the sign-in it belongs to (no sliding renewal).
+    let next_of = |hash: &str, family: &str| {
+        let client_type = client_type.as_deref();
+        let expires_s = expires_ms / 1000;
+        successor(
+            ctx.secret,
+            hash,
+            &user_value,
+            client_type,
+            family,
+            expires_s,
+        )
+    };
     let now = sequelize_date(ctx.now_ms);
     let run = |conn: &mut Connection| -> rusqlite::Result<Outcome> {
         // Writes from the start: two requests with one token come one after the other.
@@ -137,6 +180,7 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
         let hash = token_hash(token);
         let mut made = now.clone();
         let mut event: Option<Event> = None;
+        let mut is_stored = false;
         let row: Option<(String, Option<String>, Option<String>)> = tx
             .query_row(
                 "SELECT family, revokedAt, revokedReason FROM refresh_tokens WHERE tokenHash = ?1",
@@ -145,37 +189,61 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
             )
             .optional()?;
         let family = match row {
-            Some((family, Some(revoked), reason))
-                if reason.as_deref() == Some("rotated")
-                    && may_repeat(&tx, &hash, &family, &revoked, ctx.now_ms)? =>
-            {
-                event = Some(("refresh_repeated", None, Some(user_id)));
+            Some((family, Some(revoked), reason)) => {
+                let next = token_hash(&next_of(&hash, &family));
+                // Whether it is alive, whether its access token was used, and who got it.
+                let next: Option<(bool, bool, Option<String>)> = tx
+                    .query_row(
+                        "SELECT revokedAt IS NULL, lastUsedAt IS NOT NULL, ip FROM refresh_tokens WHERE tokenHash = ?1",
+                        [&next],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                let is_repeat = reason.as_deref() == Some("rotated")
+                    && match &next {
+                        Some((is_alive, is_used, _)) => {
+                            *is_alive && (!is_used || is_just_now(&revoked, ctx.now_ms))
+                        }
+                        None => may_repeat(&tx, &hash, &family, &revoked, ctx.now_ms)?,
+                    };
+                if !is_repeat {
+                    // A token already rotated away or revoked, presented again: the family is compromised.
+                    tx.execute(
+                        "UPDATE refresh_tokens SET revokedAt = ?1, revokedReason = 'reuse detected', updatedAt = ?1 WHERE family = ?2 AND revokedAt IS NULL",
+                        params![now, family],
+                    )?;
+                    tx.commit()?;
+                    let reuse = matches!(
+                        reason.as_deref(),
+                        Some("reuse detected" | "rotated" | "superseded")
+                    );
+                    return Ok(failed(
+                        if reuse { "reuse" } else { "revoked" },
+                        Some(user_id),
+                    ));
+                }
+                is_stored = next.is_some();
+                let first = match next {
+                    Some((.., ip)) => ip,
+                    None => tx.query_row(
+                        "SELECT ip FROM refresh_tokens WHERE family = ?1 AND tokenHash != ?2 ORDER BY rowid DESC LIMIT 1",
+                        [&family, &hash],
+                        |r| r.get(0),
+                    )?,
+                };
+                let first = first.unwrap_or_else(|| "an unknown address".into());
+                let detail = format!("first answered to {first}");
+                event = Some(("refresh_repeated", Some(detail), Some(user_id)));
                 // Never before the rotation: may_repeat counts from there.
                 made = made.max(revoked);
                 family
-            }
-            Some((family, Some(_), reason)) => {
-                // A token already rotated away or revoked, presented again: the family is compromised.
-                tx.execute(
-                    "UPDATE refresh_tokens SET revokedAt = ?1, revokedReason = 'reuse detected', updatedAt = ?1 WHERE family = ?2 AND revokedAt IS NULL",
-                    params![now, family],
-                )?;
-                tx.commit()?;
-                let reuse = matches!(
-                    reason.as_deref(),
-                    Some("reuse detected" | "rotated" | "superseded")
-                );
-                return Ok(failed(
-                    if reuse { "reuse" } else { "revoked" },
-                    Some(user_id),
-                ));
             }
             Some((family, None, _)) => {
                 tx.execute(
                     "UPDATE refresh_tokens SET revokedAt = ?1, revokedReason = 'rotated', lastUsedAt = ?1, updatedAt = ?1 WHERE tokenHash = ?2",
                     params![now, hash],
                 )?;
-                // Younger ones stay: another tab may just have stored one.
+                // Younger ones stay: another tab may just have got one from an older version.
                 tx.execute(
                     "UPDATE refresh_tokens SET revokedAt = ?1, revokedReason = 'superseded', updatedAt = ?1 WHERE family = ?2 AND revokedAt IS NULL AND createdAt <= ?3",
                     params![now, family, sequelize_date(ctx.now_ms.saturating_sub(REPEAT_MS))],
@@ -195,22 +263,14 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
             // Signed by this server but unknown: the database was reset, or it was purged.
             None => return Ok(failed("invalid", Some(user_id))),
         };
-        // Same final expiry as the sign-in it belongs to (no sliding renewal).
-        let remaining = ((expires_ms - ctx.now_ms) / 1000).max(60);
-        let mut fields = vec![
-            ("userId", user_value.clone()),
-            ("type", Value::from("refresh")),
-        ];
-        if let Some(c) = &client_type {
-            fields.push(("clientType", c.as_str().into()));
+        let next = next_of(&hash, &family);
+        let next_hash = token_hash(&next);
+        if !is_stored {
+            tx.execute(
+                "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, ip, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                params![next_hash, user_id, family, client_type, sequelize_date(expires_ms), ctx.ip, made],
+            )?;
         }
-        fields.push(("jti", random_uuid().into()));
-        fields.push(("fam", family.as_str().into()));
-        let next = ctx.secret.sign(&fields, remaining, now_s);
-        tx.execute(
-            "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, ip, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-            params![token_hash(&next), user_id, family, client_type, sequelize_date(expires_ms), ctx.ip, made],
-        )?;
         let ended_s = sign_ins_ended(&tx, user_id)?.flatten();
         let user: Option<(
             rusqlite::types::Value,
@@ -250,6 +310,7 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
                 ("userId", json_of(id)),
                 ("email", json_of(email)),
                 ("role", json_of(role)),
+                ("rt", next_hash.into()),
             ],
             ACCESS_S,
             made_at(ctx, ended_s),
@@ -1138,6 +1199,28 @@ mod tests {
         serde_json::json!({ "signed": signed, "keys": keys, "payload": payload, "jti": jti, "expiresIn": exp - now_s as i64 })
     }
 
+    /// The successors Node made (gen-auth-refresh.ts): the same bytes.
+    #[test]
+    fn a_successor_is_nodes_to_the_byte() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let text = std::fs::read_to_string(dir.join("auth-refresh.json")).unwrap();
+        let data: Value = serde_json::from_str(&text).unwrap();
+        let secret = Secret::from_value(data["secret"].as_str().unwrap());
+        let all = data["successors"].as_array().unwrap();
+        for one in all {
+            let next = successor(
+                &secret,
+                one["hash"].as_str().unwrap(),
+                &one["userId"],
+                one["clientType"].as_str(),
+                one["family"].as_str().unwrap(),
+                one["exp"].as_u64().unwrap(),
+            );
+            assert_eq!(token_hash(&next), one["sha256"].as_str().unwrap(), "{one}");
+        }
+        assert!(all.len() >= 4);
+    }
+
     /// Every case in rust/tests/cases/auth-refresh.json (Node's own outcomes, gen-auth-refresh.ts).
     #[test]
     fn refresh_and_logout_match_node() {
@@ -1169,6 +1252,17 @@ mod tests {
             }
             let mut tokens: Vec<(String, String)> = Vec::new();
             for (k, r) in case["tokens"].as_object().unwrap() {
+                if let Some(before) = r["successorOf"].as_str() {
+                    let (_, before) = tokens.iter().find(|(k, _)| k == before).unwrap();
+                    let payload = secret.verify(before, 0).unwrap();
+                    let family = payload["fam"].as_str().unwrap();
+                    let exp = payload["exp"].as_u64().unwrap();
+                    let client = payload["clientType"].as_str();
+                    let hash = token_hash(before);
+                    let next = successor(&secret, &hash, &payload["userId"], client, family, exp);
+                    tokens.push((k.clone(), next));
+                    continue;
+                }
                 let fields: Vec<(&str, Value)> = r["fields"]
                     .as_array()
                     .unwrap()
@@ -1202,8 +1296,8 @@ mod tests {
                     None => at.clone(),
                 };
                 conn.execute(
-                    "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, revokedAt, revokedReason, ip, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                    params![token_hash(&token(r["token"].as_str().unwrap())), r["userId"].as_i64(), r["family"].as_str(), r["clientType"].as_str(), exp, reason.map(|_| ago("revokedAgo")), reason, row_ip, ago("createdAgo"), at],
+                    "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, revokedAt, revokedReason, ip, createdAt, updatedAt, lastUsedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    params![token_hash(&token(r["token"].as_str().unwrap())), r["userId"].as_i64(), r["family"].as_str(), r["clientType"].as_str(), exp, reason.map(|_| ago("revokedAgo")), reason, row_ip, ago("createdAgo"), at, r.get("usedAgo").map(|_| ago("usedAgo"))],
                 )
                 .unwrap();
             }
@@ -1242,7 +1336,16 @@ mod tests {
             for (k, v) in &got_body {
                 let n = match v.as_str() {
                     Some(t) if k.ends_with("Token") && t.split('.').count() == 3 => {
-                        normalize_token(t, &secret, now_s)
+                        let mut n = normalize_token(t, &secret, now_s);
+                        let name_of = |hash: &str| {
+                            let known = tokens.iter().find(|(_, t)| token_hash(t) == hash);
+                            Value::from(known.map_or("new", |(name, _)| name.as_str()))
+                        };
+                        n["is"] = name_of(&token_hash(t));
+                        if let Some(rt) = n["payload"]["rt"].as_str().map(name_of) {
+                            n["payload"]["rt"] = rt;
+                        }
+                        n
                     }
                     _ => v.clone(),
                 };

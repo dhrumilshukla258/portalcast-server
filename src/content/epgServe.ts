@@ -42,6 +42,7 @@ const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
 
 /** Same staleness rule as getEpgCache() in content/epg.ts: older guides are not served. */
+/** A guide older than this is due, and is served only as long as it has programmes that have not ended. */
 const STALE_MS = 12 * 60 * 60 * 1000;
 export const DEFAULT_WINDOW_HOURS = 6;
 export const MAX_WINDOW_HOURS = 24;
@@ -306,18 +307,29 @@ async function buildSnapshot(profileId: number | undefined, profileKey: string, 
 }
 
 /**
- * The snapshot for the active profile's current stored guide, or null when there is none or it
- * is older than 12 h. Cost per call: two small indexed queries; a rebuild happens only when the
+ * The snapshot for the active profile's current stored guide, or null when there is none, or it is older
+ * than 12 h and all of it has ended (rust/src/guide.rs `current`). Cost per call: two small indexed queries; a rebuild happens only when the
  * stored guide changed (once per EPG refresh), shared by concurrent callers.
  */
 export async function getEpgSnapshot(): Promise<Snapshot | null> {
+  const snap = await newestSnapshot();
+  const now = Date.now();
+  if (!snap || now - snap.timestamp.getTime() <= STALE_MS || guideEnd(snap) * 1000 > now) return snap;
+  // Not built again for every question. From this time on: a clock may be set back.
+  ended = { rowKey: snap.rowKey, at: now };
+  snapshots.delete(snap.profileKey);
+  return null;
+}
+let ended: { rowKey: string; at: number } | null = null;
+
+async function newestSnapshot(): Promise<Snapshot | null> {
   const profileId = await activeProfileId();
   const profileKey = String(profileId ?? "none");
   const meta = await latestRowMeta(profileId);
   if (!meta) { snapshots.delete(profileKey); return null; }
   const ts = new Date(meta.timestamp);
-  if (Date.now() - ts.getTime() > STALE_MS) return null;
   const rowKey = `${profileKey}:${meta.id}:${ts.getTime()}`;
+  if (ended?.rowKey === rowKey && Date.now() >= ended.at) return null;
   const have = snapshots.get(profileKey);
   if (have && have.rowKey === rowKey) { touch(profileKey); return have; }
 
@@ -446,12 +458,15 @@ export function guideEnd(snap: Snapshot): number {
 }
 
 /**
- * The stored guide's time, or null when there is none or it is older than 12 h (the same rule as
- * getEpgSnapshot). Holding on demand it reads only the row's metadata, so nothing is loaded;
+ * The stored guide's time, or null when there is none or it is older than 12 h: a new one is due, whether or not
+ * the old one is still served. Holding on demand it reads only the row's metadata, so nothing is loaded;
  * otherwise it is the snapshot, as before.
  */
 export async function epgGuideStamp(): Promise<{ timestamp: Date } | null> {
-  if (!onDemand) return getEpgSnapshot();
+  if (!onDemand) {
+    const snap = await getEpgSnapshot();
+    return snap && Date.now() - snap.timestamp.getTime() <= STALE_MS ? snap : null;
+  }
   const meta = await latestRowMeta(await activeProfileId());
   if (!meta) return null;
   const timestamp = new Date(meta.timestamp);

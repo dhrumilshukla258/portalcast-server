@@ -278,11 +278,14 @@ impl Desk {
             Ok(body) => body,
             Err(said) => return said,
         };
+        let is_read = asked.method == Method::GET;
         let query = asked.query.as_deref();
         let asked = admin_content::Asked::read(&asked.method, &asked.path, query, &body);
         let (db, who) = (self.given.db.clone(), who.clone());
         let made = tokio::task::spawn_blocking(move || {
-            admin_content::answer(&db, &asked, &who, &admin_content::Ctx { now: &now_ms })
+            let own = is_read.then(|| admin_content::reader(&db)).flatten();
+            let db = own.as_ref().unwrap_or(&db);
+            admin_content::answer(db, &asked, &who, &admin_content::Ctx { now: &now_ms })
         });
         match made.await {
             Ok(Some(said)) => said,

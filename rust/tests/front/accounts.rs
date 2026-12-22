@@ -189,20 +189,30 @@ fn the_sign_in_routes_are_answered_here_with_nodes_stamp() {
         )
         .unwrap();
     assert_eq!(reason.as_deref(), Some("rotated"));
-    // The same token again, half a minute and more after its rotation, is a replay: refused, and recorded.
+    // The answer was lost: the same token again gets the very same one. Once that was used it is a replay, half a
+    // minute and more after its rotation: refused, and recorded.
+    let ask = |refresh: &str| {
+        let body = format!(r#"{{"refreshToken":"{refresh}"}}"#);
+        post("/api/auth/refresh", "", &body)
+    };
     conn.execute(
         "UPDATE refresh_tokens SET revokedAt = '2020-01-01 00:00:00.000 +00:00' WHERE tokenHash = ?1",
         [&hash],
     )
     .unwrap();
-    assert!(
-        post(
-            "/api/auth/refresh",
-            "",
-            &format!(r#"{{"refreshToken":"{refresh}"}}"#)
-        )
-        .starts_with("HTTP/1.1 401")
-    );
+    assert_eq!(json_body(&ask(&refresh))["refreshToken"], next);
+    let bearer = tokens["accessToken"].as_str().unwrap();
+    let head = format!("GET /api/user/profile HTTP/1.1\r\nAuthorization: Bearer {bearer}\r\n");
+    let profile = exchange(front.port, &head, "");
+    assert!(profile.starts_with("HTTP/1.1 200"), "{profile}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let used =
+        "SELECT COUNT(*) FROM refresh_tokens WHERE revokedAt IS NULL AND lastUsedAt IS NOT NULL";
+    while conn.query_row(used, [], |r| r.get::<_, i64>(0)).unwrap() == 0 {
+        assert!(Instant::now() < deadline, "its use is noted");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(ask(&refresh).starts_with("HTTP/1.1 401"));
 
     // A signed-in caller is answered here with their own Home version (the stamp's parts).
     let access = tokens["accessToken"].as_str().unwrap();

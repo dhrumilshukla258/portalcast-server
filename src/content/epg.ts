@@ -11,10 +11,10 @@ import { Channel, EPG_List, Genre } from "@/types/domain";
 import { initialConfig } from "@/config/server";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { logger } from "@/infra/logger";
-import { primeEpgSnapshot, getEpgSnapshot, programmesOf, dropEpgSnapshots } from "@/content/epgServe";
+import { primeEpgSnapshot, getEpgSnapshot, guideEnd, programmesOf, dropEpgSnapshots } from "@/content/epgServe";
 import { inBackground } from "@/services/portalPace";
 import { SystemConfig } from "@/models/SystemConfig";
-import { guideRefreshed, guideRefused, guideWaitOver } from "@/content/guideWait";
+import { guideRefreshed, guideEmpty, guideRefused, guideWaitOver } from "@/content/guideWait";
 import { isProviderDown } from "@/streaming/providerDown";
 import { askLists, listsByRust } from "@/content/listsFromRust";
 import { EpgCache as StoredGuide } from "@/models/EpgCache";
@@ -144,6 +144,16 @@ export function skipEmpty(state: EmptyState, id: string, recheckMs: number, now 
   return recheckMs > 0 && !!e && e[0] >= EMPTY_IN_A_ROW && now - e[1] < recheckMs;
 }
 
+/** Whether the profile's stored guide has a programme that has not ended. One that cannot be read may have. */
+async function hasProgrammesLeft(profileId: number | undefined): Promise<boolean> {
+  try {
+    const snap = await getEpgSnapshot();
+    return !!snap && snap.profileKey === String(profileId ?? "none") && guideEnd(snap) * 1000 > Date.now();
+  } catch {
+    return true;
+  }
+}
+
 async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<EpgRefreshed> {
   logger.info("Fetching fresh EPG data...");
 
@@ -191,8 +201,9 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
   let why = ""; // the first of their reasons: one line for all of them, not one for each channel
   const startedAt = Date.now();
   // A real answer: empty extends the channel's run of empty answers, a guide clears it.
+  let withProgrammes = 0;
   const noteAnswer = (id: string, programmes: unknown[]) => {
-    if (programmes.length) delete empty[id];
+    if (programmes.length) { withProgrammes++; delete empty[id]; }
     else empty[id] = [(empty[id]?.[0] ?? 0) + 1, Date.now()];
   };
 
@@ -248,6 +259,18 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
         if (isProviderDown(error) || (error as any)?.signInPaused) away++;
       }
     }
+  }
+
+  // Answers, and not one programme in them (or nobody was asked): more likely the provider's trouble than the end of a
+  // guide there was. It stays, and no channel counts as one without a guide: after two such rounds all would be left
+  // out for days (rust/src/guide_download.rs `is_hollow`).
+  if (withProgrammes === 0 && (kept < toFetch.length || toFetch.length === 0) && (await hasProgrammesLeft(profileId))) {
+    dropEpgSnapshots();
+    if (mostRefused(kept, toFetch.length)) guideRefused(profileId, mostRefused(away, kept));
+    else guideEmpty(profileId);
+    logger.warn(`EPG: no programmes in any answer (${toFetch.length} channels asked, ${kept} refused): the stored guide stays`);
+    const stored = await StoredGuide.findOne({ where: { profileId: profileId ?? null }, order: [["timestamp", "DESC"]], attributes: ["timestamp"] });
+    return { timestamp: stored ? new Date(stored.timestamp) : new Date() };
   }
 
   // Behind the front door the held guide (built only to read refused channels back) goes now: it

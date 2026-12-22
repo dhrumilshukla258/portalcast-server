@@ -42,7 +42,7 @@ Export: `databasePath`. The data folder is its folder (`dataDir`).
 | `StreamFailure` | `stream_failures` | Broken-stream tracking, unique on `(profileId, itemType, itemId)` — see [[skill-stream-failures]] |
 | `MediaInfo` | `media_info` | Measured resolution/frame rate per title, reported by players |
 | `SubtitleFile` | `subtitle_files` | Downloaded subtitles as WebVTT, keyed by source + id — see [[skill-subtitles]] |
-| `SecurityEvent` | `security_events` | Security log (failed sign-ins, bad tokens, hostile requests), 30-day retention. Behind the Rust front door, Rust writes and purges these rows (rust/crates/net/src/security.rs); Node only reads them for Admin › Security |
+| `SecurityEvent` | `security_events` | Security log (failed sign-ins, bad tokens, hostile requests), 30-day retention. Behind the Rust front door, Rust writes these rows (rust/crates/net/src/security.rs) and the nightly clean-up purges them (rust/src/cleanup.rs); Node only reads them for Admin › Security |
 | `RefreshToken` | `refresh_tokens` | Issued refresh tokens (hashed), rotation and revocation — see [[skill-auth-system]] |
 | `SubtitleChoice` | `subtitle_choices` | The subtitle a viewer picked per title — see [[skill-subtitles]] |
 | `Library`, `LocalItem`, `MediaFile` | `libraries`, `local_items`, `media_files` | My Library — see [[skill-local-library]] |

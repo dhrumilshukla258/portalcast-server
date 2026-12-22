@@ -5,6 +5,7 @@ import { serverManager } from "@/serverManager";
 import { logger } from "@/infra/logger";
 import { listsByRust } from "@/content/listsFromRust";
 
+// guideWait.ts EMPTY_MS is the same.
 const EPG_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const IDLE_THRESHOLD_MS = 2 * 60 * 1000;
 const CHECK_INTERVAL_MS = 30 * 60 * 1000;

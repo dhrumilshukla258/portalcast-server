@@ -1,3 +1,4 @@
+import { noteUse } from "@/services/RefreshTokens";
 import { setting } from "@/config/settings";
 import { Server as SocketIOServer, Socket } from "socket.io";
 import { Server } from "http";
@@ -164,7 +165,9 @@ export class SocketService {
     // The admin password's token names no account (routes/providerConfig.ts).
     if (!payload.userId) return payload.role === "admin" ? { userId: null, admin: true } : null;
     const account = await accountStatus(payload.userId).catch(() => null);
-    return account?.isActive && !isOver(payload, account.signInsEndedAt) ? { userId: payload.userId, admin: account.role === "admin" } : null;
+    if (!account?.isActive || isOver(payload, account.signInsEndedAt)) return null;
+    noteUse(payload);
+    return { userId: payload.userId, admin: account.role === "admin" };
   }
 
   /** Connections stay open for days: an account switched off or no longer an admin's loses what it had. */

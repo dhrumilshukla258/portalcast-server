@@ -1044,3 +1044,14 @@ Checked: types and rustfmt. The tests were not run and the Rust side was not com
 2026-12-22: On an install without categories or channels Rust sends the app to the refresh itself (302), as Node does; until now that
 was left to Node, and without Node it was a 501. `/api/v2/groups?all=true` is answered too. Without Node, what comes from the catalog's
 copy waits for the first one, 20 s at most. Recorded: `refusals.json` (`moves`), `channel-groups.json` (`all`). Not compiled or run yet.
+
+2026-12-22: Five more of the faults that show over time. A guide refresh whose every answer is empty keeps the stored guide in Node too, and is
+tried again after the 6 hours of any refresh in both programs (Rust: was 30 minutes to 3 hours), so the provider is not asked more
+often. A guide over 12 hours old is served until its last programme has ended. A refresh whose answer got lost is
+answered again, also hours later, as long as what it gave was never used: the successor of a token is signed from it, so both programs always
+give the same one (it was random, and counted for 30 seconds and 3 times); what Node does is one transaction, as in Rust. Preferences are read
+again inside the transaction that changes them in Node, as in Rust. Old security events go with the nightly clean-up, once the clock is sure
+(`cleanup.rs`), and not at every start. Admin's content lists are read on a connection of their own, so that the
+sign-in gate does not wait for them. Recorded anew: `auth-refresh.json` (47, and 4 successors to the byte), `guide.json` (146), `guide-download.json` (31). Node tests:
+`refresh-tokens`, `epg-empty`, `preferences-both-write`; both programs at once: `rust/tests/both/refresh.test.mjs`. Checked: types and rustfmt. The tests were not run and the Rust side was not compiled
+yet when this was written.

@@ -160,19 +160,21 @@ function newInstall(name) {
     return Date.now() - began;
   }
 
-  async function api(method, where, body) {
+  /** `token`: another sign-in than the first account's. */
+  async function api(method, where, body, token = access) {
     const isForm = body instanceof FormData;
-    const headers = { ...(access ? { authorization: `Bearer ${access}` } : {}), ...(body && !isForm ? { "content-type": "application/json" } : {}) };
+    const headers = { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body && !isForm ? { "content-type": "application/json" } : {}) };
     const answer = await fetch(new URL(where, server.base), { method, headers, body: isForm ? body : body && JSON.stringify(body) });
     const text = await answer.text();
     assert.ok(answer.ok, `${method} ${where}: ${answer.status} ${text.slice(0, 300)}`);
     try { return JSON.parse(text); } catch { return text; }
   }
 
-  /** The first account: an admin, who asks from now on. */
+  /** The first account: an admin, who asks from now on. Gives what it signs in with. */
   async function signUp() {
     const account = { name: "Ann", email: "ann@example.invalid", password: crypto.randomBytes(12).toString("hex") };
     access = (await api("POST", "/api/auth/setup", account)).accessToken;
+    return account;
   }
 
   function sql(run) {

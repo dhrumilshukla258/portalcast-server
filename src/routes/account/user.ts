@@ -14,6 +14,7 @@ import { logger } from "@/infra/logger";
 import { User } from "../../models/User";
 import { progressRows, saveProgress, deleteProgress, contentIdsOf, isOfShow } from "@/content/viewers";
 import { setNotInterested, hiddenFor } from "@/content/notInterested";
+import { changePreferences } from "@/content/preferences";
 import { CONTENT_ID } from "@/content/myList";
 import { titleRows } from "@/content/catalog/cards";
 import { ConfigProfile } from "../../models/ConfigProfile";
@@ -167,11 +168,6 @@ export const userRoutes: ServerRoute[] = [
       }
 
       try {
-        const user = await User.findByPk(userPayload.userId);
-        if (!user || !user.isActive) {
-          return h.response({ error: "User inactive or not found" }).code(401);
-        }
-
         const payload = request.payload as any;
 
         // Allowlist rather than spreading the raw client payload wholesale —
@@ -212,20 +208,13 @@ export const userRoutes: ServerRoute[] = [
           if ("theme" in filteredPayload && !USER_THEMES.has(filteredPayload.theme as string)) delete filteredPayload.theme;
         }
 
-        // Merge incoming preferences with current preferences
-        const currentPrefs = user.preferences || {};
-        user.preferences = {
-          ...currentPrefs,
-          ...filteredPayload
-        };
+        const userId = userPayload.userId as number;
+        const preferences = await changePreferences(userId, () => filteredPayload as any, (user) => !!user.isActive);
+        if (!preferences) return h.response({ error: "User inactive or not found" }).code(401);
 
-        // Sequelize requires us to set changed flag for JSON columns
-        user.changed("preferences", true);
-        await user.save();
+        socketService.broadcastPreferencesChanged(userId, preferences);
 
-        socketService.broadcastPreferencesChanged(user.id, user.preferences);
-
-        return { success: true, preferences: user.preferences };
+        return { success: true, preferences };
       } catch (error) {
         logger.error({ err: error }, "Error updating user preferences");
         return h.response({ error: "Internal Server Error" }).code(500);
@@ -340,16 +329,9 @@ export const userRoutes: ServerRoute[] = [
         await deleteProgress(userPayload.userId, profileId);
 
         // Clear recents
-        const user = await User.findByPk(userPayload.userId);
-        if (user) {
-          user.preferences = {
-            ...(user.preferences || {}),
-            recentChannels: []
-          };
-          user.changed("preferences", true);
-          await user.save();
-          socketService.broadcastPreferencesChanged(user.id, user.preferences);
-        }
+        const userId = userPayload.userId as number;
+        const preferences = await changePreferences(userId, () => ({ recentChannels: [] }));
+        if (preferences) socketService.broadcastPreferencesChanged(userId, preferences);
 
         return { success: true };
       } catch (error) {

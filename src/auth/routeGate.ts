@@ -10,6 +10,7 @@ import type { Server } from "@hapi/hapi";
 import { authCheck, verifyBearer, isExpiredBearer, type JWTPayload } from "@/auth/jwt";
 import { isOver } from "@/auth/accessToken";
 import { accountStatus } from "@/auth/accountStatus";
+import { noteUse } from "@/services/RefreshTokens";
 import { recordFromRequest, type SecurityKind } from "@/services/SecurityEvents";
 import { frontDoorAccess } from "@/infra/frontDoor";
 
@@ -112,6 +113,8 @@ export function registerRouteGate(server: Server): void {
         recordFromRequest(request, outcome.event.kind, null, outcome.event.userId ?? null);
       } else if (outcome.access === "forbidden") {
         recordFromRequest(request, outcome.event.kind, outcome.event.detail, outcome.event.userId);
+      } else if (outcome.access === "allowed") {
+        noteUse(outcome.user);
       }
     }
     switch (outcome.access) {

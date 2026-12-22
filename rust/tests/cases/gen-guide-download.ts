@@ -77,7 +77,7 @@ interface Scenario {
   emptyRaw?: string; // a stored value as it is
   answers?: Record<string, Ans[]>;
   left?: boolean;
-  // Rust ends it differently on purpose: it keeps the stored guide (End::Kept) where Node stores a fresh one.
+  // The stored guide stays on both sides, but Rust asks again where Node takes the answer.
   differs?: boolean;
 }
 
@@ -100,11 +100,10 @@ const SCENARIOS: Scenario[] = [
     "2": [{ ok: { js: [] } }], "4": [{ ok: { js: { data: [1] } } }],
     "5": [{ ok: { js: "text guide" } }], "6": [{ ok: { js: [{ id: "x", price: 1.5, big: 12345678901, neg: -2, t: true, n: null, nested: { b: 1, a: [1, { z: 0, y: "é " }] } }] } }],
     "7": [{ ok: null }, { ok: null }] } },
-  // A missing or false `js` is a refusal here (Node stores [] for the channel), and when no channel has
-  // programmes the stored guide stays (Node stores the empty one as fresh).
+  // A missing or false `js` is a refusal in Rust, an empty answer in Node.
   { name: "answers without a guide: refused, the old guide stays", differs: true, profile: 2, channels: chans(["1", "2", "3", "4"]), old: [{ ageMs: HOUR, data: { "1": [prog("Old one", 0)] } }],
     answers: { "1": [{ ok: { js: null } }], "2": [{ ok: {} }], "3": [{ ok: { js: false } }], "4": [{ ok: 5 }] } },
-  { name: "nothing but empty answers: the old guide stays", differs: true, profile: 2, channels: chans(["1", "2", "3"]), old: [{ ageMs: HOUR, data: { "1": [prog("Old one", 0)] } }],
+  { name: "nothing but empty answers: the old guide stays", profile: 2, channels: chans(["1", "2", "3"]), old: [{ ageMs: HOUR, data: { "1": [prog("Old one", 0)] } }],
     answers: { "1": [{ ok: { js: [] } }], "2": [{ ok: { js: [] } }], "3": [{ ok: { js: [] } }] } },
   { name: "refused once, then answered", profile: 3, channels: chans(["1", "2", "3", "4", "5", "6"]), answers: { "2": [{ failed: 429 }, { ok: guide("Two later") }], "4": ["down", { ok: guide("Four later") }], "5": ["paused", { ok: { js: [] } }] } },
   { name: "refused twice, keeping the old programmes", profile: 3, channels: chans(["1", "2", "3", "4", "5", "6", "7"]),
@@ -287,6 +286,7 @@ async function main() {
     const step = (op: string, profile: number | undefined, away?: boolean) => {
       clock = base + at;
       if (op === "refused") waitsNode.guideRefused(profile, !!away);
+      else if (op === "empty") waitsNode.guideEmpty(profile);
       else if (op === "refreshed") waitsNode.guideRefreshed(profile);
       else waitsNode.forgetGuideWaits();
       const queries = [...record(profile, OFFSETS), ...record(profile === undefined ? 5 : undefined, [0])];
@@ -304,6 +304,8 @@ async function main() {
     step("refused", 5, false);
     step("forget", undefined);
     for (let i = 0; i < 13; i++) step("refused", 5, false);
+    step("empty", 5);
+    step("refused", 5, false);
   }
 
   // ---- due: BackgroundJobService.checkAndUpdateEpg --------------------------------------------
@@ -337,7 +339,7 @@ async function main() {
     idle = true;
   }
 
-  for (const c of cases) if (!c.left && !c.wrote && c.name !== "nobody answered: the guide stays" && c.name !== "the provider is away" && c.name !== "signing in is paused, one answer" && c.name !== "the provider is away, no old guide") throw new Error(`${c.name}: Node stored nothing`);
+  for (const c of cases) if (!c.left && !c.differs && !c.wrote && c.name !== "nothing but empty answers: the old guide stays" && c.name !== "nobody answered: the guide stays" && c.name !== "the provider is away" && c.name !== "signing in is paused, one answer" && c.name !== "the provider is away, no old guide") throw new Error(`${c.name}: Node stored nothing`);
   const file = path.join(here, "guide-download.json");
   const text = JSON.stringify({ stale_ms: 12 * HOUR, cases, waits, due }) + "\n";
   if (text.length > 400_000) throw new Error(`guide-download.json is ${text.length} bytes`);

@@ -1160,6 +1160,18 @@ fn run(c: &mut Connection, asked: &Asked, who: &Admin, x: &Ctx) -> Result<Option
     }
 }
 
+/// A connection of its own for what only reads: a big category's list takes a while, and the sign-in gate must not
+/// wait for the shared one meanwhile. None: there is none to be had (a database in memory).
+pub fn reader(db: &Mutex<Connection>) -> Option<Mutex<Connection>> {
+    let path = {
+        let shared = db.lock().unwrap_or_else(PoisonError::into_inner);
+        shared.path().filter(|path| !path.is_empty())?.to_string()
+    };
+    let own = crate::db::open(std::path::Path::new(&path)).ok()?;
+    own.pragma_update(None, "query_only", true).ok()?;
+    Some(Mutex::new(own))
+}
+
 /// Answers it; None: not answered here, it is Node's. The caller carries out `Said::after`, also when nobody
 /// waits for the answer any more.
 pub fn answer(db: &Mutex<Connection>, asked: &Asked, who: &Admin, x: &Ctx) -> Option<Said> {
@@ -1182,6 +1194,30 @@ mod tests {
             ip: "127.0.0.1".into(),
             agent: Some("an app".into()),
         }
+    }
+
+    /// The gate's connection is held elsewhere: reading goes on without it, and writes nothing.
+    #[test]
+    fn lists_are_read_on_a_connection_of_their_own() {
+        let dir = crate::db::test_folder().join(format!("pc-content-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let shared = crate::db::for_tests(&dir.join("database.db"));
+        shared
+            .execute_batch(include_str!("../schema/schema.sql"))
+            .unwrap();
+        let shared = Mutex::new(shared);
+        let own = reader(&shared).unwrap();
+        let held = shared.lock().unwrap();
+        let own = own.into_inner().unwrap();
+        assert_eq!(
+            items(&own, GenreKind::Movie, Some("10")).ok(),
+            Some(Some("[]".into()))
+        );
+        assert!(own.execute("DELETE FROM users", []).is_err());
+        drop((held, own));
+        assert!(reader(&Mutex::new(Connection::open_in_memory().unwrap())).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A database made from a recorded world (gen-admin-content.ts): the accounts, profiles, categories, channels,

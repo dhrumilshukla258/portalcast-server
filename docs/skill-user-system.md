@@ -70,6 +70,8 @@ Guards: an admin cannot deactivate, demote or delete their own account. (The sam
 
 Plain JSON column on `User.preferences`; a new key needs no migration. Keys: `preferredContentType`, `favorites`, `recentChannels`, `videoFitMode`, `lastSelectedCategory`, `lastSelectedCategoryTitle`, `recentCategories`, `pinnedCategories`, `categoryOrder` (the category maps are keyed by `providerKey`), `recentSearches`, `lastSelectedTvGroup`, `lastSelectedTvChannel`, `sportsLeagues` (at most 20 known league names), `theme` (`classic`, `minimal`, `console`), and `hiddenTitles` ("Not interested", written by the hidden routes, not by `PUT /preferences`).
 
+Both programs change this one value: a change is one transaction, begun as a writer, that reads the value inside it (`src/content/preferences.ts` `changePreferences`, `rust/src/viewer_writes.rs`).
+
 `PUT /api/user/preferences` keeps only keys in `ALLOWED_PREF_KEYS` (`src/routes/account/user.ts`) and merges them. A new key goes in the `User.ts` type, `ALLOWED_PREF_KEYS` and the Rust writer (`rust/src/viewer_writes.rs`); a key missing from the allowlist is silently dropped.
 
 ## Real-time preference sync

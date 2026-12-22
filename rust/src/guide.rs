@@ -38,7 +38,7 @@ use std::io::{Read, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// epgServe.ts STALE_MS: an older guide is not served.
+/// epgServe.ts STALE_MS: an older guide is served only as long as it has programmes that have not ended.
 const STALE_MS: i128 = 12 * 60 * 60 * 1000;
 /// DEFAULT_WINDOW_HOURS and MAX_WINDOW_HOURS.
 const DEFAULT_HOURS: u32 = 6;
@@ -160,7 +160,7 @@ impl Asked {
 pub enum Current {
     /// The guide to answer from.
     Ready(Arc<Guide>),
-    /// Node has none to serve either: no stored guide for the active profile, or one older than 12 h.
+    /// Node has none to serve either: no stored guide for the active profile, or one older than 12 h that has ended.
     Absent,
     /// There is one this can't read exactly: Node answers (and, in Sports, matches).
     Left,
@@ -747,6 +747,8 @@ struct Slot {
     guide: Option<Arc<Guide>>,
     /// The row key of a guide that could not be read.
     left: Option<String>,
+    /// Of one that has ended, and when that was seen: a clock may be set back.
+    ended: Option<(String, u64)>,
 }
 
 /// The one guide held.
@@ -764,15 +766,30 @@ impl Guides {
             return Current::Left;
         };
         let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
-        let fresh = |row: &Row| i128::from(now_ms) - i128::from(row.timestamp_ms) <= STALE_MS;
-        let Some(row) = newest.filter(fresh) else {
+        let Some(row) = newest else {
             *slot = Slot::default();
             return Current::Absent;
         };
         let key = format!("{}:{}:{}", row.profile, row.id, row.timestamp_ms);
+        if let Some((ended, at)) = &slot.ended
+            && *ended == key
+            && now_ms >= *at
+        {
+            return Current::Absent;
+        }
+        let is_fresh = i128::from(now_ms) - i128::from(row.timestamp_ms) <= STALE_MS;
+        let is_served = |guide: &Guide| is_fresh || u64::from(guide.end()) * 1000 > now_ms;
+        let over = || Slot {
+            ended: Some((key.clone(), now_ms)),
+            ..Slot::default()
+        };
         if let Some(guide) = &slot.guide
             && guide.row_key == key
         {
+            if !is_served(guide) {
+                *slot = over();
+                return Current::Absent;
+            }
             guide.trim();
             return Current::Ready(guide.clone());
         }
@@ -801,6 +818,10 @@ impl Guides {
                     "bytes": guide.bytes(),
                     "ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 }));
+                if !is_served(&guide) {
+                    *slot = over();
+                    return Current::Absent;
+                }
                 let guide = Arc::new(guide);
                 slot.guide = Some(guide.clone());
                 Current::Ready(guide)
@@ -1014,6 +1035,7 @@ mod tests {
     use super::*;
     use crate::catalog_route::tests::fill;
     use hyper::header::HeaderName;
+    use serde_json::json;
     use std::collections::BTreeMap;
 
     fn guide_of(text: &str, now: u64) -> Guide {
@@ -1214,6 +1236,32 @@ mod tests {
             Current::Absent
         ));
         assert_eq!(guides.bytes(), 0);
+    }
+
+    #[test]
+    fn an_old_guide_is_served_until_its_last_programme_ends() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../schema/schema.sql"))
+            .unwrap();
+        let start = parse_sequelize_date("2026-12-22 10:00:00.000 +00:00").unwrap();
+        let hour = 3_600_000;
+        let end = start + 30 * hour;
+        let programme = json!({ "start_timestamp": start / 1000, "stop_timestamp": end / 1000 });
+        conn.execute(
+            "INSERT INTO epg_cache (id, timestamp, data, profileId, createdAt, updatedAt) VALUES (7, '2026-12-22 10:00:00.000 +00:00', ?1, NULL, '', '')",
+            [json!({ "1": [programme] }).to_string()],
+        )
+        .unwrap();
+        let guides = Guides::default();
+        let is_served = |at| matches!(guides.current(&conn, at), Current::Ready(_));
+        assert!(is_served(start + 13 * hour));
+        assert!(is_served(end - 1));
+        assert!(!is_served(end));
+        assert_eq!(guides.bytes(), 0);
+        assert!(!is_served(end + hour));
+        // The clock was ahead.
+        assert!(is_served(start + 14 * hour));
+        assert!(!is_served(end));
     }
 
     fn body_bytes(body: Body) -> Vec<u8> {

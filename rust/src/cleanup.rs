@@ -1,7 +1,7 @@
 //! The nightly clean-up. Node's jobs still say when (server.ts runDbCleanup and `page-cache`,
 //! content/imageCache.ts evictImageCache; Admin › Jobs shows them) and ask over the control socket:
 //!
-//!   POST /cleanup/daily   {}             old guide rows, pairing codes, sign-ins, broken-stream rows
+//!   POST /cleanup/daily   {}             old guide rows, pairing codes, sign-ins, broken-stream rows, security events
 //!   POST /cleanup/pages   {}             expired page answers
 //!   POST /cleanup/images  {folder, gb}   the least recently used images above the limit
 //!   -> {summary}
@@ -18,7 +18,7 @@
 //! cleaned whatever the clock says. A rule that fails does not stop the others, and is an error at the end.
 //!
 //! Progress, preferences and titles are not touched here: only a viewer and `sweepHiddenProgress` end
-//! progress (docs/skill-content-lifecycle.md). security_events are purged by security.rs.
+//! progress (docs/skill-content-lifecycle.md).
 
 use crate::time::sequelize_date;
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -43,7 +43,7 @@ struct Rule {
 }
 
 /// server.ts runDbCleanup, RefreshTokens.ts purgeRefreshTokens, StreamFailures.ts purgeStaleFailures.
-const DAILY: [Rule; 4] = [
+const DAILY: [Rule; 5] = [
     Rule {
         table: "epg_cache",
         past: &[("updatedAt", 7 * DAY_MS)],
@@ -68,6 +68,13 @@ const DAILY: [Rule; 4] = [
         table: "stream_failures",
         past: &[("updatedAt", 30 * DAY_MS)],
         only: "autoHidden = 0",
+        keeps_some: true,
+    },
+    // SecurityEvents.ts purgeOld.
+    Rule {
+        table: "security_events",
+        past: &[("createdAt", 30 * DAY_MS)],
+        only: "1",
         keeps_some: true,
     },
 ];
@@ -459,18 +466,35 @@ mod tests {
             .chain([0])
         {
             let mut conn = database(&data["tables"]);
-            let all = kept(&conn);
+            used_at(&conn, now);
             for is_used in [false, true] {
                 // Something was written since the jump, too.
                 if is_used {
                     used_at(&conn, clock);
                 }
+                let all = kept(&conn);
                 let said = run(&mut conn, &DAILY, clock).unwrap();
                 assert!(said.starts_with("epg_cache: waits"), "{said}");
                 assert!(said.contains("refresh_tokens: waits"), "{said}");
                 assert_eq!(kept(&conn), all);
             }
         }
+    }
+
+    #[test]
+    fn security_events_go_after_30_days_once_the_clock_is_sure() {
+        let data = &recorded()["cleanup"];
+        let now = data["now"].as_u64().unwrap();
+        let mut conn = database(&data["tables"]);
+        for days in [0, 1, 2, 29, 31, 40] {
+            used_at(&conn, now - days * DAY_MS);
+        }
+        let events = |conn: &Connection| count(conn, "security_events").unwrap();
+        let said = run(&mut conn, &DAILY, now + 60 * DAY_MS).unwrap();
+        assert!(said.contains("security_events: waits"), "{said}");
+        assert_eq!(events(&conn), 6);
+        run(&mut conn, &DAILY, now).unwrap();
+        assert_eq!(events(&conn), 4);
     }
 
     #[test]
@@ -501,7 +525,7 @@ mod tests {
         let left = left(&conn, &json!({ "stream_failures": { "key": "id" } }));
         assert_eq!(left["stream_failures"], data["left"]["stream_failures"]);
         // The clock cannot be asked: what waits for it is not touched.
-        conn.execute_batch("DROP TABLE security_events").unwrap();
+        conn.execute_batch("DROP TABLE user_progress").unwrap();
         let before = kept(&conn);
         assert!(run(&mut conn, &DAILY, now).is_err());
         assert_eq!(kept(&conn), before);

@@ -8,12 +8,13 @@ const ACCESS_S = 3600;
 
 const secondOf = (date: Date | string | null | undefined): number | null => (date ? Math.floor(new Date(date).getTime() / 1000) : null);
 
-/** An hour's token. It counts from the second after the account's sign-ins were ended, if that is now. */
-export function accessTokenFor(user: User): string {
+/** An hour's token. It counts from the second after the account's sign-ins were ended, if that is now. `rt`: the hash
+ *  of the refresh token it goes out with after a refresh. */
+export function accessTokenFor(user: User, rt?: string): string {
   const ended = secondOf(user.signInsEndedAt);
   const now = Math.floor(Date.now() / 1000);
   const wait = ended === null ? 0 : Math.max(0, ended + 1 - now);
-  return createJWT({ userId: user.id, email: user.email, role: user.role }, ACCESS_S + wait);
+  return createJWT({ userId: user.id, email: user.email, role: user.role, rt }, ACCESS_S + wait);
 }
 
 /** The access token with this payload was made before its account's sign-ins were ended, or in that second. */

@@ -32,7 +32,7 @@ export type SecurityKind =
   | "forbidden"              // non-admin tried an admin route / mutation
   | "refresh_invalid"        // unknown, expired or revoked refresh token
   | "refresh_reuse"          // a rotated-away refresh token was replayed (stolen token)
-  | "refresh_repeated"       // the token just rotated was asked for again and answered: two tabs (never counts toward a ban)
+  | "refresh_repeated"       // the token just rotated came again and got the same answer: detail says who got it first (never counts toward a ban)
   | "pairing_code_invalid"   // wrong TV pairing code
   | "stream_token_invalid"   // bad/expired stream token on a media route
   | "stream_token_wrong_network" // a valid stream link used from another network (not bannable)
@@ -197,7 +197,6 @@ export async function summary(hours = 24) {
 }
 
 export async function purgeOld(): Promise<number> {
-  if (behindFrontDoor) return 0; // the front door purges the rows it writes
   return SecurityEvent.destroy({ where: { createdAt: { [Op.lt]: new Date(Date.now() - RETENTION_DAYS * 86400 * 1000) } } });
 }
 

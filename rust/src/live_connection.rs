@@ -1128,6 +1128,11 @@ impl LiveConnection {
         if crate::route_gate::is_over(&payload, account.ended_s) {
             return None;
         }
+        if account.active
+            && let Some(database) = (self.database)()
+        {
+            self.accounts.note_use(&payload, database);
+        }
         account.active.then(|| Caller {
             user: Some(user),
             admin: account.role == "admin",

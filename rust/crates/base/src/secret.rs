@@ -134,16 +134,27 @@ impl Secret {
         self.signature(b"jellyfin-part", &format!("{token}\n{part}"))
     }
 
+    /// jwt.ts successorJti: the `jti` of the refresh token that follows the one with this hash. Nobody without the
+    /// secret can tell it.
+    pub fn successor_jti(&self, hash: &str) -> String {
+        self.keyed(b"refresh-successor", hash)
+    }
+
     fn signature(&self, purpose: &[u8], text: &str) -> String {
+        let mut signature = self.keyed(purpose, text);
+        signature.truncate(22);
+        signature
+    }
+
+    /// HMAC-SHA256 of `text`, base64url, with a key of its own for each purpose.
+    fn keyed(&self, purpose: &[u8], text: &str) -> String {
         let mut derive = Hmac::<Sha256>::new_from_slice(self.value.as_bytes())
             .expect("HMAC takes any key length");
         derive.update(purpose);
         let key = derive.finalize().into_bytes();
         let mut mac = Hmac::<Sha256>::new_from_slice(&key).expect("HMAC takes any key length");
         mac.update(text.as_bytes());
-        let mut signature = b64url(&mac.finalize().into_bytes());
-        signature.truncate(22);
-        signature
+        b64url(&mac.finalize().into_bytes())
     }
 
     /// jwt.ts createJWT: the fields in order, then `exp` (now + seconds), as

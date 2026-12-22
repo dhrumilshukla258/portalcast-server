@@ -10,10 +10,12 @@
 
 use crate::secret::Secret;
 use rusqlite::Connection;
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 const ACCOUNT_TTL_MS: u64 = 60_000;
+/// Refresh tokens remembered as marked; past it they are marked once more, which changes nothing.
+const USED_MAX: usize = 10_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Account {
@@ -183,9 +185,49 @@ pub fn decide(
 #[derive(Default)]
 pub struct Accounts {
     cache: Mutex<HashMap<i64, (u64, Option<Account>)>>,
+    /// The refresh tokens marked as used since the start (`note_use`).
+    used: Mutex<HashSet<String>>,
+}
+
+/// RefreshTokens.ts noteUse: an access token that names its refresh token (`rt`, its hash) was accepted, so the app
+/// has the answer both came in.
+pub fn mark_used(conn: &Connection, hash: &str, now_ms: u64) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE refresh_tokens SET lastUsedAt = ?1 WHERE tokenHash = ?2 AND lastUsedAt IS NULL",
+        [crate::time::sequelize_date(now_ms).as_str(), hash],
+    )
 }
 
 impl Accounts {
+    /// `mark_used` for this token's payload, once and beside the request. What could not be written is tried
+    /// again with the next request.
+    pub fn note_use(self: &Arc<Self>, user: &serde_json::Value, db: Arc<Mutex<Connection>>) {
+        let Some(hash) = user.get("rt").and_then(serde_json::Value::as_str) else {
+            return;
+        };
+        {
+            let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
+            if used.contains(hash) {
+                return;
+            }
+            if used.len() >= USED_MAX {
+                used.clear();
+            }
+            used.insert(hash.to_string());
+        }
+        let (me, hash) = (self.clone(), hash.to_string());
+        tokio::task::spawn_blocking(move || {
+            let marked = {
+                let conn = db.lock().unwrap_or_else(|e| e.into_inner());
+                mark_used(&conn, &hash, crate::time::now_ms())
+            };
+            if marked.is_err() {
+                let mut used = me.used.lock().unwrap_or_else(|e| e.into_inner());
+                used.remove(&hash);
+            }
+        });
+    }
+
     /// A cached answer still fresh at `now_ms`, if any (Some(None): known not to exist is not
     /// cached, as in Node, so this is only ever Some(Some)).
     pub fn cached(&self, id: i64, now_ms: u64) -> Option<Option<Account>> {
@@ -369,6 +411,46 @@ mod tests {
         );
         assert_eq!(allowed("é".into()).role_header().unwrap(), "%C3%A9");
         assert_eq!(Decision::Open.role_header(), None);
+    }
+
+    #[tokio::test]
+    async fn a_used_answer_is_marked_once_and_after_a_restart_too() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE refresh_tokens (tokenHash VARCHAR(255) PRIMARY KEY, lastUsedAt DATETIME);
+             INSERT INTO refresh_tokens VALUES ('one', NULL), ('two', NULL);",
+        )
+        .unwrap();
+        let db = Arc::new(Mutex::new(conn));
+        let last_used = |hash: &str| -> Option<String> {
+            let conn = db.lock().unwrap();
+            let sql = "SELECT lastUsedAt FROM refresh_tokens WHERE tokenHash = ?1";
+            conn.query_row(sql, [hash], |r| r.get(0)).unwrap()
+        };
+        let marked = async |hash: &str| {
+            for _ in 0..500 {
+                if last_used(hash).is_some() {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            panic!("{hash} was not marked");
+        };
+        let user = serde_json::json!({ "userId": 1, "rt": "one" });
+        // The server ended before the mark was written: the next start's gate writes it.
+        let accounts = Arc::<Accounts>::default();
+        accounts.used.lock().unwrap().insert("one".into());
+        accounts.note_use(&user, db.clone());
+        let accounts = Arc::<Accounts>::default();
+        accounts.note_use(&user, db.clone());
+        marked("one").await;
+        assert_eq!(last_used("two"), None);
+        // It stays the first time, and a sign-in's own token names none.
+        let first = last_used("one");
+        assert_eq!(mark_used(&db.lock().unwrap(), "one", 1).unwrap(), 0);
+        assert_eq!(last_used("one"), first);
+        accounts.note_use(&serde_json::json!({ "userId": 1 }), db.clone());
+        assert_eq!(accounts.used.lock().unwrap().len(), 1);
     }
 
     #[test]

@@ -15,10 +15,11 @@
 //!   and none at all when the guide is over 12 hours old). Ended programmes are dropped when the guide
 //!   is served, so apps see no difference.
 //! - An answer with no `js`, or a false one (`{}`, `{"js":false}`, `null`), is a refusal; Node stores [] for
-//!   the channel. When channels were asked and none has programmes, the stored guide stays (`End::Kept`)
-//!   and the wait is set; Node stores the empty guide as fresh. Both are marked `differs` in the recording.
-//!   As long as the stored guide has programmes, such a refresh notes no channel as one without a guide: after two
-//!   of them all would be left out. A refresh that leaves every channel out stores nothing either.
+//!   the channel, marked `differs` in the recording.
+//! - When channels were asked and none has programmes, the stored guide stays (`End::Kept`); in Node only while it has
+//!   programmes that have not ended. As long as it has, neither notes a channel as one without a guide: after two such
+//!   refreshes all would be left out. The next try comes after the 6 hours of any refresh (`Waits::empty`).
+//!   A refresh that leaves every channel out stores nothing either.
 //! - The profile's slot is taken once; a change at any question or answer, or before a store, is an `Err` and
 //!   nothing is stored.
 //! - A failed store sets the first wait (Node clears it first), so the next check does not start over.
@@ -128,6 +129,11 @@ impl Waits {
         };
         let doubled = FIRST_WAIT_MS << in_a_row.saturating_sub(1).min(10);
         waits.insert(profile, (in_a_row, mono + doubled.min(LONGEST_WAIT_MS)));
+    }
+
+    /// `guideEmpty`: every answer was empty; the next try comes when the one after a good refresh would.
+    pub fn empty(&self, profile: Option<i64>, mono: u64) {
+        self.lock().insert(profile, (0, mono + UPDATE_INTERVAL_MS));
     }
 
     /// `guideRefreshed`.
@@ -720,8 +726,8 @@ fn old_programmes(
     })
 }
 
-/// Whether the stored guide has a programme of any channel.
-fn has_programmes(db: &Path, profile: Option<i64>) -> Result<bool, String> {
+/// Whether the stored guide has a programme that has not ended (epg.ts hasProgrammesLeft).
+fn has_programmes(db: &Path, profile: Option<i64>, now_ms: u64) -> Result<bool, String> {
     let data: Option<String> = open(db)?
         .query_row(
             "SELECT data FROM epg_cache WHERE profileId IS ?1 ORDER BY timestamp DESC LIMIT 1",
@@ -733,11 +739,20 @@ fn has_programmes(db: &Path, profile: Option<i64>) -> Result<bool, String> {
     let Some(data) = data else {
         return Ok(false);
     };
+    let runs = |programme: &Value| {
+        let stop = &programme["stop_timestamp"];
+        let stop = stop.as_f64().or_else(|| stop.as_str()?.trim().parse().ok());
+        stop.is_some_and(|stop| stop * 1000.0 > now_ms as f64)
+    };
     let mut has = false;
     members(
         &mut *stored_reader(&data),
         &mut |_| true,
-        &mut |_, value| has |= value.starts_with('[') && value != "[]",
+        &mut |_, value| {
+            has = has
+                || serde_json::from_str::<Vec<Value>>(&value)
+                    .is_ok_and(|programmes| programmes.iter().any(runs));
+        },
     );
     Ok(has)
 }
@@ -925,7 +940,7 @@ pub async fn refresh<S: ListSource, P: Pace>(
     let asked = to_fetch.len();
     let failed = most_refused(kept.len(), asked);
     // Not one channel has programmes (`{"js":[]}` for all, or all left out): nothing worth replacing the
-    // guide with. Node would store it as a fresh guide.
+    // guide with.
     let nothing = with_programmes == 0;
     let now = pace.now_ms();
     let outcome: Result<bool, String> = async {
@@ -941,7 +956,7 @@ pub async fn refresh<S: ListSource, P: Pace>(
         if failed {
             waits.refused(profile, most_refused(away, kept.len()), mono());
         } else if nothing && asked > 0 {
-            waits.refused(profile, false, mono());
+            waits.empty(profile, mono());
         }
         // Not one answer, or nothing but empty ones: the stored guide stays as it is.
         let stored = !nothing && (kept.len() < asked || !failed);
@@ -1002,7 +1017,7 @@ pub async fn refresh<S: ListSource, P: Pace>(
     // Answers, and every one empty: more likely the provider's trouble than the end of a guide there was.
     let is_hollow = nothing && kept.len() < asked && {
         let path = path.clone();
-        blocking(move || has_programmes(&path, profile))
+        blocking(move || has_programmes(&path, profile, now))
             .await
             .unwrap_or(true)
     };
@@ -1372,7 +1387,7 @@ mod tests {
             checked += 1;
         }
         assert!(
-            checked >= 20 && stored >= 18 && kept_seen >= 3 && left_seen == 2 && differs_seen == 2,
+            checked >= 20 && stored >= 18 && kept_seen >= 4 && left_seen == 2 && differs_seen == 1,
             "{checked} {stored} {kept_seen} {left_seen} {differs_seen}"
         );
     }
@@ -1469,7 +1484,9 @@ mod tests {
         let dir = folder("hollow");
         let db = install(&dir, &empty["before"]);
         let before = after_of(&db);
-        assert!(has_programmes(&db, empty["profile"].as_i64()).unwrap());
+        let (profile, now) = (empty["profile"].as_i64(), empty["now"].as_u64().unwrap());
+        assert!(has_programmes(&db, profile, now).unwrap());
+        assert!(!has_programmes(&db, profile, now + 48 * 3_600_000).unwrap());
         for turn in 0..3 {
             let replay = Replay::new(empty);
             assert_eq!(run(&db, &replay, empty), Ok(End::Kept), "{turn}");
@@ -1583,6 +1600,7 @@ mod tests {
             let at = step["at"].as_u64().unwrap();
             match step["op"].as_str().unwrap() {
                 "refused" => waits.refused(profile, step["away"] == true, at),
+                "empty" => waits.empty(profile, at),
                 "refreshed" => waits.refreshed(profile),
                 _ => waits.forget(),
             }
@@ -1596,7 +1614,7 @@ mod tests {
                 queries += 1;
             }
         }
-        assert!(queries == 308, "{queries}");
+        assert!(queries == 330, "{queries}");
     }
 
     #[test]

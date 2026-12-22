@@ -199,8 +199,10 @@ const mainAsks = (): Step[] => [
   A("four hours on", "/api/v2/epg/window?hours=1", GZ, { at: Date.UTC(2026, 11, 22, 14, 5, 0) }),
   A("a day on, the guide ended", "/api/v2/epg/window?hours=24", GZ, { at: Date.UTC(2026, 11, 22, 21, 59, 0) }),
   A("just inside 12 hours", "/api/v2/epg/window", GZ, { at: T0 - 5 * 60_000 + 12 * HOUR_MS }),
-  A("just past 12 hours: no guide", "/api/v2/epg/window", GZ, { at: T0 - 5 * 60_000 + 12 * HOUR_MS + 1 }),
-  A("just past 12 hours: no guide, full", "/api/v2/epg", GZ, { at: T0 - 5 * 60_000 + 12 * HOUR_MS + 1 }),
+  A("just past 12 hours, programmes left", "/api/v2/epg/window", GZ, { at: T0 - 5 * 60_000 + 12 * HOUR_MS + 1 }),
+  A("just past 12 hours, programmes left, full", "/api/v2/epg", GZ, { at: T0 - 5 * 60_000 + 12 * HOUR_MS + 1 }),
+  A("three days on, all has ended: no guide", "/api/v2/epg/window", GZ, { at: T0 + 72 * HOUR_MS }),
+  A("three days on, full", "/api/v2/epg", GZ, { at: T0 + 72 * HOUR_MS }),
 ];
 
 async function main() {
@@ -318,6 +320,8 @@ async function main() {
   await play("a stale guide", [
     goodSet("13 hours old", { "1": run("Old", 0, 3) }, { rows: [{ profileId: 1, ts: T0 - 13 * HOUR_MS, data: { "1": run("Old", 0, 3) } }] }),
     A("full", "/api/v2/epg", GZ), A("window", "/api/v2/epg/window", GZ), A("window, ids", "/api/v2/epg/window?ids=1", GZ),
+    goodSet("13 hours old and over", { "1": run("Over", -3, 3) }, { rows: [{ profileId: 1, ts: T0 - 13 * HOUR_MS, data: { "1": run("Over", -3, 3) } }] }),
+    A("over: full", "/api/v2/epg", GZ), A("over: window", "/api/v2/epg/window", GZ),
   ]);
 
   // 3. Which stored guide: the active profile's, any when none is active, the newest.

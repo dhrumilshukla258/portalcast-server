@@ -1139,7 +1139,7 @@ async fn open_database(security: &Arc<Security>, secret_slot: &Arc<OnceLock<Secr
 }
 
 /// Background upkeep: events written every 2 s, counters swept every minute, settings read
-/// again when Node says they changed (and every 30 s), old events purged daily.
+/// again when Node says they changed (and every 30 s).
 fn spawn_upkeep(
     security: Arc<Security>,
     settings_changed: Arc<Notify>,
@@ -1170,7 +1170,7 @@ fn spawn_upkeep(
             s.sweep();
         }
     });
-    let s = security.clone();
+    let s = security;
     tokio::spawn(async move {
         loop {
             let _ =
@@ -1190,14 +1190,6 @@ fn spawn_upkeep(
             if let Some(jobs) = jobs.clone() {
                 let _ = tokio::task::spawn_blocking(move || jobs.imdb_wanted()).await;
             }
-        }
-    });
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(24 * 3600));
-        loop {
-            tick.tick().await;
-            let s = security.clone();
-            let _ = tokio::task::spawn_blocking(move || s.purge_old()).await;
         }
     });
 }
@@ -1726,7 +1718,7 @@ async fn route_access(request: &Request<Incoming>, seen: &Seen, state: &State) -
         Some(id) => match state.accounts.cached(id, now) {
             Some(account) => account,
             None => {
-                let accounts = state.accounts.clone();
+                let (accounts, db) = (state.accounts.clone(), db.clone());
                 tokio::task::spawn_blocking(move || {
                     let conn = db.lock().unwrap_or_else(|e| e.into_inner());
                     accounts.load(&conn, id, now)
@@ -1762,6 +1754,8 @@ async fn route_access(request: &Request<Incoming>, seen: &Seen, state: &State) -
                 .security
                 .record(event("forbidden", *user_id, Some(detail.clone())))
         }
+        // The app has the answer its tokens came in.
+        Decision::Allowed { user } => state.accounts.note_use(user, db),
         _ => {}
     }
     Some(decision)
