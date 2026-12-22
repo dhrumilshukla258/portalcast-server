@@ -2,13 +2,13 @@ import { User } from "@/models/User";
 import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 
 // Account status for the auth gate: one query per user per minute instead of per request.
-const accountCache = new Map<number, { at: number; isActive: boolean; role: string }>();
-export async function accountStatus(userId: number): Promise<{ isActive: boolean; role: string } | null> {
+const accountCache = new Map<number, { at: number; isActive: boolean; role: string; signInsEndedAt: Date | string | null }>();
+export async function accountStatus(userId: number): Promise<{ isActive: boolean; role: string; signInsEndedAt: Date | string | null } | null> {
   const hit = accountCache.get(userId);
   if (hit && Date.now() - hit.at < 60_000) return hit;
-  const u = await User.findByPk(userId, { attributes: ["id", "isActive", "role"], raw: true }) as any;
+  const u = await User.findByPk(userId, { attributes: ["id", "isActive", "role", "signInsEndedAt"], raw: true }) as any;
   if (!u) { accountCache.delete(userId); return null; }
-  const v = { at: Date.now(), isActive: !!u.isActive, role: String(u.role) };
+  const v = { at: Date.now(), isActive: !!u.isActive, role: String(u.role), signInsEndedAt: u.signInsEndedAt ?? null };
   accountCache.set(userId, v);
   return v;
 }

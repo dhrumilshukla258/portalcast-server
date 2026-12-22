@@ -21,7 +21,7 @@
 //! is not text) is left to Node (`None`).
 
 use crate::api::{error, object};
-use crate::route_gate::js_truthy;
+use crate::route_gate::{ACCESS_S, ended_second, is_over, js_truthy};
 use crate::secret::Secret;
 use crate::time::{parse_sequelize_date, sequelize_date};
 use hyper::StatusCode;
@@ -257,6 +257,7 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
             "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, ip, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
             params![token_hash(&next), user_id, family, client_type, sequelize_date(expires_ms), ctx.ip, made],
         )?;
+        let ended_s = sign_ins_ended(&tx, user_id)?.flatten();
         let user: Option<(
             rusqlite::types::Value,
             rusqlite::types::Value,
@@ -296,8 +297,8 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
                 ("email", json_of(email)),
                 ("role", json_of(role)),
             ],
-            3600,
-            now_s,
+            ACCESS_S,
+            made_at(ctx, ended_s),
         );
         Ok(Outcome {
             event,
@@ -340,6 +341,20 @@ impl LoginConfig {
             google_client_id: settings.text("googleClientId").to_string(),
         }
     }
+}
+
+/// When a live account's sign-ins were ended, if they were. None: no such account, or it is switched off.
+fn sign_ins_ended(conn: &Connection, user_id: i64) -> rusqlite::Result<Option<Option<u64>>> {
+    let row = conn
+        .query_row(
+            "SELECT isActive, signInsEndedAt FROM users WHERE id = ?1",
+            [user_id],
+            |r| Ok((js_truthy(&r.get(0)?), ended_second(&r.get(1)?))),
+        )
+        .optional()?;
+    Ok(row
+        .filter(|(is_active, _)| *is_active)
+        .map(|(_, ended)| ended))
 }
 
 const TV_TTL_S: u64 = 6 * 30 * 24 * 3600;
@@ -393,6 +408,7 @@ pub(crate) struct Account {
     password_hash: Option<String>,
     salt: Option<String>,
     avatar_url: rusqlite::types::Value,
+    ended_s: Option<u64>,
 }
 
 pub(crate) fn account_by_email(
@@ -408,7 +424,7 @@ fn account_where(
     value: &dyn rusqlite::ToSql,
 ) -> rusqlite::Result<Option<Account>> {
     conn.query_row(
-        &format!("SELECT id, email, name, role, isActive, passwordHash, salt, avatarUrl FROM users WHERE {column} = ?1"),
+        &format!("SELECT id, email, name, role, isActive, passwordHash, salt, avatarUrl, signInsEndedAt FROM users WHERE {column} = ?1"),
         [value],
         |r| {
             Ok(Account {
@@ -420,10 +436,18 @@ fn account_where(
                 password_hash: r.get::<_, Option<String>>(5)?.filter(|s| !s.is_empty()),
                 salt: r.get::<_, Option<String>>(6)?.filter(|s| !s.is_empty()),
                 avatar_url: r.get(7)?,
+                ended_s: ended_second(&r.get(8)?),
             })
         },
     )
     .optional()
+}
+
+/// The second an access token made now counts from (accessToken.ts): never one in which the account's
+/// sign-ins were ended, whose tokens are refused.
+fn made_at(ctx: &Context, ended_s: Option<u64>) -> u64 {
+    let now_s = ctx.now_ms / 1000;
+    ended_s.map_or(now_s, |ended| now_s.max(ended + 1))
 }
 
 /// The signed-in answer: tokens and the user (avatarUrl left out for an account made just now,
@@ -441,8 +465,8 @@ pub(crate) fn signed_in(
             ("email", json_of(user.email.clone())),
             ("role", role.clone()),
         ],
-        3600,
-        ctx.now_ms / 1000,
+        ACCESS_S,
+        made_at(ctx, user.ended_s),
     );
     let user_json = object(&[
         ("id", Some(user.id.into())),
@@ -535,6 +559,7 @@ pub fn login(
                 "UPDATE users SET lastLogin = ?1, updatedAt = ?1 WHERE id = ?2",
                 params![now, user.id],
             )?;
+            crate::sign_in_page::mark_set_up(&conn, &now)?;
             let refresh = issue_refresh_token(&conn, ctx, user.id, &client_type)?;
             Ok(signed_in(ctx, &user, refresh, !created))
         };
@@ -548,23 +573,32 @@ pub fn login(
         Ok(user) => user,
         Err(e) => return Some(failed(e)),
     };
+    // The password first, and as much work whatever is stored: until it is right, the answer and its time
+    // say nothing about the account.
+    let stored = user
+        .as_ref()
+        .and_then(|user| Some((user.password_hash.as_deref()?, user.salt.as_deref()?)));
+    let is_right = crate::password::verify_evenly(password, stored)?;
+    let refused = |detail: String, user: Option<i64>| Outcome {
+        status: StatusCode::UNAUTHORIZED,
+        json: error("Invalid email or password"),
+        event: Some(("login_failed", Some(detail), user)),
+    };
     let Some(user) = user else {
-        // The same work as for a wrong password.
-        let iterations = crate::password::ITERATIONS;
-        let hash =
-            crate::password::pbkdf2_sha512(password.as_bytes(), b"no such account", iterations);
-        // Used, so that the compiler does not leave it out.
-        std::hint::black_box(hash);
         let detail: String = format!("unknown account {email}")
             .chars()
             .take("unknown account ".len() + 80)
             .collect();
-        return Some(Outcome {
-            status: StatusCode::UNAUTHORIZED,
-            json: error("Invalid email or password"),
-            event: Some(("login_failed", Some(detail), None)),
-        });
+        return Some(refused(detail, None));
     };
+    if !is_right {
+        let detail = if user.password_hash.is_some() && user.salt.is_some() {
+            "wrong password"
+        } else {
+            "no password set"
+        };
+        return Some(refused(detail.into(), Some(user.id)));
+    }
     if !user.active {
         return Some(Outcome {
             status: StatusCode::FORBIDDEN,
@@ -572,30 +606,24 @@ pub fn login(
             event: Some(("login_disabled", None, Some(user.id))),
         });
     }
-    let (Some(hash), Some(salt)) = (&user.password_hash, &user.salt) else {
-        return Some(reply(
-            StatusCode::BAD_REQUEST,
-            error("Please log in using Google Sign-In"),
-        ));
-    };
-    if !crate::password::verify(password, hash, salt)? {
-        return Some(Outcome {
-            status: StatusCode::UNAUTHORIZED,
-            json: error("Invalid email or password"),
-            event: Some(("login_failed", Some("wrong password".into()), Some(user.id))),
-        });
-    }
-    let conn = lock();
-    let run = || -> rusqlite::Result<String> {
-        conn.execute(
-            "UPDATE users SET lastLogin = ?1, updatedAt = ?1 WHERE id = ?2",
-            params![now, user.id],
+    let mut conn = lock();
+    let mut run = || -> rusqlite::Result<Option<String>> {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Only while that password still is the account's: it may have been replaced meanwhile.
+        let changed = tx.execute(
+            "UPDATE users SET lastLogin = ?1, updatedAt = ?1 WHERE id = ?2 AND passwordHash = ?3",
+            params![now, user.id, user.password_hash],
         )?;
-        let refresh = issue_refresh_token(&conn, ctx, user.id, &client_type)?;
-        Ok(signed_in(ctx, &user, refresh, true))
+        if changed == 0 {
+            return Ok(None);
+        }
+        let refresh = issue_refresh_token(&tx, ctx, user.id, &client_type)?;
+        tx.commit()?;
+        Ok(Some(signed_in(ctx, &user, refresh, true)))
     };
     Some(match run() {
-        Ok(json) => reply(StatusCode::OK, json),
+        Ok(Some(json)) => reply(StatusCode::OK, json),
+        Ok(None) => refused("wrong password".into(), Some(user.id)),
         Err(e) => failed(e),
     })
 }
@@ -885,8 +913,23 @@ pub fn jellyfin_finish(
 
 /// POST /api/auth/device/authorize: a signed-in viewer (`user_id`, from their token) approves
 /// the code a TV shows. The code is read as auth.ts sanitizeCode reads it: capitals, and only
-/// the characters codes are made of.
-pub fn authorize(conn: &Connection, ctx: &Context, user_id: i64, body: &Value) -> Option<Outcome> {
+/// the characters codes are made of. `token` is the payload of theirs: one from before the account's
+/// sign-ins were ended, or of an account that is switched off, approves nothing.
+pub fn authorize(
+    conn: &Connection,
+    ctx: &Context,
+    user_id: i64,
+    token: &Value,
+    body: &Value,
+) -> Option<Outcome> {
+    let ended = sign_ins_ended(conn, user_id).ok()?;
+    if ended.is_none_or(|ended_s| is_over(token, ended_s)) {
+        return Some(Outcome {
+            status: StatusCode::UNAUTHORIZED,
+            json: error("Unauthorized"),
+            event: Some(("token_user_disabled", None, Some(user_id))),
+        });
+    }
     let input = body.get("userCode").unwrap_or(&Value::Null);
     if !truthy(input) {
         return Some(reply(StatusCode::BAD_REQUEST, error("Missing user code")));
@@ -1510,9 +1553,12 @@ mod tests {
             let now_s = now_ms / 1000;
             let at = sequelize_date(now_ms - 5000);
             for u in case["users"].as_array().unwrap() {
+                let ended = u["endedIn"]
+                    .as_i64()
+                    .map(|s| sequelize_date((now_ms as i64 + s * 1000) as u64));
                 conn.execute(
-                    "INSERT INTO users (id, email, name, role, isActive, avatarUrl, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-                    params![u["id"].as_i64(), u["email"].as_str(), u["name"].as_str(), u["role"].as_str(), u["isActive"].as_bool().map(i64::from), u.get("avatarUrl").and_then(Value::as_str), at],
+                    "INSERT INTO users (id, email, name, role, isActive, avatarUrl, createdAt, updatedAt, signInsEndedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
+                    params![u["id"].as_i64(), u["email"].as_str(), u["name"].as_str(), u["role"].as_str(), u["isActive"].as_bool().map(i64::from), u.get("avatarUrl").and_then(Value::as_str), at, ended],
                 )
                 .unwrap();
             }
@@ -1543,7 +1589,8 @@ mod tests {
                 }
                 device_code(&conn, &ctx, &origin.expect(name)).expect(name)
             } else if let Some(user) = case.get("signedInAs").and_then(Value::as_i64) {
-                authorize(&conn, &ctx, user, &case["body"]).expect(name)
+                let token = serde_json::json!({ "exp": now_ms / 1000 + ACCESS_S });
+                authorize(&conn, &ctx, user, &token, &case["body"]).expect(name)
             } else {
                 poll(&mut conn, &ctx, &case["body"]).expect(name)
             };

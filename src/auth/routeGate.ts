@@ -7,7 +7,8 @@
 // (made from decideAccess by gen-route-gate.ts) holds the answers both must give.
 
 import type { Server } from "@hapi/hapi";
-import { authCheck, verifyJWT, type JWTPayload } from "@/auth/jwt";
+import { authCheck, verifyBearer, type JWTPayload } from "@/auth/jwt";
+import { isOver } from "@/auth/accessToken";
 import { accountStatus } from "@/auth/accountStatus";
 import { recordFromRequest, type SecurityKind } from "@/services/SecurityEvents";
 import { frontDoorAccess } from "@/infra/frontDoor";
@@ -67,10 +68,10 @@ export async function decideAccess(
   method: string,
   path: string,
   authorization: string | undefined,
-  status: (userId: number) => Promise<{ isActive: boolean; role: string } | null>,
+  status: (userId: number) => Promise<{ isActive: boolean; role: string; signInsEndedAt?: Date | string | null } | null>,
 ): Promise<Access> {
   if (isOpenPath(path)) return { access: "open" };
-  const user = authorization && authorization.startsWith("Bearer ") ? verifyJWT(authorization.split(" ")[1]) : false;
+  const user = authorization && authorization.startsWith("Bearer ") ? verifyBearer(authorization) : false;
   if (!user) {
     // A missing header is just a signed-out client; a present-but-bad token is suspicious.
     return authorization ? { access: "unauthorized", event: { kind: "token_invalid" } } : { access: "unauthorized" };
@@ -79,7 +80,7 @@ export async function decideAccess(
   // (disabled/deleted accounts and demoted admins used to keep access for up to an hour).
   if (typeof user.userId === "number") {
     const live = await status(user.userId);
-    if (!live || !live.isActive) return { access: "unauthorized", event: { kind: "token_user_disabled", userId: user.userId } };
+    if (!live || !live.isActive || isOver(user, live.signInsEndedAt)) return { access: "unauthorized", event: { kind: "token_user_disabled", userId: user.userId } };
     user.role = live.role;
   }
   const isMutation = ["POST", "PUT", "DELETE", "PATCH"].includes(method.toUpperCase());

@@ -15,7 +15,8 @@ process.env.SQLITE_DB_PATH = fs.mkdtempSync(path.join(os.tmpdir(), "pc-gen-pair-
 delete process.env.PUBLIC_BASE_URL;
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 
-type User = { id: number; email: string | null; name: string | null; role: string | null; isActive: boolean | null; avatarUrl?: string | null };
+/** `endedIn`: when all its sign-ins were ended, in seconds from now. */
+type User = { id: number; email: string | null; name: string | null; role: string | null; isActive: boolean | null; avatarUrl?: string | null; endedIn?: number };
 type Code = { deviceCode: string; userCode: string; userId: number | null; status: string; expiresIn: number | null };
 type Scenario = { name: string; path: string; publicBaseUrl?: string; headers?: Record<string, string>; users: User[]; codes: Code[]; body: unknown; leftToNode?: boolean; signedInAs?: number };
 
@@ -56,6 +57,10 @@ const scenarios: Scenario[] = [
   { name: "approve without a code", path: AUTH, signedInAs: 1, users: [anna], codes: [], body: {} },
   { name: "approve with an empty code", path: AUTH, signedInAs: 1, users: [anna], codes: [], body: { userCode: "" } },
   { name: "approve with two matching codes", path: AUTH, signedInAs: 1, users: [anna], codes: [{ ...code("pending", 200), deviceCode: "dev-a" }, { ...code("pending", 200), deviceCode: "dev-b" }], body: { userCode: "ABCDEF" } },
+  { name: "approve from an account switched off", path: AUTH, signedInAs: 2, users: [off], codes: [code("pending", 200)], body: { userCode: "ABCDEF" } },
+  { name: "approve from an account that is gone", path: AUTH, signedInAs: 9, users: [anna], codes: [code("pending", 200)], body: { userCode: "ABCDEF" } },
+  { name: "approve, sign-ins ended since", path: AUTH, signedInAs: 1, users: [{ ...anna, endedIn: 0 }], codes: [code("pending", 200)], body: { userCode: "ABCDEF" } },
+  { name: "approve, sign-ins ended before", path: AUTH, signedInAs: 1, users: [{ ...anna, endedIn: -100 }], codes: [code("pending", 200)], body: { userCode: "ABCDEF" } },
   { name: "code without a public url", path: CODE, headers: { "x-forwarded-proto": "https", "x-forwarded-host": "proxy.example.org" }, users: [], codes: [], body: {}, leftToNode: true },
   { name: "code with an invalid public url", path: CODE, publicBaseUrl: "not a url", users: [], codes: [], body: {}, leftToNode: true },
   { name: "code with another scheme", path: CODE, publicBaseUrl: "ftp://tv.example.org", users: [], codes: [], body: {}, leftToNode: true },
@@ -84,7 +89,7 @@ async function main() {
     const nowMs = Date.now();
     const at = iso(nowMs - 5000);
     for (const u of s.users) {
-      await run("INSERT INTO users (id, email, name, role, isActive, avatarUrl, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [u.id, u.email, u.name, u.role, u.isActive === null ? null : u.isActive ? 1 : 0, u.avatarUrl ?? null, at, at]);
+      await run("INSERT INTO users (id, email, name, role, isActive, avatarUrl, createdAt, updatedAt, signInsEndedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [u.id, u.email, u.name, u.role, u.isActive === null ? null : u.isActive ? 1 : 0, u.avatarUrl ?? null, at, at, u.endedIn === undefined ? null : iso(Date.now() + u.endedIn * 1000)]);
     }
     for (const c of s.codes) {
       await run("INSERT INTO device_codes (deviceCode, userCode, userId, status, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)", [c.deviceCode, c.userCode, c.userId, c.status, c.expiresIn === null ? null : iso(nowMs + c.expiresIn * 1000), at, at]);

@@ -450,6 +450,48 @@ async fn an_unencrypted_relay_at_home() {
     assert_eq!(heard.lock().unwrap().len(), 1);
 }
 
+/// A server whose first address does not answer is reached by its next; IPv4 comes first.
+#[tokio::test]
+async fn every_address_of_a_server_is_tried() {
+    let at = |text: &str| -> SocketAddr { text.parse().unwrap() };
+    let found = vec![
+        at("[::1]:25"),
+        at("10.0.0.1:25"),
+        at("[::2]:25"),
+        at("10.0.0.2:25"),
+    ];
+    let ordered = ["10.0.0.1:25", "10.0.0.2:25", "[::1]:25", "[::2]:25"].map(at);
+    assert_eq!(in_order(found), ordered);
+    assert_eq!(in_order(vec![at("10.0.0.1:25"); 50]).len(), MAX_ADDRESSES);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let open = listener.local_addr().unwrap();
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let shut = closed.local_addr().unwrap();
+    drop(closed);
+    let tcp = connected(vec![shut, open]).await.ok().unwrap();
+    assert_eq!(tcp.peer_addr().unwrap(), open);
+    assert!(connected(vec![shut]).await.is_err());
+    assert!(connected(Vec::new()).await.is_err());
+    // Several of them fit in the time of a whole letter.
+    assert!(ADDRESS_WITHIN * 4 < LIMITS.total);
+}
+
+/// What a stranger wrote about themselves stays short and holds no link.
+#[test]
+fn letters_carry_no_strangers_links() {
+    let lure = format!("You won! https://x.example/{} now", "y".repeat(200));
+    let asked = approval_request("boss@example.org".into(), &lure, "e://x@example.org");
+    let approved = account_approved(&lure, "a@example.org");
+    for letter in [&asked, &approved] {
+        assert!(!words(letter).contains("://") && !letter.subject.contains("://"));
+        assert!(!letter.text.contains(&"y".repeat(60)));
+    }
+    let name = "z".repeat(MAX_NAME + 1);
+    let asked = approval_request("boss@example.org".into(), &name, "e@example.org");
+    assert!(asked.text.contains(&name[1..]) && !asked.text.contains(&name));
+}
+
 /// Each admin in the setting gets a letter of their own; one that is no address holds up no other.
 #[test]
 fn every_admin_gets_a_letter() {
@@ -486,7 +528,7 @@ async fn certificates_are_checked() {
 
 #[tokio::test]
 async fn refusals_say_what_and_never_the_password() {
-    let letter = password_reset("Anna", "anna@example.org", None, "aaaabbbbccccdddd");
+    let letter = password_reset("anna@example.org", None, "aaaabbbbccccdddd");
     let refusing = |at: &'static str, reply: String| Plan {
         instead: Some((at, reply)),
         ..Plan::default()
@@ -688,7 +730,10 @@ fn names_add_nothing() {
     assert!(made.data.split("\r\n").all(|line| line.len() <= 200));
     let html = body.split("text/html").nth(1).unwrap();
     let html = undone(html.split_once("\r\n\r\n").unwrap().1);
-    assert!(html.contains("&lt;img src=&quot;http://x.example/&quot;&gt;"));
+    assert!(
+        html.contains("&lt;img src=&quot;http x.example/&quot;"),
+        "{html}"
+    );
     assert!(!html.contains("<img"));
 }
 

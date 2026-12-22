@@ -56,7 +56,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     },
     {
      "id": 2,
@@ -72,7 +73,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -131,7 +133,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -174,7 +177,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -234,7 +238,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -255,6 +260,128 @@
      "subject": "Approval Request: New User - Žofie Ngô 林",
      "text": "A new user has registered and is pending approval:\n\nName: Žofie Ngô 林\nEmail: new@example.org\n\nPlease sign in to the Admin Panel and activate their profile.",
      "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Access Request Pending</h2>\n      <p>A new user has signed up and is waiting for your authorization:</p>\n      <div style=\"background-color: #f8fafc; padding: 16px; border-radius: 8px; margin: 16px 0;\">\n        <p style=\"margin: 0 0 8px 0;\"><strong>Name:</strong> Žofie Ngô 林</p>\n        <p style=\"margin: 0;\"><strong>Email:</strong> new@example.org</p>\n      </div>\n      <p style=\"font-size: 14px; color: #64748b; line-height: 1.5;\">\n        Please log in to the portal as an administrator, go to <strong>Admin Panel -> Users</strong>, and toggle their status to <strong>Active</strong> to approve their access.\n      </p>\n    </div>"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "signup, a name with a link",
+   "route": "signup",
+   "body": {
+    "email": "new@example.org",
+    "name": "Win <b>now</b> & \"here\" https://x.example/a xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "password": "Right-horse9"
+   },
+   "adminEmail": "boss@example.org",
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Signup successful. Your request for access has been submitted. Please wait for administrator approval."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "new@example.org",
+     "name": "Win <b>now</b> & \"here\" https://x.example/a xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "role": "user",
+     "isActive": 0,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "now",
+     "updatedAt": "now",
+     "signInsEndedAt": null
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "before",
+    "updatedAt": "before"
+   },
+   "mails": [
+    {
+     "server": {
+      "host": "127.0.0.1",
+      "port": 1,
+      "secure": false
+     },
+     "from": "\"Portalcast\" <robot@example.org>",
+     "to": "boss@example.org",
+     "subject": "Approval Request: New User - Win <b>now</b> & \"here\" https x.example/a xxxxxxxxxxxxxxxxxx",
+     "text": "A new user has registered and is pending approval:\n\nName: Win <b>now</b> & \"here\" https x.example/a xxxxxxxxxxxxxxxxxx\nEmail: new@example.org\n\nPlease sign in to the Admin Panel and activate their profile.",
+     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Access Request Pending</h2>\n      <p>A new user has signed up and is waiting for your authorization:</p>\n      <div style=\"background-color: #f8fafc; padding: 16px; border-radius: 8px; margin: 16px 0;\">\n        <p style=\"margin: 0 0 8px 0;\"><strong>Name:</strong> Win &lt;b&gt;now&lt;/b&gt; &amp; &quot;here&quot; https x.example/a xxxxxxxxxxxxxxxxxx</p>\n        <p style=\"margin: 0;\"><strong>Email:</strong> new@example.org</p>\n      </div>\n      <p style=\"font-size: 14px; color: #64748b; line-height: 1.5;\">\n        Please log in to the portal as an administrator, go to <strong>Admin Panel -> Users</strong>, and toggle their status to <strong>Active</strong> to approve their access.\n      </p>\n    </div>"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "signup, an address with a link",
+   "route": "signup",
+   "body": {
+    "email": "https://x.example/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy@example.org",
+    "name": "New Person",
+    "password": "Right-horse9"
+   },
+   "adminEmail": "boss@example.org",
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Signup successful. Your request for access has been submitted. Please wait for administrator approval."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "https://x.example/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy@example.org",
+     "name": "New Person",
+     "role": "user",
+     "isActive": 0,
+     "preferences": "{\"preferredContentType\":\"movie\",\"favorites\":[],\"recentChannels\":[]}",
+     "passwordHash": "new",
+     "salt": "new",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "now",
+     "updatedAt": "now",
+     "signInsEndedAt": null
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": {
+    "value": "{\"v\":\"boss@example.org\"}",
+    "createdAt": "before",
+    "updatedAt": "before"
+   },
+   "mails": [
+    {
+     "server": {
+      "host": "127.0.0.1",
+      "port": 1,
+      "secure": false
+     },
+     "from": "\"Portalcast\" <robot@example.org>",
+     "to": "boss@example.org",
+     "subject": "Approval Request: New User - New Person",
+     "text": "A new user has registered and is pending approval:\n\nName: New Person\nEmail: https x.example/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n\nPlease sign in to the Admin Panel and activate their profile.",
+     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Access Request Pending</h2>\n      <p>A new user has signed up and is waiting for your authorization:</p>\n      <div style=\"background-color: #f8fafc; padding: 16px; border-radius: 8px; margin: 16px 0;\">\n        <p style=\"margin: 0 0 8px 0;\"><strong>Name:</strong> New Person</p>\n        <p style=\"margin: 0;\"><strong>Email:</strong> https x.example/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy</p>\n      </div>\n      <p style=\"font-size: 14px; color: #64748b; line-height: 1.5;\">\n        Please log in to the portal as an administrator, go to <strong>Admin Panel -> Users</strong>, and toggle their status to <strong>Active</strong> to approve their access.\n      </p>\n    </div>"
     }
    ],
    "events": []
@@ -293,7 +420,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -320,14 +448,15 @@
     }
    ],
    "adminEmail": "boss@example.org",
-   "differs": true,
    "answer": {
-    "status": 400,
+    "status": 200,
     "body": {
      "keys": [
-      "error"
+      "success",
+      "message"
      ],
-     "error": "An account with this email already exists."
+     "success": true,
+     "message": "Signup successful. Your request for access has been submitted. Please wait for administrator approval."
     }
    },
    "users_after": [
@@ -345,7 +474,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -711,7 +841,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -799,7 +930,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -841,7 +973,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -944,7 +1077,8 @@
      "resetTokenExpires": 3600,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     },
     {
      "id": 2,
@@ -960,7 +1094,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -975,8 +1110,8 @@
      "from": "\"Portalcast\" <robot@example.org>",
      "to": "anna@example.org",
      "subject": "Portalcast - Reset Your Password",
-     "text": "Hello Anna,\n\nYou requested a password reset for your Portalcast account.\n\nPlease use the following link to reset your password:\n\nhttps://play.example.org/#/reset-password?token=<token>\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team",
-     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Reset Your Password</h2>\n      <p>Hello Anna,</p>\n      <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>\n      <p>Click the button below to choose a new password. This link is valid for 1 hour:</p>\n      <div style=\"text-align: center; margin: 24px 0;\">\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"background-color: #4f46e5; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;\">Reset Password</a>\n      </div>\n      <p style=\"font-size: 12px; color: #64748b; line-height: 1.5;\">\n        If you're having trouble clicking the button, copy and paste the URL below into your web browser:<br/>\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"color: #4f46e5;\">https://play.example.org/#/reset-password?token=<token></a>\n      </p>\n      <hr style=\"border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;\" />\n      <p style=\"font-size: 12px; color: #64748b;\">\n        If you did not request this password reset, please ignore this email. Your password will remain unchanged.\n      </p>\n    </div>"
+     "text": "Hello,\n\nYou requested a password reset for your Portalcast account.\n\nPlease use the following link to reset your password:\n\nhttps://play.example.org/#/reset-password?token=<token>\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team",
+     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Reset Your Password</h2>\n      <p>Hello,</p>\n      <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>\n      <p>Click the button below to choose a new password. This link is valid for 1 hour:</p>\n      <div style=\"text-align: center; margin: 24px 0;\">\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"background-color: #4f46e5; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;\">Reset Password</a>\n      </div>\n      <p style=\"font-size: 12px; color: #64748b; line-height: 1.5;\">\n        If you're having trouble clicking the button, copy and paste the URL below into your web browser:<br/>\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"color: #4f46e5;\">https://play.example.org/#/reset-password?token=<token></a>\n      </p>\n      <hr style=\"border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;\" />\n      <p style=\"font-size: 12px; color: #64748b;\">\n        If you did not request this password reset, please ignore this email. Your password will remain unchanged.\n      </p>\n    </div>"
     }
    ],
    "events": []
@@ -1024,7 +1159,8 @@
      "resetTokenExpires": 3600,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -1039,8 +1175,8 @@
      "from": "\"Portalcast\" <robot@example.org>",
      "to": "anna@example.org",
      "subject": "Portalcast - Reset Your Password",
-     "text": "Hello Anna,\n\nYou requested a password reset for your Portalcast account.\n\nPlease open Portalcast at the address you always use, and add this to the end of that address:\n\n/#/reset-password?token=<token>\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team",
-     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Reset Your Password</h2>\n      <p>Hello Anna,</p>\n      <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>\n      <p>Open Portalcast at the address you always use, and add the line below to the end of that address. It is valid for 1 hour:</p>\n      <p style=\"font-size: 12px; color: #64748b; line-height: 1.5;\">\n        /#/reset-password?token=<token>\n      </p>\n      <hr style=\"border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;\" />\n      <p style=\"font-size: 12px; color: #64748b;\">\n        If you did not request this password reset, please ignore this email. Your password will remain unchanged.\n      </p>\n    </div>"
+     "text": "Hello,\n\nYou requested a password reset for your Portalcast account.\n\nPlease open Portalcast at the address you always use, and add this to the end of that address:\n\n/#/reset-password?token=<token>\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team",
+     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Reset Your Password</h2>\n      <p>Hello,</p>\n      <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>\n      <p>Open Portalcast at the address you always use, and add the line below to the end of that address. It is valid for 1 hour:</p>\n      <p style=\"font-size: 12px; color: #64748b; line-height: 1.5;\">\n        /#/reset-password?token=<token>\n      </p>\n      <hr style=\"border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;\" />\n      <p style=\"font-size: 12px; color: #64748b;\">\n        If you did not request this password reset, please ignore this email. Your password will remain unchanged.\n      </p>\n    </div>"
     }
    ],
    "events": []
@@ -1091,7 +1227,8 @@
      "resetTokenExpires": 3600,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -1106,8 +1243,131 @@
      "from": "\"Portalcast\" <robot@example.org>",
      "to": "anna@example.org",
      "subject": "Portalcast - Reset Your Password",
-     "text": "Hello Anna,\n\nYou requested a password reset for your Portalcast account.\n\nPlease use the following link to reset your password:\n\nhttps://play.example.org/#/reset-password?token=<token>\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team",
-     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Reset Your Password</h2>\n      <p>Hello Anna,</p>\n      <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>\n      <p>Click the button below to choose a new password. This link is valid for 1 hour:</p>\n      <div style=\"text-align: center; margin: 24px 0;\">\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"background-color: #4f46e5; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;\">Reset Password</a>\n      </div>\n      <p style=\"font-size: 12px; color: #64748b; line-height: 1.5;\">\n        If you're having trouble clicking the button, copy and paste the URL below into your web browser:<br/>\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"color: #4f46e5;\">https://play.example.org/#/reset-password?token=<token></a>\n      </p>\n      <hr style=\"border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;\" />\n      <p style=\"font-size: 12px; color: #64748b;\">\n        If you did not request this password reset, please ignore this email. Your password will remain unchanged.\n      </p>\n    </div>"
+     "text": "Hello,\n\nYou requested a password reset for your Portalcast account.\n\nPlease use the following link to reset your password:\n\nhttps://play.example.org/#/reset-password?token=<token>\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team",
+     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Reset Your Password</h2>\n      <p>Hello,</p>\n      <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>\n      <p>Click the button below to choose a new password. This link is valid for 1 hour:</p>\n      <div style=\"text-align: center; margin: 24px 0;\">\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"background-color: #4f46e5; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;\">Reset Password</a>\n      </div>\n      <p style=\"font-size: 12px; color: #64748b; line-height: 1.5;\">\n        If you're having trouble clicking the button, copy and paste the URL below into your web browser:<br/>\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"color: #4f46e5;\">https://play.example.org/#/reset-password?token=<token></a>\n      </p>\n      <hr style=\"border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;\" />\n      <p style=\"font-size: 12px; color: #64748b;\">\n        If you did not request this password reset, please ignore this email. Your password will remain unchanged.\n      </p>\n    </div>"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "forgot, asked a minute ago",
+   "route": "forgot-password",
+   "body": {
+    "email": "anna@example.org"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true,
+     "reset": {
+      "token": "a-token",
+      "endsIn": 3540
+     }
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "If an account exists for that email, a reset link has been sent."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": "before",
+     "resetTokenExpires": 3540,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before",
+     "signInsEndedAt": null
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "forgot, asked three minutes ago",
+   "route": "forgot-password",
+   "body": {
+    "email": "anna@example.org"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true,
+     "reset": {
+      "token": "a-token",
+      "endsIn": 3420
+     }
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "If an account exists for that email, a reset link has been sent."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": "in the mail",
+     "resetTokenExpires": 3600,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "now",
+     "signInsEndedAt": null
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
+   "mails": [
+    {
+     "server": {
+      "host": "127.0.0.1",
+      "port": 1,
+      "secure": false
+     },
+     "from": "\"Portalcast\" <robot@example.org>",
+     "to": "anna@example.org",
+     "subject": "Portalcast - Reset Your Password",
+     "text": "Hello,\n\nYou requested a password reset for your Portalcast account.\n\nPlease use the following link to reset your password:\n\nhttps://play.example.org/#/reset-password?token=<token>\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team",
+     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Reset Your Password</h2>\n      <p>Hello,</p>\n      <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>\n      <p>Click the button below to choose a new password. This link is valid for 1 hour:</p>\n      <div style=\"text-align: center; margin: 24px 0;\">\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"background-color: #4f46e5; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;\">Reset Password</a>\n      </div>\n      <p style=\"font-size: 12px; color: #64748b; line-height: 1.5;\">\n        If you're having trouble clicking the button, copy and paste the URL below into your web browser:<br/>\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"color: #4f46e5;\">https://play.example.org/#/reset-password?token=<token></a>\n      </p>\n      <hr style=\"border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;\" />\n      <p style=\"font-size: 12px; color: #64748b;\">\n        If you did not request this password reset, please ignore this email. Your password will remain unchanged.\n      </p>\n    </div>"
     }
    ],
    "events": []
@@ -1150,29 +1410,17 @@
      "passwordHash": "before",
      "salt": "before",
      "avatarUrl": null,
-     "resetToken": "in the mail",
-     "resetTokenExpires": 3600,
+     "resetToken": null,
+     "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "now"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
    "adminEmailRow": null,
-   "mails": [
-    {
-     "server": {
-      "host": "127.0.0.1",
-      "port": 1,
-      "secure": false
-     },
-     "from": "\"Portalcast\" <robot@example.org>",
-     "to": "ben@example.org",
-     "subject": "Portalcast - Reset Your Password",
-     "text": "Hello Ben,\n\nYou requested a password reset for your Portalcast account.\n\nPlease use the following link to reset your password:\n\nhttps://play.example.org/#/reset-password?token=<token>\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team",
-     "html": "<div style=\"font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;\">\n      <h2 style=\"color: #4f46e5; margin-top: 0;\">Reset Your Password</h2>\n      <p>Hello Ben,</p>\n      <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>\n      <p>Click the button below to choose a new password. This link is valid for 1 hour:</p>\n      <div style=\"text-align: center; margin: 24px 0;\">\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"background-color: #4f46e5; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;\">Reset Password</a>\n      </div>\n      <p style=\"font-size: 12px; color: #64748b; line-height: 1.5;\">\n        If you're having trouble clicking the button, copy and paste the URL below into your web browser:<br/>\n        <a href=\"https://play.example.org/#/reset-password?token=<token>\" style=\"color: #4f46e5;\">https://play.example.org/#/reset-password?token=<token></a>\n      </p>\n      <hr style=\"border: 0; border-top: 1px solid #e2e8f0; margin: 24px 0;\" />\n      <p style=\"font-size: 12px; color: #64748b;\">\n        If you did not request this password reset, please ignore this email. Your password will remain unchanged.\n      </p>\n    </div>"
-    }
-   ],
+   "mails": [],
    "events": []
   },
   {
@@ -1217,7 +1465,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -1266,7 +1515,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -1405,7 +1655,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": "now"
     },
     {
      "id": 3,
@@ -1421,7 +1672,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [
@@ -1525,7 +1777,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": "now"
     }
    ],
    "tokens": [],
@@ -1583,7 +1836,8 @@
      "resetTokenExpires": 0,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [
@@ -1656,7 +1910,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -1716,7 +1971,8 @@
      "resetTokenExpires": 600,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -1771,7 +2027,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -1823,7 +2080,8 @@
      "resetTokenExpires": 600,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -1876,7 +2134,8 @@
      "resetTokenExpires": 600,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],
@@ -1962,7 +2221,8 @@
      "resetTokenExpires": null,
      "lastLogin": "now",
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [
@@ -2076,7 +2336,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     },
     {
      "id": 2,
@@ -2092,7 +2353,8 @@
      "resetTokenExpires": null,
      "lastLogin": "now",
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [
@@ -2207,7 +2469,8 @@
      "resetTokenExpires": null,
      "lastLogin": "now",
      "createdAt": "before",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": "now"
     }
    ],
    "tokens": [
@@ -2322,7 +2585,8 @@
      "resetTokenExpires": null,
      "lastLogin": "now",
      "createdAt": "before",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": "now"
     }
    ],
    "tokens": [
@@ -2426,7 +2690,8 @@
      "resetTokenExpires": null,
      "lastLogin": "now",
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [
@@ -2530,7 +2795,8 @@
      "resetTokenExpires": null,
      "lastLogin": "now",
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [
@@ -2552,6 +2818,58 @@
     "createdAt": "before",
     "updatedAt": "now"
    },
+   "mails": [],
+   "events": []
+  },
+  {
+   "name": "setup, done before by an admin who is gone",
+   "route": "setup",
+   "body": {
+    "email": "boss@example.org",
+    "name": "The Boss",
+    "password": "ten letters"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "hasPassword": true
+    }
+   ],
+   "setupDone": true,
+   "answer": {
+    "status": 409,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Setup is already done. Sign in instead."
+    }
+   },
+   "users_after": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "passwordHash": "before",
+     "salt": "before",
+     "avatarUrl": null,
+     "resetToken": null,
+     "resetTokenExpires": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before",
+     "signInsEndedAt": null
+    }
+   ],
+   "tokens": [],
+   "adminEmailRow": null,
    "mails": [],
    "events": []
   },
@@ -2633,7 +2951,8 @@
      "resetTokenExpires": null,
      "lastLogin": "now",
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [
@@ -2736,7 +3055,8 @@
      "resetTokenExpires": null,
      "lastLogin": "now",
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [
@@ -2839,7 +3159,8 @@
      "resetTokenExpires": null,
      "lastLogin": "now",
      "createdAt": "now",
-     "updatedAt": "now"
+     "updatedAt": "now",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [
@@ -3040,7 +3361,8 @@
      "resetTokenExpires": null,
      "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "before"
+     "updatedAt": "before",
+     "signInsEndedAt": null
     }
    ],
    "tokens": [],

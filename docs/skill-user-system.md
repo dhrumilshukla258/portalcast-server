@@ -18,6 +18,7 @@ Rust (front door, `rust/src/account.rs`, `progress.rs`, `viewer_writes.rs`, `vie
 | `isActive` | `false` until an admin approves |
 | `passwordHash`, `salt` | PBKDF2, null for Google-only users |
 | `resetToken` | password reset |
+| `signInsEndedAt` | when all sign-ins were ended; older access tokens count no more ([[skill-auth-system]]) |
 | `preferences` | JSON, see below |
 | `lastLogin` | set on every successful login; feeds the dashboard's logged-in-last-24h/7d numbers |
 | `openSubtitlesUsername`, `openSubtitlesPasswordEnc` | linked OpenSubtitles account; the password is AES-256-GCM encrypted (`src/auth/crypto.ts`, reversible because OpenSubtitles only re-logs in) |

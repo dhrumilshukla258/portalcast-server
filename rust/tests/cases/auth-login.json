@@ -620,7 +620,7 @@
        "role": "user"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3601
      },
      "refreshToken": {
       "signed": true,
@@ -639,7 +639,7 @@
        "fam": "new"
       },
       "jti": "string",
-      "expiresIn": 15552000
+      "expiresIn": 15552001
      },
      "user": {
       "keys": [
@@ -1044,6 +1044,66 @@
    ]
   },
   {
+   "name": "disabled, wrong password",
+   "config": {},
+   "users": [
+    {
+     "id": 2,
+     "email": "ben@example.org",
+     "name": "Ben",
+     "role": "user",
+     "isActive": false,
+     "pw": {
+      "password": "right-horse",
+      "salt": "5a1t11",
+      "iterations": 2000,
+      "legacy": false
+     }
+    }
+   ],
+   "body": {
+    "email": "ben@example.org",
+    "password": "wrong"
+   },
+   "hashSha256": {
+    "2": "4e06a916753b270481c7bb30958fd5ebcfd38e91a215f977862714310308b70d"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid email or password"
+    }
+   },
+   "users_after": [
+    {
+     "id": 2,
+     "email": "ben@example.org",
+     "name": "Ben",
+     "role": "user",
+     "isActive": 0,
+     "preferences": null,
+     "passwordHash": "set",
+     "salt": "5a1t11",
+     "avatarUrl": null,
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokens": [],
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": 2,
+     "path": "/api/auth/login",
+     "detail": "wrong password"
+    }
+   ]
+  },
+  {
    "name": "google only",
    "config": {},
    "users": [
@@ -1061,12 +1121,12 @@
    },
    "hashSha256": {},
    "answer": {
-    "status": 400,
+    "status": 401,
     "body": {
      "keys": [
       "error"
      ],
-     "error": "Please log in using Google Sign-In"
+     "error": "Invalid email or password"
     }
    },
    "users_after": [
@@ -1086,7 +1146,14 @@
     }
    ],
    "tokens": [],
-   "events": []
+   "events": [
+    {
+     "kind": "login_failed",
+     "userId": 3,
+     "path": "/api/auth/login",
+     "detail": "no password set"
+    }
+   ]
   },
   {
    "name": "admin creates the account",
@@ -1793,7 +1860,7 @@
        "role": "user"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3601
      },
      "refreshToken": {
       "signed": true,
@@ -1812,7 +1879,7 @@
        "fam": "new"
       },
       "jti": "string",
-      "expiresIn": 2592000
+      "expiresIn": 2592001
      },
      "user": {
       "keys": [

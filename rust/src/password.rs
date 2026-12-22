@@ -78,6 +78,37 @@ pub fn verify(password: &str, hash: &str, salt: &str) -> Option<bool> {
     Some(stored.len() == computed.len() && constant_eq(&stored, &computed))
 }
 
+/// The rounds every sign-in is made to cost; fewer in the unit tests, which make many.
+const EVEN_ROUNDS: u32 = if cfg!(test) { 3000 } else { ITERATIONS };
+
+/// The rounds `verify` does for this stored hash.
+fn rounds(hash: &str) -> u32 {
+    let count = match hash.find('$') {
+        None => Some(i64::from(LEGACY_ITERATIONS)),
+        Some(i) => js_parse_int(&hash[..i]),
+    };
+    count
+        .filter(|n| *n > 0)
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(0)
+}
+
+/// `verify` that takes as long whatever is stored (hash and salt; None: nothing): an old hash with few
+/// rounds, one that is damaged, no account at all.
+pub fn verify_evenly(password: &str, stored: Option<(&str, &str)>) -> Option<bool> {
+    let (is_right, done) = match stored {
+        Some((hash, salt)) => (verify(password, hash, salt)?, rounds(hash)),
+        None => (false, 0),
+    };
+    let missing = EVEN_ROUNDS.saturating_sub(done);
+    if missing > 0 {
+        let hash = pbkdf2_sha512(password.as_bytes(), b"the missing rounds", missing);
+        // Used, so that the compiler does not leave it out.
+        std::hint::black_box(hash);
+    }
+    Some(is_right)
+}
+
 fn constant_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
@@ -135,6 +166,41 @@ mod tests {
         assert_eq!(verify("pw", &format!("{legacy}zz"), salt), Some(true));
         assert_eq!(verify("pw", &format!("zz{legacy}"), salt), Some(false));
         assert_eq!(verify("pw", "99999999999$00", salt), None);
+    }
+
+    #[test]
+    fn every_check_costs_the_same_rounds() {
+        assert_eq!(rounds("00ff"), 1000);
+        assert_eq!(rounds("210000$00ff"), 210_000);
+        for damaged in ["abc$00", "0$00", "-5$00"] {
+            assert_eq!(rounds(damaged), 0, "{damaged}");
+        }
+        assert_eq!(verify_evenly("pw", None), Some(false));
+        let legacy = hex(&pbkdf2_sha512(b"pw", b"salt", 1000));
+        assert_eq!(verify_evenly("pw", Some((&legacy, "salt"))), Some(true));
+        assert_eq!(verify_evenly("PW", Some((&legacy, "salt"))), Some(false));
+        // The fastest of a few, against the rounds alone.
+        let fastest = |run: &dyn Fn()| {
+            let time = |()| {
+                let began = std::time::Instant::now();
+                run();
+                began.elapsed()
+            };
+            [(); 5].map(time).into_iter().min().unwrap()
+        };
+        let whole = fastest(&|| {
+            std::hint::black_box(pbkdf2_sha512(b"pw", b"salt", EVEN_ROUNDS));
+        });
+        for stored in [
+            None,
+            Some((legacy.as_str(), "salt")),
+            Some(("abc$00", "salt")),
+        ] {
+            let took = fastest(&|| {
+                std::hint::black_box(verify_evenly("pw", stored));
+            });
+            assert!(took * 2 > whole, "{stored:?}: {took:?}, {whole:?}");
+        }
     }
 
     #[test]

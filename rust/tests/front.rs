@@ -1856,3 +1856,89 @@ fn accounts_can_be_left_to_node_and_its_mails_go_out_here() {
     }
     assert_eq!(ask("%7B%7D")["status"], 400);
 }
+
+/// Whoever hangs up while a password is hashed misses the answer; everything else is done.
+#[test]
+fn hanging_up_loses_no_follow_up() {
+    use serde_json::json;
+    let secret = random_text();
+    let front = start_with(&[
+        ("JWT_SECRET", secret.as_str()),
+        ("ADMIN_PASSWORD", ""),
+        ("ADMIN_EMAIL", ""),
+        ("ADMIN_LOGIN_RATE_LIMIT_MAX", "1000"),
+    ]);
+    stamped(&front);
+    let hang_up = |path: &str, body: serde_json::Value| {
+        let body = body.to_string();
+        let mut stream = connect(front.port);
+        let length = body.len();
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {length}\r\n\r\n"
+        );
+        stream.write_all((head + &body).as_bytes()).unwrap();
+        // Long enough to be read, not to be answered.
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let conn = rusqlite::Connection::open(front.data.join("database.db")).unwrap();
+    conn.busy_timeout(Duration::from_secs(5)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let wrong = json!({ "email": "nobody@example.org", "password": "x" });
+    hang_up("/api/auth/login", wrong);
+    loop {
+        let sql = "SELECT COUNT(*) FROM security_events WHERE kind = 'login_failed'";
+        let recorded: i64 = conn.query_row(sql, [], |r| r.get(0)).unwrap();
+        if recorded > 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the wrong password is recorded");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let boss = json!({ "email": "boss@example.org", "password": "ten letters" });
+    hang_up("/api/auth/setup", boss);
+    loop {
+        let heard = exchange(front.port, "GET /test/setting-saved HTTP/1.1\r\n", "");
+        if json_body(&heard) == json!({ "key": "adminEmail" }) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "Node hears of the setting");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Many sign-ins at once: some are sent away, and everything that hashes nothing goes on meanwhile.
+#[test]
+fn a_flood_of_sign_ins_leaves_the_server_answering() {
+    let secret = random_text();
+    let front = start_with(&[
+        ("JWT_SECRET", secret.as_str()),
+        ("ADMIN_LOGIN_RATE_LIMIT_MAX", "1000"),
+        ("SECURITY_BAN_AFTER", "1000"),
+    ]);
+    stamped(&front);
+    std::thread::scope(|scope| {
+        let tries: Vec<_> = (0..40)
+            .map(|i| {
+                let front = &front;
+                scope.spawn(move || {
+                    let email = format!("nobody{i}@example.org");
+                    let body = serde_json::json!({ "email": email, "password": "x" });
+                    post_json(front, "/api/auth/login", "", body)
+                })
+            })
+            .collect();
+        for _ in 0..5 {
+            std::thread::sleep(Duration::from_millis(100));
+            let began = Instant::now();
+            let status = "GET /api/auth/setup/status HTTP/1.1\r\n";
+            let answer = exchange(front.port, status, "");
+            assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+            assert!(began.elapsed() < Duration::from_secs(3));
+        }
+        for answer in tries.into_iter().map(|t| t.join().unwrap()) {
+            let refused = answer.starts_with("HTTP/1.1 401");
+            let busy = answer.starts_with("HTTP/1.1 503") && answer.contains("retry-after: 5");
+            assert!(refused || busy, "{answer}");
+        }
+    });
+}

@@ -19,6 +19,29 @@ const ACCOUNT_TTL_MS: u64 = 60_000;
 pub struct Account {
     pub active: bool,
     pub role: String,
+    /// The second its sign-ins were ended (`signInsEndedAt`): older access tokens count no more.
+    pub ended_s: Option<u64>,
+}
+
+/// How long an access token lives (its end tells when it was made).
+pub const ACCESS_S: u64 = 3600;
+
+/// accessToken.ts isOver: the access token with this payload was made before (or in the second in
+/// which) its account's sign-ins were ended.
+pub fn is_over(payload: &serde_json::Value, ended_s: Option<u64>) -> bool {
+    let Some(ended) = ended_s else { return false };
+    let end = payload.get("exp").and_then(serde_json::Value::as_f64);
+    end.unwrap_or(0.0) - ACCESS_S as f64 <= ended as f64
+}
+
+/// `signInsEndedAt` as stored, in whole seconds.
+pub fn ended_second(stored: &rusqlite::types::Value) -> Option<u64> {
+    match stored {
+        rusqlite::types::Value::Text(date) => {
+            crate::time::parse_sequelize_date(date).map(|ms| ms / 1000)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -128,7 +151,7 @@ pub fn decide(
         let id = id.as_i64();
         let live = id.and_then(&mut status);
         match live {
-            Some(account) if account.active => {
+            Some(account) if account.active && !is_over(&user, account.ended_s) => {
                 if let Some(object) = user.as_object_mut() {
                     object.insert("role".into(), account.role.into());
                 }
@@ -178,17 +201,19 @@ impl Accounts {
         now_ms: u64,
     ) -> rusqlite::Result<Option<Account>> {
         let row = conn
-            .prepare_cached("SELECT isActive, role FROM users WHERE id = ?1")?
+            .prepare_cached("SELECT isActive, role, signInsEndedAt FROM users WHERE id = ?1")?
             .query_row([id], |row| {
                 Ok((
                     row.get::<_, rusqlite::types::Value>(0)?,
                     row.get::<_, rusqlite::types::Value>(1)?,
+                    row.get::<_, rusqlite::types::Value>(2)?,
                 ))
             });
         let account = match row {
-            Ok((active, role)) => Some(Account {
+            Ok((active, role, ended)) => Some(Account {
                 active: js_truthy(&active),
                 role: js_string(&role),
+                ended_s: ended_second(&ended),
             }),
             Err(rusqlite::Error::QueryReturnedNoRows) => None,
             Err(error) => return Err(error),
@@ -261,6 +286,7 @@ mod tests {
                     Account {
                         active: a["isActive"].as_bool().unwrap(),
                         role: a["role"].as_str().unwrap().into(),
+                        ended_s: a["endedS"].as_u64(),
                     },
                 )
             })
@@ -334,8 +360,8 @@ mod tests {
     fn accounts_are_read_kept_a_minute_and_forgotten() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
-            "CREATE TABLE users (id INTEGER PRIMARY KEY, isActive TINYINT(1), role VARCHAR(255));
-             INSERT INTO users VALUES (1, 1, 'admin'), (2, 0, 'user'), (3, NULL, NULL);",
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, isActive TINYINT(1), role VARCHAR(255), signInsEndedAt DATETIME);
+             INSERT INTO users VALUES (1, 1, 'admin', '1970-01-01 00:01:40.900 +00:00'), (2, 0, 'user', NULL), (3, NULL, NULL, NULL);",
         )
         .unwrap();
         let accounts = Accounts::default();
@@ -343,21 +369,24 @@ mod tests {
             accounts.load(&conn, 1, 0).unwrap(),
             Some(Account {
                 active: true,
-                role: "admin".into()
+                role: "admin".into(),
+                ended_s: Some(100)
             })
         );
         assert_eq!(
             accounts.load(&conn, 2, 0).unwrap(),
             Some(Account {
                 active: false,
-                role: "user".into()
+                role: "user".into(),
+                ended_s: None
             })
         );
         assert_eq!(
             accounts.load(&conn, 3, 0).unwrap(),
             Some(Account {
                 active: false,
-                role: "null".into()
+                role: "null".into(),
+                ended_s: None
             })
         );
         assert_eq!(accounts.load(&conn, 9, 0).unwrap(), None);

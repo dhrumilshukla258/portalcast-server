@@ -19,6 +19,18 @@ export function hashPassword(password: string): { hash: string; salt: string } {
   return { hash: `${PBKDF2_ITERATIONS}$${hex}`, salt };
 }
 
+/**
+ * verifyPassword that takes as long whatever is stored (undefined: nothing): an old hash with few rounds, a
+ * damaged one, no account at all (rust/src/password.rs verify_evenly).
+ */
+export function verifyPasswordEvenly(password: string, hash: string | null | undefined, salt: string | null | undefined): boolean {
+  const isRight = hash && salt ? verifyPassword(password, hash, salt) : false;
+  const count = !hash || !salt ? 0 : hash.includes("$") ? parseInt(hash, 10) : LEGACY_PBKDF2_ITERATIONS;
+  const missing = PBKDF2_ITERATIONS - (count > 0 ? count : 0);
+  if (missing > 0) crypto.pbkdf2Sync(password, "the missing rounds", missing, 64, "sha512");
+  return isRight;
+}
+
 export function verifyPassword(password: string, hash: string, salt: string): boolean {
   const sepIndex = hash.indexOf("$");
   const iterations = sepIndex === -1 ? LEGACY_PBKDF2_ITERATIONS : parseInt(hash.slice(0, sepIndex), 10);

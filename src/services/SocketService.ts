@@ -3,6 +3,7 @@ import { Server as SocketIOServer, Socket } from "socket.io";
 import { Server } from "http";
 import { logger, setLogBroadcaster } from "@/infra/logger";
 import { verifyJWT } from "@/auth/jwt";
+import { isOver } from "@/auth/accessToken";
 import { accountStatus } from "@/auth/accountStatus";
 import { behindFrontDoor, frontDoorPeer } from "@/infra/frontDoor";
 import { liveSender } from "@/services/liveSender";
@@ -163,7 +164,7 @@ export class SocketService {
     // The admin password's token names no account (routes/providerConfig.ts).
     if (!payload.userId) return payload.role === "admin" ? { userId: null, admin: true } : null;
     const account = await accountStatus(payload.userId).catch(() => null);
-    return account?.isActive ? { userId: payload.userId, admin: account.role === "admin" } : null;
+    return account?.isActive && !isOver(payload, account.signInsEndedAt) ? { userId: payload.userId, admin: account.role === "admin" } : null;
   }
 
   /** Connections stay open for days: an account switched off or no longer an admin's loses what it had. */

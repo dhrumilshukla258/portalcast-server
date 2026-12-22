@@ -45,6 +45,7 @@ const scenarios: Scenario[] = [
   { name: "legacy hash", config: {}, users: [old], body: { email: "old@example.org", password: "legacy-pass" } },
   { name: "broken hash", config: {}, users: [broken], body: { email: "broken@example.org", password: "x" } },
   { name: "disabled", config: {}, users: [off], body: { email: "ben@example.org", password: "right-horse" } },
+  { name: "disabled, wrong password", config: {}, users: [off], body: { email: "ben@example.org", password: "wrong" } },
   { name: "google only", config: {}, users: [google], body: { email: "g@example.org", password: "x" } },
   { name: "admin creates the account", config: { adminEmail: "Root@Example.org", adminPassword: ADMIN }, users: [anna], body: { email: "root@example.org", password: ADMIN } },
   { name: "admin restores a demoted account", config: { adminEmail: "boss@example.org", adminPassword: ADMIN }, users: [boss], body: { email: "boss@example.org", password: ADMIN, clientType: "tv" } },

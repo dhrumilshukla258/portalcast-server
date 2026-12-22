@@ -50,6 +50,17 @@ const THROTTLED_AUTH: &[&str] = &[
     "/api/auth/device/authorize",
 ];
 
+/// The address a sign-in bucket is for: whoever has one IPv6 address has the whole /64 around it.
+fn bucket_address(ip: &str) -> String {
+    match ip.parse::<std::net::Ipv6Addr>() {
+        Ok(six) if six.to_ipv4_mapped().is_none() => {
+            let [a, b, c, d, ..] = six.segments();
+            format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
+        }
+        _ => ip.to_string(),
+    }
+}
+
 /// What the gate decided for one request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gate {
@@ -259,7 +270,7 @@ impl Security {
                 base
             };
             let window = s.number("adminLoginRateLimitWindowMs");
-            let key = format!("{path}:{ip}");
+            let key = format!("{path}:{}", bucket_address(ip));
             if let Some(first_refusal) = self.over(true, key, max, window, now) {
                 if first_refusal {
                     self.record(Event {
@@ -695,6 +706,19 @@ mod tests {
             .filter(|p| p.event.kind == "login_throttled")
             .count();
         assert_eq!(throttled, 1);
+    }
+
+    #[test]
+    fn a_whole_ipv6_network_shares_a_sign_in_bucket() {
+        let s = security();
+        let try_from = |ip: &str| s.gate("POST", "/api/auth/login", "/api/auth/login", None, ip);
+        for host in 1..=5 {
+            assert_eq!(try_from(&format!("2001:db8:1:2::{host}")), Gate::Pass);
+        }
+        assert_eq!(try_from("2001:db8:1:2:ffff::9"), Gate::Throttled);
+        assert_eq!(try_from("2001:db8:1:3::1"), Gate::Pass);
+        assert_eq!(bucket_address("203.0.113.9"), "203.0.113.9");
+        assert_eq!(bucket_address("unknown"), "unknown");
     }
 
     #[test]

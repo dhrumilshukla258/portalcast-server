@@ -681,6 +681,35 @@ impl Hall {
         }
     }
 
+    /// This account's sign-ins were ended in that second: what an older token opened ends too.
+    fn end_older(&mut self, user: i64, ended_s: u64) {
+        let is_older = |caller: &Caller| {
+            let made = u64::from(caller.until).saturating_sub(crate::route_gate::ACCESS_S);
+            caller.user == Some(user) && (caller.until == NEVER || made <= ended_s)
+        };
+        let theirs = self
+            .sessions
+            .ids(|seat| seat.is_user(user) || seat.has_feed_of(user));
+        let mut out = Vec::new();
+        for id in theirs {
+            let Some(seat) = self.sessions.seat(&id) else {
+                continue;
+            };
+            for feed in &mut seat.feeds {
+                if feed.as_ref().is_some_and(is_older) {
+                    *feed = None;
+                }
+            }
+            if seat.caller.as_ref().is_some_and(is_older) {
+                seat.caller = None;
+                out.push(id);
+            }
+        }
+        for id in out {
+            self.forget_device(&id);
+        }
+    }
+
     // ── sessions ────────────────────────────────────────────────────────────────
 
     fn close(&mut self, id: &Id, last: &'static str) {
@@ -1096,6 +1125,9 @@ impl LiveConnection {
         };
         let user = user.as_i64()?;
         let account = self.account(user).await.ok()??;
+        if crate::route_gate::is_over(&payload, account.ended_s) {
+            return None;
+        }
         account.active.then(|| Caller {
             user: Some(user),
             admin: account.role == "admin",
@@ -1132,8 +1164,12 @@ impl LiveConnection {
                 return; // in a minute again
             };
             let account = account.filter(|account| account.active);
+            let ended = account.as_ref().and_then(|account| account.ended_s);
             let now = account.map(|account| account.role == "admin");
             let mut hall = self.hall();
+            if let Some(ended) = ended {
+                hall.end_older(user, ended);
+            }
             hall.standing(user, now);
             hall.settle();
         }

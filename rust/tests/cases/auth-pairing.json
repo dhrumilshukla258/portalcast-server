@@ -1308,6 +1308,223 @@
    "events": []
   },
   {
+   "name": "approve from an account switched off",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 2,
+   "users": [
+    {
+     "id": 2,
+     "email": "ben@example.org",
+     "name": "Ben",
+     "role": "user",
+     "isActive": false
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "userCode": "ABCDEF"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Unauthorized"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "token_user_disabled",
+     "userId": 2,
+     "detail": null
+    }
+   ]
+  },
+  {
+   "name": "approve from an account that is gone",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 9,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "userCode": "ABCDEF"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Unauthorized"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "token_user_disabled",
+     "userId": 9,
+     "detail": null
+    }
+   ]
+  },
+  {
+   "name": "approve, sign-ins ended since",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 1,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null,
+     "endedIn": 0
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "userCode": "ABCDEF"
+   },
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Unauthorized"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "createdAt": "before",
+     "updatedAt": "before",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": [],
+   "events": [
+    {
+     "kind": "token_user_disabled",
+     "userId": 1,
+     "detail": null
+    }
+   ]
+  },
+  {
+   "name": "approve, sign-ins ended before",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 1,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null,
+     "endedIn": -100
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "userCode": "ABCDEF"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Device successfully authorized!"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": 1,
+     "status": "authorized",
+     "createdAt": "before",
+     "updatedAt": "now",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
    "name": "code without a public url",
    "path": "/api/auth/device/code",
    "headers": {

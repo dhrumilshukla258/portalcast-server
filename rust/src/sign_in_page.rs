@@ -28,16 +28,58 @@ pub fn jellyfin_enabled(settings: &Settings) -> Outcome {
     reply(StatusCode::OK, object(&[("enabled", Some(enabled.into()))]))
 }
 
+/// The `system_config` row that remembers whether the first set-up is over (setup.ts SETUP_DONE).
+const DONE_KEY: &str = "setupDone";
+const DONE: &str = r#"{"v":true}"#;
+
+/// Whether the first set-up may still make an admin: no ADMIN_PASSWORD, no admin account, and none
+/// before either (one that is gone does not open it again).
+pub(crate) fn needs_set_up(conn: &Connection, admin_password_set: bool) -> rusqlite::Result<bool> {
+    if admin_password_set {
+        return Ok(false);
+    }
+    conn.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin') \
+            AND NOT EXISTS (SELECT 1 FROM system_config WHERE key = ?1 AND value = ?2)",
+        [DONE_KEY, DONE],
+        |r| r.get(0),
+    )
+}
+
+/// There is an admin: the set-up is over for good.
+pub(crate) fn mark_set_up(conn: &Connection, now: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?3) \
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt WHERE value != excluded.value",
+        [DONE_KEY, DONE, now],
+    )?;
+    Ok(())
+}
+
+/// At each start (setup.ts noteSetup): a server from before the row existed is done once it has any
+/// account; a new one is not until it has an admin.
+pub fn note_set_up(conn: &Connection, now: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO system_config (key, value, createdAt, updatedAt) \
+         SELECT ?1, CASE WHEN EXISTS (SELECT 1 FROM users) THEN ?2 ELSE '{\"v\":false}' END, ?3, ?3 WHERE true \
+         ON CONFLICT (key) DO NOTHING",
+        [DONE_KEY, DONE, now],
+    )?;
+    let has_admin: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE role = 'admin')",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_admin {
+        mark_set_up(conn, now)?;
+    }
+    Ok(())
+}
+
 /// `{needsSetup, minPasswordLength}`: no admin account and no ADMIN_PASSWORD
 /// (`admin_password_set`: the variable is set and not empty). None: left to Node.
 pub fn setup_status(conn: &Connection, admin_password_set: bool) -> Option<Outcome> {
-    let needs = !admin_password_set
-        && conn
-            .query_row("SELECT COUNT(*) FROM users WHERE role = 'admin'", [], |r| {
-                r.get::<_, i64>(0)
-            })
-            .ok()?
-            == 0;
+    let needs = needs_set_up(conn, admin_password_set).ok()?;
     Some(reply(
         StatusCode::OK,
         object(&[
@@ -51,6 +93,48 @@ pub fn setup_status(conn: &Connection, admin_password_set: bool) -> Option<Outco
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn a_set_up_that_is_over_stays_over() {
+        let server = || {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(include_str!("../schema/schema.sql"))
+                .unwrap();
+            conn
+        };
+        let add = |conn: &Connection, id: i64, role: &str| {
+            conn.execute(
+                "INSERT INTO users (id, email, role, isActive, createdAt, updatedAt) VALUES (?1, ?1, ?2, 1, '', '')",
+                rusqlite::params![id, role],
+            )
+            .unwrap();
+        };
+        let needs = |conn: &Connection| needs_set_up(conn, false).unwrap();
+        let start = |conn: &Connection| note_set_up(conn, "now").unwrap();
+        let clear = |conn: &Connection| {
+            conn.execute("DELETE FROM users", []).unwrap();
+        };
+
+        // A new server: open, also when somebody signs up first, until there is an admin.
+        let new = server();
+        start(&new);
+        assert!(needs(&new));
+        add(&new, 1, "user");
+        start(&new);
+        assert!(needs(&new) && !needs_set_up(&new, true).unwrap());
+        add(&new, 2, "admin");
+        start(&new);
+        clear(&new);
+        start(&new);
+        assert!(!needs(&new));
+
+        // A server from before: done with any account, open without one.
+        let old = server();
+        add(&old, 1, "user");
+        start(&old);
+        clear(&old);
+        assert!(!needs(&old));
+    }
 
     /// Every case in sign-in-page.json: the same three answers as Node.
     #[test]

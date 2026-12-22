@@ -100,6 +100,20 @@ export function clientIp(request: Request): string {
   return remote;
 }
 
+/** The address a sign-in bucket is for: whoever has one IPv6 address has the whole /64 around it (rust/src/security.rs). */
+export function bucketAddress(ip: string): string {
+  if (!net.isIPv6(ip)) return ip;
+  const [head, tail] = ip.split("%")[0].split("::");
+  const groups = head ? head.split(":") : [];
+  if (tail !== undefined) {
+    const rest = tail ? tail.split(":") : [];
+    // An IPv4 address at the end stands for two groups.
+    const missing = 8 - groups.length - rest.length - (tail.includes(".") ? 1 : 0);
+    groups.push(...Array(Math.max(0, missing)).fill("0"), ...rest);
+  }
+  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":")}::/64`;
+}
+
 /** True when the request reached us over HTTPS (directly or via a trusted proxy). */
 export function isSecureRequest(request: Request): boolean {
   // Our own TLS, or the Rust front door's (then the server itself speaks plain HTTP on loopback).

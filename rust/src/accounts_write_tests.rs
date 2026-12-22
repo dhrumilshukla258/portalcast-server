@@ -108,7 +108,6 @@ fn accounts_match_node() {
     assert_eq!(data["iterations"], ITERATIONS);
     let secret = Secret::from_value(data["secret"].as_str().unwrap());
     let mut answered = 0;
-    let mut differing = 0;
     for case in data["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let db = database();
@@ -150,6 +149,9 @@ fn accounts_match_node() {
                 )
                 .unwrap();
             }
+            if case["setupDone"] == true {
+                mark_set_up(&conn, &at).unwrap();
+            }
             if !admin_email.is_empty() || case["blankAdminEmailRow"] == true {
                 conn.execute(
                     "INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES ('setting:adminEmail', ?1, ?2, ?2)",
@@ -179,15 +181,7 @@ fn accounts_match_node() {
         };
         answered += 1;
         let got = json!({ "status": made.outcome.status.as_u16(), "body": plain_body(&made.outcome.json, &secret, now_s) });
-        if case["differs"] == true {
-            // A known address: the answer to a new one, and nothing else happens.
-            differing += 1;
-            let first = &data["cases"][0];
-            assert_eq!(first["name"], "signup");
-            assert_eq!(got, first["answer"], "{name}");
-        } else {
-            assert_eq!(got, case["answer"], "{name}");
-        }
+        assert_eq!(got, case["answer"], "{name}");
 
         let conn = lock(&db);
         let when = |d: Option<String>| d.map(|d| if d == at { "before" } else { "now" });
@@ -201,7 +195,7 @@ fn accounts_match_node() {
         };
         let sent = made.letters.first().and_then(token_of);
         let users: Vec<Value> = conn
-            .prepare("SELECT id, email, name, role, isActive, preferences, passwordHash, salt, avatarUrl, resetToken, resetTokenExpires, lastLogin, createdAt, updatedAt FROM users ORDER BY id")
+            .prepare("SELECT id, email, name, role, isActive, preferences, passwordHash, salt, avatarUrl, resetToken, resetTokenExpires, lastLogin, createdAt, updatedAt, signInsEndedAt FROM users ORDER BY id")
             .unwrap()
             .query_map([], |r| {
                 let hash: Option<String> = r.get(6)?;
@@ -220,6 +214,7 @@ fn accounts_match_node() {
                     "resetToken": reset.map(|t| if sent.map(token_hash) == Some(t) { "in the mail" } else { "before" }),
                     "resetTokenExpires": r.get::<_, Option<String>>(10)?.map(secs),
                     "lastLogin": when(r.get(11)?), "createdAt": when(r.get(12)?), "updatedAt": when(r.get(13)?),
+                    "signInsEndedAt": when(r.get(14)?),
                 }))
             })
             .unwrap()
@@ -266,7 +261,7 @@ fn accounts_match_node() {
             assert_same(letter, &mails[0], sent.unwrap_or(""));
         }
     }
-    assert_eq!((answered, differing), (66, 1));
+    assert_eq!(answered, 71);
 }
 
 /// Both at the same moment, each with its own connection, as with a second program.
@@ -338,12 +333,13 @@ fn a_reset_link_works_once_for_an_hour() {
         .unwrap();
     assert_eq!(stored, token_hash(&first));
     assert_eq!(try_it(&stored, now), (400, true), "the hash is no link");
-    let second = ask(now);
+    let later = now + NEXT_RESET_MS;
+    let second = ask(later);
     assert_ne!(first, second);
-    assert_eq!(try_it(&first, now), (400, true), "a newer one was sent");
-    assert_eq!(try_it(&second, now + RESET_MS + 1), (400, true));
-    assert_eq!(try_it(&second, now + RESET_MS), (200, false));
-    assert_eq!(try_it(&second, now + RESET_MS), (400, true), "used");
+    assert_eq!(try_it(&first, later), (400, true), "a newer one was sent");
+    assert_eq!(try_it(&second, later + RESET_MS + 1), (400, true));
+    assert_eq!(try_it(&second, later + RESET_MS), (200, false));
+    assert_eq!(try_it(&second, later + RESET_MS), (400, true), "used");
 }
 
 /// Two requests with one link: one sets the password.
@@ -425,13 +421,13 @@ fn a_new_password_ends_sign_ins_and_pairings() {
 fn a_reset_mail_names_only_the_configured_address() {
     let db = database();
     add_user(&db, 1, "anna@example.org");
-    let mail = |config: &Config| {
+    let mail = |config: &Config, now_ms: u64| {
         let body = json!({ "email": "anna@example.org" });
-        let made = post(FORGOT, &db, config, 1_800_000_000_000, &body);
+        let made = post(FORGOT, &db, config, now_ms, &body);
         let letter = &made.letters[0];
         (words(letter), token_of(letter).unwrap().to_string())
     };
-    let (text, token) = mail(&config());
+    let (text, token) = mail(&config(), 1_800_000_000_000);
     let link = format!("https://play.example.org/#/reset-password?token={token}");
     assert_eq!(text.matches("://").count(), text.matches(&link).count());
     // As it is when nothing is set.
@@ -440,7 +436,7 @@ fn a_reset_mail_names_only_the_configured_address() {
         ..Config::from(&Settings::defaults())
     };
     assert_eq!(unset.origin, None);
-    let (text, token) = mail(&unset);
+    let (text, token) = mail(&unset, 1_800_000_600_000);
     assert!(!text.contains("://") && !text.contains("href"), "{text}");
     assert!(text.contains(&format!("\n/#/reset-password?token={token}\n")));
 }
@@ -501,4 +497,127 @@ fn what_is_left_to_node() {
     ));
     assert!(is_left("/api/auth/login", json!({}), 2));
     assert_eq!(count(&db, "SELECT COUNT(*) FROM users"), 0);
+}
+
+/// One letter an account in two minutes; whoever asks more often hears the same.
+#[test]
+fn an_account_gets_a_letter_every_two_minutes() {
+    let db = database();
+    add_user(&db, 1, "anna@example.org");
+    let ask = |at: u64| {
+        let body = json!({ "email": "anna@example.org" });
+        let made = post(FORGOT, &db, &config(), at, &body);
+        let token: String = lock(&db)
+            .query_row("SELECT resetToken FROM users", [], |r| r.get(0))
+            .unwrap();
+        (made.outcome.json, made.letters.len(), token)
+    };
+    let now = 1_800_000_000_000;
+    let first = ask(now);
+    assert_eq!(first.1, 1);
+    let soon = ask(now + NEXT_RESET_MS - 1);
+    assert_eq!((&soon.0, soon.1, &soon.2), (&first.0, 0, &first.2));
+    let later = ask(now + NEXT_RESET_MS);
+    assert_eq!((&later.0, later.1), (&first.0, 1));
+    assert_ne!(later.2, first.2);
+    // Switched off: no letter, the same answer.
+    lock(&db)
+        .execute(
+            "UPDATE users SET isActive = 0, resetTokenExpires = NULL",
+            [],
+        )
+        .unwrap();
+    let off = ask(now + 10 * NEXT_RESET_MS);
+    assert_eq!((&off.0, off.1), (&first.0, 0));
+}
+
+/// An access token from before the new password opens nothing, one from after it does, also in the
+/// same second.
+#[test]
+fn a_new_password_ends_access_tokens() {
+    use crate::route_gate::{Accounts, Decision, decide};
+    let db = database();
+    add_user(&db, 1, "anna@example.org");
+    let secret = Secret::from_value("a secret of the tests");
+    let now_ms = crate::time::now_ms();
+    let now_s = now_ms / 1000;
+    let fields = [("userId", json!(1)), ("role", json!("user"))];
+    let old = secret.sign(&fields, 3600, now_s);
+    let is_let_in = |token: &str| {
+        let account = Accounts::default().load(&lock(&db), 1, 0).unwrap();
+        let bearer = format!("Bearer {token}");
+        let path = "/api/v2/movies";
+        let now_s = crate::time::now_ms() / 1000;
+        let made = decide("GET", path, Some(&bearer), &secret, now_s, |_| {
+            account.clone()
+        });
+        matches!(made, Decision::Allowed { .. })
+    };
+    let approves = |token: &str| {
+        let ctx = Context {
+            secret: &secret,
+            now_ms,
+            ip: IP,
+        };
+        lock(&db)
+            .execute("INSERT OR REPLACE INTO device_codes (deviceCode, userCode, status, expiresAt, createdAt, updatedAt) VALUES ('d', 'ABCDEF', 'pending', ?1, '', '')", [sequelize_date(now_ms + 60_000)])
+            .unwrap();
+        let payload = secret.verify(token, now_s).unwrap();
+        let body = json!({ "userCode": "ABC-DEF" });
+        let made = crate::auth::authorize(&lock(&db), &ctx, 1, &payload, &body).unwrap();
+        made.status == StatusCode::OK
+    };
+    assert!(is_let_in(&old) && approves(&old));
+
+    let asked = post(
+        FORGOT,
+        &db,
+        &config(),
+        now_ms,
+        &json!({ "email": "anna@example.org" }),
+    );
+    let token = token_of(&asked.letters[0]).unwrap();
+    let body = json!({ "token": token, "password": GOOD });
+    let made = post(RESET, &db, &config(), now_ms, &body);
+    assert_eq!(made.changed, Some(1), "the gate reads the account again");
+    assert!(!is_let_in(&old) && !approves(&old));
+
+    // Signed in at once with the new password.
+    let db_ref = &db;
+    let login = crate::auth::LoginConfig {
+        admin_email: "boss@example.org".into(),
+        admin_emails: Vec::new(),
+        admin_password: None,
+        google_client_id: String::new(),
+    };
+    let ctx = Context {
+        secret: &secret,
+        now_ms: crate::time::now_ms(),
+        ip: IP,
+    };
+    let body = json!({ "email": "anna@example.org", "password": GOOD });
+    let answer = crate::auth::login(db_ref, &ctx, &login, &body).unwrap();
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.json);
+    let answer: Value = serde_json::from_str(&answer.json).unwrap();
+    let new = answer["accessToken"].as_str().unwrap();
+    assert!(is_let_in(new) && approves(new));
+    // A refresh token is no access token.
+    assert!(!is_let_in(answer["refreshToken"].as_str().unwrap()));
+}
+
+/// Two hash at a time; the third waits a little and is then sent away, not left waiting.
+#[tokio::test]
+async fn hashing_has_its_turns() {
+    let turns = Semaphore::new(2);
+    let short = Duration::from_millis(20);
+    let first = turn(&turns, short).await.unwrap();
+    let second = turn(&turns, short).await.unwrap();
+    assert!(turn(&turns, short).await.is_err());
+    drop(first);
+    assert!(turn(&turns, short).await.is_ok());
+    drop(second);
+    assert!(hash_turn(FORGOT).await.unwrap().is_none());
+    for path in ["/api/auth/login", SIGNUP, RESET, SETUP] {
+        assert!(hash_turn(path).await.unwrap().is_some(), "{path}");
+    }
 }

@@ -6,17 +6,25 @@ import { clientIp } from "../../infra/clientIp";
 import { logger } from "@/infra/logger";
 import { OAuth2Client } from "google-auth-library";
 import crypto from "crypto";
+import { Transaction } from "sequelize";
 import { User } from "../../models/User";
 import { DeviceCode } from "../../models/DeviceCode";
-import { createJWT, verifyJWT, authCheck, secureCompare } from "../../auth/jwt";
+import { authCheck, secureCompare } from "../../auth/jwt";
+import { accessTokenFor, isOver } from "../../auth/accessToken";
+import { forgetAccountStatus } from "../../auth/accountStatus";
+import { markSetupDone } from "./setup";
 import { v4 as uuidv4 } from "uuid";
-import { verifyPassword, hashPassword } from "../../auth/password";
+import { verifyPasswordEvenly, hashPassword } from "../../auth/password";
 import { sendAdminApprovalRequest, sendPasswordResetEmail } from "../../auth/email";
 import { configuredOrigin, getPublicOrigin } from "../../infra/publicUrl";
 import { jellyfinConfig, jellyfinAuthenticate } from "@/content/library/jellyfin";
 import { encryptSecret } from "@/auth/crypto";
 
 const client = new OAuth2Client();
+
+/** How long a reset link works, and how long an account waits for the next one. */
+const RESET_MS = 60 * 60 * 1000;
+const NEXT_RESET_MS = 2 * 60 * 1000;
 
 // Helper to generate 6-character user friendly codes (e.g. AB-CDE)
 function generateUserCode(): string {
@@ -141,11 +149,7 @@ export const authRoutes: ServerRoute[] = [
         await user.save();
 
         // Generate Access Token (1 hour)
-        const accessToken = createJWT({
-          userId: user.id,
-          email: user.email,
-          role: user.role
-        }, 3600);
+        const accessToken = accessTokenFor(user);
 
         // Generate Refresh Token (1 month for web, 6 months for TV)
         const refreshToken = await issueRefreshToken(user.id, clientType, clientIp(request));
@@ -211,12 +215,9 @@ export const authRoutes: ServerRoute[] = [
 
           adminUser.lastLogin = new Date();
           await adminUser.save();
+          await markSetupDone();
 
-          const accessToken = createJWT({
-            userId: adminUser.id,
-            email: adminUser.email,
-            role: adminUser.role
-          }, 3600);
+          const accessToken = accessTokenFor(adminUser);
 
           const refreshToken = await issueRefreshToken(adminUser.id, clientType, clientIp(request));
 
@@ -234,8 +235,12 @@ export const authRoutes: ServerRoute[] = [
         }
 
         const user = await User.findOne({ where: { email } });
-        if (!user) {
-          recordFromRequest(request, "login_failed", `unknown account ${String(email).slice(0, 80)}`);
+        // The password first, and as much work whatever is stored: until it is right, the answer and its
+        // time say nothing about the account.
+        const isRight = verifyPasswordEvenly(password, user?.passwordHash, user?.salt);
+        if (!user || !isRight) {
+          const detail = !user ? `unknown account ${String(email).slice(0, 80)}` : user.passwordHash && user.salt ? "wrong password" : "no password set";
+          recordFromRequest(request, "login_failed", detail, user?.id);
           return h.response({ error: "Invalid email or password" }).code(401);
         }
 
@@ -244,25 +249,11 @@ export const authRoutes: ServerRoute[] = [
           return h.response({ error: "Your account is disabled. Please contact the administrator." }).code(403);
         }
 
-        if (!user.passwordHash || !user.salt) {
-          return h.response({ error: "Please log in using Google Sign-In" }).code(400);
-        }
-
-        const isMatch = verifyPassword(password, user.passwordHash, user.salt);
-        if (!isMatch) {
-          recordFromRequest(request, "login_failed", "wrong password", user.id);
-          return h.response({ error: "Invalid email or password" }).code(401);
-        }
-
         user.lastLogin = new Date();
         await user.save();
 
         // Generate Access Token (1 hour)
-        const accessToken = createJWT({
-          userId: user.id,
-          email: user.email,
-          role: user.role
-        }, 3600);
+        const accessToken = accessTokenFor(user);
 
         // Generate Refresh Token (1 month for web, 6 months for TV)
         const refreshToken = await issueRefreshToken(user.id, clientType, clientIp(request));
@@ -303,31 +294,31 @@ export const authRoutes: ServerRoute[] = [
           return h.response({ error: "Password is not matching its criteria" }).code(400);
         }
 
-        const existing = await User.findOne({ where: { email } });
-        if (existing) {
-          return h.response({ error: "An account with this email already exists." }).code(400);
-        }
-
+        // An address that has an account gets the same answer after the same work.
         const { hash, salt } = hashPassword(password);
-
-        await User.create({
-          email,
-          name,
-          role: "user",
-          isActive: false, // Must be approved by admin
-          passwordHash: hash,
-          salt: salt,
-          preferences: {
-            preferredContentType: "movie",
-            favorites: [],
-            recentChannels: []
+        const [, isNew] = await User.findOrCreate({
+          where: { email },
+          defaults: {
+            email,
+            name,
+            role: "user",
+            isActive: false, // Must be approved by admin
+            passwordHash: hash,
+            salt: salt,
+            preferences: {
+              preferredContentType: "movie",
+              favorites: [],
+              recentChannels: []
+            }
           }
         });
 
         // Trigger SMTP approval email to admin in background
-        sendAdminApprovalRequest(name, email).catch(err => {
-          logger.error({ err }, "Failed to send admin approval email");
-        });
+        if (isNew) {
+          sendAdminApprovalRequest(name, email).catch(err => {
+            logger.error({ err }, "Failed to send admin approval email");
+          });
+        }
 
         return {
           success: true,
@@ -357,18 +348,20 @@ export const authRoutes: ServerRoute[] = [
         };
 
         const user = await User.findOne({ where: { email } });
-        // Only credentials-based accounts (passwordHash set) can reset a password.
-        if (!user || !user.passwordHash) {
+        // Only credentials-based accounts (passwordHash set) can reset a password, and only one that is
+        // switched on gets a letter, at most every two minutes.
+        const last = user?.resetTokenExpires ? user.resetTokenExpires.getTime() - RESET_MS : 0;
+        if (!user || !user.passwordHash || !user.isActive || last > Date.now() - NEXT_RESET_MS) {
           return genericResponse;
         }
 
         const resetToken = crypto.randomBytes(32).toString("hex");
         // Only the hash is stored: a database leak must not hand out working reset links.
         user.resetToken = crypto.createHash("sha256").update(resetToken).digest("hex");
-        user.resetTokenExpires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+        user.resetTokenExpires = new Date(Date.now() + RESET_MS);
         await user.save();
 
-        sendPasswordResetEmail(user.name, user.email, configuredOrigin(), resetToken).catch(err => {
+        sendPasswordResetEmail(user.email, configuredOrigin(), resetToken).catch(err => {
           logger.error({ err }, "Failed to send password reset email");
         });
 
@@ -405,13 +398,20 @@ export const authRoutes: ServerRoute[] = [
         }
 
         const { hash, salt } = hashPassword(password);
-        user.passwordHash = hash;
-        user.salt = salt;
-        user.resetToken = null as any;
-        user.resetTokenExpires = null as any;
-        await user.save();
-        // Whoever was signed in with the old password is not any more.
-        await revokeAllForUser(user.id, "password reset");
+        // Whoever was signed in with the old password is not any more, or nothing changes at all.
+        const isDone = await User.sequelize!.transaction({ type: Transaction.TYPES.IMMEDIATE }, async (transaction) => {
+          const [changed] = await User.update(
+            { passwordHash: hash, salt, resetToken: null, resetTokenExpires: null } as any,
+            { where: { id: user.id, resetToken: tokenHash }, transaction },
+          );
+          if (changed) await revokeAllForUser(user.id, "password reset", transaction);
+          return changed > 0;
+        });
+        if (!isDone) {
+          recordFromRequest(request, "reset_token_invalid");
+          return h.response({ error: "Invalid or expired reset token" }).code(400);
+        }
+        forgetAccountStatus(user.id);
 
         return { success: true, message: "Password reset successfully. You can now log in." };
       } catch (error) {
@@ -448,11 +448,7 @@ export const authRoutes: ServerRoute[] = [
         }
 
         // Generate new Access Token (1 hour)
-        const accessToken = createJWT({
-          userId: user.id,
-          email: user.email,
-          role: user.role
-        }, 3600);
+        const accessToken = accessTokenFor(user);
 
         return {
           accessToken,
@@ -530,11 +526,7 @@ export const authRoutes: ServerRoute[] = [
           }
 
           // Issue TV Tokens (6 months refresh)
-          const accessToken = createJWT({
-            userId: user.id,
-            email: user.email,
-            role: user.role
-          }, 3600);
+          const accessToken = accessTokenFor(user);
 
           const refreshToken = await issueRefreshToken(user.id, "tv", clientIp(request));
 
@@ -572,6 +564,14 @@ export const authRoutes: ServerRoute[] = [
       }
 
       try {
+        // The gate leaves this path open: the account is looked at here.
+        if (typeof userPayload.userId === "number") {
+          const account = await User.findByPk(userPayload.userId);
+          if (!account?.isActive || isOver(userPayload, account.signInsEndedAt)) {
+            recordFromRequest(request, "token_user_disabled", null, userPayload.userId);
+            return h.response({ error: "Unauthorized" }).code(401);
+          }
+        }
         const payload = request.payload as any;
         const userCodeInput = payload?.userCode;
 
@@ -670,7 +670,7 @@ export const authRoutes: ServerRoute[] = [
         user.lastLogin = new Date();
         await user.save();
 
-        const accessToken = createJWT({ userId: user.id, email: user.email, role: user.role }, 3600);
+        const accessToken = accessTokenFor(user);
         const refreshToken = await issueRefreshToken(user.id, clientType, clientIp(request));
         return {
           accessToken,

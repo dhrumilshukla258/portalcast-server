@@ -1,8 +1,11 @@
 import { ServerRoute } from "@hapi/hapi";
 import { User } from "@/models/User";
 import { hashPassword } from "@/auth/password";
-import { createJWT } from "@/auth/jwt";
-import { issueRefreshToken } from "@/services/RefreshTokens";
+import { Transaction } from "sequelize";
+import { accessTokenFor } from "@/auth/accessToken";
+import { forgetAccountStatus } from "@/auth/accountStatus";
+import { SystemConfig } from "@/models/SystemConfig";
+import { issueRefreshToken, revokeAllForUser } from "@/services/RefreshTokens";
 import { clientIp } from "@/infra/clientIp";
 import { saveSetting, setting } from "@/config/settings";
 import { logger } from "@/infra/logger";
@@ -12,9 +15,27 @@ import { logger } from "@/infra/logger";
 // to finish it becomes admin, so finish it right after installing. Once any admin exists
 // (or ADMIN_PASSWORD is set) both routes refuse, permanently.
 
-export async function needsSetup(): Promise<boolean> {
+/** The system_config row that remembers it, also when that admin is gone (rust/src/sign_in_page.rs DONE_KEY). */
+const SETUP_DONE = "setupDone";
+
+export async function needsSetup(transaction?: Transaction): Promise<boolean> {
   if (process.env.ADMIN_PASSWORD) return false;
-  return (await User.count({ where: { role: "admin" } })) === 0;
+  if (await User.count({ where: { role: "admin" }, transaction })) return false;
+  return !(await SystemConfig.findByPk(SETUP_DONE, { transaction }))?.value?.v;
+}
+
+/** There is an admin: the set-up is over for good. */
+export async function markSetupDone(transaction?: Transaction): Promise<void> {
+  await SystemConfig.upsert({ key: SETUP_DONE, value: { v: true } }, { transaction });
+}
+
+/**
+ * At each start: a server from before the row existed is done once it has any account; a new one is not
+ * until it has an admin.
+ */
+export async function noteSetup(): Promise<void> {
+  if (!(await SystemConfig.findByPk(SETUP_DONE))) await SystemConfig.create({ key: SETUP_DONE, value: { v: (await User.count()) > 0 } } as any);
+  if (await User.count({ where: { role: "admin" } })) await markSetupDone();
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -40,22 +61,29 @@ export const setupRoutes: ServerRoute[] = [
       if (password.length < MIN_PASSWORD) return h.response({ error: `Use a password of at least ${MIN_PASSWORD} characters` }).code(400);
 
       const { hash, salt } = hashPassword(password);
-      let user = await User.findOne({ where: { email } });
-      if (user) {
-        Object.assign(user, { role: "admin", isActive: true, passwordHash: hash, salt, name: user.name || name });
-      } else {
-        user = User.build({
-          email, name, role: "admin", isActive: true, passwordHash: hash, salt,
-          preferences: { preferredContentType: "movie", favorites: [], recentChannels: [] },
-        } as any);
-      }
-      user.lastLogin = new Date();
-      await user.save();
+      // Looks for an admin and makes one in one go: two at once give one.
+      const user = await User.sequelize!.transaction({ type: Transaction.TYPES.IMMEDIATE }, async (transaction) => {
+        if (!(await needsSetup(transaction))) return null;
+        const known = await User.findOne({ where: { email }, transaction });
+        const user = known ?? User.build({ email, name, preferences: { preferredContentType: "movie", favorites: [], recentChannels: [] } } as any);
+        Object.assign(user, { role: "admin", isActive: true, passwordHash: hash, salt, name: user.name || name, lastLogin: new Date() });
+        if (known) Object.assign(user, { resetToken: null, resetTokenExpires: null });
+        await user.save({ transaction });
+        // Theirs were an ordinary account's sign-ins, not an admin's.
+        if (known) {
+          await revokeAllForUser(user.id, "first set-up", transaction);
+          await user.reload({ transaction });
+        }
+        await markSetupDone(transaction);
+        return user;
+      });
+      if (!user) return h.response({ error: "Setup is already done. Sign in instead." }).code(409);
+      forgetAccountStatus(user.id);
       // The admin email also receives account-approval mails; keep it unless one is set.
       if (!setting<string>("adminEmail")) await saveSetting("adminEmail", email);
       logger.info(`[setup] first admin account created (${email}) from ${clientIp(request)}`);
 
-      const accessToken = createJWT({ userId: user.id, email: user.email, role: "admin" }, 3600);
+      const accessToken = accessTokenFor(user);
       const refreshToken = await issueRefreshToken(user.id, body.clientType || "web", clientIp(request));
       return {
         accessToken,

@@ -16,14 +16,14 @@ All are in `src/config/settings.ts` (Rust reads the same list, `rust/src/setting
 ## Login
 
 - Google (`POST /api/auth/google`, body `idToken` + `clientType` `"web"` or `"tv"`): token verified with `google-auth-library`. An admin email is created or promoted and skips approval. A new non-admin user is created `isActive: false`, an approval mail goes out, answer `403`. An inactive user gets `403`. An active user gets tokens.
-- Email/password (`POST /api/auth/login`): an admin email with the `ADMIN_PASSWORD` (compared with `secureCompare`) makes or restores the admin account; any email does while no admin is configured. Otherwise the account's own password (`verifyPassword`). A user with no `passwordHash` is Google-only and gets a hint to use Google.
+- Email/password (`POST /api/auth/login`): an admin email with the `ADMIN_PASSWORD` (compared with `secureCompare`) makes or restores the admin account; any email does while no admin is configured. Otherwise the account's own password. It is checked before anything else is said about the account, and every check costs the same (`verifyPasswordEvenly`, `rust/src/password.rs` `verify_evenly`): only the right password gets the "disabled" answer. A user with no `passwordHash` signs in with Google or Jellyfin; here they get the general `401`.
 - Signup (`POST /api/auth/signup`): user created `isActive: false`, approval mail; an address that already has an account gets the same answer and nothing changes. An admin activates via `PUT /api/admin/users/{id}`; activation sends `sendUserApprovedEmail`.
 - Every successful login sets `user.lastLogin`.
 - Jellyfin sign-in: `POST /api/auth/jellyfin`, switched by the `jellyfinSignIn` setting.
 
 ## Tokens
 
-- Access token: HMAC-SHA256 JWT (`src/auth/jwt.ts`, `rust/src/auth.rs`), 1 hour, `{ userId, email, role }`.
+- Access token: HMAC-SHA256 JWT (`src/auth/jwt.ts`, `rust/src/auth.rs`), 1 hour, `{ userId, email, role }`. Make one with `accessTokenFor(user)` (`src/auth/accessToken.ts`). `users.signInsEndedAt` ends the older ones of an account: set by `revokeAllForUser` (new password, disabled, revoked by an admin) and Rust's `end_sign_ins`; the route gate, the live connection and the pairing approval refuse a token from before it. A refresh token is never accepted as a bearer token.
 - Refresh token: kept as a SHA-256 record in `refresh_tokens` (`src/services/RefreshTokens.ts`). 30 days for web, 180 days for TV. Each login starts a family. `POST /api/auth/refresh` rotates it: the old record is revoked and the new token keeps the family's final expiry. A revoked token shown again revokes its whole family, except the one last rotated: for 30 s and at most 3 times, while its family is alive, it gets a pair of its own (two tabs refreshing at once; security event `refresh_repeated`, not counted towards bans). A rotation also revokes the family's other live tokens of 30 s and older (`superseded`), so a second pair nobody uses, or a thief's, ends there; one of those shown again is a reuse. `logout` revokes the family.
 - `authCheck(request)` reads `Authorization: Bearer`. `requireAdmin(request)` is `authCheck` plus `role === "admin"`; use it for every admin route.
 - `secureCompare` (`src/auth/jwt.ts`): timing-safe string compare for secrets (`ADMIN_PASSWORD` in `auth.ts` and the legacy admin login). Never compare secrets with `===`.
@@ -45,18 +45,20 @@ The web side of this (`Verify.tsx`, `Login.tsx`) is in the webui repo's auth ski
 
 PBKDF2-HMAC-SHA512. The hash string is `"{iterations}${hex}"`; new hashes use 210000 (`PBKDF2_ITERATIONS`). A hash with no `$` is legacy: 1000 iterations. There is no rehash on login: an old hash stays until the user resets the password.
 
-A reset link (`forgot-password`) works once, for an hour; only the SHA-256 of its token is stored. The new password, the end of the account's other sign-ins and of the pairing codes it approved are one transaction. The first set-up is one transaction too: two at once make one admin. Set-up saves the admin email when none is set and tells Node (`POST /__front/setting-saved`).
+A reset link (`forgot-password`) works once, for an hour; only the SHA-256 of its token is stored. It is sent to an account that is active and has a password, at most every two minutes; the answer is always the same. The new password, the end of the account's other sign-ins and of the pairing codes it approved are one transaction. The first set-up is one transaction too: two at once make one admin. `system_config` `setupDone` remembers that it is over, also when that admin is gone (then `ADMIN_PASSWORD` is the way in); a server from before that row counts as done once it has any account. Set-up saves the admin email when none is set and tells Node (`POST /__front/setting-saved`).
 
 ## Mail (`rust/src/mail.rs`)
 
 - Letters: approval request (to each address in `adminEmail`, separated by commas or semicolons), account approved, password reset, test mail. Rust sends them all; Node asks for the ones it needs over the control socket (`POST /mail/send`, `src/auth/email.ts` `rustSendsMail`). Without the front door, or with `RUST_LEAVE=accounts`, Node sends with nodemailer. The words are on both sides: change both.
 - Port 465 is TLS from the start, other ports use STARTTLS; certificates are checked against the system's. A server without TLS is used only on this machine or a private network and only when `SMTP_USER` and `SMTP_PASS` are both empty (then set `SMTP_FROM`); each such letter logs `mail_not_encrypted`.
+- A name someone chose is cut to 60 characters, without `://`, and escaped in HTML; the reset mail has none.
+- The server's IPv4 addresses are tried first, 5 s each.
 - Links use the configured public address (`publicBaseUrl`); without one the letter gives the path to add to the usual address.
 - Sent in the background, 4 at a time, at most 100 waiting; 20 s a step, 45 s in all. The log says `mail_sent`, `mail_failed` (with the mail server's words), `mail_skipped` or `mail_dropped`.
 
 ## Rate limits
 
-Credential-guessing endpoints share one bucket per `path:ip`: `POST` to `/api/auth/` `admin`, `login`, `signup`, `setup`, `google`, `jellyfin`, `refresh`, `forgot-password`, `reset-password`, `device/code`, `device/authorize` (list `THROTTLED_AUTH` in `rust/src/security.rs`, mirrored in `src/server.ts`). Default 5 per 300000 ms, `429` past it; `refresh` gets 12 times the count. First refusal in a window records a `login_throttled` event. A wrong admin password records `login_failed`, as a wrong account password does. A new guess-prone endpoint is not limited until added to both lists. Separate from the stream limiter (`RATE_LIMIT_MAX`, see [[features]] Rate Limiting).
+Credential-guessing endpoints share one bucket per `path:ip` (an IPv6 address counts as its /64 network): `POST` to `/api/auth/` `admin`, `login`, `signup`, `setup`, `google`, `jellyfin`, `refresh`, `forgot-password`, `reset-password`, `device/code`, `device/authorize` (list `THROTTLED_AUTH` in `rust/src/security.rs`, mirrored in `src/server.ts`). Default 5 per 300000 ms, `429` past it; `refresh` gets 12 times the count. First refusal in a window records a `login_throttled` event. Two passwords are hashed at a time in Rust (`accounts_write.rs` `hash_turn`: login, signup, reset-password, setup); a request that waits 3 s for its turn gets `503`. A wrong admin password records `login_failed`, as a wrong account password does. A new guess-prone endpoint is not limited until added to both lists. Separate from the stream limiter (`RATE_LIMIT_MAX`, see [[features]] Rate Limiting).
 
 Behind a reverse proxy the key uses the client address the gate works out (`rust/src/client_ip.rs`, trusted proxies setting), so deploy config must set `TRUSTED_PROXIES` or all users share one bucket.
 

@@ -94,4 +94,8 @@ export class User extends Model {
     /** That user's own Jellyfin access token (encrypted): direct streams from Jellyfin use it. */
     @Column(DataType.TEXT)
     declare jellyfinTokenEnc?: string | null;
+
+    /** When all of this account's sign-ins were ended (a new password, an admin): older access tokens count no more (auth/accessToken.ts). */
+    @Column(DataType.DATE)
+    declare signInsEndedAt?: Date | null;
 }

@@ -1,8 +1,8 @@
 // Writes rust/tests/cases/accounts.json: what sign-up, a forgotten and a new password
 // (src/routes/account/auth.ts), the first set-up (setup.ts) and the admin password sign-in
 // (providerConfig.ts) do in each situation: the answer, the users, refresh_tokens and settings
-// rows afterwards, the security events and the mails. rust/src/accounts_write.rs must do the same,
-// except where its header says otherwise; the mails' words are rust/src/mail.rs's.
+// rows afterwards, the security events and the mails. rust/src/accounts_write.rs must do the same;
+// the mails' words are rust/src/mail.rs's.
 // Run: npx tsx rust/tests/cases/gen-accounts.ts
 //
 // No mail is sent: the transport is replaced by one that only keeps what it is given. Tokens and
@@ -33,8 +33,8 @@ type Scenario = {
   adminPassword?: string; adminEmail?: string; blankAdminEmailRow?: boolean;
   /** No public address in the settings. */
   noAddress?: boolean;
-  /** Rust answers these otherwise, on purpose (accounts_write.rs says how). */
-  differs?: boolean;
+  /** The first set-up is remembered as done. */
+  setupDone?: boolean;
 };
 
 const anna: User = { id: 1, email: "anna@example.org", name: "Anna", role: "user", isActive: true, hasPassword: true };
@@ -52,8 +52,10 @@ const scenarios: Scenario[] = [
   { name: "signup, nobody to ask", route: "signup", body: signup },
   { name: "signup, spaces and capitals", route: "signup", body: { email: " New@Example.ORG\t", name: "  New\u00a0Person ", password: GOOD }, adminEmail: "boss@example.org" },
   { name: "signup, name in other letters", route: "signup", body: { ...signup, name: "Žofie Ngô 林" }, adminEmail: "boss@example.org" },
+  { name: "signup, a name with a link", route: "signup", body: { ...signup, name: `Win <b>now</b> & "here" https://x.example/a ${"x".repeat(80)}` }, adminEmail: "boss@example.org" },
+  { name: "signup, an address with a link", route: "signup", body: { ...signup, email: `https://x.example/${"y".repeat(120)}@example.org` }, adminEmail: "boss@example.org" },
   { name: "signup, not an address", route: "signup", body: { ...signup, email: "nonsense" } },
-  { name: "signup, account exists", route: "signup", body: { ...signup, email: "anna@example.org" }, users: [anna], adminEmail: "boss@example.org", differs: true },
+  { name: "signup, account exists", route: "signup", body: { ...signup, email: "anna@example.org" }, users: [anna], adminEmail: "boss@example.org" },
   { name: "signup, nothing sent", route: "signup", body: {} },
   { name: "signup, no name", route: "signup", body: { ...signup, name: "  " } },
   { name: "signup, null email", route: "signup", body: { ...signup, email: null } },
@@ -68,6 +70,8 @@ const scenarios: Scenario[] = [
   { name: "forgot", route: "forgot-password", body: { email: " Anna@example.org " }, users: [anna, google] },
   { name: "forgot, no public address set", route: "forgot-password", body: { email: "anna@example.org" }, users: [anna], noAddress: true },
   { name: "forgot, again", route: "forgot-password", body: { email: "anna@example.org" }, users: [resetting] },
+  { name: "forgot, asked a minute ago", route: "forgot-password", body: { email: "anna@example.org" }, users: [{ ...anna, reset: { token: "a-token", endsIn: 3540 } }] },
+  { name: "forgot, asked three minutes ago", route: "forgot-password", body: { email: "anna@example.org" }, users: [{ ...anna, reset: { token: "a-token", endsIn: 3420 } }] },
   { name: "forgot, disabled account", route: "forgot-password", body: { email: "ben@example.org" }, users: [off] },
   { name: "forgot, unknown", route: "forgot-password", body: { email: "nobody@example.org" }, users: [anna] },
   { name: "forgot, Google account", route: "forgot-password", body: { email: "g@example.org" }, users: [google] },
@@ -90,6 +94,7 @@ const scenarios: Scenario[] = [
   { name: "setup, that account has no name", route: "setup", body: setup, users: [{ ...google, email: "boss@example.org", name: "", avatarUrl: "https://img.example.org/a.png" }] },
   { name: "setup, admin email set", route: "setup", body: setup, adminEmail: "first@example.org" },
   { name: "setup, blank admin email saved", route: "setup", body: setup, blankAdminEmailRow: true },
+  { name: "setup, done before by an admin who is gone", route: "setup", body: setup, users: [anna], setupDone: true },
   { name: "setup, no name", route: "setup", body: { ...setup, name: " " } },
   { name: "setup, long name", route: "setup", body: { ...setup, name: `  ${"é".repeat(90)}` } },
   { name: "setup, spaces and capitals", route: "setup", body: { ...setup, email: " Boss@Example.org " } },
@@ -127,7 +132,7 @@ async function main() {
   for (const [key, value] of [["publicBaseUrl", ORIGIN], ["smtpHost", "127.0.0.1"], ["smtpPort", 1], ["smtpUser", "robot@example.org"], ["smtpPass", "not-a-real-one"]]) await settings.saveSetting(key, value);
   const Hapi = await import("@hapi/hapi");
   const { authRoutes } = await import("../../../src/routes/account/auth");
-  const { setupRoutes } = await import("../../../src/routes/account/setup");
+  const { setupRoutes, markSetupDone } = await import("../../../src/routes/account/setup");
   const { configRoutes } = await import("../../../src/routes/providerConfig");
   const server = Hapi.server();
   const paths = ["signup", "forgot-password", "reset-password", "setup", "admin"].map((r) => `/api/auth/${r}`);
@@ -139,6 +144,8 @@ async function main() {
   for (const [i, s] of scenarios.entries()) {
     for (const table of ["refresh_tokens", "users"]) await run(`DELETE FROM ${table}`);
     await run("DELETE FROM sqlite_sequence WHERE name = 'users'");
+    await run("DELETE FROM system_config WHERE key = 'setupDone'");
+    if (s.setupDone) await markSetupDone();
     await settings.resetSetting("adminEmail");
     await settings.saveSetting("publicBaseUrl", s.noAddress ? "" : ORIGIN);
     if (s.adminEmail) await settings.saveSetting("adminEmail", s.adminEmail);
@@ -167,7 +174,7 @@ async function main() {
 
     const when = (d: string | null) => (d === null ? null : d === at ? "before" : "now");
     const secs = (d: string) => Math.round((new Date(d.replace(" +00:00", "Z").replace(" ", "T")).getTime() / 1000 - nowS) / 10) * 10;
-    const users = await q("SELECT id, email, name, role, isActive, preferences, passwordHash, salt, avatarUrl, resetToken, resetTokenExpires, lastLogin, createdAt, updatedAt FROM users ORDER BY id");
+    const users = await q("SELECT id, email, name, role, isActive, preferences, passwordHash, salt, avatarUrl, resetToken, resetTokenExpires, lastLogin, createdAt, updatedAt, signInsEndedAt FROM users ORDER BY id");
     const tokens = await q("SELECT userId, family, clientType, expiresAt, lastUsedAt, revokedAt, revokedReason, ip, createdAt, updatedAt FROM refresh_tokens ORDER BY rowid");
     const rows = await q("SELECT value, createdAt, updatedAt FROM system_config WHERE key = 'setting:adminEmail'");
     let link: string | null = null;
@@ -183,7 +190,7 @@ async function main() {
         salt: u.salt === null ? null : u.salt === OLD_SALT ? "before" : "new",
         resetToken: u.resetToken === null ? null : link && u.resetToken === sha(link) ? "in the mail" : "before",
         resetTokenExpires: u.resetTokenExpires === null ? null : secs(u.resetTokenExpires),
-        lastLogin: when(u.lastLogin), createdAt: when(u.createdAt), updatedAt: when(u.updatedAt),
+        lastLogin: when(u.lastLogin), createdAt: when(u.createdAt), updatedAt: when(u.updatedAt), signInsEndedAt: when(u.signInsEndedAt),
       })),
       tokens: tokens.map((t) => ({ ...t, family: t.family.startsWith("fam") ? t.family : "new", expiresAt: secs(t.expiresAt), lastUsedAt: when(t.lastUsedAt), revokedAt: when(t.revokedAt), createdAt: when(t.createdAt), updatedAt: when(t.updatedAt) })),
       adminEmailRow: rows.map((r) => ({ value: r.value, createdAt: when(r.createdAt), updatedAt: when(r.updatedAt) }))[0] ?? null,

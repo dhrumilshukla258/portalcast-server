@@ -5,19 +5,22 @@
 //! `users` is shared with Node by column. Written here, never a whole row:
 //! - sign-up: a new row's email, name, role, isActive, preferences, passwordHash, salt
 //! - forgotten password: resetToken, resetTokenExpires
-//! - new password: passwordHash, salt, resetToken, resetTokenExpires
+//! - new password: passwordHash, salt, resetToken, resetTokenExpires, signInsEndedAt
 //! - set-up: a new row as sign-up, and lastLogin; or an account's name (when it has none), role,
-//!   isActive, passwordHash, salt, resetToken, resetTokenExpires, lastLogin
+//!   isActive, passwordHash, salt, resetToken, resetTokenExpires, lastLogin, signInsEndedAt
 //!
 //! and updatedAt with each.
 //!
-//! Stricter than Node, on purpose:
-//! - Sign-up with an address that has an account answers like any other, after the same work: the
-//!   form tells nobody who has an account here.
-//! - A new password and the end of the other sign-ins are one transaction, and pairing codes the
-//!   account approved but no TV has used yet end with them.
+//! - Sign-up answers the same whether the address has an account or not, after the same work.
+//! - A reset letter goes to an account that is switched on and has a password of its own, at most
+//!   every two minutes; the answer is always the same.
+//! - A new password ends the account's sign-ins in the same transaction: its refresh tokens, its
+//!   access tokens (`signInsEndedAt`, route_gate.rs is_over) and the pairing codes it approved.
 //! - Set-up looks for an admin and makes one in one transaction, so two at once give one. An account
 //!   it takes over loses its sign-ins, pairing codes and reset link.
+//!
+//! Hashing a password takes a fifth of a second of one core. HASHING lets two at a time have a thread
+//! (front.rs hash_room), so that no flood of them takes the threads the database needs.
 //!
 //! What Node would answer in a way not matched here (an address that is not ASCII, a password that
 //! is not text) is left to it (None).
@@ -30,13 +33,15 @@ use crate::auth::{
 use crate::mail::{self, Letter};
 use crate::password::{ITERATIONS, pbkdf2_sha512, secure_compare};
 use crate::settings::{Settings, js_string, js_trim};
-use crate::sign_in_page::MIN_PASSWORD;
+use crate::sign_in_page::{MIN_PASSWORD, mark_set_up, needs_set_up};
 use crate::time::{parse_sequelize_date, sequelize_date};
 use hyper::StatusCode;
 use rusqlite::types::Value as Stored;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 const SIGNUP: &str = "/api/auth/signup";
 const FORGOT: &str = "/api/auth/forgot-password";
@@ -47,13 +52,32 @@ const ADMIN: &str = "/api/auth/admin";
 /// What is answered here, all POST with a JSON object.
 pub const ROUTES: [&str; 5] = [SIGNUP, FORGOT, RESET, SETUP, ADMIN];
 
-/// How long a reset link works.
+/// How long a reset link works, and how long an account waits for the next one.
 const RESET_MS: u64 = 60 * 60 * 1000;
+const NEXT_RESET_MS: u64 = 2 * 60 * 1000;
 /// The admin password's token (jwt.ts createJWT's default).
 const ADMIN_TOKEN_S: u64 = 24 * 60 * 60;
 /// The largest body hapi takes for the set-up (setup.ts maxBytes).
 const MAX_SETUP: usize = 16 * 1024;
 const PREFERENCES: &str = r#"{"preferredContentType":"movie","favorites":[],"recentChannels":[]}"#;
+
+static HASHING: Semaphore = Semaphore::const_new(2);
+/// How long a request waits for its turn to hash.
+const TURN_WITHIN: Duration = Duration::from_secs(3);
+
+/// The turn of a request that hashes a password; it is held until the hash is made. None for a route
+/// that hashes none; Err: too many are waiting.
+pub async fn hash_turn(path: &str) -> Result<Option<SemaphorePermit<'static>>, ()> {
+    if !matches!(path, "/api/auth/login" | SIGNUP | RESET | SETUP) {
+        return Ok(None);
+    }
+    turn(&HASHING, TURN_WITHIN).await.map(Some)
+}
+
+async fn turn(turns: &Semaphore, limit: Duration) -> Result<SemaphorePermit<'_>, ()> {
+    let turn = tokio::time::timeout(limit, turns.acquire()).await;
+    turn.map_err(|_| ())?.map_err(|_| ())
+}
 
 /// The settings these routes read, for one request.
 pub struct Config {
@@ -85,7 +109,7 @@ pub struct Made {
     pub letters: Vec<Letter>,
     /// The admin email was saved: both programs read their settings again.
     pub is_setting_saved: bool,
-    /// This account's role changed: the gate forgets what it knows of it.
+    /// This account's role changed or its sign-ins ended: the gate forgets what it knows of it.
     pub changed: Option<i64>,
 }
 
@@ -113,7 +137,7 @@ pub fn answer(
     match path {
         SIGNUP => sign_up(db, ctx, config, body),
         FORGOT => forgotten(db, ctx, config, body),
-        RESET => new_password(db, ctx, config, body).map(Made::from),
+        RESET => new_password(db, ctx, config, body),
         SETUP if size <= MAX_SETUP => set_up(db, ctx, config, body),
         ADMIN => Some(admin(ctx, config, body).into()),
         _ => None,
@@ -237,21 +261,24 @@ fn forgotten(db: &Mutex<Connection>, ctx: &Context, config: &Config, body: &Valu
     }
     let token = random_hex::<32>();
     let mut conn = lock(db);
-    // One statement for every address: only accounts with a password of their own have a row it fits.
-    let mut run = || -> rusqlite::Result<Option<(Option<String>, String)>> {
+    // One statement for every address: it fits only an account that may have a letter now.
+    let mut run = || -> rusqlite::Result<Option<String>> {
         let tx = writing(&mut conn)?;
         let found = tx
             .query_row(
                 "UPDATE users SET resetToken = ?1, resetTokenExpires = ?2, updatedAt = ?3 \
-                 WHERE email = ?4 AND passwordHash != '' RETURNING name, email",
+                 WHERE email = ?4 AND passwordHash != '' AND isActive \
+                   AND (resetTokenExpires IS NULL OR resetTokenExpires <= ?5) RETURNING email",
                 params![
                     // Only its hash: a leaked database holds no working link.
                     token_hash(&token),
                     sequelize_date(ctx.now_ms + RESET_MS),
                     sequelize_date(ctx.now_ms),
-                    email
+                    email,
+                    // The last one was asked for that long ago.
+                    sequelize_date(ctx.now_ms + RESET_MS - NEXT_RESET_MS),
                 ],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get(0),
             )
             .optional()?;
         tx.commit()?;
@@ -261,10 +288,7 @@ fn forgotten(db: &Mutex<Connection>, ctx: &Context, config: &Config, body: &Valu
         Ok(found) => found,
         Err(e) => return Some(broken("forgot-password", &e.to_string()).into()),
     };
-    let letter = found.map(|(name, email)| {
-        let name = name.unwrap_or_default();
-        mail::password_reset(&name, &email, config.origin.as_deref(), &token)
-    });
+    let letter = found.map(|email| mail::password_reset(&email, config.origin.as_deref(), &token));
     let outcome = done("If an account exists for that email, a reset link has been sent.");
     Some(Made {
         letters: letter.into_iter().collect(),
@@ -277,15 +301,15 @@ fn new_password(
     ctx: &Context,
     config: &Config,
     body: &Value,
-) -> Option<Outcome> {
+) -> Option<Made> {
     let token = body.get("token").unwrap_or(&Value::Null);
     let password = body.get("password").unwrap_or(&Value::Null);
     if !truthy(token) || !truthy(password) {
-        return Some(refused("Missing token or password"));
+        return Some(refused("Missing token or password").into());
     }
     let (token, password) = (token.as_str()?, password.as_str()?);
     if !is_good_password(password) {
-        return Some(refused(WEAK));
+        return Some(refused(WEAK).into());
     }
     let hash = token_hash(token);
     let found: rusqlite::Result<Option<(i64, Stored)>> = lock(db)
@@ -295,12 +319,14 @@ fn new_password(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional();
-    let invalid = || Outcome {
-        event: Some(("reset_token_invalid", None, None)),
-        ..refused("Invalid or expired reset token")
+    let invalid = || {
+        Made::from(Outcome {
+            event: Some(("reset_token_invalid", None, None)),
+            ..refused("Invalid or expired reset token")
+        })
     };
     let user = match found {
-        Err(e) => return Some(broken("reset-password", &e.to_string())),
+        Err(e) => return Some(broken("reset-password", &e.to_string()).into()),
         Ok(None | Some((_, Stored::Null))) => return Some(invalid()),
         Ok(Some((user, Stored::Text(ends)))) => {
             if ctx.now_ms > parse_sequelize_date(&ends)? {
@@ -330,15 +356,18 @@ fn new_password(
     Some(match run() {
         Ok(Some(ended)) => {
             log_ended(user, ended, "password reset");
-            done("Password reset successfully. You can now log in.")
+            Made {
+                changed: Some(user),
+                ..Made::from(done("Password reset successfully. You can now log in."))
+            }
         }
         Ok(None) => invalid(),
-        Err(e) => broken("reset-password", &e.to_string()),
+        Err(e) => broken("reset-password", &e.to_string()).into(),
     })
 }
 
-/// Whoever is signed in as this account is not any more (RefreshTokens.ts revokeAllForUser), and a
-/// pairing code it approved gives no TV a new sign-in. How many sign-ins ended.
+/// Whoever is signed in as this account is not any more (RefreshTokens.ts revokeAllForUser): no refresh
+/// token, no access token made until now, no pairing code it approved. How many sign-ins ended.
 fn end_sign_ins(
     tx: &Transaction,
     ctx: &Context,
@@ -346,6 +375,12 @@ fn end_sign_ins(
     reason: &str,
 ) -> rusqlite::Result<usize> {
     tx.execute("DELETE FROM device_codes WHERE userId = ?1", [user])?;
+    // Now, not when the request came: hashing took its time, and a token may have been made meanwhile.
+    let ended = ctx.now_ms.max(crate::time::now_ms());
+    tx.execute(
+        "UPDATE users SET signInsEndedAt = ?1 WHERE id = ?2",
+        params![sequelize_date(ended), user],
+    )?;
     tx.execute(
         "UPDATE refresh_tokens SET revokedAt = ?1, revokedReason = ?2, updatedAt = ?1 WHERE userId = ?3 AND revokedAt IS NULL",
         params![sequelize_date(ctx.now_ms), reason, user],
@@ -374,14 +409,6 @@ fn looks_like_email(email: &str) -> bool {
         && !email.contains(char::is_whitespace)
 }
 
-fn has_admin(conn: &Connection) -> rusqlite::Result<bool> {
-    conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM users WHERE role = 'admin')",
-        [],
-        |r| r.get(0),
-    )
-}
-
 fn set_up(db: &Mutex<Connection>, ctx: &Context, config: &Config, body: &Value) -> Option<Made> {
     let over = || {
         Made::from(reply(
@@ -390,12 +417,10 @@ fn set_up(db: &Mutex<Connection>, ctx: &Context, config: &Config, body: &Value) 
         ))
     };
     let failed = |e: rusqlite::Error| Made::from(broken("setup", &e.to_string()));
-    if config.admin_password.is_some() {
-        return Some(over());
-    }
-    match has_admin(&lock(db)) {
-        Ok(false) => {}
-        Ok(true) => return Some(over()),
+    let is_password_set = config.admin_password.is_some();
+    match needs_set_up(&lock(db), is_password_set) {
+        Ok(true) => {}
+        Ok(false) => return Some(over()),
         Err(e) => return Some(failed(e)),
     }
     // `String(value || "")`
@@ -429,7 +454,7 @@ fn set_up(db: &Mutex<Connection>, ctx: &Context, config: &Config, body: &Value) 
     let mut run = || -> rusqlite::Result<Option<Made>> {
         let tx = writing(&mut conn)?;
         // Once more, now that nobody else can write: another set-up may have come first.
-        if has_admin(&tx)? {
+        if !needs_set_up(&tx, is_password_set)? {
             return Ok(None);
         }
         let known = tx
@@ -453,6 +478,7 @@ fn set_up(db: &Mutex<Connection>, ctx: &Context, config: &Config, body: &Value) 
                 params![email, name, PREFERENCES, hash, salt, now],
             )?;
         }
+        mark_set_up(&tx, &now)?;
         let user = account_by_email(&tx, &email)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         // The admin email also gets the approval mails: kept unless one is set.
         let is_setting_saved = config.admin_email.is_empty();

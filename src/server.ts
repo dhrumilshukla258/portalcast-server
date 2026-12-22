@@ -16,7 +16,7 @@ import { startPortalHealth, iptvHealth } from "./services/portalHealth";
 import { libraryAdminRoutes } from "./routes/library/admin";
 import { localStreamRoutes } from "./routes/library/stream";
 import { scanLibraries } from "./content/library/scanner";
-import { setupRoutes, needsSetup } from "./routes/account/setup";
+import { setupRoutes, needsSetup, noteSetup } from "./routes/account/setup";
 import { setupGuideRoutes } from "./routes/admin/setupGuide";
 import { registerJob, startJobs, runJobNow } from "./services/jobs";
 import { registerJobCalls, rustJobsOn } from "./services/jobsRust";
@@ -25,7 +25,7 @@ import { runIntegrityCheck } from "./services/integrity";
 import { backupDatabase } from "./services/backup";
 import { refreshChannelLogos, resolveTmdbChannelLogos } from "./content/channels";
 import "dotenv/config";
-import { clientIp, isSecureRequest } from "./infra/clientIp";
+import { clientIp, bucketAddress, isSecureRequest } from "./infra/clientIp";
 import { behindFrontDoor, followFrontDoorLog, frontDoorCall, frontDoorGate, registerFrontDoor, stopWithFrontDoor } from "./infra/frontDoor";
 import { startAnswerStamp } from "./infra/answerStamp";
 import { startHomeOnline } from "./infra/homeOnline";
@@ -113,6 +113,7 @@ const init = async () => {
   // Settings saved in the admin page (config/settings.ts), before anything reads them.
   await loadSettings();
 
+  await noteSetup();
   if (await needsSetup()) {
     logger.warn("No admin account yet: open the web page to create one (first-start setup). The first person to finish it becomes admin.");
   } else if (process.env.ADMIN_PASSWORD && !setting<string>("adminEmail") && setting<string[]>("adminEmails").length === 0) {
@@ -325,7 +326,7 @@ const init = async () => {
     if (isThrottledAuthEndpoint) {
       // Refresh is routine (every hour per device): a wider bucket than password tries.
       const max = p === "/api/auth/refresh" ? ADMIN_LOGIN_RL_MAX() * 12 : ADMIN_LOGIN_RL_MAX();
-      const key = `${p}:${ip}`;
+      const key = `${p}:${bucketAddress(ip)}`;
       const now = Date.now();
       const entry = adminLoginRlMap.get(key);
       if (!entry || now - entry.windowStart > ADMIN_LOGIN_RL_WINDOW()) {

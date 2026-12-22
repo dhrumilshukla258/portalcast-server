@@ -24,6 +24,8 @@ const scenarios: Scenario[] = [
   { name: "fresh install", rows: {}, roles: [] },
   { name: "only users", rows: {}, roles: ["user", null, "Admin"] },
   { name: "an admin", rows: {}, roles: ["user", "admin"] },
+  { name: "set up before, no admin left", rows: { setupDone: v(true) }, roles: ["user"] },
+  { name: "not set up yet", rows: { setupDone: v(false) }, roles: ["user"] },
   { name: "admin password set", rows: {}, roles: [], adminPassword: "pw" },
   { name: "admin password empty", rows: {}, roles: [], adminPassword: "" },
   { name: "google client id", rows: { "setting:googleClientId": v("123.apps.googleusercontent.com") }, roles: ["admin"] },
@@ -55,7 +57,7 @@ async function main() {
     await run("DELETE FROM users");
     // Node keeps saved settings in memory: forget the last scenario's first.
     for (const key of ["googleClientId", "jellyfinUrl", "jellyfinApiKey", "jellyfinSignIn"]) await settings.resetSetting(key);
-    await run("DELETE FROM system_config WHERE key LIKE 'setting:%'");
+    await run("DELETE FROM system_config WHERE key LIKE 'setting:%' OR key = 'setupDone'");
     for (const [key, value] of Object.entries(s.rows)) {
       await run("INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES (?, ?, '', '')", [key, value]);
     }

@@ -899,3 +899,9 @@ a sign-up with an address that has an account is answered like any other. The SM
 rustls, no crate added, tested against a stand-in mail server on the same machine: TLS from the start,
 STARTTLS, refusals, slow and cut off servers. A relay on the home network may go without TLS when it needs no
 user and password. Sign-up joined the sign-in rate limits. `RUST_LEAVE=accounts` gives all of it back.
+
+2026-12-22, accounts, after a security review: two passwords are hashed at a time, a sign-in bucket covers an
+IPv6 /64, a sign-in costs the same work whatever is stored, and what follows an answer (events, letters,
+settings) is done also when the caller has hung up. `users.signInsEndedAt` (new column) ends an account's
+access tokens with its sign-ins. The end of the first set-up is remembered. Node's own routes do the same.
+Recorded again: accounts (71 cases), auth-login (22), auth-pairing (36), route-gate (1352), sign-in-page (19).

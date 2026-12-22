@@ -19,6 +19,7 @@ use crate::auth::random_uuid;
 use crate::crypto::base64;
 use crate::settings::{Settings, js_trim};
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -31,8 +32,13 @@ static SENDING: Semaphore = Semaphore::const_new(4);
 
 /// A mail server's whole reply.
 const MAX_REPLY: usize = 16 * 1024;
-/// A name in a letter, and a server's words in an error, in characters.
+/// A name in a letter, an address in one, and a server's words in an error, in characters.
+const MAX_NAME: usize = 60;
+const MAX_ADDRESS: usize = 100;
 const MAX_SHOWN: usize = 200;
+/// Connecting to one of a server's addresses, and how many of them are tried.
+const ADDRESS_WITHIN: Duration = Duration::from_secs(5);
+const MAX_ADDRESSES: usize = 6;
 
 /// Admin › Settings › Email.
 pub struct Config {
@@ -103,7 +109,7 @@ pub fn approval_requests(admins: &str, name: &str, email: &str) -> Vec<Letter> {
 }
 
 fn approval_request(admin: String, name: &str, email: &str) -> Letter {
-    let (name, email) = (one_line(name), one_line(email));
+    let (name, email) = (given(name, MAX_NAME), given(email, MAX_ADDRESS));
     let (name_html, email_html) = (escaped(&name), escaped(&email));
     Letter {
         what: "approval request",
@@ -131,7 +137,7 @@ fn approval_request(admin: String, name: &str, email: &str) -> Letter {
 
 /// The admin let somebody in.
 pub fn account_approved(name: &str, email: &str) -> Letter {
-    let name = one_line(name);
+    let name = given(name, MAX_NAME);
     let name_html = escaped(&name);
     Letter {
         what: "account approved",
@@ -162,12 +168,11 @@ pub fn account_approved(name: &str, email: &str) -> Letter {
     }
 }
 
-/// The link to a new password. `origin`: the server's own address from its settings. Without one the
+/// The link to a new password. No name: whoever made the account chose it, maybe with somebody else's
+/// address. `origin`: the server's own address from its settings. Without one the
 /// letter says where to put the rest, and names no address the request brought: anyone can write its
 /// Host header, and the token would go there.
-pub fn password_reset(name: &str, email: &str, origin: Option<&str>, token: &str) -> Letter {
-    let name = one_line(name);
-    let name_html = escaped(&name);
+pub fn password_reset(email: &str, origin: Option<&str>, token: &str) -> Letter {
     let place = format!("/#/reset-password?token={token}");
     let (how, how_html, after_html) = match origin {
         Some(origin) => {
@@ -200,12 +205,12 @@ pub fn password_reset(name: &str, email: &str, origin: Option<&str>, token: &str
         to: email.to_string(),
         subject: "Portalcast - Reset Your Password".into(),
         text: format!(
-            "Hello {name},\n\nYou requested a password reset for your Portalcast account.\n\n{how}\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team"
+            "Hello,\n\nYou requested a password reset for your Portalcast account.\n\n{how}\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team"
         ),
         html: Some(format!(
             r##"<div style="font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;">
       <h2 style="color: #4f46e5; margin-top: 0;">Reset Your Password</h2>
-      <p>Hello {name_html},</p>
+      <p>Hello,</p>
       <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>
       {how_html}
       <p style="font-size: 12px; color: #64748b; line-height: 1.5;">
@@ -372,7 +377,8 @@ async fn conversation(
     step: Duration,
 ) -> Result<(), Failed> {
     let host = config.host.trim_start_matches('[').trim_end_matches(']');
-    let tcp = within(step, tokio::net::TcpStream::connect((host, config.port))).await?;
+    let found = within(step, tokio::net::lookup_host((host, config.port))).await?;
+    let tcp = connected(in_order(found.collect())).await?;
     let _ = tcp.set_nodelay(true);
     // Where the connection leads, not what a name server says.
     let is_near = tcp
@@ -390,6 +396,25 @@ async fn conversation(
         (plain, Some(upgrade))
     };
     after_connecting(config, letter, message, wire, later, step).await
+}
+
+/// IPv4 first: where IPv6 is set up but leads nowhere, its addresses only cost time.
+fn in_order(mut addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    addresses.sort_by_key(SocketAddr::is_ipv6);
+    addresses.truncate(MAX_ADDRESSES);
+    addresses
+}
+
+/// The first of these addresses that answers.
+async fn connected(addresses: Vec<SocketAddr>) -> Result<tokio::net::TcpStream, Failed> {
+    let mut failed = Failed::Unreachable("its name has no address".into());
+    for address in addresses {
+        match within(ADDRESS_WITHIN, tokio::net::TcpStream::connect(address)).await {
+            Ok(tcp) => return Ok(tcp),
+            Err(why) => failed = why,
+        }
+    }
+    Err(failed)
 }
 
 /// How a connection that begins unencrypted goes on.
@@ -774,7 +799,15 @@ fn without_controls(text: &str) -> String {
     text.replace(breaks, " ")
 }
 
-/// A name or address for one line of a letter.
+/// What somebody wrote about themselves, in a letter to somebody else: short, on one line, and nothing a mail
+/// program makes a link of by its `://`.
+fn given(text: &str, most: usize) -> String {
+    let text = without_controls(text).replace("://", " ");
+    let short: String = text.chars().take(most).collect();
+    js_trim(&short).to_string()
+}
+
+/// A name for a header.
 fn one_line(text: &str) -> String {
     let short: String = without_controls(text).chars().take(MAX_SHOWN).collect();
     short.trim().to_string()

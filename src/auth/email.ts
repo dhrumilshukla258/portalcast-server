@@ -7,6 +7,20 @@ import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 export const rustSendsMail = behindFrontDoor && !(process.env.RUST_LEAVE || "").split(",").some((a) => a.trim() === "accounts");
 
 /**
+ * What somebody wrote about themselves, in a letter to somebody else: short, on one line, and nothing a mail
+ * program makes a link of by its `://` (rust/src/mail.rs given).
+ */
+function given(text: string, most: number): string {
+  const line = text.replace(/[\p{Cc}\u2028\u2029]/gu, " ").replaceAll("://", " ");
+  return [...line].slice(0, most).join("").trim();
+}
+const MAX_NAME = 60;
+const MAX_ADDRESS = 100;
+
+const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const escaped = (text: string) => text.replace(/[&<>"']/g, (c) => ESCAPES[c]);
+
+/**
  * Sends an email notification to the ADMIN_EMAIL when a new user registers and is pending approval.
  */
 export async function sendAdminApprovalRequest(name: string, email: string): Promise<void> {
@@ -14,6 +28,8 @@ export async function sendAdminApprovalRequest(name: string, email: string): Pro
     await frontDoorCall("POST", "/mail/send", { kind: "approval", name, email });
     return;
   }
+  name = given(name, MAX_NAME);
+  email = given(email, MAX_ADDRESS);
   const adminEmail = setting<string>("adminEmail");
   if (!adminEmail) {
     logger.warn("SMTP Warning: ADMIN_EMAIL is not configured. Approval email skipped.");
@@ -50,8 +66,8 @@ export async function sendAdminApprovalRequest(name: string, email: string): Pro
       <h2 style="color: #4f46e5; margin-top: 0;">Access Request Pending</h2>
       <p>A new user has signed up and is waiting for your authorization:</p>
       <div style="background-color: #f8fafc; padding: 16px; border-radius: 8px; margin: 16px 0;">
-        <p style="margin: 0 0 8px 0;"><strong>Name:</strong> ${name}</p>
-        <p style="margin: 0;"><strong>Email:</strong> ${email}</p>
+        <p style="margin: 0 0 8px 0;"><strong>Name:</strong> ${escaped(name)}</p>
+        <p style="margin: 0;"><strong>Email:</strong> ${escaped(email)}</p>
       </div>
       <p style="font-size: 14px; color: #64748b; line-height: 1.5;">
         Please log in to the portal as an administrator, go to <strong>Admin Panel -> Users</strong>, and toggle their status to <strong>Active</strong> to approve their access.
@@ -72,6 +88,7 @@ export async function sendUserApprovedEmail(name: string, email: string): Promis
     await frontDoorCall("POST", "/mail/send", { kind: "approved", name, email });
     return;
   }
+  name = given(name, MAX_NAME);
   const host = setting<string>("smtpHost");
   const port = setting<number>("smtpPort");
   const user = setting<string>("smtpUser");
@@ -102,7 +119,7 @@ export async function sendUserApprovedEmail(name: string, email: string): Promis
     text: `Hello ${name},\n\nGreat news! Your account request for Portalcast has been approved by the administrator.\n\nYou can now log in using your email or Google Sign-In to access the platform.\n\nEnjoy streaming!\n- Portalcast Team`,
     html: `<div style="font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;">
       <h2 style="color: #10b981; margin-top: 0;">Account Approved!</h2>
-      <p>Hello ${name},</p>
+      <p>Hello ${escaped(name)},</p>
       <p>Great news! Your account request for <strong>Portalcast</strong> has been officially approved by the administrator.</p>
       <div style="background-color: #f8fafc; padding: 16px; border-radius: 8px; margin: 16px 0;">
         <p style="margin: 0; color: #334155;">
@@ -126,8 +143,8 @@ export async function sendUserApprovedEmail(name: string, email: string): Promis
   }
 }
 
-/** `origin`: the public address from the settings; null: the mail says where to put the rest. */
-export async function sendPasswordResetEmail(name: string, email: string, origin: string | null, token: string): Promise<void> {
+/** No name: whoever made the account chose it, maybe with somebody else's address. `origin`: the public address from the settings; null: the mail says where to put the rest. */
+export async function sendPasswordResetEmail(email: string, origin: string | null, token: string): Promise<void> {
   const host = setting<string>("smtpHost");
   const port = setting<number>("smtpPort");
   const user = setting<string>("smtpUser");
@@ -169,10 +186,10 @@ export async function sendPasswordResetEmail(name: string, email: string, origin
     from,
     to: email,
     subject: "Portalcast - Reset Your Password",
-    text: `Hello ${name},\n\nYou requested a password reset for your Portalcast account.\n\n${how}\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team`,
+    text: `Hello,\n\nYou requested a password reset for your Portalcast account.\n\n${how}\n\nThis link will expire in 1 hour.\n\nIf you did not request this, you can safely ignore this email.\n\nBest regards,\nPortalcast Team`,
     html: `<div style="font-family: sans-serif; padding: 20px; color: #333; max-width: 500px; border: 1px solid #e2e8f0; border-radius: 12px;">
       <h2 style="color: #4f46e5; margin-top: 0;">Reset Your Password</h2>
-      <p>Hello ${name},</p>
+      <p>Hello,</p>
       <p>We received a request to reset the password for your account on <strong>Portalcast</strong>.</p>
       ${howHtml}
       <p style="font-size: 12px; color: #64748b; line-height: 1.5;">

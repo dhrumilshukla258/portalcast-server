@@ -61,6 +61,45 @@ test("a reset mail names the configured public address, whatever the request say
   const plain = await ask();
   assert.match(plain, /\n\/#\/reset-password\?token=[0-9a-f]{64}\n/);
   assert.ok(!plain.includes("://"), plain);
+  await User.update({ resetTokenExpires: new Date(Date.now() + 57 * 60_000) } as any, { where: { email: "three@example.com" } });
   await saveSetting("publicBaseUrl", "https://play.example.com");
   assert.match(await ask(), /\nhttps:\/\/play\.example\.com\/#\/reset-password\?token=[0-9a-f]{64}\n/);
+});
+
+test("a reset ends access tokens and approved pairing codes, and a new sign-in counts at once", async () => {
+  const Hapi = await import("@hapi/hapi");
+  const { authRoutes } = await import("../src/routes/account/auth");
+  const { decideAccess } = await import("../src/auth/routeGate");
+  const { accountStatus } = await import("../src/auth/accountStatus");
+  const { accessTokenFor } = await import("../src/auth/accessToken");
+  const { User } = await import("../src/models/User");
+  const { DeviceCode } = await import("../src/models/DeviceCode");
+  const { hashPassword } = await import("../src/auth/password");
+  const { hash, salt } = hashPassword("Old-pass1!");
+  const user = await User.create({ email: "four@example.com", name: "Someone", role: "user", isActive: true, passwordHash: hash, salt } as any);
+  const server = Hapi.server();
+  server.route(authRoutes);
+  const post = (url: string, payload: object, token?: string) =>
+    server.inject({ method: "POST", url, payload, headers: token ? { authorization: `Bearer ${token}` } : {} });
+  const isLetIn = async (token: string) => (await decideAccess("get", "/api/v2/movies", `Bearer ${token}`, accountStatus)).access === "allowed";
+  const approve = async (code: string, token: string) => {
+    await DeviceCode.create({ deviceCode: code, userCode: code, status: "pending", expiresAt: new Date(Date.now() + 60_000) } as any);
+    return (await post("/api/auth/device/authorize", { userCode: code }, token)).statusCode;
+  };
+
+  const old = accessTokenFor(user);
+  assert.equal(await isLetIn(old), true);
+  assert.equal(await approve("AAAAAA", old), 200);
+  const token = "b".repeat(64);
+  await user.update({ resetToken: crypto.createHash("sha256").update(token).digest("hex"), resetTokenExpires: new Date(Date.now() + 60_000) } as any);
+  assert.equal((await post("/api/auth/reset-password", { token, password: "New-pass1!" })).statusCode, 200);
+  assert.equal(await isLetIn(old), false);
+  assert.equal(await DeviceCode.findByPk("AAAAAA"), null, "nothing left for a TV to pick up");
+  assert.equal(await approve("BBBBBB", old), 401);
+  assert.equal((await post("/api/auth/reset-password", { token, password: "New-pass1!" })).statusCode, 400, "used");
+
+  const signedIn = JSON.parse((await post("/api/auth/login", { email: "four@example.com", password: "New-pass1!" })).payload);
+  assert.equal(await isLetIn(signedIn.accessToken), true);
+  assert.equal(await approve("CCCCCC", signedIn.accessToken), 200);
+  assert.equal(await isLetIn(signedIn.refreshToken), false, "a refresh token is no access token");
 });

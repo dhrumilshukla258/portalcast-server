@@ -869,3 +869,28 @@ async fn a_banned_address_opens_nothing_new() {
     );
     assert_eq!(asked.await.unwrap().status, 400);
 }
+
+/// A new password ends what older tokens opened, and lets one from after it in.
+#[tokio::test]
+async fn sign_ins_that_were_ended_open_nothing() {
+    let secret = Secret::from_value(SECRET);
+    let now = crate::time::now_ms() / 1000;
+    let fields = [("userId", Value::from(1)), ("role", Value::from("user"))];
+    let old = secret.sign(&fields, 3600, now - 10);
+    let new = secret.sign(&fields, 3600, now + 1);
+    let accounts = serde_json::json!([{ "id": 1, "role": "user", "active": true }]);
+    let conn = database(&accounts);
+    let slot = Arc::new(OnceLock::new());
+    assert!(slot.set(secret).is_ok());
+    let kept: Arc<Accounts> = Arc::default();
+    let of_live = conn.clone();
+    let database = Box::new(move || Some(of_live.clone()));
+    let live = LiveConnection::with(slot, kept.clone(), database, Vec::new(), Limits::default());
+    assert!(live.identify(&old).await.is_some());
+    let ended = crate::time::sequelize_date(now * 1000);
+    let sql = "UPDATE users SET signInsEndedAt = ?1";
+    conn.lock().unwrap().execute(sql, [ended]).unwrap();
+    kept.forget(1);
+    assert!(live.identify(&old).await.is_none());
+    assert!(live.identify(&new).await.is_some());
+}

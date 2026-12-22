@@ -710,6 +710,10 @@ async fn open_database(security: &Arc<Security>, secret_slot: &Arc<OnceLock<Secr
         let key = secret_slot.get().map(crate::secret::Secret::encryption_key);
         let settings = Settings::load(&conn, key.as_ref()).map_err(|e| e.to_string())?;
         security.set_settings(settings);
+        let now = crate::time::sequelize_date(crate::time::now_ms());
+        if let Err(error) = crate::sign_in_page::note_set_up(&conn, &now) {
+            log(serde_json::json!({ "event": "set_up_not_noted", "error": error.to_string() }));
+        }
         security.attach_db(conn);
         Ok(())
     })
@@ -2497,31 +2501,71 @@ fn is_account_route(path: &str) -> bool {
     crate::accounts_write::ROUTES.contains(&path) && !left_to_node("accounts")
 }
 
-/// What is left to do once one of those is answered.
-fn after_account_route(
-    state: &State,
-    settings: &Settings,
-    letters: Vec<crate::mail::Letter>,
-    is_setting_saved: bool,
-    changed: Option<i64>,
-) {
-    if let Some(id) = changed {
-        state.accounts.forget(id);
-    }
-    for letter in letters {
-        crate::mail::send_later(settings, letter);
-    }
-    if is_setting_saved {
-        // Node reads it again and then says so (`POST /settings/changed`).
-        let calls = state.calls.clone();
-        tokio::spawn(async move {
-            let limit = Duration::from_secs(5);
-            let saved = serde_json::json!({ "key": "adminEmail" });
-            if let Err(error) = calls.call("/__front/setting-saved", saved, limit).await {
-                log(serde_json::json!({ "event": "setting_not_passed_on", "error": error }));
-            }
+/// What is left to do once a route answered here is done. It runs on the thread that did the work: whoever
+/// asked may have hung up by then, and with that the request's own future is gone.
+struct Afterwards {
+    security: Arc<Security>,
+    accounts: Arc<Accounts>,
+    live: Option<Arc<LiveConnection>>,
+    calls: NodeCalls,
+    /// For letters.
+    settings: Option<Settings>,
+    ip: String,
+    path: String,
+    agent: Option<String>,
+}
+
+impl Afterwards {
+    fn record(&self, (kind, detail, user_id): crate::auth::Event) {
+        self.security.record(crate::security::Event {
+            kind: kind.into(),
+            ip: self.ip.clone(),
+            user_id,
+            path: Some(self.path.clone()),
+            detail,
+            user_agent: self.agent.clone(),
         });
     }
+
+    /// After one of the account routes.
+    fn account(
+        &self,
+        letters: Vec<crate::mail::Letter>,
+        is_setting_saved: bool,
+        changed: Option<i64>,
+    ) {
+        if let Some(id) = changed {
+            self.accounts.forget(id);
+            if let Some(live) = self.live.clone() {
+                tokio::spawn(async move { live.recheck().await });
+            }
+        }
+        for letter in letters {
+            if let Some(settings) = &self.settings {
+                crate::mail::send_later(settings, letter);
+            }
+        }
+        if is_setting_saved {
+            // Node reads it again and then says so (`POST /settings/changed`).
+            let calls = self.calls.clone();
+            tokio::spawn(async move {
+                let limit = Duration::from_secs(5);
+                let saved = serde_json::json!({ "key": "adminEmail" });
+                if let Err(error) = calls.call("/__front/setting-saved", saved, limit).await {
+                    log(serde_json::json!({ "event": "setting_not_passed_on", "error": error }));
+                }
+            });
+        }
+    }
+}
+
+/// Too many passwords are being hashed.
+fn busy(asked: &crate::api::Asked, stamp: Option<&crate::api::Stamp>) -> Response<Body> {
+    let json = crate::api::error("The server is busy. Please try again in a moment.");
+    let mut response = crate::api::answer(asked, stamp, StatusCode::SERVICE_UNAVAILABLE, json);
+    let headers = response.headers_mut();
+    headers.insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+    response
 }
 
 /// GET routes answered here for a signed-in viewer the gate let through (a live account).
@@ -2786,13 +2830,42 @@ async fn answer_here(
     let account = is_account_route(&path).then(|| crate::accounts_write::Config::from(&settings));
     let mail_settings = account.is_some().then(|| settings.clone());
     let size = bytes.len();
-    let after = Arc::new(std::sync::Mutex::new(None));
-    let put_after = after.clone();
+    let afterwards = Afterwards {
+        security: state.security.clone(),
+        accounts: state.accounts.clone(),
+        live: state.live_connection.clone(),
+        calls: state.calls.clone(),
+        settings: mail_settings,
+        ip: seen.ip.clone(),
+        path: seen.path.clone(),
+        agent: seen.agent.clone(),
+    };
+    // Who approves a pairing code: their token once more, for when it was made.
+    let approver = if path == "/api/auth/device/authorize" {
+        let authorization = parts.headers.get(header::AUTHORIZATION)?.to_str().ok();
+        Some(secret.check_bearer(authorization, now_ms / 1000)?)
+    } else {
+        None
+    };
+    let Ok(hash_turn) = crate::accounts_write::hash_turn(&path).await else {
+        let proto = parts.headers.get("x-forwarded-proto");
+        let proto = proto.and_then(|v| v.to_str().ok());
+        let asked = crate::api::Asked {
+            method: &parts.method,
+            headers: &parts.headers,
+            secure: state.security.secure_request(&peer.to_string(), proto),
+        };
+        let stamp = state.stamps.get().map(|s| s.for_viewer(None));
+        return Some(busy(&asked, stamp.as_ref()));
+    };
     let current = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let is_current = current.clone();
     let wants = wanted.clone();
     let (outcome, reason) = tokio::task::spawn_blocking(move || {
-        crate::left_to_node::watched(|| {
+        // Until the hash is made, also when nobody waits for it any more.
+        let _turn = hash_turn;
+        let mut after = None;
+        let (mut outcome, reason) = crate::left_to_node::watched(|| {
             let ctx = crate::auth::Context {
                 secret: &secret,
                 now_ms,
@@ -2849,8 +2922,7 @@ async fn answer_here(
             if let Some(config) = &account {
                 // It locks the database itself, and not while a password is hashed.
                 let made = crate::accounts_write::answer(&path, &db, &ctx, config, &body, size)?;
-                *put_after.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some((made.letters, made.is_setting_saved, made.changed));
+                after = Some((made.letters, made.is_setting_saved, made.changed));
                 return Some(made.outcome);
             }
             if path == "/api/auth/login" {
@@ -2887,7 +2959,7 @@ async fn answer_here(
             } else if path == "/api/user/profile" {
                 crate::account::profile(&conn, signed_in_as?)
             } else if path == "/api/auth/device/authorize" {
-                crate::auth::authorize(&conn, &ctx, signed_in_as?, &body)
+                crate::auth::authorize(&conn, &ctx, signed_in_as?, approver.as_ref()?, &body)
             } else if path == "/api/auth/refresh" {
                 crate::auth::refresh(&mut conn, &ctx, &body)
             } else if path == "/api/auth/device/poll" {
@@ -2897,7 +2969,14 @@ async fn answer_here(
             } else {
                 Some(crate::auth::logout(&conn, &ctx, &body))
             }
-        })
+        });
+        if let Some(event) = outcome.as_mut().and_then(|outcome| outcome.event.take()) {
+            afterwards.record(event);
+        }
+        if let Some((letters, is_setting_saved, changed)) = after {
+            afterwards.account(letters, is_setting_saved, changed);
+        }
+        (outcome, reason)
     })
     .await
     .ok()?;
@@ -2910,20 +2989,6 @@ async fn answer_here(
         }
         return None;
     };
-    let after = after.lock().unwrap_or_else(|e| e.into_inner()).take();
-    if let (Some((letters, is_setting_saved, changed)), Some(settings)) = (after, &mail_settings) {
-        after_account_route(state, settings, letters, is_setting_saved, changed);
-    }
-    if let Some((kind, detail, user_id)) = outcome.event {
-        state.security.record(crate::security::Event {
-            kind: kind.into(),
-            ip: seen.ip.clone(),
-            user_id,
-            path: Some(seen.path.clone()),
-            detail,
-            user_agent: seen.agent.clone(),
-        });
-    }
     let peer_text = peer.to_string();
     let proto = parts
         .headers

@@ -17,8 +17,11 @@
 // (so nobody is signed out by the upgrade) and are migrated into a family on first use.
 
 import crypto from "crypto";
-import { Op } from "sequelize";
+import { Op, type Transaction } from "sequelize";
 import { RefreshToken } from "@/models/RefreshToken";
+import { DeviceCode } from "@/models/DeviceCode";
+import { User } from "@/models/User";
+import { forgetAccountStatus } from "@/auth/accountStatus";
 import { createJWT, verifyJWT, type JWTPayload } from "@/auth/jwt";
 import { logger } from "@/infra/logger";
 
@@ -135,8 +138,15 @@ export function revokeRefreshToken(token: string, reason = "signed out"): Promis
   });
 }
 
-export async function revokeAllForUser(userId: number, reason: string): Promise<number> {
-  const [n] = await RefreshToken.update({ revokedAt: new Date(), revokedReason: reason }, { where: { userId, revokedAt: null } });
+/**
+ * Ends every sign-in of an account: its refresh tokens, the access tokens made until now, and the pairing
+ * codes it approved. In a `transaction` the caller calls forgetAccountStatus once that is committed.
+ */
+export async function revokeAllForUser(userId: number, reason: string, transaction?: Transaction): Promise<number> {
+  const [n] = await RefreshToken.update({ revokedAt: new Date(), revokedReason: reason }, { where: { userId, revokedAt: null }, transaction });
+  await DeviceCode.destroy({ where: { userId }, transaction });
+  await User.update({ signInsEndedAt: new Date() }, { where: { id: userId }, silent: true, transaction });
+  if (!transaction) forgetAccountStatus(userId);
   if (n > 0) logger.info(`[auth] revoked ${n} session(s) of user ${userId}: ${reason}`);
   return n;
 }

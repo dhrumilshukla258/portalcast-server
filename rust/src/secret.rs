@@ -189,7 +189,8 @@ impl Secret {
         Some(payload)
     }
 
-    /// jwt.ts authCheck: the payload of an `Authorization: Bearer <token>` header.
+    /// jwt.ts authCheck: the payload of an `Authorization: Bearer <token>` header. A refresh token (it
+    /// has a `type`) only gets a new session.
     pub fn check_bearer(
         &self,
         authorization: Option<&str>,
@@ -200,6 +201,7 @@ impl Secret {
             return None;
         }
         self.verify(header.split(' ').nth(1)?, now_s)
+            .filter(|payload| payload.get("type").is_none_or(serde_json::Value::is_null))
     }
 }
 

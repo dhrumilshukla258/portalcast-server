@@ -52,6 +52,12 @@ export function verifyJWT(token: string): JWTPayload | false {
   }
 }
 
+/** The payload of an `Authorization: Bearer <token>` header. A refresh token (it has a `type`) only gets a new session. */
+export function verifyBearer(header: string): JWTPayload | false {
+  const payload = verifyJWT(header.split(" ")[1]);
+  return payload && !payload.type ? payload : false;
+}
+
 export function authCheck(request: Request): JWTPayload | false {
   // Hapi's default Request generic types `headers` as `{}` — the real shape
   // (a Dictionary<string>) only appears if every route declared its own Refs,
@@ -61,8 +67,7 @@ export function authCheck(request: Request): JWTPayload | false {
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
     return false;
   }
-  const token = authHeader.split(" ")[1];
-  return verifyJWT(token);
+  return verifyBearer(authHeader);
 }
 
 // authCheck() alone only proves the JWT is validly signed and unexpired — it
