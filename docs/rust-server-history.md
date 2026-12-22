@@ -760,3 +760,7 @@ that has gone counts toward no ban, Jellyfin's parts are signed and only of the 
 and only a refused login is remembered as one. Node checks folders and links the same way now
 (src/content/library/place.ts), so a request left to it cannot get around the rule. Recorded again: 349
 requests.
+
+First real viewers on 4ff07f7 (2026-12-22, the owner on the mobile web app: Sports, a film, a series, live
+TV: all worked; no errors). `guide_made`: 10,171 channels, 287,317 programmes, 8.3 MB, 2.5 s for the
+first viewer; Rust now makes it ahead, a minute after the start and after each refresh.

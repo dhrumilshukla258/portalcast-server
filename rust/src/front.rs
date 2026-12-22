@@ -337,6 +337,7 @@ async fn serve() -> ExitCode {
             }
         }
     });
+    keep_guide_ready(state.guides.clone(), state.catalog.clone());
     follow_catalog(
         state.catalog.clone(),
         state.discover.clone(),
@@ -474,6 +475,23 @@ fn spawn_upkeep(
 
 /// Keeps the newest catalog snapshot file open while Node's in-memory catalog is on (its
 /// answer stamp then carries a catalog version); without it nothing logs catalog changes.
+/// Makes the TV guide ahead of the first viewer, a minute after the start and whenever Node has stored
+/// a new one: it takes seconds for a big one (`guide_made`).
+fn keep_guide_ready(guides: Arc<crate::guide::Guides>, catalog: Arc<Catalog>) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let (guides, catalog) = (guides.clone(), catalog.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(conn) = catalog.open() {
+                    guides.current(&conn, crate::time::now_ms());
+                }
+            })
+            .await;
+        }
+    });
+}
+
 fn follow_catalog(catalog: Arc<Catalog>, discover: Arc<Discover>, stamps: Arc<Stamps>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(CATALOG_LOOK);
