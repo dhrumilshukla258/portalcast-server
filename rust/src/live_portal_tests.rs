@@ -534,6 +534,7 @@ async fn channels_are_answered_as_node_answers_them() {
     for scenario in all["scenarios"].as_array().unwrap() {
         let head = &scenario["head"];
         let viewer = Viewer::new(&all, head, Duration::ZERO).await;
+        crate::stream_events::away_from_a_new_count().await;
         let (teller, mut told) = follow_events(&viewer.events);
         let mut replay = Replay {
             all: &all,

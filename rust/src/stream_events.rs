@@ -38,6 +38,16 @@ const HEALTHY_TTL_LIVE_MS: u64 = 10 * 60 * 1000;
 /// As much of an error text as Node stores.
 const ERROR_MAX: usize = 300;
 
+/// For the live replays: a channel counts anew when the clock enters the next ten minutes, which must
+/// not happen in the middle of a sequence. Waits those few seconds out.
+#[cfg(test)]
+pub(crate) async fn away_from_a_new_count() {
+    let left = LIVE_ATTEMPT_BUCKET_MS - crate::time::now_ms() % LIVE_ATTEMPT_BUCKET_MS;
+    if left < 8000 {
+        tokio::time::sleep(std::time::Duration::from_millis(left + 1)).await;
+    }
+}
+
 /// What a route answered here records when it refuses a link, as proxy.ts and live.ts do:
 /// nothing for a token that ended by age, and only an unknown one counts toward a ban. Call it with
 /// `Found::Unknown` only once Node does not have the token either; a route that leaves those to Node

@@ -979,6 +979,7 @@ mod tests {
             let ids = made(head, &tokens);
             let mut links = Vec::new();
             let events: Arc<StreamEvents> = Arc::default();
+            crate::stream_events::away_from_a_new_count().await;
             let (teller, mut told) = follow_events(&events);
             let mut pages = head["pages"].clone();
             for step in scenario["steps"].as_array().unwrap() {
