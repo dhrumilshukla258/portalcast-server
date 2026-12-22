@@ -265,3 +265,54 @@ fn the_session_stays_behind_at_another_host() {
     assert!(leaves("http://a.invalid/x", "http://a.invalid:81/y"));
     assert!(leaves("https://a.invalid/x", "http://a.invalid/y"));
 }
+
+/// What a server sends, one piece after the other.
+fn piece(text: &str) -> Value {
+    serde_json::json!({ "b64": crate::crypto::base64(text.as_bytes()) })
+}
+
+/// A file comes in pieces, at the end of a redirect; one that falls silent in the middle ends as an error.
+#[tokio::test]
+async fn a_file_is_read_as_it_comes() {
+    let moved = "HTTP/1.1 302 Found\r\nLocation: /list\r\nContent-Length: 0\r\n\r\n";
+    let head = "HTTP/1.1 200 OK\r\nContent-Encoding: GZIP\r\nContent-Length: 11\r\n\r\nhello";
+    let (mut rest, mut silent) = (piece(" world"), piece(head));
+    rest["wait"] = 50.into();
+    silent["then"] = "nothing".into();
+    let sends = vec![
+        Value::from(vec![piece(moved)]),
+        Value::from(vec![piece(head), rest]),
+        Value::from(vec![silent]),
+    ];
+    let (port, heard) = portal(sends).await;
+    let asked = serde_json::json!({
+        "line": "GET /get?u=ann HTTP/1.1", "headers": [["Accept", "*/*"], ["Host", ""]],
+    });
+    let mut ask = ask_as(&asked);
+    ask.timeout_ms = 300;
+    let on = wire(port, Power::ON);
+    let mut file = on.open(ask.clone()).await.ok().unwrap();
+    assert_eq!((file.status, &*file.coding), (200, "gzip"));
+    let mut text = Vec::new();
+    while let Some(piece) = file.pieces.recv().await {
+        text.push(String::from_utf8(piece.unwrap().to_vec()).unwrap());
+    }
+    assert_eq!(text, ["hello", " world"]);
+    let targets = heard.lock().unwrap().clone();
+    let targets: Vec<_> = targets
+        .iter()
+        .map(|head| head.lines().next().unwrap())
+        .collect();
+    assert_eq!(targets, ["GET /get?u=ann HTTP/1.1", "GET /list HTTP/1.1"]);
+
+    let mut file = on.open(ask.clone()).await.ok().unwrap();
+    assert_eq!(file.pieces.recv().await.unwrap().unwrap(), "hello");
+    let end = file.pieces.recv().await.unwrap().unwrap_err();
+    assert_eq!((end.code, end.status), ("ERR_BAD_RESPONSE", Some(200)));
+    assert!(file.pieces.recv().await.is_none());
+
+    // Off, nothing is asked.
+    let off = wire(port, Power::default()).open(ask).await;
+    assert_eq!(off.err().unwrap().code, "ERR_SWITCHED_OFF");
+    assert_eq!(heard.lock().unwrap().len(), 3);
+}

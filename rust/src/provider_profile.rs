@@ -20,7 +20,7 @@
 use crate::provider_brake;
 use crate::provider_pace::{Later, Pause, Pauses, locked};
 use crate::provider_wire::Param;
-use crate::settings::js_string;
+use crate::settings::{js_string, js_trim};
 use crate::upstream::{Facts, Place, host_key};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
@@ -60,6 +60,11 @@ pub struct Profile {
     pub https: bool,
     pub username: String,
     pub password: String,
+    /// M3U: the playlist, its guide when it is not the playlist's own, and what to call this player. The
+    /// links hold the account.
+    pub m3u_url: String,
+    pub xmltv_url: String,
+    pub user_agent: String,
     /// False: this install reaches the internet through a proxy, or with certificates of its own
     /// (`upstream::Facts::direct`). It is not asked for from here.
     pub is_direct: bool,
@@ -97,13 +102,24 @@ impl Profile {
 
     /// For the check of addresses.
     pub fn facts(&self) -> Facts {
-        Facts {
-            base: self.direct_url(),
-            provider: Some(Place {
+        let place = |link: &str| {
+            let url = url::Url::parse(link).ok()?;
+            Some(Place {
+                host: host_key(url.host_str()?),
+                port: url.port_or_known_default()?,
+            })
+        };
+        let provider = match self.kind {
+            Kind::M3u => place(&self.m3u_url),
+            _ => Some(Place {
                 host: host_key(&self.hostname),
                 port: self.port.parse().unwrap_or(80),
             }),
-            guide: None,
+        };
+        Facts {
+            base: self.direct_url(),
+            provider,
+            guide: place(&self.xmltv_url),
             direct: self.is_direct,
             slot: Some(self.slot),
         }
@@ -162,6 +178,10 @@ impl Profile {
             Kind::Xtream => Ok(field(name)?.unwrap_or_default()),
             _ => Ok::<String, String>(String::new()),
         };
+        let of_playlist = |name: &str| match kind {
+            Kind::M3u => Ok(js_trim(&field(name)?.unwrap_or_default()).to_string()),
+            _ => Ok::<String, String>(String::new()),
+        };
         let https = config.get("https").or_else(|| defaults.0.get("https"));
         let profile = Profile {
             id,
@@ -178,6 +198,9 @@ impl Profile {
             https: https.is_some_and(|v| *v == true || *v == "true"),
             username: account("username")?,
             password: account("password")?,
+            m3u_url: of_playlist("m3uUrl")?,
+            xmltv_url: of_playlist("xmltvUrl")?,
+            user_agent: of_playlist("userAgent")?,
             is_direct,
         };
         if is_portal && profile.mac.trim().is_empty() {

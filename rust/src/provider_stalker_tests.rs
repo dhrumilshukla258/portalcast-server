@@ -55,6 +55,11 @@ impl TestClock {
         }
     }
 
+    /// Lets `ms` pass without waking anybody.
+    pub(crate) fn skip(&self, ms: u64) {
+        self.now.fetch_add(ms, Ordering::SeqCst);
+    }
+
     /// Lets `ms` pass, one wake-up after the other.
     pub(crate) async fn pass(&self, ms: u64) {
         let end = self.now() + ms;
@@ -310,6 +315,9 @@ pub(crate) fn profile_of(changes: &Value, slot: u64) -> Profile {
         https: changes["https"] == true,
         username: text("username").unwrap_or("ann".into()),
         password: text("password").unwrap_or("word".into()),
+        m3u_url: text("m3uUrl").unwrap_or_default(),
+        xmltv_url: text("xmltvUrl").unwrap_or_default(),
+        user_agent: text("userAgent").unwrap_or_default(),
         is_direct: true,
     }
 }

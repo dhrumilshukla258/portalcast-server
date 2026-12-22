@@ -62,7 +62,7 @@ const KEPT_MS: u64 = 6 * 3600 * 1000;
 const PAGE_MS: u64 = 60_000;
 const PICKED_MS: u64 = 10_000;
 /// Titles on a page.
-const PAGE: f64 = 14.0;
+pub(crate) const PAGE: f64 = 14.0;
 /// A longer list is read on a thread of its own.
 const LONG: usize = 1 << 20;
 
@@ -70,13 +70,13 @@ const LONG: usize = 1 << 20;
 /// `movieId` comes back in the form it was given.
 #[derive(Clone, Default)]
 pub struct TitleAsk {
-    category: Option<String>,
-    page: Option<String>,
-    movie: Option<String>,
-    season: Option<String>,
-    episode: Option<String>,
-    search: Option<String>,
-    sort: Option<String>,
+    pub(crate) category: Option<String>,
+    pub(crate) page: Option<String>,
+    pub(crate) movie: Option<String>,
+    pub(crate) season: Option<String>,
+    pub(crate) episode: Option<String>,
+    pub(crate) search: Option<String>,
+    pub(crate) sort: Option<String>,
 }
 
 impl TitleAsk {
@@ -95,7 +95,7 @@ impl TitleAsk {
     }
 
     /// With the provider's own ids.
-    fn own(mut self, slot: u64) -> TitleAsk {
+    pub(crate) fn own(mut self, slot: u64) -> TitleAsk {
         for written in [
             &mut self.category,
             &mut self.movie,
@@ -992,7 +992,7 @@ impl Account {
 }
 
 /// An answer with its ids in the profile's range: the one it was asked with, whatever was saved since.
-fn given(slot: u64, json: String) -> Given {
+pub(crate) fn given(slot: u64, json: String) -> Given {
     let json = scoped_answer(json.into(), slot);
     Given { json, slot }
 }
@@ -1067,13 +1067,13 @@ fn param_of(value: Js<'_>) -> Result<Param, Trouble> {
 }
 
 /// `{js: {total_items, max_page_items, data}}`.
-fn page_of(total: usize, on_page: usize, data: &[String]) -> String {
+pub(crate) fn page_of(total: usize, on_page: usize, data: &[String]) -> String {
     let data = data.join(",");
     format!("{{\"js\":{{\"total_items\":{total},\"max_page_items\":{on_page},\"data\":[{data}]}}}}")
 }
 
 /// Which of `len` entries are on `page` (from 1; none, "" and 0 are 1).
-fn slice_of(len: usize, page: Js<'_>) -> Range<usize> {
+pub(crate) fn slice_of(len: usize, page: Js<'_>) -> Range<usize> {
     let page = if is_true(page) { as_number(page) } else { 1.0 };
     let start = (page - 1.0) * PAGE;
     slice(len, start, start + PAGE)
@@ -1280,7 +1280,7 @@ fn picked(
 }
 
 /// What a name sorts by; the characters channel_order.rs doesn't know are left out.
-fn key_of_name(name: &str) -> Box<[u8]> {
+pub(crate) fn key_of_name(name: &str) -> Box<[u8]> {
     if let Some(key) = sort_key(name) {
         return key;
     }

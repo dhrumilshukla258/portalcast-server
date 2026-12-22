@@ -5,6 +5,8 @@
 //!
 //! A connection is kept for the next request when its answer was read to the end. One that the other
 //! side had closed meanwhile is replaced once, at once.
+//!
+//! `get` gives the answer whole; `open` gives it as it begins, for a file that is read piece by piece.
 
 #![allow(dead_code)] // wired by the lead
 
@@ -39,6 +41,34 @@ pub struct Answer {
     pub status: u16,
     pub headers: HeaderMap,
     pub body: Vec<u8>,
+}
+
+/// An answer that has begun. Dropped before its end, it closes the connection.
+pub struct Begun {
+    pub status: u16,
+    pub headers: HeaderMap,
+    body: Incoming,
+    connection: Connection,
+}
+
+impl Begun {
+    /// The next piece of the body; None: that was all. `limit`: for silence.
+    pub async fn piece(&mut self, limit: Duration) -> Result<Option<Bytes>, Failed> {
+        loop {
+            let Ok(frame) = timeout(limit, self.body.frame()).await else {
+                return Err(Failed::Timeout("silent body"));
+            };
+            match frame {
+                None => return Ok(None),
+                Some(Err(_)) => return Err(Failed::Closed),
+                Some(Ok(frame)) => {
+                    if let Ok(data) = frame.into_data() {
+                        return Ok(Some(data));
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Why there is none, and the status when it had begun.
@@ -163,24 +193,70 @@ impl Client {
         limit: Duration,
         max_body: usize,
     ) -> Result<Answer, NoAnswer> {
+        let begun = self.open(url, head, (reach, facts), limit).await?;
+        self.whole(begun, limit, max_body).await
+    }
+
+    /// The same up to where the answer's body begins.
+    pub async fn open(
+        &self,
+        url: &Url,
+        head: &[u8],
+        (reach, facts): (Reach, &Facts),
+        limit: Duration,
+    ) -> Result<Begun, NoAnswer> {
         if !url.username().is_empty() || url.password().is_some() {
             return Err(Failed::Address("account").into());
         }
         let place = place_of(url)?;
         let allowed = self.resolver.allowed(url, reach, facts).await?;
         if let Some(kept) = self.take(&place, &allowed) {
-            match self.exchange(kept, head, limit, max_body).await {
-                Ok(answer) => return Ok(answer),
+            match begin(kept, head, limit).await {
+                Ok(begun) => return Ok(begun),
                 Err(Lost::Closed) => {}
                 Err(Lost::For(failed)) => return Err(failed),
             }
         }
         let connection = self.connect(&place, &allowed).await?;
-        let got = self.exchange(connection, head, limit, max_body).await;
+        let got = begin(connection, head, limit).await;
         got.map_err(|lost| match lost {
             Lost::Closed => Failed::Closed.into(),
             Lost::For(failed) => failed,
         })
+    }
+
+    /// The rest of an answer.
+    pub async fn whole(
+        &self,
+        mut begun: Begun,
+        limit: Duration,
+        max_body: usize,
+    ) -> Result<Answer, NoAnswer> {
+        let mut body = Vec::new();
+        let status = Some(begun.status);
+        while let Some(piece) = begun
+            .piece(limit)
+            .await
+            .map_err(|why| NoAnswer { why, status })?
+        {
+            if body.len() + piece.len() > max_body {
+                let why = Failed::Closed;
+                return Err(NoAnswer { why, status });
+            }
+            body.extend_from_slice(&piece);
+        }
+        let (status, headers) = (begun.status, std::mem::take(&mut begun.headers));
+        self.done(begun);
+        Ok(Answer {
+            status,
+            headers,
+            body,
+        })
+    }
+
+    /// An answer was read to its end: its connection is there for the next request.
+    pub fn done(&self, begun: Begun) {
+        self.keep(begun.connection);
     }
 
     fn take(&self, place: &Place, allowed: &[IpAddr]) -> Option<Connection> {
@@ -202,45 +278,6 @@ impl Client {
             kept.remove(0);
         }
         kept.push(connection);
-    }
-
-    async fn exchange(
-        &self,
-        mut connection: Connection,
-        head: &[u8],
-        limit: Duration,
-        max_body: usize,
-    ) -> Result<Answer, Lost> {
-        let is_ready = timeout(Duration::from_secs(1), connection.sender.ready()).await;
-        if !matches!(is_ready, Ok(Ok(()))) {
-            return Err(Lost::Closed);
-        }
-        *locked(&connection.next) = head.to_vec();
-        // Only its end is looked at: `Exact` sends the other.
-        let request = Request::builder().header(HOST, "-").body(Empty::new());
-        let request = request.map_err(|_| Lost::For(Failed::Http.into()))?;
-        let answer = timeout(limit, connection.sender.send_request(request)).await;
-        let answer = match answer {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(error)) if error.is_parse() => return Err(Lost::For(Failed::Http.into())),
-            Ok(Err(_)) => return Err(Lost::Closed),
-            Err(_) => return Err(Lost::For(Failed::Timeout("first byte").into())),
-        };
-        let (parts, body) = answer.into_parts();
-        let status = parts.status.as_u16();
-        let body = match read_whole(body, limit, max_body).await {
-            Ok(body) => body,
-            Err(why) => {
-                let status = Some(status);
-                return Err(Lost::For(NoAnswer { why, status }));
-            }
-        };
-        self.keep(connection);
-        Ok(Answer {
-            status,
-            headers: parts.headers,
-            body,
-        })
     }
 
     async fn connect(&self, place: &Place, allowed: &[IpAddr]) -> Result<Connection, Failed> {
@@ -279,6 +316,32 @@ impl Client {
     }
 }
 
+/// Sends `head` and waits for an answer to begin.
+async fn begin(mut connection: Connection, head: &[u8], limit: Duration) -> Result<Begun, Lost> {
+    let is_ready = timeout(Duration::from_secs(1), connection.sender.ready()).await;
+    if !matches!(is_ready, Ok(Ok(()))) {
+        return Err(Lost::Closed);
+    }
+    *locked(&connection.next) = head.to_vec();
+    // Only its end is looked at: `Exact` sends the other.
+    let request = Request::builder().header(HOST, "-").body(Empty::new());
+    let request = request.map_err(|_| Lost::For(Failed::Http.into()))?;
+    let answer = timeout(limit, connection.sender.send_request(request)).await;
+    let answer = match answer {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(error)) if error.is_parse() => return Err(Lost::For(Failed::Http.into())),
+        Ok(Err(_)) => return Err(Lost::Closed),
+        Err(_) => return Err(Lost::For(Failed::Timeout("first byte").into())),
+    };
+    let (parts, body) = answer.into_parts();
+    Ok(Begun {
+        status: parts.status.as_u16(),
+        headers: parts.headers,
+        body,
+        connection,
+    })
+}
+
 fn place_of(url: &Url) -> Result<Place, Failed> {
     let https = match url.scheme() {
         "http" => false,
@@ -314,29 +377,4 @@ where
         since: Instant::now(),
         _task: Running(task.abort_handle()),
     })
-}
-
-async fn read_whole(
-    mut body: Incoming,
-    limit: Duration,
-    max_body: usize,
-) -> Result<Vec<u8>, Failed> {
-    let mut bytes = Vec::new();
-    loop {
-        let Ok(frame) = timeout(limit, body.frame()).await else {
-            return Err(Failed::Timeout("silent body"));
-        };
-        match frame {
-            None => return Ok(bytes),
-            Some(Err(_)) => return Err(Failed::Closed),
-            Some(Ok(frame)) => {
-                if let Ok(data) = frame.into_data() {
-                    if bytes.len() + data.len() > max_body {
-                        return Err(Failed::Closed);
-                    }
-                    bytes.extend_from_slice(&data);
-                }
-            }
-        }
-    }
 }

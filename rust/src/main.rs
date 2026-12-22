@@ -81,6 +81,7 @@ mod provider_downloads;
 mod provider_http;
 mod provider_ids;
 mod provider_json;
+mod provider_m3u;
 mod provider_m3u_parse;
 mod provider_pace;
 mod provider_profile;

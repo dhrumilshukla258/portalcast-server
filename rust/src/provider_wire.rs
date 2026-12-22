@@ -14,6 +14,7 @@
 //!   portal had closed meanwhile is replaced at once; Node waits a second there.
 //! - Nothing here unpacks `br`. An answer packed so is `PACKED_AS_BR`: whoever asked says what then, for
 //!   not every request may go out twice.
+//! - A file is read as it comes (`Downloads`): a playlist or a guide can be hundreds of MB.
 //! - `Trouble` never holds an address, a command or a token: it may be logged.
 //!
 //! Unlike Node: a connection reset inside a body is not tried again (Node tells it from a closed one).
@@ -21,13 +22,15 @@
 #![allow(dead_code)] // wired by the lead
 
 use crate::provider_brake::Failure;
-use crate::provider_http::{Answer, Client, NoAnswer};
+use crate::provider_http::{Answer, Begun, Client, NoAnswer};
 use crate::provider_pace::{KnobsNow, Later};
 use crate::upstream::{Facts, Failed, Reach};
+use bytes::Bytes;
 use hyper::header::{self, HeaderMap, HeaderName};
 use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::mpsc;
 use tokio::time::timeout;
 use url::Url;
 
@@ -329,6 +332,19 @@ pub trait Wire: Send + Sync {
     fn send(&self, ask: WireAsk) -> Later<Result<Reply, Broken>>;
 }
 
+/// A file as it comes, whatever the answer's status.
+pub struct Download {
+    pub status: u16,
+    /// `Content-Encoding`, in lower case.
+    pub coding: String,
+    pub pieces: mpsc::Receiver<Result<Bytes, Broken>>,
+}
+
+pub trait Downloads: Send + Sync {
+    /// `timeout_ms` of the question is for silence, until the answer and in the middle of the file.
+    fn open(&self, ask: WireAsk) -> Later<Result<Download, Broken>>;
+}
+
 /// Whether requests may leave. Off, but for the start-up value that also makes stalker.ts refuse to ask
 /// (Node is started with this process's environment): never both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -338,6 +354,11 @@ impl Power {
     /// `PORTALCAST_PROVIDER=rust`.
     pub fn at_start() -> Power {
         Power(std::env::var("PORTALCAST_PROVIDER").is_ok_and(|value| value == "rust"))
+    }
+
+    /// `PORTALCAST_M3U=rust`: playlists have no session, so they move apart from the others.
+    pub fn for_playlists() -> Power {
+        Power(std::env::var("PORTALCAST_M3U").is_ok_and(|value| value == "rust"))
     }
 
     pub fn is_on(self) -> bool {
@@ -371,8 +392,14 @@ impl HttpWire {
         read(answer.map_err(|_| TOO_SLOW)??).await
     }
 
-    /// The answer at the end of the redirects.
     async fn follow(&self, ask: &WireAsk, limit: Duration) -> Result<Answer, Broken> {
+        let begun = self.open_last(ask, limit).await?;
+        let whole = self.client.whole(begun, limit, MAX_BODY).await;
+        whole.map_err(no_answer)
+    }
+
+    /// The answer at the end of the redirects.
+    async fn open_last(&self, ask: &WireAsk, limit: Duration) -> Result<Begun, Broken> {
         let mut url = Url::parse(&ask.url).map_err(|_| broken(Failed::Address("text")))?;
         let mut target = target_of(&ask.url, &url);
         let mut headers = ask.headers.clone();
@@ -383,11 +410,16 @@ impl HttpWire {
             let head = head_of(&target, &url, &headers);
             let head = head.ok_or(Broken::new("ERR_INVALID_CHAR", false, false))?;
             let where_to = (reach, &*ask.facts);
-            let got = self.client.get(&url, &head, where_to, limit, MAX_BODY);
-            let got = got.await.map_err(no_answer)?;
-            let Some(next) = next_address(&got, &url)? else {
+            let got = self.client.open(&url, &head, where_to, limit).await;
+            let got = got.map_err(no_answer)?;
+            if !(300..400).contains(&got.status) {
+                return Ok(got);
+            }
+            let Some(next) = next_address(&got.headers, &url)? else {
                 return Ok(got);
             };
+            let rest = self.client.whole(got, limit, MAX_BODY).await;
+            rest.map_err(no_answer)?;
             if leaves(&url, &next) {
                 headers.retain(|(name, _)| !matches!(*name, "Authorization" | "Cookie"));
             }
@@ -398,13 +430,60 @@ impl HttpWire {
     }
 }
 
+impl HttpWire {
+    async fn download(self, ask: WireAsk) -> Result<Download, Broken> {
+        let limit = Duration::from_millis(ask.timeout_ms);
+        let mut begun = self.open_last(&ask, limit).await?;
+        let (status, coding) = (begun.status, coding_of(&begun.headers));
+        let (pipe, pieces) = mpsc::channel(8);
+        tokio::spawn(async move {
+            loop {
+                let piece = begun.piece(limit).await;
+                let piece = piece.map_err(|why| {
+                    let status = Some(status);
+                    no_answer(NoAnswer { why, status })
+                });
+                let Some(piece) = piece.transpose() else {
+                    self.client.done(begun);
+                    return;
+                };
+                // Nobody reads on, or that was the end.
+                let is_last = piece.is_err();
+                if pipe.send(piece).await.is_err() || is_last {
+                    return;
+                }
+            }
+        });
+        Ok(Download {
+            status,
+            coding,
+            pieces,
+        })
+    }
+
+    /// An outbound proxy or own certificates: from here the provider would see another address.
+    fn may_send(&self, ask: &WireAsk) -> bool {
+        self.power.is_on() && ask.facts.direct
+    }
+}
+
+const SWITCHED_OFF: Broken = Broken::new("ERR_SWITCHED_OFF", false, false);
+
 impl Wire for HttpWire {
     fn send(&self, ask: WireAsk) -> Later<Result<Reply, Broken>> {
-        // An outbound proxy or own certificates: from here the provider would see another address.
-        if !self.power.is_on() || !ask.facts.direct {
-            return Box::pin(async { Err(Broken::new("ERR_SWITCHED_OFF", false, false)) });
+        if !self.may_send(&ask) {
+            return Box::pin(async { Err(SWITCHED_OFF) });
         }
         Box::pin(self.clone().exchange(ask))
+    }
+}
+
+impl Downloads for HttpWire {
+    fn open(&self, ask: WireAsk) -> Later<Result<Download, Broken>> {
+        if !self.may_send(&ask) {
+            return Box::pin(async { Err(SWITCHED_OFF) });
+        }
+        Box::pin(self.clone().download(ask))
     }
 }
 
@@ -421,17 +500,14 @@ fn text_of(headers: &HeaderMap, name: HeaderName) -> Option<String> {
     Some(headers.get(name)?.to_str().ok()?.to_string())
 }
 
-fn coding_of(answer: &Answer) -> String {
-    let coding = text_of(&answer.headers, header::CONTENT_ENCODING);
+fn coding_of(headers: &HeaderMap) -> String {
+    let coding = text_of(headers, header::CONTENT_ENCODING);
     coding.unwrap_or_default().to_lowercase()
 }
 
-/// Where a redirect leads; None: it is the answer.
-fn next_address(got: &Answer, from: &Url) -> Result<Option<Url>, Broken> {
-    if !(300..400).contains(&got.status) {
-        return Ok(None);
-    }
-    let location = got.headers.get(header::LOCATION);
+/// Where an answer of the 300s leads; None: it is the answer.
+fn next_address(headers: &HeaderMap, from: &Url) -> Result<Option<Url>, Broken> {
+    let location = headers.get(header::LOCATION);
     let location = location.map(|l| String::from_utf8_lossy(l.as_bytes()));
     match location {
         Some(location) if !location.is_empty() => {
@@ -463,7 +539,7 @@ fn leaves(from: &Url, to: &Url) -> bool {
 async fn read(answer: Answer) -> Result<Reply, Broken> {
     let status = answer.status;
     let retry_after = text_of(&answer.headers, header::RETRY_AFTER);
-    let coding = coding_of(&answer);
+    let coding = coding_of(&answer.headers);
     // A list of 20 MB takes a while: not on a thread that serves requests.
     let data = tokio::task::spawn_blocking(move || {
         let bytes = unpacked(answer.body, &coding, MAX_BODY)?;
