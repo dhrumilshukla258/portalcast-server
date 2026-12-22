@@ -14,7 +14,6 @@
 //!
 //! The writes take a `&Connection`: the caller holds the transaction (admin_content.rs), so the admin check, the
 //! changes and their order are one step.
-#![allow(dead_code)] // wired by the lead
 
 use crate::catalog_groups::truthy;
 use crate::time::sequelize_date;
@@ -173,7 +172,8 @@ pub fn content_rows(
     let mut out = HashMap::new();
     for chunk in keys.chunks(KEYS_PER_QUERY) {
         let marks = vec!["?"; chunk.len()].join(", ");
-        let sql = format!("SELECT {CONTENT_COLUMNS} FROM content_overrides WHERE item_key IN ({marks})");
+        let sql =
+            format!("SELECT {CONTENT_COLUMNS} FROM content_overrides WHERE item_key IN ({marks})");
         let mut statement = c.prepare(&sql)?;
         let rows = statement.query_map(params_from_iter(chunk.iter()), content_row)?;
         for row in rows {
@@ -220,7 +220,10 @@ pub fn profile(c: &Connection) -> rusqlite::Result<Option<i64>> {
 
 /// What the admin said provider categories hold (overrides.ts categoryHolds): category id to "movie", "series" or
 /// "both". Empty without a profile. None: a key this cannot cut as JavaScript does.
-pub fn holds(c: &Connection, profile: Option<i64>) -> rusqlite::Result<Option<HashMap<String, String>>> {
+pub fn holds(
+    c: &Connection,
+    profile: Option<i64>,
+) -> rusqlite::Result<Option<HashMap<String, String>>> {
     let mut out = HashMap::new();
     let Some(p) = profile else {
         return Ok(Some(out));
@@ -608,7 +611,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             left,
-            vec![("movie_2".into(), None, None), ("movie_3".into(), None, None)]
+            vec![
+                ("movie_2".into(), None, None),
+                ("movie_3".into(), None, None)
+            ]
         );
     }
 

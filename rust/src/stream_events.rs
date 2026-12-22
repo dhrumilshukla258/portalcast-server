@@ -1,6 +1,6 @@
 //! What Rust tells Node about the streams it serves itself: "Now watching" (StreamTracker.ts) and
-//! which streams played or failed (StreamFailures.ts). Both stay in Node: the admin pages, the
-//! scanner and auto-hide read them there. And the security events of a refused stream link.
+//! which streams played or failed (StreamFailures.ts); the latter are written here instead when Rust
+//! keeps the broken streams (failure_rows.rs). And the security events of a refused stream link.
 //!
 //! `POST /__front/stream-events {seq, touches, results}` (src/infra/streamTokenOwner.ts). Touches go every
 //! 2 s, one per session however many parts it asked for; results at once. A batch is sent again,
@@ -12,6 +12,7 @@
 //! An attempt that played is remembered here as in Node, so a film's parts cost one message, not
 //! one each. No provider address goes out in an error text: only its host is sent.
 
+use crate::failure_rows::Rows;
 use crate::security::Event;
 use crate::stream_tokens::{Entry, Found, ItemType, Kind, Token, meta_json};
 use crate::watching::Watching;
@@ -85,11 +86,37 @@ struct Waiting {
     seq: u64,
 }
 
+impl Waiting {
+    /// Whether this is new of the attempt: it plays for the first time in a while, or it failed. Once a film
+    /// played, a part of it that fails says nothing.
+    fn is_news(&mut self, attempt: &str, is_live: bool, is_ok: bool, now: u64) -> bool {
+        let has_played = self.healthy.get(attempt).is_some_and(|until| *until > now);
+        if is_ok {
+            let ttl = if is_live {
+                HEALTHY_TTL_LIVE_MS
+            } else {
+                HEALTHY_TTL_VOD_MS
+            };
+            if !has_played {
+                self.healthy.insert(attempt.to_string(), now + ttl);
+            }
+            return !has_played;
+        }
+        if has_played && !is_live {
+            return false;
+        }
+        self.healthy.remove(attempt);
+        true
+    }
+}
+
 #[derive(Default)]
 pub struct StreamEvents {
     waiting: Mutex<Waiting>,
     /// "Now watching", when it is kept here (admin_desk.rs); Node hears of each touch all the same.
     pub watching: OnceLock<Arc<Watching>>,
+    /// Where what played and failed is written, when that is Rust's; else Node is told.
+    pub rows: OnceLock<Rows>,
     wake: Notify,
 }
 
@@ -192,23 +219,33 @@ impl StreamEvents {
         waiting.touches.insert(session, touch);
     }
 
+    /// What Node says of a stream it serves itself, `{ok, attempt, meta, status, error, host}`, when the rows are
+    /// written here. False: they are not, or it is no such message.
+    pub fn told_by_node(&self, result: Value, now: u64) -> bool {
+        let Some(rows) = self.rows.get() else {
+            return false;
+        };
+        let (Some(attempt), Some(is_ok)) = (result["attempt"].as_str(), result["ok"].as_bool())
+        else {
+            return false;
+        };
+        let is_live = result["meta"]["itemType"] == "live";
+        if self.waiting().is_news(attempt, is_live, is_ok, now) {
+            rows.tell(result);
+        }
+        true
+    }
+
     /// recordSuccess: bytes of the stream are flowing.
     pub fn succeeded(&self, token: &Token, entry: &Entry, now: u64) {
         if !is_counted(entry) {
             return;
         }
         let attempt = attempt_key(token, entry, now);
-        let mut waiting = self.waiting();
-        if waiting.healthy.get(&attempt).is_some_and(|t| *t > now) {
-            return;
+        let is_live = entry.meta.item_type == Some(ItemType::Live);
+        if self.waiting().is_news(&attempt, is_live, true, now) {
+            self.result(&attempt, token, entry, serde_json::json!({ "ok": true }));
         }
-        let ttl = if entry.meta.item_type == Some(ItemType::Live) {
-            HEALTHY_TTL_LIVE_MS
-        } else {
-            HEALTHY_TTL_VOD_MS
-        };
-        waiting.healthy.insert(attempt, now + ttl);
-        self.result(waiting, token, entry, serde_json::json!({ "ok": true }));
     }
 
     /// recordFailure. `status`: the provider's; `address`: what was asked (only its host is sent).
@@ -225,30 +262,28 @@ impl StreamEvents {
             return;
         }
         let attempt = attempt_key(token, entry, now);
-        let mut waiting = self.waiting();
-        let played = waiting.healthy.get(&attempt).is_some_and(|t| *t > now);
-        if played && entry.meta.item_type != Some(ItemType::Live) {
+        let is_live = entry.meta.item_type == Some(ItemType::Live);
+        if !self.waiting().is_news(&attempt, is_live, false, now) {
             return;
         }
-        waiting.healthy.remove(&attempt);
         let failure = serde_json::json!({
             "ok": false,
             "status": status,
             "error": without_addresses(error),
             "host": address.and_then(host_of),
         });
-        self.result(waiting, token, entry, failure);
+        self.result(&attempt, token, entry, failure);
     }
 
-    fn result(
-        &self,
-        mut waiting: MutexGuard<'_, Waiting>,
-        token: &Token,
-        entry: &Entry,
-        mut result: Value,
-    ) {
+    fn result(&self, attempt: &str, token: &Token, entry: &Entry, mut result: Value) {
         result["token"] = token.hex().into();
         result["meta"] = Value::Object(meta_json(&entry.meta, entry.attempt_id(token)));
+        if let Some(rows) = self.rows.get() {
+            result["attempt"] = attempt.into();
+            rows.tell(result);
+            return;
+        }
+        let mut waiting = self.waiting();
         if waiting.results.len() >= RESULTS_MAX {
             waiting.results.pop_front();
             waiting.dropped += 1;
@@ -438,6 +473,38 @@ mod tests {
         assert_eq!(message["touches"].as_array().unwrap().len(), 1);
         assert_eq!(message["touches"][0]["meta"]["label"], "A film");
         assert_eq!(message["touches"][0]["meta"]["kind"], "movie");
+    }
+
+    #[test]
+    fn what_failed_is_written_here_when_that_is_rusts() {
+        let events = StreamEvents::default();
+        let node = serde_json::json!({ "ok": true, "attempt": "n1", "meta": { "itemType": "movie", "itemId": "9" } });
+        assert!(!events.told_by_node(node.clone(), 0), "Node writes them");
+        let (rows, mut next) = Rows::for_tests(true);
+        assert!(events.rows.set(rows).is_ok());
+        let (token, entry) = stream(ItemType::Movie);
+        let address = Some("http://cdn.invalid/user/pass/1");
+        events.failed(&token, &entry, Some(404), "gone", address, 100);
+        let said = next().unwrap();
+        assert_eq!(
+            said,
+            format!(
+                "failed 7 Some(404) gone Some(\"cdn.invalid\") away=true {}",
+                token.hex()
+            )
+        );
+        events.succeeded(&token, &entry, 200);
+        assert_eq!(next().as_deref(), Some("played 7"));
+        // Node's own streams: one memory of what played, for both programs.
+        assert!(events.told_by_node(node.clone(), 0));
+        assert!(events.told_by_node(node.clone(), 1));
+        assert_eq!(next().as_deref(), Some("played 9"));
+        let mut late = node;
+        late["ok"] = false.into();
+        assert!(events.told_by_node(late, 2));
+        assert_eq!(next(), None, "it played");
+        assert!(!events.told_by_node(serde_json::json!({ "ok": true }), 3));
+        assert!(events.take().is_none(), "Node hears of none");
     }
 
     #[test]

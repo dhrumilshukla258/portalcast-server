@@ -26,6 +26,8 @@ import { mediaInfoWrittenByFront } from "@/content/mediaInfo";
 import { forgetSubtitleKeys } from "@/content/subtitleKeys";
 import { forgetOpenSubtitlesSession } from "@/content/opensubtitles";
 import { sendAnswerStampNow } from "@/infra/answerStamp";
+import { overridesWrittenByFront } from "@/content/overrides";
+import { clearDiscoverCache } from "@/services/discoverCache";
 import { User } from "@/models/User";
 import { socketService } from "@/services/SocketService";
 import { loadSettings, settingDef } from "@/config/settings";
@@ -56,6 +58,20 @@ export function registerViewerSync(server: Server): void {
       const key = (request.payload as any)?.key;
       if (typeof key !== "string" || !settingDef(key)) return h.response({ error: "Unknown setting" }).code(400);
       await loadSettings(key);
+      return { ok: true };
+    },
+  });
+  // The front door hid a broken film or showed one again (rust/src/failure_rows.rs); answered once the lists' versions moved.
+  server.route({
+    method: "POST",
+    path: "/__front/overrides-changed",
+    handler: async (request, h) => {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      overridesWrittenByFront();
+      clearDiscoverCache();
+      await sendAnswerStampNow();
       return { ok: true };
     },
   });

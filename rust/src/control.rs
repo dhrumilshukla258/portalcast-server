@@ -30,6 +30,7 @@
 //!   GET  /figures/health    whether the portal is there (admin_desk.rs)       -> {iptv, since, checkedAt}
 //!   POST /figures/noted     {counts, portalAnsweredAt, portalFailedAt, touches}: what Node asked and streamed itself -> 204
 //!   (these two: 404 when Node keeps the figures itself)
+//!   POST /failures/told     {ok, attempt, meta, status, error, host}: a stream Node serves itself played or failed (failure_rows.rs) -> 204; 404 when Node writes these rows
 //!   POST /mail/send         {kind: "test", to} waits for the mail server -> {ok: true} or {ok: false, error}; {kind: "approved" | "approval", name, email} -> {ok: true} (mail.rs)
 //!   /jobs/hello, /jobs/list, /jobs/turn, /jobs/done, /jobs/run   the nightly jobs and the one queue (jobs.rs)
 
@@ -81,6 +82,8 @@ pub struct Control {
     pub online_lists: Option<Arc<crate::online_lists::OnlineLists>>,
     /// The nightly jobs, when they run here.
     pub jobs: Option<Arc<crate::jobs::Jobs>>,
+    /// What streams did (stream_events.rs).
+    pub events: Arc<crate::stream_events::StreamEvents>,
     /// Admin's figures, when they are kept here.
     pub figures: Option<Arc<crate::admin_desk::FiguresHere>>,
 }
@@ -475,6 +478,19 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
             };
             figures.noted(&message);
             status(StatusCode::NO_CONTENT)
+        }
+        (Method::POST, "/failures/told") => {
+            if control.events.rows.get().is_none() {
+                return status(StatusCode::NOT_FOUND);
+            }
+            let Some(result) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            if control.events.told_by_node(result, crate::time::now_ms()) {
+                status(StatusCode::NO_CONTENT)
+            } else {
+                status(StatusCode::BAD_REQUEST)
+            }
         }
         (Method::POST, "/mail/send") => {
             let Some(message) = read_json(request).await else {

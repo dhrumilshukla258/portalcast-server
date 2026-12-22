@@ -46,7 +46,7 @@ client --> Rust (public port) --> areas Rust answers
 
 ### Ways back
 
-- **One area:** `RUST_LEAVE=<area,...>` in the service's environment leaves it to Node at the next start. Areas: `tokens`, `relays`, `playlists`, `live`, `portal-live`, `channels`, `links`, `titles`, `small`, `library`, `subtitles`, `sockets`, `jobs`, `imdb`, `online`, `accounts`, `settings`, `users`, `figures` (what each covers: the table below).
+- **One area:** `RUST_LEAVE=<area,...>` in the service's environment leaves it to Node at the next start. Areas: `tokens`, `relays`, `playlists`, `live`, `portal-live`, `channels`, `links`, `titles`, `small`, `library`, `subtitles`, `sockets`, `jobs`, `imdb`, `online`, `accounts`, `settings`, `users`, `content`, `failures`, `figures` (what each covers: the table below).
 - **No Rust at all:** `command: ["node", "dist/server.js"]` in the compose service.
 - **Previous image:** note the running image's digest before a deploy and put it back in the `image:` line.
 - Rust's database changes are additive (tables, columns, indexes); the previous image runs on them unchanged.
@@ -150,6 +150,8 @@ true now; update it in place and add the step to the history.
 | Sign-up, forgotten and new password, the first set-up, the admin password sign-in, and all mail: our own SMTP client, no crate. Node asks for the letters it needs (`POST /mail/send`) and hears of the setting the set-up saves (`POST /__front/setting-saved`). `RUST_LEAVE=accounts` leaves all of it to Node | accounts_write.rs, mail.rs (Node: src/auth/email.ts) |
 | Admin › Settings (every setting, the test mail), the jobs of both programs, the set-up guide, Admin › Security. A saved setting counts in both programs before the answer goes out (`POST /__front/setting-saved`); Node lists and starts its own jobs when asked (`/__front/jobs-list`, `/__front/jobs-run`). `RUST_LEAVE=settings`, or a variable the page shows that is only in Node's `.env` file, leaves it to Node | admin_desk.rs (which area is on, what follows an answer), admin.rs, admin_settings.rs, setting_list.in (the list of settings), admin_security.rs |
 | Admin › Users. `RUST_LEAVE=users` | admin_users.rs |
+| Admin › Content manager: names, hiding, moves and places of titles and categories. After a change Node drops its copies before the answer goes out (`POST /__front/overrides-changed`). `RUST_LEAVE=content` | admin_content.rs, override_store.rs |
+| Broken streams: every stream that played or failed, hiding a film the provider says is gone, Admin's list with its test. One writer: on where the provider is Rust's (`PORTALCAST_PROVIDER` and `PORTALCAST_M3U`), and Node then passes on what its own streams did (`POST /failures/told`) and writes none; it hears of a film hidden or shown (`POST /__front/overrides-changed`). A row with an odd value: Node answers. `RUST_LEAVE=failures` | failure_rows.rs, stream_failures.rs, stream_events.rs (Node: src/services/StreamFailures.ts) |
 | Admin's figures: who watches, requests to the outside, the portal's health, the overview, accounts in numbers, and Rust's own lines on the log page. Wired in and **off** unless `PORTALCAST_FIGURES=rust`, which needs `PORTALCAST_PROVIDER`, `PORTALCAST_M3U` and the live connection in Rust (log line `figures_left_to_node`). Node then tells what it streams and asks itself, and asks here for the portal's health. `RUST_LEAVE=figures` | admin_overview.rs, watching.rs, portal_figures.rs, portal_health.rs, log.rs (Node: src/services/figuresFromRust.ts) |
 | Counting: per route, how often Rust answered and how fast, and why it left the rest to Node; one `routes` log line an hour | left_to_node.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
@@ -158,7 +160,7 @@ true now; update it in place and add the step to the history.
 
 - POST /api/auth/: refresh, logout, login, google, jellyfin, device/code, device/poll, device/authorize; signup, forgot-password, reset-password, setup, admin (accounts_write.rs ROUTES)
 - GET /api/user/profile
-- /api/admin/: settings, jobs, setup-guide, security, users; with the figures on: overview, streams, portal-metrics, stats (admin.rs ROUTES)
+- /api/admin/: settings, jobs, setup-guide, security, users, genres, items; stream-failures where the provider is Rust's; with the figures on: overview, streams, portal-metrics, stats (admin.rs ROUTES)
 - GET /api/auth/: google/client-id, jellyfin/enabled, setup/status
 - GET /api/v2/movie-groups, /api/v2/series-groups, /api/v2/groups (cached 600 s; `?all=true` stays with Node)
 - GET /api/v2/discover/: facets, browse, rows, similar, variants, recommendations; /api/v2/people, /people/{id}, /search/people

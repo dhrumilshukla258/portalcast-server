@@ -30,10 +30,13 @@ import { SubtitleChoice } from "../models/SubtitleChoice";
 import { SecurityEvent } from "../models/SecurityEvent";
 import { RefreshToken } from "../models/RefreshToken";
 import { logger } from "../infra/logger";
+import { refuseInTests } from "./refuseInTests";
 
 // The database file and data folder are resolved in infra/paths.ts (shared with uploads,
 // the generated key file and backups).
 export { databasePath };
+
+refuseInTests();
 
 export const sequelize = new Sequelize({
   dialect: "sqlite",

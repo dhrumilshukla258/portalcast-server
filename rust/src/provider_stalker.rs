@@ -656,6 +656,20 @@ impl Stalker {
         let now = session.now();
         session.state().brake.left(now)
     }
+
+    /// Whether it is known to be away or to want quiet: a failed sign-in is waited out, requests are paused, or
+    /// too many failed in a row.
+    pub fn is_away(&self) -> bool {
+        let Some(session) = self.session() else {
+            return true;
+        };
+        let (now, knobs) = (session.now(), (self.parts.knobs)());
+        let is_stopped = {
+            let mut state = session.state();
+            state.brake.left(now).is_some() || state.breaker.is_open(now, &knobs)
+        };
+        is_stopped || self.pace().iter().any(|(_, paused, _)| *paused > 0)
+    }
 }
 
 impl ProviderDoor for Stalker {

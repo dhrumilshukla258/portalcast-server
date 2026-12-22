@@ -258,17 +258,41 @@ async fn serve() -> ExitCode {
     let lists = lists_kept_here(&security, provider.as_ref(), asks, &calls);
     let jobs = start_jobs(&security, &stamps, &images, &calls);
     let fetched = start_online(&security, &online, &sports);
-    let figures = start_figures(
-        &security,
-        provider
-            .as_ref()
-            .filter(|_| asks.accounts && asks.playlists),
-        live_connection.as_ref(),
-        &catalog,
-    );
+    // Asked from here whatever its kind.
+    let whole = provider.as_ref();
+    let whole = whole.filter(|_| asks.accounts && asks.playlists);
+    let figures = start_figures(&security, whole, live_connection.as_ref(), &catalog);
+    let events: Arc<crate::stream_events::StreamEvents> = Arc::default();
+    let node: crate::admin_desk::Call = {
+        let calls = calls.clone();
+        Arc::new(move |path, message, limit| {
+            let calls = calls.clone();
+            Box::pin(async move { calls.ask(path, message, limit).await })
+        })
+    };
+    // Compares its own catalog versions with Node's and logs where they differ; it writes nothing.
+    let keeper = (env("PORTALCAST_KEEPER").as_deref() == Some("shadow")).then(|| {
+        let database = crate::db::database_path();
+        crate::catalog_keeper::Keeper::shadow(database, stamps.clone(), catalog.clone())
+    });
+    let overrides = Arc::new(crate::failure_rows::Overrides {
+        node: node.clone(),
+        keeper: keeper.clone(),
+    });
+    let failures = whole.filter(|_| security.db().is_some() && !left_to_node("failures"));
+    let failures = failures.map(|provider| {
+        let database = crate::db::database_path();
+        let rows = crate::failure_rows::Rows::start(database, provider.clone(), overrides.clone());
+        let _ = events.rows.set(rows);
+        crate::admin_desk::FailuresHere {
+            provider: provider.clone(),
+            stamps: stamps.clone(),
+            upstream: Arc::default(),
+        }
+    });
+    let writes_failures = failures.is_some();
     let desk = security.db().zip(secret.get().cloned());
     let desk = desk.map(|(db, secret)| {
-        let calls = calls.clone();
         let given = crate::admin_desk::Given {
             db,
             secret,
@@ -278,11 +302,10 @@ async fn serve() -> ExitCode {
             jobs: jobs.clone(),
             settings_changed: settings_changed.clone(),
             built_in_key: built_in_key.clone(),
-            node: Arc::new(move |path, message, limit| {
-                let calls = calls.clone();
-                Box::pin(async move { calls.ask(path, message, limit).await })
-            }),
+            node,
             figures: figures.clone(),
+            overrides,
+            failures,
         };
         let settings = settings_are_known(&security, &crate::admin_settings::variables());
         Desk::new(given, left_to_node, settings)
@@ -290,6 +313,7 @@ async fn serve() -> ExitCode {
     // What this start does itself; Node is told, and does the rest.
     let here = Here {
         figures: figures.is_some(),
+        failures: writes_failures,
         live: live_connection.is_some(),
         jobs: jobs.is_some(),
         imdb: jobs.is_some() && !left_to_node("imdb"),
@@ -314,6 +338,7 @@ async fn serve() -> ExitCode {
         live_connection: live_connection.clone(),
         online_lists: fetched.as_ref().map(|fetched| fetched.lists.clone()),
         jobs: jobs.clone(),
+        events: events.clone(),
         figures: figures.clone(),
     });
     tokio::spawn(sockets.control.serve(control));
@@ -350,11 +375,7 @@ async fn serve() -> ExitCode {
     if let Some(lists) = &lists {
         lists.start();
     }
-    // Compares its own catalog versions with Node's and logs where they differ; it writes nothing.
-    if env("PORTALCAST_KEEPER").as_deref() == Some("shadow") {
-        let database = crate::db::database_path();
-        let keeper =
-            crate::catalog_keeper::Keeper::shadow(database, stamps.clone(), catalog.clone());
+    if let Some(keeper) = keeper {
         tokio::spawn(keeper.run());
     }
     if let Some(fetched) = &fetched {
@@ -362,7 +383,6 @@ async fn serve() -> ExitCode {
     }
     let writer =
         crate::viewer_writes::Writer::new(crate::db::database_path(), stamps.counters.clone());
-    let events: Arc<crate::stream_events::StreamEvents> = Arc::default();
     if let Some(figures) = &figures {
         let _ = events.watching.set(figures.watching.clone());
     }
@@ -1566,7 +1586,7 @@ fn admin_of(user: &serde_json::Value, seen: &Seen) -> Option<crate::admin::Admin
 }
 
 /// Whether the body of a request to an Admin route is one read here: JSON of known, small length, or none.
-fn admin_body_is_read_here(parts: &hyper::http::request::Parts) -> bool {
+fn admin_body_is_read_here(parts: &hyper::http::request::Parts, most: usize) -> bool {
     let h = &parts.headers;
     if h.contains_key(header::TRANSFER_ENCODING) || h.contains_key(header::CONTENT_ENCODING) {
         return false;
@@ -1579,7 +1599,7 @@ fn admin_body_is_read_here(parts: &hyper::http::request::Parts) -> bool {
     let kind = kind.and_then(|kind| kind.split(';').next());
     let is_json = kind.is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"));
     let has_body = matches!(parts.method, hyper::Method::POST | hyper::Method::PUT);
-    length.is_some_and(|n| n == 0 || (has_body && is_json && n <= MAX_ANSWERED_BODY))
+    length.is_some_and(|n| n == 0 || (has_body && is_json && n <= most))
 }
 
 /// An Admin route (admin_desk.rs), for an admin the route gate let through. None: left to Node, with the body as it
@@ -1595,30 +1615,56 @@ async fn admin_answer(
     let route = match area {
         "settings" => "admin settings",
         "users" => "admin users",
+        "failures" => "admin broken streams",
+        "content" => "admin content",
         _ => "admin figures",
     };
     let who = admin_of(user, seen);
-    if !admin_body_is_read_here(parts) {
+    let most = if area == "content" {
+        MAX_CONTENT_BODY
+    } else {
+        MAX_ANSWERED_BODY
+    };
+    if !admin_body_is_read_here(parts, most) {
+        if area == "users" {
+            // Not Node's: it would let the last admin go.
+            let message = "Send JSON, with its length";
+            return Some(sent_away(
+                parts,
+                state,
+                peer,
+                StatusCode::BAD_REQUEST,
+                message,
+            ));
+        }
         state.counts.left(route, "shape");
         return None;
-    };
+    }
     let started = std::time::Instant::now();
     let Ok(read) = std::mem::replace(body, body::empty()).collect().await else {
         let mut response = Response::new(body::empty());
         *response.status_mut() = StatusCode::BAD_REQUEST;
         return Some(response);
     };
+    let read = read.to_bytes();
     let viewer = who.as_ref().and_then(|who| Some(who.user?.to_string()));
     let asked = crate::admin_settings::Asked {
         method: parts.method.clone(),
         path: parts.uri.path().to_string(),
         query: parts.uri.query().map(String::from),
-        body: read.to_bytes(),
+        body: read.clone(),
     };
     let (status, json) = match who {
         Some(who) => desk.answer(area, asked, who).await,
         None => (403, crate::api::error("Forbidden")),
     };
+    if status == crate::stream_failures::NOT_HERE {
+        state.counts.left(route, "odd_value");
+        *body = http_body_util::Full::new(read)
+            .map_err(|never| match never {})
+            .boxed_unsync();
+        return None;
+    }
     let proto = parts.headers.get("x-forwarded-proto");
     let asked = crate::api::Asked {
         method: &parts.method,
@@ -2857,6 +2903,8 @@ fn written(
 /// The largest body a route answered here reads (the sign-in routes' bodies are small); a
 /// bigger one goes to Node untouched.
 const MAX_ANSWERED_BODY: usize = 64 * 1024;
+/// A new order of a category's titles: hapi's own limit.
+const MAX_CONTENT_BODY: usize = 1024 * 1024;
 const ANSWERED: [&str; 8] = [
     "/api/auth/login",
     "/api/auth/device/authorize",
@@ -3666,6 +3714,7 @@ struct Here {
     online: bool,
     lists: bool,
     figures: bool,
+    failures: bool,
 }
 
 fn start_node(
@@ -3693,6 +3742,8 @@ fn start_node(
         .env("PORTALCAST_LISTS", side(here.lists))
         // Who keeps Admin's figures (src/services/figuresFromRust.ts).
         .env("PORTALCAST_FIGURES", side(here.figures))
+        // Who writes the broken streams' rows (src/services/StreamFailures.ts).
+        .env("PORTALCAST_FAILURES", side(here.failures))
         // The program Node may start for a catalog build (setting catalogBuild = rust).
         .envs(
             std::env::current_exe()

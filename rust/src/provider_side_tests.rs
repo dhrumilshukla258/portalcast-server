@@ -239,6 +239,7 @@ async fn playlists_move_alone() {
     let side = side_asking(&folder.database(), asks);
     folder.has(&portal("enc:damaged"));
     assert_eq!(side.switch(false, Value::Null, false).await, Ok(Now::Node));
+    assert!(!side.is_away());
     folder.has(&playlist());
     assert!(side.switch(true, Value::Null, false).await.is_err());
     assert_eq!(side.switch(true, Value::Null, true).await, Ok(Now::M3u));
@@ -247,6 +248,7 @@ async fn playlists_move_alone() {
     assert_eq!(says(&side, "channels").await, DOWN);
     let pace: Value = serde_json::from_str(&says(&side, "pace").await).unwrap();
     assert_eq!(pace["ok"]["signIn"]["why"], "away");
+    assert!(side.is_away());
     assert_eq!(pace["ok"]["guide"], Value::Null);
     assert_eq!(says(&side, "expiry").await, r#"{"ok":null,"slot":3}"#);
     assert_eq!(says(&side, "alive").await, r#"{"ok":false,"slot":0}"#);

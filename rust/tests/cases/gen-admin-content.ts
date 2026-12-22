@@ -91,7 +91,7 @@ const CASES: Case[] = [
   { name: "movies, no categories", ask: "GET /genres?type=movie", world: w({ genres: [], cache: {} }) },
   { name: "channels, renamed, hidden and ordered", ask: "GET /genres?type=channel", world: w({ genre_overrides: [go("p1:channel_1", { display_name: "News", sort_order: 1 }), go("p1:channel_2", { hidden: 1, sort_order: 0 }), go("p1:channel_vcat_9", { virtual: 1, virtual_title: "Own" })] }) },
   { name: "channels of other profiles count too", ask: "GET /genres?type=channel", world: w({ channels: [channel(1, "1", "A", 1), channel(2, "1", "B", 2), channel(3, "1", "C", 3)] }) },
-  { name: "movies, a list in the cache that is no list", ask: "GET /genres?type=movie", world: w({ cache: { vod_streams_10: "text", vod_streams_11: { a: 1 }, vod_streams_12: null } }), left: "Node counts the letters of a text" },
+  { name: "movies, a list in the cache that is no list", ask: "GET /genres?type=movie", world: w({ cache: { vod_streams_10: "text", vod_streams_11: { a: 1 }, vod_streams_12: null } }) },
   { name: "no type", ask: "GET /genres" },
   { name: "another type", ask: "GET /genres?type=episode" },
   { name: "movies, by a viewer", ask: "GET /genres?type=movie", who: "viewer" },

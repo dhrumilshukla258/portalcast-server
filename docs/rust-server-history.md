@@ -942,3 +942,17 @@ proxies must name one and none wider than /8 (Node refuses these too now), nobod
 The settings Rust reads and those Admin shows are one list. A review found that the log let passwords through in JSON,
 in plain words, in percent-encoded addresses and after a quote; both programs clean by the same new rules, and the
 recording covers each. Not compiled or run yet when this was written.
+
+2026-12-22: Broken streams are written and shown by Rust where it asks the provider, both kinds
+(`RUST_LEAVE=failures`): one queue takes what Rust's and Node's streams did, so one side alone writes the rows. A failure
+while the provider is away, paused or refusing says nothing about a title and hides none. The enrichment's log
+lines name their pass as `run` (a field called `pass` is masked as a password). A Node test started by hand without
+a data folder of its own stops before it opens a database. Not compiled or run yet when this was written.
+
+2026-12-22: Admin's content manager is answered by Rust (`RUST_LEAVE=content`). A review of the log's cleaning: long texts
+of many addresses took seconds and held Node's only thread, so a text is cut to 4,000 signs first and every rule looks at a
+place a bounded number of times (a test gives the worst texts 20 ms each). It also covers now: line breaks and
+no-break spaces after a name, lists and objects of secrets, `user:password@host` without a scheme, a space
+in an address's password, doubly encoded names, lists of headers, address objects and class instances. An account
+route whose body has no length is refused instead of passed to Node, which would let the last admin go. A setting that
+does not reach Node is told again half a minute later. Not compiled or run yet when this was written.
