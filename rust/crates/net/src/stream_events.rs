@@ -12,7 +12,6 @@
 //! An attempt that played is remembered here as in Node, so a film's parts cost one message, not
 //! one each. No provider address goes out in an error text: only its host is sent.
 
-use crate::failure_rows::Rows;
 use crate::security::Event;
 use crate::stream_tokens::{Entry, Found, ItemType, Kind, Token, meta_json};
 use crate::watching::Watching;
@@ -110,13 +109,16 @@ impl Waiting {
     }
 }
 
+/// Takes what one stream did: `{ok, attempt, token, meta, status, error, host}` (failure_rows.rs `Rows::tell`).
+pub type Teller = Box<dyn Fn(Value) + Send + Sync>;
+
 #[derive(Default)]
 pub struct StreamEvents {
     waiting: Mutex<Waiting>,
     /// "Now watching", when it is kept here (admin_desk.rs); Node hears of each touch all the same.
     pub watching: OnceLock<Arc<Watching>>,
     /// Where what played and failed is written, when that is Rust's; else Node is told.
-    pub rows: OnceLock<Rows>,
+    pub rows: OnceLock<Teller>,
     wake: Notify,
 }
 
@@ -231,7 +233,7 @@ impl StreamEvents {
         };
         let is_live = result["meta"]["itemType"] == "live";
         if self.waiting().is_news(attempt, is_live, is_ok, now) {
-            rows.tell(result);
+            rows(result);
         }
         true
     }
@@ -280,7 +282,7 @@ impl StreamEvents {
         result["meta"] = Value::Object(meta_json(&entry.meta, entry.attempt_id(token)));
         if let Some(rows) = self.rows.get() {
             result["attempt"] = attempt.into();
-            rows.tell(result);
+            rows(result);
             return;
         }
         let mut waiting = self.waiting();
@@ -480,25 +482,31 @@ mod tests {
         let events = StreamEvents::default();
         let node = serde_json::json!({ "ok": true, "attempt": "n1", "meta": { "itemType": "movie", "itemId": "9" } });
         assert!(!events.told_by_node(node.clone(), 0), "Node writes them");
-        let (rows, mut next) = Rows::for_tests(true);
+        let told: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let seen = told.clone();
+        let rows = Box::new(move |result| seen.lock().unwrap().push(result));
         assert!(events.rows.set(rows).is_ok());
+        let next = || told.lock().unwrap().pop();
         let (token, entry) = stream(ItemType::Movie);
         let address = Some("http://cdn.invalid/user/pass/1");
         events.failed(&token, &entry, Some(404), "gone", address, 100);
         let said = next().unwrap();
-        assert_eq!(
-            said,
-            format!(
-                "failed 7 Some(404) gone Some(\"cdn.invalid\") away=true {}",
-                token.hex()
-            )
-        );
+        assert_eq!(said["ok"], false);
+        assert_eq!(said["attempt"], token.hex());
+        assert_eq!(said["meta"]["itemId"], "7");
+        assert_eq!(said["status"], 404);
+        assert_eq!(said["error"], "gone");
+        assert_eq!(said["host"], "cdn.invalid");
         events.succeeded(&token, &entry, 200);
-        assert_eq!(next().as_deref(), Some("played 7"));
+        let said = next().unwrap();
+        assert_eq!(
+            (&said["ok"], &said["meta"]["itemId"]),
+            (&true.into(), &"7".into())
+        );
         // Node's own streams: one memory of what played, for both programs.
         assert!(events.told_by_node(node.clone(), 0));
         assert!(events.told_by_node(node.clone(), 1));
-        assert_eq!(next().as_deref(), Some("played 9"));
+        assert_eq!(next(), Some(node.clone()));
         let mut late = node;
         late["ok"] = false.into();
         assert!(events.told_by_node(late, 2));

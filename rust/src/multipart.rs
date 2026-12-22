@@ -38,10 +38,12 @@ impl Form {
         field.map(|(_, value)| value.as_str())
     }
 
-    /// The file sent under this name.
-    pub fn file(&self, name: &str) -> Option<&[u8]> {
-        let (its, place) = self.file.as_ref()?;
-        (its == name).then(|| &self.bytes[place.clone()])
+    /// The file sent under this name, without a second copy of it.
+    pub fn into_file(mut self, name: &str) -> Option<Vec<u8>> {
+        let (_, place) = self.file.filter(|(its, _)| its == name)?;
+        self.bytes.truncate(place.end);
+        self.bytes.drain(..place.start);
+        Some(self.bytes)
     }
 }
 
@@ -288,14 +290,14 @@ pub(crate) mod tests {
         ] {
             let form = form(text).await.unwrap();
             assert_eq!(form.field("kind"), Some("poster"));
-            assert_eq!(form.file("file"), Some(content.as_bytes()));
-            assert_eq!(form.file("kind"), None);
             assert_eq!(form.field("file"), None);
+            assert_eq!(form.into_file("file").unwrap(), content.as_bytes());
         }
         let empty = form(file("") + &end()).await.unwrap();
-        assert_eq!(empty.file("file"), Some(&b""[..]));
-        let none = form(kind() + &end()).await.unwrap();
-        assert_eq!(none.file("file"), None);
+        assert_eq!(empty.into_file("file"), Some(Vec::new()));
+        for text in [kind() + &end(), file("x") + &end()] {
+            assert_eq!(form(text).await.unwrap().into_file("kind"), None);
+        }
     }
 
     #[tokio::test]
@@ -317,7 +319,12 @@ pub(crate) mod tests {
             format!("--{B}x\r\n"),
             format!("--{B}"),
             (0..20)
-                .map(|n| part(&format!("Content-Disposition: form-data; name=\"f{n}\""), ""))
+                .map(|n| {
+                    part(
+                        &format!("Content-Disposition: form-data; name=\"f{n}\""),
+                        "",
+                    )
+                })
                 .collect::<String>()
                 + &end(),
         ] {

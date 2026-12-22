@@ -112,7 +112,7 @@ impl Rows {
 
     /// Rows whose results can be looked at.
     #[cfg(test)]
-    pub(crate) fn for_tests(is_away: bool) -> (Rows, impl FnMut() -> Option<String>) {
+    fn for_tests(is_away: bool) -> (Rows, impl FnMut() -> Option<String>) {
         let (send, mut waiting) = mpsc::channel::<Told>(2);
         let rows = Rows {
             send,
@@ -128,5 +128,30 @@ impl Rows {
             })
         };
         (rows, next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What stream_events.rs makes of a stream, and what Node says of its own.
+    #[test]
+    fn a_result_is_a_failure_or_a_success_of_its_title() {
+        let (rows, mut next) = Rows::for_tests(true);
+        let meta = json!({ "kind": "movie", "label": "A film", "itemType": "movie", "itemId": "7", "attemptId": "a1" });
+        rows.tell(json!({
+            "ok": false, "attempt": "a1", "token": "a1", "meta": meta.clone(),
+            "status": 404, "error": "gone", "host": "cdn.invalid",
+        }));
+        let want = "failed 7 Some(404) gone Some(\"cdn.invalid\") away=true a1";
+        assert_eq!(next().as_deref(), Some(want));
+        rows.tell(json!({ "ok": true, "attempt": "a1", "token": "a1", "meta": meta }));
+        assert_eq!(next().as_deref(), Some("played 7"));
+        rows.tell(
+            json!({ "ok": true, "attempt": "n1", "meta": { "itemType": "movie", "itemId": "9" } }),
+        );
+        assert_eq!(next().as_deref(), Some("played 9"));
+        assert_eq!(next(), None);
     }
 }

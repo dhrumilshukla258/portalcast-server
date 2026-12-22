@@ -7,9 +7,11 @@ mod accounts_write;
 mod admin;
 mod admin_content;
 mod admin_desk;
+mod admin_libraries;
 mod admin_overview;
 mod admin_security;
 mod admin_settings;
+mod admin_titles;
 mod admin_users;
 mod answer_version;
 mod auth;
@@ -27,8 +29,10 @@ mod catalog_route;
 mod catalog_search;
 mod catalog_triggers;
 mod channel_list;
+mod channel_logos;
 mod cleanup;
 mod control;
+mod custom_art;
 mod discover_index;
 mod discover_route;
 mod enrich_fixups;
@@ -66,6 +70,7 @@ mod mail;
 mod match_fix;
 mod match_rules;
 mod media_info;
+mod multipart;
 mod online_lists;
 mod override_store;
 mod people_jobs;
@@ -113,7 +118,7 @@ use portalcast_base::{
     access_log, backup, body, catalog_build_json, channel_order, client_ip, crypto, db, env_file,
     home_names, hygiene, integrity, js_json, js_math, left_to_node, local_time, log, md5, password,
     private_address, provider_ids, provider_json, schema, sealed_cmd, secret, setting_list,
-    settings, time, title_clean, web_app,
+    settings, sniff_image, time, title_clean, web_app,
 };
 use portalcast_media::{
     image_cache, image_relay, jellyfin_relay, live, live_portal, local_files, local_images,

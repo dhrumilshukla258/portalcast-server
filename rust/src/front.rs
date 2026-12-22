@@ -282,7 +282,7 @@ async fn serve() -> ExitCode {
     let failures = failures.map(|provider| {
         let database = crate::db::database_path();
         let rows = crate::failure_rows::Rows::start(database, provider.clone(), overrides.clone());
-        let _ = events.rows.set(rows);
+        let _ = events.rows.set(Box::new(move |result| rows.tell(result)));
         crate::admin_desk::FailuresHere {
             provider: provider.clone(),
             stamps: stamps.clone(),
