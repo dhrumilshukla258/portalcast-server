@@ -2,8 +2,8 @@
 // (services/xtreamCache.ts, content/metaEnrichment.ts sweepStaleContent) ask of a made-up provider and leave
 // in the tables, on a temp database with a set clock. Per case: the rows it starts from, then per step every
 // question in its order with its time and answer, and all rows after it. rust/src/list_warm.rs and
-// list_catchup.rs must ask the same and leave the same (list_warm_tests.rs, list_catchup_tests.rs); where they
-// differ on purpose, the case is written there and not here.
+// list_catchup.rs must ask the same and leave the same (list_warm_tests.rs, list_catchup_tests.rs). A case with
+// `differs` is one where Rust does it otherwise on purpose: it says how, and a test of its own checks both.
 // Films and series are warmed one after the other, as Rust does it. Invented data only.
 // Run: npx tsx rust/tests/cases/gen-list-warm.ts
 import fs from "fs";
@@ -50,7 +50,7 @@ type Step =
   | { run: "catch_up"; only?: string[]; gap?: number; portal?: Portal; after?: number }
   | { run: "open"; series: boolean; id: string; portal?: Portal; after?: number };
 interface Row { id: string; type: "movie" | "series"; profileId?: number }
-interface Case { name: string; slot?: number; genres: Row[]; lists?: Record<string, unknown>; portal: Portal; steps: Step[] }
+interface Case { name: string; differs?: string; slot?: number; genres: Row[]; lists?: Record<string, unknown>; portal: Portal; steps: Step[] }
 
 const both = (ids: string[], profileId = 1): Row[] => ids.map((id) => ({ id, type: "movie", profileId }));
 const shelved = (ids: string[], profileId = 1): Row[] => ids.map((id) => ({ id, type: "series", profileId }));
@@ -139,9 +139,22 @@ const CASES: Case[] = [
   },
   {
     name: "the same title on two pages",
+    differs: "Node stores film 3 twice, and the length of its list then agrees with the total; Rust stores it once and looks again",
     genres: both(["10"]),
     portal: { "movies:10": { pages: [films(1, 3), [film(3), film(4)]], total: 5 } },
     steps: [{ run: "films" }, { run: "catch_up" }],
+  },
+  {
+    name: "a category of films and one of series with the same number",
+    differs: "Node takes the films off because the series have a list, and never fills them; Rust keeps the category and fills it",
+    genres: [...both(["12"]), ...shelved(["12"])],
+    lists: { portal_series_source: "native" },
+    portal: { "movies:12": { pages: [], fails: { 1: "down" } }, "series:12": { pages: [[show(5), show(6)]] } },
+    steps: [
+      { run: "films" }, { run: "series" }, { run: "clean" },
+      { run: "films", after: DAY, portal: { "movies:12": { pages: [[film(7), film(5)], [film(6)]] } } }, { run: "series" }, { run: "clean" },
+      { run: "films", after: DAY },
+    ],
   },
   {
     name: "compared: more, fewer, as many",
@@ -349,7 +362,7 @@ async function main() {
       const isCatchUp = step.run === "catch_up";
       steps.push({ ...step, begun, asks: asks.map((a) => ({ ...a, ...("ok" in a ? { ok: JSON.stringify(a.ok) } : {}) })), ...(step.run === "open" ? { answered } : {}), ...(isCatchUp ? { gone } : {}), after: await rows() });
     }
-    out.push({ name: one.name, slot, before, steps });
+    out.push({ name: one.name, ...(one.differs ? { differs: one.differs } : {}), slot, before, steps });
   }
   const file = path.join(here, "list-warm.json");
   fs.writeFileSync(file, JSON.stringify({ iconBase: "http://portal.invalid:8080", cases: out }) + "\n");

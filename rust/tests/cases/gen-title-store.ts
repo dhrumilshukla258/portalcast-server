@@ -101,7 +101,7 @@ const SCENARIOS: Scenario[] = [
     steps: [
       store("movie_1", "Glass Orchard - HD", FULL),
       { do: "shown" },
-      { do: "sql", sql: `UPDATE content_meta SET imdbRating = 8.1, imdbVotes = 1000, rtRating = '91%', metascore = 77, omdbCheckedAt = '${AT}', ratingsCheckedAt = '${AT}', backdropCheckedAt = '${AT}', providerAddedAt = 5, tmdbIdLocked = 500` },
+      { do: "sql", sql: `UPDATE content_meta SET imdbRating = 8.1, imdbVotes = 1000, rtRating = '91%', metascore = 77, omdbCheckedAt = '${AT}', ratingsCheckedAt = '${AT}', backdropCheckedAt = '${AT}', providerAddedAt = 5` },
       store("movie_1", "Glass Orchard - HD", FULL),
       { do: "shown" },
       // The same match, less known about it: nothing that was there is blanked.
@@ -193,6 +193,21 @@ const SCENARIOS: Scenario[] = [
       store("series_1", "Lantern Bay", { ...NONE, year: "2019" }),
       store("movie_1", "Glass Orchard", matched(501)),
       { do: "hide", id: "movie_1", slot: 0 },
+      { do: "shown" },
+    ],
+  },
+  {
+    name: "a match chosen by hand",
+    steps: [
+      store("movie_1", "Glass Orchard", FULL),
+      { ...store("movie_1", "Glass Orchard", matched(900)), do: "hand", pin: 900 },
+      // Late answers of a pass that asked before.
+      store("movie_1", "Glass Orchard", FULL),
+      store("movie_1", "Glass Orchard", NONE),
+      store("movie_1", "Glass Orchard - HD", matched(900)),
+      { ...store("movie_1", "Glass Orchard", matched(901)), do: "hand", pin: 901 },
+      { ...store("movie_1", "Glass Orchard", NONE), do: "hand", pin: null },
+      store("movie_1", "Glass Orchard", FULL),
       { do: "shown" },
     ],
   },
@@ -403,6 +418,7 @@ async function main() {
   const { loadTitleMerges } = await import("../../../src/content/titleMerges");
   const { setActiveSlot } = await import("../../../src/config/profileSlots");
   const { xtreamCache } = await import("../../../src/services/xtreamCache");
+  const { ContentMeta } = await import("../../../src/models/ContentMeta");
   const models: Record<string, any> = {
     content_genres: (await import("../../../src/models/ContentGenre")).ContentGenre,
     content_countries: (await import("../../../src/models/ContentCountry")).ContentCountry,
@@ -426,6 +442,10 @@ async function main() {
   async function take(step: Step): Promise<any> {
     switch (step.do) {
       case "store": await upsertContent(step.id, step.kind, step.name, { ...step.found, tmdbId: step.found.tmdbId ?? undefined }, step.category); return undefined;
+      case "hand": // applyMatch
+        await upsertContent(step.id, step.kind, step.name, { ...step.found, tmdbId: step.found.tmdbId ?? undefined }, step.category, true);
+        await ContentMeta.update({ tmdbIdLocked: step.pin }, { where: { id: step.id } });
+        return undefined;
       case "open":
         if (!step.library) await upsertContent(step.id, step.kind, step.name, { ...step.found, tmdbId: undefined, unanswered: true }, step.category);
         // As the library asks: without a TMDB key there is no answer. A matched title is refused.

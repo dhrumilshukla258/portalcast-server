@@ -77,6 +77,8 @@ interface Scenario {
   emptyRaw?: string; // a stored value as it is
   answers?: Record<string, Ans[]>;
   left?: boolean;
+  // Rust ends it differently on purpose: it keeps the stored guide (End::Kept) where Node stores a fresh one.
+  differs?: boolean;
 }
 
 /** A programme at `from` minutes after the start of the case (in seconds). */
@@ -95,9 +97,15 @@ const SCENARIOS: Scenario[] = [
   { name: "no active profile", channels: chans(["5", "4", "text"]), old: [{ ageMs: HOUR, data: { "5": [prog("Old five", -120, 30)] } }] },
   { name: "odd ids", profile: 2, channels: chans(["0", "007", "4294967294", "4294967295", "-1", "1.5", "10", "2", "1e3"]) },
   { name: "odd answers", profile: 2, channels: chans(["1", "2", "3", "4", "5", "6", "7", "8"]), answers: {
-    "1": [{ ok: { js: null } }], "2": [{ ok: { js: [] } }], "3": [{ ok: {} }], "4": [{ ok: { js: { data: [1] } } }],
+    "2": [{ ok: { js: [] } }], "4": [{ ok: { js: { data: [1] } } }],
     "5": [{ ok: { js: "text guide" } }], "6": [{ ok: { js: [{ id: "x", price: 1.5, big: 12345678901, neg: -2, t: true, n: null, nested: { b: 1, a: [1, { z: 0, y: "é " }] } }] } }],
-    "7": [{ ok: null }, { ok: null }], "8": [{ ok: 5 }] } },
+    "7": [{ ok: null }, { ok: null }] } },
+  // A missing or false `js` is a refusal here (Node stores [] for the channel), and when no channel has
+  // programmes the stored guide stays (Node stores the empty one as fresh).
+  { name: "answers without a guide: refused, the old guide stays", differs: true, profile: 2, channels: chans(["1", "2", "3", "4"]), old: [{ ageMs: HOUR, data: { "1": [prog("Old one", 0)] } }],
+    answers: { "1": [{ ok: { js: null } }], "2": [{ ok: {} }], "3": [{ ok: { js: false } }], "4": [{ ok: 5 }] } },
+  { name: "nothing but empty answers: the old guide stays", differs: true, profile: 2, channels: chans(["1", "2", "3"]), old: [{ ageMs: HOUR, data: { "1": [prog("Old one", 0)] } }],
+    answers: { "1": [{ ok: { js: [] } }], "2": [{ ok: { js: [] } }], "3": [{ ok: { js: [] } }] } },
   { name: "refused once, then answered", profile: 3, channels: chans(["1", "2", "3", "4", "5", "6"]), answers: { "2": [{ failed: 429 }, { ok: guide("Two later") }], "4": ["down", { ok: guide("Four later") }], "5": ["paused", { ok: { js: [] } }] } },
   { name: "refused twice, keeping the old programmes", profile: 3, channels: chans(["1", "2", "3", "4", "5", "6", "7"]),
     old: [{ ageMs: 2 * HOUR, data: { "2": [prog("Ended", -180, 30), prog("Running", -10, 60), prog("Upcoming", 90, 30), prog("Earlier start listed last", 0, 5)], "4": [prog("Four old", 10)], "9": [prog("Not listed", 0)] } }],
@@ -120,7 +128,7 @@ const SCENARIOS: Scenario[] = [
     answers: { "2": [{ ok: { js: [] } }], "3": [{ ok: guide("Three at last") }], "6": [{ ok: { js: [] } }] } },
   { name: "full asks every channel", profile: 3, full: true, recheckHours: 72, channels: chans(["1", "2", "3"]), empty: { "1": [2, HOUR], "2": [5, HOUR] }, answers: { "1": [{ ok: guide("One back") }] } },
   { name: "no recheck time asks every channel", profile: 3, recheckHours: 0, channels: chans(["1", "2"]), empty: { "1": [2, HOUR] } },
-  { name: "empty answers in a row, and refused ones change nothing", profile: 3, channels: chans(["1", "2", "3", "4"]), empty: { "1": [1, HOUR], "2": [2, 100 * HOUR], "3": [2, 100 * HOUR] },
+  { name: "empty answers in a row, and refused ones change nothing", profile: 3, channels: chans(["1", "2", "3", "4", "5"]), empty: { "1": [1, HOUR], "2": [2, 100 * HOUR], "3": [2, 100 * HOUR] },
     answers: { "1": [{ ok: { js: [] } }], "2": [{ failed: 500 }, { failed: 500 }], "3": [{ failed: 500 }, { ok: { js: [] } }], "4": [{ ok: { js: [] } }] } },
   { name: "a stored empty state with odd entries", profile: 3, channels: chans(["1", "2", "3"]), emptyRaw: JSON.stringify({ "zz": [2, START], "1": "text", "2": [2, 1.5], "3": [2, START - HOUR] }) },
   { name: "a stored empty state that is not an object", profile: 3, channels: chans(["1"]), emptyRaw: "[1,2]" },
@@ -168,7 +176,8 @@ async function main() {
       try {
         return await answer(id);
       } finally {
-        release();
+        // The next question starts after this answer has been taken in (epg.ts reads the time then).
+        setImmediate(release);
       }
     },
   };
@@ -253,7 +262,7 @@ async function main() {
     const wrote = JSON.stringify(done.epg_cache) !== JSON.stringify((before.epg_cache as any[]).map((r) => ({ timestamp: r.timestamp, profileId: r.profileId, createdAt: r.createdAt, updatedAt: r.updatedAt, guide: unpack(r.data) })));
     if (threw && !sc.left) throw new Error(`${sc.name}: ${threw}`);
     cases.push({
-      name: sc.name, now: t0, profile: profile ?? null, full: !!sc.full, left: !!sc.left,
+      name: sc.name, differs: !!sc.differs, now: t0, profile: profile ?? null, full: !!sc.full, left: !!sc.left,
       knobs: { batch_delay_ms: sc.batch ? BATCH_MS : 0, recheck_ms: (sc.recheckHours ?? 72) * HOUR, groups: sc.groups ?? [], local: !!sc.local },
       answers: served,
       before, events, kept, wrote, threw,

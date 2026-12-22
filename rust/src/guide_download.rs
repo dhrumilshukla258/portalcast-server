@@ -14,6 +14,12 @@
 //!   those channels), where Node keeps the running and upcoming ones from the served guide (a window,
 //!   and none at all when the guide is over 12 hours old). Ended programmes are dropped when the guide
 //!   is served, so apps see no difference.
+//! - An answer with no `js`, or a false one (`{}`, `{"js":false}`, `null`), is a refusal; Node stores [] for
+//!   the channel. When channels were asked and none has programmes, the stored guide stays (`End::Kept`)
+//!   and the wait is set; Node stores the empty guide as fresh. Both are marked `differs` in the recording.
+//! - The profile's slot is taken once; a change at any question or answer is an `Err` before anything is stored.
+//! - A failed store sets the first wait (Node clears it first), so the next check does not start over.
+//! - A database error reading the old programmes is an `Err`, not "no programmes".
 //! - No channels (none listed, or none in the group filter): nothing is stored and `epg_empty_*` stays
 //!   (`End::NoChannels`). Node stores an empty guide as fresh, which replaces a good one.
 //! - An answer Node would take as an error without being one (`null`) is refused as Node does; a read
@@ -184,6 +190,25 @@ struct Slot {
     deflated: bool,
 }
 
+/// One channel's programmes as `Pieces` holds them: plain when short, deflated when long.
+struct Packed {
+    bytes: Vec<u8>,
+    deflated: bool,
+}
+
+fn pack(text: &str) -> Packed {
+    let deflated = text.len() >= KEEP_PLAIN_BELOW;
+    let bytes = if deflated {
+        let mut z = DeflateEncoder::new(Vec::new(), Compression::new(1));
+        // Writing to a Vec cannot fail.
+        let _ = z.write_all(text.as_bytes());
+        z.finish().unwrap_or_default()
+    } else {
+        text.as_bytes().to_vec()
+    };
+    Packed { bytes, deflated }
+}
+
 /// `JSON.stringify` of an object keyed by channel id, built one channel at a time (epg.ts GuidePieces):
 /// each channel's programmes as JSON text in one arena, deflated when long.
 #[derive(Default)]
@@ -211,6 +236,31 @@ impl Pieces {
             self.arena.extend_from_slice(text.as_bytes());
         }
         let len = self.arena.len() - at;
+        match self.index.get(id) {
+            Some(&slot) => {
+                let slot = &mut self.slots[slot];
+                (slot.at, slot.len, slot.deflated) = (at, len, deflated);
+            }
+            None => {
+                self.index.insert(id.to_string(), self.slots.len());
+                self.slots.push(Slot {
+                    key: id.to_string(),
+                    at,
+                    len,
+                    deflated,
+                });
+            }
+        }
+    }
+
+    /// A text packed by `pack`, set as `set` sets its own.
+    fn set_packed(&mut self, id: &str, held: &Packed) {
+        if id == "__proto__" {
+            return;
+        }
+        let at = self.arena.len();
+        self.arena.extend_from_slice(&held.bytes);
+        let (len, deflated) = (held.bytes.len(), held.deflated);
         match self.index.get(id) {
             Some(&slot) => {
                 let slot = &mut self.slots[slot];
@@ -633,34 +683,38 @@ fn stored_stamp(db: &Path, profile: Option<i64>) -> Result<Option<u64>, String> 
     Ok(text.and_then(|t| parse_sequelize_date(&t)))
 }
 
-/// The programmes the stored guide holds for `wanted` channels, as the JSON text stored; read as a
-/// stream, so only those channels are ever in memory. Nothing when there is no readable guide.
+/// The programmes the stored guide holds for `wanted` channels, packed as they are read (a stream, so
+/// only those channels are ever in memory, and never as plain text all at once). Empty when there is no
+/// guide or its text cannot be read; a database error is an `Err`: refused channels must not become [].
 fn old_programmes(
     db: &Path,
     profile: Option<i64>,
     wanted: &HashSet<String>,
-) -> HashMap<String, String> {
-    let read = || -> Option<HashMap<String, String>> {
-        let data: String = crate::db::open(db)
-            .ok()?
-            .query_row(
-                "SELECT data FROM epg_cache WHERE profileId IS ?1 ORDER BY timestamp DESC LIMIT 1",
-                [profile],
-                |r| r.get(0),
-            )
-            .optional()
-            .ok()??;
-        let mut found = HashMap::new();
-        members(
-            &mut *stored_reader(&data),
-            &mut |key| wanted.contains(key),
-            &mut |key, value| {
-                found.insert(key, value);
-            },
-        )?;
-        Some(found)
+) -> Result<HashMap<String, Packed>, String> {
+    let data: Option<String> = open(db)?
+        .query_row(
+            "SELECT data FROM epg_cache WHERE profileId IS ?1 ORDER BY timestamp DESC LIMIT 1",
+            [profile],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("the stored guide could not be read: {e}"))?;
+    let Some(data) = data else {
+        return Ok(HashMap::new());
     };
-    read().unwrap_or_default()
+    let mut found = HashMap::new();
+    let read = members(
+        &mut *stored_reader(&data),
+        &mut |key| wanted.contains(key),
+        &mut |key, value| {
+            found.insert(key, pack(&value));
+        },
+    );
+    Ok(if read.is_some() {
+        found
+    } else {
+        HashMap::new()
+    })
 }
 
 fn is_busy(e: &rusqlite::Error) -> bool {
@@ -705,32 +759,40 @@ fn programmes_of(given: &str) -> Got {
     if given == "null" {
         return Got::Refused { away: false };
     }
+    // No `js`, or a false one (`{}`, `{"js":false}`): not an answer. Node stores [] for it as if the channel
+    // had no guide; here it is a refusal, so that a provider that answers nothing replaces nothing.
     let js = JsObject::from_js(given).and_then(|o| o.get("js").map(str::to_string));
-    let text = js.filter(|t| !falsy(t)).unwrap_or_else(|| "[]".to_string());
+    let Some(text) = js.filter(|t| !falsy(t)) else {
+        return Got::Refused { away: false };
+    };
     // `.length` is there for an array and a text only.
     let has = (text.starts_with('[') && text != "[]") || text.starts_with('"');
     Got::Programmes(text, has)
 }
 
-async fn ask_one<S: ListSource>(source: &S, id: &str) -> Got {
-    let slot = source.slot();
-    // No profile is asked now: nothing to ask for.
-    if slot == NO_SLOT {
-        return Got::Refused { away: false };
+const SWITCHED: &str = "the profile was switched while the guide was fetched";
+
+/// One channel. `Err`: the profile is not the one the refresh began with (at the question, at the answer,
+/// or by the answer's own slot): nothing of this refresh may be stored.
+async fn ask_one<S: ListSource>(source: &S, id: &str, slot: u64) -> Result<Got, String> {
+    if source.slot() != slot {
+        return Err(SWITCHED.to_string());
     }
-    match source.ask(OP, json!({ "id": portal_id(id, slot) })).await {
+    let reply = source.ask(OP, json!({ "id": portal_id(id, slot) })).await;
+    if source.slot() != slot {
+        return Err(SWITCHED.to_string());
+    }
+    Ok(match reply {
         Reply::Ok(given) => {
-            if given
-                .slot
-                .is_some_and(|s| u64::try_from(s).ok() != Some(slot))
-            {
-                return Got::Refused { away: false };
+            let other = |s: i64| u64::try_from(s).ok() != Some(slot);
+            if slot != NO_SLOT && given.slot.is_some_and(other) {
+                return Err(SWITCHED.to_string());
             }
             programmes_of(&given)
         }
         Reply::Down | Reply::Paused => Got::Refused { away: true },
         Reply::Failed(_) => Got::Refused { away: false },
-    }
+    })
 }
 
 /// The day's time with its pauses, and milliseconds that never go back (for `Waits`).
@@ -752,6 +814,8 @@ pub async fn refresh<S: ListSource, P: Pace>(
     waits: &Waits,
 ) -> Result<End, String> {
     let Clocks { pace, mono } = clocks;
+    // The profile this refresh is for: one slot, asked once.
+    let slot = source.slot();
     let path: PathBuf = db.to_path_buf();
     let listed = {
         let (path, groups) = (path.clone(), k.groups.clone());
@@ -784,10 +848,12 @@ pub async fn refresh<S: ListSource, P: Pace>(
     // Channels refused (a failed sign-in, a 429 that outlasted the retries) are asked once more after
     // the rest; any still refused keep the programmes they had.
     let mut refused: Vec<&str> = Vec::new();
+    let mut with_programmes = 0usize;
     for (n, batch) in to_fetch.chunks(BATCH).enumerate() {
         for &id in batch {
-            match ask_one(source, id).await {
+            match ask_one(source, id, slot).await? {
                 Got::Programmes(text, has) => {
+                    with_programmes += usize::from(has);
                     empty.note(id, has, pace.now_ms());
                     pieces.set(id, &text);
                 }
@@ -805,8 +871,9 @@ pub async fn refresh<S: ListSource, P: Pace>(
     let mut kept: Vec<&str> = Vec::new();
     let mut away = 0;
     for &id in &refused {
-        match ask_one(source, id).await {
+        match ask_one(source, id, slot).await? {
             Got::Programmes(text, has) => {
+                with_programmes += usize::from(has);
                 pieces.set(id, &text);
                 empty.note(id, has, pace.now_ms());
             }
@@ -821,33 +888,39 @@ pub async fn refresh<S: ListSource, P: Pace>(
             path.clone(),
             kept.iter().map(|id| id.to_string()).collect::<HashSet<_>>(),
         );
-        let old = blocking(move || Ok(old_programmes(&path, profile, &wanted))).await?;
+        let old = blocking(move || old_programmes(&path, profile, &wanted)).await?;
         for id in &kept {
-            pieces.set(id, old.get(*id).map_or("[]", String::as_str));
+            match old.get(*id) {
+                Some(held) => pieces.set_packed(id, held),
+                None => pieces.set(id, "[]"),
+            }
         }
     }
 
     let asked = to_fetch.len();
     let failed = most_refused(kept.len(), asked);
+    // Channels were asked and not one has programmes (`{"js":[]}` for all): nothing worth replacing the
+    // guide with. Node would store it as a fresh guide.
+    let nothing = asked > 0 && with_programmes == 0;
     let now = pace.now_ms();
-    let stamp = if failed {
-        let path = path.clone();
-        let older = blocking(move || stored_stamp(&path, profile))
-            .await?
-            .unwrap_or(0);
-        older.max(now.saturating_sub(REFUSED_AGE_MS))
-    } else {
-        now
-    };
-    if failed {
-        waits.refused(profile, most_refused(away, kept.len()), mono());
-    } else {
-        waits.refreshed(profile);
-    }
-    // Not one answer: the stored guide stays as it is.
-    let stored = kept.len() < asked || !failed;
-    if stored {
-        let data: Arc<str> = {
+    let outcome: Result<bool, String> = async {
+        let stamp = if failed {
+            let path = path.clone();
+            let older = blocking(move || stored_stamp(&path, profile))
+                .await?
+                .unwrap_or(0);
+            older.max(now.saturating_sub(REFUSED_AGE_MS))
+        } else {
+            now
+        };
+        if failed {
+            waits.refused(profile, most_refused(away, kept.len()), mono());
+        } else if nothing {
+            waits.refused(profile, false, mono());
+        }
+        // Not one answer, or nothing but empty ones: the stored guide stays as it is.
+        let stored = !nothing && (kept.len() < asked || !failed);
+        if stored {
             let packed = blocking(move || {
                 let gz = pieces
                     .gzip()
@@ -856,30 +929,46 @@ pub async fn refresh<S: ListSource, P: Pace>(
                 Ok(base64(&gz))
             })
             .await?;
-            packed.into()
-        };
-        let mut tries = 1;
-        loop {
-            let (path, data) = (path.clone(), Arc::clone(&data));
-            let at = pace.now_ms();
-            let done = match tokio::task::spawn_blocking(move || {
-                replace_guide(&path, profile, stamp, &data, at)
-            })
-            .await
-            {
-                Ok(done) => done.map_err(|e| (is_busy(&e), e.to_string())),
-                Err(e) => Err((false, e.to_string())),
-            };
-            match done {
-                Ok(()) => break,
-                Err((true, _)) if tries < STORE_TRIES => {
-                    pace.wait(STORE_WAIT_MS * u64::from(tries)).await;
-                    tries += 1;
+            let data: Arc<str> = packed.into();
+            let mut tries = 1;
+            loop {
+                let (path, data) = (path.clone(), Arc::clone(&data));
+                let at = pace.now_ms();
+                let done = match tokio::task::spawn_blocking(move || {
+                    replace_guide(&path, profile, stamp, &data, at)
+                })
+                .await
+                {
+                    Ok(done) => done.map_err(|e| (is_busy(&e), e.to_string())),
+                    Err(e) => Err((false, e.to_string())),
+                };
+                match done {
+                    Ok(()) => break,
+                    Err((true, _)) if tries < STORE_TRIES => {
+                        pace.wait(STORE_WAIT_MS * u64::from(tries)).await;
+                        tries += 1;
+                    }
+                    Err((_, e)) => return Err(format!("the guide could not be stored: {e}")),
                 }
-                Err((_, e)) => return Err(format!("the guide could not be stored: {e}")),
+            }
+            // Cleared only once the guide is stored.
+            if !failed {
+                waits.refreshed(profile);
             }
         }
+        Ok(stored)
     }
+    .await;
+    let stored = match outcome {
+        Ok(stored) => stored,
+        Err(e) => {
+            // A store that cannot succeed (a full disk) must not restart the whole download at each check.
+            if !failed && !nothing {
+                waits.refused(profile, false, mono());
+            }
+            return Err(e);
+        }
+    };
 
     if keep_empty {
         empty.keep_listed(&listed.iter().map(String::as_str).collect());
@@ -939,7 +1028,15 @@ mod tests {
         begun: u64,
         replies: Mutex<HashMap<String, (Vec<Value>, usize)>>,
         events: Mutex<Vec<Ev>>,
+        /// The profile's slot (a real one, not 0), and the question after which another profile is active.
+        slot: AtomicU64,
+        switch_after: usize,
+        /// Where Rust asks again what Node asked once (a refusal Node takes as an answer): the last
+        /// answer goes on.
+        repeat: bool,
     }
+
+    const SLOT: u64 = 5;
 
     impl Replay {
         fn new(case: &Value) -> Replay {
@@ -955,7 +1052,15 @@ mod tests {
                 begun,
                 replies: Mutex::new(replies),
                 events: Mutex::default(),
+                slot: AtomicU64::new(SLOT),
+                switch_after: usize::MAX,
+                repeat: case["differs"] == true,
             }
+        }
+
+        fn switching_after(mut self, questions: usize) -> Replay {
+            self.switch_after = questions;
+            self
         }
 
         fn events(&self) -> Vec<Ev> {
@@ -969,14 +1074,26 @@ mod tests {
             assert_eq!(args.as_object().unwrap().len(), 1, "{args}");
             let id = args["id"].as_str().unwrap().to_string();
             let at = self.clock.load(Ordering::SeqCst) - self.begun;
-            self.events.lock().unwrap().push(Ev::Ask(id.clone(), at));
+            let asked = {
+                let mut events = self.events.lock().unwrap();
+                events.push(Ev::Ask(id.clone(), at));
+                events.len()
+            };
+            if asked == self.switch_after {
+                self.slot.store(SLOT + 1, Ordering::SeqCst);
+            }
             let one = {
                 let mut replies = self.replies.lock().unwrap();
                 let (list, n) = replies
                     .get_mut(&id)
                     .unwrap_or_else(|| panic!("Rust asked for {id}, which Node did not"));
+                let at = if self.repeat {
+                    (*n).min(list.len() - 1)
+                } else {
+                    *n
+                };
                 let one = list
-                    .get(*n)
+                    .get(at)
                     .unwrap_or_else(|| panic!("{id} asked more often than Node did"))
                     .clone();
                 *n += 1;
@@ -991,13 +1108,13 @@ mod tests {
                 }
                 v => Reply::Ok(Given {
                     json: v["ok"].as_str().unwrap().to_string(),
-                    slot: Some(0),
+                    slot: Some(SLOT as i64),
                 }),
             }
         }
 
         fn slot(&self) -> u64 {
-            0
+            self.slot.load(Ordering::SeqCst)
         }
     }
 
@@ -1099,6 +1216,10 @@ mod tests {
     }
 
     fn run(db: &Path, replay: &Replay, case: &Value) -> Result<End, String> {
+        run_with(db, replay, case, &Waits::default())
+    }
+
+    fn run_with(db: &Path, replay: &Replay, case: &Value, waits: &Waits) -> Result<End, String> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
@@ -1112,7 +1233,7 @@ mod tests {
             case["profile"].as_i64(),
             case["full"] == true,
             &knobs(case),
-            &Waits::default(),
+            waits,
         ))
     }
 
@@ -1157,7 +1278,7 @@ mod tests {
     fn recorded_refreshes_end_as_nodes_do() {
         let recording = recorded();
         let mut checked = 0;
-        let (mut stored, mut kept_seen, mut left_seen) = (0, 0, 0);
+        let (mut stored, mut kept_seen, mut left_seen, mut differs_seen) = (0, 0, 0, 0);
         for case in recording["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let dir = folder("replay");
@@ -1166,6 +1287,13 @@ mod tests {
             let replay = Replay::new(case);
             let end = run(&db, &replay, case);
             let after = after_of(&db);
+            if case["differs"] == true {
+                // Rust refuses answers without a guide and keeps the stored guide where Node stores a new one.
+                assert_eq!(end, Ok(End::Kept), "{name}");
+                assert_eq!(after["epg_cache"], before["epg_cache"], "{name}");
+                differs_seen += 1;
+                continue;
+            }
             if case["left"] == true {
                 // Rust ends this one on purpose where Node stores an empty guide.
                 assert_eq!(end, Ok(End::NoChannels), "{name}");
@@ -1208,8 +1336,8 @@ mod tests {
             checked += 1;
         }
         assert!(
-            checked >= 20 && stored >= 18 && kept_seen >= 3 && left_seen == 2,
-            "{checked} {stored} {kept_seen} {left_seen}"
+            checked >= 20 && stored >= 18 && kept_seen >= 3 && left_seen == 2 && differs_seen == 2,
+            "{checked} {stored} {kept_seen} {left_seen} {differs_seen}"
         );
     }
 
@@ -1257,10 +1385,73 @@ mod tests {
             .unwrap()
             .execute_batch("CREATE TRIGGER disk_full BEFORE INSERT ON epg_cache BEGIN SELECT RAISE(ABORT, 'disk full'); END")
             .unwrap();
-        let end = run(&db, &Replay::new(case), case);
+        let waits = Waits::default();
+        let end = run_with(&db, &Replay::new(case), case, &waits);
         assert!(end.unwrap_err().contains("disk full"));
         assert_eq!(after_of(&db), before);
+        // The next check does not start the whole download again at once: the wait is the first one.
+        assert!(!waits.over(case["profile"].as_i64(), 1_000));
+        assert!(waits.over(case["profile"].as_i64(), 1_000 + FIRST_WAIT_MS));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn case_named<'a>(recording: &'a Value, name: &str) -> &'a Value {
+        recording["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_profile_switched_meanwhile_stores_nothing() {
+        let recording = recorded();
+        let case = case_named(&recording, "refused twice, keeping the old programmes");
+        for after_questions in [1, 4, 9] {
+            let dir = folder("switched");
+            let db = install(&dir, &case["before"]);
+            let before = after_of(&db);
+            let replay = Replay::new(case).switching_after(after_questions);
+            let waits = Waits::default();
+            let end = run_with(&db, &replay, case, &waits);
+            assert!(end.unwrap_err().contains("switched"), "{after_questions}");
+            // It stops at the question that showed it, and nothing is stored, the empty state included.
+            assert_eq!(replay.events().len(), after_questions);
+            assert_eq!(after_of(&db), before, "{after_questions}");
+            assert!(waits.over(case["profile"].as_i64(), 0));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn an_unreadable_database_is_not_taken_for_no_programmes() {
+        let recording = recorded();
+        let case = case_named(&recording, "refused twice, keeping the old programmes");
+        let dir = folder("unreadable");
+        let db = install(&dir, &case["before"]);
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch("ALTER TABLE epg_cache RENAME COLUMN data TO moved")
+            .unwrap();
+        let end = run(&db, &Replay::new(case), case);
+        assert!(end.unwrap_err().contains("stored guide could not be read"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_programmes_are_held_packed() {
+        let long = format!("[{{\"descr\":\"{}\"}}]", "x".repeat(400));
+        let (short, packed) = (pack("[1]"), pack(&long));
+        assert!(!short.deflated && packed.deflated && packed.bytes.len() < 100);
+        let mut a = Pieces::default();
+        a.set("1", &long);
+        a.set("2", "[1]");
+        let mut b = Pieces::default();
+        b.set_packed("1", &packed);
+        b.set_packed("2", &short);
+        assert_eq!(b.bytes(), a.bytes());
+        assert_eq!(b.gzip().unwrap().len(), a.gzip().unwrap().len());
     }
 
     #[test]
@@ -1401,13 +1592,15 @@ mod tests {
         };
         assert_eq!(got(r#"{"js":[{"a":1}]}"#), r#"[{"a":1}] true"#);
         assert_eq!(got(r#"{"js":[]}"#), "[] false");
-        assert_eq!(got(r#"{"js":null}"#), "[] false");
-        assert_eq!(got(r#"{"js":0}"#), "[] false");
-        assert_eq!(got(r#"{"js":""}"#), "[] false");
+        assert_eq!(got(r#"{"js":false}"#), "refused false");
+        assert_eq!(got("{}"), "refused false");
+        assert_eq!(got(r#"{"js":null}"#), "refused false");
+        assert_eq!(got(r#"{"js":0}"#), "refused false");
+        assert_eq!(got(r#"{"js":""}"#), "refused false");
         assert_eq!(got(r#"{"js":"text"}"#), "\"text\" true");
         assert_eq!(got(r#"{"js":{"data":[1]}}"#), r#"{"data":[1]} false"#);
-        assert_eq!(got(r#"{"x":1}"#), "[] false");
-        assert_eq!(got("5"), "[] false");
+        assert_eq!(got(r#"{"x":1}"#), "refused false");
+        assert_eq!(got("5"), "refused false");
         assert_eq!(got("null"), "refused false");
     }
 

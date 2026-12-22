@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::list_catchup::{Gone, catch_up, clean_genres, sweep};
+use crate::list_store::write;
 use crate::provider_door::Given;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -98,6 +99,8 @@ impl World {
         std::fs::create_dir_all(&folder).unwrap();
         let db = folder.join("test.db");
         let conn = crate::db::for_tests(&db);
+        // As schema.rs: who reads keeps nobody from writing.
+        conn.execute_batch("PRAGMA journal_mode=WAL").unwrap();
         conn.execute_batch(include_str!("../schema/schema.sql"))
             .unwrap();
         World {
@@ -372,6 +375,9 @@ async fn asks_and_leaves_what_node_does() {
     let mut steps = 0;
     let mut questions = 0;
     for case in recording["cases"].as_array().unwrap() {
+        if case.get("differs").is_some() {
+            continue;
+        }
         let world = World::new();
         world
             .slot
@@ -390,7 +396,7 @@ async fn asks_and_leaves_what_node_does() {
                     warm_info(&x).await;
                 }
                 "clean" => {
-                    clean_genres(&mut world.conn()).unwrap();
+                    clean_genres(&mut world.conn(), world.slot()).unwrap();
                 }
                 "sweep" => assert!(sweep(&x, &Told::default()).await.is_some(), "{name}"),
                 "catch_up" => {
@@ -432,9 +438,103 @@ async fn asks_and_leaves_what_node_does() {
         }
     }
     assert!(
-        steps >= 30 && questions >= 140,
+        steps >= 30 && questions >= 130,
         "{steps} steps, {questions} questions"
     );
+}
+
+/// A recorded case where Rust differs, played to the end; gives Node's steps.
+async fn a_case_that_differs(name: &str, mut after: impl FnMut(&World, usize)) -> Vec<Value> {
+    let recording = recorded();
+    let cases = recording["cases"].as_array().unwrap();
+    let case = cases.iter().find(|case| case["name"] == name).unwrap();
+    assert!(case["differs"].is_string());
+    let world = World::new();
+    fill_tables(&world, &case["before"]);
+    let shelves: Vec<Value> = case["steps"].as_array().unwrap().clone();
+    for (i, step) in shelves.iter().enumerate() {
+        world
+            .now
+            .store(step["begun"].as_u64().unwrap(), Ordering::SeqCst);
+        // Node may not have asked what Rust does: by the question, from this step on or before it.
+        let known: Vec<Value> = shelves
+            .iter()
+            .skip(i)
+            .chain(&shelves[..i])
+            .cloned()
+            .collect();
+        world.answer(move |_, op, args| {
+            let mut asks = known
+                .iter()
+                .flat_map(|step| step["asks"].as_array().unwrap());
+            let same = asks.find(|ask| ask["op"] == op && ask["args"] == *args);
+            match same.and_then(|ask| ask["ok"].as_str()) {
+                Some(text) => Say::Ok(text.into()),
+                None if op == "movies" && args["category"] == "12" && i >= 3 => {
+                    let shelves = [("movies 12", vec![vec![film(7), film(5)], vec![film(6)]])];
+                    page_of(&shelves, op, args)
+                }
+                None => Say::Down,
+            }
+        });
+        let x = world.ctx();
+        match step["run"].as_str().unwrap() {
+            "films" => drop(warm_films(&x).await),
+            "series" => drop(warm_series(&x).await),
+            "catch_up" => drop(catch_up(&x, None, 0, &Told::default()).await),
+            _ => {
+                clean_genres(&mut world.conn(), 0).unwrap();
+            }
+        }
+        after(&world, i);
+    }
+    shelves
+}
+
+fn nodes_list(step: &Value, key: &str) -> Option<usize> {
+    let lists = step["after"]["lists"].as_array().unwrap();
+    let list = lists.iter().find(|list| list[0] == key)?;
+    let list: Value = serde_json::from_str(list[1].as_str().unwrap()).unwrap();
+    Some(list.as_array().unwrap().len())
+}
+
+#[tokio::test]
+async fn a_title_on_two_pages_is_stored_once() {
+    let node = a_case_that_differs("the same title on two pages", |world, i| {
+        assert_eq!(world.ids(Kind::Films, "10"), Some(vec![1, 2, 3, 4]));
+        // The total still says five: it is looked for, on every page.
+        assert_eq!(world.questions().len(), 3, "{i}");
+    });
+    assert_eq!(nodes_list(&node.await[1], "vod_streams_10"), Some(5));
+}
+
+#[tokio::test]
+async fn films_and_series_with_the_same_number_are_apart() {
+    let name = "a category of films and one of series with the same number";
+    let node = a_case_that_differs(name, |world, i| {
+        assert!(world.is_shown(Kind::Films, "12") && world.is_shown(Kind::Shows, "12"));
+        let films = (i >= 3).then(|| vec![7, 5, 6]);
+        assert_eq!(world.ids(Kind::Films, "12"), films, "{i}");
+        let shows = (i >= 1).then(|| vec![5, 6]);
+        assert_eq!(world.ids(Kind::Shows, "12"), shows, "{i}");
+        if i == 6 {
+            assert_eq!(world.questions(), ["movies 12 p1"]);
+        }
+    });
+    assert_eq!(nodes_list(&node.await[6], "vod_streams_12"), None);
+}
+
+/// Films only, where series have categories of their own: they are not searched for series.
+#[tokio::test]
+async fn no_search_for_series_where_they_are_apart() {
+    let world = World::new();
+    world.genre(Kind::Films, "10");
+    world.list(Kind::Films, "10", [1]);
+    world.store("portal_series_source", &json!("native"));
+    world.answer(|_, op, args| page_of(&[("movies 10", vec![vec![film(1)]])], op, args));
+    warm_films(&world.ctx()).await;
+    assert_eq!(world.questions(), ["movies 10 p1"]);
+    assert_eq!(world.ids(Kind::Shows, "10"), None);
 }
 
 // ---- answers that are none ----
@@ -482,7 +582,7 @@ async fn no_bad_answer_costs_a_title() {
             warm_films(&x).await;
             warm_series(&x).await;
             let count = locked(&world.asked).len();
-            clean_genres(&mut world.conn()).unwrap();
+            clean_genres(&mut world.conn(), world.slot()).unwrap();
             let has = |kind: Kind, category: &str, id: i64| {
                 world
                     .ids(kind, category)
@@ -540,7 +640,7 @@ async fn an_empty_answer_does_not_say_that_there_are_no_series() {
         world.answer(move |_, _, _| Say::Ok(empty.into()));
         warm_films(&world.ctx()).await;
         assert_eq!(world.questions().len(), 1);
-        clean_genres(&mut world.conn()).unwrap();
+        clean_genres(&mut world.conn(), world.slot()).unwrap();
         assert_eq!(world.ids(Kind::Shows, "10"), None);
         assert_eq!(world.ids(Kind::Films, "10"), Some(vec![1]));
         assert!(world.is_shown(Kind::Films, "10") && world.is_shown(Kind::Shows, "10"));
@@ -639,10 +739,95 @@ async fn what_changed_meanwhile_stays_changed() {
         let known = known_of(&world.ctx(), "10").await.unwrap();
         assert_eq!(known.films.map(|ids| ids.len()), Some(2));
         let genre = genres(&world.conn(), "movie", None).unwrap().remove(0);
-        new_films(&world.ctx(), 0, &genre).await.unwrap();
+        new_films(&world.ctx(), 0, false, &genre).await.unwrap();
         let want = (!is_forgotten).then(|| vec![5, 2]);
         assert_eq!(world.ids(Kind::Films, "10"), want);
     }
+}
+
+/// The profile is edited while its pages are read: its categories are stored anew, and these pages may be the
+/// old portal's.
+#[tokio::test]
+async fn an_edited_profile_gets_no_titles_of_the_old_portal() {
+    for (is_opened, nth) in [(false, 0), (false, 1), (true, 0), (true, 1)] {
+        let world = World::new();
+        world.genre(Kind::Films, "10");
+        world.genre(Kind::Films, "20");
+        let (shelves, db) = (a_mixed_portal(), world.db.clone());
+        world.answer(move |n, op, args| {
+            if n == nth {
+                let later = "UPDATE genres SET createdAt = '2030-01-01 00:00:00.000 +00:00'";
+                crate::db::for_tests(&db).execute(later, []).unwrap();
+            }
+            page_of(&shelves, op, args)
+        });
+        let x = world.ctx();
+        if is_opened {
+            assert_eq!(category(&x, false, "10").await, Err(Missed::Edited));
+        } else {
+            assert!(warm_films(&x).await.changed.is_empty());
+            let asked = world.questions();
+            assert!(
+                asked.iter().all(|q| q.starts_with("movies 10")),
+                "{asked:?}"
+            );
+        }
+        let lists = table(&world.conn(), "SELECT key FROM xtream_cache");
+        assert_eq!(lists, json!([]), "{is_opened} {nth}");
+    }
+}
+
+/// While a list is unpacked, made and packed, others write without waiting; and what they write counts.
+#[tokio::test]
+async fn nobody_waits_while_a_list_is_made() {
+    let world = World::new();
+    world.list(Kind::Films, "10", [1, 2]);
+    let (db, count) = (world.db.clone(), Arc::new(AtomicUsize::new(0)));
+    let calls = count.clone();
+    let mut added = Batch::default();
+    added.push(Some(9), r#"{"num":0,"stream_id":9}"#);
+    let ran = change(&world.ctx(), 0, "10", Vec::new(), move |c| {
+        let change = Change {
+            kind: Kind::Films,
+            category: "10",
+            was_there: true,
+            added: &added,
+            gone: &HashSet::new(),
+            renumber: false,
+        };
+        let lists = ready(c, &change)?.into_iter().collect();
+        if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            let other = crate::db::for_tests(&db);
+            other.busy_timeout(std::time::Duration::ZERO).unwrap();
+            let text = r#"[{"num":1,"stream_id":2}]"#;
+            write(&other, "vod_streams_10", text, START).unwrap();
+        }
+        Ok(Plan {
+            lists,
+            ..Plan::default()
+        })
+    });
+    assert_eq!(ran.await.unwrap().changed, ["vod_streams_10"]);
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    assert_eq!(world.ids(Kind::Films, "10"), Some(vec![9, 2]));
+}
+
+/// As `list_store::write` stores it: small ones as text, large ones packed.
+#[tokio::test]
+async fn a_large_list_is_packed_and_read_once_for_its_age() {
+    let world = World::new();
+    let page: Vec<Value> = (1..=60).map(film).collect();
+    world.answer(move |_, op, args| page_of(&[("movies 10", vec![page.clone()])], op, args));
+    let x = world.ctx();
+    let first = category(&x, false, "10").await.unwrap();
+    let form = "SELECT typeof(value) AS form FROM xtream_cache";
+    assert_eq!(table(&world.conn(), form), json!([{ "form": "blob" }]));
+    let same = write(&world.conn(), "vod_streams_10", &first.json, START).unwrap();
+    assert_eq!(same, crate::list_store::Wrote::Same);
+    assert!(!category(&x, false, "10").await.unwrap().is_stale);
+    world.now.fetch_add(25 * HOUR, Ordering::SeqCst);
+    let later = category(&x, false, "10").await.unwrap();
+    assert!(later.is_stale && later.json == first.json);
 }
 
 #[tokio::test]
@@ -769,7 +954,7 @@ async fn an_answer_with_nothing_is_not_a_series_without_episodes() {
     let x = world.ctx();
     assert_eq!(warm_info(&x).await, 1);
     assert_eq!(world.text("series_info_7"), None);
-    assert_eq!(clean_genres(&mut world.conn()).unwrap(), 0);
+    assert_eq!(clean_genres(&mut world.conn(), world.slot()).unwrap(), 0);
     // Asked again the next day, as in Node; and then not any more.
     let shelves = a_series();
     world.answer(move |_, op, args| page_of(&shelves, op, args));
@@ -820,10 +1005,10 @@ fn dates_and_ids() {
 
 #[test]
 fn entries_are_numbered_where_their_number_was() {
-    let mut rows = Rows::new();
+    let mut rows = Rows::default();
     for row in [r#"{"a":1,"num":9,"b":2}"#, r#"{"a":{"num":5}}"#, "{}"] {
         rows.push(row);
     }
     let want = r#"[{"a":1,"num":1,"b":2},{"a":{"num":5},"num":2},{"num":3}]"#;
-    assert_eq!(rows.end(), want);
+    assert_eq!(rows.text, want);
 }

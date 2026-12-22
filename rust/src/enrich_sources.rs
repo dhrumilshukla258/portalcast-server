@@ -10,7 +10,8 @@
 //! - TVmaze that gave no answer says nothing about a series: it is asked again next time, and after
 //!   `NO_ANSWER_LIMIT` in a row no more in this pass. Node keeps "not found" for good, or the show without
 //!   its cast.
-//! - An answer of OMDb that is not JSON stops the scores for today. Node marks the title as looked at.
+//! - An answer of OMDb that is no JSON object marks its title as looked at, as in Node, but some in a row
+//!   end the scores for this pass.
 //! - A ratings file without a single line is no file. A rating that is the same is not written again.
 
 use crate::enrich_run::{NO_ANSWER_LIMIT, NOT_FOUND, Run, Trouble, set_config};
@@ -42,7 +43,9 @@ pub enum Got {
     Json(Value),
     /// Another status than success.
     Refused(u16),
-    /// No connection, too slow, or a body that is not JSON.
+    /// A success whose body is not JSON.
+    Unreadable,
+    /// No connection, or too slow.
     NoAnswer,
 }
 
@@ -99,7 +102,7 @@ impl Online {
             }
             let body = tmdb_http::whole(got, JSON_MAX).await?;
             let json = serde_json::from_str(&String::from_utf8_lossy(&body));
-            json.map(Got::Json).map_err(|_| "not JSON".to_string())
+            Ok::<_, String>(json.map_or(Got::Unreadable, Got::Json))
         };
         let why = match tokio::time::timeout(GET_LIMIT, read).await {
             Ok(Ok(got)) => return got,
@@ -191,6 +194,8 @@ pub struct Filled {
 
 const OMDB_AGAIN_MS: u64 = 90 * 24 * 60 * 60 * 1000;
 const OMDB_PAUSE_MS: u64 = 200;
+/// Answers in a row that are no JSON object, after which OMDb is taken to be broken.
+const OMDB_UNREADABLE: u32 = 3;
 
 /// `^\d{1,3}%$`.
 fn is_percent(text: &str) -> bool {
@@ -223,7 +228,7 @@ pub(crate) async fn omdb<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
         .query_map(params![before, most], |r| r.get(0))?
         .collect()
     })?;
-    let (mut key, mut used) = (0, 0);
+    let (mut key, mut used, mut unreadable) = (0, 0, 0);
     'titles: for imdb_id in titles {
         let answer = loop {
             if key >= keys {
@@ -236,16 +241,14 @@ pub(crate) async fn omdb<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
             }
             used += 1;
             let why = match x.web.omdb(key, &imdb_id).await {
-                Got::Json(answer) if !answer.is_object() => {
-                    done.stopped = true;
-                    break 'titles;
-                }
                 Got::NoAnswer => {
                     done.stopped = true;
                     break 'titles;
                 }
                 Got::Json(answer) if is_about_the_key(&answer) => "limit or key".to_string(),
-                Got::Json(answer) => break answer,
+                Got::Json(answer) if answer.is_object() => break Some(answer),
+                // Marked all the same: those never looked at come first, and it would hold up each pass.
+                Got::Json(_) | Got::Unreadable => break None,
                 Got::Refused(status) => format!("status {status}"),
             };
             crate::front::log(serde_json::json!({
@@ -254,7 +257,13 @@ pub(crate) async fn omdb<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
             (key, used) = (key + 1, 0);
         };
         done.looked += 1;
-        done.answered += 1;
+        if answer.is_some() {
+            done.answered += 1;
+            unreadable = 0;
+        } else {
+            unreadable += 1;
+        }
+        let answer = answer.unwrap_or_default();
         let mut ratings = answer["Ratings"].as_array().into_iter().flatten();
         let tomatoes = ratings
             .find(|r| r["Source"] == "Rotten Tomatoes")
@@ -271,6 +280,10 @@ pub(crate) async fn omdb<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
             .execute(params![imdb_id, now, tomatoes, metascore])
         })?;
         done.filled += usize::from(tomatoes.is_some() || metascore.is_some());
+        if unreadable >= OMDB_UNREADABLE {
+            done.stopped = true;
+            break;
+        }
         x.web.wait(OMDB_PAUSE_MS).await;
     }
     Ok(done)
@@ -323,7 +336,7 @@ impl<W: Web> Tvmaze<'_, W> {
                 self.web.wait(TVMAZE_REST_MS).await;
                 Said::NoAnswer
             }
-            Got::Refused(_) | Got::NoAnswer => Said::NoAnswer,
+            Got::Refused(_) | Got::Unreadable | Got::NoAnswer => Said::NoAnswer,
         }
     }
 
@@ -840,6 +853,8 @@ mod tests {
         stub.show(json!({ "api.tvmaze.com/shows/1": { "text": "[1]" } }));
         assert_eq!(web.tvmaze("/shows/1").await, Got::Json(json!([1])));
         assert_eq!(web.tvmaze("/shows/2").await, Got::Refused(404));
+        stub.show(json!({ "api.tvmaze.com/shows/1": { "text": "<html>" } }));
+        assert_eq!(web.tvmaze("/shows/1").await, Got::Unreadable);
 
         stub.show(json!({ "datasets.imdbws.com/title.ratings.tsv.gz": { "text": "bytes" } }));
         let mut all = Vec::new();

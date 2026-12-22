@@ -356,16 +356,16 @@ const SCENARIOS: Scenario[] = [
     lists: { vod_streams_1: [{ stream_id: "11" }, { stream_id: 12 }], vod_streams_2: [], series_list_1: [{ series_id: 31 }] },
     tables: {
       content_meta: [title("movie_13")],
-      user_progress: ["movie_10", "movie_11", "movie_13", "movie_14", "movie_15", "movie_16", "movie_17", "movie_18", "series_30", `movie_${SLOT + 5}`].flatMap((id) => [progress(1, id), progress(2, id, { completed: 1 })]),
+      user_progress: ["movie_10", "movie_11", "movie_13", "movie_14", "movie_15", "movie_16", "movie_17", "movie_18", "movie_19", "series_30", `movie_${SLOT + 5}`].flatMap((id) => [progress(1, id), progress(2, id, { completed: 1 })]),
       system_config: [{ key: "hidden_titles", createdAt: AT, updatedAt: AT, value: JSON.stringify({
         movie_10: { category: "1", at: START - 8 * DAY }, movie_11: { category: "1", at: START - 8 * DAY }, movie_13: { category: "1", at: START - 8 * DAY }, movie_14: { category: "1", at: START - 6 * DAY }, movie_15: { category: "2", at: START - 9 * DAY },
-        movie_16: { category: "*", at: START - 8 * DAY }, movie_17: { category: "7", at: START - 8 * DAY }, movie_18: { category: "1", at: START - 7 * DAY }, series_30: { category: "1", at: START - 8 * DAY }, [`movie_${SLOT + 5}`]: { category: "1", at: START - 8 * DAY },
+        movie_16: { category: "*", at: START - 8 * DAY }, movie_17: { category: "7", at: START - 8 * DAY }, movie_18: { category: "1", at: START - 7 * DAY }, movie_19: { category: "1", at: START - 8 * DAY }, series_30: { category: "1", at: START - 8 * DAY }, [`movie_${SLOT + 5}`]: { category: "1", at: START - 8 * DAY },
       }) }],
     },
     steps: [
-      { do: "hidden", compared: ["1"], all: ["1", "2"], native: false, titles: { 10: [], 16: [{ id: "16" }], 17: null, 18: [], 30: "no list" } },
+      { do: "hidden", compared: ["1"], all: ["1", "2"], native: false, titles: { 10: [], 16: [{ id: "16" }], 17: null, 18: [], 19: [], 30: "no list" } },
       { do: "hidden", compared: ["2"], all: ["1", "2"], native: false, titles: { 15: [], 17: [] } },
-      { do: "hidden", compared: ["1"], all: ["1", "2"], native: true, titles: { 30: [] } },
+      { do: "hidden", compared: ["1"], all: ["1", "2"], native: true, titles: { 19: [], 30: [] } },
     ],
   },
 ];
@@ -423,9 +423,11 @@ async function main() {
         return { js: { data: args.page === 1 ? (has ?? []).map((date_add: string, i: number) => ({ id: `${args.movieId}00${i}`, is_episode: true, series_number: i + 1, date_add })) : [] } };
       }
       const has = step.titles[String(args.movieId)];
-      asks.push({ to: "provider", ask: `${op} ${JSON.stringify(args)}`, ...(has === null ? { away: true } : { json: { js: { data: has } } }) });
+      // A list without a total is no clear answer; movie_19's has none.
+      const js = String(args.movieId) === "19" || !Array.isArray(has) ? { data: has } : { total_items: has.length, data: has };
+      asks.push({ to: "provider", ask: `${op} ${JSON.stringify(args)}`, ...(has === null ? { away: true } : { json: { js } }) });
       if (has === null || has === undefined) throw new Error("the portal is down");
-      return { js: { data: has } };
+      return { js };
     };
     return { getMovies: ask("movies"), getSeries: ask("series") };
   };
@@ -500,6 +502,8 @@ async function main() {
     }
     out.push(recorded);
   }
+  const kept = out.at(-1).steps.every((x: any) => !x.after.user_progress || x.after.user_progress.some((r: Row) => r.mediaId === "movie_19"));
+  if (!kept) throw new Error("Node ended the progress of movie_19, whose list had no total");
   if (!out[0].steps[0].asks.length) throw new Error("the stand-in was not asked");
   const text = JSON.stringify({ scenarios: out }) + "\n";
   for (const secret of OMDB) if (text.includes(secret)) throw new Error("a key was recorded");

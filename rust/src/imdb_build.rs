@@ -79,6 +79,8 @@ const MAX_CREDITS: usize = 20_000_000;
 /// Free space asked for before a build (runs about 0.15 GB, the file about 0.7 GB: estimated).
 const MIN_FREE: u64 = 2 << 30;
 /// The runs of a build (estimated, not measured): about 0.15 GB, with room.
+/// Per file; IMDb's biggest (title.principals) is about 4 GB unpacked today.
+const MAX_UNPACKED: u64 = 16 << 30;
 const RUNS_ESTIMATE: u64 = 256 << 20;
 
 /// Where one file comes from.
@@ -167,6 +169,8 @@ struct Limits {
     /// Free space asked for at the least, and the runs' share of what is needed besides twice the old file.
     free: u64,
     runs: u64,
+    /// The most one file may unpack to.
+    unpacked: u64,
 }
 
 const LIMITS: Limits = Limits {
@@ -174,6 +178,7 @@ const LIMITS: Limits = Limits {
     rows: 1_500_000,
     free: MIN_FREE,
     runs: RUNS_ESTIMATE,
+    unpacked: MAX_UNPACKED,
 };
 
 fn oops<E: std::fmt::Display>(e: E) -> String {
@@ -298,6 +303,21 @@ pub fn run_child(
     this_year: i64,
     say: &mut dyn FnMut(&str),
 ) -> Result<Built, String> {
+    let target = dir.join("imdb.db");
+    let result = run_program(program, dir, this_year, say);
+    if result.is_err() {
+        // Killed, silent, or failed: no half file stays.
+        forget(&tmp_of(&target));
+    }
+    result
+}
+
+fn run_program(
+    program: &Path,
+    dir: &Path,
+    this_year: i64,
+    say: &mut dyn FnMut(&str),
+) -> Result<Built, String> {
     let mut command = Command::new(program);
     command
         .arg("imdb-build")
@@ -407,6 +427,39 @@ fn forget(tmp: &Path) {
     }
 }
 
+/// `meta` of the index now in place: (titles, names); None where there is none or it says nothing.
+fn old_counts(target: &Path) -> Option<(u64, u64)> {
+    let conn =
+        Connection::open_with_flags(target, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let count = |k: &str| -> Option<u64> {
+        let v: String = conn
+            .query_row("SELECT v FROM meta WHERE k = ?1", [k], |r| r.get(0))
+            .ok()?;
+        v.parse().ok()
+    };
+    Some((count("titles")?, count("names")?))
+}
+
+/// A build with nothing in it, or with less than half of what the index in place has, is a wrong file
+/// (headers only, renamed types), not a new index: it must not replace a good one. Node would.
+fn is_whole(built: Built, old: &Option<(u64, u64)>) -> Result<Built, String> {
+    if built.titles == 0 || built.names == 0 || built.credits == 0 {
+        return Err(format!(
+            "the files gave {} titles, {} names, {} titles with credits: not IMDb's",
+            built.titles, built.names, built.credits
+        ));
+    }
+    if let Some((titles, names)) = old
+        && (built.titles * 2 < *titles || built.names * 2 < *names)
+    {
+        return Err(format!(
+            "{} titles and {} names, against {titles} and {names} now: less than half",
+            built.titles, built.names
+        ));
+    }
+    Ok(built)
+}
+
 /// Free bytes where `dir` is (`df`); None where it cannot be read.
 fn free_bytes(dir: &Path) -> Option<u64> {
     let out = Command::new("df")
@@ -466,7 +519,8 @@ fn build_with(
             need >> 20
         ));
     }
-    let result = steps(files, &tmp, this_year, say, limits);
+    let result = steps(files, &tmp, this_year, say, limits)
+        .and_then(|built| is_whole(built, &old_counts(target)));
     if result.is_err() {
         forget(&tmp);
     }
@@ -492,7 +546,7 @@ fn steps(
     .map_err(oops)?;
 
     // Only rated titles have votes.
-    let rated = read_ratings(&files.ratings, say)?;
+    let rated = read_ratings(&files.ratings, say, limits.unpacked)?;
     say("ratings read");
 
     let stem = tmp
@@ -508,7 +562,7 @@ fn steps(
     let mut kinds = Kinds::new();
 
     // Titles, and the names they have themselves.
-    let mut lines = Lines::open(&files.basics, "title.basics")?;
+    let mut lines = Lines::open(&files.basics, "title.basics", limits.unpacked)?;
     let mut kept: u64 = 0;
     conn.execute_batch("BEGIN").map_err(oops)?;
     {
@@ -582,7 +636,7 @@ fn steps(
     say(&format!("titles read: {kept}"));
 
     // The other names of the kept titles.
-    let mut lines = Lines::open(&files.akas, "title.akas")?;
+    let mut lines = Lines::open(&files.akas, "title.akas", limits.unpacked)?;
     let mut akas: u64 = 0;
     while lines.next()? {
         if lines.beat() {
@@ -611,7 +665,7 @@ fn steps(
     // Credits of the kept titles: directors (title.crew) and the first ten cast (principals), as
     // (title, person) pairs, directors first; then the people's names (name.basics), only theirs.
     let mut pairs: Vec<(u32, u32)> = Vec::new();
-    let mut lines = Lines::open(&files.crew, "title.crew")?;
+    let mut lines = Lines::open(&files.crew, "title.crew", limits.unpacked)?;
     while lines.next()? {
         if lines.beat() {
             say("");
@@ -633,7 +687,7 @@ fn steps(
         }
     }
     let directors = pairs.len();
-    let mut lines = Lines::open(&files.principals, "title.principals")?;
+    let mut lines = Lines::open(&files.principals, "title.principals", limits.unpacked)?;
     while lines.next()? {
         if lines.beat() {
             say("");
@@ -669,7 +723,7 @@ fn steps(
         people.len()
     ));
     let mut hashes = vec![0i32; people.len()];
-    let mut lines = Lines::open(&files.names, "name.basics")?;
+    let mut lines = Lines::open(&files.names, "name.basics", limits.unpacked)?;
     while lines.next()? {
         if lines.beat() {
             say("");
@@ -838,8 +892,8 @@ impl Rated {
     }
 }
 
-fn read_ratings(from: &From, say: &mut dyn FnMut(&str)) -> Result<Rated, String> {
-    let mut lines = Lines::open(from, "title.ratings")?;
+fn read_ratings(from: &From, say: &mut dyn FnMut(&str), unpacked: u64) -> Result<Rated, String> {
+    let mut lines = Lines::open(from, "title.ratings", unpacked)?;
     let mut rated = Rated {
         ids: Vec::with_capacity(1 << 21),
         votes: Vec::with_capacity(1 << 21),
@@ -959,6 +1013,23 @@ fn cut(l: &[u8], start: usize, end: Option<usize>) -> &[u8] {
     if start >= end { &[] } else { &l[start..end] }
 }
 
+/// A file that unpacks to more than `left` bytes is not IMDb's: it ends with an error.
+struct Capped<R> {
+    inner: R,
+    left: u64,
+}
+
+impl<R: Read> Read for Capped<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(out)?;
+        if n as u64 > self.left {
+            return Err(io::Error::other("unpacks to more than IMDb's files do"));
+        }
+        self.left -= n as u64;
+        Ok(n)
+    }
+}
+
 // ── lines ────────────────────────────────────────────────────────────────────────
 
 /// What `readline` gives: the lines of a gunzipped file after the first.
@@ -995,12 +1066,16 @@ impl Lines {
         }
     }
 
-    fn open(from: &From, what: &'static str) -> Result<Lines, String> {
+    fn open(from: &From, what: &'static str, unpacked: u64) -> Result<Lines, String> {
         let raw: Box<dyn Read> = match from {
             From::File(path) => Box::new(File::open(path).map_err(|e| format!("{what}: {e}"))?),
             From::Url(url) => fetch(url)?,
         };
-        Ok(Lines::new(Box::new(MultiGzDecoder::new(raw)), what))
+        let capped = Capped {
+            inner: MultiGzDecoder::new(raw),
+            left: unpacked,
+        };
+        Ok(Lines::new(Box::new(capped), what))
     }
 
     /// The next line (after the header); false at the end.
@@ -1711,6 +1786,7 @@ mod tests {
             rows: 7,
             free: 0,
             runs: 0,
+            unpacked: MAX_UNPACKED,
         }
     }
 
@@ -1772,8 +1848,15 @@ mod tests {
                 let dir = folder(&format!("{name}-{}", tag.len()));
                 let label = format!("{name} ({tag})");
                 let result = run_case(&dir, case, year, with);
-                if case["node"].is_null() {
-                    assert!(result.is_err(), "{label}: Node fails, this did not");
+                // On purpose different from Node: an index with no titles, names or credits is not built.
+                let empty = ["titles", "names", "credits"]
+                    .iter()
+                    .any(|t| case["node"][t].as_array().is_some_and(Vec::is_empty));
+                if case["node"].is_null() || empty {
+                    assert!(
+                        result.is_err(),
+                        "{label}: Node fails or builds nothing, this did not"
+                    );
                     assert!(
                         !tmp_of(&dir.join("imdb.db")).exists(),
                         "{label}: a file left"
@@ -1787,8 +1870,52 @@ mod tests {
                 let _ = std::fs::remove_dir_all(&dir);
             }
         }
-        assert!(built >= 11, "only {built} built");
-        assert!(failed >= 9, "only {failed} that fail");
+        assert!(built >= 9, "only {built} built");
+        assert!(failed >= 11, "only {failed} that fail");
+    }
+
+    fn case_named<'a>(data: &'a Value, name: &str) -> &'a Value {
+        data["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_much_smaller_index_does_not_replace_a_good_one() {
+        let data = recorded();
+        let year = data["thisYear"].as_i64().unwrap();
+        let dir = folder("half");
+        let big = run_case(&dir, case_named(&data, "random"), year, limits()).unwrap();
+        put_in_place(&big.tmp, &dir.join("imdb.db")).unwrap();
+        // 20 titles against 121: less than half.
+        let small = run_case(&dir, case_named(&data, "basic"), year, limits());
+        assert!(small.unwrap_err().contains("less than half"));
+        assert!(!tmp_of(&dir.join("imdb.db")).exists());
+        let kept = Connection::open(dir.join("imdb.db")).unwrap();
+        let titles: i64 = kept
+            .query_row("SELECT COUNT(*) FROM titles", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(titles, 121);
+        // The same size again is fine.
+        assert!(run_case(&dir, case_named(&data, "random"), year, limits()).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_that_unpacks_too_far_ends_the_build() {
+        let data = recorded();
+        let dir = folder("cap");
+        let small = Limits {
+            unpacked: 300,
+            ..limits()
+        };
+        let result = run_case(&dir, case_named(&data, "basic"), 2026, small);
+        assert!(result.unwrap_err().contains("more than IMDb's"));
+        assert!(!tmp_of(&dir.join("imdb.db")).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

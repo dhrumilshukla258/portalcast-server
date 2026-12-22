@@ -82,6 +82,7 @@ mod media_info;
 mod media_probe;
 mod online_lists;
 mod password;
+mod people_jobs;
 mod people_search;
 mod person;
 mod play_link;

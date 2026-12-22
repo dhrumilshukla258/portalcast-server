@@ -88,7 +88,7 @@ pub struct Held {
     pub stale: bool,
 }
 
-fn pack(raw: &str) -> Vec<u8> {
+pub(crate) fn pack(raw: &str) -> Vec<u8> {
     let mut z = ZlibEncoder::new(Vec::new(), Compression::new(6));
     // Writing to a Vec cannot fail.
     let _ = z.write_all(raw.as_bytes());
@@ -102,8 +102,8 @@ fn unpack(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// `raw.length >= COMPRESS_MIN`: JavaScript counts UTF-16 units.
-fn is_packed(raw: &str) -> bool {
-    raw.encode_utf16().count() >= COMPRESS_MIN
+pub(crate) fn is_packed(raw: &str) -> bool {
+    raw.encode_utf16().nth(COMPRESS_MIN - 1).is_some()
 }
 
 /// The value as Node's `decodeCacheValue` reads it: None when there is no text to read (null,

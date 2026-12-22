@@ -407,7 +407,7 @@ fn read_work(t: &Transaction, id: &str) -> rusqlite::Result<Option<Kept>> {
             logo: picture("logo"),
             lock: lock_of(art_locked.as_deref())?,
             tmdb_id: None,
-            is_matched: false,
+            pin: None,
         },
         art_locked,
     }))
@@ -622,8 +622,8 @@ struct Before {
     logo: Sql,
     lock: Lock,
     tmdb_id: Option<i64>,
-    /// By TMDB, or by the admin.
-    is_matched: bool,
+    /// The TMDB id the admin chose ("Fix match").
+    pin: Option<i64>,
 }
 
 /// Whether a title of My Library has an id to be matched by: the admin's, or its folder's.
@@ -638,7 +638,7 @@ fn is_pinned(t: &Transaction, id: &str) -> rusqlite::Result<bool> {
 fn before(t: &Transaction, id: &str) -> rusqlite::Result<Option<Before>> {
     let row = t
         .prepare_cached(
-            "SELECT poster, backdrop, backdropHd, logo, tmdbId, CAST(artLocked AS TEXT), IFNULL(tmdbId, 0) != 0 OR IFNULL(tmdbIdLocked, 0) != 0 FROM content_meta WHERE id = ?1",
+            "SELECT poster, backdrop, backdropHd, logo, tmdbId, CAST(artLocked AS TEXT), NULLIF(tmdbIdLocked, 0) FROM content_meta WHERE id = ?1",
         )?
         .query_row([id], |r| {
             let before = Before {
@@ -647,7 +647,7 @@ fn before(t: &Transaction, id: &str) -> rusqlite::Result<Option<Before>> {
                 backdrop_hd: r.get(2)?,
                 logo: r.get(3)?,
                 tmdb_id: r.get(4)?,
-                is_matched: r.get(6)?,
+                pin: r.get(6)?,
                 lock: Lock::default(),
             };
             Ok((before, r.get::<_, Option<String>>(5)?))
@@ -661,15 +661,29 @@ fn before(t: &Transaction, id: &str) -> rusqlite::Result<Option<Before>> {
 }
 
 /// metaEnrichment.ts upsertContent: the title as TMDB, or without a match the provider, has it now.
-/// `choose_shown` has to run after the last title of a pass.
+/// `choose_shown` has to run after the last title of a pass. False: nothing was written, for the admin has
+/// chosen another match by now; what was found is not to be kept either.
 pub fn store(
     c: &mut Connection,
     rules: &Rules,
     merges: &Merges,
     t: &Title,
     now: u64,
+) -> rusqlite::Result<bool> {
+    write_title(c, rules, merges, t, now, How::Found)
+}
+
+/// The admin's own "Fix match" (metaEnrichment.ts applyMatch): stored whatever was chosen before, with its
+/// new pin in the same transaction. None: a title may be matched by itself again.
+pub fn store_by_hand(
+    c: &mut Connection,
+    rules: &Rules,
+    merges: &Merges,
+    t: &Title,
+    pin: Option<i64>,
+    now: u64,
 ) -> rusqlite::Result<()> {
-    write_title(c, rules, merges, t, now, true).map(|_| ())
+    write_title(c, rules, merges, t, now, How::ByHand(pin)).map(|_| ())
 }
 
 /// A title TMDB gave no answer for, as the provider has it: it is in the lists, and without `enrichedAt`
@@ -683,7 +697,18 @@ pub fn store_open(
     t: &Title,
     now: u64,
 ) -> rusqlite::Result<bool> {
-    write_title(c, rules, merges, t, now, false)
+    write_title(c, rules, merges, t, now, How::Open)
+}
+
+/// Where what is stored comes from.
+#[derive(Clone, Copy)]
+enum How {
+    /// A pass asked, and has an answer.
+    Found,
+    /// There was no answer.
+    Open,
+    /// The admin chose it, with this pin.
+    ByHand(Option<i64>),
 }
 
 fn write_title(
@@ -692,8 +717,9 @@ fn write_title(
     merges: &Merges,
     title: &Title,
     now: u64,
-    is_answered: bool,
+    how: How,
 ) -> rusqlite::Result<bool> {
+    let is_answered = !matches!(how, How::Open);
     let Title {
         id,
         kind,
@@ -717,7 +743,17 @@ fn write_title(
     let is_new = before.is_none();
     if !is_answered
         && let Some(b) = &before
-        && (category != LOCAL || b.is_matched || is_pinned(&t, id)?)
+        && (category != LOCAL
+            || b.tmdb_id.is_some_and(|n| n != 0)
+            || b.pin.is_some()
+            || is_pinned(&t, id)?)
+    {
+        return Ok(false);
+    }
+    // The admin may have chosen a match while this one was looked for: that one stays.
+    if matches!(how, How::Found)
+        && let Some(pin) = before.as_ref().and_then(|b| b.pin)
+        && found.tmdb_id != Some(pin)
     {
         return Ok(false);
     }
@@ -728,6 +764,9 @@ fn write_title(
         patch.set("artLocked", kept.art_locked);
         patch.set("tmdbIdLocked", kept.pin);
         before = Some(kept.before);
+    }
+    if let How::ByHand(pin) = how {
+        patch.set("tmdbIdLocked", pin);
     }
     let known_id = before.as_ref().and_then(|b| b.tmdb_id).filter(|n| *n != 0);
     let lock = before.as_ref().map_or(Lock::default(), |b| b.lock);
@@ -787,6 +826,9 @@ fn write_title(
         patch.insert(&t)?;
     } else {
         patch.update(&t, id)?;
+    }
+    if is_new {
+        forget_hidden(&t, id, now)?;
     }
     if is_back {
         t.execute("DELETE FROM system_config WHERE key = ?1", [kept_key(id)])?;
@@ -857,17 +899,35 @@ fn of_other_profile(id: &str, slot: i64) -> bool {
     }
 }
 
-/// Notes a hidden title someone has progress of, until the sweep decides (T2 end_hidden). The first
-/// time counts.
-fn note_hidden(t: &Transaction, id: &str, category: &str, now: u64) -> rusqlite::Result<()> {
+/// Notes a hidden title someone has progress of, until the sweep decides (enrich_run.rs end_hidden). The
+/// time counts from when it went: again when it had come back, not when it is hidden while it is gone.
+fn note_hidden(
+    t: &Transaction,
+    id: &str,
+    category: &str,
+    was_there: bool,
+    now: u64,
+) -> rusqlite::Result<()> {
     let text = read_config(t, HIDDEN_KEY)?.filter(|v| v != "null");
     let mut hidden = JsObject::from_js(text.as_deref().unwrap_or("{}"))
         .ok_or_else(|| odd("the hidden titles"))?;
-    if hidden.get(id).is_none_or(|v| v == "null") {
+    if was_there || hidden.get(id).is_none_or(|v| v == "null") {
         let note = format!("{{\"category\":{},\"at\":{now}}}", quoted(category));
         hidden.set(id, Some(note));
     }
     write_config(t, HIDDEN_KEY, &hidden.to_json(), now)
+}
+
+/// A title is back: it is no longer noted. A list that cannot be read stays, and ends nothing.
+fn forget_hidden(t: &Transaction, id: &str, now: u64) -> rusqlite::Result<()> {
+    let text = read_config(t, HIDDEN_KEY)?;
+    if let Some(mut hidden) = text.as_deref().and_then(JsObject::from_js)
+        && hidden.get(id).is_some()
+    {
+        hidden.remove(id);
+        write_config(t, HIDDEN_KEY, &hidden.to_json(), now)?;
+    }
+    Ok(())
 }
 
 /// metaEnrichment.ts hideTitle: takes a title out of the catalog, and shows another copy of it if it was
@@ -914,7 +974,7 @@ pub fn hide(
             .flatten()
             .find(|c| *c != "*")
             .unwrap_or("*");
-        note_hidden(&t, id, known, now)?;
+        note_hidden(&t, id, known, row.is_some(), now)?;
     }
     let mut lists: Vec<String> = Vec::new();
     for category in [category, own].into_iter().flatten() {
@@ -1485,7 +1545,7 @@ mod tests {
         let now = step["now"].as_u64().unwrap();
         let mut out = (Value::Null, TakeOut::default());
         match s("do") {
-            what @ ("store" | "open") => {
+            what @ ("store" | "open" | "hand") => {
                 let title = Title {
                     id: s("id"),
                     kind: if s("kind") == "series" {
@@ -1500,6 +1560,9 @@ mod tests {
                 let merges = Merges::read(conn)?;
                 if what == "store" {
                     store(conn, rules, &merges, &title, now)?;
+                } else if what == "hand" {
+                    let pin = step["pin"].as_i64();
+                    store_by_hand(conn, rules, &merges, &title, pin, now)?;
                 } else {
                     store_open(conn, rules, &merges, &title, now)?;
                 }
@@ -1848,6 +1911,94 @@ mod tests {
         assert_eq!(count(&conn), (0, 0));
         take(&mut conn, &rules, &again).unwrap();
         assert_eq!(count(&conn), (2, 2));
+    }
+
+    /// Hidden, back, and hidden again more than a week after the first time: the week begins again.
+    #[tokio::test]
+    async fn a_title_hidden_again_keeps_its_progress_for_another_week() {
+        struct Nobody;
+        impl crate::list_source::ListSource for Nobody {
+            async fn ask(&self, op: &'static str, _: Value) -> crate::list_source::Reply {
+                panic!("asked for {op}")
+            }
+            fn slot(&self) -> u64 {
+                0
+            }
+        }
+        const DAY: u64 = 86_400_000;
+        let rules = Rules::new(None);
+        let (mut conn, step) = at_step(LIFE, 3);
+        let found = found_of(&step["found"]);
+        let none = Merges::default();
+        let known = title("Glass Orchard", &found);
+        let noted = |c: &Connection| -> Value {
+            let text = read_config(c, HIDDEN_KEY).unwrap().unwrap();
+            serde_json::from_str(&text).unwrap()
+        };
+        hide(&mut conn, "movie_1", None, 0, NOW).unwrap();
+        // While it is gone the first time counts.
+        hide(&mut conn, "movie_1", Some("1"), 0, NOW + DAY / 2).unwrap();
+        assert_eq!(noted(&conn)["movie_1"]["at"], json!(NOW));
+        store(&mut conn, &rules, &none, &known, NOW + DAY).unwrap();
+        assert_eq!(noted(&conn), json!({}));
+        hide(&mut conn, "movie_1", None, 0, NOW + 8 * DAY).unwrap();
+        assert_eq!(noted(&conn)["movie_1"]["at"], json!(NOW + 8 * DAY));
+        // So too for a note an earlier version left on a title that is there.
+        store(&mut conn, &rules, &none, &known, NOW + 9 * DAY).unwrap();
+        let old = format!(r#"{{"movie_1":{{"category":"1","at":{NOW}}}}}"#);
+        let t = writing(&mut conn).unwrap();
+        write_config(&t, HIDDEN_KEY, &old, NOW).unwrap();
+        t.commit().unwrap();
+        hide(&mut conn, "movie_1", None, 0, NOW + 9 * DAY).unwrap();
+        assert_eq!(noted(&conn)["movie_1"]["at"], json!(NOW + 9 * DAY));
+
+        let had = dump(&conn)["user_progress"].clone();
+        assert_eq!(had.len(), 2);
+        let db = std::sync::Mutex::new(conn);
+        let swept = crate::enrich_run::HiddenCtx {
+            source: &Nobody,
+            db: &db,
+            now: NOW + 9 * DAY + 60_000,
+        };
+        let all = HashSet::from(["1".to_string()]);
+        let done = crate::enrich_run::end_hidden(&swept, &all, &all).await;
+        assert_eq!(done.ok(), Some(crate::enrich_run::Hidden::default()));
+        assert_eq!(dump(&db.lock().unwrap())["user_progress"], had);
+    }
+
+    /// The admin fixes a match while a pass waits for TMDB: the pass's answer comes too late.
+    #[test]
+    fn a_match_chosen_by_hand_is_not_overwritten() {
+        let rules = Rules::new(None);
+        let (mut conn, step) = at_step(LIFE, 3);
+        let mut found = found_of(&step["found"]);
+        let none = Merges::default();
+        found.tmdb_id = Some(900);
+        let chosen = title("Glass Orchard", &found);
+        store_by_hand(&mut conn, &rules, &none, &chosen, Some(900), NOW).unwrap();
+        let whole = dump(&conn);
+        assert_eq!(whole["content_meta"][0]["tmdbIdLocked"], 900);
+        for late in [Some(500), None] {
+            let mut found = found.clone();
+            found.tmdb_id = late;
+            let late = title("Glass Orchard", &found);
+            assert!(!store(&mut conn, &rules, &none, &late, NOW + 1).unwrap());
+            assert_eq!(dump(&conn), whole);
+        }
+        // The same match is refreshed, another choice is taken, and so is taking the choice back.
+        assert!(store(&mut conn, &rules, &none, &chosen, NOW + 2).unwrap());
+        let mut found = found.clone();
+        for pin in [Some(901), None] {
+            found.tmdb_id = Some(901);
+            let other = title("Glass Orchard", &found);
+            store_by_hand(&mut conn, &rules, &none, &other, pin, NOW + 3).unwrap();
+            let row = &dump(&conn)["content_meta"][0];
+            assert_eq!(row["tmdbId"], 901);
+            assert_eq!(row.get("tmdbIdLocked").and_then(Value::as_i64), pin);
+        }
+        found.tmdb_id = Some(902);
+        let free = title("Glass Orchard", &found);
+        assert!(store(&mut conn, &rules, &none, &free, NOW + 4).unwrap());
     }
 
     // ── left alone ─────────────────────────────────────────────────────────────

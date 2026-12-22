@@ -43,7 +43,7 @@ fn answer(world: &World, shelves: Vec<Shelf>) {
     world.answer(move |_, op, args| page_of(&shelves, op, args));
 }
 
-async fn scan(world: &World) -> (Ran, Vec<String>) {
+async fn compare(world: &World) -> (Ran, Vec<String>) {
     let told = Told::default();
     let ran = catch_up(&world.ctx(), None, 0, &told).await;
     let told = locked(&told.0).clone();
@@ -65,7 +65,7 @@ async fn no_bad_answer_removes_a_title() {
             let world = world();
             let what = format!("{bad:?} to question {nth}");
             world.answer(but_for(two_are_gone(), nth, bad.clone()));
-            let (_, told) = scan(&world).await;
+            let (_, told) = compare(&world).await;
             // Question 2 only asks whether there is more, and all four had come.
             if nth < 2 {
                 let is_same = matches!(&bad, Say::Ok(text) if text == "again") && nth == 0;
@@ -79,7 +79,7 @@ async fn no_bad_answer_removes_a_title() {
             assert_eq!(progress(&world), 3, "{what}");
 
             answer(&world, two_are_gone());
-            scan(&world).await;
+            compare(&world).await;
             assert_eq!(both(&world), (vec![1, 2, 3], vec![4]), "{what}");
             assert_eq!(progress(&world), 3, "{what}");
         }
@@ -92,7 +92,7 @@ async fn overlapping_pages_remove_nothing() {
     let world = world();
     let pages = vec![vec![film(1), film(2)], vec![film(2), show(4), film(9)]];
     answer(&world, vec![("movies 10", pages)]);
-    let (ran, told) = scan(&world).await;
+    let (ran, told) = compare(&world).await;
     assert!(ran.ran && ran.changed.is_empty() && told.is_empty());
     assert_eq!(both(&world), (vec![1, 2, 3, 9], vec![4, 8]));
 
@@ -103,7 +103,7 @@ async fn overlapping_pages_remove_nothing() {
         vec![film(21)],
     ];
     answer(&world, vec![("movies 10", pages)]);
-    let (_, told) = scan(&world).await;
+    let (_, told) = compare(&world).await;
     assert!(told.is_empty());
     assert_eq!(both(&world), (vec![20, 1, 2, 3, 9], vec![4, 8]));
 }
@@ -114,47 +114,161 @@ async fn a_total_that_is_none_compares_nothing() {
         let world = world();
         let page = format!(r#"{{"js":{{"total_items":{total},"data":[{{"id":"1"}}]}}}}"#);
         world.answer(move |_, _, _| Say::Ok(page.clone()));
-        let (_, told) = scan(&world).await;
+        let (_, told) = compare(&world).await;
         assert!(told.is_empty(), "{total}");
         assert_eq!(world.questions().len(), 1, "{total}");
         assert_eq!(both(&world), (vec![1, 2, 3, 9], vec![4, 8]), "{total}");
     }
 }
 
-/// A short list that says it is whole is believed when it comes a second time, most of a day later.
-#[tokio::test]
-async fn most_of_a_list_goes_only_when_it_is_said_twice() {
-    let short = || vec![("movies 10", vec![(1..=10).map(film).collect::<Vec<_>>()])];
-    let long = || vec![("movies 10", vec![(1..=200).map(film).collect::<Vec<_>>()])];
-    let world = World::new();
-    world.genre(Kind::Films, "10");
-    world.list(Kind::Films, "10", 1..=200);
-    let day = |hours: u64| {
-        world.now.fetch_add(hours * HOUR, Ordering::SeqCst);
-    };
-    answer(&world, short());
-    assert!(scan(&world).await.1.is_empty());
-    day(1);
-    assert!(scan(&world).await.1.is_empty());
-    // It was the provider: its list is whole again, and the doubt is forgotten.
-    day(1);
-    answer(&world, long());
-    scan(&world).await;
-    day(30);
-    answer(&world, short());
-    assert!(scan(&world).await.1.is_empty());
-    assert_eq!(world.ids(Kind::Films, "10").map(|ids| ids.len()), Some(200));
-    day(24);
-    assert_eq!(scan(&world).await.1.len(), 190);
-    assert_eq!(world.ids(Kind::Films, "10"), Some((1..=10).collect()));
-    assert_eq!(config(&world.conn(), DOUBTS).unwrap(), json!({}));
+/// Films 1 to `count` of category 10.
+fn first(count: i64) -> Vec<Shelf> {
+    vec![("movies 10", vec![(1..=count).map(film).collect()])]
 }
 
+fn a_long_list(count: i64) -> World {
+    let world = World::new();
+    world.genre(Kind::Films, "10");
+    world.list(Kind::Films, "10", 1..=count);
+    world
+}
+
+/// So many films are left when the provider has only the first `count`, `hours` later.
+async fn left(world: &World, hours: u64, count: i64) -> usize {
+    world.now.fetch_add(hours * HOUR, Ordering::SeqCst);
+    answer(world, first(count));
+    compare(world).await;
+    world.ids(Kind::Films, "10").unwrap().len()
+}
+
+fn is_in_doubt(world: &World) -> bool {
+    config(&world.conn(), DOUBTS)
+        .unwrap()
+        .get("vod_streams_10")
+        .is_some()
+}
+
+/// A short list that says it is whole is believed when it comes a second time, most of a day later.
+#[tokio::test]
+async fn much_of_a_list_goes_only_when_it_is_said_twice() {
+    let world = a_long_list(200);
+    assert_eq!(left(&world, 0, 10).await, 200);
+    assert_eq!(left(&world, 1, 10).await, 200);
+    assert!(is_in_doubt(&world));
+    assert_eq!(left(&world, 23, 10).await, 10);
+    assert!(!is_in_doubt(&world));
+
+    // A few, or a small part, go at once.
+    assert_eq!(left(&a_long_list(100), 0, 80).await, 80);
+    assert_eq!(left(&a_long_list(100), 0, 79).await, 100);
+    assert_eq!(left(&a_long_list(300), 0, 270).await, 270);
+    assert_eq!(left(&a_long_list(300), 0, 269).await, 300);
+}
+
+/// Two outages with something else between them, or far apart, or not alike, are no confirmation.
+#[tokio::test]
+async fn two_outages_do_not_add_up() {
+    let world = a_long_list(200);
+    assert_eq!(left(&world, 0, 10).await, 200);
+    // Whole again.
+    assert_eq!(left(&world, 24, 200).await, 200);
+    assert!(!is_in_doubt(&world));
+    assert_eq!(left(&world, 24, 10).await, 200);
+    // No answer, or one that proves nothing.
+    for bad in bad_answers() {
+        if matches!(&bad, Say::Ok(text) if text == "again") {
+            continue;
+        }
+        assert!(is_in_doubt(&world));
+        world.now.fetch_add(24 * HOUR, Ordering::SeqCst);
+        world.answer(but_for(first(10), 0, bad.clone()));
+        compare(&world).await;
+        assert!(!is_in_doubt(&world), "{bad:?}");
+        assert_eq!(left(&world, 24, 10).await, 200, "{bad:?}");
+    }
+    // Too long ago.
+    assert_eq!(left(&world, 73, 10).await, 200);
+    // Another length.
+    assert_eq!(left(&world, 24, 60).await, 200);
+    assert_eq!(left(&world, 24, 62).await, 62);
+}
+
+/// The doubt ends when the titles have left, not when that begins.
+#[tokio::test]
+async fn a_doubt_stays_until_all_is_taken_out() {
+    let world = a_long_list(200);
+    assert_eq!(left(&world, 0, 10).await, 200);
+    world.now.fetch_add(24 * HOUR, Ordering::SeqCst);
+    catch_up(&world.ctx(), None, 0, &Fails("")).await;
+    assert_eq!(world.ids(Kind::Films, "10").unwrap().len(), 200);
+    assert!(is_in_doubt(&world));
+    assert_eq!(left(&world, 24, 10).await, 10);
+    assert!(!is_in_doubt(&world));
+}
+
+/// Not after a whole round of all categories: the next day.
+#[tokio::test]
+async fn the_next_sweep_looks_at_a_doubted_list_again() {
+    let world = a_long_list(200);
+    for id in 11..=20 {
+        world.genre(Kind::Films, &id.to_string());
+    }
+    let day = || {
+        world.now.fetch_add(24 * HOUR, Ordering::SeqCst);
+        answer(&world, first(10));
+    };
+    let x = world.ctx();
+    day();
+    let swept = sweep(&x, &NobodyIsTold).await.unwrap();
+    assert_eq!(swept.compared, [""; 0], "in doubt, and empty answers");
+    day();
+    let swept = sweep(&x, &NobodyIsTold).await.unwrap();
+    assert_eq!(swept.compared, ["10"]);
+    assert_eq!(world.questions().len(), 7, "five others and two pages");
+    assert_eq!(world.ids(Kind::Films, "10").unwrap().len(), 10);
+    day();
+    sweep(&x, &NobodyIsTold).await.unwrap();
+    let asked = world.questions();
+    assert!(asked.contains(&"movies 20 p1".to_string()), "{asked:?}");
+}
+
+/// A list Node stored with film 3 twice: as long as the provider's, and without film 4.
+#[tokio::test]
+async fn a_title_stored_twice_hides_none() {
+    let world = World::new();
+    world.genre(Kind::Films, "10");
+    world.list(Kind::Films, "10", [1, 2, 3, 3]);
+    answer(&world, first(4));
+    let (_, told) = compare(&world).await;
+    assert!(told.is_empty());
+    assert_eq!(world.ids(Kind::Films, "10"), Some(vec![4, 1, 2, 3]));
+}
+
+/// What decides whether viewers' progress ends: only what this profile's provider answered.
+#[tokio::test]
+async fn only_what_was_compared_is_given_on() {
+    let world = World::new();
+    let other = ((1u64 << 48) + 1).to_string();
+    for id in ["1", "2", "3", "4", other.as_str()] {
+        world.genre(Kind::Films, id);
+    }
+    world.answer(|_, op, args| match args["category"].as_str().unwrap() {
+        "1" => page_of(&[("movies 1", vec![vec![film(1)]])], op, args),
+        "2" => Say::Down,
+        "3" => Say::Failed(Some(404)),
+        _ => Say::Ok("{\"js\":false}".into()),
+    });
+    let swept = sweep(&world.ctx(), &NobodyIsTold).await.unwrap();
+    assert_eq!(swept.compared, ["1"]);
+    assert_eq!(swept.categories.len(), 5);
+}
+
+/// Fails for this title; "": for all.
 struct Fails(&'static str);
 
 impl Gone for Fails {
     async fn gone(&self, id: String, _category: String) -> Result<(), String> {
-        if id == self.0 {
+        if self.0.is_empty() || id == self.0 {
             return Err("the other side did not answer".into());
         }
         Ok(())
@@ -198,7 +312,7 @@ async fn what_changed_meanwhile_stays_changed() {
             }
             page_of(&shelves, op, args)
         });
-        let (ran, told) = scan(&world).await;
+        let (ran, told) = compare(&world).await;
         let want = match edit {
             "open" => (vec![1, 3], vec![4]),
             "lists" => (vec![], vec![]),
@@ -229,7 +343,11 @@ async fn the_turn_moves_only_when_it_was_done() {
         assert_eq!(sweep(&x, &NobodyIsTold).await, None);
         assert_eq!((cursor(), world.questions().len()), (Value::Null, 5));
     }
-    answer(&world, Vec::new());
+    // One film in each.
+    world.answer(|_, _, args| {
+        let id = args["category"].as_str().unwrap().parse().unwrap();
+        Say::Ok(json!({ "js": { "total_items": 1, "data": [film(id)] } }).to_string())
+    });
     {
         let _other = world.turns.take("catch_up").unwrap();
         assert_eq!(sweep(&x, &NobodyIsTold).await, None);
@@ -246,7 +364,7 @@ async fn the_turn_moves_only_when_it_was_done() {
         }
     });
     let swept = sweep(&x, &NobodyIsTold).await.unwrap();
-    assert_eq!(swept.compared, ["6", "7", "1", "2", "3"]);
+    assert_eq!(swept.compared, [""; 0]);
     assert_eq!((swept.categories.len(), cursor()), (7, json!(3)));
 }
 
@@ -266,7 +384,7 @@ fn a_category_goes_only_when_it_is_known_to_hold_nothing() {
     }
     world.list(Kind::Films, "5", []);
     world.list(Kind::Shows, "5", []);
-    assert_eq!(clean_genres(c).unwrap(), 3);
+    assert_eq!(clean_genres(c, 0).unwrap(), 3);
     let shown = |kind: Kind| {
         let ids = ["1", "2", "3", "4", "5"].into_iter();
         ids.filter(|id| world.is_shown(kind, id))

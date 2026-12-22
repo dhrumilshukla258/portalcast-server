@@ -2,9 +2,10 @@
 //! a category somebody opens before that, and a series' seasons and episodes. What was taken out at the
 //! provider is list_catchup.rs's.
 //!
-//! **Nothing here takes a title out of a list.** The pages are read, then the list is read again and written
-//! in one transaction, under the category's lock: what an open or a second reader changed meanwhile stays
-//! changed. A question without an answer (list_source.rs) ends its category, with nothing written.
+//! **Nothing here takes a title out of a list.** The pages are read, then the list is read again, made anew and
+//! packed, all without holding the database; it is written only while it is still what was read (`change`).
+//! What an open or a second reader changed meanwhile stays changed. A question without an answer
+//! (list_source.rs) ends its category, with nothing written.
 //!
 //! What a category keeps while it is read: the new titles and the ids of the known ones, not the lists.
 //!
@@ -12,8 +13,13 @@
 //! - **A page that brings no id not seen in this reading is the end.** Node asks a portal that ignores `page`
 //!   for ever.
 //! - The categories of another profile are not asked for: this portal knows nothing of them.
-//! - A list that was there and is gone when it is to be written, or a category that is no longer listed (the
-//!   profile was edited), is not brought back.
+//! - A title that comes twice in one reading is stored once. Node stores it twice, and the length of the list
+//!   then agrees with the provider's total although another title was missed.
+//! - A list that was there and is gone when it is to be written is not brought back. Nothing is written when
+//!   the category was taken off or stored anew meanwhile (the profile was edited): the pages may be the old
+//!   portal's.
+//! - Where the portal keeps its series apart, a category of films and one of series can have the same number,
+//!   and so can a film and a series: neither says anything about the other.
 //! - "This category holds no series" is only stored by a scan that read something, or where no films are
 //!   stored either. After an empty answer Node stores it, and the clean-up then takes the category off.
 //! - A series the provider answers with nothing at all is not stored as one without episodes, and a season
@@ -28,8 +34,8 @@ use crate::catalog_build_json::{self, each_item, push_number};
 use crate::js_json::JsObject;
 use crate::list_source::{ListSource, NO_SLOT, Pace, Reply};
 use crate::list_store::{
-    CategoryLocks, Genre, Wrote, genres, native_series_source, read, read_at, remember_episodes,
-    upsert_genre, write,
+    CategoryLocks, Genre, TTL_MS, genres, is_packed, native_series_source, pack, read, read_at,
+    remember_episodes, upsert_genre,
 };
 use crate::local_time::Zone;
 use crate::provider_json::{entries, is_list, is_truthy, member, place_of, quoted};
@@ -39,8 +45,11 @@ use crate::provider_values::{
 };
 use crate::provider_wire::Trouble;
 use crate::season_merge::of_other_profile;
-use rusqlite::{Connection, TransactionBehavior};
+use crate::time::sequelize_date;
+use rusqlite::types::Value as Sql;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
@@ -76,6 +85,8 @@ pub enum Missed {
     Paused,
     /// The profile was switched meanwhile.
     Switched,
+    /// The category was taken off or stored anew meanwhile.
+    Edited,
     /// What came or what is stored is not what it should be, or the database failed. Never holds the
     /// provider's data.
     Broken(String),
@@ -120,25 +131,6 @@ impl Ran {
     pub(crate) fn note(&mut self, done: Ran) {
         self.changed.extend(done.changed);
         self.genres |= done.genres;
-    }
-
-    pub(crate) fn wrote(&mut self, key: String, put: &Put) {
-        if put.wrote == Wrote::Changed {
-            self.changed.push(key);
-        }
-    }
-
-    /// `upsertGenre`: the category is shown among those of `kind`.
-    fn register(
-        &mut self,
-        c: &Connection,
-        kind: Kind,
-        genre: &Genre,
-        now: u64,
-    ) -> Result<(), Missed> {
-        upsert_genre(c, kind.genre(), genre, now)?;
-        self.genres = true;
-        Ok(())
     }
 }
 
@@ -207,19 +199,32 @@ where
     done.await.unwrap_or_else(given_up)
 }
 
-/// Changes what is stored of a category, `work(connection, now)`: under its lock and in one transaction, and
-/// only while the profile is the one that was asked.
-pub(crate) async fn change<S, P, T, F>(
+/// What is to be stored of a category.
+#[derive(Default)]
+pub(crate) struct Plan {
+    pub(crate) lists: Vec<Ready>,
+    /// `upsertGenre`: the category is shown among those of the kind.
+    pub(crate) shown: Vec<(Kind, Genre)>,
+}
+
+/// So often a plan is made again because somebody else wrote the same list meanwhile.
+const TRIES: usize = 5;
+
+/// Changes what is stored of a category, under its lock, and only while the profile is the one that was asked
+/// and the rows of `of` are as they were. `plan` reads, unpacks and packs, seconds for a large list, while the
+/// database is free for others; what it gives is then written in one short transaction, or made again when
+/// the list is not what it read.
+pub(crate) async fn change<S, P, F>(
     x: &Ctx<'_, S, P>,
     slot: u64,
     category: &str,
-    work: F,
-) -> Result<T, Missed>
+    of: Vec<Genre>,
+    plan: F,
+) -> Result<Ran, Missed>
 where
     S: ListSource,
     P: Pace,
-    T: Send + 'static,
-    F: FnOnce(&Connection, u64) -> Result<T, Missed> + Send + 'static,
+    F: Fn(&Connection) -> Result<Plan, Missed> + Send + 'static,
 {
     let _mine = x.locks.hold(category).await;
     if x.source.slot() != slot {
@@ -227,12 +232,61 @@ where
     }
     let now = x.pace.now_ms();
     on_db(x.db, move |c| {
-        let change = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let done = work(&change, now)?;
-        change.commit()?;
-        Ok(done)
+        for _ in 0..TRIES {
+            // One moment of the database for all that is read.
+            let look = c.transaction()?;
+            let plan = plan(&look)?;
+            drop(look);
+            let change = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if !is_as_it_was(&change, &of)? {
+                return Err(Missed::Edited);
+            }
+            if let Some(ran) = store(&change, &plan, now)? {
+                change.commit()?;
+                return Ok(ran);
+            }
+        }
+        Err(broken("a list that others kept writing"))
     })
     .await
+}
+
+/// None: a list is not what the plan was made from.
+fn store(c: &Connection, plan: &Plan, now: u64) -> Result<Option<Ran>, Missed> {
+    let mut ran = Ran::began();
+    for list in &plan.lists {
+        if !list.store(c, now)? {
+            return Ok(None);
+        }
+        if list.new.is_some() {
+            ran.changed.push(list.key.clone());
+        }
+    }
+    for (kind, genre) in &plan.shown {
+        upsert_genre(c, kind.genre(), genre, now)?;
+        ran.genres = true;
+    }
+    Ok(Some(ran))
+}
+
+/// The rows of a category, among the films and among the series.
+fn rows_of(c: &Connection, category: &str) -> Result<Vec<Genre>, Missed> {
+    let mut rows = genres(c, Kind::Films.genre(), None)?;
+    rows.extend(genres(c, Kind::Shows.genre(), None)?);
+    rows.retain(|genre| genre.id == category);
+    Ok(rows)
+}
+
+/// Whether each of these categories is still there and not stored anew since.
+pub(crate) fn is_as_it_was(c: &Connection, of: &[Genre]) -> Result<bool, Missed> {
+    for genre in of {
+        let all = genres(c, &genre.kind, genre.profile_id)?;
+        let same = |one: &Genre| one.id == genre.id && one.created_at == genre.created_at;
+        if !all.iter().any(same) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,8 +334,9 @@ fn id_of(value: Js<'_>) -> Id {
 
 /// A list as it is stored.
 pub(crate) struct Stored {
-    pub(crate) text: String,
+    text: String,
     items: Vec<Range<usize>>,
+    is_stale: bool,
 }
 
 impl Stored {
@@ -301,10 +356,15 @@ impl Stored {
 /// The list under `key`. None: there is none, or its text cannot be read (`undefined` in Node). An error for
 /// something else in its place: whatever it holds is not to be written over.
 pub(crate) fn stored(c: &Connection, key: &str) -> Result<Option<Stored>, Missed> {
-    let Some(held) = read(c, key)? else {
+    stored_at(c, key, 0)
+}
+
+/// `now`: for `is_stale`.
+fn stored_at(c: &Connection, key: &str, now: u64) -> Result<Option<Stored>, Missed> {
+    let Some(held) = read_at(c, key, now)? else {
         return Ok(None);
     };
-    let text = held.json;
+    let (text, is_stale) = (held.json, held.stale);
     let mut has_others = false;
     let is_whole = each_item(
         catalog_build_json::Stored::Text(text.as_bytes()),
@@ -324,13 +384,37 @@ pub(crate) fn stored(c: &Connection, key: &str) -> Result<Option<Stored>, Missed
         Ok(true) => {}
     }
     let items = entries(&text, 0).map(Iterator::collect).unwrap_or_default();
-    Ok(Some(Stored { text, items }))
+    Ok(Some(Stored {
+        text,
+        items,
+        is_stale,
+    }))
 }
 
-/// A title the list does not have, as it is stored; its `num` comes when the list is written.
-pub(crate) struct Fresh {
-    id: Id,
-    row: String,
+/// New titles of one kind, in the order they came, as the list they would be: a category that is read for the
+/// first time is held once.
+#[derive(Default)]
+pub(crate) struct Batch {
+    list: Rows,
+    ids: Vec<Id>,
+    /// Where each one's row is.
+    places: Vec<Range<usize>>,
+}
+
+impl Batch {
+    fn push(&mut self, id: Id, row: &str) {
+        self.places.push(self.list.push(row));
+        self.ids.push(id);
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (Id, &str)> {
+        let rows = self.places.iter().map(|at| &self.list.text[at.clone()]);
+        self.ids.iter().copied().zip(rows)
+    }
 }
 
 /// What a list becomes.
@@ -340,97 +424,151 @@ pub(crate) struct Change<'a> {
     /// The list was there when the reading began.
     pub(crate) was_there: bool,
     /// Go to the front.
-    pub(crate) added: &'a [Fresh],
+    pub(crate) added: &'a Batch,
     pub(crate) gone: &'a HashSet<i64>,
     /// `num` is written again even when nothing is added or gone.
     pub(crate) renumber: bool,
 }
 
-pub(crate) struct Put {
-    text: String,
-    wrote: Wrote,
+/// A list ready to be written.
+pub(crate) struct Ready {
+    key: String,
+    /// The stored value it was made from.
+    old: Option<Sql>,
+    /// None: the same, which lives another day.
+    new: Option<Sql>,
 }
 
-/// Writes the list as it is now, changed. With nothing to change its time to live begins again, and a list
-/// that is not there becomes an empty one. None: the list was forgotten meanwhile, and stays so.
-pub(crate) fn put(c: &Connection, change: &Change<'_>, now: u64) -> Result<Option<Put>, Missed> {
+/// The list as it is now, changed. With nothing to change its time to live begins again, and a list that is
+/// not there becomes an empty one. None: the list was forgotten meanwhile, and stays so. `c`: one moment of the
+/// database.
+pub(crate) fn ready(c: &Connection, change: &Change<'_>) -> Result<Option<Ready>, Missed> {
     let key = change.kind.key(change.category);
+    let old = raw(c, &key)?;
     let list = stored(c, &key)?;
     if change.was_there && list.is_none() {
         return Ok(None);
     }
-    let ids = list.iter().flat_map(|list| list.ids(change.kind));
-    let known: HashSet<Id> = ids.collect();
-    let added = change.added.iter().filter(|new| !known.contains(&new.id));
-    let added: Vec<&Fresh> = added.collect();
-    let is_same = added.is_empty() && change.gone.is_empty() && !change.renumber;
-    let text = match list {
-        Some(list) if is_same => list.text,
-        list => {
-            let mut rows = Rows::new();
-            for new in added {
-                rows.push(&new.row);
-            }
-            if let Some(list) = &list {
-                for (item, id) in list.items().zip(list.ids(change.kind)) {
-                    if id.is_none_or(|id| !change.gone.contains(&id)) {
-                        rows.push(item);
-                    }
-                }
-            }
-            rows.end()
-        }
+    let text = match &list {
+        None => Cow::Borrowed(change.added.list.text.as_str()),
+        Some(list) => changed(list, change),
     };
-    let wrote = write(c, &key, &text, now)?;
-    Ok(Some(Put { text, wrote }))
+    let before = list.as_ref().map(|list| list.text.as_str());
+    let new = new_value(old.as_ref(), before, &text);
+    Ok(Some(Ready { key, old, new }))
 }
 
-/// A list being written, its entries numbered from 1.
+/// The value as it is stored.
+fn raw(c: &Connection, key: &str) -> rusqlite::Result<Option<Sql>> {
+    let sql = "SELECT value FROM xtream_cache WHERE key = ?1";
+    c.query_row(sql, [key], |row| row.get(0)).optional()
+}
+
+/// `text` as it is to be stored in place of `old`, which reads `before`. None: it is there already, in the form
+/// it would be written in.
+fn new_value(old: Option<&Sql>, before: Option<&str>, text: &str) -> Option<Sql> {
+    let is_packed = is_packed(text);
+    let is_same_form = match old {
+        Some(Sql::Blob(_)) => is_packed,
+        Some(Sql::Text(_)) => !is_packed,
+        _ => false,
+    };
+    if is_same_form && before == Some(text) {
+        return None;
+    }
+    Some(if is_packed {
+        Sql::Blob(pack(text))
+    } else {
+        Sql::Text(text.to_string())
+    })
+}
+
+fn changed<'a>(list: &'a Stored, change: &Change<'_>) -> Cow<'a, str> {
+    let mut known: HashSet<Id> = list.ids(change.kind).collect();
+    let added = change.added.iter().filter(|(id, _)| !known.contains(id));
+    let added: Vec<&str> = added.map(|(_, row)| row).collect();
+    if added.is_empty() && change.gone.is_empty() && !change.renumber {
+        return Cow::Borrowed(&list.text);
+    }
+    let mut rows = Rows::default();
+    for row in added {
+        rows.push(row);
+    }
+    for (item, id) in list.items().zip(list.ids(change.kind)) {
+        // One that Node stored twice is written once.
+        let stays = id.is_none_or(|id| !change.gone.contains(&id) && known.remove(&Some(id)));
+        if stays {
+            rows.push(item);
+        }
+    }
+    Cow::Owned(rows.text)
+}
+
+impl Ready {
+    /// false: what is stored is not what this was made from.
+    fn store(&self, c: &Connection, now: u64) -> rusqlite::Result<bool> {
+        let expires = sequelize_date(now + TTL_MS);
+        let count = match (&self.old, &self.new) {
+            (old, None) => c.execute(
+                "UPDATE xtream_cache SET expiresAt = ?2 WHERE key = ?1 AND value IS ?3",
+                params![self.key, expires, old],
+            )?,
+            (None, Some(new)) => c.execute(
+                "INSERT INTO xtream_cache (key, value, expiresAt) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(key) DO NOTHING",
+                params![self.key, new, expires],
+            )?,
+            (Some(old), Some(new)) => c.execute(
+                "UPDATE xtream_cache SET value = ?2, expiresAt = ?3 WHERE key = ?1 AND value IS ?4",
+                params![self.key, new, expires, old],
+            )?,
+        };
+        Ok(count == 1)
+    }
+}
+
+/// A list being written, its entries numbered from 1. `text` is whole after each one.
 struct Rows {
     text: String,
     count: usize,
 }
 
-impl Rows {
-    fn new() -> Rows {
+impl Default for Rows {
+    fn default() -> Rows {
         Rows {
-            text: "[".into(),
+            text: "[]".into(),
             count: 0,
         }
     }
+}
 
-    /// `{ ...row, num }`: it keeps its place, and is the last where there was none.
-    fn push(&mut self, row: &str) {
+impl Rows {
+    /// `{ ...row, num }`: it keeps its place, and is the last where there was none. Gives where the row is.
+    fn push(&mut self, row: &str) -> Range<usize> {
+        self.text.pop();
         if self.count > 0 {
             self.text.push(',');
         }
         self.count += 1;
+        let start = self.text.len();
         let num = self.count.to_string();
         if let Some(at) = place_of(row, 0, "num") {
             self.text.push_str(&row[..at.start]);
             self.text.push_str(&num);
             self.text.push_str(&row[at.end..]);
-            return;
+        } else {
+            self.text.push_str(&row[..row.len() - 1]);
+            if row != "{}" {
+                self.text.push(',');
+            }
+            self.text.push_str("\"num\":");
+            self.text.push_str(&num);
+            self.text.push('}');
         }
-        self.text.push_str(&row[..row.len() - 1]);
-        if row != "{}" {
-            self.text.push(',');
-        }
-        self.text.push_str("\"num\":");
-        self.text.push_str(&num);
-        self.text.push('}');
-    }
-
-    fn end(mut self) -> String {
+        let end = self.text.len();
         self.text.push(']');
-        self.text
+        start..end
     }
-}
-
-/// Whether the category is still among those of `kind`.
-fn is_listed(c: &Connection, kind: Kind, genre: &Genre) -> Result<bool, Missed> {
-    let all = genres(c, kind.genre(), genre.profile_id)?;
-    Ok(all.iter().any(|one| one.id == genre.id))
 }
 
 /// The ids the two lists of a category hold. None: that list is not there.
@@ -451,9 +589,19 @@ impl Known {
         })
     }
 
-    fn all(&self) -> HashSet<Id> {
-        let both = self.films.iter().chain(&self.shows);
-        both.flatten().copied().collect()
+    /// `is_native`: the portal keeps its series apart, and a number is a film and a series. Else a title that
+    /// is in either list is known, whatever it is marked as now.
+    fn titles(&self, is_native: bool) -> HashSet<Key> {
+        let ids = |list: &Option<Vec<Id>>| list.iter().flatten().copied().collect::<Vec<Id>>();
+        let (films, shows) = (ids(&self.films), ids(&self.shows));
+        let mut all = HashSet::new();
+        for (is_show, of_kind, of_other) in [(false, &films, &shows), (true, &shows, &films)] {
+            all.extend(of_kind.iter().map(|id| (is_show, *id)));
+            if !is_native {
+                all.extend(of_other.iter().map(|id| (is_show, *id)));
+            }
+        }
+        all
     }
 }
 
@@ -464,6 +612,13 @@ fn has_any(list: Option<&Vec<Id>>) -> bool {
 pub(crate) async fn known_of<S, P>(x: &Ctx<'_, S, P>, category: &str) -> Result<Known, Missed> {
     let category = category.to_string();
     on_db(x.db, move |c| Known::read(c, &category)).await
+}
+
+/// Before the first question: a run can take hours, and its categories were listed when it began.
+pub(crate) async fn still_there<S, P>(x: &Ctx<'_, S, P>, genre: &Genre) -> Result<(), Missed> {
+    let of = [genre.clone()];
+    let is_there = on_db(x.db, move |c| is_as_it_was(c, &of)).await?;
+    is_there.then_some(()).ok_or(Missed::Edited)
 }
 
 /// The categories to go through, those of other profiles left out.
@@ -548,15 +703,18 @@ impl Page {
 /// Whether it is a series, and its id.
 pub(crate) type Key = (bool, Id);
 
-/// A page of a category with each title's key.
+/// A page of a category.
 pub(crate) struct Titles {
     pub(crate) page: Page,
-    keys: Vec<Key>,
+    /// Each title's key. None: it came before in this reading.
+    keys: Vec<Option<Key>>,
 }
 
 impl Titles {
+    /// Those that are new to this reading.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (Key, &str)> {
-        self.keys.iter().copied().zip(self.page.items())
+        let all = self.keys.iter().zip(self.page.items());
+        all.filter_map(|(key, item)| Some(((*key)?, item)))
     }
 }
 
@@ -571,7 +729,7 @@ pub(crate) struct Walk<'a, S, P> {
     /// added while they are read, and then one was missed though as many came as there are.
     pub(crate) seen: HashSet<Key>,
     /// The first page was a list.
-    is_answered: bool,
+    pub(crate) is_answered: bool,
 }
 
 impl<'a, S: ListSource, P: Pace> Walk<'a, S, P> {
@@ -602,9 +760,11 @@ impl<'a, S: ListSource, P: Pace> Walk<'a, S, P> {
             (is_show, id_of(member(item, "id")))
         };
         let keys: Vec<Key> = page.items().map(key_of).collect();
-        let before = self.seen.len();
-        self.seen.extend(&keys);
-        if self.seen.len() > before {
+        let new_ones = keys
+            .into_iter()
+            .map(|key| self.seen.insert(key).then_some(key));
+        let keys: Vec<Option<Key>> = new_ones.collect();
+        if keys.iter().any(Option::is_some) {
             return Ok(Some(Titles { page, keys }));
         }
         if !keys.is_empty() {
@@ -615,32 +775,32 @@ impl<'a, S: ListSource, P: Pace> Walk<'a, S, P> {
         Ok(None)
     }
 
-    pub(crate) fn fresh(&self, (is_show, id): Key, item: &str) -> Result<Fresh, Missed> {
-        let row = if is_show {
-            show_row(item, self.category, self.x)?
+    /// The title as it is stored, with its kind's.
+    pub(crate) fn keep(
+        &self,
+        found: &mut Found,
+        (is_show, id): Key,
+        item: &str,
+    ) -> Result<(), Missed> {
+        if is_show {
+            let row = show_row(item, self.category, self.x)?;
+            found.shows.push(id, &row);
         } else {
-            film_row(item, self.category, self.x)?
-        };
-        Ok(Fresh { id, row })
+            let row = film_row(item, self.category, self.x)?;
+            found.films.push(id, &row);
+        }
+        Ok(())
     }
 }
 
-/// New titles by their kind, in the order they came.
+/// New titles by their kind.
 #[derive(Default)]
 pub(crate) struct Found {
-    pub(crate) films: Vec<Fresh>,
-    pub(crate) shows: Vec<Fresh>,
+    pub(crate) films: Batch,
+    pub(crate) shows: Batch,
 }
 
 impl Found {
-    pub(crate) fn add(&mut self, is_show: bool, new: Fresh) {
-        if is_show {
-            self.shows.push(new);
-        } else {
-            self.films.push(new);
-        }
-    }
-
     fn is_empty(&self) -> bool {
         self.films.is_empty() && self.shows.is_empty()
     }
@@ -649,16 +809,16 @@ impl Found {
 /// fetchUntilKnown: the titles before the first page with a known one, and the new ones on it.
 async fn until_known<S: ListSource, P: Pace>(
     walk: &mut Walk<'_, S, P>,
-    known: &HashSet<Id>,
+    known: &HashSet<Key>,
 ) -> Result<Found, Missed> {
     let mut found = Found::default();
     while let Some(page) = walk.next().await? {
         let mut is_met = false;
         for (key, item) in page.iter() {
-            if known.contains(&key.1) {
+            if known.contains(&key) {
                 is_met |= key.1.is_some();
             } else {
-                found.add(key.0, walk.fresh(key, item)?);
+                walk.keep(&mut found, key, item)?;
             }
         }
         if is_met {
@@ -833,8 +993,7 @@ async fn warm<S: ListSource, P: Pace>(x: &Ctx<'_, S, P>, kind: Kind) -> Ran {
         return Ran::default();
     };
     let start = on_db(x.db, move |c| {
-        let is_native = kind == Kind::Shows && native_source(c, slot)?;
-        Ok((is_native, genres(c, what, None)?))
+        Ok((native_source(c, slot)?, genres(c, what, None)?))
     });
     let (is_native, all) = match start.await {
         Ok(start) => start,
@@ -846,7 +1005,7 @@ async fn warm<S: ListSource, P: Pace>(x: &Ctx<'_, S, P>, kind: Kind) -> Ran {
     let mut ran = Ran::began();
     for genre in own_genres(all, slot) {
         let done = match kind {
-            Kind::Films => new_films(x, slot, &genre).await,
+            Kind::Films => new_films(x, slot, is_native, &genre).await,
             Kind::Shows => new_shows(x, slot, is_native, &genre).await,
         };
         match done {
@@ -871,68 +1030,68 @@ pub(crate) fn native_source(c: &Connection, slot: u64) -> Result<bool, Missed> {
     is_native.ok_or_else(|| broken("how the portal keeps its series"))
 }
 
-/// Each list that has new titles.
-fn put_found(
+/// The lists that have new titles.
+fn with_found(
     c: &Connection,
-    (known, found): (&Known, &Found),
+    known: &Known,
+    found: &Found,
     category: &str,
-    now: u64,
-) -> Result<Ran, Missed> {
-    let mut ran = Ran::began();
+) -> Result<Plan, Missed> {
+    let mut plan = Plan::default();
     for (kind, was_there, added) in [
         (Kind::Films, known.films.is_some(), &found.films),
         (Kind::Shows, known.shows.is_some(), &found.shows),
     ] {
-        if added.is_empty() {
-            continue;
-        }
-        let change = Change {
-            kind,
-            category,
-            was_there,
-            added,
-            gone: &HashSet::new(),
-            renumber: false,
-        };
-        if let Some(put) = put(c, &change, now)? {
-            ran.wrote(kind.key(category), &put);
+        if !added.is_empty() {
+            let change = Change {
+                kind,
+                category,
+                was_there,
+                added,
+                gone: &HashSet::new(),
+                renumber: false,
+            };
+            plan.lists.extend(ready(c, &change)?);
         }
     }
-    Ok(ran)
+    Ok(plan)
 }
 
 /// A list that is as it was: it lives another day. `was_there` false: it becomes an empty one, unless
 /// somebody filled it meanwhile.
-fn touch(
+fn untouched(
     c: &Connection,
     kind: Kind,
-    (category, was_there): (&str, bool),
-    now: u64,
-) -> Result<Option<Put>, Missed> {
+    category: &str,
+    was_there: bool,
+) -> Result<Option<Ready>, Missed> {
     let change = Change {
         kind,
         category,
         was_there,
-        added: &[],
+        added: &Batch::default(),
         gone: &HashSet::new(),
         renumber: false,
     };
-    put(c, &change, now)
+    ready(c, &change)
 }
 
 async fn new_films<S: ListSource, P: Pace>(
     x: &Ctx<'_, S, P>,
     slot: u64,
+    is_native: bool,
     genre: &Genre,
 ) -> Result<Ran, Missed> {
+    still_there(x, genre).await?;
     let known = known_of(x, &genre.id).await?;
     let mut walk = Walk::new(x, slot, false, &genre.id);
-    let mut found = until_known(&mut walk, &known.all()).await?;
+    let mut found = until_known(&mut walk, &known.titles(is_native)).await?;
     let is_new = !found.is_empty();
     let has_films = has_any(known.films.as_ref());
     // The first time: series may be deeper in the category than the first known film. An answer that
     // shows none of the stored films says nothing about series either.
-    let is_scan = !is_new && known.shows.is_none() && (!has_films || !walk.seen.is_empty());
+    let is_first = !is_new && !is_native && known.shows.is_none();
+    let is_scan = is_first && (!has_films || !walk.seen.is_empty());
     if is_scan {
         let mut scan = Walk::new(x, slot, false, &genre.id);
         found.shows = all_pages(&mut scan).await?.shows;
@@ -941,27 +1100,23 @@ async fn new_films<S: ListSource, P: Pace>(
         }
     }
     let genre = genre.clone();
-    let id = genre.id.clone();
-    change(x, slot, &id, move |c, now| {
-        if !is_listed(c, Kind::Films, &genre)? {
-            return Ok(Ran::default());
-        }
-        let mut ran = put_found(c, (&known, &found), &genre.id, now)?;
+    let (id, of) = (genre.id.clone(), vec![genre.clone()]);
+    change(x, slot, &id, of, move |c| {
+        let mut plan = with_found(c, &known, &found, &genre.id)?;
         if is_scan && found.shows.is_empty() {
             // Not to be scanned again.
-            let put = touch(c, Kind::Shows, (&genre.id, false), now)?;
-            if let Some(put) = put {
-                ran.wrote(Kind::Shows.key(&genre.id), &put);
-            }
+            plan.lists
+                .extend(untouched(c, Kind::Shows, &genre.id, false)?);
         }
-        let has_shows = !is_new && has_any(known.shows.as_ref());
+        let has_shows = !is_new && !is_native && has_any(known.shows.as_ref());
         if has_shows || !found.shows.is_empty() {
-            ran.register(c, Kind::Shows, &genre, now)?;
+            plan.shown.push((Kind::Shows, genre.clone()));
         }
         if !is_new && has_films {
-            touch(c, Kind::Films, (&genre.id, true), now)?;
+            plan.lists
+                .extend(untouched(c, Kind::Films, &genre.id, true)?);
         }
-        Ok(ran)
+        Ok(plan)
     })
     .await
 }
@@ -972,28 +1127,27 @@ async fn new_shows<S: ListSource, P: Pace>(
     is_native: bool,
     genre: &Genre,
 ) -> Result<Ran, Missed> {
+    still_there(x, genre).await?;
     let known = known_of(x, &genre.id).await?;
     let mut walk = Walk::new(x, slot, is_native, &genre.id);
-    let found = until_known(&mut walk, &known.all()).await?;
+    let found = until_known(&mut walk, &known.titles(is_native)).await?;
     let genre = genre.clone();
-    let id = genre.id.clone();
-    change(x, slot, &id, move |c, now| {
-        if !is_listed(c, Kind::Shows, &genre)? {
-            return Ok(Ran::default());
-        }
-        let mut ran = put_found(c, (&known, &found), &genre.id, now)?;
+    let (id, of) = (genre.id.clone(), vec![genre.clone()]);
+    change(x, slot, &id, of, move |c| {
+        let mut plan = with_found(c, &known, &found, &genre.id)?;
         let has_films = if found.is_empty() {
             has_any(known.films.as_ref())
         } else {
             !found.films.is_empty()
         };
         if !is_native && has_films {
-            ran.register(c, Kind::Films, &genre, now)?;
+            plan.shown.push((Kind::Films, genre.clone()));
         }
         if found.is_empty() && has_any(known.shows.as_ref()) {
-            touch(c, Kind::Shows, (&genre.id, true), now)?;
+            plan.lists
+                .extend(untouched(c, Kind::Shows, &genre.id, true)?);
         }
-        Ok(ran)
+        Ok(plan)
     })
     .await
 }
@@ -1053,13 +1207,10 @@ async fn listed<S: ListSource, P: Pace>(
     let key = kind.key(id);
     let now = x.pace.now_ms();
     on_db(x.db, move |c| {
-        let Some(list) = stored(c, &key)? else {
-            return Ok(None);
-        };
-        let is_stale = read_at(c, &key, now)?.is_none_or(|held| held.stale);
-        Ok(Some(Listed {
+        let list = stored_at(c, &key, now)?;
+        Ok(list.map(|list| Listed {
             json: list.text.into(),
-            is_stale,
+            is_stale: list.is_stale,
         }))
     })
     .await
@@ -1076,30 +1227,43 @@ async fn has_own<S, P>(x: &Ctx<'_, S, P>, slot: u64, kind: Kind) -> Result<bool,
 async fn fill<S: ListSource, P: Pace>(x: &Ctx<'_, S, P>, kind: Kind, id: &str) -> Filled {
     let slot = x.source.slot();
     let is_native = has_own(x, slot, kind).await?;
+    let of = category_rows(x, id).await?;
     let mut walk = Walk::new(x, slot, is_native, id);
-    let found = all_pages(&mut walk).await?;
+    let mut found = all_pages(&mut walk).await?;
     if walk.seen.is_empty() {
         // Said, not stored: the next one asks again.
         return Ok("[]".into());
     }
+    let added = match kind {
+        Kind::Films => std::mem::take(&mut found.films),
+        Kind::Shows => std::mem::take(&mut found.shows),
+    };
+    drop(found);
     let category = id.to_string();
-    let put = change(x, slot, id, move |c, now| {
-        let added = match kind {
-            Kind::Films => &found.films,
-            Kind::Shows => &found.shows,
-        };
+    change(x, slot, id, of, move |c| {
         let change = Change {
             kind,
             category: &category,
             was_there: false,
-            added,
+            added: &added,
             gone: &HashSet::new(),
             renumber: false,
         };
-        put(c, &change, now)
-    });
-    let put = put.await?;
-    Ok(put.map_or("[]".into(), |put| put.text.into()))
+        let lists = ready(c, &change)?.into_iter().collect();
+        Ok(Plan {
+            lists,
+            ..Plan::default()
+        })
+    })
+    .await?;
+    // As it is stored: what was collected is let go by now, and somebody may have added to it.
+    let listed = listed(x, kind, id).await?;
+    Ok(listed.map_or("[]".into(), |listed| listed.json))
+}
+
+async fn category_rows<S, P>(x: &Ctx<'_, S, P>, id: &str) -> Result<Vec<Genre>, Missed> {
+    let id = id.to_string();
+    on_db(x.db, move |c| rows_of(c, &id)).await
 }
 
 /// refreshVodStreamsInBackground, refreshSeriesListInBackground: what is new in one category whose list is
@@ -1124,23 +1288,22 @@ async fn refreshed<S: ListSource, P: Pace>(
     id: &str,
 ) -> Result<Ran, Missed> {
     let is_native = has_own(x, slot, kind).await?;
-    let mut known = known_of(x, id).await?;
-    if is_native {
-        known.films = None;
-    }
+    let of = category_rows(x, id).await?;
+    let known = known_of(x, id).await?;
     let mut walk = Walk::new(x, slot, is_native, id);
-    let mut found = until_known(&mut walk, &known.all()).await?;
+    let mut found = until_known(&mut walk, &known.titles(is_native)).await?;
     // The other kind is the warm-up's, which also shows the category among those.
     match kind {
-        Kind::Films => found.shows.clear(),
-        Kind::Shows => found.films.clear(),
+        Kind::Films => found.shows = Batch::default(),
+        Kind::Shows => found.films = Batch::default(),
     }
     let category = id.to_string();
-    change(x, slot, id, move |c, now| {
+    change(x, slot, id, of, move |c| {
+        let mut plan = with_found(c, &known, &found, &category)?;
         if found.is_empty() {
-            touch(c, kind, (&category, true), now)?;
+            plan.lists.extend(untouched(c, kind, &category, true)?);
         }
-        put_found(c, (&known, &found), &category, now)
+        Ok(plan)
     })
     .await
 }
@@ -1249,20 +1412,28 @@ pub async fn series_info<S: ListSource, P: Pace>(
             remember_episodes(c, &episodes)?;
         }
         let info = info?;
-        let change = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let key = info_key(id);
-        let old = read(&change, &key)?.map(|held| held.json);
-        let old = old.filter(|old| is_json(old) && has_episodes(old));
-        let (is_empty, json) = (info.is_empty, info.into_json(old.as_deref()));
-        match old {
-            // Nothing but holes: what is stored is all there is.
-            Some(old) if !has_episodes(&json) => return Ok(old),
-            None if is_empty => return Ok(json),
-            _ => {}
+        for _ in 0..TRIES {
+            let look = c.transaction()?;
+            let (old, before) = (raw(&look, &key)?, read(&look, &key)?);
+            drop(look);
+            let before = before.map(|held| held.json);
+            let full = before.as_deref();
+            let full = full.filter(|old| is_json(old) && has_episodes(old));
+            let json = info.to_json(full);
+            match full {
+                // Nothing but holes: what is stored is all there is.
+                Some(full) if !has_episodes(&json) => return Ok(full.to_string()),
+                None if info.is_empty => return Ok(json),
+                _ => {}
+            }
+            let new = new_value(old.as_ref(), before.as_deref(), &json);
+            let key = key.clone();
+            if (Ready { key, old, new }).store(c, now)? {
+                return Ok(json);
+            }
         }
-        write(&change, &key, &json, now)?;
-        change.commit()?;
-        Ok(json)
+        Err(broken("a series that others kept writing"))
     })
     .await
 }
@@ -1277,16 +1448,17 @@ struct Info {
 impl Info {
     /// A season that came with nothing but some of its stored episodes keeps them all: what is missing is
     /// more likely a page that did not come.
-    fn into_json(mut self, old: Option<&str>) -> String {
+    fn to_json(&self, old: Option<&str>) -> String {
+        let (mut fields, mut episodes) = (self.fields.clone(), self.episodes.clone());
         for (season, list) in pairs(old.and_then(|old| member(old, "episodes"))) {
-            let new = self.episodes.get(&season).map(episode_ids);
+            let new = episodes.get(&season).map(episode_ids);
             let old = episode_ids(list);
             if new.is_some_and(|new| new.len() < old.len() && new.is_subset(&old)) {
-                self.episodes.set(&season, Some(list.to_string()));
+                episodes.set(&season, Some(list.to_string()));
             }
         }
-        self.fields.set("episodes", Some(self.episodes.to_json()));
-        self.fields.to_json()
+        fields.set("episodes", Some(episodes.to_json()));
+        fields.to_json()
     }
 }
 
