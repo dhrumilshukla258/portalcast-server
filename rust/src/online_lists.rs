@@ -1542,7 +1542,8 @@ mod fetch_tests {
         assert!(r.lists.want(&["IN".to_string()]).await);
         all_loaded(&r).await;
         let m = r.lists.message_now();
-        assert_eq!(m["trending"]["value"]["movie"], json!([1, 2, 3]));
+        // Node asks for five pages and keeps every id, repeats included.
+        assert_eq!(m["trending"]["value"]["movie"], json!([1, 2, 3].repeat(5)));
         assert_eq!(m["countries"]["IN"]["lists"][0]["key"], "cinema:IN");
         assert_eq!(
             m["netflix"]["lists"]["IN"]["names"],
@@ -1694,9 +1695,10 @@ mod fetch_tests {
         // A different list moves it.
         r.stub
             .show(json!({ MOVIES: ids(&[9]), SERIES: ids(&[4, 5]) }));
+        r.clock.store(T0 + 12 * HOUR, Ordering::SeqCst);
         assert!(r.lists.refresh_trending().await);
         r.lists.publish();
-        assert_eq!(r.lists.trending_stamp(), (T0 + 6 * HOUR).to_string());
+        assert_eq!(r.lists.trending_stamp(), (T0 + 12 * HOUR).to_string());
     }
 
     #[tokio::test]
