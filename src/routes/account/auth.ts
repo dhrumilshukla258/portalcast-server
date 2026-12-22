@@ -411,6 +411,8 @@ export const authRoutes: ServerRoute[] = [
         user.resetToken = null as any;
         user.resetTokenExpires = null as any;
         await user.save();
+        // Whoever was signed in with the old password is not any more.
+        await revokeAllForUser(user.id, "password reset");
 
         return { success: true, message: "Password reset successfully. You can now log in." };
       } catch (error) {
