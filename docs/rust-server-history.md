@@ -1023,3 +1023,11 @@ those signed in. Links to My Library's files needed nothing: they were Rust's al
 
 2026-12-22: Second look at local-hls (still off by default). Stream conversions (hours long) no longer take the shared ffmpeg places: they keep their own limit, so a few cannot block segments, pictures and probes. A segment is held as the list of pieces ffmpeg gave (not a growing buffer that took twice what was counted) and goes out in those pieces; its memory is counted until the last one is taken. A segment over 96 MB or past the memory left is sent as it comes with its places held, and for no cache. Not compiled or run when this was written.
 
+2026-12-22: Small release on d4f2069. A title that is gone at the provider is told to Node again (`provider_side.rs` `live_call` answered every
+question of the front door, not only those about live), so an opened one leaves the lists at once; found by the rehearsal of the
+titles' hand-over. Old stream links and expired sign-ins of ours count toward no ban, and an unknown link is noted once a minute per
+address: after a restart every link an app has kept is unknown, and twenty of them banned a viewer outside the home for an
+hour. Making the active profile active again keeps it active, and a profile that leaves a field out does not get it from the one
+before (`test/switch-profile.test.ts`).
+The web app with it (portalcast-webui 6522bdd, kiln job 2486; its 74 screens and 6 stories in job 2438): a film starts on devices set to less
+motion, Continue Watching on LG and Samsung starts with the title watched last, Home's picture has its text at the left.

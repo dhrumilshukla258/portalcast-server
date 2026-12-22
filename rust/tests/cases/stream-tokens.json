@@ -143,4 +143,4 @@
 {"now":1798041604001,"op":"resolve","token":"s2late","ip":"192.168.1.20","is":"ended","events":[]},
 {"now":1798041604001,"op":"resolve","token":"film","ip":"192.168.1.20","is":"ended","events":[]},
 {"now":1798041604001,"op":"resolve","token":null,"ip":"198.51.100.7","is":"unknown","events":[{"kind":"stream_token_invalid","ip":"198.51.100.7","path":"/api/proxy/stream","detail":null}]}
-],"bans":[{"is":"unknown","ip":"203.0.113.50","tries":25,"bannedAfter":20},{"is":"unknown","ip":"192.168.1.50","tries":25,"bannedAfter":null},{"is":"ended","ip":"203.0.113.51","tries":25,"bannedAfter":null},{"is":"wrong","ip":"203.0.113.52","tries":25,"bannedAfter":null}]}
+],"bans":[{"is":"unknown","ip":"203.0.113.50","tries":25,"bannedAfter":null},{"is":"unknown","ip":"192.168.1.50","tries":25,"bannedAfter":null},{"is":"ended","ip":"203.0.113.51","tries":25,"bannedAfter":null},{"is":"wrong","ip":"203.0.113.52","tries":25,"bannedAfter":null}]}
