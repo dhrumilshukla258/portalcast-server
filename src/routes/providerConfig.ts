@@ -66,17 +66,21 @@ export const configRoutes: ServerRoute[] = [
           activeProfile.config = updatedConfig;
           finalConfig = updatedConfig;
           await activeProfile.save();
-
-          const profileId = activeProfile.id;
-          await forgetProfileLists(profileId);
-          await ContentCache.destroy({ where: { profileId } }); // Flush ContentCache as configuration profile changes
-          logger.info(`Cleared cached database and content records for profile: ${activeProfile.name}`);
         } else {
           return h.response({ error: "No active profile found to update." }).code(404);
         }
 
         try {
-          await serverManager.reloadConfig();
+          try {
+            await serverManager.reloadConfig();
+          } finally {
+            // After the switch, so that nothing still being fetched for the old configuration is stored after this;
+            // before the apps hear of it and fetch again.
+            const profileId = activeProfile.id;
+            await forgetProfileLists(profileId);
+            await ContentCache.destroy({ where: { profileId } }); // Flush ContentCache as configuration profile changes
+            logger.info(`Cleared cached database and content records for profile: ${activeProfile.name}`);
+          }
           stalkerApi.clearCache();
           const hash = configStamp(finalConfig);
           socketService.broadcastConfigChange(hash);

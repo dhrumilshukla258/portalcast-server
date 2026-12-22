@@ -8,7 +8,8 @@
 //!   at the start; Node is told (`PORTALCAST_LISTS`). Back: without the value, and a restart. The rows are the same.
 //! - **What is begun for one profile ends with it**: every question and every write goes through `ForProfile`,
 //!   which has no profile any more once an admin has switched or edited it.
-//! - **Order:** Node drops its copies (`/__front/lists-changed`) before it is asked for anything that reads them.
+//! - **Order:** Node drops its copies (`/__front/lists-changed`) after every category that is written, and before it
+//!   is asked for anything that reads them. What it could not be told is said again until it answers.
 //!   What is gone Node hides (`/__front/list-gone`); without its yes the title stays in the list.
 //! - The end: work under way is dropped where it waits. What is being written is one transaction each, so
 //!   it is there or it is not.
@@ -31,12 +32,13 @@ use crate::security::Security;
 use crate::settings::js_string;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Notify, oneshot, watch};
 use tokio::task::JoinSet;
 
 /// The start-up value.
@@ -49,6 +51,10 @@ pub const FROM_ENV: [&str; 3] = [
 ];
 /// BackgroundJobService.ts CHECK_INTERVAL_MS.
 const GUIDE_CHECK: Duration = Duration::from_secs(30 * 60);
+/// How long until Node is told again.
+const TELL_AGAIN: Duration = Duration::from_secs(10);
+/// For the rehearsal alone (rust/tests/both/lists.test.mjs): how long a day is, in milliseconds.
+const TEST_DAY: &str = "PORTALCAST_TEST_LISTS_DAY_MS";
 /// How long the end waits for work that is told to stop.
 const LAST_WORK: Duration = Duration::from_secs(1);
 /// The keys of `xtream_cache` that are kept here, as GLOB patterns.
@@ -88,10 +94,23 @@ pub struct Lists {
     turns: Turns,
     waits: Waits,
     node: Call,
+    /// What Node does not know yet.
+    untold: Mutex<Untold>,
+    /// One message after the other.
+    telling: tokio::sync::Mutex<()>,
+    news: Notify,
     began: Instant,
     began_at_ms: u64,
     is_ending: watch::Sender<bool>,
     work: Mutex<JoinSet<()>>,
+}
+
+#[derive(Default)]
+struct Untold {
+    keys: BTreeSet<String>,
+    genres: bool,
+    channels: bool,
+    guide: bool,
 }
 
 /// The provider as long as it is this profile's.
@@ -244,7 +263,7 @@ impl Lists {
         let zone = Zone::system().map_err(|why| {
             crate::front::log(json!({ "event": "lists_zone_unknown", "why": why }));
         });
-        Arc::new(Lists {
+        let lists = Arc::new(Lists {
             side,
             database,
             security,
@@ -253,15 +272,27 @@ impl Lists {
             turns: Turns::default(),
             waits: Waits::default(),
             node,
+            untold: Mutex::default(),
+            telling: tokio::sync::Mutex::default(),
+            news: Notify::new(),
             began: Instant::now(),
             began_at_ms: crate::time::now_ms(),
             is_ending: watch::Sender::new(false),
             work: Mutex::default(),
-        })
+        });
+        let me = Arc::downgrade(&lists);
+        lists.turns.listen(move |ran| {
+            if let Some(lists) = me.upgrade() {
+                lists.note(ran.changed.iter().cloned(), (ran.genres, false, false));
+                lists.news.notify_one();
+            }
+        });
+        lists
     }
 
     /// The day's work and the guide, from now on. Node must be there.
     pub fn start(self: &Arc<Self>) {
+        self.go(self.clone().tells());
         self.go(self.clone().days());
         self.go(self.clone().guides());
     }
@@ -368,19 +399,55 @@ impl Lists {
 
     /// Node drops what it holds of these.
     async fn tell(&self, changed: &Changed, guide: bool) -> Result<(), String> {
-        let is_nothing = changed.keys.is_empty() && !changed.genres && !changed.channels;
-        if is_nothing && !guide {
+        let keys = changed.keys.iter().cloned();
+        self.note(keys, (changed.genres, changed.channels, guide));
+        self.flush().await
+    }
+
+    fn note(
+        &self,
+        keys: impl IntoIterator<Item = String>,
+        (genres, channels, guide): (bool, bool, bool),
+    ) {
+        let mut untold = locked(&self.untold);
+        untold.keys.extend(keys);
+        untold.genres |= genres;
+        untold.channels |= channels;
+        untold.guide |= guide;
+    }
+
+    /// Says all that Node does not know. Err: it stays noted.
+    async fn flush(&self) -> Result<(), String> {
+        let _one = self.telling.lock().await;
+        let now = std::mem::take(&mut *locked(&self.untold));
+        if now.keys.is_empty() && !now.genres && !now.channels && !now.guide {
             return Ok(());
         }
         let message = json!({
-            "keys": changed.keys, "genres": changed.genres, "channels": changed.channels, "guide": guide,
+            "keys": now.keys, "genres": now.genres, "channels": now.channels, "guide": now.guide,
         });
-        (self.node)("/__front/lists-changed", message).await?;
+        let said = (self.node)("/__front/lists-changed", message).await;
+        if let Err(why) = said {
+            self.note(now.keys, (now.genres, now.channels, now.guide));
+            return Err(why);
+        }
         Ok(())
+    }
+
+    /// Tells Node of each category as soon as it is written, until it has heard.
+    async fn tells(self: Arc<Self>) {
+        loop {
+            self.news.notified().await;
+            while let Err(why) = self.flush().await {
+                crate::front::log(json!({ "event": "lists_node_not_told", "why": why }));
+                tokio::time::sleep(TELL_AGAIN).await;
+            }
+        }
     }
 
     async fn tell_or_log(&self, changed: &Changed, guide: bool) {
         if let Err(why) = self.tell(changed, guide).await {
+            self.news.notify_one();
             crate::front::log(json!({ "event": "lists_node_not_told", "why": why }));
         }
     }
@@ -399,7 +466,9 @@ impl Lists {
     async fn days(self: Arc<Self>) {
         // Not the clock on the wall: set back, it would hold the next day up.
         let now = || self.began_at_ms + self.mono();
-        let mut day = Day::new(now());
+        let length = std::env::var(TEST_DAY).ok();
+        let length = length.and_then(|ms| ms.parse().ok()).filter(|ms| *ms > 0);
+        let mut day = Day::of(length.unwrap_or(list_day::DAY_MS), now());
         let mut carry = Carry::default();
         loop {
             match list_day::next(&day, now()) {

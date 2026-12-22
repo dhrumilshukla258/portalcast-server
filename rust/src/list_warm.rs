@@ -53,7 +53,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Before each series and each season (xtreamCache.ts), beside the background's own pace.
 const SERIES_GAP_MS: u64 = 500;
@@ -147,7 +147,11 @@ struct Flight(tokio::sync::Mutex<Option<Filled>>);
 pub struct Turns {
     running: Mutex<HashSet<String>>,
     flights: Mutex<HashMap<String, Arc<Flight>>>,
+    /// Told of every category that was written, at once.
+    listener: OnceLock<Listener>,
 }
+
+type Listener = Box<dyn Fn(&Ran) + Send + Sync>;
 
 pub(crate) struct Turn<'a> {
     turns: &'a Turns,
@@ -161,6 +165,11 @@ impl Drop for Turn<'_> {
 }
 
 impl Turns {
+    /// `told` hears of each category as soon as it is written, whoever had it written. It must not wait.
+    pub(crate) fn listen(&self, told: impl Fn(&Ran) + Send + Sync + 'static) {
+        let _ = self.listener.set(Box::new(told));
+    }
+
     /// None: it is under way already.
     pub(crate) fn take(&self, name: &str) -> Option<Turn<'_>> {
         let is_free = locked(&self.running).insert(name.to_string());
@@ -231,7 +240,7 @@ where
         return Err(Missed::Switched);
     }
     let now = x.pace.now_ms();
-    on_db(x.db, move |c| {
+    let done = on_db(x.db, move |c| {
         for _ in 0..TRIES {
             // One moment of the database for all that is read.
             let look = c.transaction()?;
@@ -247,8 +256,14 @@ where
             }
         }
         Err(broken("a list that others kept writing"))
-    })
-    .await
+    });
+    let ran = done.await?;
+    if let Some(told) = x.turns.listener.get()
+        && (ran.genres || !ran.changed.is_empty())
+    {
+        told(&ran);
+    }
+    Ok(ran)
 }
 
 /// None: a list is not what the plan was made from.

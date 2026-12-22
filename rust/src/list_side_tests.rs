@@ -6,14 +6,18 @@ use super::*;
 use crate::list_store::write;
 use crate::provider_side::{Asks, Now};
 use crate::settings::Settings;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 type Told = Arc<Mutex<Vec<(String, Value)>>>;
+/// Node does not answer as long as this is above 0.
+type Deaf = Arc<AtomicUsize>;
 
 struct World {
     folder: PathBuf,
     side: Arc<Side>,
     lists: Arc<Lists>,
     told: Told,
+    deaf: Deaf,
 }
 
 impl Drop for World {
@@ -66,10 +70,19 @@ impl World {
         let now = side.switch(false, defaults, true).await;
         assert_eq!(now, Ok(Now::Xtream));
         let told: Told = Arc::default();
-        let notes = told.clone();
+        let deaf = Deaf::default();
+        let (notes, is_deaf) = (told.clone(), deaf.clone());
         let node: Call = Arc::new(move |path, message| {
-            locked(&notes).push((path.to_string(), message));
-            Box::pin(async { Ok(json!({ "ok": true })) })
+            let hears = is_deaf.load(Ordering::SeqCst) == 0;
+            if hears {
+                locked(&notes).push((path.to_string(), message));
+            } else {
+                is_deaf.fetch_sub(1, Ordering::SeqCst);
+            }
+            Box::pin(async move {
+                let heard = hears.then(|| json!({ "ok": true }));
+                heard.ok_or_else(|| "no answer in time".to_string())
+            })
         });
         let lists = Lists::new(side.clone(), database, security, node);
         World {
@@ -77,6 +90,7 @@ impl World {
             side,
             lists,
             told,
+            deaf,
         }
     }
 
@@ -213,6 +227,41 @@ async fn node_is_told_what_changed_and_asked_to_hide() {
     assert_eq!(told[0].1["keys"], json!(["vod_streams_10"]));
     let gone = json!({ "id": "movie_5", "category": "10", "slot": 0 });
     assert_eq!(told[1], ("/__front/list-gone".to_string(), gone));
+}
+
+/// A list is written: Node hears of it at once, whoever had it written, and what it did not hear is said again.
+#[tokio::test]
+async fn node_hears_of_every_category_until_it_has() {
+    let world = World::new().await;
+    world.lists.go(world.lists.clone().tells());
+    let hide = |id: &str| {
+        let message = json!({ "id": id, "categories": ["10"] });
+        world.ask("/lists/hide", message)
+    };
+    let heard = async |count: usize| {
+        for _ in 0..200 {
+            if locked(&world.told).len() == count {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    };
+    hide("movie_5").await.unwrap();
+    assert!(heard(1).await);
+    assert_eq!(locked(&world.told)[0].1["keys"], json!(["vod_streams_10"]));
+
+    world.deaf.store(1, Ordering::SeqCst);
+    let guide = world.lists.tell(&Changed::default(), true).await;
+    assert!(guide.is_err());
+    // With the next news, or by itself after a while.
+    hide("movie_6").await.unwrap();
+    assert!(heard(2).await);
+    let told = locked(&world.told)[1].1.clone();
+    assert_eq!(
+        (&told["guide"], &told["keys"]),
+        (&json!(true), &json!(["vod_streams_10"]))
+    );
 }
 
 #[tokio::test]

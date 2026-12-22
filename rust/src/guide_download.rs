@@ -17,7 +17,10 @@
 //! - An answer with no `js`, or a false one (`{}`, `{"js":false}`, `null`), is a refusal; Node stores [] for
 //!   the channel. When channels were asked and none has programmes, the stored guide stays (`End::Kept`)
 //!   and the wait is set; Node stores the empty guide as fresh. Both are marked `differs` in the recording.
-//! - The profile's slot is taken once; a change at any question or answer is an `Err` before anything is stored.
+//!   As long as the stored guide has programmes, such a refresh notes no channel as one without a guide: after two
+//!   of them all would be left out. A refresh that leaves every channel out stores nothing either.
+//! - The profile's slot is taken once; a change at any question or answer, or before a store, is an `Err` and
+//!   nothing is stored.
 //! - A failed store sets the first wait (Node clears it first), so the next check does not start over.
 //! - A database error reading the old programmes is an `Err`, not "no programmes".
 //! - No channels (none listed, or none in the group filter): nothing is stored and `epg_empty_*` stays
@@ -717,6 +720,28 @@ fn old_programmes(
     })
 }
 
+/// Whether the stored guide has a programme of any channel.
+fn has_programmes(db: &Path, profile: Option<i64>) -> Result<bool, String> {
+    let data: Option<String> = open(db)?
+        .query_row(
+            "SELECT data FROM epg_cache WHERE profileId IS ?1 ORDER BY timestamp DESC LIMIT 1",
+            [profile],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(data) = data else {
+        return Ok(false);
+    };
+    let mut has = false;
+    members(
+        &mut *stored_reader(&data),
+        &mut |_| true,
+        &mut |_, value| has |= value.starts_with('[') && value != "[]",
+    );
+    Ok(has)
+}
+
 fn is_busy(e: &rusqlite::Error) -> bool {
     matches!(
         e.sqlite_error_code(),
@@ -899,9 +924,9 @@ pub async fn refresh<S: ListSource, P: Pace>(
 
     let asked = to_fetch.len();
     let failed = most_refused(kept.len(), asked);
-    // Channels were asked and not one has programmes (`{"js":[]}` for all): nothing worth replacing the
+    // Not one channel has programmes (`{"js":[]}` for all, or all left out): nothing worth replacing the
     // guide with. Node would store it as a fresh guide.
-    let nothing = asked > 0 && with_programmes == 0;
+    let nothing = with_programmes == 0;
     let now = pace.now_ms();
     let outcome: Result<bool, String> = async {
         let stamp = if failed {
@@ -915,7 +940,7 @@ pub async fn refresh<S: ListSource, P: Pace>(
         };
         if failed {
             waits.refused(profile, most_refused(away, kept.len()), mono());
-        } else if nothing {
+        } else if nothing && asked > 0 {
             waits.refused(profile, false, mono());
         }
         // Not one answer, or nothing but empty ones: the stored guide stays as it is.
@@ -932,6 +957,10 @@ pub async fn refresh<S: ListSource, P: Pace>(
             let data: Arc<str> = packed.into();
             let mut tries = 1;
             loop {
+                // Packing takes seconds, a busy database longer.
+                if source.slot() != slot {
+                    return Err(SWITCHED.to_string());
+                }
                 let (path, data) = (path.clone(), Arc::clone(&data));
                 let at = pace.now_ms();
                 let done = match tokio::task::spawn_blocking(move || {
@@ -963,14 +992,21 @@ pub async fn refresh<S: ListSource, P: Pace>(
         Ok(stored) => stored,
         Err(e) => {
             // A store that cannot succeed (a full disk) must not restart the whole download at each check.
-            if !failed && !nothing {
+            if !failed && !nothing && e != SWITCHED {
                 waits.refused(profile, false, mono());
             }
             return Err(e);
         }
     };
 
-    if keep_empty {
+    // Answers, and every one empty: more likely the provider's trouble than the end of a guide there was.
+    let is_hollow = nothing && kept.len() < asked && {
+        let path = path.clone();
+        blocking(move || has_programmes(&path, profile))
+            .await
+            .unwrap_or(true)
+    };
+    if keep_empty && !is_hollow {
         empty.keep_listed(&listed.iter().map(String::as_str).collect());
         let (value, at) = (empty.to_json(), pace.now_ms());
         // Not kept: asked again next time, nothing else.
@@ -1421,6 +1457,88 @@ mod tests {
             assert_eq!(after_of(&db), before, "{after_questions}");
             assert!(waits.over(case["profile"].as_i64(), 0));
             let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Three refreshes of a provider that answers every channel with nothing: the guide there was stays, and
+    /// every channel is asked again each time. Then it is well again.
+    #[test]
+    fn a_run_of_empty_answers_costs_no_guide() {
+        let recording = recorded();
+        let empty = case_named(&recording, "nothing but empty answers: the old guide stays");
+        let dir = folder("hollow");
+        let db = install(&dir, &empty["before"]);
+        let before = after_of(&db);
+        assert!(has_programmes(&db, empty["profile"].as_i64()).unwrap());
+        for turn in 0..3 {
+            let replay = Replay::new(empty);
+            assert_eq!(run(&db, &replay, empty), Ok(End::Kept), "{turn}");
+            assert_eq!(replay.events().len(), 3, "{turn}: all are asked");
+            assert_eq!(after_of(&db), before, "{turn}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Without a guide to lose, the channels are noted; and when all are left out nothing is stored.
+    #[test]
+    fn a_refresh_that_asks_nobody_stores_nothing() {
+        let recording = recorded();
+        let empty = case_named(&recording, "nothing but empty answers: the old guide stays");
+        let dir = folder("nobody");
+        let db = install(&dir, &empty["before"]);
+        let c = Connection::open(&db).unwrap();
+        c.execute("DELETE FROM epg_cache", []).unwrap();
+        for asked in [3, 3, 0] {
+            let replay = Replay::new(empty);
+            assert_eq!(run(&db, &replay, empty), Ok(End::Kept));
+            assert_eq!(replay.events().len(), asked);
+        }
+        assert_eq!(after_of(&db)["epg_cache"], json!([]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The profile is edited after the last answer, while the guide is packed or waits for the database.
+    #[test]
+    fn a_guide_of_the_old_portal_is_not_stored() {
+        let recording = recorded();
+        let case = case_named(&recording, "exactly five channels, no pause");
+        let dir = folder("late");
+        let db = install(&dir, &case["before"]);
+        let before = after_of(&db);
+        let replay = Late {
+            replay: Replay::new(case),
+            looks: AtomicU64::new(0),
+        };
+        let waits = Waits::default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let clocks = Clocks {
+            pace: &replay.replay,
+            mono: &|| 1_000,
+        };
+        let profile = case["profile"].as_i64();
+        let end = refresh(&db, &replay, clocks, profile, false, &knobs(case), &waits);
+        assert!(runtime.block_on(end).unwrap_err().contains("switched"));
+        assert_eq!(after_of(&db), before);
+        assert!(waits.over(profile, 0), "an edited profile has no wait");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Another profile's from the first look after the last answer on: one at the start, two a question.
+    struct Late {
+        replay: Replay,
+        looks: AtomicU64,
+    }
+
+    impl ListSource for Late {
+        async fn ask(&self, op: &'static str, args: Value) -> Reply {
+            self.replay.ask(op, args).await
+        }
+
+        fn slot(&self) -> u64 {
+            let looks = self.looks.fetch_add(1, Ordering::SeqCst);
+            if looks > 10 { SLOT + 1 } else { SLOT }
         }
     }
 

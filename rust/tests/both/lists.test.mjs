@@ -4,8 +4,9 @@
 //   - the rows are the same: categories, channels, lists, seasons and episodes, the guide;
 //   - no title is lost but the one the portal took out, and no viewer's progress;
 //   - Rust asks the portal nothing that Node did not, nor more often;
-// and with a slow portal: a profile switched, and the server stopped, in the middle of the first reading.
-// The daily comparison that hides titles by itself takes a day: rust/src/list_catchup_tests.rs and list_day.rs.
+// and with a slow portal: a profile switched or edited, and the server stopped, in the middle of a reading; a viewer
+// who does not wait for the background; and the daily comparison, with days of a few seconds
+// (PORTALCAST_TEST_LISTS_DAY_MS), which hides a title and ends what viewers had of it only a week later.
 //
 // Run: node --test rust/tests/both/lists.test.mjs   (after `cargo build` and `npm run build`)
 // PORTALCAST_BINARY: another program than the one cargo built.
@@ -46,7 +47,7 @@ const show = (id) => ({ ...film(id), name: `Show ${id}`, is_series: 1 });
 
 /** `shelves`: category id -> its titles, newest first. `slow`: ms before each page of a list. */
 async function portal(name, shelves) {
-  const me = { name, shelves, slow: 0, news: "Morning", asked: [], token: null };
+  const me = { name, shelves, slow: 0, slowGuide: 0, channels: [71, 72], news: "Morning", asked: [], token: null };
   const page = (all, p) => ({ total_items: all.length, max_page_items: PAGE, data: all.slice((p - 1) * PAGE, p * PAGE) });
   /** A show has one season of two episodes. */
   const parts = (id, season) => (season
@@ -55,12 +56,14 @@ async function portal(name, shelves) {
   const answers = {
     get_profile: () => ({ id: "7", status: 1, blocked: "0", expire_billing_date: "January 1, 2030" }),
     get_genres: () => [{ id: "1", title: "News", censored: 0 }],
-    get_all_channels: () => ({ data: [71, 72].map((id, i) => ({ id: String(id), name: `Channel ${id} of ${name}`, number: String(i + 1), cmd: `ffrt http://localhost/ch/${id}`, logo: "", tv_genre_id: "1", censored: 0 })) }),
+    get_all_channels: () => ({ data: me.channels.map((id, i) => ({ id: String(id), name: `Channel ${id} of ${name}`, number: String(i + 1), cmd: `ffrt http://localhost/ch/${id}`, logo: "", tv_genre_id: "1", censored: 0 })) }),
     get_categories: (q) => (q.type === "vod" ? Object.keys(me.shelves).map((id) => ({ id, title: `Category ${id}`, censored: 0 })) : []),
     get_ordered_list: (q) => {
       const p = Number(q.p || 1), id = Number(q.movie_id || 0);
       if (q.type !== "vod") return page([], p);
-      return page(id ? parts(id, Number(q.season_id || 0)) : me.shelves[q.category] ?? [], p);
+      if (!id) return page(me.shelves[q.category] ?? [], p);
+      const title = Object.values(me.shelves).flat().find((one) => Number(one.id) === id);
+      return page(title?.is_series ? parts(id, Number(q.season_id || 0)) : title ? [title] : [], p);
     },
     get_epg_info: () => null,
     get_all_program_for_ch: (q) => (q.ch_id === "72" ? [] : [{ id: "1", ch_id: q.ch_id, name: `${me.news} of ${name}`, start_timestamp: String(BEGINS), stop_timestamp: String(BEGINS + 7200) }]),
@@ -81,6 +84,7 @@ async function portal(name, shelves) {
     // What the answer is by the time it was asked for.
     const js = answers[q.action]?.(q) ?? null;
     if (me.slow && q.action === "get_ordered_list") await sleep(me.slow);
+    if (me.slowGuide && q.action === "get_all_program_for_ch") await sleep(me.slowGuide);
     send(js);
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -341,6 +345,99 @@ onNewInstall("the server stopped in the middle of a reading", async () => {
   // Whoever comes next fills them.
   await start("node");
   await until("all films", () => idsOf("vod_streams_12").length === 60 && idsOf("vod_streams_13").length === 60);
+  await stop();
+});
+
+onNewInstall("a profile edited in the middle of a guide, and another one deleted", async () => {
+  const one = await portal("one", { 12: many(1000, 3) });
+  const two = await portal("two", { 12: many(3000, 3) });
+  one.channels = Array.from({ length: 40 }, (_, i) => 100 + i);
+  one.slowGuide = 100;
+  portals.push(one, two);
+  await start("rust");
+  const [edited, other] = await setUp(one, two);
+  const channelsOf = (id) => sql((db) => db.prepare("SELECT COUNT(*) AS n FROM channels WHERE profileId = ?").get(id).n);
+  const fetchAll = async () => {
+    await api("GET", "/api/v2/refresh-groups");
+    await api("GET", "/api/v2/refresh-channels");
+  };
+  await api("POST", `/api/profiles/${other}/activate`);
+  await fetchAll();
+  assert.equal(channelsOf(other), 2);
+  await api("POST", `/api/profiles/${edited}/activate`);
+  await fetchAll();
+  await api("POST", "/api/v2/refresh-epg");
+  const asked = () => one.asked.filter((ask) => ask.includes("get_all_program_for_ch")).length;
+  await until("half the guide", () => asked() > 10);
+  // The same profile at another portal.
+  await api("PUT", `/api/profiles/${edited}`, { config: { ...one.config, port: two.port, mac: "00:1A:79:00:00:03" } });
+  const before = asked();
+  assert.deepEqual(rows().guides, [], "nothing of the old portal");
+  await fetchAll();
+  await until("the new portal's guide", async () => {
+    await api("POST", "/api/v2/refresh-epg");
+    await sleep(500);
+    return JSON.stringify(rows().guides).includes("Morning of two");
+  });
+  assert.ok(!JSON.stringify(rows().guides).includes("Morning of one"));
+  assert.ok(asked() <= before + 1, "the old portal hears nothing more");
+  // One that is not active goes with what is stored of it, and nothing else does.
+  await api("DELETE", `/api/profiles/${other}`);
+  assert.equal(channelsOf(other), 0);
+  assert.equal(channelsOf(edited), 2);
+  await stop();
+});
+
+onNewInstall("a viewer goes before the background", async () => {
+  const p = await portal("one", { 12: many(1000, 60), 13: many(2000, 6) });
+  portals.push(p);
+  await start("rust", { PORTAL_BACKGROUND_GAP_MS: "500" });
+  const [id] = await setUp(p);
+  await api("POST", `/api/profiles/${id}/activate`);
+  await api("GET", "/api/v2/refresh-movie-groups");
+  await until("the warm-up", () => p.lists().some((ask) => ask.includes("get_ordered_list")));
+  // Twenty pages and half a second before each: the first category takes ten seconds.
+  const began = Date.now();
+  const page = await api("GET", "/api/v2/movies?category=13&page=1");
+  assert.ok(page.data.some((item) => String(item.id) === "2000"));
+  assert.ok(Date.now() - began < 4000, `${Date.now() - began} ms`);
+  assert.equal(listOf("vod_streams_12"), null, "the warm-up is still at the first one");
+  await stop();
+});
+
+onNewInstall("the daily comparison: a title goes, and what viewers have of it a week later", async () => {
+  const p = await portal("one", { 12: many(501, 4), 13: many(511, 3) });
+  portals.push(p);
+  await start("rust");
+  const [id] = await setUp(p);
+  await api("POST", `/api/profiles/${id}/activate`);
+  await api("GET", "/api/v2/refresh-movie-groups");
+  await until("the films", () => idsOf("vod_streams_12").length === 4 && idsOf("vod_streams_13").length === 3);
+  await stop();
+  sql((db) => {
+    const put = db.prepare("INSERT INTO user_progress (userId, profileId, mediaId, progress, completed, createdAt, updatedAt) VALUES (1, 1, ?, 50, 0, '2026-12-22 10:00:00.000 +00:00', '2026-12-22 10:00:00.000 +00:00')");
+    for (const media of ["movie_501", "movie_512"]) put.run(media);
+  });
+  const progress = () => sql((db) => db.prepare("SELECT mediaId FROM user_progress ORDER BY mediaId").all().map((row) => row.mediaId));
+  const hidden = () => JSON.parse(sql((db) => db.prepare("SELECT value FROM system_config WHERE key = 'hidden_titles'").get())?.value ?? "{}");
+
+  p.shelves = { ...p.shelves, 13: [film(511), film(513)] };
+  // The first day compares nothing; the days after it do.
+  await start("rust", { PORTALCAST_TEST_LISTS_DAY_MS: "5000" });
+  await until("the comparison", () => !idsOf("vod_streams_13").includes(512), 60_000);
+  assert.deepEqual(idsOf("vod_streams_13"), [511, 513]);
+  await until("its note", () => hidden().movie_512);
+  assert.equal(hidden().movie_512.category, "13");
+  await sleep(6000);
+  assert.deepEqual(progress(), ["movie_501", "movie_512"], "a day later viewers still have it");
+  // As if it had been hidden eight days ago; the provider is asked once more, and has none.
+  const old = hidden();
+  old.movie_512.at -= 8 * 86_400_000;
+  sql((db) => db.prepare("UPDATE system_config SET value = ? WHERE key = 'hidden_titles'").run(JSON.stringify(old)));
+  await until("its end", () => !progress().includes("movie_512"), 60_000);
+  assert.deepEqual(progress(), ["movie_501"]);
+  assert.deepEqual(hidden(), {});
+  assert.deepEqual(idsOf("vod_streams_12"), [501, 502, 503, 504]);
   await stop();
 });
 

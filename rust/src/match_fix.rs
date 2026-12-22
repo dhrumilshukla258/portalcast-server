@@ -523,7 +523,8 @@ fn store_by<W: Web>(
     };
     if by == By::Pass {
         // Looks at the pin once more, in its own transaction.
-        return x.store(&title);
+        // One that is gone by now is not made again.
+        return x.store(&title, 0);
     }
     let now = x.web.now_ms();
     x.with_db(|c| {

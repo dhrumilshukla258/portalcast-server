@@ -473,13 +473,15 @@ impl<W: Web> Run<'_, W> {
     }
 
     /// Stores what was found (title_store.rs `store`). `choose_shown` has to run at the end of the pass.
-    /// False: the admin has chosen another match meanwhile, which stays; what was found is not kept either.
-    pub fn store(&self, title: &Title<'_>) -> Result<bool, Trouble> {
+    /// False: the admin has chosen another match meanwhile, which stays; what was found is not kept either. Or
+    /// the title was hidden after `read_at`, when the pass read it (title_store.rs `store_listed`).
+    pub fn store(&self, title: &Title<'_>, read_at: u64) -> Result<bool, Trouble> {
         let now = self.web.now_ms();
         self.with_db(|c| {
             // Read each time: a pass takes hours, and the admin may merge titles meanwhile.
             let merges = Merges::read(c)?;
-            let is_stored = title_store::store(c, self.rules, &merges, title, now)?;
+            let is_stored =
+                title_store::store_listed(c, self.rules, &merges, title, (read_at, now))?;
             if !is_stored && title.category != LOCAL_CATEGORY {
                 forget_other(c, title)?;
             }
@@ -488,11 +490,11 @@ impl<W: Web> Run<'_, W> {
     }
 
     /// Lists a new title nobody answered for (title_store.rs `store_open`). Whether anything was stored.
-    pub fn store_open(&self, title: &Title<'_>) -> Result<bool, Trouble> {
+    pub fn store_open(&self, title: &Title<'_>, read_at: u64) -> Result<bool, Trouble> {
         let now = self.web.now_ms();
         self.with_db(|c| {
             let merges = Merges::read(c)?;
-            title_store::store_open(c, self.rules, &merges, title, now)
+            title_store::store_open_listed(c, self.rules, &merges, title, (read_at, now))
         })
     }
 }
@@ -865,7 +867,7 @@ async fn new_title<W: Web>(
     kind: Kind,
     category: &str,
     id: &str,
-    item: &str,
+    (item, read_at): (&str, u64),
     count: &mut Count,
 ) -> Result<(), Trouble> {
     let its = listed(item, kind, id).ok_or(Trouble::Odd)?;
@@ -896,11 +898,11 @@ async fn new_title<W: Web>(
         found: &found.unwrap_or_else(|| facts.unmatched()),
     };
     if is_found {
-        if x.store(&title)? {
+        if x.store(&title, read_at)? {
             count.stored += 1;
         }
     } else {
-        x.store_open(&title)?;
+        x.store_open(&title, read_at)?;
         if is_odd {
             count.odd += 1;
         } else {
@@ -936,6 +938,7 @@ async fn new_of<W: Web>(
     // Dealt with in this pass and still open: a title of two categories is asked for once.
     let mut seen: HashSet<String> = HashSet::new();
     for category in x.with_db(|c| categories(c, kind))? {
+        let read_at = x.web.now_ms();
         let Some(text) = x.with_db(|c| list_of(c, kind, &category))? else {
             continue;
         };
@@ -953,7 +956,7 @@ async fn new_of<W: Web>(
                 continue;
             }
             count.looked += 1;
-            match new_title(x, asks, kind, &category, &id, item, count).await {
+            match new_title(x, asks, kind, &category, &id, (item, read_at), count).await {
                 Ok(()) | Err(Trouble::NoAnswer) => {}
                 Err(Trouble::Odd) => count.odd += 1,
                 Err(Trouble::Database(e)) => {
@@ -1003,6 +1006,7 @@ pub async fn local_title<W: Web>(
         Some(id) => format!("{LOCAL_KEPT}{}_{id}", t.id),
         None => format!("{LOCAL_KEPT}{}_search", t.id),
     };
+    let read_at = x.web.now_ms();
     let stored: Option<Option<i64>> = x.with_db(|c| {
         c.query_row(
             "SELECT tmdbId FROM content_meta WHERE id = ?1",
@@ -1030,7 +1034,7 @@ pub async fn local_title<W: Web>(
         found => found?,
     };
     if let Some(found) = found {
-        let is_stored = x.store(&local_row(t, &found))?;
+        let is_stored = x.store(&local_row(t, &found), read_at)?;
         return Ok(if is_stored {
             found.tmdb_id
         } else {
@@ -1044,7 +1048,7 @@ pub async fn local_title<W: Web>(
     }
     // New, or without a match and so with nothing to lose: its name and year are kept up to date with its
     // folder, also without a key.
-    x.store_open(&local_row(t, &facts.unmatched()))?;
+    x.store_open(&local_row(t, &facts.unmatched()), read_at)?;
     Ok(None)
 }
 
@@ -2648,7 +2652,7 @@ mod tests {
                 category: "1",
                 found: &found,
             };
-            assert!(!run(&web, &db, &rules).store(&title).unwrap());
+            assert!(!run(&web, &db, &rules).store(&title, 0).unwrap());
             let after = dump(&locked(&db));
             assert_eq!(after["content_meta"], before["content_meta"]);
             assert_eq!(after["kept"].len(), left, "{kept_id}");
