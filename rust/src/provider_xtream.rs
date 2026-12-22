@@ -96,18 +96,19 @@ impl TitleAsk {
 
     /// With the provider's own ids.
     fn own(mut self, slot: u64) -> TitleAsk {
-        for id in [
+        for written in [
             &mut self.category,
             &mut self.movie,
             &mut self.season,
             &mut self.episode,
-        ] {
-            if let Some(written) = id {
-                let shown = written.trim_matches('"');
-                let own = portal_id(shown, slot);
-                if own != shown {
-                    *written = written.replacen(shown, &own, 1);
-                }
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let shown = written.trim_matches('"');
+            let own = portal_id(shown, slot);
+            if own != shown {
+                *written = written.replacen(shown, &own, 1);
             }
         }
         self
