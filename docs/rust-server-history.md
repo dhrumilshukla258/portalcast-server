@@ -956,3 +956,8 @@ no-break spaces after a name, lists and objects of secrets, `user:password@host`
 in an address's password, doubly encoded names, lists of headers, address objects and class instances. An account
 route whose body has no length is refused instead of passed to Node, which would let the last admin go. A setting that
 does not reach Node is told again half a minute later. Not compiled or run yet when this was written.
+
+2026-12-22: A failed play counts toward hiding a film only when the file is known to be the film's, and hiding takes strikes of
+at least two accounts where more than one is active; both servers alike. What the details of the film name decides, not
+what the app sends. Error texts are cleaned like log lines. The log also leaves out an account in a stream's path
+without a host, and what stands in a tag named like a secret. Not compiled or run yet when this was written.

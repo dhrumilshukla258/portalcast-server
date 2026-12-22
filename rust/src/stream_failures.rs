@@ -7,9 +7,11 @@
 //!   (hidden, renamed, moved) is never marked and never undone: Unhide takes away only what this made.
 //! - **Hidden for "gone" only**: a title is never hidden because the provider was away, slow or refused (the
 //!   caller says so with `Failure::provider_away`), and only a failure that is itself a 404 or 410 can hide one.
-//!   Node hides at the next failure of any kind once three strikes are stored; this does not.
+//! - **One account hides nothing for the others**: the three attempts must be of at least two accounts, unless
+//!   only one is active. And only a file known to be the title's strikes (`hideable`: play_link.rs
+//!   is_own_file); any other failure is noted and counted, without a strike.
 //! - **No address**: the list and the test answer name a host and a reason, never an address; errors are cut
-//!   like sanitizeError does (an address becomes `<url>`, 300 characters).
+//!   like sanitizeError does (cleaned as the log's lines are, log.rs `clean`; 300 characters).
 //! - **Test** asks the provider for the link again (`ListSource`), then fetches 4 KB of it, and of the first entry
 //!   of a playlist up to two levels down, through upstream.rs: each address, redirect and entry is checked as
 //!   a stream's is (`Reach::Relay`: an address on the home network only when streams may reach it), 15 s each step. A
@@ -35,6 +37,8 @@ use hyper::Method;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use url::Url;
@@ -43,6 +47,8 @@ use url::Url;
 const WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 /// `AUTO_HIDE_THRESHOLD`.
 const THRESHOLD: usize = 3;
+/// Strikes of how many accounts it takes, where more than one is active.
+const ACCOUNTS: usize = 2;
 /// `MAX_ATTEMPT_TOKENS`.
 const MAX_ATTEMPTS: usize = 10;
 /// As much of an error text as is stored (UTF-16 units, as `slice(0, 300)` counts).
@@ -92,6 +98,8 @@ pub struct Failure {
     /// One playback: the token it began with (`attemptId`), a live channel's with its ten minutes
     /// (`attemptKeyFor`). The same attempt counts once.
     pub attempt: String,
+    /// Who played it (`account_of`); None: not said.
+    pub account: Option<String>,
     /// What the provider answered; None: no answer.
     pub status: Option<u16>,
     /// Any text; an address in it is cut out here.
@@ -152,7 +160,7 @@ fn text_of(value: Option<&Value>) -> Option<String> {
 
 impl Failure {
     /// From what Node sends over the control socket when a stream it serves itself failed:
-    /// `{attempt, meta, status, error, host, away}`, `meta` a StreamTokenMeta. None: nothing to count.
+    /// `{attempt, account, meta, status, error, host, away}`, `meta` a StreamTokenMeta. None: nothing to count.
     pub fn from_json(said: &Value) -> Option<Failure> {
         let meta = said.get("meta")?;
         let (item_type, item_id) = item_of(meta)?;
@@ -169,6 +177,7 @@ impl Failure {
             item_type,
             item_id,
             attempt: said.get("attempt")?.as_str()?.to_string(),
+            account: text_of(said.get("account")),
             status: said
                 .get("status")
                 .and_then(Value::as_u64)
@@ -274,17 +283,15 @@ fn first_units(text: &str, max: usize) -> String {
     out
 }
 
-/// sanitizeError: every address becomes `<url>`, then 300 characters.
+/// sanitizeError: cleaned as the log's lines are, then 300 characters.
 fn sanitize_error(text: &str) -> String {
-    let mut out = String::with_capacity(text.len().min(2 * ERROR_MAX));
-    let mut rest = text;
-    while let Some((start, end)) = find_address(rest, false, is_js_space) {
-        out.push_str(&rest[..start]);
-        out.push_str("<url>");
-        rest = &rest[end..];
-    }
-    out.push_str(rest);
-    first_units(&out, ERROR_MAX)
+    first_units(&crate::log::clean(text), ERROR_MAX)
+}
+
+/// Who played it, as kept with a strike: enough to tell accounts apart, and no address of anybody.
+pub fn account_of(label: &str) -> String {
+    let hash = Sha256::digest(label.as_bytes());
+    hash[..4].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// `Number(text)`; None: NaN.
@@ -528,6 +535,33 @@ fn strikes_of(attempts: &[String]) -> usize {
     attempts.iter().filter(|a| a.starts_with("d:")).count()
 }
 
+/// The attempt an entry is of: `<attempt>`, or a strike, `d:<attempt>|<account>` (`d:<attempt>` from before accounts
+/// were kept).
+fn attempt_in(kept: &str) -> &str {
+    match kept.strip_prefix("d:") {
+        Some(strike) => strike.split('|').next().unwrap_or(strike),
+        None => kept,
+    }
+}
+
+/// Whether these strikes hide a title: three, and of two accounts unless there is only one that could play it.
+fn is_enough(c: &Connection, attempts: &[String]) -> rusqlite::Result<bool> {
+    if strikes_of(attempts) < THRESHOLD {
+        return Ok(false);
+    }
+    let strikes = attempts.iter().filter_map(|a| a.strip_prefix("d:"));
+    let accounts: HashSet<&str> = strikes
+        .map(|strike| strike.split_once('|').map_or("", |(_, account)| account))
+        .collect();
+    if accounts.len() >= ACCOUNTS {
+        return Ok(true);
+    }
+    let active: i64 = c.query_row("SELECT COUNT(*) FROM users WHERE isActive = 1", [], |r| {
+        r.get(0)
+    })?;
+    Ok(active <= 1)
+}
+
 fn attempts_text(attempts: &[String]) -> String {
     serde_json::to_string(attempts).unwrap_or_else(|_| "[]".into())
 }
@@ -573,10 +607,15 @@ pub fn failed(c: &mut Connection, f: &Failure, now: u64) -> rusqlite::Result<Opt
         attempts.clear();
         count = 0;
     }
-    // Only "the file is gone" strikes; a provider that is away says nothing about this title.
-    let is_definitive = !f.provider_away && matches!(f.status, Some(404 | 410));
-    let strike = format!("d:{}", f.attempt);
-    let is_new = !attempts.contains(&f.attempt) && !attempts.contains(&strike);
+    // Only "the file is gone" strikes; a provider that is away says nothing about this title, nor does a file that
+    // is not known to be the title's.
+    let is_own = f.hideable != Some(false);
+    let is_definitive = is_own && !f.provider_away && matches!(f.status, Some(404 | 410));
+    let mut strike = format!("d:{}", f.attempt);
+    if let Some(account) = &f.account {
+        strike = format!("{strike}|{account}");
+    }
+    let is_new = !attempts.iter().any(|a| attempt_in(a) == f.attempt);
     if is_new {
         count += 1;
         attempts.push(if is_definitive {
@@ -598,7 +637,6 @@ pub fn failed(c: &mut Connection, f: &Failure, now: u64) -> rusqlite::Result<Opt
             }
         }
     }
-    let strikes = strikes_of(&attempts);
 
     row.failure_count = Some(count);
     row.attempts = Some(attempts_text(&attempts));
@@ -633,7 +671,7 @@ pub fn failed(c: &mut Connection, f: &Failure, now: u64) -> rusqlite::Result<Opt
         && truthy(row.hideable)
         && !truthy(row.auto_hidden)
         && is_definitive
-        && strikes >= THRESHOLD
+        && is_enough(&tx, &attempts)?
         && let Some(key) = hide_override(&tx, &f.item_id, now)?
     {
         row.auto_hidden = Some(1);
@@ -1367,11 +1405,6 @@ mod tests {
             let name = step["name"].as_str().unwrap();
             let now = step["at"].as_u64().unwrap();
             CLOCK.store(now, Ordering::SeqCst);
-            let is_rust_apart = data["rust"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|r| r["step"] == name);
             match step["op"].as_str().unwrap() {
                 "failed" | "succeeded" => {
                     let meta = &step["meta"];
@@ -1384,7 +1417,7 @@ mod tests {
                             healthy.0.remove(&attempt);
                             let said = json!({
                                 "attempt": attempt, "meta": meta, "status": step["status"],
-                                "error": step["error"], "host": step["host"],
+                                "error": step["error"], "host": step["host"], "account": step["account"],
                             });
                             let f = Failure::from_json(&said).unwrap();
                             let made = failed(&mut locked(&db), &f, now).unwrap();
@@ -1445,6 +1478,10 @@ mod tests {
                         .count();
                     assert_eq!(events, usize::from(is_change), "{name}");
                 }
+                "sql" => {
+                    let sql = step["sql"].as_str().unwrap();
+                    locked(&db).execute_batch(sql).unwrap();
+                }
                 "purge" => {
                     let removed = purge(&locked(&db), now).unwrap();
                     assert_eq!(
@@ -1454,17 +1491,6 @@ mod tests {
                     );
                 }
                 other => panic!("{other}"),
-            }
-            if is_rust_apart {
-                // Node hides a title here, because an outage came after three strikes; this does not.
-                let c = locked(&db);
-                let row = find(&c, 1, "movie", "30").unwrap().unwrap();
-                assert!(
-                    !truthy(row.auto_hidden) && row.last_status == Some(503),
-                    "{name}"
-                );
-                assert!(find_override(&c, "movie_30").is_none(), "{name}");
-                continue;
             }
             for (table, rows) in step["tables"].as_object().unwrap() {
                 want.insert(
@@ -1476,8 +1502,8 @@ mod tests {
                 assert_eq!(dump(&locked(&db), table), want[table], "{name}: {table}");
             }
         }
-        // The list of auto hides: film 10, the renamed 13, the moved 17, and the one that the app said is listed.
-        assert_eq!(hidden, 4);
+        // The list of auto hides: film 10, the renamed 13, the moved 17, 14, and 40 once two accounts met it.
+        assert_eq!(hidden, 5);
     }
 
     fn find_override(c: &Connection, key: &str) -> Option<i64> {
@@ -1541,6 +1567,7 @@ mod tests {
             item_type: ItemType::Movie,
             item_id: item_id.into(),
             attempt: attempt.into(),
+            account: None,
             status,
             error: "gone".into(),
             host: Some("cdn.invalid".into()),
@@ -1596,6 +1623,47 @@ mod tests {
     }
 
     #[test]
+    fn one_account_hides_nothing_for_the_others() {
+        let mut c = database();
+        c.execute_batch(
+            "INSERT INTO users (id, email, isActive, createdAt, updatedAt) VALUES (1, 'a@x.invalid', 1, '', ''), (2, 'b@x.invalid', 1, '', '')",
+        )
+        .unwrap();
+        let now = 1_800_000_000_000;
+        let of = |n: usize, label: &str| Failure {
+            account: Some(account_of(label)),
+            ..failure("10", &format!("a{n}"), Some(404), false)
+        };
+        for n in 0..5 {
+            assert_eq!(failed(&mut c, &of(n, "a@x.invalid"), now).unwrap(), None);
+        }
+        // A file that is not known to be the film's, of somebody else: noted, no strike.
+        let other = Failure {
+            hideable: Some(false),
+            ..of(6, "b@x.invalid")
+        };
+        assert_eq!(failed(&mut c, &other, now).unwrap(), None);
+        let row = find(&c, 1, "movie", "10").unwrap().unwrap();
+        let attempts = attempts_of(&row);
+        assert_eq!((row.failure_count, strikes_of(&attempts)), (Some(6), 5));
+        assert!(
+            !row.attempts.unwrap().contains("x.invalid"),
+            "no address is kept"
+        );
+        assert!(
+            failed(&mut c, &of(7, "b@x.invalid"), now)
+                .unwrap()
+                .is_some()
+        );
+        // The only one who could play it: three strikes, as ever.
+        let mut c = database();
+        for n in 0..3 {
+            let made = failed(&mut c, &of(n, "a@x.invalid"), now).unwrap();
+            assert_eq!(made.is_some(), n == 2);
+        }
+    }
+
+    #[test]
     fn what_cannot_be_counted_is_left_alone() {
         let mut c = database();
         let mut f = failure("", "a", Some(404), false);
@@ -1627,11 +1695,11 @@ mod tests {
     fn text_is_cut_as_javascript_cuts_it() {
         assert_eq!(
             sanitize_error("connect to http://cdn.invalid:80/a?b=c failed, https://x.invalid/ too"),
-            "connect to <url> failed, <url> too"
+            "connect to http://cdn.invalid:80/… failed, https://x.invalid too"
         );
         assert_eq!(
-            sanitize_error("http:// is not an address, http://\u{a0}x"),
-            "http:// is not an address, http://\u{a0}x"
+            sanitize_error("rtsp://u:pw@cdn.invalid/a?token=t failed, password: pw"),
+            "rtsp://cdn.invalid/… failed, password: …"
         );
         assert_eq!(sanitize_error(&"é".repeat(400)).chars().count(), 300);
         assert_eq!(sanitize_error(&"😀".repeat(200)).chars().count(), 150);

@@ -50,7 +50,7 @@ async function main() {
   const rows = async (sql: string) => (await query(sql, { type: "SELECT" })) as Record<string, unknown>[];
   const run = (sql: string, replacements: unknown[] = []) => query(sql, { replacements });
 
-  const { recordFailure, recordSuccess, purgeStaleFailures } = await import("../../../src/services/StreamFailures");
+  const { accountOf, recordFailure, recordSuccess, purgeStaleFailures } = await import("../../../src/services/StreamFailures");
   const { hostOf } = await import("../../../src/infra/logSafe");
   const { streamFailureRoutes } = await import("../../../src/routes/streaming/streamFailures");
   const { createJWT } = await import("../../../src/auth/jwt");
@@ -92,10 +92,10 @@ async function main() {
     steps.push({ ...step, tables });
   };
 
-  const fail = async (name: string, ms: number, meta: any, token: string | null, status: number | null, error: string, url: string | null = null) => {
+  const fail = async (name: string, ms: number, meta: any, token: string | null, status: number | null, error: string, url: string | null = null, account?: string) => {
     NOW = START + ms;
-    recordFailure(meta, token ?? undefined, status, error, url);
-    await done({ op: "failed", name, at: NOW, meta, token, status, error, host: hostOf(url) });
+    recordFailure(meta, token ?? undefined, status, error, url, account);
+    await done({ op: "failed", name, at: NOW, meta, token, status, error, host: hostOf(url), account });
   };
   const play = async (name: string, ms: number, meta: any, token: string | null) => {
     NOW = START + ms;
@@ -215,17 +215,23 @@ async function main() {
   const removed = await purgeStaleFailures();
   await done({ op: "purge", name: "everything older than 30 days goes, a hidden one stays", at: NOW, removed });
 
-  // ── where Rust differs on purpose ─────────────────────────────────────────────────────
-  // After the film is hidden for good, a failure that is not "gone" (an outage) must not be what hides a film.
-  // Node hides it at the next failure of any kind once three strikes are stored, e.g. after an admin showed it again.
+  // ── a file that is not known to be the film's: noted, no strike ───────────────────────────
   const m30 = (attemptId: string) => movie("30", "Shown Again", { attemptId, hideable: false });
   for (const n of [1, 2, 3]) await fail(`not verified, gone ${n}`, 41 * DAY + n * MIN, m30(`l${n}`), `l${n}`, 404, GONE, "http://cdn.invalid/30");
-  await fail("verified now, but this failure is an outage: Node hides here", 41 * DAY + 10 * MIN, { ...m30("l4"), hideable: true }, "l4", 503, "Service Unavailable", "http://cdn.invalid/30");
+  await fail("verified now, but this failure is an outage", 41 * DAY + 10 * MIN, { ...m30("l4"), hideable: true }, "l4", 503, "Service Unavailable at rtsp://u:pw@cdn.invalid/30?token=t", "http://cdn.invalid/30");
+  await fail("verified, gone: the first strike", 41 * DAY + 11 * MIN, { ...m30("l5"), hideable: true }, "l5", 404, GONE, "http://cdn.invalid/30");
 
-  const rust = [
-    { step: "verified now, but this failure is an outage: Node hides here", does: "does not hide: only a failure that is itself 404 or 410 can hide a title", why: "a title is never hidden because the provider was away, slow or refused" },
-  ];
-  const text = JSON.stringify({ start, steps, rust }) + "\n";
+  // ── two accounts: one alone hides nothing for the other ────────────────────────────────
+  const sql = "INSERT INTO users (id, email, role, isActive, createdAt, updatedAt) VALUES (21, 'a@x.invalid', 'user', 1, '', ''), (22, 'b@x.invalid', 'user', 1, '', '')";
+  await run(sql);
+  await done({ op: "sql", name: "two active accounts", at: NOW, sql });
+  const m40 = (attemptId: string) => movie("40", "Two Of Us", { attemptId });
+  const [a, b] = [accountOf("a@x.invalid"), accountOf("b@x.invalid")];
+  for (const n of [1, 2, 3, 4]) await fail(`one account, gone ${n}`, 42 * DAY + n * MIN, m40(`t${n}`), `t${n}`, 404, GONE, "http://cdn.invalid/40", a);
+  await fail("the other account, busy: no strike", 42 * DAY + 5 * MIN, m40("t5"), "t5", 500, "busy", null, b);
+  await fail("the other account, gone: hidden", 42 * DAY + 6 * MIN, m40("t5"), "t5", 404, GONE, "http://cdn.invalid/40", b);
+
+  const text = JSON.stringify({ start, steps }) + "\n";
   fs.writeFileSync(path.join(here, "stream-failures.json"), text);
   console.log(`stream-failures.json: ${steps.length} steps, ${text.length} bytes`);
 }

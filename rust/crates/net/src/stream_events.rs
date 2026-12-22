@@ -159,6 +159,77 @@ fn is_refused(error: &str) -> bool {
     matches!(error.as_bytes(), [b'4', b'0'..=b'9', b'0'..=b'9', rest @ ..] if rest.first().is_none_or(|c| *c == b' '))
 }
 
+impl Waiting {
+    /// Whether this is new of the attempt: it plays for the first time in a while, or it failed. Once a film
+    /// played, a part of it that fails says nothing.
+    fn is_news(&mut self, attempt: &str, is_live: bool, is_ok: bool, now: u64) -> bool {
+        let has_played = self.healthy.get(attempt).is_some_and(|until| *until > now);
+        if is_ok {
+            let ttl = if is_live {
+                HEALTHY_TTL_LIVE_MS
+            } else {
+                HEALTHY_TTL_VOD_MS
+            };
+            if !has_played {
+                self.healthy.insert(attempt.to_string(), now + ttl);
+            }
+            return !has_played;
+        }
+        if has_played && !is_live {
+            return false;
+        }
+        self.healthy.remove(attempt);
+        true
+    }
+}
+
+#[derive(Default)]
+pub struct StreamEvents {
+    waiting: Mutex<Waiting>,
+    /// "Now watching", when it is kept here (admin_desk.rs); Node hears of each touch all the same.
+    pub watching: OnceLock<Arc<Watching>>,
+    /// Where what played and failed is written, when that is Rust's; else Node is told.
+    pub rows: OnceLock<Rows>,
+    wake: Notify,
+}
+
+fn attempt_key(token: &Token, entry: &Entry, now: u64) -> String {
+    let base = entry.attempt_id(token).unwrap_or_else(|| token.hex());
+    if entry.meta.item_type == Some(ItemType::Live) {
+        format!("{base}@{}", now / LIVE_ATTEMPT_BUCKET_MS)
+    } else {
+        base
+    }
+}
+
+/// An item the failures can be counted for.
+fn is_counted(entry: &Entry) -> bool {
+    entry.meta.item_type.is_some() && entry.meta.item_id.as_ref().is_some_and(|id| !id.is_empty())
+}
+
+/// host[:port] of an address (logSafe.ts hostOf).
+fn host_of(address: &str) -> Option<String> {
+    let url = url::Url::parse(address).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url.host_str()?;
+    Some(match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    })
+}
+
+/// Its bytes in a message, with the comma.
+fn size_of_json(value: &Value) -> usize {
+    value.to_string().len() + 1
+}
+
+/// Whether Node's answer was a 4xx (`call` gives other statuses as "400 Bad Request").
+fn is_refused(error: &str) -> bool {
+    matches!(error.as_bytes(), [b'4', b'0'..=b'9', b'0'..=b'9', rest @ ..] if rest.first().is_none_or(|c| *c == b' '))
+}
+
 /// Every http address in the text replaced, as Node's sanitizeError does.
 fn without_addresses(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -271,7 +342,8 @@ impl StreamEvents {
         let failure = serde_json::json!({
             "ok": false,
             "status": status,
-            "error": without_addresses(error),
+            "error": crate::log::clean(error).chars().take(ERROR_MAX).collect::<String>(),
+            "account": crate::stream_failures::account_of(&entry.user),
             "host": address.and_then(host_of),
         });
         self.result(&attempt, token, entry, failure);
@@ -532,7 +604,10 @@ mod tests {
         // Live: a failure after a success counts.
         assert_eq!(message["results"].as_array().unwrap().len(), 2);
         let failure = &message["results"][1];
-        assert_eq!(failure["error"], "connect <url> failed");
+        assert_eq!(
+            failure["error"],
+            "connect https://cdn.invalid:8080/… failed"
+        );
         assert_eq!(failure["host"], "cdn.invalid:8080");
         assert!(!message.to_string().contains("pass"));
     }

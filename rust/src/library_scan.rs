@@ -18,6 +18,7 @@
 //!
 //! **It stays inside.** Links are not followed, as in Node, whatever they lead to; before a file is probed it
 //! is looked up once more with every link followed. The depth is bounded, and so is what is read of a file.
+//! The data folder (the database's own) is passed by wherever it is: it is nobody's library.
 //!
 //! **Disks sleep.** A folder is listed once and its pictures are found in that list; a file's content is read
 //! only when it is new or changed, and NFO files. Folders are read on threads of their own (`Disks`), at
@@ -392,6 +393,8 @@ impl<'a> Subtitles<'a> {
 
 struct Walk<'a> {
     root: &'a Path,
+    /// A folder below `root` that is passed by.
+    passed: Option<PathBuf>,
     watch: &'a Watch,
     out: Walked,
 }
@@ -402,7 +405,11 @@ impl Walk<'_> {
     }
 
     fn read(&mut self, rel: &str) -> Result<Folder, Unread> {
-        let folder = Folder::read(self.root, rel, self.watch)?;
+        let mut folder = Folder::read(self.root, rel, self.watch)?;
+        if let Some(passed) = &self.passed {
+            let is_other = |name: &String| Path::new(&join(rel, name)) != passed;
+            folder.folders.retain(is_other);
+        }
         if folder.is_empty {
             self.out.empty.push(PathBuf::from(rel));
         }
@@ -642,8 +649,26 @@ fn thumb(folder: &Folder, pictures: Option<&Folder>, base: &str) -> Option<Strin
 }
 
 fn walk(root: &Path, kind: Kind, watch: &Watch) -> Walked {
+    walk_beside(root, kind, watch, None)
+}
+
+/// `data`: the server's data folder, whose files are nobody's library. In it nothing is read, and a library's
+/// folder that is in it counts as one that cannot be read.
+fn walk_beside(root: &Path, kind: Kind, watch: &Watch, data: Option<&Path>) -> Walked {
+    let mut passed = None;
+    if let (Some(data), Ok(real)) = (data, fs::canonicalize(root)) {
+        let data = fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf());
+        if real.starts_with(&data) {
+            return Walked {
+                unread: vec![PathBuf::new()],
+                ..Walked::default()
+            };
+        }
+        passed = data.strip_prefix(&real).ok().map(Path::to_path_buf);
+    }
     let mut walk = Walk {
         root,
+        passed,
         watch,
         out: Walked::default(),
     };
@@ -1872,6 +1897,12 @@ async fn probe_files<M: Matcher>(
     Ok(())
 }
 
+/// The folder the database is in. None: it is in memory only.
+fn data_folder(c: &Connection) -> Option<PathBuf> {
+    let file = c.path().filter(|path| !path.is_empty())?;
+    Path::new(file).parent().map(Path::to_path_buf)
+}
+
 /// One folder of a library.
 async fn scan_folder<M: Matcher>(
     x: &ScanCtx<'_, M>,
@@ -1884,8 +1915,11 @@ async fn scan_folder<M: Matcher>(
     let kind = library.kind;
     let walked = if folder.is_absolute() {
         let path = folder.clone();
+        let data = data_folder(&locked(x.db));
         x.disks
-            .run(&folder, move |watch| walk(&path, kind, watch))
+            .run(&folder, move |watch| {
+                walk_beside(&path, kind, watch, data.as_deref())
+            })
             .await
     } else {
         None
@@ -2838,6 +2872,35 @@ mod tests {
         assert_eq!(server.count(titles), 1);
         assert_eq!(server.count("SELECT COUNT(*) FROM content_meta"), 1);
         assert_eq!(server.count("SELECT COUNT(*) FROM user_progress"), 2);
+    }
+
+    #[test]
+    fn the_data_folder_is_passed_by() {
+        let server = Server::with_a_film("data");
+        for folder in ["films/data/Own (2001)", "films/data-2/Other (2002)"] {
+            let name = folder.rsplit('/').next().unwrap();
+            server.put(&format!("{folder}/{name}.mkv"), FILM);
+        }
+        let (root, data) = (server.path("films"), server.path("films/data"));
+        let walked = |root: &Path, kind| walk_beside(root, kind, &Watch::default(), Some(&data));
+        let films = walked(&root, Kind::Movie);
+        let mut names: Vec<&str> = films.titles.iter().map(|t| t.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["Glass Orchard", "Other"]);
+        assert!(films.unread.is_empty());
+        let shows = walked(&root, Kind::Series);
+        assert!(shows.titles.iter().all(|t| t.rel != "data"));
+        // A library in it is as one whose disk is away: its titles stay.
+        for inside in [data.clone(), data.join("Own (2001)")] {
+            let none = walked(&inside, Kind::Movie);
+            assert!(none.titles.is_empty());
+            assert_eq!(none.unread, [PathBuf::new()]);
+        }
+        // Which folder that is, the database says.
+        let file = server.path("films/data/database.db");
+        let c = crate::db::for_tests(&file);
+        assert_eq!(data_folder(&c).as_deref(), Some(&*data));
+        assert_eq!(data_folder(&locked(&server.db)), None);
     }
 
     #[cfg(unix)]

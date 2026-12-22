@@ -96,6 +96,7 @@ const texts = [
   "password:\tinvented", "password:\n invented next", "password:\u00a0invented", "Bearer\u00a0invented", "bearer\ninvented", "tokens=invented", '{"tokens":["a","invented"],"x":1}', '{"token":{"a":"invented"},"x":1}', "jwt=invented", "session=invented", "session_id: invented", "signature=invented", "password[]=invented&x=1",
   "ann:invented@a.invalid", "to ann:invented@[::1]:80 end", "at 10:30 mail bob@a.invalid", "http://ann:in vented@a.invalid/x", "http://a.invalid:80 for bob", "http://a.invalid:80/x for bob@b.invalid", "password%253Dinvented&x=1", "password%25253Ainvented",
   '["Host","a.invalid","Authorization","Basic invented","Accept","b"]', "['cookie', 'a=invented']", "a://',a://',a://'", "a://b@c a://d", "x ".repeat(2100), `${"x ".repeat(1990)}password=${"y".repeat(100)}`, "z".repeat(4001), `${"é".repeat(3990)} ${"😀".repeat(20)}`,
+  "GET /live/invented/invented/1.ts 404", "/movie/invented/invented/2.mkv?x=1", "/series/list and /movies/a/b/c", "/live/one", "<password>invented</password><x>kept</x>", '<ns:token type="a">invented</ns:token>', "<pass><![CDATA[invented]]></pass>", "<passage>kept</passage>",
   "already https://a.invalid/…", "failed: ECONNRESET at http://p.invalid:8080/portal.php?type=stb&action=handshake&token=BEARER",
 ];
 out.clean = texts.map((text) => ({ in: text, out: logSafe.withoutAddresses(text) }));

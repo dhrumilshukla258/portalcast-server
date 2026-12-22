@@ -105,6 +105,8 @@ struct Rules {
     spaced: Regex,
     encoded: Regex,
     login: Regex,
+    path: Regex,
+    tag: Regex,
     line: Regex,
     scheme: Regex,
     next: Regex,
@@ -134,6 +136,10 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
             r#"([a-z][a-z0-9+.-]{0,20})%(?:25)*3a(?:%(?:25)*2f){2}(?:[^\s&"'<>]|["'<>]+[^\s&"'<>,;:)\]}.])*"#,
         ),
         login: made(r#"[^\s:/@"'<>=&?,;(){}\[\]…]{1,64}:[^\s@"'<>]{1,256}@([a-z0-9\[])"#),
+        path: made(r#"(/(?:live|movie|series|timeshift)/)[^/\s"'<>]{1,128}/[^/\s"'<>]{1,128}/"#),
+        tag: made(&format!(
+            r"(<[a-z0-9_:-]{{0,40}}(?:{NAMES}|authorization|cookies?)(?:\s[^<>]{{0,200}})?>)(?:<!\[CDATA\[[^\]]*|[^<]+)"
+        )),
         line: made(&format!(r"((?:authorization|cookie){IS})[^\r\n]+")),
         scheme: made(r#"(?-u:\b)(bearer|basic)\s+[^\s"'<>,;]+"#),
         next: made(&format!(r#"((?:{HEADERS})\\*["']\s*,\s*)(?:{quoted})"#)),
@@ -231,6 +237,8 @@ pub fn clean(text: &str) -> Cow<'_, str> {
     for (rule, with) in [
         (&rules.encoded, "${1}://…"),
         (&rules.login, "…@${1}"),
+        (&rules.path, "${1}…/…/"),
+        (&rules.tag, "${1}…"),
         (&rules.line, "${1}…"),
         (&rules.scheme, "${1} …"),
         (&rules.next, "${1}…"),
@@ -667,6 +675,10 @@ mod tests {
             format!(r#"{{"tokens":["a","{s}"],"token":{{"a":"{s}"}}}}"#),
             format!("ann:{s}@a.invalid and ann:{s}@[::1]:80"),
             format!("http://ann:my {s}@a.invalid/x"),
+            format!("GET /live/ann/{s}/1.ts and /movie/{s}/{s}/2.mkv"),
+            format!(
+                "<password>{s}</password><a:token x=\"1\">{s}</a:token><pass><![CDATA[{s}]]></pass>"
+            ),
             format!("x?password%3D{s} password%253D{s}"),
             format!(r#"["Host","a","Authorization","Basic {s}","X-Api-Key","{s}"]"#),
             format!("{} token={s}", "x ".repeat(3000)),
@@ -720,6 +732,11 @@ mod tests {
             "'<>",
             "\u{a0}",
             "é:é@",
+            "/live/a/",
+            "/live/",
+            "<password>",
+            "<a",
+            "<pass ",
             "[\"token\",",
         ];
         for piece in worst {

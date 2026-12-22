@@ -3,7 +3,8 @@
 //! rust/tests/cases/admin-titles.json is recorded from Node.
 //!
 //! - **Only folders under the media roots are shown or taken**, judged by where they really are, with every link
-//!   followed. The data folder, with the database and the key, is never one of them, whatever the roots are.
+//!   followed. The data folder, with the database and the key, is never one of them, whatever the roots are, and
+//!   no library may hold it (library_scan.rs passes it by in one that does).
 //! - **Folders are looked at on threads of their own**, two at once: a disk that hangs holds up nothing else.
 //! - **One at a time reads or empties the libraries** (`Scans`). What is asked for meanwhile follows.
 //! - What is said of Jellyfin has no address and no key in it (jellyfin_sync.rs).
@@ -13,7 +14,8 @@ use crate::admin::{Admin, After, Refused, Said, must_be_admin, part};
 use crate::admin_security::changed;
 use crate::admin_settings::{Asked, as_text, not_found, number_of};
 use crate::admin_titles::{
-    BUSY, Ctx, broke_off, candidates, cut, locked, matched_to, tmdb_id_in, trouble,
+    BUSY, Ctx, StillAdmin, broke_off, candidates, cut, locked, match_turn, matched_to, tmdb_id_in,
+    trouble,
 };
 use crate::api::object;
 use crate::auth::truthy;
@@ -215,9 +217,17 @@ impl Places {
         if texts.len() > FOLDERS_MAX {
             return Err(Refused::bad(format!("At most {FOLDERS_MAX} folders")));
         }
+        let data = real(&self.data);
         let mut out = Vec::new();
         for text in texts {
-            let folder = self.allowed_dir(text).and_then(|dir| shown(&dir));
+            let dir = self.allowed_dir(text);
+            // Such a folder may be looked into, for those beside the data folder.
+            if dir.as_ref().is_some_and(|dir| data.starts_with(dir)) {
+                return Err(Refused::bad(format!(
+                    "\"{text}\" holds this server's data folder: pick folders beside that"
+                )));
+            }
+            let folder = dir.and_then(|dir| shown(&dir));
             let Some(folder) = folder else {
                 let roots = self.names().join(", ");
                 let roots = if roots.is_empty() {
@@ -717,8 +727,8 @@ fn fix_now<W: Web + 'static>(
     pin: Option<i64>,
     who: &Admin,
 ) -> Result<Option<Item>, Refused> {
-    x.may(who)?;
-    let run = x.run();
+    let web = StillAdmin::new(x, who)?;
+    let run = x.run_by(&web);
     let matcher = ByTmdb(&run);
     let disks = Disks::default();
     // No file is looked at.
@@ -731,7 +741,7 @@ fn fix_now<W: Web + 'static>(
         is_streaming: &|| false,
     };
     let handle = tokio::runtime::Handle::current();
-    let fixed = handle.block_on(fix_item(&scan, id, pin));
+    let fixed = handle.block_on(web.run(fix_item(&scan, id, pin)))?;
     fixed.map_err(|why| {
         if why.contains("locked") || why.contains("busy") {
             return Refused::new(503, BUSY);
@@ -758,7 +768,10 @@ async fn fix<W: Web + 'static>(
     };
     // Ids start at 1.
     let id = row_id(id).unwrap_or(0);
-    let turn = x.shared.matches.clone().lock_owned().await;
+    let turn = match match_turn(x).await {
+        Ok(turn) => turn,
+        Err(refused) => return refused.into(),
+    };
     let by = who.clone();
     let fixed = x.apart(move |x| {
         let _turn = turn;
@@ -921,6 +934,13 @@ mod tests {
             let refused = places.clean(&none).unwrap_err();
             assert_eq!(refused.message, "Pick at least one folder");
         }
+        // One that holds the data folder is shown, and is no library's.
+        let refused = places.clean(&json!([films, root])).unwrap_err();
+        assert!(
+            refused.message.contains("data folder"),
+            "{}",
+            refused.message
+        );
         // The data folder as a root is none.
         let data = text(&all.0.join("media/data"));
         let places = Places::new(
