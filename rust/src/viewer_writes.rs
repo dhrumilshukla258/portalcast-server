@@ -838,6 +838,10 @@ mod tests {
                 .map(|(k, n)| (k.clone(), n.as_i64().unwrap()))
                 .collect();
             node.profile = parts["profile"].as_i64();
+            // Node's rest of the version starts with the day; the recording's clock moves.
+            if let Some((_, others)) = node.rest.split_once('.') {
+                node.rest = format!("{}.{others}", now / 86_400_000);
+            }
             if case["left"] == true {
                 assert!(got.is_none(), "{name}: answered");
                 // On from what Node made of it.

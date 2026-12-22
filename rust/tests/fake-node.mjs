@@ -55,7 +55,7 @@ const server = http.createServer((req, res) => {
   // Node's answer stamp (src/infra/answerStamp.ts), as it sends it.
   if (req.url === "/test/stamp" || req.url === "/test/stamp-parts") {
     // The second carries the Home version in parts, as a Node that lets the front door write.
-    const homeParts = { profile: 1, generation: 3, load: 2, own: { 1: 5 }, watched: 0, hidden: 0, catalogGen: 1, rest: "20426.1.c" };
+    const homeParts = { profile: 1, generation: 3, load: 2, own: { 1: 5 }, watched: 0, hidden: 0, catalogGen: "1", rest: "20426.1.c" };
     control("POST", "/answers/stamp", {
       ...(req.url.endsWith("parts") ? { homeParts } : {}),
       iptv: "online",
