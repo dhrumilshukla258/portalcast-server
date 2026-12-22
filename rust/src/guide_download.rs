@@ -733,19 +733,25 @@ async fn ask_one<S: ListSource>(source: &S, id: &str) -> Got {
     }
 }
 
+/// The day's time with its pauses, and milliseconds that never go back (for `Waits`).
+pub struct Clocks<'a, P> {
+    pub pace: &'a P,
+    pub mono: &'a (dyn Fn() -> u64 + Send + Sync),
+}
+
 /// Fetches the guide of the profile's channels and stores it (epg.ts `fetchAndCacheEpg`). `full`: every
 /// channel is asked, the ones known to have no guide too. `Err`: nothing was stored and `epg_empty_*`
 /// is as it was. The caller keeps one refresh at a time and starts it when `is_due` (or by hand).
 pub async fn refresh<S: ListSource, P: Pace>(
     db: &Path,
     source: &S,
-    pace: &P,
+    clocks: Clocks<'_, P>,
     profile: Option<i64>,
     full: bool,
     k: &Knobs,
     waits: &Waits,
-    mono: &(dyn Fn() -> u64 + Send + Sync),
 ) -> Result<End, String> {
+    let Clocks { pace, mono } = clocks;
     let path: PathBuf = db.to_path_buf();
     let listed = {
         let (path, groups) = (path.clone(), k.groups.clone());
@@ -1099,12 +1105,14 @@ mod tests {
         runtime.block_on(refresh(
             db,
             replay,
-            replay,
+            Clocks {
+                pace: replay,
+                mono: &|| 1_000,
+            },
             case["profile"].as_i64(),
             case["full"] == true,
             &knobs(case),
             &Waits::default(),
-            &|| 1_000,
         ))
     }
 

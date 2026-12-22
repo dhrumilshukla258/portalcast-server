@@ -1253,7 +1253,7 @@ pub async fn series_info<S: ListSource, P: Pace>(
         let key = info_key(id);
         let old = read(&change, &key)?.map(|held| held.json);
         let old = old.filter(|old| is_json(old) && has_episodes(old));
-        let (is_empty, json) = (info.is_empty, info.to_json(old.as_deref()));
+        let (is_empty, json) = (info.is_empty, info.into_json(old.as_deref()));
         match old {
             // Nothing but holes: what is stored is all there is.
             Some(old) if !has_episodes(&json) => return Ok(old),
@@ -1277,7 +1277,7 @@ struct Info {
 impl Info {
     /// A season that came with nothing but some of its stored episodes keeps them all: what is missing is
     /// more likely a page that did not come.
-    fn to_json(mut self, old: Option<&str>) -> String {
+    fn into_json(mut self, old: Option<&str>) -> String {
         for (season, list) in pairs(old.and_then(|old| member(old, "episodes"))) {
             let new = self.episodes.get(&season).map(episode_ids);
             let old = episode_ids(list);

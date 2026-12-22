@@ -1379,7 +1379,7 @@ mod tests {
             let mut read = conn
                 .prepare(&format!("SELECT * FROM {table} ORDER BY {order}"))
                 .unwrap();
-            let names: Vec<String> = read.column_names().iter().map(|c| c.to_string()).collect();
+            let names: Vec<String> = read.column_names().map(|c| c.to_string()).collect();
             let rows = read
                 .query_map([], |r| {
                     let mut row = Row::new();

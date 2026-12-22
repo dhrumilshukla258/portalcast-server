@@ -282,11 +282,7 @@ fn recorded() -> Value {
 
 fn table(c: &Connection, sql: &str) -> Value {
     let mut statement = c.prepare(sql).unwrap();
-    let names: Vec<String> = statement
-        .column_names()
-        .iter()
-        .map(|n| n.to_string())
-        .collect();
+    let names: Vec<String> = statement.column_names().map(|n| n.to_string()).collect();
     let mut rows = statement.query([]).unwrap();
     let mut out = Vec::new();
     while let Some(row) = rows.next().unwrap() {
