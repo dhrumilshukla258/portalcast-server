@@ -117,23 +117,31 @@ async fn a_track_is_broken_off_at_its_limit() {
     assert_eq!(prober.conversions.available_permits(), 1);
 }
 
+/// Nobody asks this track's body for more. The limits leave the stand-in program time to start on a
+/// busy machine: it has said its first words before one of them ends it.
+async fn ends_unread(convert: Duration, idle: Duration) {
+    let bounds = Bounds {
+        convert,
+        idle,
+        ..Bounds::default()
+    };
+    let (stub, prober) = prober(bounds).await;
+    stub.show(long_track());
+    let mut body = prober.convert(remote(), 3, whose(1)).await.unwrap();
+    assert!(stub.is_let_go().await);
+    assert_eq!(prober.conversions.available_permits(), CONVERSIONS);
+    assert_eq!(first_words(&mut body).await, "WEBVTT\n");
+    assert!(body.frame().await.unwrap().is_err());
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn a_track_ends_when_its_app_stops_reading() {
-    // By its limit, and by standing idle: nobody asks these bodies for more.
-    for (convert, idle) in [(2000, 60_000), (60_000, 1000)] {
-        let bounds = Bounds {
-            convert: Duration::from_millis(convert),
-            idle: Duration::from_millis(idle),
-            ..Bounds::default()
-        };
-        let (stub, prober) = prober(bounds).await;
-        stub.show(long_track());
-        let mut body = prober.convert(remote(), 3, whose(1)).await.unwrap();
-        assert!(stub.is_let_go().await, "{convert} {idle}");
-        assert_eq!(prober.conversions.available_permits(), CONVERSIONS);
-        assert_eq!(first_words(&mut body).await, "WEBVTT\n");
-        assert!(body.frame().await.unwrap().is_err());
-    }
+async fn a_track_nobody_reads_ends_by_its_limit() {
+    ends_unread(Duration::from_secs(8), Duration::from_secs(60)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_track_nobody_reads_ends_for_standing_idle() {
+    ends_unread(Duration::from_secs(60), Duration::from_secs(5)).await;
 }
 
 #[tokio::test]

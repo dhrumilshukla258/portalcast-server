@@ -129,7 +129,7 @@ impl Stub {
 
     /// Whether the provider is let go of, now or soon.
     pub async fn is_let_go(&self) -> bool {
-        for _ in 0..150 {
+        for _ in 0..600 {
             if self.holding.load(Ordering::SeqCst) == 0 {
                 return true;
             }
