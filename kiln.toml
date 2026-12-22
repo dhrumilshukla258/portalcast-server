@@ -97,7 +97,7 @@ needs = ["linux"]
 toolchains = ["rust", "node"]     # node: rust/tests/front.rs runs a stand-in Node server
 path = ["${toolchain.node}/bin"]
 rustc_cache = true
-build = "cargo build --locked"   # the program; the tests are built by the check
+build = "cargo --version"   # nothing alone: a step that fails here would hide what the check finds; it builds the program too
 test.host = ["node scripts/rust-check.mjs"]   # layout, lints and tests, all reported in one round
 outputs = ["target/debug/portalcast"]
 
