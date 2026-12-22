@@ -171,7 +171,7 @@ impl Asks {
         }
         self.is_stopped = true;
         crate::front::log(json!({
-            "event": "enrich_pass_stopped", "pass": self.pass, "titles_without_answer": NO_ANSWER_LIMIT
+            "event": "enrich_pass_stopped", "run": self.pass, "titles_without_answer": NO_ANSWER_LIMIT
         }));
     }
 }

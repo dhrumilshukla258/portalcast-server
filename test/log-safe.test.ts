@@ -28,6 +28,30 @@ test("a password, token or key says nothing, in JSON, in words or as a field", (
   assert.deepEqual(loggable({ smtpPass: word, sid: 5, at: [{ user: word, users: 2 }] }), { smtpPass: "…", sid: "…", at: [{ user: "…", users: 2 }] });
 });
 
+test("the worst texts take no time, and what is cut off shows no half of a secret", () => {
+  withoutAddresses("a://b");
+  for (const piece of ["a://',", "a://", "a://@", "a@", "a:", "a:b@", "aaaaaaaa", "pass", "key ", "pass=\\", "\\", '"', 'token="', "%25", "a%253a", "a%3a%2f%2f'", "bearer ", "authorization:", "password[", "a://b:c ", "'<>", '["token",']) {
+    for (const size of [100_000, 3900]) {
+      const text = piece.repeat(size / piece.length);
+      const started = performance.now();
+      withoutAddresses(text);
+      const took = performance.now() - started;
+      assert.ok(took < 20, `${piece}: ${took} ms`);
+    }
+  }
+  const text = withoutAddresses(`${"x ".repeat(1990)}ann:${"y".repeat(100)}${word}@tv.example`);
+  assert.ok(text.endsWith("x …"), text.slice(-20));
+});
+
+test("an address object, a class instance and a list of headers are cleaned too", () => {
+  class Sent { url = new URL(`http://ann:${word}@tv.example/x`); headers = new Map([["Authorization", word]]); self: unknown = this; body = Buffer.from(word); }
+  const said: any = loggable({ sent: new Sent(), rawHeaders: ["Host", "a", "Cookie", word], at: new Date(0) });
+  assert.ok(!JSON.stringify(said).includes(word), JSON.stringify(said));
+  assert.equal(said.sent.url, "http://tv.example/…");
+  assert.equal(said.sent.self, null);
+  assert.equal(said.at, "1970-01-01T00:00:00.000Z");
+});
+
 test("reasons: a status or a code, and nothing about the host for an app", () => {
   const lost = Object.assign(new Error("getaddrinfo ENOTFOUND tv.example"), { code: "ENOTFOUND" });
   assert.equal(reasonOf({ response: { status: 403 }, message: "x" }), "HTTP 403");

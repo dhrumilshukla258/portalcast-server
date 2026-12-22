@@ -5,6 +5,8 @@
 //! |---|---|---|
 //! | `settings` | admin_settings.rs, admin_security.rs | unless `RUST_LEAVE` names it, or a variable the page shows is only in Node's `.env` file |
 //! | `users` | admin_users.rs | unless `RUST_LEAVE` names it |
+//! | `content` | admin_content.rs, override_store.rs | unless `RUST_LEAVE` names it |
+//! | `failures` | stream_failures.rs (its rows: failure_rows.rs) | unless `RUST_LEAVE` names it, where the provider is Rust's, both kinds |
 //! | `figures` | admin_overview.rs, watching.rs, portal_figures.rs, portal_health.rs, log.rs | only with `PORTALCAST_FIGURES=rust`, which needs the provider (both kinds) and the live connection to be Rust's |
 //!
 //! - **An answer is made in a task of its own**: whoever asked may hang up, and what was stored is followed by
@@ -15,12 +17,18 @@
 //!   asks here whether the portal is there (`GET /figures/health`), so that one side alone probes it
 //!   (src/services/figuresFromRust.ts).
 
-use crate::admin::{Admin, After, Refused, Said, area};
+use crate::admin::{Admin, After, Refused, Said, area, part};
+use crate::admin_content;
 use crate::admin_overview::{self, CatalogFacts, CountsCache, Failed, Outside};
-use crate::admin_settings::{self, Asked, Fixed, Later, NodeJobs, body_of, every_job, jobs_here};
+use crate::admin_settings::{
+    self, Asked, Fixed, Later, NodeJobs, body_of, every_job, jobs_here, json_in,
+};
 use crate::admin_users;
+use crate::api::Stamps;
 use crate::catalog_route::Catalog;
+use crate::failure_rows::Overrides;
 use crate::jobs::Jobs;
+use crate::list_source::ProviderLists;
 use crate::live_connection::LiveConnection;
 use crate::log::{self, Feed, Level};
 use crate::password::ITERATIONS;
@@ -31,7 +39,9 @@ use crate::route_gate::Accounts;
 use crate::secret::{Secret, Source};
 use crate::security::Security;
 use crate::settings::Settings;
+use crate::stream_failures;
 use crate::time::now_ms;
+use crate::upstream::Upstream;
 use crate::watching::{DEFAULT_IDLE_MS, Meta, Watching};
 use hyper::Method;
 use rusqlite::Connection;
@@ -45,6 +55,9 @@ pub type Call = Arc<
     dyn Fn(&'static str, Value, Duration) -> Later<'static, Result<Value, String>> + Send + Sync,
 >;
 
+/// How long after a setting did not reach Node it is told again.
+const TELL_AGAIN: Duration = Duration::from_secs(30);
+
 /// What the desk works with.
 pub struct Given {
     pub db: Arc<Mutex<Connection>>,
@@ -57,6 +70,16 @@ pub struct Given {
     pub built_in_key: Arc<OnceLock<String>>,
     pub node: Call,
     pub figures: Option<Arc<FiguresHere>>,
+    pub overrides: Arc<Overrides>,
+    /// The broken streams, when their rows are written here.
+    pub failures: Option<FailuresHere>,
+}
+
+/// What a test of a broken stream asks.
+pub struct FailuresHere {
+    pub provider: Arc<Side>,
+    pub stamps: Arc<Stamps>,
+    pub upstream: Arc<Upstream>,
 }
 
 pub struct Desk {
@@ -101,6 +124,12 @@ impl Desk {
         if !is_left("users") {
             areas.push("users");
         }
+        if !is_left("content") {
+            areas.push("content");
+        }
+        if given.failures.is_some() {
+            areas.push("failures");
+        }
         if given.figures.is_some() {
             areas.push("figures");
         }
@@ -115,7 +144,8 @@ impl Desk {
         area(method, path).filter(|area| self.areas.contains(area))
     }
 
-    /// The answer, once what it changed is followed up: status and JSON.
+    /// The answer, once what it changed is followed up: status and JSON. `stream_failures::NOT_HERE`: nothing
+    /// was changed, and Node can answer it.
     pub async fn answer(
         self: &Arc<Self>,
         area: &'static str,
@@ -125,7 +155,10 @@ impl Desk {
         let desk = self.clone();
         let made = tokio::spawn(async move {
             let said = desk.made(area, asked, &who).await;
-            for after in said.after {
+            // What is only noted first: Node may take its time over the rest.
+            let is_event = |after: &After| matches!(after, After::Event(_));
+            let (events, rest): (Vec<_>, Vec<_>) = said.after.into_iter().partition(is_event);
+            for after in events.into_iter().chain(rest) {
                 desk.follow(after).await;
             }
             (said.status, said.json)
@@ -157,8 +190,75 @@ impl Desk {
             ("figures", Some(figures)) if asked.path != "/api/admin/stats" => {
                 figures.answer(asked.path, who, &x).await
             }
+            ("failures", _) => self.failure(asked, who).await,
+            ("content", _) => self.content(asked, who).await,
             _ => self.account(asked, who).await,
         }
+    }
+
+    /// Admin › Content manager.
+    async fn content(&self, asked: Asked, who: &Admin) -> Said {
+        let body = match json_in(&asked.body) {
+            Ok(body) => body,
+            Err(said) => return said,
+        };
+        let query = asked.query.as_deref();
+        let asked = admin_content::Asked::read(&asked.method, &asked.path, query, &body);
+        let (db, who) = (self.given.db.clone(), who.clone());
+        let made = tokio::task::spawn_blocking(move || {
+            admin_content::answer(&db, &asked, &who, &admin_content::Ctx { now: &now_ms })
+        });
+        match made.await {
+            Ok(Some(said)) => said,
+            Ok(None) => Refused::new(stream_failures::NOT_HERE, "an odd stored value").into(),
+            Err(_) => Refused::broken("the work broke off").into(),
+        }
+    }
+
+    /// Admin › Broken streams.
+    async fn failure(&self, asked: Asked, who: &Admin) -> Said {
+        let id = part(&asked.path, 3).map(|id| stream_failures::id_of(&id));
+        let what = part(&asked.path, 4);
+        if let (Some(id), Some("test")) = (id, what.as_deref()) {
+            return self.failure_test(id, who).await;
+        }
+        let (db, who) = (self.given.db.clone(), who.clone());
+        let made = tokio::task::spawn_blocking(move || {
+            let mut c = db.lock().unwrap_or_else(PoisonError::into_inner);
+            match id {
+                None => {
+                    let status = crate::admin_security::field(asked.query.as_deref(), "status");
+                    stream_failures::list(&c, &who, status.as_deref())
+                }
+                Some(id) if what.is_some() => stream_failures::unhide(&mut c, &who, id, now_ms()),
+                Some(id) => stream_failures::dismiss(&mut c, &who, id, now_ms()),
+            }
+        });
+        made.await
+            .unwrap_or_else(|_| Err(Refused::broken("the work broke off")))
+            .unwrap_or_else(Said::from)
+    }
+
+    async fn failure_test(&self, id: i64, who: &Admin) -> Said {
+        let given = &self.given;
+        let ready = given.failures.as_ref();
+        let ready = ready.and_then(|here| Some((here, here.stamps.get()?.upstream?)));
+        let Some((here, facts)) = ready else {
+            let soon = "The server is still starting. Try again in a moment.";
+            return Refused::new(503, soon).into();
+        };
+        let lists = ProviderLists::for_a_person(here.provider.clone());
+        let x = stream_failures::TestCtx {
+            db: &given.db,
+            lists: &lists,
+            upstream: &here.upstream,
+            facts: &facts,
+            home_network: given.security.settings().flag("homeNetworkStreams"),
+            who,
+            clock: now_ms,
+        };
+        let made = stream_failures::test(&x, id).await;
+        made.unwrap_or_else(Said::from)
     }
 
     /// Admin › Users and the figures about accounts.
@@ -229,8 +329,9 @@ impl Desk {
                     let _ = jobs.answer_now("POST", "/jobs/run", &asked);
                 }
             }
+            After::Overrides => given.overrides.changed().await,
             // No area that is on says one of these.
-            After::Overrides | After::Titles | After::Config | After::Profile(_) => {
+            After::Titles | After::Config | After::Profile(_) => {
                 crate::front::log(json!({ "event": "admin_change_not_told" }));
             }
         }
@@ -255,10 +356,20 @@ impl Desk {
         }
         // What waits for a changed setting (an IMDb index to build).
         given.settings_changed.notify_one();
-        let message = json!({ "key": name });
-        let told = (given.node)("/__front/setting-saved", message, Duration::from_secs(5));
-        if let Err(error) = told.await {
+        let node = given.node.clone();
+        let tell = move || {
+            let message = json!({ "key": name });
+            node("/__front/setting-saved", message, Duration::from_secs(5))
+        };
+        if let Err(error) = tell().await {
             crate::front::log(json!({ "event": "setting_not_passed_on", "error": error }));
+            // Once more, when it may be itself again: it would go on with the old value till its next start.
+            tokio::spawn(async move {
+                tokio::time::sleep(TELL_AGAIN).await;
+                if let Err(error) = tell().await {
+                    crate::front::log(json!({ "event": "setting_lost_on_node", "error": error }));
+                }
+            });
         }
     }
 }

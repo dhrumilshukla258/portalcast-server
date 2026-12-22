@@ -15,7 +15,7 @@
 //!   wait for itself.
 
 use crate::time::{iso, now_ms};
-use regex::{Captures, Regex};
+use regex::Regex;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -94,44 +94,107 @@ fn is_js_space(c: char) -> bool {
     ) || ('\u{2000}'..='\u{200a}').contains(&c)
 }
 
+/// A longer text is cut before it is looked at (UTF-16 units, as JavaScript counts): a client can send 16 KB of
+/// anything.
+const MAX_TEXT: usize = 4000;
+
 /// logSafe.ts's rules, which say what each is for; (?-u:\b) is JavaScript's.
 struct Rules {
-    address: Regex,
+    start: Regex,
+    tail: Regex,
+    spaced: Regex,
     encoded: Regex,
+    login: Regex,
     line: Regex,
     scheme: Regex,
+    next: Regex,
     pair: Regex,
     field: Regex,
+    header: Regex,
     host: Regex,
 }
 
 static RULES: LazyLock<Rules> = LazyLock::new(|| {
-    const RUN: &str = r#"(?:[^\s"'<>]|["'<>]+[^\s"'<>,;:)\]}.])"#;
-    const IS: &str = r#"(?:\\*["'])? *(?:[:=]|%3[ad]) *"#;
-    const NAMES: &str = r"password|passwd|passphrase|pwd|pass|secret|token|api[_-]?keys?|(?:access|private|subtitles|subdl|omdb)[_-]?keys?|credentials?|user(?:[_-]?name)?|(?:(?-u:\b)|[_-])(?:key|sid|mac|pw|sn|auth)";
+    const IS: &str = r#"(?:\[[^\]\s]{0,20}\])?(?:\\*["'])?\s*(?:[:=]|%(?:25)*3[ad])\s*"#;
+    const NAMES: &str = r"password|passwd|passphrase|pwd|pass|secret|tokens?|jwt|session(?:[_-]?id)?|signature|api[_-]?keys?|(?:access|private|subtitles|subdl|omdb)[_-]?keys?|credentials?|user(?:[_-]?name)?|(?:(?-u:\b)|[_-])(?:key|sid|mac|pw|sn|auth|sig)";
+    const HEADERS: &str = r"authorization|cookie|token|secret|password|api[_-]?key";
     let quoted = |q: char| {
         format!(
             r"\\+{q}(?:[^{q}\\]|\\+[^{q}\\]|\\*{q}+[^\s,;:)\]}}{q}\\])*(?:\\*{q})?|{q}(?:[^{q}\\]|\\[\s\S]|{q}+[^\s,;:)\]}}{q}])*{q}?"
         )
     };
-    let bare = r#"[^\s"'<>&](?:[^\s"'<>&]|["'<>]+[^\s"'<>&,;:)\]}.])*"#;
+    let quoted = format!("{}|{}", quoted('"'), quoted('\''));
+    let other = r#"\[[^\]]*\]?|\{[^}]*\}?|[^\s"'<>&](?:[^\s"'<>&]|["'<>]+[^\s"'<>&,;:)\]}.])*"#;
     let made = |rule: &str| Regex::new(&format!("(?i){rule}")).expect("a rule of the log");
     Rules {
-        address: made(&format!(r"([a-z][a-z0-9+.-]{{0,20}}://)((?:\S*@)?{RUN}*)")),
+        start: made(r"[a-z][a-z0-9+.-]{0,20}://"),
+        tail: made(r#"^(?:[^\s"'<>]|["'<>]+[^\s"'<>,;:)\]}.])*"#),
+        spaced: made(r"^[^\s/@:]*:[^/@\r\n]{0,200}@"),
         encoded: made(
             r#"([a-z][a-z0-9+.-]{0,20})%(?:25)*3a(?:%(?:25)*2f){2}(?:[^\s&"'<>]|["'<>]+[^\s&"'<>,;:)\]}.])*"#,
         ),
+        login: made(r#"[^\s:/@"'<>=&?,;(){}\[\]…]{1,64}:[^\s@"'<>]{1,256}@([a-z0-9\[])"#),
         line: made(&format!(r"((?:authorization|cookie){IS})[^\r\n]+")),
-        scheme: made(r#"(?-u:\b)(bearer|basic) +[^\s"'<>,;]+"#),
-        pair: made(&format!(
-            "((?:{NAMES}){IS})(?:{}|{}|{bare})",
-            quoted('"'),
-            quoted('\'')
-        )),
+        scheme: made(r#"(?-u:\b)(bearer|basic)\s+[^\s"'<>,;]+"#),
+        next: made(&format!(r#"((?:{HEADERS})\\*["']\s*,\s*)(?:{quoted})"#)),
+        pair: made(&format!("((?:{NAMES}){IS})(?:{quoted}|{other})")),
         field: made(&format!("(?:{NAMES}|authorization|cookies?)$")),
+        header: made(&format!("^[a-z0-9_-]*(?:{HEADERS})$")),
         host: made(r"^(?:\[[0-9a-f:.%]+\]|[a-z0-9_.-]+)(?::[0-9]+)?"),
     }
 });
+
+/// The first MAX_TEXT signs, up to the last space in them: half a word could be half a secret.
+fn cut(text: &str) -> Cow<'_, str> {
+    if text.len() <= MAX_TEXT {
+        return Cow::Borrowed(text);
+    }
+    let mut units = 0;
+    let mut end = 0;
+    for (at, c) in text.char_indices() {
+        units += c.len_utf16();
+        if units > MAX_TEXT {
+            return Cow::Owned(format!("{}…", &text[..end]));
+        }
+        if is_js_space(c) {
+            end = at + c.len_utf8();
+        }
+    }
+    Cow::Borrowed(text)
+}
+
+/// Every address cut down to scheme and host. One look at each place: the last @ of a run is found once.
+fn cut_addresses(text: &str) -> Cow<'_, str> {
+    let rules = &*RULES;
+    let mut out = String::new();
+    let (mut at, mut run_end, mut last_at) = (0, 0, None);
+    while let Some(start) = rules.start.find_at(text, at) {
+        let begin = start.end();
+        if begin >= run_end {
+            let run = &text[begin..];
+            let run = &run[..run.find(is_js_space).unwrap_or(run.len())];
+            run_end = begin + run.len();
+            last_at = run.rfind('@').map(|at| begin + at);
+        }
+        // With an @ anywhere in the run, all before the last one is taken for a user and password.
+        let (mut from, mut tail) = (begin, begin);
+        if let Some(last_at) = last_at.filter(|last_at| *last_at >= begin) {
+            tail = last_at + 1;
+        } else if let Some(login) = rules.spaced.find(&text[begin..]) {
+            from = begin + login.end();
+            tail = from;
+        }
+        let end = tail + rules.tail.find(&text[tail..]).map_or(0, |tail| tail.end());
+        out.push_str(&text[at..start.start()]);
+        out.push_str(&shortened(start.as_str(), &text[from..end]));
+        at = end;
+    }
+    if at == 0 {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[at..]);
+    Cow::Owned(out)
+}
 
 /// An address as logged: scheme, host, and "/…" when there was more. A host that may be part of a password
 /// is "?".
@@ -161,12 +224,16 @@ fn shortened(scheme: &str, body: &str) -> String {
 /// password, token or key is said to be. Borrowed when there was nothing to cut.
 pub fn clean(text: &str) -> Cow<'_, str> {
     let rules = &*RULES;
-    let short = |found: &Captures| shortened(&found[1], &found[2]);
-    let mut cleaned = rules.address.replace_all(text, short);
+    let mut cleaned = cut(text);
+    if let Cow::Owned(shorter) = cut_addresses(&cleaned) {
+        cleaned = Cow::Owned(shorter);
+    }
     for (rule, with) in [
         (&rules.encoded, "${1}://…"),
+        (&rules.login, "…@${1}"),
         (&rules.line, "${1}…"),
         (&rules.scheme, "${1} …"),
+        (&rules.next, "${1}…"),
         (&rules.pair, "${1}…"),
     ] {
         if let Cow::Owned(shorter) = rule.replace_all(&cleaned, with) {
@@ -193,7 +260,19 @@ pub fn scrub(value: &mut Value, depth: usize) {
                 *text = c;
             }
         }
-        Value::Array(list) => list.iter_mut().for_each(|v| scrub(v, depth + 1)),
+        Value::Array(list) => {
+            // A list of headers: names and values in turn.
+            let mut is_value = false;
+            for item in list {
+                let is_name = item.as_str().is_some_and(|s| RULES.header.is_match(s));
+                if is_value && item.is_string() {
+                    *item = "…".into();
+                } else {
+                    scrub(item, depth + 1);
+                }
+                is_value = is_name;
+            }
+        }
         Value::Object(map) => {
             for (name, mut value) in std::mem::take(map) {
                 if RULES.field.is_match(&name) {
@@ -583,6 +662,15 @@ mod tests {
             format!("http://u:p\", {s}@a.invalid/x").replace(", ", ","),
             format!("http://u:p/{s}@a.invalid/x"),
             format!("http://a.invalid/x?q=a\"{s}"),
+            format!("password:\t{s} password:\n{s} password:\u{a0}{s} Bearer\u{a0}{s} Bearer\n{s}"),
+            format!("tokens={s} jwt={s} session={s} signature={s} password[]={s} sig={s}"),
+            format!(r#"{{"tokens":["a","{s}"],"token":{{"a":"{s}"}}}}"#),
+            format!("ann:{s}@a.invalid and ann:{s}@[::1]:80"),
+            format!("http://ann:my {s}@a.invalid/x"),
+            format!("x?password%3D{s} password%253D{s}"),
+            format!(r#"["Host","a","Authorization","Basic {s}","X-Api-Key","{s}"]"#),
+            format!("{} token={s}", "x ".repeat(3000)),
+            format!("ann:{}{s}@a.invalid", "y".repeat(4000)),
         ];
         for text in texts {
             let cleaned = clean(&text);
@@ -591,16 +679,60 @@ mod tests {
         }
         let mut event = json!({
             "password": s, "smtpPass": [s], "token": { "a": s }, "sid": 5, "event": "secret",
-            format!("http://u:{s}@a.invalid/"): 1, "groupKey": "kept", "tokens": 3,
+            format!("http://u:{s}@a.invalid/"): 1, "groupKey": "kept", "users": 3,
+            "rawHeaders": ["Host", "a", "Authorization", s],
         });
         scrub(&mut event, 0);
         assert!(!event.to_string().contains(s), "{event}");
         assert_eq!(event["sid"], "…");
         assert_eq!(event["groupKey"], "kept");
+        assert_eq!(event["rawHeaders"][1], "a");
         assert_eq!(
-            (&event["event"], &event["tokens"]),
+            (&event["event"], &event["users"]),
             (&json!("secret"), &json!(3))
         );
+    }
+
+    #[test]
+    fn the_worst_texts_take_no_time() {
+        clean("a://b");
+        let worst = [
+            "a://',",
+            "a://",
+            "a://@",
+            "a@",
+            "a:",
+            "a:b@",
+            "aaaaaaaaaaaaaaaa",
+            "pass",
+            "key ",
+            "pass=\\\\",
+            "\\",
+            "\"",
+            "token=\"",
+            "%25",
+            "a%253a",
+            "a%3a%2f%2f'",
+            "bearer ",
+            "authorization:",
+            "password[",
+            "a://b:c ",
+            "'<>",
+            "\u{a0}",
+            "é:é@",
+            "[\"token\",",
+        ];
+        for piece in worst {
+            for text in [
+                piece.repeat(100_000 / piece.len()),
+                piece.repeat(3900 / piece.len()),
+            ] {
+                let started = std::time::Instant::now();
+                clean(&text);
+                let took = started.elapsed();
+                assert!(took < Duration::from_millis(20), "{piece}: {took:?}");
+            }
+        }
     }
 
     #[test]

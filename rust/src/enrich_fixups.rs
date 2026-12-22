@@ -937,7 +937,7 @@ async fn fill_by_id<W: Web>(
         x.web.wait(BY_ID_PAUSE_MS).await;
     }
     crate::front::log(json!({
-        "event": "titles_filled", "pass": name, "of": titles.len(), "filled": filled, "odd": pass.odd, "failed": pass.failed
+        "event": "titles_filled", "run": name, "of": titles.len(), "filled": filled, "odd": pass.odd, "failed": pass.failed
     }));
     Ok(pass.is_finished(x).await)
 }

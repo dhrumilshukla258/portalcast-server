@@ -5,7 +5,7 @@
 //   - no title is lost but the one the portal took out, and no viewer's progress;
 //   - Rust asks the portal nothing that Node did not, nor more often;
 // and with a slow portal: a profile switched or edited, and the server stopped, in the middle of a reading; a viewer
-// who does not wait for the background; and the daily comparison, with days of a few seconds
+// who does not wait for the background; and the daily comparison, with days of two seconds
 // (PORTALCAST_TEST_LISTS_DAY_MS), which hides a title and ends what viewers had of it only a week later.
 //
 // Run: node --test rust/tests/both/lists.test.mjs   (after `cargo build` and `npm run build`)
@@ -19,7 +19,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { after, test } from "node:test";
+import { after, describe, test } from "node:test";
 import zlib from "node:zlib";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
@@ -31,7 +31,8 @@ const BEGINS = Math.floor(Date.now() / 3600_000) * 3600;
 const SPAN = 2 ** 48; // src/providers/profileIds.ts
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function until(what, get, ms = 30_000) {
+/** Many servers run side by side here: patient, for only a fault takes so long. */
+async function until(what, get, ms = 60_000) {
   const end = Date.now() + ms;
   for (;;) {
     const got = await get();
@@ -97,125 +98,135 @@ async function portal(name, shelves) {
 }
 
 // ---- the server ----------------------------------------------------------------------------------
-const portals = [], folders = [];
-let folder, logFile, access = "", server = null;
+const portals = [], folders = [], ports = new Set();
 after(() => {
   for (const one of portals) one.close();
   for (const one of folders) fs.rmSync(one, { recursive: true, force: true });
 });
-
-function newFolder() {
-  folder = fs.mkdtempSync(path.join(fs.existsSync("/dev/shm") ? "/dev/shm" : os.tmpdir(), "pc-lists-"));
-  folders.push(folder);
-  for (const name of ["public", "data"]) fs.mkdirSync(path.join(folder, name));
-  fs.writeFileSync(path.join(folder, "public/index.html"), "<!doctype html>");
-  fs.writeFileSync(path.join(folder, "ways-out.txt"), "");
-  logFile = path.join(folder, "server.log");
-  access = "";
-}
 
 async function freePort() {
   const probe = net.createServer();
   await new Promise((r) => probe.listen(0, "127.0.0.1", r));
   const { port } = probe.address();
   await new Promise((r) => probe.close(r));
+  // Another server here may have been told the same one and not be up yet.
+  if (ports.has(port)) return freePort();
+  ports.add(port);
   return port;
 }
 
-/** `lists`: which side keeps them; the provider is asked by Rust in any case, unless `more` says otherwise. */
-async function start(lists, more = {}) {
-  const port = await freePort();
-  const env = {
-    PATH: process.env.PATH, HOME: folder, TMPDIR: folder,
-    PORT: String(port), SQLITE_DB_PATH: path.join(folder, "data"), PORTALCAST_PUBLIC: path.join(folder, "public"),
-    PORTALCAST_NODE: process.execPath, PORTALCAST_NODE_ENTRY: NODE_ENTRY,
-    PORTALCAST_PROVIDER: "rust", PORTALCAST_M3U: "rust", PORTALCAST_LISTS: lists,
-    NODE_OPTIONS: `--require ${path.join(import.meta.dirname, "ways-out.cjs")}`, PC_TEST_WAYS_OUT: path.join(folder, "ways-out.txt"),
-    PORTAL_BACKGROUND_GAP_MS: "0", EPG_FETCH_BATCH_DELAY_MS: "0", ...more,
-  };
-  const log = fs.openSync(logFile, "a");
-  const child = spawn(BINARY, [], { cwd: folder, env, stdio: ["ignore", log, log] });
-  fs.closeSync(log);
-  const ended = new Promise((r) => child.on("exit", (code) => r(code)).on("error", () => r(-1)));
-  let isUp = true;
-  void ended.then(() => { isUp = false; });
-  server = { child, ended, base: `http://127.0.0.1:${port}` };
-  await until("the server", async () => {
-    if (!isUp) throw new Error("the server ended while it started");
-    return fetch(`${server.base}/api/health`).then((r) => r.ok, () => false);
-  }, 60_000);
-}
-
-async function stop() {
-  const began = Date.now();
-  server.child.kill("SIGTERM");
-  const code = await Promise.race([server.ended, sleep(15_000).then(() => "late")]);
-  assert.equal(code, 0, "it ends by itself, and well");
-  server = null;
-  return Date.now() - began;
-}
-
-async function api(method, where, body) {
-  const headers = { ...(access ? { authorization: `Bearer ${access}` } : {}), ...(body ? { "content-type": "application/json" } : {}) };
-  const answer = await fetch(new URL(where, server.base), { method, headers, body: body && JSON.stringify(body) });
-  const text = await answer.text();
-  assert.ok(answer.ok, `${method} ${where}: ${answer.status} ${text.slice(0, 300)}`);
-  try { return JSON.parse(text); } catch { return text; }
-}
-
-async function setUp(...all) {
-  const account = { name: "Ann", email: "ann@example.invalid", password: crypto.randomBytes(12).toString("hex") };
-  access = (await api("POST", "/api/auth/setup", account)).accessToken;
-  const ids = [];
-  for (const p of all) ids.push((await api("POST", "/api/profiles", { name: p.name, config: p.config })).id);
-  return ids;
-}
-
-// ---- the rows ------------------------------------------------------------------------------------
-function sql(run) {
-  const db = new DatabaseSync(path.join(folder, "data/database.db"));
-  db.exec("PRAGMA busy_timeout = 5000");
-  try { return run(db); } finally { db.close(); }
-}
 const textOf = (value) => (typeof value === "string" ? value : zlib.inflateSync(value).toString("utf8"));
-const listOf = (key) => {
-  const row = sql((db) => db.prepare("SELECT value FROM xtream_cache WHERE key = ?").get(key));
-  return row ? JSON.parse(textOf(row.value)) : null;
-};
-const idsOf = (key) => (listOf(key) ?? []).map((item) => item.stream_id ?? item.series_id);
 
-/** Everything the lists are, without the times and row numbers that differ between two runs. */
-function rows() {
-  return sql((db) => {
-    const all = (text) => db.prepare(text).all().map((row) => ({ ...row }));
-    const guides = all("SELECT profileId, data FROM epg_cache WHERE profileId IS NOT NULL ORDER BY profileId");
-    return {
-      genres: all("SELECT id, title, number, alias, censored, type, profileId FROM genres ORDER BY id"),
-      channels: all("SELECT id, name, cmd, logo, tv_genre_id, censored, number, profileId FROM channels ORDER BY id"),
-      episodes: all("SELECT * FROM episode_index ORDER BY episodeId"),
-      lists: Object.fromEntries(all("SELECT key, value FROM xtream_cache WHERE key GLOB 'vod_streams_*' OR key GLOB 'series_*' OR key GLOB 'portal_series_source*' ORDER BY key").map((row) => [row.key, JSON.parse(textOf(row.value))])),
-      guides: guides.map(({ profileId, data }) => [profileId, JSON.parse(zlib.gunzipSync(Buffer.from(data, "base64")).toString("utf8"))]),
-      progress: all("SELECT userId, mediaId, progress FROM user_progress ORDER BY mediaId"),
+/** A new install with a folder of its own, its server, and what is in its database. */
+function newInstall() {
+  const folder = fs.mkdtempSync(path.join(fs.existsSync("/dev/shm") ? "/dev/shm" : os.tmpdir(), "pc-lists-"));
+  folders.push(folder);
+  for (const name of ["public", "data"]) fs.mkdirSync(path.join(folder, name));
+  fs.writeFileSync(path.join(folder, "public/index.html"), "<!doctype html>");
+  fs.writeFileSync(path.join(folder, "ways-out.txt"), "");
+  const logFile = path.join(folder, "server.log");
+  let access = "", server = null;
+
+  /** `lists`: which side keeps them; the provider is asked by Rust in any case, unless `more` says otherwise. */
+  async function start(lists, more = {}) {
+    const port = await freePort();
+    const env = {
+      PATH: process.env.PATH, HOME: folder, TMPDIR: folder,
+      PORT: String(port), SQLITE_DB_PATH: path.join(folder, "data"), PORTALCAST_PUBLIC: path.join(folder, "public"),
+      PORTALCAST_NODE: process.execPath, PORTALCAST_NODE_ENTRY: NODE_ENTRY,
+      PORTALCAST_PROVIDER: "rust", PORTALCAST_M3U: "rust", PORTALCAST_LISTS: lists,
+      NODE_OPTIONS: `--require ${path.join(import.meta.dirname, "ways-out.cjs")}`, PC_TEST_WAYS_OUT: path.join(folder, "ways-out.txt"),
+      PORTAL_BACKGROUND_GAP_MS: "0", EPG_FETCH_BATCH_DELAY_MS: "0", ...more,
     };
-  });
+    const log = fs.openSync(logFile, "a");
+    const child = spawn(BINARY, [], { cwd: folder, env, stdio: ["ignore", log, log] });
+    fs.closeSync(log);
+    const ended = new Promise((r) => child.on("exit", (code) => r(code)).on("error", () => r(-1)));
+    let isUp = true;
+    void ended.then(() => { isUp = false; });
+    server = { child, ended, base: `http://127.0.0.1:${port}` };
+    await until("the server", async () => {
+      if (!isUp) throw new Error("the server ended while it started");
+      return fetch(`${server.base}/api/health`).then((r) => r.ok, () => false);
+    }, 60_000);
+  }
+
+  async function stop() {
+    const began = Date.now();
+    server.child.kill("SIGTERM");
+    const code = await Promise.race([server.ended, sleep(15_000).then(() => "late")]);
+    assert.equal(code, 0, "it ends by itself, and well");
+    server = null;
+    return Date.now() - began;
+  }
+
+  async function api(method, where, body) {
+    const headers = { ...(access ? { authorization: `Bearer ${access}` } : {}), ...(body ? { "content-type": "application/json" } : {}) };
+    const answer = await fetch(new URL(where, server.base), { method, headers, body: body && JSON.stringify(body) });
+    const text = await answer.text();
+    assert.ok(answer.ok, `${method} ${where}: ${answer.status} ${text.slice(0, 300)}`);
+    try { return JSON.parse(text); } catch { return text; }
+  }
+
+  async function setUp(...all) {
+    const account = { name: "Ann", email: "ann@example.invalid", password: crypto.randomBytes(12).toString("hex") };
+    access = (await api("POST", "/api/auth/setup", account)).accessToken;
+    // The first one is the profile a new install has, active and with the portal's own ids; each other one's ids are
+    // moved into a range of their own when it is first activated.
+    const [first, ...others] = all;
+    await api("PUT", "/api/profiles/1", { name: first.name, config: first.config });
+    const ids = [1];
+    for (const p of others) ids.push((await api("POST", "/api/profiles", { name: p.name, config: p.config })).id);
+    return ids;
+  }
+
+  function sql(run) {
+    const db = new DatabaseSync(path.join(folder, "data/database.db"));
+    db.exec("PRAGMA busy_timeout = 5000");
+    try { return run(db); } finally { db.close(); }
+  }
+  const listOf = (key) => {
+    const row = sql((db) => db.prepare("SELECT value FROM xtream_cache WHERE key = ?").get(key));
+    return row ? JSON.parse(textOf(row.value)) : null;
+  };
+  const idsOf = (key) => (listOf(key) ?? []).map((item) => item.stream_id ?? item.series_id);
+
+  /** Everything the lists are, without the times and row numbers that differ between two runs. */
+  function rows() {
+    return sql((db) => {
+      const all = (text) => db.prepare(text).all().map((row) => ({ ...row }));
+      const guides = all("SELECT profileId, data FROM epg_cache WHERE profileId IS NOT NULL ORDER BY profileId");
+      return {
+        genres: all("SELECT id, title, number, alias, censored, type, profileId FROM genres ORDER BY id"),
+        channels: all("SELECT id, name, cmd, logo, tv_genre_id, censored, number, profileId FROM channels ORDER BY id"),
+        episodes: all("SELECT * FROM episode_index ORDER BY episodeId"),
+        lists: Object.fromEntries(all("SELECT key, value FROM xtream_cache WHERE key GLOB 'vod_streams_*' OR key GLOB 'series_*' OR key GLOB 'portal_series_source*' ORDER BY key").map((row) => [row.key, JSON.parse(textOf(row.value))])),
+        guides: guides.map(({ profileId, data }) => [profileId, JSON.parse(zlib.gunzipSync(Buffer.from(data, "base64")).toString("utf8"))]),
+        progress: all("SELECT userId, mediaId, progress FROM user_progress ORDER BY mediaId"),
+      };
+    });
+  }
+
+  const log = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "");
+  const end = () => { server?.child.kill("SIGKILL"); server = null; };
+  return { start, stop, api, setUp, sql, listOf, idsOf, rows, log, end };
 }
 
-const onNewInstall = (name, body) => test(name, { timeout: 240_000 }, async () => {
-  newFolder();
+async function onNewInstall(name, body) {
+  const install = newInstall();
   try {
-    await body();
+    return await body(install);
   } catch (error) {
-    console.error(`${name}:\n${fs.readFileSync(logFile, "utf8").slice(-20_000)}`);
+    console.error(`${name}:\n${install.log().slice(-20_000)}`);
     throw error;
   } finally {
-    server?.child.kill("SIGKILL");
-    server = null;
+    install.end();
   }
-});
+}
 
 // ---- three days ----------------------------------------------------------------------------------
 /** `sides`: who keeps the lists on each of three days. Gives the rows after each, and what was asked on it. */
-async function threeDays(sides) {
+async function threeDays({ start, stop, setUp, api, sql, rows, idsOf, listOf, log }, sides) {
   const p = await portal("one", { 12: [film(505), show(601), film(504), film(503), film(502), film(501)], 13: [film(513), film(512), film(511)], 14: [show(602)] });
   portals.push(p);
   const days = [];
@@ -266,40 +277,37 @@ async function threeDays(sides) {
   await until("the last new film", () => idsOf("vod_streams_13").includes(514));
   await api("POST", "/api/v2/cleanup-genres");
   await endDay();
-  return days;
+  return { days, log: log() };
 }
 
-let byNode = null;
-onNewInstall("three days, the lists kept by Node alone", async () => { byNode = await threeDays(["node", "node", "node"]); });
-
-onNewInstall("three days: Node, Rust, Node again", async () => {
-  const both = await threeDays(["node", "rust", "node"]);
-  assert.ok(byNode, "the days of Node alone went well");
-  for (const [i, day] of both.entries()) assert.deepEqual(day.rows, byNode[i].rows, `day ${i + 1}`);
-  const { lists, progress } = both[2].rows;
+/** The same days in three installs at once: by Node alone, handed to Rust and back, by Rust alone. */
+async function sameDays() {
+  const lived = (name, sides) => onNewInstall(`three days: ${name}`, (install) => threeDays(install, sides));
+  const [alone, both, rust] = await Promise.all([
+    lived("Node", ["node", "node", "node"]), lived("Node, Rust, Node", ["node", "rust", "node"]), lived("Rust", ["rust", "rust", "rust"]),
+  ]);
+  for (const [i, day] of both.days.entries()) assert.deepEqual(day.rows, alone.days[i].rows, `day ${i + 1}: Node, Rust, Node`);
+  assert.deepEqual(rust.days[0].rows, alone.days[0].rows, "a first fill by Rust");
+  const { lists, progress } = both.days[2].rows;
   const ids = (key) => lists[key].map((item) => item.stream_id ?? item.series_id).sort();
   assert.deepEqual(ids("vod_streams_12"), [501, 502, 503, 504, 505, 506, 507]);
   assert.deepEqual(ids("vod_streams_13"), [511, 513, 514]);
   assert.deepEqual(progress.map((row) => row.mediaId), ["movie_501", "movie_512", "series_601"], "what viewers have stays");
 
   const count = (asked) => asked.reduce((n, ask) => n.set(ask, (n.get(ask) ?? 0) + 1), new Map());
-  const usual = count(byNode[1].asked);
-  for (const [ask, n] of count(both[1].asked)) assert.ok(n <= (usual.get(ask) ?? 0), `asked ${n} times, by Node ${usual.get(ask) ?? 0}: ${ask}`);
-  const log = fs.readFileSync(logFile, "utf8");
-  assert.ok(log.includes(`"event":"lists_kept_by"`) && /"side":"rust"/.test(log.split("\n").filter((line) => line.includes("lists_kept_by"))[1]));
-  assert.ok(!log.includes("not written here, the front door keeps them"), "nothing in Node tried to write them");
-});
-
-onNewInstall("a first fill by Rust gives Node's rows", async () => {
-  const [first] = await threeDays(["rust", "rust", "rust"]);
-  assert.ok(byNode, "the days of Node alone went well");
-  assert.deepEqual(first.rows, byNode[0].rows);
-});
+  const usual = count(alone.days[1].asked);
+  for (const [ask, n] of count(both.days[1].asked)) assert.ok(n <= (usual.get(ask) ?? 0), `asked ${n} times, by Node ${usual.get(ask) ?? 0}: ${ask}`);
+  const kept = both.log.split("\n").filter((line) => line.includes("lists_kept_by")).map((line) => /"side":"(\w+)"/.exec(line)?.[1]);
+  assert.deepEqual(kept, ["node", "rust", "node"]);
+  assert.ok(!both.log.includes("not written here, the front door keeps them"), "nothing in Node tried to write them");
+}
 
 // ---- in the middle -------------------------------------------------------------------------------
 const many = (from, n) => Array.from({ length: n }, (_, i) => film(from + i));
 
-onNewInstall("a profile switched in the middle of a reading", async () => {
+const scenarios = {};
+
+scenarios["a profile switched in the middle of a reading"] = async ({ start, stop, setUp, api, rows, idsOf }) => {
   const one = await portal("one", { 12: many(1000, 60), 13: many(2000, 60) });
   const two = await portal("two", { 12: many(3000, 7) });
   portals.push(one, two);
@@ -326,9 +334,9 @@ onNewInstall("a profile switched in the middle of a reading", async () => {
   await api("GET", "/api/v2/refresh-movie-groups");
   await until("the films of one", () => idsOf("vod_streams_12").length === 60 && idsOf("vod_streams_13").length === 60);
   assert.ok((await stop()) < 8000);
-});
+};
 
-onNewInstall("the server stopped in the middle of a reading", async () => {
+scenarios["the server stopped in the middle of a reading"] = async ({ start, stop, setUp, api, sql, rows, idsOf }) => {
   const p = await portal("one", { 12: many(1000, 60), 13: many(2000, 60) });
   portals.push(p);
   await start("rust");
@@ -346,9 +354,9 @@ onNewInstall("the server stopped in the middle of a reading", async () => {
   await start("node");
   await until("all films", () => idsOf("vod_streams_12").length === 60 && idsOf("vod_streams_13").length === 60);
   await stop();
-});
+};
 
-onNewInstall("a profile edited in the middle of a guide, and another one deleted", async () => {
+scenarios["a profile edited in the middle of a guide, and another one deleted"] = async ({ start, stop, setUp, api, sql, rows }) => {
   const one = await portal("one", { 12: many(1000, 3) });
   const two = await portal("two", { 12: many(3000, 3) });
   one.channels = Array.from({ length: 40 }, (_, i) => 100 + i);
@@ -386,9 +394,9 @@ onNewInstall("a profile edited in the middle of a guide, and another one deleted
   assert.equal(channelsOf(other), 0);
   assert.equal(channelsOf(edited), 2);
   await stop();
-});
+};
 
-onNewInstall("a viewer goes before the background", async () => {
+scenarios["a viewer goes before the background"] = async ({ start, stop, setUp, api, listOf }) => {
   const p = await portal("one", { 12: many(1000, 60), 13: many(2000, 6) });
   portals.push(p);
   await start("rust", { PORTAL_BACKGROUND_GAP_MS: "500" });
@@ -403,9 +411,9 @@ onNewInstall("a viewer goes before the background", async () => {
   assert.ok(Date.now() - began < 4000, `${Date.now() - began} ms`);
   assert.equal(listOf("vod_streams_12"), null, "the warm-up is still at the first one");
   await stop();
-});
+};
 
-onNewInstall("the daily comparison: a title goes, and what viewers have of it a week later", async () => {
+scenarios["the daily comparison: a title goes, and what viewers have of it a week later"] = async ({ start, stop, setUp, api, sql, idsOf }) => {
   const p = await portal("one", { 12: many(501, 4), 13: many(511, 3) });
   portals.push(p);
   await start("rust");
@@ -423,12 +431,12 @@ onNewInstall("the daily comparison: a title goes, and what viewers have of it a 
 
   p.shelves = { ...p.shelves, 13: [film(511), film(513)] };
   // The first day compares nothing; the days after it do.
-  await start("rust", { PORTALCAST_TEST_LISTS_DAY_MS: "5000" });
+  await start("rust", { PORTALCAST_TEST_LISTS_DAY_MS: "2000" });
   await until("the comparison", () => !idsOf("vod_streams_13").includes(512), 60_000);
   assert.deepEqual(idsOf("vod_streams_13"), [511, 513]);
   await until("its note", () => hidden().movie_512);
   assert.equal(hidden().movie_512.category, "13");
-  await sleep(6000);
+  await sleep(4500);
   assert.deepEqual(progress(), ["movie_501", "movie_512"], "a day later viewers still have it");
   // As if it had been hidden eight days ago; the provider is asked once more, and has none.
   const old = hidden();
@@ -439,12 +447,18 @@ onNewInstall("the daily comparison: a title goes, and what viewers have of it a 
   assert.deepEqual(hidden(), {});
   assert.deepEqual(idsOf("vod_streams_12"), [501, 502, 503, 504]);
   await stop();
-});
+};
 
-onNewInstall("not without both ways to a provider", async () => {
+scenarios["not without both ways to a provider"] = async ({ start, stop, log }) => {
   await start("rust", { PORTALCAST_M3U: "node" });
   await stop();
-  const line = fs.readFileSync(logFile, "utf8").split("\n").find((text) => text.includes("lists_kept_by"));
+  const line = log().split("\n").find((text) => text.includes("lists_kept_by"));
   assert.equal(JSON.parse(line).side, "node");
   assert.match(JSON.parse(line).why, /PORTALCAST_M3U/);
+};
+
+// Each has its own folder, ports and portals, so they all run at once.
+describe("the provider's lists", { concurrency: 8 }, () => {
+  test("three days: whoever keeps the lists, the rows are Node's", { timeout: 240_000 }, sameDays);
+  for (const [name, body] of Object.entries(scenarios)) test(name, { timeout: 240_000 }, () => onNewInstall(name, body));
 });

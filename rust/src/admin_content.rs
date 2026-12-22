@@ -17,7 +17,6 @@
 //! no body, or a body of the wrong kind, is a 400; names are 200 letters at most, ids 100; a place in a list is
 //! a whole number; `hidden` is true or false; two new categories made in one millisecond get two ids (the next
 //! free number) where Node's second fails; a request is refused as a whole before anything is stored.
-#![allow(dead_code)] // wired by the lead
 
 use crate::admin::{Admin, After, Refused, Said, must_be_admin, part};
 use crate::api::object;
@@ -72,7 +71,11 @@ impl Counts {
              GROUP BY type, portalCategoryId",
         )?;
         let rows = statement.query_map([], |r| {
-            Ok((r.get::<_, Sql>(0)?, r.get::<_, Sql>(1)?, r.get::<_, i64>(2)?))
+            Ok((
+                r.get::<_, Sql>(0)?,
+                r.get::<_, Sql>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
         })?;
         let mut by_key = HashMap::new();
         for row in rows {
@@ -429,8 +432,9 @@ pub fn categories(
     counts: &Counts,
 ) -> rusqlite::Result<Option<String>> {
     match listed(c, kind, profile, counts) {
+        Ok(json) => Ok(Some(json)),
         Err(Stop::Db(error)) => Err(error),
-        other => settled(other).map_err(|_| rusqlite::Error::InvalidQuery),
+        Err(_) => Ok(None),
     }
 }
 
@@ -483,7 +487,7 @@ fn listed(
             ("title", Some(title)),
             ("display_name", Some(name)),
             ("hidden", Some(hidden)),
-            ("sort_order", Some(place.map_or(Value::Null, Into::into))),
+            ("sort_order", Some(place.map_or(Value::Null, Value::from))),
             ("count", Some(item_count(c, kind, &g.id)?.into())),
         ];
         if is_vod && g.id != "*" {
@@ -494,7 +498,10 @@ fn listed(
                 counts.of("movie", &g.id),
                 counts.of("series", &g.id)
             );
-            fields.push(("holds", Some(held.map_or(Value::Null, |h| h.clone().into()))));
+            fields.push((
+                "holds",
+                Some(held.map_or(Value::Null, |h| h.clone().into())),
+            ));
             fields.push((
                 "titles",
                 Some(serde_json::from_str(&titles).map_err(|_| Stop::Left)?),
@@ -509,11 +516,11 @@ fn listed(
     let own_virtual = own_prefix.as_ref().map(|p| format!("{p}{}_", kind.name()));
     let old_virtual = format!("{}_", kind.name());
     let mut virtuals: Vec<OwnCategory> = Vec::new();
-    for row in rows.iter().filter(|r| matches!(r.is_virtual, Sql::Integer(1))) {
-        let (id, is_own) = match own_virtual
-            .as_deref()
-            .and_then(|p| row.key.strip_prefix(p))
-        {
+    for row in rows
+        .iter()
+        .filter(|r| matches!(r.is_virtual, Sql::Integer(1)))
+    {
+        let (id, is_own) = match own_virtual.as_deref().and_then(|p| row.key.strip_prefix(p)) {
             Some(id) => (id, true),
             None => match row.key.strip_prefix(old_virtual.as_str()) {
                 Some(id) => (id, false),
@@ -543,7 +550,7 @@ fn listed(
             ("title", Some(v.title.clone())),
             ("display_name", Some(Value::Null)),
             ("hidden", Some(false.into())),
-            ("sort_order", Some(place.map_or(Value::Null, Into::into))),
+            ("sort_order", Some(place.map_or(Value::Null, Value::from))),
             ("count", Some(item_count(c, kind, &v.id)?.into())),
             ("virtual", Some(true.into())),
         ];
@@ -582,7 +589,10 @@ impl Item {
             ("display_name", Some(self.display_name.clone())),
             ("hidden", Some(self.hidden.clone())),
             ("target_category_id", Some(self.target.clone())),
-            ("sort_order", Some(self.place.map_or(Value::Null, Into::into))),
+            (
+                "sort_order",
+                Some(self.place.map_or(Value::Null, Into::into)),
+            ),
         ])
     }
 }
@@ -654,7 +664,7 @@ impl<'a> Sources<'a> {
         for item in self.list(key)? {
             let Some(map) = item.as_object() else {
                 // `null.stream_id` fails in Node; another plain value has none.
-                if item.is_null() || item.is_array() {
+                if item.is_null() {
                     return Err(Stop::Left);
                 }
                 if id == "undefined" {
@@ -724,7 +734,11 @@ fn listed_items(c: &Connection, kind: GenreKind, category: Option<&str>) -> Resu
             "SELECT id, name, tv_genre_id FROM channels WHERE ?1 IS NULL OR (typeof(tv_genre_id) = 'text' AND tv_genre_id = ?1) ORDER BY rowid",
         )?;
         let rows = statement.query_map([category], |r| {
-            Ok((r.get::<_, Sql>(0)?, r.get::<_, Sql>(1)?, r.get::<_, Sql>(2)?))
+            Ok((
+                r.get::<_, Sql>(0)?,
+                r.get::<_, Sql>(1)?,
+                r.get::<_, Sql>(2)?,
+            ))
         })?;
         for row in rows {
             let (id, name, original) = row?;
@@ -733,8 +747,8 @@ fn listed_items(c: &Connection, kind: GenreKind, category: Option<&str>) -> Resu
             };
             // storage.ts readChannels: `id.replace(/^\d+_/, "")`.
             let digits = id.bytes().take_while(u8::is_ascii_digit).count();
-            let id = match id[digits..].strip_prefix('_') {
-                Some(rest) if digits > 0 => rest.to_string(),
+            let id = match id[digits..].strip_prefix('_').map(str::to_string) {
+                Some(rest) if digits > 0 => rest,
                 _ => id,
             };
             raw.push(Raw {
@@ -828,7 +842,9 @@ fn check_id(id: Option<&str>) -> Result<(), Refused> {
 
 /// The id of a thing as the security log may name it: plain letters, digits, `_` and `-`.
 fn named(id: &str) -> &str {
-    let plain = id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    let plain = id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     if plain && !id.is_empty() && id.len() <= 40 {
         id
     } else {
@@ -971,8 +987,8 @@ pub fn order(
     if order.len() > ORDER_MAX {
         return Err(Refused::bad("At most 20000 rows in one order"));
     }
-    for (id, _) in order {
-        check_id(Some(id))?;
+    if order.iter().any(|(id, _)| units(id) > ID_MAX) {
+        return Err(Refused::bad(BAD_ORDER));
     }
     match target {
         Target::Categories(kind) => {
@@ -1079,12 +1095,7 @@ fn read_by(c: &Connection, who: &Admin) -> Result<(), Refused> {
     must_be_admin(c, who)
 }
 
-fn run(
-    c: &mut Connection,
-    asked: &Asked,
-    who: &Admin,
-    x: &Ctx,
-) -> Result<Option<Said>, Refused> {
+fn run(c: &mut Connection, asked: &Asked, who: &Admin, x: &Ctx) -> Result<Option<Said>, Refused> {
     let now = (x.now)();
     match asked {
         Asked::Refuse(refused) => {
@@ -1283,7 +1294,11 @@ mod tests {
             let is_stored = said.status == 200 && method != Method::GET;
             let moves = said.after.iter().any(|a| matches!(a, After::Overrides));
             let logs = said.after.iter().any(|a| matches!(a, After::Event(_)));
-            assert_eq!((moves, logs), (is_stored, is_stored), "{name}: what follows");
+            assert_eq!(
+                (moves, logs),
+                (is_stored, is_stored),
+                "{name}: what follows"
+            );
             assert_eq!(said.after.len(), if is_stored { 2 } else { 0 }, "{name}");
             answered += 1;
         }
@@ -1294,43 +1309,72 @@ mod tests {
     const CASES: usize = 159;
     const LEFT: usize = 2;
 
+    fn no_overrides() -> Value {
+        json!({ "genre_overrides": [], "content_overrides": [] })
+    }
+
     fn no_rows(db: &Mutex<Connection>) -> bool {
         rows(db, "genre_overrides") == json!([]) && rows(db, "content_overrides") == json!([])
     }
 
     #[test]
     fn half_an_order_is_never_saved() {
-        let db = database(&json!({ "profile": 1 }), &json!({}), 5);
-        let mut order_of: Vec<(String, i64)> = (0..ORDER_MAX as i64)
-            .map(|i| (format!("{i}"), i))
-            .collect();
+        let db = database(&json!({ "profile": 1 }), &no_overrides(), 5);
+        let mut order_of: Vec<(String, i64)> =
+            (0..ORDER_MAX as i64).map(|i| (format!("{i}"), i)).collect();
         let asked = |list: &[(String, i64)]| {
             let mut c = db.lock().unwrap();
-            order(&mut c, Target::Categories(GenreKind::Movie), list, &who(1), 5)
+            order(
+                &mut c,
+                Target::Categories(GenreKind::Movie),
+                list,
+                &who(1),
+                5,
+            )
         };
         assert_eq!(asked(&order_of), Ok(()));
-        assert_eq!(rows(&db, "genre_overrides").as_array().unwrap().len(), ORDER_MAX);
+        assert_eq!(
+            rows(&db, "genre_overrides").as_array().unwrap().len(),
+            ORDER_MAX
+        );
         // One more row, and the whole order is refused.
-        let db2 = database(&json!({ "profile": 1 }), &json!({}), 5);
+        let db2 = database(&json!({ "profile": 1 }), &no_overrides(), 5);
         order_of.push(("more".into(), 1));
         let mut c = db2.lock().unwrap();
-        let refused = order(&mut c, Target::Categories(GenreKind::Movie), &order_of, &who(1), 5);
+        let refused = order(
+            &mut c,
+            Target::Categories(GenreKind::Movie),
+            &order_of,
+            &who(1),
+            5,
+        );
         assert_eq!(refused.unwrap_err().status, 400);
         drop(c);
         assert!(no_rows(&db2));
         // The last id too long: the first rows are not stored either.
-        let long = vec![("1".to_string(), 1), ("2".to_string(), 2), ("i".repeat(101), 3)];
+        let long = vec![
+            ("1".to_string(), 1),
+            ("2".to_string(), 2),
+            ("i".repeat(101), 3),
+        ];
         let mut c = db2.lock().unwrap();
-        let refused = order(&mut c, Target::Items(GenreKind::Movie, "10"), &long, &who(1), 5);
-        assert_eq!(refused.unwrap_err().message, LONG_ID);
+        let refused = order(
+            &mut c,
+            Target::Items(GenreKind::Movie, "10"),
+            &long,
+            &who(1),
+            5,
+        );
+        assert_eq!(refused.unwrap_err().message, BAD_ORDER);
         drop(c);
         assert!(no_rows(&db2));
     }
 
     #[test]
     fn nobody_but_an_admin_changes_or_reads_anything() {
-        let db = database(&json!({ "profile": 1 }), &json!({}), 5);
-        let x = Ctx { now: &|| 5 };
+        let db = database(&json!({ "profile": 1 }), &no_overrides(), 5);
+        let now = || 5;
+        let x = Ctx { now: &now };
         let list = vec![("1".to_string(), 1)];
         let asks = [
             Asked::Categories(GenreKind::Movie),
@@ -1370,17 +1414,39 @@ mod tests {
         // A place of 1.0 is a whole number; a name sent twice or a type twice is not understood.
         let order = json!({ "order": [{ "id": "a", "sort_order": 1.0 }] });
         let asked = read("PUT", "/api/admin/genres/movie/reorder", None, order);
-        assert!(matches!(asked, Asked::OrderCategories(GenreKind::Movie, ref l) if l == &[("a".to_string(), 1)]));
-        let twice = read("GET", "/api/admin/genres", Some("type=movie&type=series"), Value::Null);
+        assert!(
+            matches!(asked, Asked::OrderCategories(GenreKind::Movie, ref l) if l == &[("a".to_string(), 1)])
+        );
+        let twice = read(
+            "GET",
+            "/api/admin/genres",
+            Some("type=movie&type=series"),
+            Value::Null,
+        );
         assert_eq!(refused(twice), "Invalid type");
         // The id "reorder" of a title is a title; one more part is its order.
         let item = read("PUT", "/api/admin/items/movie/reorder", None, json!({}));
         assert!(matches!(item, Asked::ChangeItem(GenreKind::Movie, ref id, _) if id == "reorder"));
-        let holds = read("PUT", "/api/admin/genres/channel/1", None, json!({ "holds": "movie" }));
+        let holds = read(
+            "PUT",
+            "/api/admin/genres/channel/1",
+            None,
+            json!({ "holds": "movie" }),
+        );
         assert_eq!(refused(holds), "Channel groups have no type");
-        let blank = read("POST", "/api/admin/genres/movie", None, json!({ "title": " \u{a0}" }));
+        let blank = read(
+            "POST",
+            "/api/admin/genres/movie",
+            None,
+            json!({ "title": " \u{a0}" }),
+        );
         assert_eq!(refused(blank), "Title required");
-        let empty = read("GET", "/api/admin/items", Some("type=channel&category_id="), Value::Null);
+        let empty = read(
+            "GET",
+            "/api/admin/items",
+            Some("type=channel&category_id="),
+            Value::Null,
+        );
         assert!(matches!(empty, Asked::Items(GenreKind::Channel, None)));
     }
 }

@@ -396,7 +396,7 @@ impl Pass {
             Trouble::Database(e) => {
                 self.failed += 1;
                 crate::front::log(json!({
-                    "event": "rematch_failed", "pass": self.name, "id": id, "error": e.to_string()
+                    "event": "rematch_failed", "run": self.name, "id": id, "error": e.to_string()
                 }));
             }
         }

@@ -15,15 +15,13 @@
 //!   a stream's is (`Reach::Relay`: an address on the home network only when streams may reach it), 15 s each step. A
 //!   question the provider did not answer (away, paused, failed) is told to the admin and changes no row.
 //! - **One writer**: every change is one immediate transaction on the caller's connection, which also writes the
-//!   `content_overrides` row of an auto hide and drops the `movies_%` pages of the profile. Node must stop
-//!   writing here at the same start (wiring: the sender's text in the reply that came with this file).
+//!   `content_overrides` row of an auto hide and drops the `movies_%` pages of the profile. Node writes none of
+//!   these rows then (failure_rows.rs).
 //! - **Admin**: the role is read again in the transaction that writes (`must_be_admin`), and every change names
 //!   itself in the security log (`stream_failure_changed`, the action and the item's key, never a value).
 //!
 //! The caller of `failed` and `succeeded` keeps the "this attempt played" memory (stream_events.rs), as Node does
 //! in `healthy`: a failure of an attempt that played is not passed here.
-
-#![allow(dead_code)] // wired by the lead
 
 use crate::admin::{Admin, After, Refused, Said, must_be_admin};
 use crate::list_source::{ListSource, Reply};
@@ -50,6 +48,7 @@ const MAX_ATTEMPTS: usize = 10;
 /// As much of an error text as is stored (UTF-16 units, as `slice(0, 300)` counts).
 const ERROR_MAX: usize = 300;
 /// `purgeStaleFailures`.
+#[cfg(test)]
 const KEEP_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// The most items the list gives.
 const LIST_MAX: usize = 500;
@@ -736,8 +735,9 @@ pub fn succeeded(c: &mut Connection, s: &Success, now: u64) -> rusqlite::Result<
 }
 
 /// The nightly clean-up (purgeStaleFailures): rows nobody touched for 30 days, but the hidden ones, which say why a
-/// title is hidden. The same rule as cleanup.rs's `stream_failures`: wire one of the two.
-pub fn purge(c: &Connection, now: u64) -> rusqlite::Result<usize> {
+/// title is hidden. cleanup.rs does it, by this rule; it is here for the replay of Node's own run.
+#[cfg(test)]
+fn purge(c: &Connection, now: u64) -> rusqlite::Result<usize> {
     c.execute(
         "DELETE FROM stream_failures WHERE autoHidden = 0 AND updatedAt < ?1",
         [sequelize_date(now.saturating_sub(KEEP_MS))],

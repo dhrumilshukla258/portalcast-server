@@ -58,7 +58,7 @@ fn hours_of(given: Option<&str>, otherwise: f64) -> f64 {
 }
 
 /// The value of a query's first field of that name; None when it is empty.
-fn field(query: Option<&str>, name: &str) -> Option<String> {
+pub(crate) fn field(query: Option<&str>, name: &str) -> Option<String> {
     let mut fields = url::form_urlencoded::parse(query.unwrap_or("").as_bytes());
     let found = fields.find(|(its, _)| its == name);
     found

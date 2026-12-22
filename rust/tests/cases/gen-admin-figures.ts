@@ -93,11 +93,15 @@ const texts = [
   "u=http%3A%2F%2Fuser%3Ainvented%40a.invalid%2Fx&x=1", "HTTPS%253A%252F%252Fa.invalid%252Finvented end", "socks5://user:invented@p.invalid:1080", "ftp://a.invalid/invented", "ws://a.invalid/invented?x=1", "wss://a.invalid", "ffrt+x-y.z://a.invalid/b",
   "http://user:in\"vented@a.invalid/x", "http://user:in\",\"vented@a.invalid/x", "http://user:in/vented@a.invalid/x", "http://user:12/in@vented@a.invalid/x", "http://a.invalid/x@2x.png", "http://a.invalid:80/x@2x.png",
   "http://a.invalid/x?q=in\"vented", "<a href=\"http://a.invalid/x\">text</a>", "[\"http://a.invalid/x\", 1]", "http://…", "http://a.invalid) and more", "3:45 = 2%",
+  "password:\tinvented", "password:\n invented next", "password:\u00a0invented", "Bearer\u00a0invented", "bearer\ninvented", "tokens=invented", '{"tokens":["a","invented"],"x":1}', '{"token":{"a":"invented"},"x":1}', "jwt=invented", "session=invented", "session_id: invented", "signature=invented", "password[]=invented&x=1",
+  "ann:invented@a.invalid", "to ann:invented@[::1]:80 end", "at 10:30 mail bob@a.invalid", "http://ann:in vented@a.invalid/x", "http://a.invalid:80 for bob", "http://a.invalid:80/x for bob@b.invalid", "password%253Dinvented&x=1", "password%25253Ainvented",
+  '["Host","a.invalid","Authorization","Basic invented","Accept","b"]', "['cookie', 'a=invented']", "a://',a://',a://'", "a://b@c a://d", "x ".repeat(2100), `${"x ".repeat(1990)}password=${"y".repeat(100)}`, "z".repeat(4001), `${"é".repeat(3990)} ${"😀".repeat(20)}`,
   "already https://a.invalid/…", "failed: ECONNRESET at http://p.invalid:8080/portal.php?type=stb&action=handshake&token=BEARER",
 ];
 out.clean = texts.map((text) => ({ in: text, out: logSafe.withoutAddresses(text) }));
 out.logged = [
-  { password: "invented", smtpPass: ["invented"], token: { a: 1 }, sid: 5, api_key: null, groupKey: "kept", tokens: 3, monkey: "kept" }, { "http://user:invented@a.invalid/": 1, nested: [{ link: "http://a.invalid/x", user: "invented" }] },
+  { password: "invented", smtpPass: ["invented"], token: { a: 1 }, sid: 5, api_key: null, groupKey: "kept", users: 3, tokens: 3, monkey: "kept" }, { "http://user:invented@a.invalid/": 1, nested: [{ link: "http://a.invalid/x", user: "invented" }] },
+  { rawHeaders: ["Host", "a.invalid", "Authorization", "invented", "X-Token", "invented", "Accept", "b"], words: ["user", "admin"] },
   { Authorization: "invented", cookies: [], at: { userName: "invented", users: 2 } },
 ].map((given) => ({ in: given, out: logSafe.loggable(given) }));
 out.reasons = [

@@ -202,6 +202,19 @@ impl Side {
         self.answer(&asked).await.starts_with("{\"ok\":true")
     }
 
+    /// Whether the provider is known to be away, slow or refusing us at this moment, or nobody asks it: what a
+    /// stream of it answers now says nothing about the title (failure_rows.rs).
+    pub fn is_away(&self) -> bool {
+        match self.now() {
+            Now::Nobody => true,
+            Now::Node => false,
+            _ if self.asked().is_none() => true,
+            Now::Stalker => self.stalker.is_away(),
+            Now::Xtream => self.xtream.is_away(),
+            Now::M3u => self.m3u.list().is_none_or(|list| list.waits()[0].is_some()),
+        }
+    }
+
     /// The slot of the profile that is asked now. None: nobody is, or by Node.
     pub fn slot(&self) -> Option<u64> {
         match self.now() {

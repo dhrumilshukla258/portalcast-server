@@ -167,6 +167,21 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
     return;
   }
+  // A film Node serves itself failed (src/services/StreamFailures.ts), and overrides the front door wrote.
+  if (req.url === "/test/failure") {
+    const film = { ok: false, attempt: "a1", meta: { itemType: "movie", itemId: "7", label: "A film", profileId: 1 }, status: 404, error: "gone", host: "cdn.invalid" };
+    control("POST", "/failures/told", film).then((told) => {
+      const out = JSON.stringify({ side: process.env.PORTALCAST_FAILURES, told: told.status });
+      res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    });
+    return;
+  }
+  if (req.url === "/__front/overrides-changed" || req.url === "/test/overrides") {
+    if (req.url.startsWith("/__front")) overrideChanges++;
+    const out = JSON.stringify({ changes: overrideChanges });
+    res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    return;
+  }
   // Admin's figures (src/services/figuresFromRust.ts): one stream of Node's own, and the portal's health.
   if (req.url === "/test/figures") {
     const film = { type: "vod", ip: "10.0.0.9", resource: "local:1", user: "U", meta: { kind: "movie", label: "A film" } };
@@ -202,6 +217,7 @@ const server = http.createServer((req, res) => {
 
 let homeStamps = null;
 let settingSaved = null;
+let overrideChanges = 0;
 
 // The front door's access log, followed as src/infra/frontDoor.ts follows it.
 const accessLines = [];

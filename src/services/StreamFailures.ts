@@ -9,6 +9,7 @@ import { ContentCache } from "@/models/ContentCache";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { contentKey } from "@/content/overrides";
 import { logger } from "@/infra/logger";
+import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { hostOf } from "@/infra/logSafe";
 import { relayAgents } from "@/infra/upstreamGuard";
 import type { StreamTokenMeta } from "@/services/StreamTokens";
@@ -19,6 +20,15 @@ import type { StreamTokenMeta } from "@/services/StreamTokens";
 // covers the rest. Owner's rule: after 3 failed tries hide the movie and show
 // the admin a list of failed items so they can test/fix them.
 // See docs/skill-stream-failures.md.
+//
+// Behind the front door with PORTALCAST_FAILURES=rust (rust/src/failure_rows.rs) Rust alone writes these rows: what
+// this server's own streams did goes there (POST /failures/told), and Admin's list is answered there but for a row
+// with an odd value. RUST_LEAVE=failures is the way back.
+export const failuresByRust = behindFrontDoor && process.env.PORTALCAST_FAILURES === "rust";
+
+const tell = (result: object): void => {
+  frontDoorCall("POST", "/failures/told", result).catch((e) => logger.error(`[StreamFailures] not passed to the front door: ${e?.message ?? e}`));
+};
 
 export const FAILURE_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const AUTO_HIDE_THRESHOLD = 3;
@@ -130,6 +140,7 @@ export function recordFailure(
   const healthyUntil = healthy.get(attempt);
   if (meta.itemType !== "live" && healthyUntil && healthyUntil > Date.now()) return; // transient mid-play error
   healthy.delete(attempt);
+  if (failuresByRust) return tell({ ok: false, attempt, meta, status, error: sanitizeError(error), host: hostOf(upstreamUrl) });
 
   const itemType = meta.itemType;
   const itemId = String(meta.itemId);
@@ -209,6 +220,7 @@ export function recordSuccess(meta: StreamTokenMeta, tokenId?: string): void {
   const until = healthy.get(attempt);
   if (until && until > now) return;
   healthy.set(attempt, now + (meta.itemType === "live" ? HEALTHY_TTL_LIVE_MS : HEALTHY_TTL_VOD_MS));
+  if (failuresByRust) return tell({ ok: true, attempt, meta });
 
   const itemType = meta.itemType;
   const itemId = String(meta.itemId);

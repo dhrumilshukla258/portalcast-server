@@ -30,7 +30,7 @@ const END_TO_END = {
   door: ["access_log", "api", "body", "client_ip", "db", "engine_polling", "env_file", "hygiene", "live_connection", "route_gate", "schema", "secret", "security", "settings", "web_app"],
   jobs: ["backup", "cleanup", "env_file", "home_facts", "integrity", "jobs", "online_lists", "poster_prefill", "schema", "sports", "sports_fetch"],
   provider: ["provider_*"],
-  admin: ["account", "accounts_write", "admin*", "auth", "db", "jobs", "live_connection", "log", "mail", "portal_figures", "portal_health", "route_gate", "schema", "secret", "security", "settings", "watching"],
+  admin: ["account", "accounts_write", "admin*", "auth", "db", "failure_rows", "jobs", "live_connection", "log", "mail", "override_store", "portal_figures", "portal_health", "route_gate", "schema", "secret", "security", "settings", "stream_failures", "watching"],
   accounts: ["account", "accounts_write", "api", "auth", "google", "jellyfin", "mail", "route_gate", "schema", "secret", "security", "settings", "sign_in_page"],
   pages: ["account", "auth", "catalog_groups", "catalog_route", "discover_route", "home_version", "route_gate", "schema", "title_details", "viewer", "viewer_writes"],
 };

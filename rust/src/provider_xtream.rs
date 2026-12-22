@@ -257,6 +257,20 @@ impl Xtream {
         let now = account.now();
         account.state().brake.left(now)
     }
+
+    /// Whether it is known to be away or to want quiet: a failed sign-in is waited out, requests are paused, or
+    /// too many failed in a row.
+    pub fn is_away(&self) -> bool {
+        let Some(account) = self.account() else {
+            return true;
+        };
+        let (now, knobs) = (account.now(), (self.parts.knobs)());
+        let is_stopped = {
+            let mut state = account.state();
+            state.brake.left(now).is_some() || state.breaker.is_open(now, &knobs)
+        };
+        is_stopped || self.pace().iter().any(|(_, paused, _)| *paused > 0)
+    }
 }
 
 impl ProviderDoor for Xtream {

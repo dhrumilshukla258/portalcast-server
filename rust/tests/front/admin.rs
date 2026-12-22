@@ -1,4 +1,4 @@
-//! The Admin pages: settings, accounts, jobs, security, the figures.
+//! The Admin pages: settings, accounts, jobs, security, the figures, broken streams, titles.
 
 use super::*;
 
@@ -86,6 +86,25 @@ fn admin_settings_and_accounts_are_answered_here() {
     );
     assert_eq!(status, 200, "{said}");
     assert!(exchange(front.port, &profile, "").contains("x-portalcast-access\":\"unauthorized"));
+    // A body without a length is not passed on: Node would let the last admin go.
+    let mut stream = connect(front.port);
+    write!(stream, "PUT /api/admin/users/1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{admin}Transfer-Encoding: chunked\r\n\r\n2\r\n{{}}\r\n0\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(
+        answer.starts_with("HTTP/1.1 400") && !answer.contains("x-from: fake-node"),
+        "{answer}"
+    );
+    // Titles and categories: Node drops its copies before the answer is there.
+    let hide = r#"{"display_name":"A film","hidden":true}"#;
+    let (status, said) = asked_here(&front, "PUT /api/admin/items/movie/7", &admin, hide);
+    assert_eq!(status, 200, "{said}");
+    let told = json_body(&exchange(
+        front.port,
+        "GET /test/overrides HTTP/1.1\r\n",
+        "",
+    ));
+    assert_eq!(told["changes"], 1);
     // The figures are Node's, and what this does not read.
     for request in [
         "GET /api/admin/stats",
@@ -100,12 +119,12 @@ fn admin_settings_and_accounts_are_answered_here() {
 #[test]
 fn admin_areas_can_be_left_to_node() {
     let secret = random_text();
-    let leave = ("RUST_LEAVE", "settings,users");
+    let leave = ("RUST_LEAVE", "settings,users,content");
     let front = start_with(&[("JWT_SECRET", secret.as_str()), leave]);
     stamped(&front);
     with_accounts(&front);
     let admin = as_admin(&secret, r#""userId":1,"#);
-    for path in ["settings", "jobs", "users"] {
+    for path in ["settings", "jobs", "users", "genres"] {
         let answer = exchange(
             front.port,
             &format!("GET /api/admin/{path} HTTP/1.1\r\n{admin}"),
@@ -140,4 +159,59 @@ fn admins_figures_are_kept_here_when_asked_for() {
     assert_eq!(status, 200, "{page}");
     assert_eq!(page["watching"][0]["title"], "A film");
     assert_eq!(page["needs"]["iptvOffline"], true);
+}
+
+#[test]
+fn broken_streams_are_written_and_shown_here_where_the_provider_is() {
+    let secret = random_text();
+    let provider = [("PORTALCAST_PROVIDER", "rust"), ("PORTALCAST_M3U", "rust")];
+    let front = start_with(&[("JWT_SECRET", secret.as_str()), provider[0], provider[1]]);
+    stamped(&front);
+    with_accounts(&front);
+    let admin = as_admin(&secret, r#""userId":1,"#);
+    // A film of Node's failed: the row is written here, soon.
+    let said = json_body(&exchange(front.port, "GET /test/failure HTTP/1.1\r\n", ""));
+    assert_eq!(said["side"], "rust");
+    assert_eq!(said["told"], 204);
+    let page = "/api/admin/stream-failures";
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let item = loop {
+        let (status, said) = asked_here(&front, &format!("GET {page}?status=all"), &admin, "");
+        assert_eq!(status, 200, "{said}");
+        if let Some(item) = said["items"].get(0) {
+            break item.clone();
+        }
+        assert!(Instant::now() < deadline, "no row was written");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(item["title"], "A film");
+    assert_eq!(
+        item["strikes"], 0,
+        "nobody asks the provider yet: it says nothing of the film"
+    );
+    // Hidden by this, and shown again: Node hears of it before the answer is there.
+    let conn = rusqlite::Connection::open(front.data.join("database.db")).unwrap();
+    conn.execute_batch("UPDATE stream_failures SET autoHidden = 1")
+        .unwrap();
+    let row = format!("{page}/{}", item["id"]);
+    let (status, said) = asked_here(&front, &format!("POST {row}/unhide"), &admin, "");
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(said["item"]["autoHidden"], false);
+    let told = json_body(&exchange(
+        front.port,
+        "GET /test/overrides HTTP/1.1\r\n",
+        "",
+    ));
+    assert_eq!(told["changes"], 1);
+    let (_, said) = asked_here(&front, &format!("DELETE {row}"), &admin, "");
+    assert_eq!(said["item"]["dismissed"], true);
+    // What this cannot give exactly is Node's to answer.
+    conn.execute_batch("UPDATE stream_failures SET lastFailedAt = 'odd'")
+        .unwrap();
+    let answer = exchange(
+        front.port,
+        &format!("GET {page}?status=all HTTP/1.1\r\n{admin}"),
+        "",
+    );
+    assert!(answer.contains("x-from: fake-node"), "{answer}");
 }

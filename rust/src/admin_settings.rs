@@ -678,10 +678,15 @@ pub(crate) fn body_of(asked: &Asked) -> Result<Json, Said> {
         let message = format!("Payload content length greater than maximum allowed: {MAX_BODY}");
         return Err(turned_away(413, "Request Entity Too Large", &message));
     }
-    if asked.body.is_empty() {
+    json_in(&asked.body)
+}
+
+/// A body whose length is known to be fine.
+pub(crate) fn json_in(body: &Bytes) -> Result<Json, Said> {
+    if body.is_empty() {
         return Ok(Json::Null);
     }
-    let read = serde_json::from_slice(&asked.body);
+    let read = serde_json::from_slice(body);
     read.map_err(|_| turned_away(400, "Bad Request", "Invalid request payload JSON format"))
 }
 
@@ -751,7 +756,7 @@ async fn change(
         })
         .await?;
     // It is a setting's name, or this were refused by now.
-    crate::front::log(json!({ "event": "setting", "name": name, "change": what }));
+    crate::front::log(json!({ "event": "setting_saved", "setting": name, "change": what }));
     let event = changed(who, path, "setting_changed", format!("{name} {what}"));
     Ok(Said::ok(describe(&settings, &x.facts))
         .then(After::Setting(name))
