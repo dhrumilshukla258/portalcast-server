@@ -9,6 +9,7 @@ import { catalogAnswerVersion, homeAnswerParts, homeAnswerVersion } from "@/infr
 import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 import { initialConfig, isPortal } from "@/config/server";
+import { channelStampState, refreshChannelLogos } from "@/content/channels";
 import { currentTitleWordEdits, type TitleWordEdits } from "@/content/titleClean";
 
 export interface AnswerStamp {
@@ -24,6 +25,10 @@ export interface AnswerStamp {
   channelGroups: unknown[];
   /** The title word lists' changes title cleaning uses now (content/titleClean.ts; null: defaults). */
   titleWords: TitleWordEdits | null;
+  /** Per canonical channel, its logo before the origin is applied (content/channels.ts channelStampState). */
+  channelLogos: Record<string, string>;
+  /** The channels the Live TV list carries (isLiveChannel), in CHANNELS order. */
+  liveChannels: string[];
 }
 
 /** The stamp now, as httpCaching.ts computes it. */
@@ -31,7 +36,7 @@ export async function currentAnswerStamp(): Promise<AnswerStamp> {
   const catalogVersion = await catalogAnswerVersion().catch(() => null);
   const homeVersion = catalogVersion ? await homeAnswerVersion(catalogVersion, undefined).catch(() => null) : null;
   const viewers = catalogVersion && homeVersion ? await homeAnswerParts(catalogVersion).catch(() => null) : null;
-  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal(), channelGroups: initialConfig.groups ?? [], titleWords: currentTitleWordEdits() };
+  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal(), channelGroups: initialConfig.groups ?? [], titleWords: currentTitleWordEdits(), ...channelStampState() };
 }
 
 let sent = "";
@@ -60,4 +65,7 @@ export function startAnswerStamp(): void {
   if (!behindFrontDoor) return;
   void sendIfChanged();
   setInterval(() => void sendIfChanged(), 1000).unref?.();
+  // The Rust side makes the cards now, so nothing here asks for a logo and renews the list.
+  refreshChannelLogos();
+  setInterval(refreshChannelLogos, 10 * 60 * 1000).unref?.();
 }

@@ -135,6 +135,25 @@ export function isLiveChannel(channel: string): boolean {
   return live?.has(channel) ?? false;
 }
 
+/**
+ * What channelLogo and isLiveChannel work from, for the answer stamp (the Rust front door makes
+ * Discover cards with it), read without starting a refresh. `channelLogos` holds, per channel
+ * with a logo, channelLogo's answer before the origin is applied: "=" + the TMDB logo (returned
+ * as it is), else channelLogoPath(portal logo), which channelLogo passes through proxiedImageUrl
+ * when it is an absolute URL and returns as it is otherwise. Both are in CHANNELS order, so the
+ * stamp text changes only when they do.
+ */
+export function channelStampState(): { channelLogos: Record<string, string>; liveChannels: string[] } {
+  const channelLogos: Record<string, string> = {};
+  for (const channel of Object.keys(CHANNELS)) {
+    const tmdb = tmdbLogos[channel]?.logo;
+    if (tmdb) { channelLogos[channel] = `=${tmdb}`; continue; }
+    const raw = logos?.get(channel);
+    if (raw) channelLogos[channel] = channelLogoPath(raw);
+  }
+  return { channelLogos, liveChannels: Object.keys(CHANNELS).filter((c) => live?.has(c)) };
+}
+
 /** Warm (or refresh) the logo map without waiting for it. */
 export function refreshChannelLogos(): void {
   if (loading) return;

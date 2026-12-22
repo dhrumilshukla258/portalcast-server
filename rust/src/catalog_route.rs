@@ -292,6 +292,36 @@ impl Catalog {
         title_details::answer(&tx, asked, images)
     }
 
+    /// Reads in one transaction on this route's connection, with the snapshot file held now.
+    pub(crate) fn read<T>(
+        &self,
+        f: impl FnOnce(&Connection, Option<&Arc<CatalogFile>>) -> Option<T>,
+    ) -> Option<T> {
+        let file = {
+            let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+            held.as_ref().map(|h| h.file.clone())
+        };
+        let mut work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        let tx = self
+            .connection(&mut work.conn)?
+            .unchecked_transaction()
+            .ok()?;
+        f(&tx, file.as_ref())
+    }
+
+    /// A connection of its own, for long reads in the background.
+    pub(crate) fn open(&self) -> rusqlite::Result<Connection> {
+        open(&self.database)
+    }
+
+    pub(crate) fn media_ids(&self) -> &MediaIds {
+        &self.media_ids
+    }
+
+    pub(crate) fn rules(&self, words: Option<&Edits>) -> Arc<crate::title_clean::Rules> {
+        self.rules.get(words)
+    }
+
     /// The connection of this route's own, opened when first needed.
     fn connection<'c>(&self, conn: &'c mut Option<Connection>) -> Option<&'c Connection> {
         if conn.is_none() {

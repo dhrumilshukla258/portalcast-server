@@ -22,6 +22,7 @@ use crate::api::Stamps;
 use crate::body::{self, Body, BoxError};
 use crate::catalog_route::Catalog;
 use crate::control::{Control, Listener};
+use crate::discover_route::Discover;
 use crate::route_gate::{Accounts, Decision};
 use crate::secret::Secret;
 use crate::security::{Gate, Security};
@@ -82,6 +83,8 @@ struct State {
     google: crate::google::GoogleKeys,
     /// The "All Movies" / "All Series" pages (catalog_route.rs).
     catalog: Arc<Catalog>,
+    /// Discover, cast pages and My List (discover_route.rs).
+    discover: Arc<Discover>,
 }
 
 /// Where Node and the control socket listen.
@@ -194,8 +197,13 @@ async fn serve() -> ExitCode {
         stamps,
         google: crate::google::GoogleKeys::default(),
         catalog: Arc::new(Catalog::new(crate::db::database_path())),
+        discover: Arc::new(Discover::default()),
     });
-    follow_catalog(state.catalog.clone(), state.stamps.clone());
+    follow_catalog(
+        state.catalog.clone(),
+        state.discover.clone(),
+        state.stamps.clone(),
+    );
     let code = tokio::select! {
         status = child.wait() => {
             log(serde_json::json!({ "event": "node_exited", "status": status.ok().and_then(|s| s.code()) }));
@@ -325,19 +333,30 @@ fn spawn_upkeep(
 
 /// Keeps the newest catalog snapshot file open while Node's in-memory catalog is on (its
 /// answer stamp then carries a catalog version); without it nothing logs catalog changes.
-fn follow_catalog(catalog: Arc<Catalog>, stamps: Arc<Stamps>) {
+fn follow_catalog(catalog: Arc<Catalog>, discover: Arc<Discover>, stamps: Arc<Stamps>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(CATALOG_LOOK);
         loop {
             tick.tick().await;
-            let on = stamps.get().is_some_and(|s| s.catalog_version.is_some());
-            let catalog = catalog.clone();
+            let stamp = stamps.get().filter(|s| s.catalog_version.is_some());
+            let (catalog, discover) = (catalog.clone(), discover.clone());
             let looked = tokio::task::spawn_blocking(move || {
-                if on {
-                    return catalog.refresh();
+                let Some(stamp) = stamp else {
+                    catalog.close();
+                    discover.close();
+                    return Ok(None);
+                };
+                let opened = catalog.refresh();
+                // Title words Rust cannot apply exactly: Discover stays with Node.
+                match &stamp.title_words {
+                    Some(words) => {
+                        for (what, bytes) in discover.refresh(&catalog, words.as_ref()) {
+                            log(serde_json::json!({ "event": "made", "what": what, "bytes": bytes }));
+                        }
+                    }
+                    None => discover.close(),
                 }
-                catalog.close();
-                Ok(None)
+                opened
             })
             .await;
             match looked {
@@ -667,7 +686,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
     } else {
         None
     };
-    let gate_ok = if ANSWERED_GET.contains(&parts.uri.path()) {
+    let gate_ok = if ANSWERED_GET.contains(&parts.uri.path()) || discover_asked(&parts).is_some() {
         matches!(access, Some(Decision::Allowed { .. })) && signed_in_as.is_some()
     } else {
         matches!(access, Some(Decision::Open))
@@ -795,10 +814,27 @@ const ANSWERED_OPEN_GET: [&str; 3] = [
 /// Routes that take no body: the TV's apps post them empty.
 const ANSWERED_EMPTY: [&str; 1] = ["/api/auth/device/code"];
 
+/// A request for one of Discover's routes, a cast page or My List.
+fn discover_asked(parts: &hyper::http::request::Parts) -> Option<crate::discover_route::Asked> {
+    crate::discover_route::Asked::read(&parts.method, parts.uri.path(), parts.uri.query())
+}
+
 /// Whether this request goes to a route answered here: a POST to one of them with a JSON body
 /// of known, small length, from a caller without a valid token (whose Home version only Node
 /// knows), once Node has sent its answer stamp and the database and secret are open.
 fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
+    if discover_asked(parts).is_some() {
+        let h = &parts.headers;
+        return h
+            .get(header::AUTHORIZATION)
+            .is_some_and(|v| v.to_str().is_ok())
+            && h.get(header::CONTENT_LENGTH)
+                .is_none_or(|v| v.as_bytes() == b"0")
+            && !h.contains_key(header::TRANSFER_ENCODING)
+            && state.secret.get().is_some()
+            && state.stamps.get().is_some()
+            && state.security.db().is_some();
+    }
     if parts.method == hyper::Method::GET {
         let h = &parts.headers;
         let path = parts.uri.path();
@@ -923,11 +959,34 @@ async fn answer_here(
             Some((asked, origin))
         }
     };
+    let discover_page = match discover_asked(parts) {
+        None => None,
+        Some(asked) => {
+            let origin =
+                crate::catalog_route::origin(settings.text("publicBaseUrl"), &parts.headers)?;
+            Some((
+                asked,
+                origin,
+                made_at.title_words.clone()?,
+                made_at.channel_logos.clone()?,
+                made_at.live_channels.clone()?,
+            ))
+        }
+    };
+    let kept = discover_page
+        .as_ref()
+        .map(|(asked, ..)| (asked.kept(), asked.personal()));
+    let discover = state.discover.clone();
     // The version that would make the answer permanent (None when it cannot be).
     let pinned_at = all_page
         .as_ref()
         .and_then(|(asked, ..)| asked.pins_at())
         .or_else(|| details.as_ref().and_then(|(asked, _)| asked.pins_at()))
+        .or_else(|| {
+            discover_page
+                .as_ref()
+                .and_then(|(asked, ..)| asked.pins_at())
+        })
         .map(str::to_string);
     let catalog = state.catalog.clone();
     let open_get = match path.as_str() {
@@ -960,12 +1019,35 @@ async fn answer_here(
     } else {
         None
     };
+    let current = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let is_current = current.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         let ctx = crate::auth::Context {
             secret: &secret,
             now_ms,
             ip: &ip,
         };
+        if let Some((asked, origin, title_words, logos, live)) = &discover_page {
+            if asked.writes() {
+                let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
+                return crate::discover_route::write(&mut conn, asked, signed_in_as?, now_ms);
+            }
+            let ctx = crate::discover_route::Ctx {
+                images: crate::catalog_page::ImageCtx {
+                    origin,
+                    secret: &secret,
+                    image_cache: settings.number("imageCacheGb") > 0.0,
+                },
+                title_words: title_words.as_ref(),
+                logos,
+                live,
+                user: signed_in_as?,
+                now_ms,
+            };
+            let (outcome, current) = discover.answer(&catalog, asked, &ctx)?;
+            is_current.store(current, std::sync::atomic::Ordering::Relaxed);
+            return Some(outcome);
+        }
         if let Some((asked, origin, title_words)) = &all_page {
             let ctx = crate::catalog_route::Ctx {
                 origin,
@@ -1063,21 +1145,50 @@ async fn answer_here(
         })
         .and_then(|payload| payload.get("userId").map(crate::settings::js_string));
     let stamp = state.stamps.get().map(|s| s.for_viewer(viewer.as_deref()));
-    let cached = CACHED.iter().find(|(p, _)| *p == parts.uri.path());
-    Some(match cached {
-        Some((_, max_age)) if outcome.status == StatusCode::OK => {
-            // For a year only when the version did not move while the answer was made.
-            let now = stamp.as_ref().and_then(|s| s.catalog_version.as_deref());
-            let keep = if now == made_at.catalog_version.as_deref()
-                && pinned_at.as_deref().is_some_and(|v| Some(v) == now)
+    let max_age = match kept {
+        Some((crate::discover_route::Kept::Seconds(n), _)) => Some(n),
+        Some(_) => None,
+        None => CACHED
+            .iter()
+            .find(|(p, _)| *p == parts.uri.path())
+            .map(|(_, n)| *n),
+    };
+    Some(match max_age {
+        Some(max_age) if outcome.status == StatusCode::OK => {
+            // For a year only when the version did not move while the answer was made. The
+            // viewer's own rows are kept by their Home version.
+            let personal = matches!(kept, Some((_, true)));
+            let before = made_at.for_viewer(viewer.as_deref());
+            let version = |s: &crate::api::Stamp| {
+                if personal {
+                    s.home_version.clone()
+                } else {
+                    s.catalog_version.clone()
+                }
+            };
+            let now = stamp.as_ref().and_then(version);
+            let keep = if now.is_some()
+                && now == version(&before)
+                && now == pinned_at
+                && current.load(std::sync::atomic::Ordering::Relaxed)
             {
                 crate::api::Keep::Year
             } else {
-                crate::api::Keep::Seconds(*max_age)
+                crate::api::Keep::Seconds(max_age)
             };
             crate::api::cached(&asked, stamp.as_ref(), outcome.json, keep)
         }
-        _ => crate::api::answer(&asked, stamp.as_ref(), outcome.status, outcome.json),
+        _ => {
+            let mut response =
+                crate::api::answer(&asked, stamp.as_ref(), outcome.status, outcome.json);
+            if matches!(kept, Some((crate::discover_route::Kept::Never, _))) {
+                response.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("private, no-store"),
+                );
+            }
+            response
+        }
     })
 }
 

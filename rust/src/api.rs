@@ -34,6 +34,14 @@ pub struct Stamp {
     /// defaults); None from a Node that does not send them, or when Rust cannot apply them
     /// exactly.
     pub title_words: Option<Option<crate::title_clean::Edits>>,
+    /// Per canonical channel, the logo before the origin is applied (content/channels.ts
+    /// channelStampState): a value starting with `=` is final as written (a TMDB logo, which
+    /// channelLogo returns untouched, after the `=`); any other is channelLogoPath's result: an
+    /// absolute URL goes through proxied_image_url(.., origin), a path is used as it is. A
+    /// channel without a logo is absent. None from a Node that does not send it.
+    pub channel_logos: Option<std::collections::HashMap<String, String>>,
+    /// The channels isLiveChannel says are live now; None from a Node that does not send it.
+    pub live_channels: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -77,6 +85,18 @@ impl Stamp {
             title_words: value
                 .get("titleWords")
                 .and_then(crate::title_clean::Edits::from_stamp),
+            channel_logos: value
+                .get("channelLogos")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|o| {
+                    o.iter()
+                        .map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                        .collect()
+                }),
+            live_channels: value
+                .get("liveChannels")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|a| a.iter().map(|v| v.as_str().map(String::from)).collect()),
         })
     }
 
@@ -510,6 +530,8 @@ mod tests {
             is_portal: None,
             channel_groups: None,
             title_words: None,
+            channel_logos: None,
+            live_channels: None,
         };
         let got = answer(&asked, Some(&stamp), StatusCode::UNAUTHORIZED, error("x"));
         let h = got.headers();

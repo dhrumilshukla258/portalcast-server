@@ -106,7 +106,7 @@ impl MediaIds {
 
 /// A stored value as the SQLite driver hands it to Node.
 #[derive(Clone, Debug, PartialEq)]
-enum Cell {
+pub(crate) enum Cell {
     Null,
     Int(i64),
     Real(f64),
@@ -114,7 +114,7 @@ enum Cell {
 }
 
 impl Cell {
-    fn of(v: ValueRef) -> Option<Cell> {
+    pub(crate) fn of(v: ValueRef) -> Option<Cell> {
         Some(match v {
             ValueRef::Null => Cell::Null,
             ValueRef::Integer(i) => Cell::Int(i),
@@ -124,7 +124,7 @@ impl Cell {
         })
     }
 
-    fn truthy(&self) -> bool {
+    pub(crate) fn truthy(&self) -> bool {
         match self {
             Cell::Null => false,
             Cell::Int(i) => *i != 0,
@@ -139,7 +139,7 @@ impl Cell {
     }
 
     /// A number column: Some(None) for NULL; None for text (left to Node).
-    fn number(&self) -> Option<Option<f64>> {
+    pub(crate) fn number(&self) -> Option<Option<f64>> {
         match self {
             Cell::Null => Some(None),
             Cell::Int(i) => Some(Some(*i as f64)),
@@ -149,12 +149,12 @@ impl Cell {
     }
 
     /// `v > 0` for a number column.
-    fn positive(&self) -> Option<bool> {
+    pub(crate) fn positive(&self) -> Option<bool> {
         Some(self.number()?.is_some_and(|n| n > 0.0))
     }
 
     /// JSON.stringify of the value.
-    fn json(&self) -> Option<String> {
+    pub(crate) fn json(&self) -> Option<String> {
         match self {
             Cell::Null => Some("null".into()),
             Cell::Int(i) => (i.unsigned_abs() <= 1 << 53).then(|| i.to_string()),
@@ -173,7 +173,7 @@ fn js_number(f: f64) -> Option<String> {
 }
 
 /// `Number(x).toFixed(1)` for a positive rating: exact, a tie goes up (Rust's ties go even).
-fn to_fixed1(x: f64) -> Option<String> {
+pub(crate) fn to_fixed1(x: f64) -> Option<String> {
     if !x.is_finite() || !(0.0..1e15).contains(&x) {
         return None;
     }
@@ -185,7 +185,7 @@ fn to_fixed1(x: f64) -> Option<String> {
     Some(format!("{x:.1}"))
 }
 
-fn json_str(s: &str) -> String {
+pub(crate) fn json_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_default()
 }
 
@@ -227,7 +227,7 @@ fn coalesce<'a>(a: Option<&'a str>, b: Option<&'a str>) -> Option<&'a str> {
 }
 
 /// mediaInfo.ts normalizeId; None where JavaScript's number would not be exact.
-fn normalize_id(id: &str) -> Option<String> {
+pub(crate) fn normalize_id(id: &str) -> Option<String> {
     let s = js_trim(id);
     let s = ["movie_", "series_", "episode_"]
         .iter()
@@ -699,7 +699,11 @@ fn without_upstream_fields(item: &mut JsObject, ctx: &PageCtx) -> Option<()> {
 }
 
 /// mediaInfo.ts withVideoInfo for movies.
-fn with_video_info(conn: &Connection, items: &mut [JsObject], ctx: &PageCtx) -> Option<()> {
+pub(crate) fn with_video_info(
+    conn: &Connection,
+    items: &mut [JsObject],
+    ctx: &PageCtx,
+) -> Option<()> {
     let ids: Vec<Option<String>> = items
         .iter()
         .map(|it| match coalesce(it.get("stream_id"), it.get("id")) {

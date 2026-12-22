@@ -62,6 +62,8 @@ const server = http.createServer((req, res) => {
       isPortal: true,
       channelGroups: [],
       titleWords: null,
+      channelLogos: {},
+      liveChannels: [],
     }).then((r) => {
       const out = JSON.stringify({ status: r.status });
       res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);

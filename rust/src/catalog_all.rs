@@ -82,7 +82,7 @@ impl AllList {
 #[derive(Default)]
 pub struct ListChecks(Mutex<HashMap<(String, i64), bool>>);
 
-const fn prefix(series: bool) -> &'static str {
+pub(crate) const fn prefix(series: bool) -> &'static str {
     if series {
         "series_list_"
     } else {
@@ -90,13 +90,13 @@ const fn prefix(series: bool) -> &'static str {
     }
 }
 
-const fn kind(series: bool) -> &'static str {
+pub(crate) const fn kind(series: bool) -> &'static str {
     if series { "series" } else { "movie" }
 }
 
 /// JavaScript's String(parseInt(id)) for an id, as overrides are keyed (contentKey); None where
 /// the number would not come back as written (past 2^53).
-fn parse_int_text(id: &str) -> Option<String> {
+pub(crate) fn parse_int_text(id: &str) -> Option<String> {
     let t = id.trim_start_matches([
         ' ', '\t', '\n', '\r', '\u{b}', '\u{c}', '\u{a0}', '\u{feff}',
     ]);
@@ -183,7 +183,7 @@ fn visible_categories(
 }
 
 /// Whether the cache's list `key` still equals the snapshot's list `c` (views.ts currentList).
-fn list_is_current(
+pub(crate) fn list_is_current(
     conn: &Connection,
     cat: &CatalogFile,
     key: &str,

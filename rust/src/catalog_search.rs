@@ -28,7 +28,7 @@ const POST_BLOCK: usize = 1 << 16;
 const MAX_POSITIONS: usize = 1 << 20;
 
 /// searchIndex.ts normalizeText for an ASCII text.
-fn normalize(s: &str) -> String {
+pub(crate) fn normalize(s: &str) -> String {
     let mut out = String::new();
     let mut gap = false;
     for c in s.to_ascii_lowercase().chars() {
@@ -63,7 +63,7 @@ fn is_year(w: &str) -> bool {
 
 /// searchIndex.ts editsOne: every string one edit (delete, adjacent swap, substitute, insert)
 /// away from `w`.
-fn edits_one(w: &[u8]) -> Vec<Vec<u8>> {
+pub(crate) fn edits_one(w: &[u8]) -> Vec<Vec<u8>> {
     let n = w.len();
     let mut out: Vec<Vec<u8>> = (0..n).map(|i| [&w[..i], &w[i + 1..]].concat()).collect();
     out.extend((0..n.saturating_sub(1)).map(|i| {

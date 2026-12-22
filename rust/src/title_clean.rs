@@ -17,6 +17,7 @@ use crate::settings::js_trim;
 use regex::{Captures, Regex};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 /// JavaScript's `\s`.
 const JS_S: &str = r"[\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]";
@@ -481,8 +482,109 @@ fn translate(js: &str, ignore_case: bool) -> String {
     out
 }
 
-fn compile(js: &str, ignore_case: bool) -> Regex {
+/// A pattern written as JavaScript pattern text, in this engine's syntax (see `translate`).
+pub(crate) fn compile(js: &str, ignore_case: bool) -> Regex {
     Regex::new(&translate(js, ignore_case)).expect("title cleaning pattern")
+}
+
+/// titleClean.ts ISO_LANGUAGE_NAMES, in its order (a name's first code is its code).
+const ISO_LANGUAGES: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("hi", "Hindi"),
+    ("ta", "Tamil"),
+    ("te", "Telugu"),
+    ("ml", "Malayalam"),
+    ("kn", "Kannada"),
+    ("bn", "Bengali"),
+    ("mr", "Marathi"),
+    ("gu", "Gujarati"),
+    ("pa", "Punjabi"),
+    ("ur", "Urdu"),
+    ("or", "Odia"),
+    ("as", "Assamese"),
+    ("ne", "Nepali"),
+    ("si", "Sinhala"),
+    ("th", "Thai"),
+    ("ko", "Korean"),
+    ("ja", "Japanese"),
+    ("zh", "Chinese"),
+    ("cn", "Chinese"),
+    ("es", "Spanish"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("it", "Italian"),
+    ("pt", "Portuguese"),
+    ("ru", "Russian"),
+    ("ar", "Arabic"),
+    ("tr", "Turkish"),
+    ("vi", "Vietnamese"),
+    ("id", "Indonesian"),
+    ("ms", "Malay"),
+    ("tl", "Filipino"),
+    ("nl", "Dutch"),
+    ("pl", "Polish"),
+    ("sv", "Swedish"),
+    ("fa", "Persian"),
+    ("he", "Hebrew"),
+    ("el", "Greek"),
+    ("cs", "Czech"),
+    ("ro", "Romanian"),
+    ("hu", "Hungarian"),
+    ("uk", "Ukrainian"),
+    ("da", "Danish"),
+    ("fi", "Finnish"),
+    ("no", "Norwegian"),
+    ("dz", "Dzongkha"),
+    ("cr", "Cree"),
+    ("ab", "Abkhazian"),
+    ("os", "Ossetian"),
+    ("bo", "Tibetan"),
+    ("ik", "Inupiaq"),
+];
+
+/// titleClean.ts ISO_CODE_OF_NAME.get(name).
+fn iso_code_of_name(name: &str) -> Option<&'static str> {
+    ISO_LANGUAGES
+        .iter()
+        .find(|(_, n)| *n == name)
+        .map(|(c, _)| *c)
+}
+
+static SOUTH_RE: LazyLock<Regex> = LazyLock::new(|| compile(r"\bsouth\b", true));
+static DUB_RE: LazyLock<Regex> = LazyLock::new(|| compile(r"\bdub", true));
+static SUB_WORD_RE: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"\bsub(?:s|bed|titles?|titled)?\b", false));
+
+/// titleClean.ts categoryLanguageRes: per language with a code (first-seen order), a whole-word
+/// pattern over its own name and its default spellings of 4+ letters without a space.
+static CATEGORY_LANGUAGES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
+    let mut names: Vec<&'static str> = Vec::new();
+    for (_, n) in ISO_LANGUAGES {
+        if !names.contains(n) {
+            names.push(n);
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| {
+            let mut set: Vec<String> = vec![name.to_lowercase()];
+            if let Some((_, list)) = LANGUAGE_ALIASES.iter().find(|(l, _)| *l == name) {
+                for sp in *list {
+                    if sp.len() > 3 && !sp.contains(' ') && !set.iter().any(|x| x == sp) {
+                        set.push(sp.to_string());
+                    }
+                }
+            }
+            let re = format!(r"(?:^|[^\p{{L}}])(?:{})(?:$|[^\p{{L}}])", set.join("|"));
+            (name, Regex::new(&re).expect("category language pattern"))
+        })
+        .collect()
+});
+
+/// False for a name with U+017F or U+212A: this engine's case folding matches those to ASCII
+/// letters and JavaScript's does not, so a caller leaves such a request to Node.
+pub fn exact(name: &str) -> bool {
+    !name.contains(['\u{17f}', '\u{212a}'])
 }
 
 /// The patterns built from the lists (defaults, with one portal's changes).
@@ -504,6 +606,8 @@ pub struct Rules {
     spaces_re: Regex,
     edge_re: Regex,
     colon_re: Regex,
+    /// channelNames.ts buildPrefix's canonical map: spelling -> channel name.
+    channel_canon: HashMap<String, String>,
 }
 
 impl Rules {
@@ -592,6 +696,7 @@ impl Rules {
             )
             .collect();
 
+        let channel_aliases = channel_aliases(e);
         Rules {
             aliases,
             quality_re: compile(&format!(r"\b({})\b", alt(quality_tags)), true),
@@ -612,7 +717,7 @@ impl Rules {
                 &format!(r"^({})\b\s*([:|\-])?\s*", alt(channel_prefixes)),
                 true,
             ),
-            split_re: compile(&split_pattern(e), true),
+            split_re: compile(&split_pattern(&channel_aliases), true),
             only_year_re: compile(r"^[\s(\[]*(?:19|20)\d{2}[\s)\]]*$", false),
             turkish_tag_re: compile(r"\s*[-–(\[]\s*turkish\s*[)\]]?\s*$", true),
             turkish_label_re: compile(r"^\s*(?:turkish(?:\s+dramas?)?|web\s+series)\s*:\s*", true),
@@ -620,17 +725,18 @@ impl Rules {
             spaces_re: compile(r"\s+", false),
             edge_re: compile(r"^[\s\-:|,]+|[\s\-:|,]+$", false),
             colon_re: compile(r"\s*:\s*", false),
+            channel_canon: channel_aliases.into_iter().collect(),
         }
     }
 
-    /// channelNames.ts splitChannel: the title after a channel name, when there is one.
-    fn split_channel<'a>(&self, name: &'a str) -> Option<&'a str> {
+    /// channelNames.ts splitChannel: (the spelling matched, the title after it), when there is one.
+    fn split_channel<'a>(&self, name: &'a str) -> Option<(&'a str, &'a str)> {
         let c = self.split_re.captures(name)?;
         let title = c.get(2)?.as_str();
         if js_trim(title).is_empty() || self.only_year_re.is_match(title) {
             return None;
         }
-        Some(js_trim(title))
+        Some((c.get(1)?.as_str(), js_trim(title)))
     }
 
     fn strip_channel_prefix<'a>(&self, name: &'a str) -> &'a str {
@@ -690,7 +796,7 @@ impl Rules {
 
     /// titleClean.ts stripReleaseNoise.
     pub fn strip_release_noise(&self, name: &str) -> String {
-        if let Some(title) = self.split_channel(name) {
+        if let Some((_, title)) = self.split_channel(name) {
             let rest = self.strip_noise(title);
             if !rest.is_empty() {
                 return rest;
@@ -784,6 +890,101 @@ impl Rules {
         })
     }
 
+    /// titleClean.ts channelOf: the channel a title airs on, when its name starts with one and
+    /// a real title follows.
+    pub fn channel_of(&self, name: &str) -> Option<String> {
+        let (spelling, title) = self.split_channel(name)?;
+        if self.strip_noise(title).is_empty() {
+            return None;
+        }
+        let key = collapse_ascii_spaces(&spelling.to_lowercase());
+        Some(
+            self.channel_canon
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| spelling.to_string()),
+        )
+    }
+
+    /// seasonParts.ts audioLanguageOf: the audio language of one provider copy; "" when none.
+    pub fn audio_language_of(&self, name: &str, category: Option<&str>) -> String {
+        let cat = category.unwrap_or("");
+        if SOUTH_RE.is_match(cat) && DUB_RE.is_match(cat) {
+            return "Hindi".to_string();
+        }
+        let from_category = (!cat.is_empty())
+            .then(|| self.language_token_re.captures(cat))
+            .flatten()
+            .and_then(|c| self.alias_of(c.get(1)?.as_str()));
+        from_category
+            .or_else(|| self.language_info(name).0)
+            .unwrap_or("")
+            .to_string()
+    }
+
+    /// titleClean.ts languageOfCategory: an ISO 639-1 code, or None (no language, several, or subtitles).
+    pub fn language_of_category(&self, title: Option<&str>) -> Option<String> {
+        let t = title.unwrap_or("").to_lowercase();
+        if t.is_empty() || SUB_WORD_RE.is_match(&t) {
+            return None;
+        }
+        let mut found = CATEGORY_LANGUAGES
+            .iter()
+            .filter(|(_, re)| re.is_match(&t))
+            .map(|(name, _)| *name);
+        let only = found.next()?;
+        if found.next().is_some() {
+            return None;
+        }
+        iso_code_of_name(only).map(String::from)
+    }
+
+    /// titleClean.ts languageCodeOfName: "Hindi" -> "hi".
+    pub fn language_code_of_name(&self, language: &str) -> Option<String> {
+        iso_code_of_name(language).map(String::from)
+    }
+
+    /// discover/index.ts toMediaItem's title: (the channel, the name shown). `trimmed` is the
+    /// stored trimmedName and `year` the stored year, "" when null. None: left to Node.
+    pub fn card_title(
+        &self,
+        name: &str,
+        trimmed: &str,
+        year: &str,
+    ) -> Option<(Option<String>, String)> {
+        if !exact(name) {
+            return None;
+        }
+        let network = self.channel_of(name);
+        let own = || {
+            if trimmed.is_empty() {
+                name.to_string()
+            } else {
+                trimmed.to_string()
+            }
+        };
+        let cleaned = if network.is_some() {
+            let stripped = self.strip_release_noise(name);
+            if stripped.is_empty() { own() } else { stripped }
+        } else {
+            own()
+        };
+        // "Kim's Convenience 2016" -> "Kim's Convenience": a trailing year equal to the title's own.
+        let year = js_trim(year);
+        let without_year = if year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()) {
+            let re = compile(&format!(r"[\s_\-]*[(\[]?{year}[)\]]?\s*$"), false);
+            js_trim(&re.replacen(&cleaned, 1, "")).to_string()
+        } else {
+            cleaned.clone()
+        };
+        let shown = if without_year.is_empty() {
+            cleaned
+        } else {
+            without_year
+        };
+        Some((network, shown))
+    }
+
     /// shared.ts withTitleKey: (`title_key`, `clean_name`) for an item's name and its year
     /// text (`item.year || item.releaseDate`). None: left to Node (see the module note).
     pub fn title_fields(&self, name: &str, year: &str) -> Option<(String, String)> {
@@ -808,14 +1009,14 @@ impl Rules {
     }
 }
 
-/// channelNames.ts buildPrefix: `^\s*(<spelling>)\s*[:|]\s*(.+)$`, longest spelling first.
-fn split_pattern(e: &Edits) -> String {
+/// channelNames.ts buildPrefix's aliases, in its order: (spelling, canonical name).
+fn channel_aliases(e: &Edits) -> Vec<(String, String)> {
     let removed: HashSet<String> = e
         .channels_remove
         .iter()
         .map(|s| js_trim(s).to_lowercase())
         .collect();
-    let mut aliases: Vec<String> = Vec::new();
+    let mut aliases: Vec<(String, String)> = Vec::new();
     for (canonical, list) in CHANNELS {
         if removed.contains(&canonical.to_lowercase()) {
             continue;
@@ -823,20 +1024,26 @@ fn split_pattern(e: &Edits) -> String {
         aliases.extend(
             list.iter()
                 .filter(|a| !removed.contains(**a))
-                .map(|a| a.to_string()),
+                .map(|a| (a.to_string(), canonical.to_string())),
         );
     }
     for name in &e.channels_add {
         let alias = collapse_ascii_spaces(&js_trim(name).to_lowercase());
-        if !alias.is_empty() && !aliases.contains(&alias) {
-            aliases.push(alias);
+        if !alias.is_empty() && !aliases.iter().any(|(a, _)| *a == alias) {
+            aliases.push((alias, js_trim(name).to_string()));
         }
     }
-    aliases.sort_by_key(|a| std::cmp::Reverse(js_len(a)));
-    let alternation = if aliases.is_empty() {
+    aliases
+}
+
+/// channelNames.ts buildPrefix: `^\s*(<spelling>)\s*[:|]\s*(.+)$`, longest spelling first.
+fn split_pattern(aliases: &[(String, String)]) -> String {
+    let mut spellings: Vec<&String> = aliases.iter().map(|(a, _)| a).collect();
+    spellings.sort_by_key(|a| std::cmp::Reverse(js_len(a)));
+    let alternation = if spellings.is_empty() {
         NEVER.to_string()
     } else {
-        aliases
+        spellings
             .iter()
             .map(|a| escape_js(a).replace(' ', r"\s+"))
             .collect::<Vec<_>>()
@@ -953,5 +1160,53 @@ mod tests {
         assert_eq!(Edits::from_stamp(&non_ascii), None);
         let rules = Rules::new(None);
         assert_eq!(rules.title_fields("Mi\u{17f}sion HD", ""), None);
+    }
+
+    #[test]
+    fn channels_and_languages_are_found_as_node_finds_them() {
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/rust/tests/cases/cards.json"
+        ))
+        .expect("recorded cases (npx tsx rust/tests/cases/gen-cards.ts)");
+        let all: Value = serde_json::from_str(&text).expect("cases JSON");
+        let (mut checked, mut left) = (0, 0);
+        for set in all["helpers"].as_array().expect("helpers") {
+            let edits = Edits::from_stamp(&set["edits"]).expect("edits apply");
+            let rules = Rules::new(edits.as_ref());
+            for case in set["names"].as_array().expect("names") {
+                let name = case[0].as_str().expect("name");
+                if !exact(name) {
+                    left += 1;
+                    continue;
+                }
+                let at = |i: usize| case[i].as_str().map(String::from);
+                let label = format!("{name:?} ({})", set["label"]);
+                assert_eq!(rules.channel_of(name), at(1), "channel_of {label}");
+                assert_eq!(
+                    rules.language_of_category(Some(name)),
+                    at(2),
+                    "language_of_category {label}"
+                );
+                assert_eq!(
+                    rules.audio_language_of(name, None),
+                    case[3].as_str().expect("audio"),
+                    "audio_language_of {label}"
+                );
+                assert_eq!(
+                    rules.audio_language_of("Some Movie", Some(name)),
+                    case[4].as_str().expect("audio of category"),
+                    "audio_language_of category {label}"
+                );
+                assert_eq!(
+                    rules.language_code_of_name(name),
+                    at(5),
+                    "language_code_of_name {label}"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 300, "only {checked} names checked");
+        assert!(left >= 1, "no name was left to Node");
     }
 }
