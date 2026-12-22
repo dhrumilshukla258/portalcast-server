@@ -13,6 +13,7 @@ const { initDB } = require("../src/db") as typeof import("../src/db");
 const { initialConfig } = require("../src/config/server") as typeof import("../src/config/server");
 const { httpClient } = require("../src/streaming/httpClient") as typeof import("../src/streaming/httpClient");
 const { StalkerAPI } = require("../src/providers/stalker") as typeof import("../src/providers/stalker");
+const { decryptSecret } = require("../src/auth/crypto") as typeof import("../src/auth/crypto");
 const { SystemConfig } = require("../src/models/SystemConfig") as typeof import("../src/models/SystemConfig");
 const { Token } = require("../src/models/Token") as typeof import("../src/models/Token");
 
@@ -36,7 +37,7 @@ httpClient.defaults.adapter = (async (config: any) => {
 async function written(token: string) {
   for (let i = 0; i < 200; i++) {
     const [row, note] = [await Token.findOne(), await SystemConfig.findByPk("stalker_session")];
-    if (row?.token === token && note) return;
+    if (row?.token === token && note && JSON.parse(decryptSecret((note.value as any).enc)).token === token) return;
     await new Promise((r) => setTimeout(r, 10));
   }
   assert.fail("the session was not stored");
@@ -72,6 +73,7 @@ test("after a day, and the portal has forgotten it: then a handshake", async () 
   shift += 24 * HOUR;
   forgotten = true;
   assert.deepEqual(await linkAfterRestart(), ["get_profile", "handshake", "get_profile", "create_link"]);
+  await written("the second"); // nothing of this test may arrive in the next one
 });
 
 test("the note is about another token: renewed first", async () => {
