@@ -88,6 +88,7 @@ mod provider_side;
 mod provider_stalker;
 mod provider_values;
 mod provider_wire;
+mod provider_xmltv;
 mod provider_xtream;
 mod route_gate;
 mod schema;

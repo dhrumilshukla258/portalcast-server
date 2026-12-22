@@ -1417,7 +1417,7 @@ fn zoned_time(text: &str) -> Option<i64> {
 }
 
 /// Days from 1970 to a day; a month or day out of its range counts on from there.
-fn days_to(year: i64, month: i64, day: i64) -> i64 {
+pub(crate) fn days_to(year: i64, month: i64, day: i64) -> i64 {
     let year = year + (month - 1).div_euclid(12);
     let month = (month - 1).rem_euclid(12) + 1;
     // Howard Hinnant's days-from-civil, for the first of the month.
