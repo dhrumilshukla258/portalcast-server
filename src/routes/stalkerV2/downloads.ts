@@ -13,7 +13,7 @@ import { serverManager } from "@/serverManager";
 import axios from "axios";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { ContentCache } from "@/models/ContentCache";
-import { stalkerApi } from "@/providers/stalker";
+import { addressAlone, stalkerApi } from "@/providers/stalker";
 import { Readable } from "stream";
 import { XtreamCache } from "@/models/XtreamCache";
 import { ContentOverride } from "@/models/ContentOverride";
@@ -116,7 +116,7 @@ export const downloadRoutes: ServerRoute[] = [
         if (provider instanceof RustProvider && isPortal() && (id || path)) {
           const isEpisode = isSeries === "1";
           // A link of before has ended since; the portal's own command has not.
-          const internalCmd = cmd && !/^https?:\/\//i.test(cmd) ? cmd : undefined;
+          const internalCmd = cmd && !/^https?:\/\//i.test(addressAlone(cmd)) ? cmd : undefined;
           const found = await portalFile(id ? { id, series: series || "0", isSeries: isEpisode, cmd: internalCmd } : { path });
           if (!found) return h.response({ error: "Failed to resolve stream link for download" }).code(404);
           // passThrough is missing in hapi's types: the file's own headers are not all wanted.
@@ -146,7 +146,7 @@ export const downloadRoutes: ServerRoute[] = [
             // by the time "download" is clicked. create_link needs an internal path/id, not
             // a stale external link, so only forward `cmd` here if it isn't one; otherwise
             // let the portal derive its own (fresh) cmd from `id`.
-            const internalCmd = cmd && !/^https?:\/\//i.test(cmd) ? cmd : undefined;
+            const internalCmd = cmd && !/^https?:\/\//i.test(addressAlone(cmd)) ? cmd : undefined;
 
             // Try download mode (download=1)
             let linkData: any;

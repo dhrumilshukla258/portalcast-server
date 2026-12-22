@@ -152,6 +152,20 @@ async function httpRequest<T = any>(
     });
 }
 
+/**
+ * A link's address alone. Some portals put a player's name before it ("ffmpeg http://…"): taken for an
+ * address so, a film would be taken for a channel's command, and asked for again. "http://localhost/…" is
+ * no address but such a command, and stays as it is.
+ */
+export const addressAlone = (cmd: string): string => cmd.replace(/^\s*[a-z]\w*\s+(?=https?:\/\/(?!localhost\b))/i, "");
+/** The same in a create_link's answer, for everybody who asks for links. */
+function withAddressAlone<T>(answer: T): T {
+  for (const place of [(answer as any)?.js, answer as any]) {
+    if (place && typeof place === "object" && typeof place.cmd === "string") place.cmd = addressAlone(place.cmd);
+  }
+  return answer;
+}
+
 /** The names of an answer's fields, for the log: never what is in them. */
 export function fieldsOf(answer: unknown): string {
   const names = (value: unknown) =>
@@ -1021,7 +1035,7 @@ export class StalkerAPI implements IProvider {
             const ttl = this.getCacheTTL(params.action);
             this.cache.set(cacheKey, response, ttl);
           }
-          return response;
+          return linkKind ? withAddressAlone(response) : response;
         } catch (error: any) {
           // It never went out, or signing in again for it failed: nothing to count here.
           if (error?.notSent || error?.signInPaused || error?.signInFailed) throw error;

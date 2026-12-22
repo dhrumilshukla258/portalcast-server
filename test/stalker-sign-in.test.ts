@@ -13,7 +13,7 @@ process.env.LOG_LEVEL = "fatal";
 process.env.API_RETRIES = "0";
 const { initialConfig } = require("../src/config/server") as typeof import("../src/config/server");
 const { httpClient } = require("../src/streaming/httpClient") as typeof import("../src/streaming/httpClient");
-const { fieldsOf, StalkerAPI, stalkerApi } = require("../src/providers/stalker") as typeof import("../src/providers/stalker");
+const { addressAlone, fieldsOf, StalkerAPI, stalkerApi } = require("../src/providers/stalker") as typeof import("../src/providers/stalker");
 const { cmdPlayerV2 } = require("../src/streaming/cmdPlayer") as typeof import("../src/streaming/cmdPlayer");
 const { inBackground, resetPortalPaceForTests } = require("../src/services/portalPace") as typeof import("../src/services/portalPace");
 const { isProviderDown } = require("../src/streaming/providerDown") as typeof import("../src/streaming/providerDown");
@@ -392,4 +392,14 @@ test("a dead session answered with a page near the end of its hour too: given up
   for (let i = 0; i < 3; i++) { await fails(link(1)); shift += 3 * MIN; }
   await link(1);
   assert.deepEqual(asked, ["get_profile", "get_profile", "get_profile", "handshake", "get_profile", "create_link"]);
+});
+
+test("a link is its address alone, without the player some portals put before it", async () => {
+  for (const [cmd, want] of [
+    ["http://cdn.invalid/1.mkv?a=b c", "http://cdn.invalid/1.mkv?a=b c"], ["ffmpeg http://cdn.invalid/1.mkv", "http://cdn.invalid/1.mkv"], [" ffrt3\thttps://cdn.invalid/1", "https://cdn.invalid/1"], ["Auto HTTP://cdn.invalid/1", "HTTP://cdn.invalid/1"],
+    ["ffrt http://localhost/ch/71_", "ffrt http://localhost/ch/71_"], ["ffrt http://localhosts.invalid/1", "http://localhosts.invalid/1"], ["ffmpeg /media/1.mpg", "ffmpeg /media/1.mpg"], ["/media/1.mpg", "/media/1.mpg"], ["two words http://cdn.invalid/1", "two words http://cdn.invalid/1"], ["", ""],
+  ]) assert.equal(addressAlone(cmd), want, cmd);
+  const film = await link(1);
+  assert.equal((film as any).js.cmd, "http://cdn.invalid/1.ts");
+  assert.equal((await api.getChannelLink("ffrt http://localhost/ch/71_") as any).js.cmd, "http://cdn.invalid/1.ts");
 });

@@ -124,7 +124,9 @@ Key features added in this branch:
 
 ## cmdPlayerV2 (`src/streaming/cmdPlayer.ts`)
 
-Resolves a Stalker `cmd` string (e.g. `ffmpeg http://...`) to a real stream URL by calling the portal's `get_link` action. Also handles catchup by passing `start_time` and `end_time` params.
+Every link a portal gives is its address alone: `StalkerAPI` takes off a player's name before it (`addressAlone`, "ffmpeg http://…"), so nobody else has to. `http://localhost/…` stays a command.
+
+Resolves a Stalker `cmd` string (e.g. `ffrt http://localhost/ch/71_`) to a real stream URL by calling the portal's `get_link` action. Also handles catchup by passing `start_time` and `end_time` params.
 
 ---
 
