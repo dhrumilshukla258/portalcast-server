@@ -62,7 +62,7 @@ const fn flag(key: &'static str, default: bool) -> Def {
     }
 }
 
-fn defs() -> [Def; 27] {
+fn defs() -> [Def; 32] {
     [
         Def {
             key: "trustedProxies",
@@ -106,6 +106,15 @@ fn defs() -> [Def; 27] {
         flag("jellyfinDirectStreams", true),
         flag("browserFallback", true),
         number("apiRetries", Some("API_RETRIES"), 3.0),
+        number("providerTimeoutMs", Some("PROVIDER_TIMEOUT"), 120_000.0),
+        number(
+            "portalBackgroundGapMs",
+            Some("PORTAL_BACKGROUND_GAP_MS"),
+            1000.0,
+        ),
+        number("cbFailureThreshold", Some("CB_FAILURE_THRESHOLD"), 5.0),
+        number("cbFailureWindowMs", Some("CB_FAILURE_WINDOW_MS"), 60_000.0),
+        number("cbCooldownMs", Some("CB_COOLDOWN_MS"), 30_000.0),
         number("apiTimeoutMs", Some("API_TIMEOUT"), 5000.0),
         Def {
             key: "allowDirectStreams",

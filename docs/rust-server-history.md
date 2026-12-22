@@ -764,3 +764,13 @@ requests.
 First real viewers on 4ff07f7 (2026-12-22, the owner on the mobile web app: Sports, a film, a series, live
 TV: all worked; no errors). `guide_made`: 10,171 channels, 287,317 programmes, 8.3 MB, 2.5 s for the
 first viewer; Rust now makes it ahead, a minute after the start and after each refresh.
+
+Steps 36 to 38 went to beta as abdaf9c (1750 rust-linux, 1747 linux-all). Working builds carry no debug
+information now: 219 MB written and 50 s instead of 458 MB and 74 s on the slower machine (one run each).
+
+## A Stalker client in Rust, switched off (step 39, 2026-12-22)
+
+Session, pace, pause after a 429, breaker, one sign-in for all that were refused together, shared equal
+requests, id ranges of profiles. It takes over the stored token, so neither the switch nor the way back
+needs a new sign-in. Recorded: 294 sequences with 1,345 requests of a stand-in portal, and 39 cases of raw
+bytes (gen-provider-stalker.ts, gen-provider-wire.ts). Nothing uses it yet.

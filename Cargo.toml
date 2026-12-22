@@ -69,9 +69,9 @@ debug = "line-tables-only"
 split-debuginfo = "packed"
 strip = true
 
-# Checks and tests: line numbers in panics, nothing more (less to write and link).
+# Checks and tests: no debug information. A failed test still names its line, and there is less to write
+# and link.
 [profile.dev]
-# None: a failed test still names its line, and each check writes much less to the build disk.
 debug = false
 
 [profile.dev.package."*"]
