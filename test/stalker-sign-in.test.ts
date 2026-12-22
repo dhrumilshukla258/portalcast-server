@@ -358,3 +358,38 @@ test("a dead session answered with a page: after three renewals a handshake; not
   await link(1);
   assert.equal(count("handshake"), 0, "the session of before goes on");
 });
+
+test("a forbidden channel in an older session, and a handshake without a token: the others play on", async () => {
+  await link(1);
+  shift += 6 * MIN;
+  asked = [];
+  portal = (action) => (action === "handshake" ? { body: { js: [] } } : action === "create_link" ? { status: 403 } : undefined);
+  await fails(link(2));
+  assert.deepEqual(asked, ["create_link", "handshake", "get_profile", "create_link"]);
+  portal = (action) => (action === "handshake" ? { body: { js: [] } } : undefined);
+  await link(3);
+  assert.equal(count("handshake"), 1);
+});
+
+test("a dead session, and a handshake without a token: nobody plays, and the portal is asked once", async () => {
+  await link(1);
+  shift += 6 * MIN;
+  asked = [];
+  portal = (action) => (action === "handshake" ? { body: { js: [] } } : { body: "Authorization failed." });
+  await fails(link(2));
+  await fails(link(3));
+  assert.deepEqual(asked, ["create_link", "handshake", "get_profile"]);
+});
+
+test("a dead session answered with a page near the end of its hour too: given up all the same", async () => {
+  await link(1);
+  shift += 56 * MIN;
+  let old = true;
+  portal = (action) => (action === "handshake" ? (old = false, undefined) : action === "get_profile" && old ? { status: 404 } : undefined);
+  await api.getToken(false); // renewed early: it still holds
+  shift += 5 * MIN;
+  asked = [];
+  for (let i = 0; i < 3; i++) { await fails(link(1)); shift += 3 * MIN; }
+  await link(1);
+  assert.deepEqual(asked, ["get_profile", "get_profile", "get_profile", "handshake", "get_profile", "create_link"]);
+});

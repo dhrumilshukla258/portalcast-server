@@ -566,7 +566,10 @@ export class StalkerAPI implements IProvider {
             if (!cachedToken) {
               // Tried again when the brake lets go. But some portals say no to a dead token with a page:
               // answered so a few times in a row, it is given up, and the next try is a handshake.
-              if (wasAnswered(refreshError) && ++this.unclearAnswers >= UNCLEAR_ANSWERS) this.lastKnown = null;
+              if (wasAnswered(refreshError) && ++this.unclearAnswers >= UNCLEAR_ANSWERS) {
+                this.lastKnown = null;
+                this.unfinished = null; // it may be this token
+              }
               throw refreshError;
             }
             // The session may be as good as before: it is renewed later, without a new one.
@@ -609,20 +612,22 @@ export class StalkerAPI implements IProvider {
       if (!response.js?.token) {
         logger.warn(`[StalkerAPI] The handshake's answer has no token. It has: ${fieldsOf(response)}`);
         const refused = new Error("Authentication failed - Invalid handshake response");
-        const known = this.knownToken(device);
-        if (!known) throw refused;
-        // The portal never refused the session there was: rather that one than none for everybody.
+        // The session there was, rather than none for everybody. It may be good: the portal never refused it,
+        // or only a question in it (a channel the account may not watch). The portal says which.
+        const before = this.knownToken(device) ?? this.replaced?.token;
+        if (!before) throw refused;
         try {
-          await this.__refreshToken(known, abort.signal);
+          await this.__refreshToken(before, abort.signal);
         } catch (err) {
           assertCurrent();
-          if (failureOf(err) !== "away") this.lastKnown = null;
+          // Without an answer it is asked for again next time, before a handshake.
+          this.lastKnown = failureOf(err) === "away" ? { token: before, device } : null;
           throw refused;
         }
         assertCurrent();
-        this.signedIn(known, device);
+        this.signedIn(before, device);
         this.signInFailed(refused); // no other handshake for a while
-        return known;
+        return before;
       }
       const newToken = response.js.token;
       this.random = response.js.random;
@@ -744,7 +749,7 @@ export class StalkerAPI implements IProvider {
     if (token && ttl) this.replaced = { token, until: monotonicMs() + ttl - Date.now() };
     this.isTakenSignIn = isTaken;
     this.cache.del("auth_token");
-    this.lastKnown = null; // refused
+    this.lastKnown = null; // refused, at least this question: a handshake comes first
     await this.getToken(true);
     return isTaken ? "taken" : "again";
   }
