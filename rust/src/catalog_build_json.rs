@@ -909,7 +909,6 @@ pub fn js_order(a: &[u8], b: &[u8]) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write as _;
 
     fn whole(text: &[u8]) -> Option<Vec<String>> {
         let mut out = Vec::new();

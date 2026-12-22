@@ -926,7 +926,7 @@ impl Library {
         };
         let none = || text_answer(ctx, StatusCode::NOT_FOUND, "No such subtitle");
         let is_whole = index >= 0.0 && index.fract() == 0.0;
-        let side = Some(index as usize).filter(|_| is_whole);
+        let side = is_whole.then_some(index as usize);
         let side = side.and_then(|i| sidecars.get(i)).filter(|s| !s.is_null());
         let Some(side) = side else {
             return none().await;
