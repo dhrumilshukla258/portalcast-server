@@ -968,3 +968,10 @@ place, Node's answer stamp: Rust counts it, Node drops its copies, takes it and 
 under a new version. Node refuses every write of these tables, by hooks on the models and a line in each writer in SQL, and
 asks Rust for what it needs. The switch stays off as a whole when anything would be left without a writer. Not
 compiled or run yet when this was written; the rehearsal of both programs follows.
+
+2026-12-22: Changed title words in any script are applied by Rust; until now a word outside ASCII left cleaning to Node, which
+the titles' hand-over does not allow. Node's patterns ignore case without the `u` flag: a letter is another's
+when both have the same upper case of one UTF-16 unit, and never an ASCII one's ("ß" is not "ẞ", "ı" is not "I", "İ" is not "i").
+The regex engine folds more, so each such letter becomes the set Node takes it for. All 1,118 sets were asked
+of Node 26.7 and are recorded with 1,130 names and 120 version labels with Turkish, Cyrillic, Greek and Arabic words. The rehearsal of the
+titles with both programs is written (`rust/tests/both/titles.test.mjs`). Not compiled or run yet when this was written.

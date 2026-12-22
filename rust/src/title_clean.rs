@@ -5,13 +5,13 @@
 //! The patterns are built as Node builds them, as JavaScript pattern text (the alternations are
 //! ordered by that text's length, which decides which alternative wins), then each is
 //! translated to this regex engine: JavaScript's `\s` (its own set of spaces), `\b` (ASCII
-//! words), `\d` (ASCII digits) and `.` (anything but a line terminator) spelled out. The word
-//! lists' changes (Admin, per portal) come from Node in the answer stamp (`titleWords`), the
-//! changes title cleaning uses at that moment.
+//! words), `\d` (ASCII digits), `.` (anything but a line terminator) and, beyond ASCII, which
+//! letters are the same in any case (`any_case`) spelled out. The word lists' changes (Admin, per
+//! portal) come from Node in the answer stamp (`titleWords`), the changes title cleaning uses at
+//! that moment.
 //!
 //! Left to Node (None): a name with a character this engine's case folding matches to an
-//! ASCII letter and JavaScript's does not (U+017F, U+212A), and changes with a word that is not
-//! ASCII (case folding beyond ASCII differs between the two).
+//! ASCII letter and JavaScript's does not (U+017F, U+212A).
 
 use crate::settings::js_trim;
 use regex::{Captures, Regex};
@@ -308,8 +308,8 @@ pub struct Edits {
 }
 
 impl Edits {
-    /// The stamp's `titleWords`: null is the defaults (Some(None)); None when it holds anything
-    /// this cannot apply exactly as Node does.
+    /// The stamp's `titleWords`: null is the defaults (Some(None)); None when it is not what
+    /// Node writes there.
     pub fn from_stamp(value: &Value) -> Option<Option<Edits>> {
         if value.is_null() {
             return Some(None);
@@ -321,7 +321,7 @@ impl Edits {
                 Some(v) => v
                     .as_array()?
                     .iter()
-                    .map(|w| w.as_str().filter(|s| s.is_ascii()).map(String::from))
+                    .map(|w| w.as_str().map(String::from))
                     .collect(),
             }
         };
@@ -331,8 +331,8 @@ impl Edits {
                 .as_array()?
                 .iter()
                 .map(|e| {
-                    let s = e.get("spelling")?.as_str().filter(|s| s.is_ascii())?;
-                    let l = e.get("language")?.as_str().filter(|s| s.is_ascii())?;
+                    let s = e.get("spelling")?.as_str()?;
+                    let l = e.get("language")?.as_str()?;
                     Some((s.to_string(), l.to_string()))
                 })
                 .collect::<Option<_>>()?,
@@ -367,8 +367,8 @@ fn is_js_space(c: char) -> bool {
     )
 }
 
-/// `s.replace(/\s+/g, " ")` for ASCII text.
-fn collapse_ascii_spaces(s: &str) -> String {
+/// `s.replace(/\s+/g, " ")`.
+fn collapse_spaces(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut in_space = false;
     for c in s.chars() {
@@ -435,7 +435,42 @@ fn alt(mut xs: Vec<String>) -> String {
     xs.join("|")
 }
 
-/// JavaScript pattern text (as titleClean.ts writes it) in this engine's syntax.
+/// What JavaScript compares a letter beyond ASCII by where case is ignored without the `u` flag: its upper case,
+/// or itself where that is several characters ("ß") or an ASCII letter ("ı").
+fn js_canonical(c: char) -> char {
+    if c > '\u{ffff}' {
+        return c; // two units to JavaScript, neither of which has a case
+    }
+    let mut upper = c.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(u), None) if !u.is_ascii() && u <= '\u{ffff}' => u,
+        _ => c,
+    }
+}
+
+/// The letters beyond ASCII that JavaScript takes for one another in any case, by `js_canonical`; not those that
+/// stand alone.
+static SAME_LETTERS: LazyLock<HashMap<char, String>> = LazyLock::new(|| {
+    let mut same: HashMap<char, String> = HashMap::new();
+    for c in '\u{80}'..='\u{ffff}' {
+        same.entry(js_canonical(c)).or_default().push(c);
+    }
+    same.retain(|_, letters| letters.chars().nth(1).is_some());
+    same.shrink_to_fit();
+    same
+});
+
+/// A character beyond ASCII of a pattern that ignores case, for this engine: its own case folding takes more letters
+/// for one another ("ß" and "ẞ", "ω" and the ohm sign) than JavaScript's.
+fn any_case(c: char) -> String {
+    match SAME_LETTERS.get(&js_canonical(c)) {
+        Some(letters) => format!("(?-i:[{letters}])"),
+        None => format!("(?-i:{c})"),
+    }
+}
+
+/// JavaScript pattern text (as titleClean.ts writes it) in this engine's syntax. A class ("[...]") of a pattern that
+/// ignores case may hold no letter beyond ASCII: none does.
 fn translate(js: &str, ignore_case: bool) -> String {
     let mut out = String::with_capacity(js.len() * 2);
     if ignore_case {
@@ -476,6 +511,7 @@ fn translate(js: &str, ignore_case: bool) -> String {
                 out.push(']');
             }
             '.' if !in_class => out.push_str(JS_DOT),
+            _ if ignore_case && !in_class && !c.is_ascii() => out.push_str(&any_case(c)),
             _ => out.push(c),
         }
     }
@@ -646,7 +682,7 @@ impl Rules {
             }
         }
         for (spelling, language) in &e.lang_add {
-            let s = collapse_ascii_spaces(&js_trim(spelling).to_lowercase());
+            let s = collapse_spaces(&js_trim(spelling).to_lowercase());
             let language = js_trim(language);
             if !s.is_empty() && !language.is_empty() {
                 if !spellings.contains(&s) {
@@ -675,7 +711,7 @@ impl Rules {
         let removed_channels: HashSet<String> = e
             .channels_remove
             .iter()
-            .map(|s| collapse_ascii_spaces(&lower_trim(s)))
+            .map(|s| collapse_spaces(&lower_trim(s)))
             .collect();
         let mut channel_prefixes: Vec<String> = Vec::new();
         for (base, rest) in CHANNEL_FAMILIES {
@@ -897,7 +933,7 @@ impl Rules {
         if self.strip_noise(title).is_empty() {
             return None;
         }
-        let key = collapse_ascii_spaces(&spelling.to_lowercase());
+        let key = collapse_spaces(&spelling.to_lowercase());
         Some(
             self.channel_canon
                 .get(&key)
@@ -1028,7 +1064,7 @@ fn channel_aliases(e: &Edits) -> Vec<(String, String)> {
         );
     }
     for name in &e.channels_add {
-        let alias = collapse_ascii_spaces(&js_trim(name).to_lowercase());
+        let alias = collapse_spaces(&js_trim(name).to_lowercase());
         if !alias.is_empty() && !aliases.iter().any(|(a, _)| *a == alias) {
             aliases.push((alias, js_trim(name).to_string()));
         }
@@ -1125,6 +1161,25 @@ mod tests {
     }
 
     #[test]
+    fn letters_are_the_same_in_any_case_where_they_are_to_node() {
+        let all = cases();
+        let letters = |key: &str| -> Vec<String> {
+            serde_json::from_value(all["letters"][key].clone()).expect("letters")
+        };
+        let (same, alone) = (letters("same"), letters("alone"));
+        assert!(same.len() > 1000 && alone.len() > 10);
+        for group in &same {
+            let first = group.chars().next().expect("a letter");
+            let found = SAME_LETTERS.get(&js_canonical(first));
+            assert_eq!(found, Some(group));
+        }
+        for letter in alone.iter().flat_map(|l| l.chars()) {
+            let found = SAME_LETTERS.get(&js_canonical(letter));
+            assert_eq!(found, None, "{letter:?}");
+        }
+    }
+
+    #[test]
     fn version_labels_are_made_as_node_makes_them() {
         let text = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1156,8 +1211,8 @@ mod tests {
     #[test]
     fn changes_this_cannot_apply_exactly_are_left_to_node() {
         assert_eq!(Edits::from_stamp(&Value::Null), Some(None));
-        let non_ascii = serde_json::json!({ "tags": { "add": ["dublé"] } });
-        assert_eq!(Edits::from_stamp(&non_ascii), None);
+        let not_a_word = serde_json::json!({ "tags": { "add": [7] } });
+        assert_eq!(Edits::from_stamp(&not_a_word), None);
         let rules = Rules::new(None);
         assert_eq!(rules.title_fields("Mi\u{17f}sion HD", ""), None);
     }
