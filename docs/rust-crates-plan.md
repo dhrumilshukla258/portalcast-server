@@ -65,7 +65,7 @@ Checked against the 135 commits since 2026-12-15: the median commit would compil
 of them (41 %) touched `base` or `net` and would gain little. So a type or helper goes down there only when two crates need
 it, and what still changes often stays above.
 
-The end-to-end tests are then the largest part of a small change's round. Next step after the split: cut `rust/tests/front.rs` by area.
+The end-to-end tests are cut by area (`rust/tests/front/`), so a small change runs only those that reach it.
 
 ## Order
 

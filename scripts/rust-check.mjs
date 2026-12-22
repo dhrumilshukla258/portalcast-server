@@ -11,7 +11,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { readAreas, WHOLE } from "./rust-areas.mjs";
+import { endToEnd, readAreas } from "./rust-areas.mjs";
 
 process.chdir(path.resolve(import.meta.dirname, ".."));
 const all = process.argv.includes("--all");
@@ -79,13 +79,23 @@ async function compile(args) {
 await step("layout", async () => ({ ok: await cargo(["fmt", "--all", "--check"]) }));
 
 let compiles = false;
-await step("lints", async () => {
-  // Without `-D warnings`: a warning must not look like an error of the compiler. It fails the check all the same.
-  const { ok, errors, lints } = await compile(["clippy", "--locked", "--workspace", "--all-targets", "--keep-going"]);
+// Without tests first: they switch on what only they may use (the feature `testing`), and the program must do without.
+await step("lints of the program alone", async () => {
+  const { ok, errors, lints } = await compile(["clippy", "--locked", "--keep-going"]);
   compiles = errors === 0 && (ok || lints > 0);
+  return verdict(ok, errors, lints);
+});
+if (compiles) await step("lints with the tests", async () => {
+  // Without `-D warnings`: a warning must not look like an error of the compiler. It fails the check all the same.
+  const { ok, errors, lints } = await compile(["clippy", "--locked", "--workspace", "--tests", "--keep-going"]);
+  compiles = errors === 0 && (ok || lints > 0);
+  return verdict(ok, errors, lints);
+});
+
+function verdict(ok, errors, lints) {
   const note = [errors && `${errors} compile error${errors > 1 ? "s" : ""}`, lints && `${lints} lint${lints > 1 ? "s" : ""}`].filter(Boolean).join(", ");
   return { ok: ok && errors === 0 && lints === 0, note };
-});
+}
 
 if (compiles) await step("tests", tests);
 else results.push("LEFT OUT tests: the code does not compile, no test was built or run");
@@ -109,12 +119,12 @@ async function tests() {
     // no earlier round: everything runs
   }
 
-  // Every test with its program. The end-to-end tests (rust/tests/front.rs) are one area of their own.
+  // Every test with its program. Each file of the end-to-end tests (rust/tests/front) is an area of its own.
   const known = []; // { name, area, program }
   for (const program of programs) {
     const list = (line) => {
       const name = /^(\S.*): test$/.exec(line)?.[1];
-      if (name) known.push({ name, area: program.whole ? WHOLE : name.split("::")[0], program });
+      if (name) known.push({ name, area: program.whole ? endToEnd(name.split("::")[0]) : name.split("::")[0], program });
     };
     if (!(await testProgram(program, ["--list", "--format", "terse"], list))) return { ok: false, note: `the tests of ${program.file} could not be listed` };
   }
@@ -122,13 +132,13 @@ async function tests() {
   const byArea = Map.groupBy(known, (t) => t.area);
   // A test in a place the sources do not explain has no key, so it always runs.
   const keyOf = (area) => {
-    const node = area === WHOLE ? WHOLE : `${area} tests`;
+    const node = area.endsWith(" (end to end)") ? area : `${area} tests`;
     return areas?.nodes.has(node) ? areas.keyOf(node) : undefined;
   };
   const keys = new Map([...byArea.keys()].map((area) => [area, keyOf(area)]));
   const isKnown = (area) => !all && keys.get(area) !== undefined && passed[area]?.includes(keys.get(area));
   const wanted = [...byArea.keys()].filter((area) => !isKnown(area)).sort();
-  if (wanted.length === 0) wanted.push(WHOLE); // never a round without a test: the program from outside
+  if (wanted.length === 0) wanted.push([...byArea.keys()].find((area) => area === endToEnd("start")) ?? byArea.keys().next().value); // never a round without a test: the program from outside
   const left = [...byArea.keys()].filter((area) => !wanted.includes(area)).sort();
   const chosen = wanted.flatMap((area) => byArea.get(area) ?? []);
   console.log(`\nTo run: ${chosen.length} of ${known.length} tests, in ${wanted.length} of ${byArea.size} areas${left.length ? `: ${wanted.join(" ")}` : ""}`);

@@ -19,8 +19,21 @@ const CASES = "rust/tests/cases";
 const COMMON = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/rust-areas.mjs", "scripts/rust-check.mjs"];
 /** How tests find their case files. */
 const FINDS_CASES = /\bCARGO_MANIFEST_DIR\b|\btesting\s*::\s*cases\b/;
-/** The end-to-end tests (rust/tests/front.rs) run the program itself, so they reach all it can do. */
-export const WHOLE = "front (end to end)";
+/** The end-to-end tests (rust/tests/front/*.rs) run the program itself. Each file is an area of its own, "door (end to end)". */
+export const endToEnd = (file) => `${file} (end to end)`;
+/**
+ * The program names everything, so what such a file reaches is written here: the areas its requests go to, with all that
+ * these reach, beside the start and the dispatch (DISPATCH). `null`, or no line: the whole program. `name*`: all that begin so.
+ */
+const END_TO_END = {
+  start: null,
+  door: ["access_log", "api", "body", "client_ip", "db", "engine_polling", "env_file", "hygiene", "live_connection", "route_gate", "schema", "secret", "security", "settings", "web_app"],
+  jobs: ["backup", "cleanup", "env_file", "home_facts", "integrity", "jobs", "online_lists", "poster_prefill", "schema", "sports", "sports_fetch"],
+  provider: ["provider_*"],
+  accounts: ["account", "accounts_write", "api", "auth", "google", "jellyfin", "mail", "route_gate", "schema", "secret", "security", "settings", "sign_in_page"],
+  pages: ["account", "auth", "catalog_groups", "catalog_route", "discover_route", "home_version", "route_gate", "schema", "title_details", "viewer", "viewer_writes"],
+};
+const DISPATCH = ["main", "front", "control"];
 
 const digest = (text) => createHash("sha256").update(text).digest("hex");
 
@@ -234,8 +247,13 @@ export function readAreas() {
   const mainFn = mainItems.find((i) => i.keyword === "fn" && i.name === "main");
   node("main::main", "main").text = main.code.slice(mainFn.from, mainFn.to);
   areas.get("main").items.set("main", "main::main");
-  const end = lex(read("rust/tests/front.rs"));
-  Object.assign(node(WHOLE, "main"), { text: end.code, strings: end.strings.map((s) => s.text), uses: new Set(["main::main"]) });
+  const shared = lex(read("rust/tests/front.rs"));
+  Object.assign(node("front.rs (end to end)", "main"), { text: shared.code, strings: shared.strings.map((s) => s.text) });
+  const wholes = [...shared.code.matchAll(/^\s*mod\s+(\w+)\s*;/gm)].map((m) => m[1]);
+  for (const file of wholes) {
+    const { code, strings } = lex(read(`rust/tests/front/${file}.rs`));
+    Object.assign(node(endToEnd(file), "main"), { text: code, strings: strings.map((s) => s.text), uses: new Set(["front.rs (end to end)", "main::main"]) });
+  }
 
   const whole = (area) => [...areas.get(area).items.values(), ...areas.get(area).impls.map((i) => i.id), `${area}::*`];
   /** The nodes a path from `area` leads to; empty when it is not ours. */
@@ -327,9 +345,26 @@ export function readAreas() {
   const common = digest([...rests, ...[...COMMON, ...crates.map((c) => `${CRATES}/${c}/Cargo.toml`)].map(digestOf)].join("\n"));
   const own = new Map([...nodes].map(([id, n]) => [id, digest([n.text.replace(/\s+/g, " "), ...n.strings, ...n.files.map((f) => `${f} ${digestOf(f)}`)].join("\n"))]));
 
+  // For the end-to-end tests with a list: the areas it names, whole.
+  const listed = new Map();
+  for (const file of wholes) {
+    if (!END_TO_END[file]) continue;
+    const allowed = new Set(DISPATCH);
+    for (const name of END_TO_END[file]) {
+      const found = name.endsWith("*") ? modules.filter((m) => m.startsWith(name.slice(0, -1))) : modules.filter((m) => m === name);
+      if (found.length === 0) throw new Error(`END_TO_END names ${name}, which is no module any more`);
+      for (const m of found) allowed.add(m);
+    }
+    listed.set(endToEnd(file), allowed);
+  }
   const reach = (id) => {
+    const allowed = listed.get(id);
     const seen = new Set([id]);
-    for (const n of seen) for (const next of nodes.get(n)?.uses ?? []) if (nodes.has(next)) seen.add(next);
+    if (allowed) for (const [n, { area }] of nodes) if (allowed.has(area) && !n.endsWith(" tests") && !n.endsWith(" (end to end)")) seen.add(n);
+    for (const n of seen) {
+      const stops = allowed && DISPATCH.includes(nodes.get(n).area);
+      for (const next of nodes.get(n).uses) if (nodes.has(next) && !(stops && !allowed.has(nodes.get(next).area) && !next.endsWith(" (end to end)"))) seen.add(next);
+    }
     return seen;
   };
   // Without the names: a moved item is the same code (`impl`s are named by their place).
@@ -340,9 +375,9 @@ export function readAreas() {
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   process.chdir(path.resolve(import.meta.dirname, ".."));
   const { modules, nodes, reach, unclaimed } = readAreas();
-  const tested = modules.map((m) => `${m} tests`).filter((id) => nodes.has(id));
+  const tested = [...modules.map((m) => `${m} tests`), ...nodes.keys()].filter((id, i, ids) => nodes.has(id) && (/ tests$/.test(id) || (/ \(end to end\)$/.test(id) && id !== "front.rs (end to end)")) && ids.indexOf(id) === i);
   const reached = new Map(tested.map((id) => [id, new Set([...reach(id)].map((n) => nodes.get(n).area))]));
-  const users = (area) => tested.filter((id) => reached.get(id).has(area)).map((id) => id.slice(0, -" tests".length));
+  const users = (area) => tested.filter((id) => reached.get(id).has(area)).map((id) => id.replace(/ tests$/, ""));
   const asked = process.argv.slice(2);
   for (const area of asked.length ? asked : [...modules].sort((a, b) => users(b).length - users(a).length)) {
     const list = users(area);
