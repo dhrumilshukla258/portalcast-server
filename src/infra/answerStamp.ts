@@ -34,6 +34,8 @@ export interface AnswerStamp {
   homeParts: HomeStampParts | null;
   /** Where images are fetched from (infra/upstreamGuard.ts). */
   upstream: ReturnType<typeof upstreamFacts>;
+  /** The portal's path, which its logo paths begin with (providers/portalAssets.ts channelLogoPath). */
+  contextPath: string;
 }
 
 /** The stamp now, as httpCaching.ts computes it. */
@@ -41,7 +43,7 @@ export async function currentAnswerStamp(): Promise<AnswerStamp> {
   const catalogVersion = await catalogAnswerVersion().catch(() => null);
   const homeVersion = catalogVersion ? await homeAnswerVersion(catalogVersion, undefined).catch(() => null) : null;
   const viewers = catalogVersion && homeVersion ? await homeAnswerParts(catalogVersion).catch(() => null) : null;
-  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal(), channelGroups: initialConfig.groups ?? [], titleWords: currentTitleWordEdits(), ...channelStampState(), homeParts: await homeStampParts().catch(() => null), upstream: upstreamFacts() };
+  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal(), channelGroups: initialConfig.groups ?? [], titleWords: currentTitleWordEdits(), ...channelStampState(), homeParts: await homeStampParts().catch(() => null), upstream: upstreamFacts(), contextPath: initialConfig.contextPath ?? "" };
 }
 
 let sent = "";

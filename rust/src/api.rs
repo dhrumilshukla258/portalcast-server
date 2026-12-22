@@ -48,6 +48,9 @@ pub struct Stamp {
     /// The provider's address as images are fetched from it (upstream.rs); None from a Node that
     /// does not send it: images stay with Node.
     pub upstream: Option<std::sync::Arc<crate::upstream::Facts>>,
+    /// The portal's path (config/server.ts contextPath); None from a Node that does not send it: the
+    /// channel list stays with Node.
+    pub context_path: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -99,6 +102,7 @@ impl Stamp {
                         .map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
                         .collect()
                 }),
+            context_path: text("contextPath"),
             upstream: value
                 .get("upstream")
                 .and_then(crate::upstream::Facts::from_json)

@@ -18,7 +18,7 @@ use crate::body::{self, Body, BoxError};
 use crate::web_app::{EXPOSED, Encoding, MIN_COMPRESS, accept_encoding, compress};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
-use hyper::body::{Body as _, Frame, SizeHint};
+use hyper::body::{Frame, SizeHint};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Response, StatusCode};
 use regex::Regex;

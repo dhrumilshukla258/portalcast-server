@@ -621,3 +621,14 @@ provider's, and the provider's connection closes when the app leaves. On purpose
 provider headers go on (hapi passed all of them), video is never gzipped, and Rust gives up after 10
 minutes without a first byte or 15 of silence. Recorded: 185 requests through Node's routes
 (gen-stream-relay.ts). Estimated 200-250 KB per stream. The live routes follow separately.
+
+Relays: kiln 1561, all 185 replays right at the first run (lints only). Pictures and links went to beta
+as ae52764 (1559 rust-linux, 1544 linux).
+
+## The Live TV list in Rust (step 29, 2026-12-22)
+
+Made from the channel tables; no message from Node is needed for a change (SQLite's data_version, then
+count, latest change and row ids of four tables). Links are made here, one set per viewer and network,
+and used again for 4 hours; Node shared one set between networks. Names sort by a table recorded from
+localeCompare, checked on 10,171 real names. Recorded: 96 whole answers and 13 left to Node
+(gen-channel-list.ts). Rust logs what it holds once an hour (`held`).

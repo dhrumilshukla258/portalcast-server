@@ -103,6 +103,8 @@ struct State {
     images: Arc<crate::image_relay::Images>,
     /// Films, episodes and parts of streams (stream_relay.rs); None: left to Node.
     relays: Option<crate::stream_relay::Relays>,
+    /// The Live TV list (channel_list.rs); None: left to Node.
+    channels: Option<Arc<crate::channel_list::Channels>>,
     /// What the relays report to Node (stream_events.rs).
     events: Arc<crate::stream_events::StreamEvents>,
 }
@@ -259,13 +261,34 @@ async fn serve() -> ExitCode {
         calls,
         images,
         relays,
+        channels: (!left_to_node("channels")).then(|| {
+            Arc::new(crate::channel_list::Channels::new(
+                crate::db::database_path(),
+            ))
+        }),
         events: events.clone(),
     });
+    let channels = state.channels.clone();
     tokio::spawn(async move {
-        loop {
+        for sweep in 1_u64.. {
             tokio::time::sleep(crate::stream_tokens::SWEEP_EVERY).await;
             tokens.sweep(crate::time::now_ms());
             events.sweep(crate::time::now_ms());
+            // Once an hour.
+            if sweep.is_multiple_of(6) {
+                let links = tokens.counts();
+                let list = channels.as_ref().map(|c| c.counts());
+                log(serde_json::json!({
+                    "event": "held",
+                    "links": links.tokens,
+                    "ended": links.ended,
+                    "reusable": links.stable,
+                    "details": links.metas,
+                    "channels": list.as_ref().map(|l| l.channels),
+                    "channel_bytes": list.as_ref().map(|l| l.list_bytes + l.sent_bytes),
+                    "channel_sets": list.as_ref().map(|l| l.sets),
+                }));
+            }
         }
     });
     follow_catalog(
@@ -969,6 +992,28 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             Err(reason) => state.counts.left("relays", reason),
         }
     }
+    if let (Some(channels), Some(Decision::Allowed { user }), Some(seen)) =
+        (&state.channels, &access, &seen)
+        && gate == Gate::Pass
+        && crate::channel_list::is_asked(&parts.method, parts.uri.path())
+    {
+        let started = std::time::Instant::now();
+        match channels_answer(&parts, state, channels, peer, user, seen).await {
+            Ok(response) => {
+                let took = started.elapsed().as_millis();
+                state.access_log.line(format!(
+                    "{peer}: {} {}{} --> {} ({took} ms)",
+                    parts.method,
+                    parts.uri.path(),
+                    logged_query(parts.uri.query()),
+                    response.status().as_u16(),
+                ));
+                state.counts.answered("channels", took);
+                return response;
+            }
+            Err(reason) => state.counts.left("channels", reason),
+        }
+    }
     let guide = crate::guide::Asked::read(&parts.method, parts.uri.path(), parts.uri.query())
         .filter(|_| matches!(access, Some(Decision::Allowed { .. })));
     if let (Some(asked), Some(user)) = (guide, signed_in_as) {
@@ -1297,6 +1342,56 @@ async fn sports_answer(
             .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
     }
     Some(response)
+}
+
+/// The Live TV list, made on a blocking thread. Err: why it is left to Node.
+async fn channels_answer(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    channels: &Arc<crate::channel_list::Channels>,
+    peer: IpAddr,
+    user: &serde_json::Value,
+    seen: &Seen,
+) -> Result<Response<Body>, &'static str> {
+    let id = user.get("userId").and_then(serde_json::Value::as_i64);
+    let id = id.ok_or("odd_value")?.to_string();
+    let viewer = crate::channel_list::viewer_label(user).ok_or("odd_value")?;
+    let stamp = state.stamps.get().ok_or("no_stamp")?.for_viewer(Some(&id));
+    let secret = state.secret.get().ok_or("no_secret")?.clone();
+    let settings = state.security.settings();
+    let origin = crate::catalog_route::origin(settings.text("publicBaseUrl"), &parts.headers)
+        .ok_or("odd_header")?;
+    let image_cache = settings.number("imageCacheGb") > 0.0;
+    let proto = parts
+        .headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    let secure = state.security.secure_request(&peer.to_string(), proto);
+    let (method, headers) = (parts.method.clone(), parts.headers.clone());
+    let (channels, tokens, ip) = (channels.clone(), state.tokens.clone(), seen.ip.clone());
+    tokio::task::spawn_blocking(move || {
+        let ctx = crate::channel_list::Ctx {
+            viewer: &viewer,
+            ip: &ip,
+            origin: &origin,
+            secret: &secret,
+            image_cache,
+            is_portal: stamp.is_portal.ok_or("no_stamp")?,
+            context_path: stamp.context_path.as_deref().ok_or("no_stamp")?,
+            groups: stamp.channel_groups.as_deref().ok_or("no_stamp")?,
+            upstream: stamp.upstream.as_deref().ok_or("no_stamp")?,
+            links_work: tokens.node_takes_part(),
+            now_ms: crate::time::now_ms(),
+        };
+        let request = crate::api::Asked {
+            method: &method,
+            headers: &headers,
+            secure,
+        };
+        channels.answer(&request, Some(&stamp), &ctx, &tokens)
+    })
+    .await
+    .map_err(|_| "failed")?
 }
 
 /// The TV guide's answer, made on a blocking thread and a connection of its own: a new guide takes

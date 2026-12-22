@@ -478,8 +478,6 @@ pub struct Got {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: Reading,
-    /// The checked address it came from.
-    pub peer: IpAddr,
 }
 
 /// How a request on one connection went wrong.
@@ -570,7 +568,6 @@ impl Upstream {
         key: Key,
         turn: Turn,
     ) -> Got {
-        let peer = connection.peer;
         let (parts, incoming) = response.into_parts();
         let mut body = Reading {
             incoming,
@@ -591,7 +588,6 @@ impl Upstream {
             status: parts.status,
             headers: parts.headers,
             body,
-            peer,
         }
     }
 

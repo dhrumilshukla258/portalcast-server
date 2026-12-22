@@ -502,6 +502,11 @@ impl StreamTokens {
         }
     }
 
+    /// Node takes part: it plays a link made here.
+    pub fn node_takes_part(&self) -> bool {
+        self.node_takes_part.load(Ordering::Acquire)
+    }
+
     pub fn counts(&self) -> Counts {
         let held = self.held();
         Counts {

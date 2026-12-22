@@ -958,7 +958,7 @@ mod tests {
                         secure: false,
                     },
                     path,
-                    query: Some(&*query).filter(|_| case["how"] != "none"),
+                    query: (case["how"] != "none").then_some(&*query),
                     peer: "127.0.0.1",
                     ip: "127.0.0.1",
                     agent: None,

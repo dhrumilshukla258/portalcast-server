@@ -17,6 +17,8 @@ mod catalog_groups;
 mod catalog_page;
 mod catalog_route;
 mod catalog_search;
+mod channel_list;
+mod channel_order;
 mod client_ip;
 mod control;
 mod crypto;
