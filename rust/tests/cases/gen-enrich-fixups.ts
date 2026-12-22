@@ -5,6 +5,7 @@
 // rust/src/enrich_fixups.rs and match_fix.rs take the same steps: they may ask nothing else, and must leave the
 // same rows. Which copy of a title is shown is chosen after each step, as at the end of a pass.
 // Not recorded: TMDB away in the middle of an IMDb job, where the cursor stands elsewhere on purpose (match_fix.rs).
+// Nor is a title in no list whose year is looked at: Node takes its poster and description (enrich_fixups.rs).
 // Nothing leaves this process, and time passes only in the pauses of src/content.
 // Run: npx tsx rust/tests/cases/gen-enrich-fixups.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
@@ -210,7 +211,7 @@ const SCENARIOS: Scenario[] = [
     genres: [["movie", "1"], ["movie", "2"], ["series", "1"]],
     cache: {
       vod_streams_1: [
-        { stream_id: 1, name: "Copper Moon 1973", year: "1973", stream_icon: "http://portal.invalid/1.jpg", genres_str: "Drama", plot: "The portal's." }, { stream_id: 2, year: "2009-05-01" }, { stream_id: 3, year: "", genres_str: "", genre: "Drama", country: "India", stream_icon: "http://portal.invalid/3.jpg" }, { stream_id: 6, year: 1981 },
+        { stream_id: 1, name: "Copper Moon 1973", year: "1973", stream_icon: "http://portal.invalid/1.jpg", genres_str: "Drama", plot: "The portal's." }, { stream_id: 2, year: "2009-05-01" }, { stream_id: 3, year: "", genres_str: "", genre: "Drama", country: "India", stream_icon: "http://portal.invalid/3.jpg" }, { stream_id: 6, year: 1981 }, { stream_id: 8 },
       ],
       vod_streams_2: [{ stream_id: 1, name: "Copper Moon 1973", releaseDate: "1974-01-01", cover: "http://portal.invalid/1b.jpg", description: "The other list's." }], series_list_1: [{ series_id: 1, releasedate: "about 1999" }],
       tmdb_movie_1: OLD_KEPT, tmdb_movie_3: OLD_KEPT, tmdb_movie_6: OLD_KEPT,

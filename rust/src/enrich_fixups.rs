@@ -25,11 +25,14 @@
 //! - A title TMDB still has not keeps all it has (`retry-unmatched`, `reclean-channels`). Node's re-clean
 //!   takes its description, and what TVmaze gave it.
 //! - A title that is matched at last keeps its own description where TMDB has none.
+//! - A step more than a few titles of had no answer is not done (match_fix.rs `is_finished`), nor is the year
+//!   fix while a title is in no list. Node takes that title's poster and description.
 //! - Only what differs is written.
 
 use crate::catalog_page::Kind;
 use crate::enrich_run::{
-    Match, Run, THROTTLE_MS, Trouble, by_id, by_name, get_config, in_turns, kept_key, set_config,
+    LOCAL_CATEGORY, Match, Run, THROTTLE_MS, Trouble, by_id, by_name, get_config, kept_key,
+    set_config,
 };
 use crate::enrich_sources::Web;
 use crate::js_json::{JsObject, restringify};
@@ -57,6 +60,7 @@ use serde_json::{Value, json};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 // ── the steps ──────────────────────────────────────────────────────────────────
 
@@ -212,11 +216,35 @@ async fn take<W: Web>(
 
 // ── groups and shown names ─────────────────────────────────────────────────────
 
-/// A title's new group and shown name, and what it was read as.
+/// Titles written in one transaction, and the pause for others to write in between.
+const AT_ONCE: usize = 500;
+const PAUSE: Duration = Duration::from_millis(20);
+
+/// Writes `rows` some at a time, each time with the merges as they are then: a title the admin merges in
+/// between would else be put back into the group it was read for.
+fn in_batches<T>(
+    c: &mut Connection,
+    rows: &[T],
+    mut write: impl FnMut(&Connection, &Merges, &T) -> rusqlite::Result<()>,
+) -> rusqlite::Result<()> {
+    for (i, some) in rows.chunks(AT_ONCE).enumerate() {
+        if i > 0 {
+            std::thread::sleep(PAUSE);
+        }
+        let t = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let merges = Merges::read(&t)?;
+        for row in some {
+            write(&t, &merges, row)?;
+        }
+        t.commit()?;
+    }
+    Ok(())
+}
+
+/// A title whose group or shown name is not today's.
 struct Regrouped {
     row: Row,
     old_group: Option<String>,
-    group: String,
     shown: String,
 }
 
@@ -227,54 +255,72 @@ struct Regrouped {
 pub fn regroup(
     c: &mut Connection,
     rules: &Rules,
-    merges: &Merges,
     also: Option<&Regex>,
     now: u64,
 ) -> rusqlite::Result<usize> {
-    let mut changes: Vec<Regrouped> = Vec::new();
-    {
-        let mut read = c.prepare(&format!(
-            "SELECT {ROW}, m.groupKey, m.trimmedName FROM content_meta m"
-        ))?;
-        let mut found = read.query([])?;
-        while let Some(r) = found.next()? {
-            let row = Row::read(r)?;
-            let old_group: Option<String> = r.get(6)?;
-            let old = r.get::<_, Option<String>>(7)?.unwrap_or_default();
-            let kind = kind_word(row.kind);
-            let group = group_of(rules, merges, &row, row.tmdb_id);
-            let (Some(group), Some(fresh)) = (group, display_name_of(rules, kind, &row.name))
-            else {
-                continue;
-            };
-            let is_renamed = (row.kind == Kind::Series && season_base(rules, &row.name).is_some())
-                || rules.channel_of(&row.name).is_some()
-                || len16(&fresh) > len16(&old)
-                || also.is_some_and(|re| re.is_match(&row.name));
-            let shown = if is_renamed { fresh } else { old.clone() };
-            if old_group.as_deref() != Some(group.as_str()) || shown != old {
-                changes.push(Regrouped {
-                    row,
-                    old_group,
-                    group,
-                    shown,
-                });
-            }
+    let changes = to_regroup(c, rules, also)?;
+    write_groups(c, rules, &changes, now)
+}
+
+fn to_regroup(
+    c: &Connection,
+    rules: &Rules,
+    also: Option<&Regex>,
+) -> rusqlite::Result<Vec<Regrouped>> {
+    let merges = Merges::read(c)?;
+    let mut changes = Vec::new();
+    let mut read = c.prepare(&format!(
+        "SELECT {ROW}, m.groupKey, m.trimmedName FROM content_meta m"
+    ))?;
+    let mut found = read.query([])?;
+    while let Some(r) = found.next()? {
+        let row = Row::read(r)?;
+        let old_group: Option<String> = r.get(6)?;
+        let old = r.get::<_, Option<String>>(7)?.unwrap_or_default();
+        let group = group_of(rules, &merges, &row, row.tmdb_id);
+        let fresh = display_name_of(rules, kind_word(row.kind), &row.name);
+        let (Some(group), Some(fresh)) = (group, fresh) else {
+            continue;
+        };
+        let is_renamed = (row.kind == Kind::Series && season_base(rules, &row.name).is_some())
+            || rules.channel_of(&row.name).is_some()
+            || len16(&fresh) > len16(&old)
+            || also.is_some_and(|re| re.is_match(&row.name));
+        let is_new_name = is_renamed && fresh != old;
+        if is_new_name || old_group.as_deref() != Some(group.as_str()) {
+            changes.push(Regrouped {
+                row,
+                old_group,
+                shown: if is_renamed { fresh } else { old },
+            });
         }
     }
+    Ok(changes)
+}
+
+fn write_groups(
+    c: &mut Connection,
+    rules: &Rules,
+    changes: &[Regrouped],
+    now: u64,
+) -> rusqlite::Result<usize> {
     let date = sequelize_date(now);
     let mut written = 0;
     // Matched, merged or renamed since it was read: that was by the same rules.
-    in_turns(c, &changes, |t, change| {
+    in_batches(c, changes, |t, merges, change| {
         let row = &change.row;
+        let Some(group) = group_of(rules, merges, row, row.tmdb_id) else {
+            return Ok(());
+        };
         written += t
             .prepare_cached(
                 "UPDATE content_meta SET groupKey = ?2, trimmedName = ?3, updatedAt = ?4
-                 WHERE id = ?1 AND groupKey IS ?5 AND tmdbId IS ?6 AND name = ?7 AND IFNULL(year, '') = ?8",
+                 WHERE id = ?1 AND groupKey IS ?5 AND tmdbId IS ?6 AND name = ?7 AND IFNULL(year, '') = ?8
+                     AND (groupKey IS NOT ?2 OR IFNULL(trimmedName, '') != ?3)",
             )?
             .execute(params![
                 row.id,
-                change.group,
+                group,
                 change.shown,
                 date,
                 change.old_group,
@@ -310,10 +356,7 @@ async fn regroup_all<W: Web>(x: &Run<'_, W>, also: Option<&str>) -> Result<usize
     let also = also.map(|js| compile(js, true));
     let changed = patiently(x, || {
         let now = x.web.now_ms();
-        x.with_db(|c| {
-            let merges = Merges::read(c)?;
-            regroup(c, x.rules, &merges, also.as_ref(), now)
-        })
+        x.with_db(|c| regroup(c, x.rules, also.as_ref(), now))
     })
     .await?;
     show_the_best(x).await?;
@@ -965,7 +1008,8 @@ fn portal_year(item: &str) -> Option<i64> {
 
 /// metaEnrichment.ts fixYearMismatches: titles whose name has a year more than one from the matched title's,
 /// unless the provider's own year agrees with the match: the number in the name is something else then.
-/// They are searched again by today's rules; one TMDB does not have is as its list has it.
+/// They are searched again by today's rules; one TMDB does not have is as its list has it. Without its entry a
+/// title stays as it is and the step open: its list is missing, or the title is about to be hidden.
 async fn fix_years<W: Web>(x: &Run<'_, W>) -> Result<bool, Trouble> {
     let mut suspects: Vec<(Row, i64, i64)> = Vec::new();
     let matched = x.with_db(|c| rows(c, &format!("m.tmdbId IS NOT NULL AND {FREE}"), []))?;
@@ -982,12 +1026,17 @@ async fn fix_years<W: Web>(x: &Run<'_, W>) -> Result<bool, Trouble> {
     let titles: Vec<Row> = suspects.iter().map(|(row, ..)| row.clone()).collect();
     let items = items_anywhere(x, &titles)?;
     let mut pass = Pass::new("year fix");
-    let (mut rematched, mut cleared) = (0, 0);
+    let (mut rematched, mut cleared, mut unlisted) = (0, 0, 0);
     for (row, named, year) in &suspects {
         if pass.asks.is_stopped() {
             break;
         }
         let item = items.get(&row.id);
+        // My Library's titles are in no list, ever.
+        if item.is_none() && row.category.as_deref() != Some(LOCAL_CATEGORY) {
+            unlisted += 1;
+            continue;
+        }
         let agrees = item.and_then(|item| portal_year(item));
         if agrees.is_some_and(|y| (y - year).abs() <= 1) {
             continue;
@@ -1000,9 +1049,9 @@ async fn fix_years<W: Web>(x: &Run<'_, W>) -> Result<bool, Trouble> {
         }
     }
     crate::front::log(json!({
-        "event": "year_mismatches_fixed", "of": suspects.len(), "matched": rematched, "cleared": cleared, "odd": pass.odd
+        "event": "year_mismatches_fixed", "of": suspects.len(), "matched": rematched, "cleared": cleared, "unlisted": unlisted, "odd": pass.odd
     }));
-    Ok(pass.is_finished(x).await)
+    Ok(unlisted == 0 && pass.is_finished(x).await)
 }
 
 /// Whether TMDB has the title; None: it stays as it was.
@@ -1017,6 +1066,10 @@ async fn fix_year<W: Web>(
     let Some(answer) = pass.ask(x, row, year, None).await? else {
         return Ok(None);
     };
+    if item.is_none() && answer == Match::None {
+        // Nothing to put in place of what it has.
+        return Ok(None);
+    }
     // Not the stored poster: that is the wrong title's.
     let mut basis = said.basis(&NO_OWN);
     basis.year = year;
@@ -1074,8 +1127,8 @@ async fn search_again<W: Web>(x: &Run<'_, W>, pass: &mut Pass, row: &Row) -> Res
 struct Recleaned {
     row: Row,
     shown: String,
-    /// Of a title without a match: its name makes the group.
-    group: Option<String>,
+    /// Without a match its name makes the group.
+    is_matched: bool,
 }
 
 /// metaEnrichment.ts recleanChannelNames: names with a channel in front get their shown name and group
@@ -1086,7 +1139,6 @@ async fn reclean_channels<W: Web>(x: &Run<'_, W>) -> Result<bool, Trouble> {
     let mut searched: Vec<Row> = Vec::new();
     let mut odd = 0;
     x.with_db(|c| {
-        let merges = Merges::read(c)?;
         let mut read = c.prepare(&format!(
             "SELECT {ROW}, m.trimmedName, {FREE} FROM content_meta m"
         ))?;
@@ -1107,17 +1159,16 @@ async fn reclean_channels<W: Web>(x: &Run<'_, W>) -> Result<bool, Trouble> {
             if has_channel && !is_matched && is_free {
                 searched.push(row.clone());
             }
-            let group = if is_matched {
-                None
-            } else {
-                group_of(x.rules, &merges, &row, None)
-            };
-            renamed.push(Recleaned { row, shown, group });
+            renamed.push(Recleaned {
+                row,
+                shown,
+                is_matched,
+            });
         }
         Ok(())
     })?;
     let now = x.web.now_ms();
-    patiently(x, || x.with_db(|c| write_names(c, &renamed, now))).await?;
+    patiently(x, || x.with_db(|c| write_names(c, x.rules, &renamed, now))).await?;
     let mut pass = Pass::new("channel names re-cleaned");
     pass.odd = odd;
     let mut matched = 0;
@@ -1136,9 +1187,19 @@ async fn reclean_channels<W: Web>(x: &Run<'_, W>) -> Result<bool, Trouble> {
     Ok(pass.is_finished(x).await)
 }
 
-fn write_names(c: &mut Connection, renamed: &[Recleaned], now: u64) -> rusqlite::Result<()> {
+fn write_names(
+    c: &mut Connection,
+    rules: &Rules,
+    renamed: &[Recleaned],
+    now: u64,
+) -> rusqlite::Result<()> {
     let date = sequelize_date(now);
-    in_turns(c, renamed, |t, one| {
+    in_batches(c, renamed, |t, merges, one| {
+        let group = if one.is_matched {
+            None
+        } else {
+            group_of(rules, merges, &one.row, None)
+        };
         t.prepare_cached(
             "UPDATE content_meta SET trimmedName = ?2, groupKey = IFNULL(?3, groupKey), updatedAt = ?4
              WHERE id = ?1 AND tmdbId IS ?5 AND name = ?6
@@ -1147,7 +1208,7 @@ fn write_names(c: &mut Connection, renamed: &[Recleaned], now: u64) -> rusqlite:
         .execute(params![
             one.row.id,
             one.shown,
-            one.group,
+            group,
             date,
             one.row.tmdb_id,
             one.row.name
@@ -1587,6 +1648,15 @@ pub(crate) mod tests {
         titles
     }
 
+    static ONE_LIST: LazyLock<Value> =
+        LazyLock::new(|| json!({ "id": "1_movie_1", "type": "movie", "profileId": 1 }));
+
+    /// The entries of those of `wanting(n)` whose year is looked at.
+    fn listed(n: usize) -> String {
+        let entry = |i: usize| json!({ "stream_id": format!("2{i}"), "plot": "The list's." });
+        Value::Array((0..n).map(entry).collect()).to_string()
+    }
+
     #[tokio::test]
     async fn a_step_without_answers_is_not_done_and_takes_nothing() {
         let rules = Rules::new(None);
@@ -1601,10 +1671,13 @@ pub(crate) mod tests {
         ];
         // Fewer titles than end a pass, and more.
         for n in [2, NO_ANSWER_LIMIT as usize + 2] {
-            let kept = json!([{ "key": "tmdb_movie_30", "value": "{\"_not_found\":true}", "expiresAt": BEFORE }]);
+            let kept = json!([
+                { "key": "tmdb_movie_30", "value": "{\"_not_found\":true}", "expiresAt": BEFORE },
+                { "key": "vod_streams_1", "value": listed(n), "expiresAt": BEFORE },
+            ]);
             let db = database(&json!({
                 "content_meta": wanting(n), "xtream_cache": kept, "system_config": steps_but(&asking),
-                "content_genres": [{ "contentId": "movie_30", "value": "Drama" }],
+                "content_genres": [{ "contentId": "movie_30", "value": "Drama" }], "genres": [ONE_LIST.clone()],
             }));
             let before = dump(&db);
             let web = Stand::new(NOW, &[], Some(away()));
@@ -1627,12 +1700,91 @@ pub(crate) mod tests {
                     assert_eq!(was.get(column), is.get(column), "{} {column}", was["id"]);
                 }
             }
-            // Only refused, one by one: the steps are done, and do not come again every day.
+            // TMDB answers, only not for these. A few refused one by one do not bring a step back every day;
+            // more than a few are not refused but unanswered.
             let alive = vec![json!({ "ask": "/configuration", "json": { "images": {} } }); 30];
-            let web = Stand::new(NOW, &alive, Some(json!({ "status": 500 })));
+            let web = Stand::new(NOW, &alive, Some(json!({ "status": 429 })));
             let told = fixups(&run(&web, &db, &rules), &secret).await.unwrap();
-            assert_eq!((told.done, told.unfinished.len()), (asking.len(), 0));
+            if n == 2 {
+                assert_eq!((told.done, told.unfinished.len()), (asking.len(), 0));
+            } else {
+                assert_eq!((told.done, told.unfinished), (0, asking.to_vec()));
+            }
         }
+    }
+
+    #[tokio::test]
+    async fn a_year_is_not_fixed_while_the_titles_list_is_missing() {
+        let rules = Rules::new(None);
+        let secret = Secret::from_value("the secret of this test");
+        let open = ["fix-year-mismatches"];
+        let mut titles = wanting(1);
+        let mut local = titles[1].clone();
+        local["id"] = "movie_L7".into();
+        local["portalCategoryId"] = "local".into();
+        titles.push(local);
+        let db = database(&json!({ "content_meta": titles, "system_config": steps_but(&open) }));
+        let before = dump(&db);
+        let nothing = json!({ "json": { "results": [] } });
+        let web = Stand::new(NOW, &[], Some(nothing.clone()));
+        let told = fixups(&run(&web, &db, &rules), &secret).await.unwrap();
+        assert_eq!(told.unfinished, open);
+        assert!(!web.asked().is_empty(), "My Library's title is searched");
+        assert_eq!(dump(&db), before);
+        // The list is there: what it says of the title takes the wrong one's place.
+        fill(
+            &held(&db),
+            &json!({
+                "genres": [ONE_LIST.clone()],
+                "xtream_cache": [{ "key": "vod_streams_1", "value": listed(1), "expiresAt": BEFORE }],
+            }),
+        );
+        let web = Stand::new(NOW, &[], Some(nothing));
+        let told = fixups(&run(&web, &db, &rules), &secret).await.unwrap();
+        assert_eq!((told.done, told.unfinished.len()), (1, 0));
+        let after = dump(&db);
+        let titles = &after["content_meta"];
+        assert_eq!(titles[1]["overview"], "The list's.");
+        assert!(!titles[1].contains_key("tmdbId"));
+        assert_eq!(titles[3], before["content_meta"][3]);
+    }
+
+    /// Titles are read, the admin merges two, then the titles are written.
+    #[test]
+    fn a_merge_made_during_a_regroup_counts() {
+        let rules = Rules::new(None);
+        let named = |id: &str, name: &str| title(id, json!({ "name": name, "trimmedName": name }));
+        let channel = named("movie_4", "Zee5 : Glass Orchard");
+        let db = database(&json!({
+            "content_meta": [named("movie_1", "Glass Orchard"), named("movie_2", "Glass Orchard"), named("movie_3", "Copper Moon"), channel],
+        }));
+        let mut c = held(&db);
+        regroup(&mut c, &rules, None, NOW).unwrap();
+        // Two copies are still in a group of an earlier rule, which the merge does not find them by.
+        c.execute(
+            "UPDATE content_meta SET groupKey = 'old' WHERE id IN ('movie_2', 'movie_4')",
+            [],
+        )
+        .unwrap();
+        let changes = to_regroup(&c, &rules, None).unwrap();
+        assert_eq!(changes.len(), 2);
+        let (groups, names) = changes.split_at(1);
+        let merged = crate::title_store::merge(&mut c, &rules, "movie_1", "movie_3", NOW).unwrap();
+        assert_eq!(write_groups(&mut c, &rules, groups, NOW).unwrap(), 1);
+        let one = Recleaned {
+            row: names[0].row.clone(),
+            shown: "Glass Orchard".into(),
+            is_matched: false,
+        };
+        write_names(&mut c, &rules, &[one], NOW).unwrap();
+        let apart: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM content_meta WHERE groupKey IS NOT ?1",
+                [&merged.to],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(apart, 0);
     }
 
     #[tokio::test]

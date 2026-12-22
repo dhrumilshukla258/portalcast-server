@@ -321,6 +321,9 @@ pub(crate) struct Pass {
     pub asks: Asks,
     /// The last question had no answer.
     is_open: bool,
+    /// Questions about titles, and those without an answer.
+    asked: usize,
+    unanswered: usize,
     /// Titles that could not be written.
     pub failed: usize,
     pub odd: usize,
@@ -332,6 +335,8 @@ impl Pass {
             name,
             asks: Asks::new(name),
             is_open: false,
+            asked: 0,
+            unanswered: 0,
             failed: 0,
             odd: 0,
         }
@@ -343,8 +348,10 @@ impl Pass {
         x: &Run<'_, W>,
         got: Result<Match, Trouble>,
     ) -> Result<Option<Match>, Trouble> {
+        self.asked += 1;
         match got {
             Ok(Match::NoAnswer) => {
+                self.unanswered += 1;
                 self.is_open = true;
                 self.asks.missed(x.web).await;
                 Ok(None)
@@ -396,9 +403,11 @@ impl Pass {
     }
 
     /// Whether the pass reached its end. Fewer than the limit may have been left at its end, or in all: TMDB
-    /// is asked whether it answers at all. If it does, those titles were refused one by one.
+    /// is asked whether it answers at all. If it does, those titles were refused one by one; but not when they
+    /// are more than a few: then TMDB answers `/configuration` and is too busy, or closed to us, for the rest.
     pub async fn is_finished<W: Web>(&self, x: &Run<'_, W>) -> bool {
-        if self.asks.is_stopped() || self.failed > 0 {
+        let few = (self.asked / 50).max(10);
+        if self.asks.is_stopped() || self.failed > 0 || self.unanswered > few {
             return false;
         }
         !self.is_open || answers(x).await
@@ -1122,6 +1131,31 @@ mod tests {
         let done = fix_match(&run(&web, &db, &rules), "movie_1", Some(7)).await;
         assert!(matches!(done, Err(NotFixed::NoAnswer)), "{done:?}");
         assert_eq!(dump(&db), before);
+    }
+
+    #[tokio::test]
+    async fn a_pass_with_more_than_a_few_titles_unanswered_is_not_finished() {
+        let rules = Rules::new(None);
+        let db = database(&json!({}));
+        let web = Stand::new(NOW, &[], Some(json!({ "json": {} })));
+        let x = run(&web, &db, &rules);
+        // (answered, then unanswered): up to ten, or one in fifty.
+        for (answered, unanswered, is_finished) in [
+            (0, 10, true),
+            (0, 11, false),
+            (989, 20, true),
+            (929, 21, false),
+        ] {
+            let mut pass = Pass::new("test");
+            for _ in 0..answered {
+                pass.heard(&x, Ok(Match::None)).await.unwrap();
+            }
+            for _ in 0..unanswered {
+                pass.heard(&x, Ok(Match::NoAnswer)).await.unwrap();
+            }
+            assert!(!pass.asks.is_stopped(), "TMDB answers /configuration");
+            assert_eq!(pass.is_finished(&x).await, is_finished, "{unanswered}");
+        }
     }
 
     #[tokio::test]
