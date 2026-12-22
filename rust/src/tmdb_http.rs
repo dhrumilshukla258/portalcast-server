@@ -397,14 +397,36 @@ fn fail(path: &str, why: &str) -> Option<Value> {
     None
 }
 
+/// Tests: a client whose names are `sites` (all at one public address) and whose every connection
+/// ends at the stand-in on `port`.
+#[cfg(test)]
+pub(crate) fn stand_in(port: u16, sites: &[&str]) -> Arc<Upstream> {
+    stand_in_with(port, sites, LIMITS)
+}
+
+/// The same with other limits.
+#[cfg(test)]
+pub(crate) fn stand_in_with(port: u16, sites: &[&str], limits: Limits) -> Arc<Upstream> {
+    use std::collections::HashMap;
+    use std::net::IpAddr;
+    let address: IpAddr = "203.0.113.30".parse().unwrap();
+    let names: HashMap<String, Vec<IpAddr>> = sites
+        .iter()
+        .map(|site| (site.to_string(), vec![address]))
+        .collect();
+    let detour = crate::upstream::Detour {
+        port,
+        dead: vec![],
+        connected: Arc::default(),
+    };
+    Upstream::detoured(names, limits, detour)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::subtitles::tests::Stub;
-    use crate::upstream::Detour;
     use serde_json::json;
-    use std::collections::HashMap;
-    use std::net::IpAddr;
 
     const SITE: &str = "api.themoviedb.org";
 

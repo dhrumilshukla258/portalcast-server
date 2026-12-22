@@ -539,20 +539,22 @@ impl SportsFetch {
         if start {
             let me = self.clone();
             tokio::spawn(async move {
-                me.load().await;
-                locked(&me.state).loading = false;
-                me.done.send_modify(|n| *n += 1);
-                // Asked for while that load ran: one more pass for them.
-                let more = {
-                    let wanted = me.wanted_leagues();
-                    let state = locked(&me.state);
-                    wanted.iter().any(|s| {
-                        !state.leagues.iter().any(|l| l.slug == *s)
-                            && !state.failed_once.contains(s)
-                    })
-                };
-                if more {
-                    me.load_once().await;
+                // Asked for while a load ran: one more pass for them (a loop, not a call of itself).
+                loop {
+                    me.load().await;
+                    let more = {
+                        let wanted = me.wanted_leagues();
+                        let state = locked(&me.state);
+                        wanted.iter().any(|s| {
+                            !state.leagues.iter().any(|l| l.slug == *s)
+                                && !state.failed_once.contains(s)
+                        })
+                    };
+                    if !more {
+                        locked(&me.state).loading = false;
+                        me.done.send_modify(|n| *n += 1);
+                        break;
+                    }
                 }
             });
         }
