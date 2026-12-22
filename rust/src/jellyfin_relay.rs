@@ -599,7 +599,7 @@ impl Jellyfin {
             return Ok(None);
         };
         let device = format!(
-            r#"MediaBrowser Client="PortalCast", Device="PortalCast Server", DeviceId="portalcast-check", Version="1", Token="{login}""#
+            r#"MediaBrowser Client="PortalCast", Device="PortalCast", DeviceId="portalcast-check", Version="1", Token="{login}""#
         );
         let Ok(mut device) = HeaderValue::from_str(&device) else {
             return Ok(None);

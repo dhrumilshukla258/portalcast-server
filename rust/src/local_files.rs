@@ -866,7 +866,7 @@ impl Library {
         let range = range.and_then(|r| r.to_str().ok()).unwrap_or("");
         let span = span_of(range, size);
         if size == 0 && span == Span::Whole {
-            return Err("empty_file"); // Node fails on it
+            return Err("empty_file"); // nothing to send: rare enough for Node
         }
         touch(ctx, entry, file);
         let value = |text: String| HeaderValue::from_str(&text).map_err(|_| "headers");

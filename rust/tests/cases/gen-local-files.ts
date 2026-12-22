@@ -347,7 +347,7 @@ async function main() {
 
   const written = (answer: Answer) => {
     const body = answer.headers["content-encoding"] === "gzip" ? zlib.gunzipSync(answer.body) : answer.body;
-    const isText = /json|text|mpegurl/.test(answer.headers["content-type"] ?? "") && !answer.headers["content-range"] && body.length < 6000 && !body.includes(0);
+    const isText = /json|text|mpegurl/.test(answer.headers["content-type"] ?? "") && !answer.headers["content-range"] && body.length < 20_000 && !body.includes(0);
     // The stand-in's address is written longer than it was sent.
     const addresses = isText ? body.toString("utf8").split(`127.0.0.1:${port}`).length - 1 : 0;
     if (addresses) answer.headers["content-length"] = String(Number(answer.headers["content-length"]) + addresses * ("jellyfin.invalid:8096".length - `127.0.0.1:${port}`.length));

@@ -69,6 +69,11 @@ test("only files inside the library's folders are opened", async (t) => {
     fs.writeFileSync(late, "x");
     assert.equal((await server.inject(`/api/local/stream?t=${link(3)}`)).payload, "x");
     fs.rmSync(late);
+    // Its row is remembered for a few seconds: the answer says so all the same, before it begins.
+    assert.equal((await server.inject(`/api/local/stream?t=${link(3)}`)).statusCode, 404);
+    fs.writeFileSync(late, "");
+    assert.equal((await server.inject(`/api/local/stream?t=${link(3)}`)).statusCode, 200);
+    fs.rmSync(late);
   });
 
   await t.test("a subtitle beside it", async () => {

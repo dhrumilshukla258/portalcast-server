@@ -20,6 +20,7 @@ import { toVtt } from "@/content/subtitleText";
 import { logger } from "@/infra/logger";
 import { Readable } from "stream";
 import crypto from "crypto";
+import { promisify } from "util";
 import {
   JELLYFIN_ROOT, jellyfinFetch, jellyfinIdsOf, jellyfinStreamPath, jellyfinSubtitlePath, jellyfinImagePath, jellyfinHlsPath,
 } from "@/content/library/jellyfin";
@@ -34,12 +35,12 @@ const MIME: Record<string, string> = {
   ".mpg": "video/mpeg", ".mpeg": "video/mpeg", ".wmv": "video/x-ms-wmv", ".flv": "video/x-flv", ".3gp": "video/3gpp",
 };
 const CHUNK = 1024 * 1024;
+const openFd = promisify(fs.open), statFd = promisify(fs.fstat);
 
-// A player asks for a file in hundreds of byte ranges a minute: the file row and its size
-// are kept for a few seconds instead of a database read and a NAS check per range.
+// A player asks for a file in hundreds of byte ranges a minute: the file row and its
+// checked path are kept for a few seconds instead of a database read and a look at every folder per range.
 const RECENT_MS = 15_000;
 const recentFiles = new Map<string, { at: number; value: { file: MediaFile; abs: string } }>();
-const recentSizes = new Map<string, { at: number; size: number }>();
 
 function prune<T extends { at: number }>(m: Map<string, T>): void {
   if (m.size < 200) return;
@@ -67,18 +68,26 @@ export async function fileForToken(resource: string | undefined): Promise<{ file
   return value;
 }
 
-/** The file's size in bytes (null when the disk or file is gone), checked at most every 15 s. */
-async function fileSize(abs: string): Promise<number | null> {
-  const hit = recentSizes.get(abs);
-  if (hit && Date.now() - hit.at < RECENT_MS) return hit.size;
-  try {
-    const st = await fs.promises.stat(abs);
-    prune(recentSizes);
-    recentSizes.set(abs, { at: Date.now(), size: st.size });
-    return st.size;
-  } catch {
-    return null;
-  }
+/**
+ * A file opened to be sent, with its size; null when the disk or file is gone or it may not be read.
+ * Opened before the answer begins: one that fails after that only breaks off. A plain descriptor, which
+ * its stream closes.
+ */
+async function openFile(abs: string): Promise<{ fd: number; size: number } | null> {
+  const fd = await openFd(abs, "r").catch(() => null);
+  if (fd === null) return null;
+  const st = await statFd(fd).catch(() => null);
+  if (st?.isFile()) return { fd, size: st.size };
+  fs.close(fd, () => {});
+  return null;
+}
+
+/** Its bytes. The file is closed at the end, or when the client goes away, before the answer too. */
+function sendFile(request: any, fd: number, part: { start?: number; end?: number; highWaterMark?: number } = {}): fs.ReadStream {
+  const stream = fs.createReadStream("", { fd, ...part });
+  request.raw.req.on("close", () => stream.destroy());
+  if (request.raw.res.destroyed) stream.destroy();
+  return stream;
 }
 
 function parseRange(header: string | undefined, size: number): { start: number; end: number } | null | "invalid" {
@@ -288,10 +297,13 @@ export const localStreamRoutes: ServerRoute[] = [
       // the original. Not signed: it only picks a smaller copy of what the signature allows.
       if (scaleTo) {
         const scaled = await scaledArt(file, `${a}.${q.s}`, scaleTo);
-        if (scaled) return h.response(fs.createReadStream(scaled)).type("image/jpeg").header("Cache-Control", "public, max-age=31536000, immutable");
+        const copy = scaled ? await openFile(scaled) : null;
+        if (copy) return h.response(sendFile(request, copy.fd)).type("image/jpeg").header("Cache-Control", "public, max-age=31536000, immutable");
       }
+      const open = await openFile(file);
+      if (!open) return h.response("Not found").code(404);
       // The version in the URL changes when the file does, so devices may keep it for a year.
-      return h.response(fs.createReadStream(file)).type(type).header("Cache-Control", "public, max-age=31536000, immutable");
+      return h.response(sendFile(request, open.fd)).type(type).header("Cache-Control", "public, max-age=31536000, immutable");
     },
   },
   {
@@ -312,8 +324,9 @@ export const localStreamRoutes: ServerRoute[] = [
         streamTracker.touch("vod", clientIp(request), `local:${target.file.id}`, entry.userLabel, { kind: "movie", label: entry.label, category: entry.category });
         return relayJellyfin(request, h, jfPath, { range: true, fallbackType: MIME["." + (target.file.container || "")] });
       }
-      const size = target.abs ? await fileSize(target.abs) : null;
-      if (size === null) return h.response({ error: "The file is not reachable (is the disk online?)" }).code(404);
+      const open = target.abs ? await openFile(target.abs) : null;
+      if (!open) return h.response({ error: "The file is not reachable (is the disk online?)" }).code(404);
+      const { fd, size } = open;
       const type = MIME[path.extname(target.file.relPath).toLowerCase()] ?? "application/octet-stream";
       streamTracker.touch("vod", clientIp(request), `local:${target.file.id}`, entry.userLabel, {
         kind: "movie", label: entry.label, category: entry.category,
@@ -321,6 +334,7 @@ export const localStreamRoutes: ServerRoute[] = [
 
       const range = parseRange(request.headers.range as string | undefined, size);
       if (range === "invalid") {
+        fs.close(fd, () => {});
         return h.response().code(416).header("Content-Range", `bytes */${size}`);
       }
       const start = range ? range.start : 0;
@@ -333,11 +347,13 @@ export const localStreamRoutes: ServerRoute[] = [
         .header("Cache-Control", "private, no-store")
         .header("Access-Control-Allow-Origin", "*");
       if (range) base.code(206).header("Content-Range", `bytes ${start}-${end}/${size}`);
-      if (request.method === "head") return base;
+      if (request.method === "head" || size === 0) {
+        fs.close(fd, () => {});
+        return size === 0 ? base.code(200) : base;
+      }
 
-      const stream = fs.createReadStream(target.abs, { start, end, highWaterMark: CHUNK });
+      const stream = sendFile(request, fd, { start, end, highWaterMark: CHUNK });
       stream.on("error", (e) => logger.warn(`[local] read error on file ${target.file.id}: ${e.message}`));
-      request.raw.req.on("close", () => stream.destroy());
       const res = h.response(stream)
         .type(type)
         .header("Accept-Ranges", "bytes")
