@@ -637,3 +637,8 @@ Relays, after an independent review: a failed name lookup is forgotten at once, 
 apart from pictures, an error page is answered here instead of being asked for twice, byte relays ask
 for `identity` (Node offers gzip), one broken handshake no longer hands a host to Node, and
 API_TIMEOUT=0 means no limit as in axios. 188 requests recorded.
+
+Channel list, after an independent review: each network gets its own set (the oldest of four goes; at
+most 8 new sets an hour per viewer, then the newest again; 128 in all, swept every 10 minutes), the list
+is built once while others wait only for that, links are made outside the shared locks, and a failed
+database read is not kept.

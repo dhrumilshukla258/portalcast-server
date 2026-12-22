@@ -11,6 +11,8 @@
 //!   ones, and the packed answer as it was sent. After a change only channels that are new, renamed
 //!   or moved get new links. Node keeps one set per viewer for all networks; a link then stops
 //!   working where another network used it first (stream_tokens.rs), so here each network has its own.
+//! - The list, the viewers' sets and the making of one viewer's links are locked apart: a list is
+//!   built once while others wait for it, and one viewer's new links keep nobody else waiting.
 //! - A link lives 6 hours without use, so one given out from here has at least 2 hours left, as in Node.
 //!
 //! The links are `mint`ed, not `mint_or_reuse`d: a reused one keeps its first details (an old name),
@@ -27,7 +29,7 @@ use crate::catalog_groups::{active_profile, strip_id, truthy};
 use crate::catalog_page::{ImageCtx, json_str, proxied_image_url};
 use crate::channel_order::sort_key;
 use crate::secret::Secret;
-use crate::stream_tokens::{ItemType, Kind, Meta, Own, Resolve, StreamTokens, Token, network_of};
+use crate::stream_tokens::{ItemType, Kind, Meta, Resolve, StreamTokens, Token, network_of};
 use crate::upstream::{Facts, Place, host_key};
 use crate::web_app::{Encoding, compress};
 use bytes::Bytes;
@@ -39,15 +41,20 @@ use rusqlite::{Connection, params};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 pub const PATH: &str = "/api/v2/channels";
 /// How long a viewer gets the same links (shared.ts CACHE_DURATION_MS).
 const KEEP_MS: u64 = 4 * 60 * 60 * 1000;
-/// Sets of links one viewer can have. From one network more, the newest set is given again: what
-/// one account can make this hold has an end.
+/// Sets of links one viewer can have, and all viewers together. One more puts out the oldest, whose
+/// links stay valid as long as they are used (stream_tokens.rs).
 const NETWORKS_MAX: usize = 4;
+const SETS_MAX: usize = 128;
+/// Whole new sets one viewer gets in an hour. Past them (an address that keeps changing) they get
+/// their newest set, as Node's one set for all networks.
+const NEW_SETS_AN_HOUR: u32 = 8;
+const HOUR_MS: u64 = 60 * 60 * 1000;
 /// Packed answers kept, of all viewers together.
 const SENT_MAX: usize = 24 * 1024 * 1024;
 /// imageFetch.ts LONGEST_ADDRESS.
@@ -164,6 +171,7 @@ impl List {
 }
 
 /// A viewer's links on one network.
+#[derive(Clone)]
 struct Links {
     channels: Details,
     /// One per channel.
@@ -178,15 +186,15 @@ type Viewer = (String, Option<Arc<str>>);
 
 /// What a request is answered from.
 struct Given {
-    viewer: Viewer,
     list: Arc<List>,
     tokens: Arc<[Token]>,
     /// The packed answer, when it was sent before.
     sent: Option<Bytes>,
 }
 
+/// Where the list comes from.
 #[derive(Default)]
-struct Held {
+struct Source {
     conn: Option<Connection>,
     /// SQLite's count of others' writes when the tables were last looked at.
     looked_at: Option<i64>,
@@ -194,12 +202,26 @@ struct Held {
     list: Option<Result<Arc<List>, Left>>,
     /// The details of the last list there was: a refresh empties the table for a moment.
     last: Option<Details>,
-    viewers: HashMap<Viewer, Links>,
 }
 
+#[derive(Default)]
+struct Viewers {
+    sets: HashMap<Viewer, Links>,
+    /// Held by the request that makes a viewer's links; the same viewer's others wait for them.
+    turns: HashMap<Viewer, Arc<Mutex<()>>>,
+    /// By viewer label: since when, and how many whole sets were made for them.
+    new_sets: HashMap<String, (u64, u32)>,
+}
+
+/// Locked in this order: a viewer's turn, then `source` or `viewers`, never both of those.
 pub struct Channels {
     database: PathBuf,
-    held: Mutex<Held>,
+    source: Mutex<Source>,
+    viewers: Mutex<Viewers>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What is held, for a log line.
@@ -214,23 +236,37 @@ impl Channels {
     pub fn new(database: PathBuf) -> Channels {
         Channels {
             database,
-            held: Mutex::default(),
+            source: Mutex::default(),
+            viewers: Mutex::default(),
         }
-    }
-
-    fn held(&self) -> MutexGuard<'_, Held> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn counts(&self) -> Counts {
-        let held = self.held();
-        let list = held.list.as_ref().and_then(|l| l.as_ref().ok());
+        let (channels, list_bytes) = match &lock(&self.source).list {
+            Some(Ok(list)) => (list.channels.len(), list.text.len()),
+            _ => (0, 0),
+        };
+        let viewers = lock(&self.viewers);
         Counts {
-            channels: list.map_or(0, |l| l.channels.len()),
-            list_bytes: list.map_or(0, |l| l.text.len()),
-            sets: held.viewers.len(),
-            sent_bytes: held.viewers.values().map(sent_bytes).sum(),
+            channels,
+            list_bytes,
+            sets: viewers.sets.len(),
+            sent_bytes: viewers.sets.values().map(sent_bytes).sum(),
         }
+    }
+
+    /// Forgets the sets of viewers who did not come back; with `StreamTokens::sweep`.
+    pub fn sweep(&self, now_ms: u64) {
+        let mut viewers = lock(&self.viewers);
+        viewers.sets.retain(|_, links| links.is_fresh(now_ms));
+        viewers.turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+        viewers
+            .new_sets
+            .retain(|_, (since, _)| now_ms.saturating_sub(*since) < HOUR_MS);
+    }
+
+    fn current(&self, ctx: &Ctx) -> Result<Arc<List>, Left> {
+        lock(&self.source).current(&self.database, ctx)
     }
 
     /// The answer; reads the database and may pack megabytes, so on a blocking thread.
@@ -249,12 +285,12 @@ impl Channels {
             return Err("range");
         }
         let gzip = accepts_gzip(http.headers).ok_or("odd_header")?;
+        let viewer: Viewer = (ctx.viewer.to_string(), network_of(ctx.ip));
         let Given {
-            viewer,
             list,
             tokens: links,
             sent,
-        } = self.links(ctx, tokens)?;
+        } = self.links(&viewer, ctx, tokens)?;
         if !gzip {
             // hapi packs it itself for a client that takes only deflate.
             let json = list.json(ctx.origin, &links);
@@ -273,39 +309,56 @@ impl Channels {
     }
 
     /// The list now and this viewer's links for it, made where they have none.
-    fn links(&self, ctx: &Ctx, tokens: &StreamTokens) -> Result<Given, Left> {
-        let mut held = self.held();
-        let list = held.current(&self.database, ctx)?;
-        let now = ctx.now_ms;
-        held.viewers
-            .retain(|_, l| now.saturating_sub(l.made_at) < KEEP_MS);
-        let mut viewer: Viewer = (ctx.viewer.to_string(), network_of(ctx.ip));
-        if !held.viewers.contains_key(&viewer) {
-            let own = held.viewers.iter().filter(|((v, _), _)| *v == viewer.0);
-            if own.clone().count() >= NETWORKS_MAX
-                && let Some((newest, _)) = own.max_by_key(|(_, l)| l.made_at)
-            {
-                viewer = newest.clone();
-            }
+    fn links(&self, viewer: &Viewer, ctx: &Ctx, tokens: &StreamTokens) -> Result<Given, Left> {
+        let list = self.current(ctx)?;
+        if let Some(given) = lock(&self.viewers).given(viewer, &list, ctx) {
+            return Ok(given);
         }
-        if let Some(links) = held.viewers.get(&viewer)
-            && Arc::ptr_eq(&links.channels, &list.channels)
+        let turn = lock(&self.viewers)
+            .turns
+            .entry(viewer.clone())
+            .or_default()
+            .clone();
+        let made = {
+            let _turn = lock(&turn);
+            self.make_links(viewer, ctx, tokens)
+        };
+        let mut viewers = lock(&self.viewers);
+        // Nobody else waits for it: the map's and this one.
+        if viewers
+            .turns
+            .get(viewer)
+            .is_some_and(|held| Arc::ptr_eq(held, &turn) && Arc::strong_count(held) == 2)
         {
-            let sent = links.sent.iter().find(|(o, _)| o == ctx.origin);
-            let sent = sent.map(|(_, packed)| packed.clone());
-            let tokens = links.tokens.clone();
-            return Ok(Given {
-                viewer,
-                list,
-                tokens,
-                sent,
-            });
+            viewers.turns.remove(viewer);
         }
-        let before = held.viewers.get(&viewer);
-        let made_at = before.map_or(now, |l| l.made_at);
+        drop(turn); // before another counts
+        made
+    }
+
+    /// Makes the links this viewer does not have, in their turn.
+    fn make_links(&self, viewer: &Viewer, ctx: &Ctx, tokens: &StreamTokens) -> Result<Given, Left> {
+        // Both may be others after the wait.
+        let list = self.current(ctx)?;
+        let before = {
+            let mut viewers = lock(&self.viewers);
+            if let Some(given) = viewers.given(viewer, &list, ctx) {
+                return Ok(given);
+            }
+            let links = viewers.sets.get(viewer);
+            let links = links.filter(|l| l.is_fresh(ctx.now_ms)).cloned();
+            if links.is_none()
+                && !viewers.may_have_new(&viewer.0, ctx.now_ms)
+                && let Some(newest) = viewers.newest_of(&viewer.0)
+                && let Some(given) = viewers.given(&newest, &list, ctx)
+            {
+                return Ok(given);
+            }
+            links
+        };
         // Unchanged channels keep their details from one list to the next (`make`), and so their link.
         let known: HashMap<*const Meta, Token> = before
-            .into_iter()
+            .iter()
             .flat_map(|l| {
                 l.channels
                     .iter()
@@ -313,26 +366,28 @@ impl Channels {
                     .zip(l.tokens.iter().copied())
             })
             .collect();
+        let link_of = |meta: &Arc<Meta>| known.get(&Arc::as_ptr(meta)).copied();
+        let new: Vec<&Arc<Meta>> = list
+            .channels
+            .iter()
+            .filter(|meta| link_of(meta).is_none())
+            .collect();
+        let mut new = tokens
+            .mint_channels(ctx.viewer, &new, ctx.now_ms)
+            .into_iter();
         let made: Arc<[Token]> = list
             .channels
             .iter()
-            .map(|meta| {
-                known.get(&Arc::as_ptr(meta)).copied().unwrap_or_else(|| {
-                    let cmd = meta.resolve.as_ref().and_then(|r| r.cmd.as_deref());
-                    let own = Own::default();
-                    tokens.mint(cmd.unwrap_or(""), ctx.viewer, None, meta, own, now)
-                })
-            })
+            .filter_map(|meta| link_of(meta).or_else(|| new.next()))
             .collect();
         let links = Links {
             channels: list.channels.clone(),
             tokens: made.clone(),
-            made_at,
+            made_at: before.map_or(ctx.now_ms, |l| l.made_at),
             sent: Vec::new(),
         };
-        held.viewers.insert(viewer.clone(), links);
+        lock(&self.viewers).insert(viewer, links, ctx.now_ms);
         Ok(Given {
-            viewer,
             list,
             tokens: made,
             sent: None,
@@ -340,15 +395,15 @@ impl Channels {
     }
 
     fn keep_sent(&self, viewer: &Viewer, tokens: &Arc<[Token]>, origin: &str, packed: &Bytes) {
-        let mut held = self.held();
-        let all: usize = held.viewers.values().map(sent_bytes).sum();
+        let mut viewers = lock(&self.viewers);
+        let all: usize = viewers.sets.values().map(sent_bytes).sum();
         if all + packed.len() > SENT_MAX {
-            for links in held.viewers.values_mut() {
+            for links in viewers.sets.values_mut() {
                 links.sent.clear();
             }
         }
         // The links may be others by now.
-        if let Some(links) = held.viewers.get_mut(viewer)
+        if let Some(links) = viewers.sets.get_mut(viewer)
             && Arc::ptr_eq(&links.tokens, tokens)
             && links.sent.iter().all(|(o, _)| o != origin)
         {
@@ -363,9 +418,76 @@ fn sent_bytes(links: &Links) -> usize {
     links.sent.iter().map(|(_, packed)| packed.len()).sum()
 }
 
-impl Held {
+impl Links {
+    fn is_fresh(&self, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.made_at) < KEEP_MS
+    }
+}
+
+impl Viewers {
+    /// Counts a whole new set for this viewer; false when they had theirs for the hour.
+    fn may_have_new(&mut self, label: &str, now_ms: u64) -> bool {
+        let (since, made) = self
+            .new_sets
+            .entry(label.to_string())
+            .or_insert((now_ms, 0));
+        if now_ms.saturating_sub(*since) >= HOUR_MS {
+            (*since, *made) = (now_ms, 0);
+        }
+        *made = made.saturating_add(1);
+        *made <= NEW_SETS_AN_HOUR
+    }
+
+    fn newest_of(&self, label: &str) -> Option<Viewer> {
+        let theirs = self.sets.iter().filter(|((whose, _), _)| *whose == label);
+        let newest = theirs.max_by_key(|(_, links)| links.made_at);
+        newest.map(|(viewer, _)| viewer.clone())
+    }
+
+    /// The viewer's links when they are for this very list.
+    fn given(&self, viewer: &Viewer, list: &Arc<List>, ctx: &Ctx) -> Option<Given> {
+        let links = self.sets.get(viewer)?;
+        if !links.is_fresh(ctx.now_ms) || !Arc::ptr_eq(&links.channels, &list.channels) {
+            return None;
+        }
+        let sent = links.sent.iter().find(|(o, _)| o == ctx.origin);
+        Some(Given {
+            list: list.clone(),
+            tokens: links.tokens.clone(),
+            sent: sent.map(|(_, packed)| packed.clone()),
+        })
+    }
+
+    fn insert(&mut self, viewer: &Viewer, links: Links, now_ms: u64) {
+        self.sets.remove(viewer);
+        self.sets.retain(|_, l| l.is_fresh(now_ms));
+        self.make_room(NETWORKS_MAX, |(whose, _)| *whose == viewer.0);
+        self.make_room(SETS_MAX, |_| true);
+        self.sets.insert(viewer.clone(), links);
+    }
+
+    /// Room for one more among these: the oldest go.
+    fn make_room(&mut self, most: usize, among: impl Fn(&Viewer) -> bool) {
+        while self.sets.keys().filter(|v| among(v)).count() >= most {
+            let sets = self.sets.iter().filter(|(v, _)| among(v));
+            let oldest = sets.min_by_key(|(_, l)| l.made_at).map(|(v, _)| v.clone());
+            let Some(oldest) = oldest else { return };
+            self.sets.remove(&oldest);
+        }
+    }
+}
+
+impl Source {
     /// The list as the database is now.
-    fn current(&mut self, database: &std::path::Path, ctx: &Ctx) -> Result<Arc<List>, Left> {
+    fn current(&mut self, database: &Path, ctx: &Ctx) -> Result<Arc<List>, Left> {
+        let list = self.look(database, ctx);
+        if matches!(list, Err("database")) {
+            self.conn = None; // opened again the next time
+        }
+        list
+    }
+
+    fn look(&mut self, database: &Path, ctx: &Ctx) -> Result<Arc<List>, Left> {
         if self.conn.is_none() {
             let conn = crate::db::open(database).map_err(|_| "database")?;
             // A few MB of rows, read rarely.
@@ -398,19 +520,41 @@ impl Held {
             tables: prints(&tx, profile).map_err(|_| "database")?,
         };
         if self.from.as_ref() != Some(&from) || self.list.is_none() {
-            if let Some(Ok(list)) = self.list.take() {
-                self.last = Some(list.channels.clone());
-            }
-            let made = make(&tx, &from, ctx.secret, self.last.as_deref().unwrap_or(&[]));
-            if made.is_ok() {
-                self.last = None;
-            }
-            self.list = Some(made.map(Arc::new));
-            self.from = Some(from);
+            let before = match &self.list {
+                Some(Ok(list)) => Some(list.channels.clone()),
+                _ => self.last.clone(),
+            };
+            let made = make(&tx, &from, ctx.secret, before.as_deref().unwrap_or(&[]));
+            drop(tx);
+            self.keep(from, before, made)?;
         }
-        drop(tx);
         self.looked_at = Some(version);
         self.list.clone().ok_or("database")?
+    }
+
+    /// Keeps what was made, also that Node has to answer. A failed read says nothing about the
+    /// channels: it is not kept, and the next request tries again.
+    fn keep(
+        &mut self,
+        from: Basis,
+        before: Option<Details>,
+        made: Result<List, Left>,
+    ) -> Result<(), Left> {
+        if matches!(made, Err("database")) {
+            return Err("database");
+        }
+        self.last = if made.is_ok() { None } else { before };
+        self.list = Some(made.map(Arc::new));
+        self.from = Some(from);
+        Ok(())
+    }
+}
+
+/// Why rows were not read: SQLite failed, for now; or a value is of a form not read here.
+fn failed(error: rusqlite::Error) -> Left {
+    match error {
+        rusqlite::Error::SqliteFailure(..) => "database",
+        _ => "odd_value",
     }
 }
 
@@ -478,7 +622,6 @@ struct Categories {
 
 /// readGenres and applyGenreOverrides, as far as channels need them.
 fn categories(conn: &Connection, profile: Option<i64>) -> Result<Categories, Left> {
-    let failed = |_: rusqlite::Error| "database";
     let mut titles = HashMap::new();
     let mut statement = conn
         .prepare("SELECT id, title FROM genres WHERE type = 'channel' AND (?1 IS NULL OR profileId = ?1) ORDER BY rowid")
@@ -546,7 +689,6 @@ struct Change {
 
 /// The admin's changes to channels (overrides.ts loadContentOverrides), by channel id.
 fn changes(conn: &Connection) -> Result<HashMap<String, Change>, Left> {
-    let failed = |_: rusqlite::Error| "database";
     let mut statement = conn
         .prepare("SELECT item_key, display_name, hidden, target_category_id FROM content_overrides WHERE item_key >= ?1 AND item_key < ?2")
         .map_err(failed)?;
@@ -698,7 +840,6 @@ fn make(
     secret: &Secret,
     before: &[Arc<Meta>],
 ) -> Result<List, Left> {
-    let failed = |_: rusqlite::Error| "database";
     if from.tables[0].0 == 0 {
         return Err("no_channels");
     }
@@ -982,7 +1123,7 @@ mod tests {
 
     impl Drop for Case {
         fn drop(&mut self) {
-            self.channels.held().conn = None;
+            lock(&self.channels.source).conn = None;
             let _ = std::fs::remove_dir_all(&self.folder);
         }
     }
@@ -1121,11 +1262,11 @@ mod tests {
         assert_eq!(case.links(&ctx), first);
 
         // Something else is written: the same list.
-        let before = case.channels.held().current(&case.channels.database, &ctx);
+        let before = case.channels.current(&ctx);
         case.conn
             .execute("UPDATE config_profiles SET name = 'other' WHERE id = 2", [])
             .unwrap();
-        let after = case.channels.held().current(&case.channels.database, &ctx);
+        let after = case.channels.current(&ctx);
         assert!(Arc::ptr_eq(&before.unwrap(), &after.unwrap()));
 
         case.conn
@@ -1173,11 +1314,28 @@ mod tests {
             assert!(last.iter().all(|(id, link)| more[id] != *link));
             last = more;
         }
-        let made = case.tokens.counts().tokens;
-        assert_eq!(case.links(&case.at("203.0.113.99", now + 50)), last);
-        assert_eq!(case.links(&case.at(HOME, now + 50)), renewed);
-        assert_eq!(case.tokens.counts().tokens, made);
+        // One network more: links of its own, and the oldest set goes. Its links still play.
+        let more = case.links(&case.at("203.0.113.99", now + 50));
+        assert!(last.iter().all(|(id, link)| more[id] != *link));
         assert_eq!(case.channels.counts().sets, NETWORKS_MAX);
+        assert_eq!(case.links(&case.at("203.0.113.99", now + 60)), more);
+        let last_ip = format!("203.0.113.{}", NETWORKS_MAX - 1);
+        assert_eq!(case.links(&case.at(&last_ip, now + 60)), last);
+        let message = serde_json::json!({ "token": renewed["10"], "ip": HOME });
+        let verdict = case.tokens.answer_resolve(&message, now + 60).unwrap();
+        assert_eq!(verdict["is"], "found");
+        let again = case.links(&case.at(HOME, now + 70));
+        assert!(renewed.iter().all(|(id, link)| again[id] != *link));
+
+        // An address that keeps changing: after so many new sets in an hour, the newest again.
+        let mut sets: Vec<_> = (0..12)
+            .map(|i| case.links(&case.at(&format!("198.51.100.{i}"), now + 80 + i)))
+            .collect();
+        assert_eq!(sets[10], sets[11]);
+        sets.dedup();
+        assert!(sets.len() <= NEW_SETS_AN_HOUR as usize);
+        let next = case.links(&case.at("198.51.100.77", now + HOUR_MS + 80));
+        assert!(sets.iter().all(|set| *set != next));
 
         // While Node does not take links from here, it answers.
         let ctx = Ctx {
@@ -1187,6 +1345,103 @@ mod tests {
         assert_eq!(
             case.ask(&HeaderMap::new(), &ctx).err(),
             Some("links_in_node")
+        );
+    }
+
+    #[test]
+    fn one_viewer_at_once_gets_one_set_and_keeps_nobody_waiting() {
+        let all = recorded();
+        let case = Case::new("at-once", &all["states"][0]);
+        let ctx = case.at(HOME, NOW);
+        let viewer: Viewer = (ctx.viewer.to_string(), network_of(HOME));
+        let (channels, tokens) = (&case.channels, &case.tokens);
+        let start = std::sync::Barrier::new(8);
+        let given: Vec<Arc<[Token]>> = std::thread::scope(|scope| {
+            let asked: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        channels.links(&viewer, &ctx, tokens).unwrap().tokens
+                    })
+                })
+                .collect();
+            asked.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert!(given.iter().all(|links| Arc::ptr_eq(links, &given[0])));
+        assert_eq!(case.tokens.counts().tokens, given[0].len());
+        assert!(lock(&channels.viewers).turns.is_empty());
+
+        // While one viewer's links are being made, another's are, and known ones are given.
+        let turn = Arc::new(Mutex::new(()));
+        let busy: Viewer = ("busy@example.invalid".into(), network_of(HOME));
+        lock(&channels.viewers).turns.insert(busy, turn.clone());
+        let _making = lock(&turn);
+        let other = case.ctx("b@example.invalid", HOME, "http://tv.example.invalid");
+        assert_eq!(case.links(&other).len(), given[0].len());
+        assert!(channels.links(&viewer, &ctx, tokens).is_ok());
+    }
+
+    #[test]
+    fn sets_are_swept_and_all_together_have_an_end() {
+        let all = recorded();
+        let case = Case::new("sweep", &all["states"][0]);
+        let ask = |i: usize, now_ms| {
+            let viewer = format!("v{i}@example.invalid");
+            case.links(&Ctx {
+                now_ms,
+                ..case.ctx(&viewer, HOME, "http://tv.example.invalid")
+            })
+        };
+        let first = ask(0, NOW);
+        let second = ask(1, NOW + 1);
+        for i in 2..=SETS_MAX {
+            ask(i, NOW + 2);
+        }
+        assert_eq!(case.channels.counts().sets, SETS_MAX);
+        assert_eq!(ask(1, NOW + 3), second);
+        assert_ne!(ask(0, NOW + 3), first);
+        assert_eq!(case.channels.counts().sets, SETS_MAX);
+
+        case.channels.sweep(NOW + 2 + KEEP_MS);
+        assert_eq!(case.channels.counts().sets, 1);
+        case.channels.sweep(NOW + 3 + KEEP_MS);
+        assert_eq!(case.channels.counts().sets, 0);
+        assert!(case.channels.counts().channels > 0);
+    }
+
+    #[test]
+    fn a_failed_read_is_not_kept() {
+        let all = recorded();
+        let case = Case::new("failed", &all["states"][0]);
+        let ctx = case.at(HOME, NOW);
+        let list = case.channels.current(&ctx).unwrap();
+        {
+            let mut source = lock(&case.channels.source);
+            let from = source.from.clone().unwrap();
+            assert_eq!(
+                source.keep(from.clone(), None, Err("database")),
+                Err("database")
+            );
+            assert!(matches!(source.list, Some(Ok(_))));
+            // What is wrong with the channels themselves is kept.
+            assert_eq!(source.keep(from, None, Err("odd_name")), Ok(()));
+            assert!(matches!(source.list, Some(Err("odd_name"))));
+            source.list = Some(Ok(list.clone()));
+        }
+        // The database cannot be read for a moment: the next request has the list again.
+        let source = || lock(&case.channels.source);
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        source().conn = Some(conn); // no tables
+        source().looked_at = None;
+        assert_eq!(case.channels.current(&ctx).err(), Some("database"));
+        assert!(source().conn.is_none());
+        assert!(Arc::ptr_eq(&case.channels.current(&ctx).unwrap(), &list));
+        assert_eq!(
+            failed(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                None
+            )),
+            "database"
         );
     }
 

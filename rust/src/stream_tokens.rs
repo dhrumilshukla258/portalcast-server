@@ -387,6 +387,24 @@ impl StreamTokens {
         held.mint(new)
     }
 
+    /// `mint` for a whole channel list: one token for each of these details, in their order, for the
+    /// address in their `resolve`. A few hundred at a time, so that streams looked up meanwhile do
+    /// not wait for all of them.
+    pub fn mint_channels(&self, user: &str, channels: &[&Arc<Meta>], now: u64) -> Vec<Token> {
+        const AT_ONCE: usize = 256;
+        let mut made = Vec::with_capacity(channels.len());
+        for some in channels.chunks(AT_ONCE) {
+            let mut held = self.held();
+            for meta in some {
+                let cmd = meta.resolve.as_ref().and_then(|r| r.cmd.as_deref());
+                let (cmd, own) = (cmd.unwrap_or(""), Own::default());
+                let new = Self::entry(&mut held, cmd, user, None, meta, own, now);
+                made.push(held.mint(new));
+            }
+        }
+        made
+    }
+
     /// mintOrReuseStreamToken: a live playlist's entries keep their links from one refresh to the
     /// next. The first one's referer and details stay. Each network a viewer uses (`own.network`) has
     /// its own; one that another network used first is replaced, and stays valid there.

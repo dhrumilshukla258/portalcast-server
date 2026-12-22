@@ -275,6 +275,9 @@ async fn serve() -> ExitCode {
             tokio::time::sleep(crate::stream_tokens::SWEEP_EVERY).await;
             tokens.sweep(crate::time::now_ms());
             events.sweep(crate::time::now_ms());
+            if let Some(channels) = &channels {
+                channels.sweep(crate::time::now_ms());
+            }
             // Once an hour.
             sweeps = (sweeps + 1) % 6;
             if sweeps == 0 {
