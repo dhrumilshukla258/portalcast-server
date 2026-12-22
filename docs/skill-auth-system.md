@@ -23,7 +23,7 @@ All are in `src/config/settings.ts` (Rust reads the same list, `rust/src/setting
 ## Tokens
 
 - Access token: HMAC-SHA256 JWT (`src/auth/jwt.ts`, `rust/src/auth.rs`), 1 hour, `{ userId, email, role }`.
-- Refresh token: kept as a SHA-256 record in `refresh_tokens` (`src/services/RefreshTokens.ts`). 30 days for web, 180 days for TV. Each login starts a family. `POST /api/auth/refresh` rotates it: the old record is revoked and the new token keeps the family's final expiry. A revoked token shown again revokes its whole family. `logout` revokes the family.
+- Refresh token: kept as a SHA-256 record in `refresh_tokens` (`src/services/RefreshTokens.ts`). 30 days for web, 180 days for TV. Each login starts a family. `POST /api/auth/refresh` rotates it: the old record is revoked and the new token keeps the family's final expiry. A revoked token shown again revokes its whole family, except the one last rotated: for 30 s and at most 3 times, while its family is alive, it gets a pair of its own (two tabs refreshing at once). `logout` revokes the family.
 - `authCheck(request)` reads `Authorization: Bearer`. `requireAdmin(request)` is `authCheck` plus `role === "admin"`; use it for every admin route.
 - `secureCompare` (`src/auth/jwt.ts`): timing-safe string compare for secrets (`ADMIN_PASSWORD` in `auth.ts` and the legacy admin login). Never compare secrets with `===`.
 

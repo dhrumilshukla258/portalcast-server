@@ -684,7 +684,12 @@ fn the_sign_in_routes_are_answered_here_with_nodes_stamp() {
         )
         .unwrap();
     assert_eq!(reason.as_deref(), Some("rotated"));
-    // The same token again is a replay: refused, and recorded.
+    // The same token again, half a minute and more after its rotation, is a replay: refused, and recorded.
+    conn.execute(
+        "UPDATE refresh_tokens SET revokedAt = '2020-01-01 00:00:00.000 +00:00' WHERE tokenHash = ?1",
+        [&hash],
+    )
+    .unwrap();
     assert!(
         post(
             "/api/auth/refresh",

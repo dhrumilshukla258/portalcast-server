@@ -7,7 +7,9 @@
 //     then rotates: the old record is revoked, a new token is issued in the same family
 //     with the same final expiry (a sign-in still lasts 30 days web / 180 days TV).
 //   - a revoked/rotated token presented again is treated as stolen: the whole family is
-//     revoked and a `refresh_reuse` security event is recorded.
+//     revoked and a `refresh_reuse` security event is recorded. Except the token last rotated,
+//     for 30 s and at most 3 times, while its family is alive: a second browser tab asked with
+//     it too, or the answer got lost. It gets a pair of its own.
 //   - sign-out, disabling or deleting a user, and admin action revoke records.
 // Tokens issued before this change carry no `jti`; they are accepted until they expire
 // (so nobody is signed out by the upgrade) and are migrated into a family on first use.
@@ -43,10 +45,32 @@ export type RefreshOutcome =
   | { ok: true; userId: number; clientType: string | undefined; refreshToken: string }
   | { ok: false; reason: "invalid" | "revoked" | "reuse" | "expired"; userId?: number };
 
+const REPEAT_MS = 30_000;
+const MAX_REPEATS = 3;
+
+/** This rotated token may be answered once more (rust/src/auth.rs may_repeat). */
+async function mayRepeat(row: RefreshToken): Promise<boolean> {
+  if (row.revokedReason !== "rotated" || !row.revokedAt || Math.abs(Date.now() - row.revokedAt.getTime()) >= REPEAT_MS) return false;
+  const others = { family: row.family, tokenHash: { [Op.ne]: row.tokenHash } };
+  const since = { [Op.gte]: row.revokedAt };
+  if (await RefreshToken.count({ where: { ...others, revokedReason: "rotated", revokedAt: since } })) return false;
+  if (!(await RefreshToken.count({ where: { ...others, revokedAt: null } }))) return false;
+  // The rotation made one, each repeat one more.
+  return (await RefreshToken.count({ where: { ...others, createdAt: since } })) <= MAX_REPEATS;
+}
+
 /**
- * Validates and rotates. Returns the NEW refresh token to hand back to the client.
+ * Validates and rotates. Returns the NEW refresh token to hand back to the client. One at a time:
+ * between revoking a token and storing the next one its family has none that is alive.
  */
-export async function rotateRefreshToken(token: string, ip?: string | null): Promise<RefreshOutcome> {
+export function rotateRefreshToken(token: string, ip?: string | null): Promise<RefreshOutcome> {
+  const outcome = rotating.then(() => rotate(token, ip));
+  rotating = outcome.catch(() => undefined);
+  return outcome;
+}
+let rotating: Promise<unknown> = Promise.resolve();
+
+async function rotate(token: string, ip?: string | null): Promise<RefreshOutcome> {
   const decoded = verifyJWT(token) as JWTPayload | false;
   if (!decoded || decoded.type !== "refresh" || typeof decoded.userId !== "number") return { ok: false, reason: "invalid" };
   const userId = decoded.userId;
@@ -59,7 +83,8 @@ export async function rotateRefreshToken(token: string, ip?: string | null): Pro
 
   let family: string;
   if (row) {
-    if (row.revokedAt) {
+    const repeat = await mayRepeat(row);
+    if (row.revokedAt && !repeat) {
       // Replay of a token we already rotated away or revoked: the family is compromised.
       await RefreshToken.update(
         { revokedAt: new Date(), revokedReason: "reuse detected" },
@@ -68,7 +93,8 @@ export async function rotateRefreshToken(token: string, ip?: string | null): Pro
       return { ok: false, reason: row.revokedReason === "reuse detected" || row.revokedReason === "rotated" ? "reuse" : "revoked", userId };
     }
     family = row.family;
-    await row.update({ revokedAt: new Date(), revokedReason: "rotated", lastUsedAt: new Date() });
+    if (repeat) logger.info(`[auth] the token just rotated was asked for again (user ${userId})`);
+    else await row.update({ revokedAt: new Date(), revokedReason: "rotated", lastUsedAt: new Date() });
   } else if (!decoded.jti) {
     // Pre-upgrade token: accept until it expires, and migrate it into a family now.
     family = crypto.randomUUID();

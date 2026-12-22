@@ -19,7 +19,10 @@ const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z
 type Fields = [string, unknown][];
 /** A token: these fields, signed to expire `expiresIn` seconds from now (negative: expired). */
 type Recipe = { fields: Fields; expiresIn: number };
-type Row = { token: string; userId: number; family: string; clientType: string | null; expiresIn: number; revokedReason?: string };
+type Row = { token: string; userId: number; family: string; clientType: string | null; expiresIn: number; revokedReason?: string;
+  /** Seconds before the request (5 when not given). */
+  revokedAgo?: number; createdAgo?: number;
+};
 type User = { id: number; email: string | null; role: string | null; isActive: boolean | null };
 type Scenario = {
   name: string;
@@ -42,6 +45,17 @@ const anna: User = { id: 1, email: "anna@example.org", role: "user", isActive: t
 const off: User = { id: 2, email: "ben@example.org", role: "user", isActive: false };
 const odd: User = { id: 3, email: null, role: null, isActive: true };
 const nullActive: User = { id: 4, email: "d@example.org", role: "admin", isActive: null };
+
+/** `old` asked for again: these rows revoked, `live` made since the rotation, `earlier` an hour ago and alive. */
+const rotated = (token: string, revokedAgo: number): Row => ({ token, userId: 1, family: "famA", clientType: null, expiresIn: 20 * DAY, revokedReason: "rotated", revokedAgo, createdAgo: 3600 });
+const repeat = (revoked: Row[], live: string[], earlier: string[] = []): Omit<Scenario, "name"> => {
+  const alive = (token: string, createdAgo?: number): Row => ({ token, userId: 1, family: "famA", clientType: null, expiresIn: 20 * DAY, ...(createdAgo ? { createdAgo } : {}) });
+  const rows = [...earlier.map((t) => alive(t, 3600)), ...revoked, ...live.map((t) => alive(t))];
+  return {
+    users: [anna], path: "/api/auth/refresh", body: { refreshToken: "$old" }, rows,
+    tokens: Object.fromEntries(rows.map((r) => [r.token, { fields: refresh(1, `j-${r.token}`, "famA"), expiresIn: 20 * DAY }])),
+  };
+};
 
 const scenarios: Scenario[] = [
   { name: "no token", users: [anna], tokens: {}, rows: [], path: "/api/auth/refresh", body: {} },
@@ -82,11 +96,17 @@ const scenarios: Scenario[] = [
     name: "replayed after rotation", users: [anna], path: "/api/auth/refresh", body: { refreshToken: "$old" },
     tokens: { old: { fields: refresh(1, "j1", "famA"), expiresIn: 20 * DAY }, now: { fields: refresh(1, "j2", "famA"), expiresIn: 20 * DAY }, other: { fields: refresh(1, "j3", "famB"), expiresIn: 20 * DAY } },
     rows: [
-      { token: "old", userId: 1, family: "famA", clientType: null, expiresIn: 20 * DAY, revokedReason: "rotated" },
+      { token: "old", userId: 1, family: "famA", clientType: null, expiresIn: 20 * DAY, revokedReason: "rotated", revokedAgo: 31 },
       { token: "now", userId: 1, family: "famA", clientType: null, expiresIn: 20 * DAY },
       { token: "other", userId: 1, family: "famB", clientType: null, expiresIn: 20 * DAY },
     ],
   },
+  { name: "a second tab, just after the rotation", ...repeat([rotated("old", 20)], ["now"]) },
+  { name: "a third repeat", ...repeat([rotated("old", 20)], ["now", "second", "third"]) },
+  { name: "a fourth repeat", ...repeat([rotated("old", 20)], ["now", "second", "third", "fourth"]) },
+  { name: "repeats of an earlier rotation do not count", ...repeat([rotated("old", 20)], ["now"], ["e1", "e2", "e3", "e4"]) },
+  { name: "just rotated, but another one since", ...repeat([rotated("old", 20), rotated("mid", 10)], ["now"]) },
+  { name: "just rotated, signed out since", ...repeat([rotated("old", 20), { ...rotated("now", 5), revokedReason: "signed out" }], []) },
   {
     name: "replayed after reuse", users: [anna], path: "/api/auth/refresh", body: { refreshToken: "$old" },
     tokens: { old: { fields: refresh(1, "j1", "famA"), expiresIn: 20 * DAY } },
@@ -181,8 +201,10 @@ async function main() {
   for (const [i, s] of scenarios.entries()) {
     await run("DELETE FROM refresh_tokens");
     await run("DELETE FROM users");
-    const nowS = Math.floor(Date.now() / 1000);
-    const at = new Date().toISOString().replace("T", " ").replace("Z", " +00:00");
+    const startMs = Date.now();
+    const nowS = Math.floor(startMs / 1000);
+    const ago = (s: number) => new Date(startMs - s * 1000).toISOString().replace("T", " ").replace("Z", " +00:00");
+    const at = ago(5);
     for (const u of s.users) {
       await run("INSERT INTO users (id, email, role, isActive, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)", [u.id, u.email, u.role, u.isActive === null ? null : u.isActive ? 1 : 0, at, at]);
     }
@@ -192,7 +214,7 @@ async function main() {
       const exp = new Date((nowS + r.expiresIn) * 1000).toISOString().replace("T", " ").replace("Z", " +00:00");
       await run(
         "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, revokedAt, revokedReason, ip, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [sha(tokens[r.token]), r.userId, r.family, r.clientType, exp, r.revokedReason ? at : null, r.revokedReason ?? null, "198.51.100.7", at, at],
+        [sha(tokens[r.token]), r.userId, r.family, r.clientType, exp, r.revokedReason ? ago(r.revokedAgo ?? 5) : null, r.revokedReason ?? null, "198.51.100.7", ago(r.createdAgo ?? 5), at],
       );
     }
     const fill = (v: unknown): unknown =>
@@ -234,7 +256,7 @@ function normalizeRow(r: any, tokens: Record<string, string>, nowS: number, at: 
   const name = Object.entries(tokens).find(([, t]) => sha(t) === r.tokenHash)?.[0] ?? "new";
   const secs = (d: string | null) => (d ? Math.round(new Date(d.replace(" +00:00", "Z").replace(" ", "T")).getTime() / 1000) - nowS : null);
   // Set by the request, or left as the scenario wrote it.
-  const when = (d: string | null) => (d === null ? null : d === at ? "before" : "now");
+  const when = (d: string | null) => (d === null ? null : d <= at ? "before" : "now");
   return {
     token: name, userId: r.userId, family: /^fam[A-Z]$/.test(r.family) ? r.family : "new", clientType: r.clientType,
     expiresIn: secs(r.expiresAt), lastUsedAt: when(r.lastUsedAt), revokedAt: when(r.revokedAt), revokedReason: r.revokedReason, ip: r.ip,

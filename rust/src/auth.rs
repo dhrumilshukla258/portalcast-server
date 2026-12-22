@@ -5,7 +5,9 @@
 //! Refresh tokens are recorded by SHA-256 in `refresh_tokens`. A refresh accepts a token only
 //! if its record exists and is not revoked, then rotates it: the old record is revoked, a new
 //! token in the same family keeps the same final expiry. A revoked token presented again
-//! revokes its whole family (stolen). Tokens from before records existed (no `jti`) are
+//! revokes its whole family (stolen), except the one last rotated, for 30 s and at most 3 times,
+//! while its family is alive: a second browser tab asked with it too, or the answer got lost. It
+//! gets a pair of its own. Tokens from before records existed (no `jti`) are
 //! accepted until they expire and get a family on first use. Sign-out revokes the family.
 //!
 //! POST /api/auth/login (rust/tests/cases/auth-login.json): the admin password (ADMIN_PASSWORD)
@@ -20,9 +22,9 @@
 use crate::api::{error, object};
 use crate::route_gate::js_truthy;
 use crate::secret::Secret;
-use crate::time::sequelize_date;
+use crate::time::{parse_sequelize_date, sequelize_date};
 use hyper::StatusCode;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -100,6 +102,33 @@ fn json_of(v: rusqlite::types::Value) -> Value {
     }
 }
 
+const REPEAT_MS: u64 = 30_000;
+const MAX_REPEATS: i64 = 3;
+
+/// This rotated token may be answered once more (services/RefreshTokens.ts mayRepeat).
+fn may_repeat(
+    conn: &Connection,
+    hash: &str,
+    family: &str,
+    revoked: &str,
+    now_ms: u64,
+) -> rusqlite::Result<bool> {
+    // Either way: a request that began first may come second.
+    if parse_sequelize_date(revoked).is_none_or(|at| at.abs_diff(now_ms) >= REPEAT_MS) {
+        return Ok(false);
+    }
+    let (rotated_since, alive, made_since): (i64, i64, i64) = conn.query_row(
+        "SELECT COUNT(CASE WHEN revokedReason = 'rotated' AND revokedAt >= ?3 THEN 1 END), \
+                COUNT(CASE WHEN revokedAt IS NULL THEN 1 END), \
+                COUNT(CASE WHEN createdAt >= ?3 THEN 1 END) \
+         FROM refresh_tokens WHERE family = ?1 AND tokenHash != ?2",
+        params![family, hash, revoked],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    // The rotation made one, each repeat one more.
+    Ok(rotated_since == 0 && alive > 0 && made_since <= MAX_REPEATS)
+}
+
 /// POST /api/auth/refresh with this JSON body.
 pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Outcome> {
     let token = body.get("refreshToken").unwrap_or(&Value::Null);
@@ -148,8 +177,10 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
     }
     let now = sequelize_date(ctx.now_ms);
     let run = |conn: &mut Connection| -> rusqlite::Result<Outcome> {
-        let tx = conn.transaction()?;
+        // Writes from the start: two requests with one token come one after the other.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let hash = token_hash(token);
+        let mut made = now.clone();
         let row: Option<(String, Option<String>, Option<String>)> = tx
             .query_row(
                 "SELECT family, revokedAt, revokedReason FROM refresh_tokens WHERE tokenHash = ?1",
@@ -158,6 +189,17 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
             )
             .optional()?;
         let family = match row {
+            Some((family, Some(revoked), reason))
+                if reason.as_deref() == Some("rotated")
+                    && may_repeat(&tx, &hash, &family, &revoked, ctx.now_ms)? =>
+            {
+                crate::front::log(
+                    serde_json::json!({ "event": "refresh_repeated", "userId": user_id }),
+                );
+                // Never before the rotation: may_repeat counts from there.
+                made = made.max(revoked);
+                family
+            }
             Some((family, Some(_), reason)) => {
                 // A token already rotated away or revoked, presented again: the family is compromised.
                 tx.execute(
@@ -205,7 +247,7 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
         let next = ctx.secret.sign(&fields, remaining, now_s);
         tx.execute(
             "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, ip, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-            params![token_hash(&next), user_id, family, client_type, sequelize_date(expires_ms), ctx.ip, now],
+            params![token_hash(&next), user_id, family, client_type, sequelize_date(expires_ms), ctx.ip, made],
         )?;
         let user: Option<(
             rusqlite::types::Value,
@@ -1130,9 +1172,13 @@ mod tests {
                     ((now_s as i64 + r["expiresIn"].as_i64().unwrap()) * 1000) as u64,
                 );
                 let reason = r.get("revokedReason").and_then(Value::as_str);
+                let ago = |key: &str| match r.get(key).and_then(Value::as_u64) {
+                    Some(s) => sequelize_date(now_ms - s * 1000),
+                    None => at.clone(),
+                };
                 conn.execute(
-                    "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, revokedAt, revokedReason, ip, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
-                    params![token_hash(&token(r["token"].as_str().unwrap())), r["userId"].as_i64(), r["family"].as_str(), r["clientType"].as_str(), exp, reason.map(|_| at.clone()), reason, row_ip, at],
+                    "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, revokedAt, revokedReason, ip, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    params![token_hash(&token(r["token"].as_str().unwrap())), r["userId"].as_i64(), r["family"].as_str(), r["clientType"].as_str(), exp, reason.map(|_| ago("revokedAgo")), reason, row_ip, ago("createdAgo"), at],
                 )
                 .unwrap();
             }
@@ -1183,7 +1229,7 @@ mod tests {
             let rows: Vec<Value> = stmt
                 .query_map([], |r| {
                     let hash: String = r.get(0)?;
-                    let when = |d: Option<String>| d.map(|d| if d == at { "before" } else { "now" });
+                    let when = |d: Option<String>| d.map(|d| if d <= at { "before" } else { "now" });
                     let family: String = r.get(2)?;
                     let fam_label = if family.len() == 4 && family.starts_with("fam") { family.clone() } else { "new".into() };
                     Ok(serde_json::json!({
