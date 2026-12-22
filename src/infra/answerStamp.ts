@@ -5,7 +5,7 @@
 // It looks every second; the catalog version itself moves on a 5 s poll.
 
 import { iptvHealth } from "@/services/portalHealth";
-import { catalogAnswerVersion, homeAnswerParts, homeAnswerVersion } from "@/infra/answerVersion";
+import { catalogAnswerVersion, homeAnswerParts, homeAnswerVersion, homeStampParts, type HomeStampParts } from "@/infra/answerVersion";
 import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 import { initialConfig, isPortal } from "@/config/server";
@@ -29,6 +29,8 @@ export interface AnswerStamp {
   channelLogos: Record<string, string>;
   /** The channels the Live TV list carries (isLiveChannel), in CHANNELS order. */
   liveChannels: string[];
+  /** This side's part of the Home versions, for the front door to add its own to (infra/answerVersion.ts). */
+  homeParts: HomeStampParts | null;
 }
 
 /** The stamp now, as httpCaching.ts computes it. */
@@ -36,7 +38,7 @@ export async function currentAnswerStamp(): Promise<AnswerStamp> {
   const catalogVersion = await catalogAnswerVersion().catch(() => null);
   const homeVersion = catalogVersion ? await homeAnswerVersion(catalogVersion, undefined).catch(() => null) : null;
   const viewers = catalogVersion && homeVersion ? await homeAnswerParts(catalogVersion).catch(() => null) : null;
-  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal(), channelGroups: initialConfig.groups ?? [], titleWords: currentTitleWordEdits(), ...channelStampState() };
+  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal(), channelGroups: initialConfig.groups ?? [], titleWords: currentTitleWordEdits(), ...channelStampState(), homeParts: await homeStampParts().catch(() => null) };
 }
 
 let sent = "";

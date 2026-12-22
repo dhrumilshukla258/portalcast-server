@@ -28,6 +28,7 @@ import { clientIp, isSecureRequest } from "./infra/clientIp";
 import { behindFrontDoor, followFrontDoorLog, frontDoorCall, frontDoorGate, registerFrontDoor, stopWithFrontDoor } from "./infra/frontDoor";
 import { startAnswerStamp } from "./infra/answerStamp";
 import { startHomeOnline } from "./infra/homeOnline";
+import { registerViewerSync } from "./infra/viewerSync";
 import { suspiciousRequestReason } from "./infra/requestHygiene";
 import { recordFromRequest, isBanned, purgeOld as purgeOldSecurityEvents } from "./services/SecurityEvents";
 import { purgeRefreshTokens } from "./services/RefreshTokens";
@@ -178,6 +179,7 @@ const init = async () => {
   serverManager.setServer(server);
   // Before every other onRequest step: rate limits and the security log need the real address.
   registerFrontDoor(server);
+  registerViewerSync(server);
   // The front door's gate reads the security settings: it reads them again when one changes.
   if (behindFrontDoor) onSettingChange(() => { frontDoorCall("POST", "/settings/changed").catch(() => {}); });
 
@@ -364,6 +366,8 @@ const init = async () => {
   registerSecurityHeaders(server);
 
   server.events.on("response", function (request) {
+    // The front door telling us of a write it answered (and logged) itself.
+    if (request.path.startsWith("/__front/")) return;
     // No route reads a `password` query param any more, but players still
     // configured with the old Xtream-emulation URL keep polling
     // /player_api.php?username=…&password=… (now served by the SPA fallback)

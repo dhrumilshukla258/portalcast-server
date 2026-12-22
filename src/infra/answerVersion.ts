@@ -25,7 +25,8 @@ import crypto from "crypto";
 import { setting } from "@/config/settings";
 import { overridesGeneration } from "@/content/overrides";
 import { heldCatalog, knownCatalogChange } from "@/content/catalog/store";
-import { viewerGeneration } from "@/content/viewers";
+import { nodeViewerCounts, viewerGeneration } from "@/content/viewers";
+import { nodeNotInterestedGen } from "@/content/notInterested";
 import { homeVersionOf, homeVersionParts } from "@/content/home";
 import { getActiveProfileId } from "@/routes/stalkerV2/shared";
 
@@ -68,4 +69,28 @@ export async function homeAnswerParts(catalogVersion: string): Promise<{ head: s
   if (profileId === undefined) return null;
   const p = homeVersionParts(profileId);
   return { head: `${catalogVersion}.${p.head}`, own: p.own, tail: p.tail };
+}
+
+/** The Home version's parts for the Rust front door's answer stamp (rust/src/home_version.rs
+ *  HomeParts), with this server's half of the counters only: Rust adds its own half and writes
+ *  the version homeAnswerVersion gives. Present also while there is no catalog version: it tells
+ *  Rust that this server can be told about Rust's writes (infra/viewerSync.ts). */
+export interface HomeStampParts {
+  profile: number | null;
+  generation: number;
+  load: number;
+  own: Record<string, number>;
+  watched: number;
+  hidden: number;
+  catalogGen: string;
+  /** The day, TMDB's trending and the charts. */
+  rest: string;
+}
+
+export async function homeStampParts(): Promise<HomeStampParts> {
+  const profileId = await getActiveProfileId();
+  // tail: `.watched.catalogGen.hidden.rest` (content/home.ts homeVersionParts); no part before the
+  // rest holds a dot.
+  const [, , catalogGen, , ...rest] = homeVersionParts(profileId ?? 0).tail.split(".");
+  return { profile: profileId ?? null, ...nodeViewerCounts(profileId), hidden: nodeNotInterestedGen(), catalogGen, rest: rest.join(".") };
 }

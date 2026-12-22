@@ -60,6 +60,9 @@ const PEER: HeaderName = HeaderName::from_static("x-portalcast-peer");
 const GATE: HeaderName = HeaderName::from_static("x-portalcast-gate");
 const ACCESS: HeaderName = HeaderName::from_static("x-portalcast-access");
 const ROLE: HeaderName = HeaderName::from_static("x-portalcast-role");
+/// On a call from here to Node (viewerSync.ts), never on a client's request.
+const CALL: HeaderName = HeaderName::from_static("x-portalcast-call");
+const HOME_VERSION: HeaderName = HeaderName::from_static("x-home-version");
 
 /// Where the Node server listens.
 #[derive(Clone, Debug)]
@@ -88,6 +91,8 @@ struct State {
     /// The online lists Home uses (home_facts.rs), sent by Node.
     online: Arc<crate::home_facts::OnlineSlot>,
     counts: Arc<crate::left_to_node::Counts>,
+    /// Progress, watched, "Not interested" and preferences (viewer_writes.rs).
+    writer: crate::viewer_writes::Writer,
 }
 
 /// Where Node and the control socket listen.
@@ -193,6 +198,7 @@ async fn serve() -> ExitCode {
 
     let counts = Arc::new(crate::left_to_node::Counts::default());
     count_hourly(counts.clone());
+    tell_node(upstream.clone(), token_value.clone(), &stamps);
     let state = Arc::new(State {
         upstream,
         token: token_value,
@@ -207,6 +213,10 @@ async fn serve() -> ExitCode {
         discover: Arc::new(Discover::default()),
         online,
         counts: counts.clone(),
+        writer: crate::viewer_writes::Writer::new(
+            crate::db::database_path(),
+            stamps.counters.clone(),
+        ),
     });
     follow_catalog(
         state.catalog.clone(),
@@ -384,6 +394,40 @@ fn follow_catalog(catalog: Arc<Catalog>, discover: Arc<Discover>, stamps: Arc<St
     });
 }
 
+/// Tells Node what was written here for viewers, until it answers (home_version.rs).
+fn tell_node(upstream: Upstream, token: HeaderValue, stamps: &Stamps) {
+    let call = move |message: serde_json::Value| {
+        let (upstream, token) = (upstream.clone(), token.clone());
+        async move {
+            let text = message.to_string();
+            let request = Request::post("/__front/viewer-changed")
+                .header(header::HOST, "localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_LENGTH, text.len())
+                .header(FRONT, token.clone())
+                .header(CALL, token)
+                .body(
+                    http_body_util::Full::new(bytes::Bytes::from(text))
+                        .map_err(|never| match never {})
+                        .boxed_unsync(),
+                )
+                .map_err(|e| e.to_string())?;
+            let response = tokio::time::timeout(Duration::from_secs(5), send(&upstream, request))
+                .await
+                .map_err(|_| "no answer in 5 s".to_string())?
+                .map_err(|e| e.to_string())?;
+            match response.status() {
+                StatusCode::OK => Ok(()),
+                status => Err(status.to_string()),
+            }
+        }
+    };
+    tokio::spawn(crate::home_version::tell_node(
+        stamps.counters.clone(),
+        call,
+    ));
+}
+
 /// How often Rust answered and what it left to Node (left_to_node.rs), an hour at a time.
 fn count_hourly(counts: Arc<crate::left_to_node::Counts>) {
     tokio::spawn(async move {
@@ -549,6 +593,7 @@ fn upstream_headers(
     headers.remove(&GATE);
     headers.remove(&ACCESS);
     headers.remove(&ROLE);
+    headers.remove(&CALL);
     if let Some(decision) = gate.header() {
         headers.insert(GATE, HeaderValue::from_static(decision));
     }
@@ -717,7 +762,55 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         matches!(access, Some(Decision::Open))
             && (parts.uri.path() != "/api/auth/device/authorize" || signed_in_as.is_some())
     };
-    let route = crate::left_to_node::route(parts.uri.path(), parts.uri.query());
+    let writes =
+        crate::viewer_writes::Asked::read(&parts.method, parts.uri.path(), parts.uri.query())
+            .filter(|_| matches!(access, Some(Decision::Allowed { .. })) && signed_in_as.is_some());
+    if let (Some(asked), Some(user)) = (writes, signed_in_as) {
+        let route = "viewer writes";
+        let secret = state.secret.get().cloned();
+        let known = state.stamps.get().is_some_and(|s| s.home_parts.is_some());
+        if let (true, Some(secret)) = (known && write_is_read_here(&parts.headers, &asked), secret)
+        {
+            let started = std::time::Instant::now();
+            let bytes = match outgoing_body.collect().await {
+                Ok(collected) => collected.to_bytes(),
+                Err(_) => {
+                    let mut response = Response::new(body::empty());
+                    *response.status_mut() = StatusCode::BAD_REQUEST;
+                    return response;
+                }
+            };
+            let no_store = asked.no_store();
+            match state
+                .writer
+                .answer(asked, bytes.clone(), user, secret)
+                .await
+            {
+                Ok(outcome) => {
+                    let response = written(&parts, state, peer, user, outcome, no_store);
+                    let took = started.elapsed().as_millis();
+                    state.access_log.line(format!(
+                        "{peer}: {} {}{} --> {} ({took} ms)",
+                        parts.method,
+                        parts.uri.path(),
+                        logged_query(parts.uri.query()),
+                        response.status().as_u16(),
+                    ));
+                    state.counts.answered(route, took);
+                    return response;
+                }
+                Err(reason) => state.counts.left(route, reason),
+            }
+            outgoing_body = http_body_util::Full::new(bytes)
+                .map_err(|never| match never {})
+                .boxed_unsync();
+        } else {
+            state.counts.left(route, "shape");
+        }
+    }
+    let route = Some(())
+        .filter(|()| parts.method == hyper::Method::GET || discover_asked(&parts).is_some())
+        .and_then(|()| crate::left_to_node::route(parts.uri.path(), parts.uri.query()));
     let here = answers_here(&parts, state);
     // Asked by a viewer the gate let through, in a form this does not read.
     if let (false, Some(route), Some(Decision::Allowed { .. })) = (here, route, &access) {
@@ -801,7 +894,67 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
     }
     let (mut parts, incoming) = response.into_parts();
     strip_hop_by_hop(&mut parts.headers);
+    // Made before Node heard of a write here: its Home version would send an app back to the
+    // one before. The apps read a missing one as "nothing new".
+    if state.stamps.counters.node_is_behind() {
+        parts.headers.remove(&HOME_VERSION);
+    }
     Response::from_parts(parts, incoming.map_err(BoxError::from).boxed_unsync())
+}
+
+/// Whether a viewer's write comes in a form read here: JSON of a known length, or no body.
+fn write_is_read_here(h: &HeaderMap, asked: &crate::viewer_writes::Asked) -> bool {
+    if h.contains_key(header::TRANSFER_ENCODING) || h.contains_key(header::CONTENT_ENCODING) {
+        return false;
+    }
+    let text = |name| h.get(name).and_then(|v: &HeaderValue| v.to_str().ok());
+    let length = text(header::CONTENT_LENGTH);
+    if !asked.takes_body() {
+        return h
+            .get(header::CONTENT_LENGTH)
+            .is_none_or(|v| v.as_bytes() == b"0");
+    }
+    let json = text(header::CONTENT_TYPE).is_some_and(|t| {
+        t.split(';')
+            .next()
+            .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
+    });
+    json && length
+        .and_then(|n| n.parse::<usize>().ok())
+        .is_some_and(|n| n > 0 && n <= crate::viewer_writes::MAX_BODY)
+}
+
+/// The answer to a viewer's write. The stamp is read now, after the write: it carries their new
+/// Home version.
+fn written(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    peer: IpAddr,
+    user: i64,
+    outcome: crate::auth::Outcome,
+    no_store: bool,
+) -> Response<Body> {
+    let proto = parts
+        .headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    let asked = crate::api::Asked {
+        method: &parts.method,
+        headers: &parts.headers,
+        secure: state.security.secure_request(&peer.to_string(), proto),
+    };
+    let stamp = state
+        .stamps
+        .get()
+        .map(|s| s.for_viewer(Some(&user.to_string())));
+    let mut response = crate::api::answer(&asked, stamp.as_ref(), outcome.status, outcome.json);
+    if no_store {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+    }
+    response
 }
 
 /// The largest body a route answered here reads (the sign-in routes' bodies are small); a

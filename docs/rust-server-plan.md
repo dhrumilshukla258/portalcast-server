@@ -198,6 +198,7 @@ true now; update it in place and add the step to the history.
 | A viewer's Continue Watching, My List, Watched, Not interested | progress.rs, viewer.rs |
 | One provider category browsed, from the snapshot, while its list is fresh | catalog_category.rs |
 | Provider lists changed since the snapshot, read once from the cache and kept packed (at most 40 MB) | catalog_changed.rs |
+| What a viewer changes: progress, watched, "Not interested", preferences, clear history, on a connection of its own; the Home version counted with Node's part | viewer_writes.rs, home_version.rs (Node: src/infra/viewerSync.ts) |
 | Counting: per route, how often Rust answered and how fast, and why it left the rest to Node; one `routes` log line an hour | left_to_node.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 
@@ -208,6 +209,7 @@ true now; update it in place and add the step to the history.
 - GET /api/auth/: google/client-id, jellyfin/enabled, setup/status
 - GET /api/v2/movie-groups, /api/v2/series-groups, /api/v2/groups (cached 600 s; `?all=true` stays with Node)
 - GET /api/v2/discover/: facets, browse, rows, similar, variants, recommendations; /api/v2/people, /people/{id}, /search/people
+- PUT and DELETE /api/user/progress, /watched, /hidden; GET /api/user/hidden; PUT /api/user/preferences; POST /api/user/clear-history (Node: sports leagues lists)
 - GET /api/v2/home (its own ETag; Node while an online list is missing or past its time)
 - GET /api/user/: progress, list, list/ids, hidden/cards, watched; PUT and DELETE /api/user/list/{id}
 - GET /api/v2/movies, /api/v2/series with one provider category, no search

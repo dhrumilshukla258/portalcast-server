@@ -198,7 +198,7 @@ pub(crate) fn sequelize_ms(text: &str) -> Option<i64> {
 
 /// One user_progress row read from the columns (mediaId, progress, completed, meta, updatedAt)
 /// starting at `first`.
-fn progress_row(row: &rusqlite::Row<'_>, first: usize) -> Option<ProgressRow> {
+pub(crate) fn progress_row(row: &rusqlite::Row<'_>, first: usize) -> Option<ProgressRow> {
     let ValueRef::Text(id) = row.get_ref(first).ok()? else {
         return None;
     };
@@ -631,7 +631,7 @@ pub enum Added {
 }
 
 /// myList.ts CONTENT_ID: `^(movie|series)_[\w.-]{1,120}$`.
-fn is_content_id(id: &str) -> bool {
+pub(crate) fn is_content_id(id: &str) -> bool {
     let Some(rest) = id
         .strip_prefix("movie_")
         .or_else(|| id.strip_prefix("series_"))

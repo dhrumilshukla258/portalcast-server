@@ -533,3 +533,19 @@ to Node; both are read here now, ids by person.rs collate).
 Live variants are taken only from the channel's own master, segment requests carry only the
 headers a provider needs, and the image relay's address check covers every spelling of an address
 (src/infra/privateAddress.ts). test/live-subpath.test.ts.
+
+ee826e3 went live 2026-12-22 06:56 (Homelab): steps 19-22 and the hardening. The Discover index and
+Home's facts held 10.1 MB, the people columns 7.8 MB (estimates were 8 and 8-12).
+
+## What viewers change, in Rust (step 23, 2026-12-22)
+
+viewer_writes.rs answers the progress, watched, "Not interested" and preference writes. Home's version
+is made of counters both sides move, so each side counts only its own changes and the version uses
+the sums: Node's part comes in the stamp (`homeParts`), this side's totals go to Node
+(`POST /__front/viewer-changed`, sent again until answered). The answer to a write carries the new
+version at once. Behind the front door Node reads viewers' rows from the database, not its memory.
+Without `homeParts` (an older Node) every write goes to Node. While Node has not heard of a write,
+its own answers go out without `X-Home-Version`.
+
+139 requests recorded, 116 answered here (gen-viewer-writes.ts, which also runs Node as it behaves
+behind the front door and requires the same rows and versions).

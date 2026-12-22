@@ -29,6 +29,7 @@ mod home;
 mod home_facts;
 mod home_names;
 mod home_themes;
+mod home_version;
 mod http_out;
 mod hygiene;
 mod jellyfin;
@@ -51,6 +52,7 @@ mod time;
 mod title_clean;
 mod title_details;
 mod viewer;
+mod viewer_writes;
 mod web_app;
 
 fn main() -> std::process::ExitCode {

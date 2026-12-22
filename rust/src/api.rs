@@ -40,6 +40,9 @@ pub struct Stamp {
     /// absolute URL goes through proxied_image_url(.., origin), a path is used as it is. A
     /// channel without a logo is absent. None from a Node that does not send it.
     pub channel_logos: Option<std::collections::HashMap<String, String>>,
+    /// Node's part of the Home versions (home_version.rs), added to this side's; None from a Node
+    /// that does not send it: the versions above are whole then.
+    pub home_parts: Option<crate::home_version::HomeParts>,
     /// The channels isLiveChannel says are live now; None from a Node that does not send it.
     pub live_channels: Option<Vec<String>>,
 }
@@ -93,6 +96,9 @@ impl Stamp {
                         .map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
                         .collect()
                 }),
+            home_parts: value
+                .get("homeParts")
+                .and_then(crate::home_version::HomeParts::from_json),
             live_channels: value
                 .get("liveChannels")
                 .and_then(serde_json::Value::as_array)
@@ -117,14 +123,33 @@ impl Stamp {
 }
 
 #[derive(Default)]
-pub struct Stamps(RwLock<Option<Stamp>>);
+pub struct Stamps {
+    stamp: RwLock<Option<Stamp>>,
+    /// What this side wrote for viewers, which Node may not have counted yet.
+    pub counters: std::sync::Arc<crate::home_version::HomeCounters>,
+}
 
 impl Stamps {
     pub fn set(&self, stamp: Stamp) {
-        *self.0.write().unwrap_or_else(|e| e.into_inner()) = Some(stamp);
+        *self.stamp.write().unwrap_or_else(|e| e.into_inner()) = Some(stamp);
     }
+    /// The stamp as it is now: Node's, with the Home versions both sides' writes make.
     pub fn get(&self) -> Option<Stamp> {
-        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+        let mut stamp = self
+            .stamp
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        if let (Some(catalog), Some(_), Some(parts)) = (
+            &stamp.catalog_version,
+            &stamp.home_version,
+            &stamp.home_parts,
+        ) {
+            let (everyone, viewers) = self.counters.versions(catalog, parts);
+            stamp.home_version = Some(everyone);
+            stamp.viewers = viewers;
+        }
+        Some(stamp)
     }
 }
 
@@ -617,6 +642,7 @@ mod tests {
             title_words: None,
             channel_logos: None,
             live_channels: None,
+            home_parts: None,
         };
         let got = answer(&asked, Some(&stamp), StatusCode::UNAUTHORIZED, error("x"));
         let h = got.headers();

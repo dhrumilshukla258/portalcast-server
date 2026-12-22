@@ -1062,6 +1062,44 @@ fn a_tv_gets_its_pairing_code_here() {
     // Home needs the online lists, which this Node never sent.
     let home = signed("GET", "/api/v2/home");
     assert!(home.contains("x-from: fake-node"), "{home}");
+    // Watch progress: Node's while its stamp has no parts, then written here, and the answer
+    // already carries the viewer's new Home version.
+    let save = || {
+        exchange(
+            front.port,
+            &format!(
+                "PUT /api/user/progress HTTP/1.1\r\nAuthorization: Bearer {access}\r\nContent-Type: application/json\r\nX-Portalcast-Call: forged\r\n"
+            ),
+            r#"{"mediaId":"movie_7","progress":12,"completed":false,"meta":{"type":"movie","progressPercent":30}}"#,
+        )
+    };
+    let older = save();
+    assert!(older.contains("x-from: fake-node"), "{older}");
+    assert_eq!(
+        json_body(&exchange(
+            front.port,
+            "GET /test/stamp-parts HTTP/1.1\r\n",
+            ""
+        ))["status"],
+        204
+    );
+    let saved = save();
+    assert!(
+        saved.starts_with("HTTP/1.1 200") && !saved.contains("x-from: fake-node"),
+        "{saved}"
+    );
+    assert!(
+        saved.contains("x-home-version: boot.7.0.0.1.2.6."),
+        "{saved}"
+    );
+    let rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM user_progress WHERE userId = 1 AND mediaId = 'movie_7'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 1);
     // With a query, or signed out: Node.
     let odd = exchange(
         front.port,

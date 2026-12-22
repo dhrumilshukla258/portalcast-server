@@ -53,8 +53,11 @@ const server = http.createServer((req, res) => {
     return;
   }
   // Node's answer stamp (src/infra/answerStamp.ts), as it sends it.
-  if (req.url === "/test/stamp") {
+  if (req.url === "/test/stamp" || req.url === "/test/stamp-parts") {
+    // The second carries the Home version in parts, as a Node that lets the front door write.
+    const homeParts = { profile: 1, generation: 3, load: 2, own: { 1: 5 }, watched: 0, hidden: 0, catalogGen: 1, rest: "20426.1.c" };
     control("POST", "/answers/stamp", {
+      ...(req.url.endsWith("parts") ? { homeParts } : {}),
       iptv: "online",
       catalogVersion: "boot.7.0.0.1",
       homeVersion: "boot.7.0.0.1.3",
@@ -68,6 +71,11 @@ const server = http.createServer((req, res) => {
       const out = JSON.stringify({ status: r.status });
       res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
     });
+    return;
+  }
+  // What the front door wrote for a viewer (src/infra/viewerSync.ts).
+  if (req.url === "/__front/viewer-changed") {
+    res.writeHead(200, { "content-type": "application/json", "content-length": 11 }).end('{"ok":true}');
     return;
   }
   // Admin › Settings saved (src/config/settings.ts tells the front door).

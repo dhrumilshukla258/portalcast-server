@@ -1,0 +1,62 @@
+// How the Rust front door tells this server what it wrote for a viewer (rust/src/home_version.rs):
+//
+//   POST /__front/viewer-changed
+//   {generation, watched, hidden, own: {"userId:profileId": n}, preferences: [userId]}
+//
+// The numbers are totals since the front door started, so a message that comes twice, late or
+// after a lost one leaves the right state. `own` holds only the viewers whose rows changed since the
+// last answered message, `preferences` the users whose preferences were saved. The rows are not
+// in it: content/viewers.ts and content/notInterested.ts read the tables. After the answer this
+// server's Home versions, caches and open tabs know about the write.
+//
+// Every request the front door forwards carries x-portalcast-front, a client's too, so that
+// header does not tell a call from a client's request. A call also carries this start's token in
+// x-portalcast-call, which no client knows; without it the path is not found.
+
+import crypto from "crypto";
+import type { Server } from "@hapi/hapi";
+import { behindFrontDoor } from "@/infra/frontDoor";
+import { addFrontCounts } from "@/content/viewers";
+import { addFrontHidden } from "@/content/notInterested";
+import { User } from "@/models/User";
+import { socketService } from "@/services/SocketService";
+
+const TOKEN = Buffer.from(process.env.PORTALCAST_FRONT_TOKEN || "");
+
+function isCall(header: unknown): boolean {
+  if (!behindFrontDoor || typeof header !== "string") return false;
+  const got = Buffer.from(header);
+  return got.length === TOKEN.length && crypto.timingSafeEqual(got, TOKEN);
+}
+
+const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+
+export function registerViewerSync(server: Server): void {
+  if (!behindFrontDoor) return;
+  server.route({
+    method: "POST",
+    path: "/__front/viewer-changed",
+    handler: async (request, h) => {
+      if (!isCall(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      const body = request.payload as any;
+      const own = body?.own;
+      const preferences = body?.preferences;
+      const wellFormed =
+        isCount(body?.generation) && isCount(body.watched) && isCount(body.hidden) &&
+        own && typeof own === "object" && Object.entries(own).every(([key, n]) => /^\d+:\d+$/.test(key) && isCount(n)) &&
+        Array.isArray(preferences) && preferences.every(isCount);
+      if (!wellFormed) return h.response({ error: "Not a viewer change" }).code(400);
+
+      addFrontHidden(body.hidden);
+      addFrontCounts({ generation: body.generation, watched: body.watched, own });
+      // What is stored now, so a late message never sends older preferences.
+      for (const id of preferences) {
+        const user = await User.findByPk(id, { attributes: ["id", "preferences"] });
+        if (user) socketService.broadcastPreferencesChanged(user.id, user.preferences);
+      }
+      return { ok: true };
+    },
+  });
+}

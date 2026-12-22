@@ -8,12 +8,19 @@
 // (a pruned title, merged duplicates, sealing old stream links) reload the store: the table is
 // small (78 rows for 5 viewers on the live data, ~37 KB).
 //
+// Behind the Rust front door Rust writes most rows itself (rust/src/viewer_writes.rs), so memory
+// would go stale: the table is read whenever someone asks, and nothing is trusted from before. The
+// counters below are then two halves: what this server changed and what the front door reported
+// (addFrontCounts, infra/viewerSync.ts). Each half only grows and the versions use the sum, so
+// neither half can undo or miss the other's change, whatever order they are told in.
+//
 // Rows are kept as Sequelize gives them (toJSON(): completed a boolean, dates as Date, meta as
 // the column returns it), so the routes answer exactly as before.
 
 import { UserProgress } from "@/models/UserProgress";
 import { logger } from "@/infra/logger";
 import { sealCmd, isUpstreamLink } from "@/infra/sealedCmd";
+import { behindFrontDoor } from "@/infra/frontDoor";
 
 export interface ProgressRow {
   userId: number;
@@ -41,6 +48,8 @@ let loadGeneration = 0;
 const ownGeneration = new Map<string, number>();
 let watchedGeneration = 0;
 const MONTH_MS = 30 * 86_400_000; // the window "Popular on this server" counts
+/** What the front door counted for its own writes, on top of the counters above. */
+const front = { generation: 0, watched: 0, own: new Map<string, number>() };
 const listeners: ((userId: number, profileId: number) => void)[] = [];
 
 /** No active IPTV profile: as before (a query on profileId undefined failed), an error. */
@@ -59,50 +68,90 @@ const clone = (r: ProgressRow): ProgressRow => ({
   updatedAt: new Date(r.updatedAt),
 });
 
-async function loadAll(): Promise<void> {
-  const rows = await UserProgress.findAll();
+/** Table rows as the store holds them. */
+const stored = async (where?: Record<string, unknown>): Promise<ProgressRow[]> =>
+  (await UserProgress.findAll(where ? { where } : {})).map((r) => r.toJSON() as ProgressRow);
+
+let loadsStarted = 0;
+let loadShown = 0;
+async function readTable(): Promise<void> {
+  const mine = ++loadsStarted;
+  const rows = await stored();
+  // A load that began later has already finished: its rows are newer.
+  if (mine < loadShown) return;
+  loadShown = mine;
   const next = new Map<string, Viewer>();
-  for (const r of rows) {
-    const plain = r.toJSON() as ProgressRow;
+  for (const plain of rows) {
     const key = viewerKey(plain.userId, plain.profileId);
     let v = next.get(key);
     if (!v) next.set(key, (v = new Map()));
     v.set(String(plain.mediaId), plain);
   }
   viewers = next;
+}
+
+async function loadAll(): Promise<void> {
+  await readTable();
   generation++;
   loadGeneration++;
 }
 
-/** Loads the store once (later calls wait for the same load). */
+/** Loads the store once (later calls wait for the same load). Behind the front door: reads the
+ *  table again, so what allViewerRows gives next is current. */
 export function viewersReady(): Promise<void> {
+  if (behindFrontDoor) return readTable();
   if (!loaded) loaded = loadAll().catch((e) => { loaded = null; throw e; });
   return loaded;
 }
 
 /** Reloads everything from the table (after a bulk change). */
 async function reload(changedViewers?: { userId: number; profileId: number }[]): Promise<void> {
-  await viewersReady();
+  if (!behindFrontDoor) await viewersReady();
   await loadAll();
   for (const v of changedViewers ?? []) for (const fn of listeners) fn(v.userId, v.profileId);
 }
 
 export function viewerGeneration(): number {
-  return generation;
+  return generation + front.generation;
 }
 
 /** Changes when this viewer's history changes, or when what anyone has watched changes. */
 export function viewerGenerationOf(userId: number, profileId: number): string {
-  return `${loadGeneration}.${ownGeneration.get(`${userId}:${profileId}`) ?? 0}.${watchedGeneration}`;
+  const key = `${userId}:${profileId}`;
+  return `${loadGeneration}.${(ownGeneration.get(key) ?? 0) + (front.own.get(key) ?? 0)}.${watchedGeneration + front.watched}`;
 }
 
 /** viewerGenerationOf in parts, for every viewer of one profile at once (the Rust front
  *  door's answer stamp): `${load}.${own[userId] ?? 0}.${watched}`. */
 export function viewerGenerationParts(profileId: number): { load: number; own: Record<string, number>; watched: number } {
+  const own = ownOf(ownGeneration, profileId);
+  for (const [user, gen] of Object.entries(ownOf(front.own, profileId))) own[user] = (own[user] ?? 0) + gen;
+  return { load: loadGeneration, own, watched: watchedGeneration + front.watched };
+}
+
+function ownOf(counts: Map<string, number>, profileId: number): Record<string, number> {
   const own: Record<string, number> = {};
   const suffix = `:${profileId}`;
-  for (const [key, gen] of ownGeneration) if (key.endsWith(suffix)) own[key.slice(0, -suffix.length)] = gen;
-  return { load: loadGeneration, own, watched: watchedGeneration };
+  for (const [key, gen] of counts) if (key.endsWith(suffix)) own[key.slice(0, -suffix.length)] = gen;
+  return own;
+}
+
+/** This server's half of the counters alone, for the front door, which adds its own. */
+export function nodeViewerCounts(profileId: number | undefined): { generation: number; load: number; own: Record<string, number>; watched: number } {
+  return { generation, load: loadGeneration, own: profileId === undefined ? {} : ownOf(ownGeneration, profileId), watched: watchedGeneration };
+}
+
+/** The front door's half, as it reports it after its writes: totals since it started, so a
+ *  report that comes twice or late changes nothing. `own` holds the viewers ("user:profile")
+ *  whose rows changed; their listeners are called. */
+export function addFrontCounts(counts: { generation: number; watched: number; own: Record<string, number> }): void {
+  front.generation = Math.max(front.generation, counts.generation);
+  front.watched = Math.max(front.watched, counts.watched);
+  for (const [key, gen] of Object.entries(counts.own)) {
+    front.own.set(key, Math.max(front.own.get(key) ?? 0, gen));
+    const [userId, profileId] = key.split(":").map(Number);
+    for (const fn of listeners) fn(userId, profileId);
+  }
 }
 
 /** A save changed what this row counts for in others' Home: watched or not, or a watched title
@@ -121,10 +170,9 @@ export function onViewerChange(fn: (userId: number, profileId: number) => void):
 /** A viewer's rows in primary key order (as findAll({ where: { userId, profileId } }) returned
  *  them), as copies the caller may change. */
 export async function progressRows(userId: number | undefined, profileId: number | undefined): Promise<ProgressRow[]> {
-  await viewersReady();
-  const v = viewers.get(viewerKey(userId, profileId));
-  if (!v) return [];
-  return [...v.values()].sort((a, b) => binaryCmp(a.mediaId, b.mediaId)).map(clone);
+  const key = viewerKey(userId, profileId);
+  const rows = behindFrontDoor ? await stored({ userId, profileId }) : await viewersReady().then(() => [...(viewers.get(key)?.values() ?? [])]);
+  return rows.sort((a, b) => binaryCmp(a.mediaId, b.mediaId)).map(clone);
 }
 
 /** Every viewer's rows (copies), for server-wide figures such as what is popular here. Call
@@ -140,6 +188,8 @@ export function allViewerRows(): { userId: number; profileId: number; rows: Prog
 
 /** A viewer's rows, most recently updated first (copies). */
 export async function recentProgress(userId: number | undefined, profileId: number | undefined, limit: number): Promise<ProgressRow[]> {
+  // Home (content/home.ts) reads its viewer here, then everyone's rows from allViewerRows.
+  if (behindFrontDoor) await viewersReady();
   const rows = await progressRows(userId, profileId);
   return rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()).slice(0, limit);
 }
@@ -158,17 +208,18 @@ function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
 
 /** Saves a position (the PUT /api/user/progress write), then puts the stored row in memory. */
 export async function saveProgress(userId: number | undefined, profileId: number | undefined, mediaId: string, progress: number, completed: boolean, meta: any): Promise<void> {
-  await viewersReady();
+  if (!behindFrontDoor) await viewersReady();
   const key = viewerKey(userId, profileId);
   const where = { userId: userId!, profileId: profileId!, mediaId };
   await serial(`${key}|${mediaId}`, async () => {
+    const before = behindFrontDoor ? (await stored(where))[0] : viewers.get(key)?.get(mediaId);
     await UserProgress.upsert({ ...where, progress, completed, meta });
-    const stored = await UserProgress.findOne({ where });
-    let v = viewers.get(key);
-    if (!v) viewers.set(key, (v = new Map()));
-    const before = v.get(mediaId);
-    const after = stored ? (stored.toJSON() as ProgressRow) : undefined;
-    if (after) v.set(mediaId, after); else v.delete(mediaId);
+    const [after] = await stored(where);
+    if (!behindFrontDoor) {
+      let v = viewers.get(key);
+      if (!v) viewers.set(key, (v = new Map()));
+      if (after) v.set(mediaId, after); else v.delete(mediaId);
+    }
     generation++;
     ownGeneration.set(key, (ownGeneration.get(key) ?? 0) + 1);
     if (watchedChanged(before, after)) watchedGeneration++;
@@ -178,12 +229,19 @@ export async function saveProgress(userId: number | undefined, profileId: number
 
 /** Removes one title from a viewer's history, or all of it when `mediaId` is omitted. */
 export async function deleteProgress(userId: number | undefined, profileId: number | undefined, mediaId?: string): Promise<void> {
-  await viewersReady();
+  if (!behindFrontDoor) await viewersReady();
   const key = viewerKey(userId, profileId);
-  await UserProgress.destroy({ where: { userId: userId!, profileId: profileId!, ...(mediaId !== undefined ? { mediaId } : {}) } });
-  const v = viewers.get(key);
-  const removed = !v ? [] : mediaId !== undefined ? [v.get(mediaId)] : [...v.values()];
-  if (v) { if (mediaId !== undefined) v.delete(mediaId); else v.clear(); }
+  const where = { userId: userId!, profileId: profileId!, ...(mediaId !== undefined ? { mediaId } : {}) };
+  let removed: (ProgressRow | undefined)[];
+  if (behindFrontDoor) {
+    removed = await stored(where);
+    await UserProgress.destroy({ where });
+  } else {
+    await UserProgress.destroy({ where });
+    const v = viewers.get(key);
+    removed = !v ? [] : mediaId !== undefined ? [v.get(mediaId)] : [...v.values()];
+    if (v) { if (mediaId !== undefined) v.delete(mediaId); else v.clear(); }
+  }
   generation++;
   ownGeneration.set(key, (ownGeneration.get(key) ?? 0) + 1);
   if (removed.some((r) => r && isWatched(r))) watchedGeneration++;
@@ -207,6 +265,7 @@ export async function repointProgress(fromMediaId: string, toMediaId: string): P
 }
 
 async function viewersWith(mediaId: string): Promise<{ userId: number; profileId: number }[]> {
+  if (behindFrontDoor) return (await stored({ mediaId })).map(({ userId, profileId }) => ({ userId, profileId }));
   await viewersReady();
   const out: { userId: number; profileId: number }[] = [];
   for (const v of viewers.values()) { const r = v.get(mediaId); if (r) out.push({ userId: r.userId, profileId: r.profileId }); }

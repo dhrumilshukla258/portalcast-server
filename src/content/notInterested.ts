@@ -4,14 +4,25 @@
 // read by content/home.ts; `notInterestedGen` changes with every edit so cached rows are
 // rebuilt. Different from the admin's hidden titles (content/overrides.ts), which hide a
 // title from everyone everywhere.
+//
+// Behind the Rust front door Rust writes the list too (rust/src/viewer_writes.rs): it is read from
+// the table each time, and `notInterestedGen` adds the edits Rust reports (infra/viewerSync.ts).
 
 import { User } from "@/models/User";
+import { behindFrontDoor } from "@/infra/frontDoor";
 
 export const MAX_HIDDEN = 1000;
 const cache = new Map<number, Set<string>>();
 let gen = 0;
+let frontGen = 0;
 
-export function notInterestedGen(): number { return gen; }
+export function notInterestedGen(): number { return gen + frontGen; }
+
+/** The edits made by this server alone, for the front door, which adds its own. */
+export function nodeNotInterestedGen(): number { return gen; }
+
+/** How many edits the front door has made since it started (a total: a late report changes nothing). */
+export function addFrontHidden(total: number): void { frontGen = Math.max(frontGen, total); }
 
 function listOf(prefs: any): string[] {
   const v = prefs?.hiddenTitles;
@@ -20,10 +31,11 @@ function listOf(prefs: any): string[] {
 
 /** The titles this user said they are not interested in. */
 export async function hiddenFor(userId: number): Promise<Set<string>> {
-  const have = cache.get(userId);
+  const have = behindFrontDoor ? undefined : cache.get(userId);
   if (have) return have;
   const user = await User.findByPk(userId, { attributes: ["preferences"] });
   const set = new Set(listOf(user?.preferences));
+  if (behindFrontDoor) return set;
   if (cache.size > 500) cache.clear();
   cache.set(userId, set);
   return set;
