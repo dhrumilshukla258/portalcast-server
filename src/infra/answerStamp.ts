@@ -65,6 +65,14 @@ async function sendIfChanged(): Promise<void> {
   }
 }
 
+/** After a provider change: the front door knows the new one before anyone is told of it. */
+export async function sendAnswerStampNow(): Promise<void> {
+  if (!behindFrontDoor) return;
+  // A send already running may hold the old provider.
+  while (busy) await new Promise((r) => setTimeout(r, 20));
+  await sendIfChanged();
+}
+
 /** Behind the front door: send the stamp now and whenever it changes. */
 export function startAnswerStamp(): void {
   if (!behindFrontDoor) return;

@@ -57,6 +57,8 @@ class ServerManager {
     try {
       await loadActiveProfileFromDB();
       this.initProvider();
+      // Loaded here: answerStamp reaches back to this file.
+      await import("@/infra/answerStamp").then((m) => m.sendAnswerStampNow());
       logger.info("Configuration reloaded without restarting server");
     } catch (error) {
       logger.error(`Failed to reload config: ${error}`);
