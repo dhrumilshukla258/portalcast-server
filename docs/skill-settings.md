@@ -1,6 +1,6 @@
-# Settings, secrets, data folder and background jobs — Skill Reference
+# Settings, secrets, data folder and background jobs
 
-Every server setting can be changed in **Admin › Settings**; environment variables still work and act as the fallback. Added 2026-10-20 as phase 0 of the local-library plan.
+Every server setting can be changed in **Admin › Settings**; environment variables act as the fallback. Rust reads the settings it needs with the same rules (`rust/src/settings.rs`: same keys, variables and defaults; re-read when Node says one changed, and every 30 s). Node writes them.
 
 Related: [[skill-admin-dashboard]], [[skill-auth-system]], [[skill-database]], [[skill-subtitles]]
 
@@ -14,7 +14,8 @@ Related: [[skill-admin-dashboard]], [[skill-auth-system]], [[skill-database]], [
 | `src/infra/serverSecret.ts` | The server secret: `JWT_SECRET`, else a generated `secret.key` |
 | `src/infra/paths.ts` | The data folder: database, key file, uploads, backups |
 | `src/services/jobs.ts` | The background job runner |
-| `src/services/backup.ts` | The nightly database backup job |
+| `src/services/backup.ts` | Schedules the nightly database backup; the copy is made and checked by `rust/src/backup.rs` |
+| `rust/src/settings.rs` | The settings Rust reads |
 
 ## Reading a setting
 
@@ -37,11 +38,11 @@ Shown read-only in the page because they are needed before the server starts: th
 
 ## The server secret
 
-`JWT_SECRET` signs logins, keys the AES-GCM encryption of every stored secret (`src/auth/crypto.ts`) and signs image-proxy links. It is now optional: when unset, `serverSecret.ts` generates a random key once and keeps it as `<data folder>/secret.key` (mode 600). Installs that set `JWT_SECRET` keep using it. Changing or losing the key signs everyone out and makes saved secrets unreadable (they fall back to the environment or default, with a warning in the log). The backup job never copies the key file.
+`JWT_SECRET` signs logins, keys the AES-GCM encryption of every stored secret (`src/auth/crypto.ts`) and signs image-proxy links. It is optional: when unset, `serverSecret.ts` generates a random key once and keeps it as `<data folder>/secret.key` (mode 600). Installs that set `JWT_SECRET` keep using it. Changing or losing the key signs everyone out and makes saved secrets unreadable (they fall back to the environment or default, with a warning in the log). The backup job never copies the key file.
 
 ## First start
 
-`src/routes/account/setup.ts`: with no admin account and no `ADMIN_PASSWORD`, the server is in setup mode (`needsSetup()`). The webui's login page shows **Create admin account** instead of sign-in (`GET /api/auth/setup/status`, `POST /api/auth/setup`: email, name, password of 10+ characters). It creates the admin user, saves the admin email setting and signs in. Once any admin exists, or `ADMIN_PASSWORD` is set, both refuse with 409, permanently. The first person to finish it becomes admin, so finish it right after installing. `POST /api/auth/setup` shares the login rate limit.
+`src/routes/account/setup.ts`: with no admin account and no `ADMIN_PASSWORD`, the server is in setup mode (`needsSetup()`). The webui's login page shows **Create admin account** instead of sign-in (`GET /api/auth/setup/status`, `POST /api/auth/setup`: email, name, password of 10+ characters). It creates the admin user, saves the admin email setting and signs in. Once any admin exists, or `ADMIN_PASSWORD` is set, both refuse with 409, permanently. The first person to finish it becomes admin, so finish it right after installing. `POST /api/auth/setup` shares the login rate limit ([[skill-auth-system]]); Rust answers `GET /api/auth/setup/status`.
 
 ## Stream tokens and networks
 
@@ -53,7 +54,7 @@ The IPTV profile's password, user name, MAC, device ids and serial are stored as
 
 ## Embedded subtitle probe
 
-`/api/media/info` and `/api/media/subtitle` probe the file the `?t=` stream token was minted for (the token's `resource`). They used to probe a client-supplied `url=`, which let any signed-in user make the server open arbitrary addresses, including ones on the home network. `url=` is still accepted from older webuis and ignored. The upstream address is not logged.
+`/api/media/info` and `/api/media/subtitle` probe the file the `?t=` stream token was minted for (the token's `resource`). Never a client-supplied address: a `url=` parameter from older webuis is accepted and ignored. The upstream address is not logged. (Rust answers these routes, `rust/src/subtitles.rs`.)
 
 ## Data folder
 
@@ -61,13 +62,13 @@ The IPTV profile's password, user name, MAC, device ids and serial are stored as
 
 ## Background jobs
 
-`registerJob({ name, label, dailyAtHour | everyMs, yieldToPlayback, run })`, then `startJobs()` after the server is listening.
+`registerJob({ name, label, dailyAtHour | everyMs, run })`, then `startJobs()` after the server is listening.
 
 - Jobs run one at a time.
-- A job with `yieldToPlayback` waits while `streamTracker.count() > 0`, for at most 2 hours, so disk-heavy work never competes with someone watching.
+- Nothing waits for viewers: jobs are built to run alongside them.
 - Admin › Settings lists each job with its schedule, last result or error, and a **Run now** button.
-- Registered today: `backup` (04:00). The older timers in `server.ts` (EPG refresh, catalog warm-up, enrichment) still run on their own and move here as they are touched.
+- Jobs are registered in `server.ts` (`registerJob(...)`: backup, integrity check, library scan, image cache, imports and lookups; the list in Admin › Settings is the source). The older timers in `server.ts` (EPG refresh, catalog warm-up, enrichment) still run on their own and move here as they are touched.
 
 ## Backups
 
-`backupDatabase()` writes `portalcast-YYYY-MM-DD.db` with SQLite's `VACUUM INTO` (a consistent copy while the server keeps writing) to a temporary name, renames it into place and keeps the newest `backupKeep` (default 7; 0 = off). Folder: the `backupFolder` setting, default `<data folder>/backups`. Restore: stop the server, replace `database.db` with a backup, start it.
+`backupDatabase()` (`src/services/backup.ts`) asks the Rust backup (`rust/src/backup.rs`) behind the front door (otherwise it makes the copy itself the same way). The copy is `portalcast-YYYY-MM-DD.db` written as above with `VACUUM INTO` (a consistent copy while the server keeps writing), checked with `quick_check`, and only a sound copy replaces today's file and lets the oldest go. It keeps the newest `backupKeep` (default 7; 0 = off). Folder: the `backupFolder` setting, default `<data folder>/backups`. Restore: stop the server, replace `database.db` with a backup, start it.

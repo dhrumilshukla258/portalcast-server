@@ -2,8 +2,7 @@
 
 How a portal name like `"Zee5 Originals : Maa Hai Na 4K"` becomes a clean title, a group of
 versions, a TMDB match and a channel badge — and the rules that keep that from producing
-wrong data. Every rule here was measured against a real 117k-title catalog before shipping;
-read this before changing any of them.
+wrong data. Every rule here was measured against a real 117k-title catalog; read this before changing any of them.
 
 Related: [[skill-discover]] (where groups and badges are shown), [[skill-database]]
 (`content_meta` columns, fix-up steps), [[skill-content-lifecycle]].
@@ -39,20 +38,20 @@ Related: [[skill-discover]] (where groups and badges are shown), [[skill-databas
 - matched: `type:<cleaned name without a trailing year>:tmdb<id>`
 - unmatched: `type:<cleaned name>:<year>`
 
-Both the name **and** the TMDB id must agree. Grouping by TMDB id alone merged 2,456 groups of different titles that older searches had given the same id; one card per group would have hidden the rest.
+Both the name **and** the TMDB id must agree. Grouping by TMDB id alone merges different titles that searches gave the same id, and one card per group would hide the rest.
 
 ## Matching TMDB
 
 `tmdbQueries(name, year)` tries, most specific first: the cleaned name; without a trailing year; without a `: Season 40 To Current` tail; the part before a colon (exact-name only). `pickResult()` scores by name match, year distance and popularity, and enforces:
 
-- **A year written in the name must agree within one year**, unless TMDB's title is exactly our whole title (`"Blade Runner 2049"`, `"Fear Street: 1994"`, `"Wonder Woman 1984"` are trusted as is). Without this, `"Karz 2002"` matched the 1980 Karz and `"Wonder Woman 1973"` the 2017 film.
+- **A year written in the name must agree within one year**, unless TMDB's title is exactly our whole title (`"Blade Runner 2049"`, `"Fear Street: 1994"`, `"Wonder Woman 1984"` are trusted as is). Otherwise `"Karz 2002"` matches the 1980 Karz.
 - Loosened queries (year or tail removed) accept an exact name match only.
 
 Stored per title besides art and tags: `overview`, `cast`, `director` (a series stores its **creators** there, TMDB `created_by`; clients label it "Created by"), `rating` + `ratingCount` (TMDB vote average and votes), and `imdbId` (from TMDB).
 
 ## Details (as detailed as Jellyfin)
 
-One TMDB details call per title (`fetchDetail`, with `credits`, `aggregate_credits` for series, `release_dates` / `content_ratings`, `images`, `external_ids`) gives `TmdbMeta.details`: tagline, age rating (US, else IN, GB, CA, AU), runtime, studios (series: networks), collection, original title, premiere date, logo (English or textless PNG preferred), and people: up to 20 cast with characters and 185 px photos, directors, writers, creators. `storeDetails()` writes the `content_meta` columns (`tagline`, `ageRating`, `runtime`, `studios`, `collection`, `originalTitle`, `premiered`, `logo`, `writers`) and replaces the title's cast and crew in `people` / `title_people`, shared by every copy of the title ([[skill-storage]]); only filled values are written. The one-time step `backfill-details` refetches every matched title by id (newest first, `detailsCheckedAt` marks the ones done). Cards carry the short fields (`tagline`, `rating_mpaa`, `runtime`, `studios`, `collection`, `writers`, `premiered`, `logo_path`); `GET /api/v2/discover/details?id=movie_123` (or `type=&raw=`) gives a detail page everything including cast and crew with photos, taking missing fields from another version of the title.
+One TMDB details call per title (`fetchDetail`, with `credits`, `aggregate_credits` for series, `release_dates` / `content_ratings`, `images`, `external_ids`) gives `TmdbMeta.details`: tagline, age rating (US, else IN, GB, CA, AU), runtime, studios (series: networks), collection, original title, premiere date, logo (English or textless PNG preferred), and people: up to 20 cast with characters and 185 px photos, directors, writers, creators. `storeDetails()` writes the `content_meta` columns (`tagline`, `ageRating`, `runtime`, `studios`, `collection`, `originalTitle`, `premiered`, `logo`, `writers`) and replaces the title's cast and crew in `people` / `title_people`, shared by every copy of the title ([[skill-storage]]); only filled values are written. The one-time steps `backfill-details` and `backfill-details-2` refetch every matched title by id (newest first, `detailsCheckedAt` marks the ones done). Cards carry the short fields (`tagline`, `rating_mpaa`, `runtime`, `studios`, `collection`, `writers`, `premiered`, `logo_path`); `GET /api/v2/discover/details?id=movie_123` (or `type=&raw=`) gives a detail page everything including cast and crew with photos, taking missing fields from another version of the title (answered by Rust, `rust/src/title_details.rs`; Node's route stays for the ways back).
 
 ## Ratings
 
@@ -74,15 +73,16 @@ Episode lists are filled from TMDB's season data: still, overview, runtime, and 
 
 ## One-time fix-up steps
 
-`runFixups()` runs at the start of every `enrichContentMeta()` (startup and daily). Each step is recorded in `SystemConfig` key `meta_fixup_steps` when it finishes and never runs again. Add a new step instead of changing a recorded one.
+`runFixups()` runs at the start of every `enrichContentMeta()`. Each step is recorded in `SystemConfig` key `meta_fixup_steps` when it finishes and never runs again. Add a new step instead of changing a recorded one.
 
 | Step | What it does |
 |---|---|
 | `regroup-v1` | recompute every group with `groupKeyFor`, then representatives |
-| `regroup-turkish`, `reclean-services`, `reclean-channels-2` | regroup and rename rows a new cleaning rule affects |
+| `regroup-turkish`, `reclean-services`, `reclean-channels-2`, `reclean-short-codes`, `regroup-seasons`, `regroup-punctuation` | regroup and rename rows a new cleaning rule affects |
 | `backfill-credits` | fill empty cast/director/overview from the cached TMDB data and portal plots (nothing fetched) |
 | `fix-year-mismatches` | re-search titles whose name year and portal year both disagree with TMDB; else back to portal data |
 | `seal-progress-links-2` | seal upstream stream links stored in watch progress (see [[skill-stream-tokens]]) |
+| `backfill-details`, `backfill-details-2` | fetch TMDB details again for every matched title (see Details) |
 | `backfill-ratings-creators` | fetch TMDB details again by id, newest year first, for matched rows without a rating or IMDb id (or series without creators): writes rating, IMDb id, creators, empty cast/overview |
 | `retry-unmatched`, `reclean-channels` | search TMDB again for unmatched titles the newer queries can find |
 

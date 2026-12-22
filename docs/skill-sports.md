@@ -1,4 +1,4 @@
-# Sports schedule (plan Phase 6.7)
+# Sports schedule
 
 The Sports tab in both apps: upcoming games of the leagues the admin chose, and the channel
 the guide shows each one on.
@@ -15,8 +15,10 @@ Only the server calls the source; nothing about the server or its users is sent 
 
 ## Server
 
-- `src/content/sports.ts`: fetch, parse (defensive: sizes and lengths capped, links only to the
-  source site), keep games from a day ago to 30 days ahead in memory (no database table).
+Rust answers `GET /api/v2/sports` and `/api/v2/sports/leagues` (`rust/src/sports.rs`, `sports_match.rs`, `sports_leagues.rs`); Node fetches and parses the league files and sends them to Rust (`POST /sports/leagues`, `src/infra/sportsOnline.ts`). Rust tells Node which leagues are wanted. The matching code exists on both sides: change both together (`rust/tests/cases/sports.json` is recorded from Node).
+
+- `src/content/sports.ts` (route: `src/routes/sports.ts`): fetch, parse (defensive: sizes and lengths capped, links only to the
+  source site), keep games from a day ago to 120 days ahead in memory (no database table).
 - Setting `sportsLeagues` (Admin, group Sports): the leagues for viewers who have not chosen,
   at most 20. Default: cricket, ipl, tennis, premier-league, champions-league, la-liga,
   formula-1, nba, nfl.
@@ -26,44 +28,34 @@ Only the server calls the source; nothing about the server or its users is sent 
 - `GET /api/v2/sports?days=30` (1–45; any signed-in user): `{ source, updatedAt, loading, guide,
   leagues[], games[] }`, each game with `live` and `channels: [{ channelId, programme }]`. A
   month by default: some sports (cricket) have a game every few weeks in the source.
-- Each viewer chooses their own leagues (owner, 2026-10-22): `GET /api/v2/sports/leagues` lists
-  every league the source has (`CATALOGUE`, ~80, with a name and sport) and the viewer's
+- Each viewer chooses their own leagues: `GET /api/v2/sports/leagues` lists
+  every league the source has (`CATALOGUE`, 86, with a name and sport) and the viewer's
   choice; the apps save it in the viewer's preferences (`sportsLeagues`, known slugs only, at
   most 20). Without a choice, the admin's `sportsLeagues` setting applies. A league someone
   chose is fetched on demand and kept current hourly while asked for (3 days).
-- Coverage is the source's: on 2026-10-22 its cricket file had 8 events (The Ashes, Big Bash,
-  from 26 November); IPL is empty out of season.
+- Coverage is the source's: a league out of season (IPL) is empty, and cricket has a game only every few weeks.
 
 ## Channel match (strict)
 
-The owner ruled out loose matching ("buggy and not good"). A channel is listed only when:
+Loose matching is ruled out as buggy. A channel is listed only when:
 
 - the guide has a programme on it running 15 minutes after kick-off (no time: starting that UTC day),
 - whose name holds both team names as whole words (accents and punctuation ignored, "FC"/"AFC"
   dropped), or for an event without teams its whole name ("United States Grand Prix"), and
 - which is not highlights, a replay, a preview and the like (`NOT_LIVE`, includes "HL").
 
-Teams under 3 letters and one-word events are never matched. Checked against the owner's guide
-(2026-10-22, 39,616 programme names): Champions League, La Liga and NBA games matched names such
-as "Live-Liverpool vs. Villarreal CF-UEFA Champions League" and "Boston Celtics at Detroit
-Pistons"; "UCL HL 26/27: Lille v Galatasaray" led to adding "HL". The match is computed once per
-guide, schedule version and hour, and logged (`[sports] guide match: …`).
+Teams under 3 letters and one-word events are never matched. Examples that match: "Live-Liverpool vs. Villarreal CF-UEFA Champions League", "Boston Celtics at Detroit Pistons"; "UCL HL 26/27: Lille v Galatasaray" is highlights, hence "HL" in `NOT_LIVE`. The match is computed once per
+guide, schedule version and hour, and logged (`[sports] guide match: …`). Channels listed in the setting `sportsExcludedChannels` (Admin › Settings › Sports) are never used.
 
 Answers carry channel ids only; the apps take names and logos from their own channel list, so
 hidden and renamed channels follow the admin's overrides. No match: the apps show the
 broadcasters from the schedule and "Find channel" (Search on Live TV for the first one).
 
-Tests: `test/sports.test.ts`.
+Tests: `test/sports.test.ts`, `test/sports-online.test.ts`.
 
 ## Matches from the TV guide (every sport)
 
-The owner's IPTV guide is the best record of what is on (owner: "our IPTV has an EPG, use it").
-Survey of it (2026-10-22): 1,227 channels in 7 sports groups (SPORTS, CRICKET, SPORTS 4K UHD,
-SPORTS PPV EU, SPORTS PPV EVENTS, SPORTS | DAZN & ESPN PPV, SPORTS REPLAYS), 45k programmes;
-football and cricket ~160 match listings each, then combat sports, NFL/CFL, NBA, NHL, MLB,
-tennis, F1/MotoGP, rugby, and sports the free schedule has nothing of: kabaddi, field hockey,
-volleyball, badminton, wrestling. Those five can be chosen in Choose sports ("from the TV
-guide"; `GUIDE_ONLY`, no schedule file is fetched for them).
+The IPTV guide is the best record of what is on. It also covers sports the free schedule has nothing of: kabaddi, field hockey, volleyball, badminton, wrestling. Those five can be chosen in Choose sports ("from the TV guide"; `GUIDE_ONLY`, no schedule file is fetched for them).
 
 `guideGamesFrom` (pure, tested) turns programmes into games; the game is the programme, so its
 channel and time need no matching. Per sport (`GUIDE_SPORTS`, first match wins):
@@ -77,16 +69,13 @@ channel and time need no matching. Per sport (`GUIDE_SPORTS`, first match wins):
 
 Never: highlights / destaques / resumen, countdowns, minis, fillers, previews, reviews, shows,
 studio, analysis and the like; archive airings (a name starting with a year, or a season before
-last year: "LaLiga 13/14"); channels of a replays group ("SPORTS REPLAYS", 204 channels); a
-title airing more than 3 different times unless it says Live (one "4th T20: India vs West
-Indies" aired 408 times). Only the first airing is used; the same two sides within 3 hours
+last year: "LaLiga 13/14"); channels of a replays group; a
+title airing more than 3 different times unless it says Live (a replayed match can air hundreds of times). Only the first airing is used; the same two sides within 3 hours
 (other channels, "vs" / "at") are one game with all their channels. Names are split into title
 and competition ("1st ODI: India v West Indies" | "One-Day International Cricket"; "ISL 2026-27
 MD 1" | "Bengaluru FC vs Chennaiyin FC").
 
-On the owner's guide of 2026-10-22 10:54 (543k programmes): 58 football, 41 motorsport sessions,
-13 NBA, 12 cricket, 11 NHL, 6 combat, 5 NFL/CFL, 1 tennis. The guide is scanned once per guide
-and hour for every sport (`guideGamesAll`), each viewer's sports filtered from that; logged as
+The guide is scanned once per guide and hour for every sport (`guideGamesAll`), each viewer's sports filtered from that; logged as
 `[sports] guide games`.
 
 A guide match that is also a schedule game (same sport, both teams named, within 6 hours) is

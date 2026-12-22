@@ -1,10 +1,12 @@
 # Xtream Provider — Skill Reference
 
-Covers `XtreamClient` (the server connecting to an Xtream Codes source as its content origin), `XtreamCache` (the SQLite catalog cache every `/api/v2` movie/series route reads), dual-portal detection, and the warm/catchup/sweep cycle. Key commits: `0d5cfbe`, `1bf9fe8`, `3dda72c`, `584ae8c`.
+Covers `XtreamClient` (the server connecting to an Xtream Codes source as its content origin), `XtreamCache` (the SQLite catalog cache every `/api/v2` movie/series route reads), dual-portal detection, and the warm/catchup/sweep cycle.
 
 Related: [[skill-stalker-provider]], [[skill-content-lifecycle]], [[skill-content-manager]], [[skill-discover]], [[skill-stream-tokens]]
 
-> **Scope note (2026-10-18).** This server used to *also* emulate the Xtream Codes API towards third-party IPTV players (TiviMate, Smarters), export M3U/XMLTV playlists, generate Jellyfin `.strm` files and append a version suffix to category IDs so free players would re-fetch. All of that was removed: `src/routes/xtream/`, `src/services/xtreamAuth.ts`, `src/providers/getM3uUrls.ts`, `src/content/strmGenerator.ts`, the `Strm*` models, and the `bumpVodVersion`/`addVer`/`stripVer` helpers in `src/services/xtreamCache.ts` no longer exist. Every client now logs in through the server's own user system and uses `/api/v2/*`. What's left — and what this doc covers — is only the **upstream provider** and its **cache**. If you need the old player-facing behaviour for reference, `ddf99fa` is the last commit that still has it.
+> **Scope.** This server does not emulate the Xtream Codes API towards players, export M3U/XMLTV playlists or generate `.strm` files. Every client logs in through the server's own user system and uses `/api/v2/*`. This doc covers only the **upstream provider** and its **cache**.
+>
+> **Rust side.** `rust/src/provider_xtream.rs` is a client of the same provider, written and switched off (`Power::Off`); nothing there asks a provider yet (see `docs/rust-server-plan.md`). `rust/tests/cases/provider-xtream.json` records what Node asks. Change both together. Rust's title opening reads `portal_series_source` (`title_open.rs`).
 
 ---
 
@@ -13,13 +15,13 @@ Related: [[skill-stalker-provider]], [[skill-content-lifecycle]], [[skill-conten
 Implements `IProvider`. Connects to any Xtream Codes-compatible portal via its `player_api.php` endpoint (this is the *upstream* portal's API — the server is the client here).
 
 ### Constructor
-Reads from `initialConfig`: `hostname`, `port`, `https`, `username`, `password`. Credentials come from the active `ConfigProfile` in DB, not from env vars.
+Reads from `initialConfig`: `hostname`, `port`, `https`, `username`, `password`. Credentials come from the active `ConfigProfile` in DB, not from env vars. `getToken`/`getExpiry` report the account's expiry.
 
 ### Request pipeline
 1. Build cache key from sorted params (deterministic)
-2. Check `NodeCache` (in-memory, 6h TTL) — return immediately on hit
+2. Check `NodeCache` (in-memory, 6 h TTL; `cache: false` skips it, e.g. for `get_short_epg`) — return immediately on hit
 3. Deduplicate in-flight: if same request is pending, return the existing promise (`inFlight` Map)
-4. Circuit breaker check — if OPEN, immediately throws (avoids hammering a failing portal)
+4. Circuit breaker check — if OPEN, immediately throws (avoids hammering a failing portal; tunable in Admin › Settings, `CB_FAILURE_THRESHOLD`, `CB_FAILURE_WINDOW_MS`, `CB_COOLDOWN_MS`)
 5. Fire `axios.get` to the portal's `player_api.php` with `VLC/3.0.16` User-Agent (maximizes portal compatibility)
 6. On success: `breaker.recordSuccess()` + cache result; on failure: `breaker.recordFailure()` + clean up `inFlight`
 
@@ -31,11 +33,9 @@ Reads from `initialConfig`: `hostname`, `port`, `https`, `username`, `password`.
 | `getChannels()` | `get_live_streams` | Maps to `Channel[]`; `cmd` is the portal's own live URL, tokenized by `mapChannel()` before it reaches a client |
 | `getChannelLink(cmd)` | — | Returns cmd as-is (the `/live.m3u8` route resolves/proxies it) |
 | `getEPG(channelId)` | `get_short_epg` | Decodes Base64 titles |
-| `getMovies({ category, page })` | `get_vod_streams` | Paginated |
-| `getMovieInfo(id)` | `get_vod_info` | Returns metadata + stream URL |
-| `getSeries({ category })` | `get_series` or `get_vod_streams` depending on portal type |
-| `getSeriesInfo(id)` | `get_series_info` | Seasons + episodes |
-| `clearCache()` | — | Flushes `NodeCache` in-memory |
+| `getMovies({ category, page })` | `get_vod_streams` / `get_vod_info` | Paginated; an episode id is read from `get_series_info`, never `get_vod_info` |
+| `getMovieLink`, `getSeriesLink`, `getVodLinkByCmd` | `get_vod_info` | Stream URL for a film or episode |
+| `getSeries({ category })` | `get_series` or `get_vod_streams` depending on portal type | |
 
 ### EPG title decoding
 Xtream portals Base64-encode EPG titles. `decodeBase64Safe` and `decodeBase64Title` handle both standard and URL-safe variants, with a plain-text fallback.
@@ -44,7 +44,7 @@ Xtream portals Base64-encode EPG titles. `decodeBase64Safe` and `decodeBase64Tit
 
 ## XtreamCache (`src/models/XtreamCache.ts` + `src/services/xtreamCache.ts`)
 
-SQLite-backed persistent cache. TTL = **24 hours** (`TTL_MS`). Despite the name it is the catalog cache for *both* provider types' `/api/v2/movies`, `/api/v2/series`, the Content Manager item lists and Discover enrichment — do not treat it as Xtream-player-only leftovers.
+SQLite-backed persistent cache (table `xtream_cache`), with a size-bounded in-memory copy in front (30 min, least recently used first; a smaller one behind the Rust front door). TTL = **24 hours** (`TTL_MS`). Despite the name it is the catalog cache for *both* provider types' `/api/v2/movies`, `/api/v2/series`, the Content Manager item lists and Discover enrichment.
 
 ### Cache object (exported from `src/services/xtreamCache.ts`)
 
@@ -52,7 +52,7 @@ SQLite-backed persistent cache. TTL = **24 hours** (`TTL_MS`). Despite the name 
 xtreamCache.get<T>(key)           // Returns value or undefined
 xtreamCache.getMany<T>(keys)      // Batched read
 xtreamCache.getWithStaleness<T>(key)  // Returns { value, isStale }
-xtreamCache.set(key, value)       // Upserts with 24h TTL
+xtreamCache.set(key, value)       // Upserts with 24h TTL (setDeferred batches writes)
 xtreamCache.delete(key)
 ```
 
@@ -64,45 +64,43 @@ xtreamCache.delete(key)
 | `series_list_{category_id}` | Series list for a genre |
 | `series_info_{series_id}` | Seasons and episodes |
 | `episode_index` table | Episode id -> series, episode number ([[skill-storage]]) |
-| `tmdb_movie_{id}` / `tmdb_tv_{id}` | Cached TMDB lookups (shared with Discover enrichment, see [[skill-discover]]) |
 | `portal_series_source` | `"native"` or `"mixed"` |
 
-Wipe all entries via `DELETE /api/v2/clear-xtream-cache` — forces re-detection of portal type.
+Wipe all entries via `/api/v2/clear-xtream-cache` (`src/routes/stalkerV2/maintenance.ts`); this forces re-detection of the portal type. Keys are per profile (`profileKey`).
 
 ### `getOrRefreshVodStreams(categoryId)` / `getOrRefreshSeriesList(categoryId)`
 
 Used by `/api/v2/movies` and `/api/v2/series` (`src/routes/stalkerV2/movies.ts`, `series.ts`). On a cache miss or stale entry, fetches from the portal, merges with the cached rows, and writes back.
 
-**In-flight deduplication**: both functions are wrapped so only one refresh per `categoryId` is ever running at a time (`vodRefreshInFlight`/`seriesRefreshInFlight` maps, mirroring `StalkerAPI.makeRequest`'s own `inFlight` pattern). Without this, two concurrent calls for the same category — e.g. a double-fired category click on the frontend — each independently read the same stale snapshot, fetch, merge, and write back; whichever write lands last silently wins, discarding whatever the other one computed. Added after a user report of wrong content appearing under a category (network trace showed the same category request firing twice) — this closes the race, though the specific report turned out inconclusive as to root cause (portal-side data issue was the likelier explanation in that case).
+**In-flight deduplication**: both functions are wrapped so only one refresh per `categoryId` is ever running at a time (`vodRefreshInFlight`/`seriesRefreshInFlight` maps, mirroring `StalkerAPI.makeRequest`'s own `inFlight` pattern). Without it, two concurrent calls for one category (e.g. a double-fired click) each read the same stale snapshot, fetch, merge and write back, and the last write silently wins.
 
 ---
 
 ## Mixed-Content vs Native-Series Portal Detection
 
-Not "dual portal support" in the sense of running two portals — this is about **one portal's layout**: whether it exposes series through a separate API or crams them into the VOD list. Two layouts are auto-detected on first series warm and cached in `XtreamCache` under key `portal_series_source`:
+Not "dual portal support" in the sense of running two portals — this is about **one portal's layout**: whether it exposes series through a separate API or crams them into the VOD list. Two layouts are auto-detected on the first series request (`src/routes/stalkerV2/series.ts`) and cached in `XtreamCache` under key `portal_series_source` (per profile):
 
 **`"vod"` — Mixed-content portal**
 - Movies and series share one `get_vod_streams` endpoint
-- Items are split by the `{SERIES_FLAG}` field (default `is_series`; `1` = series). Only override the `SERIES_FLAG` env var if your portal names this field something else — most portals don't need this touched at all
+- Items are split by the field named in the setting `seriesFlag` (env `SERIES_FLAG`, default `is_series`; `1` = series). Change it only if the portal names the field differently
 - No dedicated series API exists on this portal
 
 **`"native"` — Native series portal**
 - Separate `get_series` / `get_series_categories` API
-- `get_vod_streams` returns movies only; `SERIES_FLAG` is irrelevant here since there's nothing to split
-- `portal_series_source` cached as `"native"`
+- `get_vod_streams` returns movies only; the series flag is irrelevant
 
-Detection is triggered by `warmSeriesCache()` and written to `XtreamCache`. Clearing the cache forces re-detection. `isNativeSeriesSource()` memoizes the row for 5 s so request bursts share one DB read.
+Clearing the cache forces re-detection. `isNativeSeriesSource()` memoizes the row for 10 minutes (`invalidateSeriesSourceCache()` after a write).
 
 ---
 
 ## Cache Warming
 
-`warmVodCache()` and `warmSeriesCache()` run in parallel on startup and every 24 hours (`src/server.ts`):
+`warmVodCache()` and `warmSeriesCache()` run in parallel on startup and every 24 hours (`src/server.ts`), followed by `cleanupGenres()`, `warmSeriesInfoCache()`, `enrichContentMeta()` and `sweepStaleContent()`:
 1. Fetch portal pages until a known item is found (incremental — stops early)
 2. Insert only new items; both functions return `true` when they found something new
 3. Upsert genres from actual content; `cleanupGenres()` removes empty genres
 
-`warmSeriesInfoCache()` pre-fetches all seasons/episodes for every cached series (500ms throttle between series to avoid portal hammering). `enrichContentMeta()` then runs for whatever is new ([[skill-discover]]).
+`warmSeriesInfoCache()` pre-fetches all seasons/episodes for every cached series (500 ms between series). `enrichContentMeta()` then runs for whatever is new ([[skill-discover]]).
 
 ### Catchup scan (`POST /api/v2/catchup-scan`)
 
@@ -116,13 +114,11 @@ Use after a long offline period. The incremental warm stops at the first known i
 
 ### XtreamCache is never purged by age
 
-The per-item rows that used to accumulate (`vod_info_*`, `vod_cmd_*`, `ep_info_*`, `ep_cmd_*`) are no longer written; the storage migration removed them ([[skill-storage]]). `XtreamCache` is still **deliberately excluded** from `runDbCleanup()` in `src/server.ts`. A 7-day-stale purge was tried and reverted after it broke production: even scoped to only `vod_streams_*`/`series_list_*` keys, an earlier unscoped version of it also deleted write-once rows like `series_info_*` — populated once by `warmSeriesInfoCache()` and never rewritten again once complete, so their `expiresAt` freezes at creation time and eventually crosses any age threshold regardless of the row still being actively read. Deleting them forced a full catalog rebuild on the next warm cycle. See [[skill-database#Scheduled Cleanup]] for the full incident writeup.
-
-`runDbCleanup()` does still purge expired `device_codes` rows and stale `EpgCache` rows — simpler tables with no stale-serve/write-once pattern to worry about.
+`XtreamCache` is deliberately excluded from the nightly clean-up (Node `runDbCleanup` in `src/server.ts`, Rust `rust/src/cleanup.rs`). Write-once rows such as `series_info_*` are filled once by `warmSeriesInfoCache()` and never rewritten, so their `expiresAt` freezes at creation time and crosses any age threshold while the row is still read; deleting them forces a full catalog rebuild on the next warm cycle. See [[skill-database#Scheduled Cleanup]]. The nightly clean-up does purge expired `device_codes` rows and stale `EpgCache` rows.
 
 ### `catchupScan()` — also used by the automatic stale-content sweep
 
-Originally manual-only (`POST /api/v2/catchup-scan`, `src/routes/stalkerV2/maintenance.ts`): compares the portal's own reported `total_items` against the locally cached count per category, doing a cheap bounded incremental scan when the portal has more, and only paying for a full-page scan when the total has dropped (the only way to know exactly which ids are gone). It accepts an optional `CatchupScanOptions` (`genreIds`, `onRemoved`, `throttleMs`) so [[skill-content-lifecycle]]'s automatic sweep can reuse this same detection logic, scoped to a small rotating slice of categories and with the actually-removed ids fed to `hideTitle()` — something `catchupScan()` itself still never does; called with no options (the manual endpoint's usage), its behavior is unchanged: full catalog, no throttle, updates only the `XtreamCache` list cache.
+Manual (`POST /api/v2/catchup-scan`, `src/routes/stalkerV2/maintenance.ts`) and used by the automatic sweep. It compares the portal's own reported `total_items` against the locally cached count per category, doing a cheap bounded incremental scan when the portal has more, and only paying for a full-page scan when the total has dropped (the only way to know exactly which ids are gone). It accepts an optional `CatchupScanOptions` (`genreIds`, `onRemoved`, `throttleMs`) so [[skill-content-lifecycle]]'s automatic sweep can reuse this same detection logic, scoped to a small rotating slice of categories and with the actually-removed ids fed to `hideTitle()` (`catchupScan()` itself never hides titles); called with no options (the manual endpoint's usage), its behavior is unchanged: full catalog, no throttle, updates only the `XtreamCache` list cache.
 
 `catchupScan()` returns `Promise<boolean>` — `true` if it actually ran, `false` if it was skipped because another scan (manual or automatic) already held its single global in-progress mutex. The manual endpoint ignores this; the automatic sweep does not — see [[skill-content-lifecycle]] for why that distinction matters there.
 
@@ -141,3 +137,4 @@ Originally manual-only (`POST /api/v2/catchup-scan`, `src/routes/stalkerV2/maint
 - `src/models/XtreamCache.ts` — Sequelize model
 - `src/routes/stalkerV2/movies.ts`, `series.ts`, `maintenance.ts` — the `/api/v2` consumers of the cache (browse, warm/catchup/clear endpoints)
 - `src/streaming/circuitBreaker.ts` — Reusable `CircuitBreaker` class (configurable via `CB_*` env vars)
+- `rust/src/provider_xtream.rs` — Rust's client (switched off)

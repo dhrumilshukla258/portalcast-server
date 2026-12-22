@@ -811,3 +811,17 @@ after the portal is back. 323 sequences; over the older 294, 113 handshakes inst
 Its second review said it may go live. One thing was changed first: the guide's wait after a mostly
 refused refresh is 3 h at most, stays at 30 min while the provider is away, and an admin's action ends it
 (it could have kept the guide away for hours after an outage).
+
+2026-12-22, docs checked against the code: every current doc says only how it works now, and which side
+(Rust or Node) answers. The plan was rewritten: ways back and log lines moved in from the beta checklist,
+open items from the light plan; shadow mode, the crate table and a `rust.<area>` setting that never came to
+be are gone. Wrong claims fixed, among them the SQLite cache (32 MB), refresh tokens (rotated),
+`imageCacheGb` (200), and how far ahead Sports looks. rust-node-light-plan.md and rust-beta-checklist.md are
+finished and no longer linked.
+
+Checks: test folders in memory, dependencies optimised once, program and tests built side by side. An
+ordinary change on the faster worker: build and tests 52 s (kiln 1833) instead of 69 s (1795).
+
+The Stalker client in Rust, second version, still switched off: the brake, its own wire (requests byte for
+byte as Node's), a session that belongs to one device, on only with `PORTALCAST_PROVIDER=rust`. 323
+sequences, 25 of them stricter than Node on purpose.

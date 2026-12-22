@@ -10,59 +10,50 @@ Related: [[skill-database]], [[skill-auth-system]], [[skill-stream-tokens]], [[s
 
 ```
 public/
-  index.html              ← SPA entry point
-  manifest.webmanifest     ← PWA manifest ("Stalker VOD", standalone display)
-  sw.js, registerSW.js     ← PWA service worker (Vite PWA plugin output)
-  workbox-*.js             ← Workbox runtime (offline caching)
-  assets/
-    index-{hash}.js        ← Main app bundle (hash changes every rebuild)
-    index-{hash}.css
-    vidstack-*.js           ← Vidstack player library chunks (video player)
-    errors-*.js, prod-*.js  ← Vendor/error-tracking chunks
-    srt-parser-*.js, ssa-parser-*.js  ← Subtitle parsing libraries
-  *.png, *.ico, *.svg      ← PWA icons, favicons, logos
+  index.html               <- SPA entry point
+  manifest.webmanifest     <- PWA manifest (standalone display)
+  sw.js, registerSW.js     <- PWA service worker (vite-plugin-pwa output)
+  workbox-*.js             <- Workbox runtime (offline caching)
+  assets/                  <- content-hashed bundles: <name>-<hash>.js|css
+                              (app entry, player, subtitle parsers, vendor chunks, one per page)
+  *.png, *.ico, *.svg, *.wav  <- PWA icons, favicons, logos, intro tone
 ```
 
-Every frontend rebuild produces new content-hashed filenames (e.g. `index-BCg-C-Fs.js` → `index-DglHRnDI.js`). Commit `dd178da` ("Frontend was pointing to static url") was a fix where the built bundle referenced a hardcoded/incorrect API base URL — fixed by patching the built JS directly (not by rebuilding from source, since source isn't in this repo).
+Every frontend rebuild produces new content-hashed filenames; never refer to a bundle by name. Never patch built JS here: fix the source in `portalcast-webui` and sync.
 
 ### Samsung Tizen TV target
-`public/index.html` loads `<script src="$WEBAPIS/webapis/webapis.js">` — the Tizen Smart TV WebAPIs shim. This confirms the SPA is built to also run as a Samsung Tizen TV app (`$WEBAPIS` is a Tizen-injected path, harmless no-op outside that runtime). Relevant if debugging TV-specific playback or input issues — the device-code flow in [[skill-auth-system]] exists precisely because TV apps can't do browser OAuth redirects.
+`public/index.html` loads `<script src="$WEBAPIS/webapis/webapis.js">` (the Tizen WebAPIs shim; a no-op outside that runtime), so the SPA also runs as a Samsung Tizen TV app. The device-code flow in [[skill-auth-system]] exists because TV apps can't do browser OAuth redirects.
 
 ---
 
-## How the Server Serves It (`src/server.ts`)
+## How the Server Serves It
+
+Rust answers the page and files (`rust/src/web_app.rs`, GET and HEAD) and leaves to Node what it can't answer the same way (other methods, paths needing decoding, ranges, missing files). Node's side is `src/infra/webApp.ts` (`registerWebApp`, `registerSecurityHeaders`), on `@hapi/inert` (registered in `src/server.ts`). Both must give the same answers: change one, change both, and re-record with `rust/tests/cases/gen-web-app.ts` (`web-app.json`).
 
 ### Root route
-`GET /` → always serves `public/index.html` with a permissive CSP header (`default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; frame-ancestors 'self';`) needed for the SPA's inline scripts and dynamic media URLs. `frame-ancestors 'self'` plus an `X-Frame-Options: SAMEORIGIN` header (added in an uncommitted hardening pass, alongside the same header on `/contentmanager` — see [[skill-content-manager]]) were added on top of the otherwise-permissive policy to stop the app being framed cross-origin (clickjacking), since `default-src *` alone doesn't restrict framing.
+`GET /` serves `public/index.html` with the page CSP (`CSP` in `webApp.ts`: `default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';`). Sources stay permissive for streams, TMDB art, Google sign-in and Chromecast; plugins and base-URL tricks are refused. `frame-ancestors 'self'` plus `X-Frame-Options: SAMEORIGIN` stop cross-origin framing; keep both, since `default-src *` doesn't restrict framing. `registerSecurityHeaders` adds `nosniff`, `Referrer-Policy`, `Permissions-Policy` and (on HTTPS) HSTS to every answer.
 
 ### Catch-all route (SPA fallback)
-`GET /{param*}` — registered **after** all API routes:
-- If the requested path has a static asset extension (`.js`, `.css`, `.png`, `.jpg`, `.svg`, `.webmanifest`, etc.) or starts with `uploads/` → serve the file directly from `public/`
-- Otherwise → serve `public/index.html` (client-side router handles the path)
-
-This is standard SPA hosting: deep links like `/contentmanager` or `/#/verify?code=...` resolve to `index.html`, and the frontend router takes over.
-
-### Static file serving
-Uses `@hapi/inert` (`Inert` plugin) registered once in `init()`.
+`GET /{param*}`, registered after all API routes:
+- An unknown `api/...` path is a 404 JSON (not `index.html`) so clients can tell an endpoint is missing; it is logged as `unknown_api_path` except for `api/images`.
+- The path is resolved and must stay inside `public/` (path-traversal guard; don't reduce it to an extension check). A path ending in a shipped file type (`js css png jpg jpeg webp gif ico svg webmanifest`) or starting with `uploads/` is served as a file.
+- Anything else gets `index.html`; the client router takes over (`/contentmanager`, `/#/verify?code=...`).
+- Hashed bundles (`assets/<name>-<hash>.js|css`) get `Cache-Control: public, max-age=31536000, immutable`; everything else (`index.html`, `sw.js`) revalidates by ETag or Last-Modified. Rust also gzips or deflates compressible files of 1 KiB and more.
 
 ---
 
-## Auth Interceptor and Frontend Routes
+---
 
-A global `onPreHandler` hook in `server.ts` enforces JWT auth on `/api/*` and `/v2/*` paths, with exceptions for:
-- Static pages (anything not under `/api/` or `/v2/`)
-- `/api/auth/*` (login/signup must be reachable unauthenticated)
-- `/api/images/*`, `/api/proxy*`, `/api/media/*`, `/api/v2/download` (stream/image proxies — can't require a Bearer header since `<video src>` can't attach custom headers)
-- `/live.m3u8`, `/player/*`, `/portal/proxy` (stream URLs, secured by an opaque per-request token instead of JWT — see [[skill-stream-tokens]])
+## Auth gate and the frontend
 
-The frontend SPA itself (served via the catch-all) is never gated — only its API calls are.
+The route gate (`src/auth/routeGate.ts`, decided in Rust by `rust/src/route_gate.rs` and passed on as `x-portalcast-access`) requires a Bearer JWT on `/api/*` and `/v2/*`, except `isOpenPath`: static pages, `/api/auth/*`, `/api/health`, `/api/images/*`, `/api/proxy*`, `/api/local/*`, `/api/media/*`, `/api/v2/download*`, `/live.m3u8`, `/player/*`, `/portal/proxy`. The stream routes are secured by an opaque token instead ([[skill-stream-tokens]]). The SPA itself is never gated, only its API calls.
 
 ---
 
 ## PWA / Offline Support
 
-- `manifest.webmanifest` declares the app as installable: standalone display, dark theme (`#111827`), maskable icons
-- `sw.js` + `workbox-*.js` — generated by a Vite PWA plugin (vite-plugin-pwa) in the frontend build; provides offline asset caching
+- `manifest.webmanifest` declares the app as installable: standalone display, maskable icons
+- `sw.js` + `workbox-*.js` — generated by vite-plugin-pwa in the frontend build; offline asset caching. After a deploy a browser may still run the old service worker until it updates
 - `registerSW.js` — boilerplate service worker registration snippet
 
 ---
@@ -87,19 +78,19 @@ Real-time updates (profile switch, cache warm status) are pushed via WebSocket (
 
 ## Implication for Future Work
 
-Frontend source isn't versioned in *this* repo — it lives in the separate `portalcast-webui` project. If that project is available in your working environment (as an additional working directory, sibling checkout, etc.), fix frontend bugs there at the source level, same as you would in a normal multi-repo setup — do not hand-edit the minified bundles in `public/assets/` unless the source repo is genuinely unavailable (patching built JS directly is fragile and was only ever a last resort — see `dd178da`).
+Frontend source lives in `portalcast-webui`, not here. Fix frontend bugs there, never in the built bundles in `public/assets/`.
 
 **After any `portalcast-webui` change, this repo's `public/` is stale until you sync it**:
-1. `cd portalcast-webui && npm run build` (produces `dist/`)
-2. Copy `dist/*` into this repo's `public/` (replace `assets/`, `index.html`, `manifest.webmanifest`, `sw.js`, `workbox-*.js`) — or run `portalcast-webui`'s `deploy.sh`, which automates this copy
-3. Rebuild/redeploy this repo's Docker image — the `Dockerfile` here copies `public/` **as-is**, it does not build the frontend itself, so step 1–2 must happen *before* the image build
+1. `cd portalcast-webui && npm run build` (produces `dist/`; its `postbuild` runs `scripts/sync-dist.mjs`, which copies the build into this repo's `public/`), or run `portalcast-webui`'s `deploy.sh`.
+2. Commit `public/` here. The `Dockerfile` copies `public/` as-is; it does not build the frontend, so the sync must happen before the image build.
 
-Forgetting this step is a common source of "I fixed it but it's still broken" — the deployed instance is still running whatever was in `public/` before your fix. If a bug report doesn't match what the current frontend source would produce, suspect a stale `public/` first.
+A deployed instance runs whatever was in `public/` before your fix: if a bug report doesn't match the current frontend source, suspect a stale `public/` first.
 
 ---
 
 ## Key Files
 
-- `public/index.html`, `public/assets/*` — built frontend (read-only artifacts from this repo's perspective)
-- `src/server.ts` — static file serving, SPA fallback routing, CSP headers, auth interceptor exceptions
-- `deploy.sh` — Docker build/deploy pipeline that ships `public/` as part of the image
+- `public/index.html`, `public/assets/*` — built frontend (artifacts from this repo's view)
+- `src/infra/webApp.ts`, `rust/src/web_app.rs` — page, files, caching, CSP and security headers
+- `src/auth/routeGate.ts`, `rust/src/route_gate.rs` — which routes are open
+- `Dockerfile` — ships `public/` as part of the image

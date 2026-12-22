@@ -1,6 +1,6 @@
 # Home rows
 
-The rows of Home and of the Movies / Series pages, prepared per viewer. Code: `src/content/home.ts` (rows, cache, version), `src/content/homeThemes.ts` (title facts, Just added, trending, daily themes), `src/content/homeCharts.ts` (charts per country), `src/content/episodeWatch.ts` (new episodes), `src/content/providerDates.ts` (the provider's dates). Route `GET /api/v2/home?type=all|movie|series` in `src/routes/discover/index.ts`. A viewer is a user on the active IPTV profile.
+The rows of Home and of the Movies / Series pages, prepared per viewer. Code: `src/content/home.ts` (rows, cache, version), `src/content/homeThemes.ts` (title facts, Just added, trending, daily themes), `src/content/homeCharts.ts` (charts per country), `src/content/episodeWatch.ts` (new episodes), `src/content/providerDates.ts` (the provider's dates). Route `GET /api/v2/home?type=all|movie|series`: answered by Rust (`rust/src/home.rs`, `home_facts.rs`, `home_themes.rs`) with its own ETag; Node (`src/routes/discover/index.ts`) answers while an online list (charts, trending) is missing or past its time, fetches those lists and sends them to Rust (`POST /home/online`; Rust asks with `POST /__front/home-wanted`). Both give the same rows. A viewer is a user on the active IPTV profile.
 
 ## Rows
 
@@ -24,7 +24,7 @@ Rules: a row needs 6 titles (charts fewer); every title is in one row only; only
 
 ## Title facts
 
-Year, rating, votes, first seen, the provider's dates, TMDB ids and names (for charts listed by name) per Discover rank, in packed arrays. Read from `content_meta` in pages of 4,000 rows in rowid order (like `catalog/builder.ts`), yielding between pages: about 4 s for 132k rows with no main-thread block over ~0.1 s (it was one 3.5 s block). Built once per catalog change, and 45 s after start-up (`primeHomeFacts`) so the first Home open after a restart does not wait.
+Year, rating, votes, first seen, the provider's dates, TMDB ids and names (for charts listed by name) per Discover rank, in packed arrays. Read from `content_meta` in pages of 4,000 rows in rowid order (like `catalog/builder.ts`), yielding between pages: about 4 s for 132k rows, yielding between pages so the main thread is never blocked long. Built once per catalog change, and, when Node holds Discover's index (`discoverHold` = `always`), warmed after start-up (`primeHomeFacts`). Rust builds its own copy of the facts.
 
 ## Provider dates and new episodes
 
@@ -35,10 +35,8 @@ Year, rating, votes, first seen, the provider's dates, TMDB ids and names (for c
 
 - Rows are cached per viewer and type under `homeVersionOf(user, profile)`: the viewer's own history, what anyone has watched (titles becoming watched or removed, which Popular counts; not positions), the catalog (`markHomeStale`), Not interested, the day, TMDB trending and the charts. One viewer's playback (a position every 30 s) changes only their own.
 - When it changes, the previous rows are served while new ones are built (only a first open waits). Such an answer is marked `stale` and sent with `Cache-Control: no-cache`, so the apps ask again instead of keeping it.
-- `X-Home-Version` (with the in-memory catalog on) is the catalog version plus `homeVersionOf` for the signed-in viewer: a Home asked for at the current version is kept a year (`infra/httpCaching.ts`), and only that viewer's changes replace it. Without a signed-in viewer the header keeps its old form.
+- `X-Home-Version` (with the in-memory catalog on) is the catalog version plus `homeVersionOf` for the signed-in viewer: a Home asked for at the current version is kept a year (`infra/httpCaching.ts`), and only that viewer's changes replace it.
 - Watched titles' groups (`catalog/cards.ts titleWithGroup`, ~2 ms each from the database) are remembered until the catalog changes.
 - The answer carries an ETag of itself: an unchanged Home is a 304.
 
-## Measured (copy of the live data, 132k titles)
-
-A warm build 0.3-0.4 s per viewer and type, longest main-thread block about 30 ms; five viewers' Home rows identical to the previous code at the same clock (scratch harness). Two viewers' versions, positions vs watched titles, and kept vs stale answers checked end to end on an in-process server (scratch harness) and in `test/viewer-generations.test.ts`.
+Tests: `test/viewer-generations.test.ts` (versions per viewer, positions vs watched titles, kept vs stale answers). A warm build takes 0.3-0.4 s per viewer and type on a 132k-title copy (measured 2026-10, not re-checked).

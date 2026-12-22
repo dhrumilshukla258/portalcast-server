@@ -1,8 +1,6 @@
 # M3U provider — Skill Reference
 
-Profile type `m3u` (owner, 2026-10-24: "we allow stalker, xtream and m3u"): a playlist link and,
-optionally, an XMLTV guide link instead of a portal. One active profile at a time, like the
-others; with the multi-source plan it becomes one of the sources.
+Profile type `m3u`: a playlist link and, optionally, an XMLTV guide link instead of a portal. One active profile at a time, like the others.
 
 Related: [[skill-xtream-provider]], [[skill-profiles-epg]], [[skill-stalker-provider]]
 
@@ -18,7 +16,7 @@ Related: [[skill-xtream-provider]], [[skill-profiles-epg]], [[skill-stalker-prov
 ## Config
 
 `providerType: "m3u"`, `m3uUrl`, `xmltvUrl` (optional; else the playlist's `url-tvg` /
-`x-tvg-url`). Both links are encrypted at rest (`config/providerSecrets.ts`): M3U links usually
+`x-tvg-url`). Both links are encrypted at rest (`src/config/providerSecrets.ts`): M3U links usually
 hold the account's username and password. Logs show only the host. The admin form (webui
 `ConnectionForm`, `CreateProfileModal`) shows the two links instead of host/port/credentials.
 
@@ -37,7 +35,7 @@ The same name twice in a group gets its own id (`|1`, `|2`…).
 
 - Same shapes as `XtreamClient` (14 per page, search, alphabetic sort), so routes, the catalog
   warm, TMDB matching and both apps need nothing new. Links are direct: `directLinks()`
-  (`config/server.ts`) is true for Xtream and M3U, so streams are relayed with a player
+  (`src/config/server.ts`) is true for Xtream and M3U, so streams are relayed with a player
   User-Agent as Xtream's are.
 - The library is kept in memory with id tables, and saved to `<data>/m3u/library-<hash>.json`
   so a restart serves at once; refreshed when a day old (checked hourly, in the background); a
@@ -45,8 +43,4 @@ The same name twice in a group gets its own id (`|1`, `|2`…).
 - The guide is read 6 h back to 2 days ahead, refreshed every 6 h, de-duplicated; channels match
   by `tvg-id`, else by display name. `localGuide` tells the guide fetch to skip the pacing pauses
   meant for portals.
-- `/api/v2/provider-key` hashes the playlist link; the portal health check pings its host.
-
-Checked on real data (2026-10-24): the iptv-org playlist (11,320 entries, 184 groups) parsed and
-built in 0.2 s with unique ids; its 38 MB XMLTV guide read in 1.4 s (1,245 channels, 43k
-programmes kept).
+- `/api/v2/provider-key` (`src/routes/providerConfig.ts`) hashes the playlist link; the portal health check pings its host.

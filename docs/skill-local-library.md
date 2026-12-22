@@ -1,6 +1,10 @@
 # Local library (NAS movies and series) — Skill Reference
 
-Movies and series from folders on the NAS, scanned, matched to TMDB and served byte for byte (no transcoding) next to IPTV. Phases 1 and 2 of the local-library plan, built 2026-10-20 and 21. NAS image storage and the browser fallback come in later phases.
+Movies and series from folders on the NAS (or from Jellyfin), scanned, matched to TMDB and served byte for byte (no transcoding) next to IPTV.
+
+## Who answers
+
+Node scans, matches and enriches (everything under "Files", "The scan", Jellyfin sync). Rust answers the viewer side: My Library in movie and series lists, searches, seasons and episodes (`rust/src/local_titles.rs`, `local_art.rs`), and the files, pictures and Jellyfin relays (`local_files.rs`, `local_images.rs`, `jellyfin_relay.rs`, `RUST_LEAVE=library`). What needs ffmpeg stays in Node: the browser-fallback HLS, ASS/SSA subtitles, a picture's first scaling. Rust opens only files its tables name, inside the library's own folders after links are followed. Change both sides together; see `docs/rust-server-plan.md`.
 
 Related: [[skill-settings]], [[skill-titles-and-tmdb]], [[skill-stream-tokens]], [[skill-discover]]
 
@@ -13,19 +17,19 @@ Related: [[skill-settings]], [[skill-titles-and-tmdb]], [[skill-stream-tokens]],
 | `src/content/library/probe.ts` | ffprobe: duration, size, HDR, codecs, audio and subtitle tracks |
 | `src/content/library/scanner.ts` | The scan, matching, missing files, "Fix match" |
 | `src/content/library/catalog.ts` | Local titles through the existing movie endpoints |
-| `src/routes/library/stream.ts` | `/api/local/stream` (range requests) and `/api/local/subtitle` (sidecar subtitles) |
+| `src/routes/library/stream.ts` | `/api/local/stream` (range requests), `/api/local/subtitle` (sidecar subtitles), `/api/local/jf/*`, `/api/local/hls/*`, `/api/images/local`, `/api/images/tmdb/*` (Rust answers most of these) |
 | `src/routes/library/admin.ts` | `/api/admin/libraries*`: CRUD, folder browser, scan, titles, TMDB search, fix match |
 
-## Jellyfin (2026-10-28)
+## Jellyfin
 
-The owner's decision: Jellyfin stays the media server, PortalCast reads it. **Settings › Jellyfin** (`jellyfinUrl`, `jellyfinApiKey` secret; env `JELLYFIN_URL`, `JELLYFIN_API_KEY`); **Test connection** calls `GET /api/admin/jellyfin/test`. Saving either setting starts a sync a few seconds later.
+Jellyfin stays the media server; PortalCast reads it. **Settings › Jellyfin** (`jellyfinUrl`, `jellyfinApiKey` secret; env `JELLYFIN_URL`, `JELLYFIN_API_KEY`); **Test connection** calls `GET /api/admin/jellyfin/test`. Saving either setting starts a sync a few seconds later.
 
 | File | What it does |
 |---|---|
 | `src/content/library/jellyfin.ts` | The client (key in the `Authorization: MediaBrowser Token=` and `X-Emby-Token` headers, never in a URL), Jellyfin data in our shapes (`fileFieldsOf`, `nfoOf`, `artOf`), paths for stream, subtitle, image and HLS, `needsJellyfinTranscode` |
 | `src/content/library/jellyfinSync.ts` | `ensureJellyfinLibraries` (each Jellyfin movies/tvshows library becomes a `Library` with `source = "jellyfin"`, `folders = [its Jellyfin id]`; one removed in Jellyfin is switched off), `syncJellyfinLibrary` |
 
-- **Rows**: `LocalItem` root `jellyfin`, relPath = Jellyfin item id; `MediaFile` root `jellyfin`, relPath = `<item id>/<media source id>`, `remotePath` = the path Jellyfin reports. Tracks, size, resolution, HDR and duration come from Jellyfin's media streams (no ffprobe). TMDB/IMDb ids from `ProviderIds` drive the match, so it merges with IPTV copies by id. **Jellyfin's details and artwork win wherever it has them; TMDB fills only what Jellyfin lacks** (owner 2026-10-28): `applyNfoMeta` treats a Jellyfin title like a locked NFO (`nfoOf` gives the NFO shape). Its cast list and roles are Jellyfin's, each person given TMDB's photo and person page when TMDB's list for the title has the same name. Episodes without a number are left out, as in the folder scan.
+- **Rows**: `LocalItem` root `jellyfin`, relPath = Jellyfin item id; `MediaFile` root `jellyfin`, relPath = `<item id>/<media source id>`, `remotePath` = the path Jellyfin reports. Tracks, size, resolution, HDR and duration come from Jellyfin's media streams (no ffprobe). TMDB/IMDb ids from `ProviderIds` drive the match, so it merges with IPTV copies by id. **Jellyfin's details and artwork win wherever it has them; TMDB fills only what Jellyfin lacks:** `applyNfoMeta` treats a Jellyfin title like a locked NFO (`nfoOf` gives the NFO shape). Its cast list and roles are Jellyfin's, each person given TMDB's photo and person page when TMDB's list for the title has the same name. Episodes without a number are left out, as in the folder scan.
 - **Ids are kept**: a file is found by its Jellyfin ids, else by `remotePath` (Jellyfin re-created the item), else it **takes over** a folder-library file whose path below its library folder ends Jellyfin's path (longest wins). The title and file keep their ids, so progress, My List and cards stay. A taken-over title's folder files Jellyfin does not have get `missingSince`.
 - **While Jellyfin is set up, folder libraries are not scanned** (their titles stay as they are); without it, Jellyfin libraries are not read.
 - **Unreachable or empty**: nothing is marked missing (as with an offline disk).
@@ -41,7 +45,7 @@ The NAS is mounted read-only into the container (for example `/srv/mergerfs/data
 
 ## The scan
 
-`scanLibraries(id?)`: run on library creation, from **Admin › Libraries › Scan**, and nightly at 03:00 by the job runner (waits while someone watches).
+`scanLibraries(id?)`: run on library creation, from **Admin › Libraries › Scan**, and nightly at 03:00 by the job runner (`library-scan` in `src/server.ts`; waits while someone watches).
 
 1. Walk each folder (depth 6). A folder whose videos share its name is one title with versions; otherwise each video is its own title. Extras folders (`Featurettes`, `Trailers`, ...) and files (`trailer.mp4`, `-sample`) are skipped. `movie.nfo` / `<file>.nfo` give the title, year, TMDB or IMDb id.
 2. A file is probed only when it is new or its size or modified time changed. Between files the scan waits while someone is watching.
@@ -77,7 +81,7 @@ Discover cards for a local representative open with category `local`, which take
 
 ## NFO files as a metadata source
 
-`src/content/library/nfo.ts` reads Kodi/Jellyfin NFO files fully (title, plot, tagline, ids incl. `imdb_id`/`uniqueid`, rating, age rating, runtime, premiered, genres, countries, studios, directors, writers, actors with roles, collection, `lockdata`). The scan stores a title's NFO on the `LocalItem` (`nfo`) and an episode's on its `MediaFile` (`nfo`, plus `thumb`: Jellyfin's `metadata/<file>.jpg` or Kodi's `<file>-thumb.jpg`). After every match `applyNfoMeta()` fills what TMDB did not give (description, cast, crew, genres, countries, IMDb id, the detail fields, people); a locked NFO (your edits in Jellyfin) wins over TMDB. Episodes use their NFO title (file names like `show.s01e01.720p.web.dl` carry none), plot, air date and rating, and their own thumbnail, which TMDB stills never replace (`local_still`). Measured on the owner's library (2026-10-21): 392 of 393 movies have an NFO, 379 with a TMDB id; every episode has one.
+`src/content/library/nfo.ts` reads Kodi/Jellyfin NFO files fully (title, plot, tagline, ids incl. `imdb_id`/`uniqueid`, rating, age rating, runtime, premiered, genres, countries, studios, directors, writers, actors with roles, collection, `lockdata`). The scan stores a title's NFO on the `LocalItem` (`nfo`) and an episode's on its `MediaFile` (`nfo`, plus `thumb`: Jellyfin's `metadata/<file>.jpg` or Kodi's `<file>-thumb.jpg`). After every match `applyNfoMeta()` fills what TMDB did not give (description, cast, crew, genres, countries, IMDb id, the detail fields, people); a locked NFO (your edits in Jellyfin) wins over TMDB. Episodes use their NFO title (file names like `show.s01e01.720p.web.dl` carry none), plot, air date and rating, and their own thumbnail, which TMDB stills never replace (`local_still`).
 
 ## Folder artwork
 
@@ -93,15 +97,15 @@ ExoPlayer plays MKV/MP4 directly. Audio the TV cannot decode (DTS, TrueHD) falls
 
 ## Progress across versions
 
-`src/content/progressMirror.ts`: `GET /api/user/progress` adds mirror rows so every version of a title (IPTV copies, the NAS file, its `LF` file ids) resumes at the newest position in its group. Mirrors keep the original meta ids, so both apps still show the title once in Continue Watching. Movies mirror fully; a series mirrors its series-level row only (episode ids differ between versions). Nothing is written.
+`src/content/progressMirror.ts` (Rust: `progress.rs`): `GET /api/user/progress` adds mirror rows so every version of a title (IPTV copies, the NAS file, its `LF` file ids) resumes at the newest position in its group. Mirrors keep the original meta ids, so both apps still show the title once in Continue Watching. Movies mirror fully; a series mirrors its series-level row only (episode ids differ between versions). Nothing is written.
 
 ## Offline mode
 
-`src/services/portalHealth.ts` checks the portal every minute (two failures = offline); `GET /api/v2/health/iptv`. Both apps poll it, show "IPTV is offline · your library still plays" and dim IPTV cards; local titles stay bright.
+`src/services/portalHealth.ts` checks the portal every minute (two failures = offline); `GET /api/v2/health/iptv` (Rust: `small_routes.rs`). Both apps poll it, show "IPTV is offline · your library still plays" and dim IPTV cards; local titles stay bright.
 
 ## Image cache
 
-`src/content/imageCache.ts`: every TMDB image URL that goes out becomes `/api/images/tmdb/<size>/<file>`; the server downloads it once into the image cache folder (setting, default `<data>/image-cache`) and serves it with a one-year cache header. Cap setting `imageCacheGb` (default 20, 0 = off); nightly job "Trim the image cache" removes least recently used images.
+`src/content/imageCache.ts`: every TMDB image URL that goes out becomes `/api/images/tmdb/<size>/<file>`; the server downloads it once into the image cache folder (setting, default `<data>/image-cache`) and serves it with a one-year cache header. Cap setting `imageCacheGb` (default 200, 0 = off); the nightly job "Trim the image cache" removes least recently used images. Rust serves the images and shares the folder (`image_relay.rs`, `image_cache.rs`); Node evicts.
 
 ## Custom images
 
@@ -109,12 +113,12 @@ ExoPlayer plays MKV/MP4 directly. Audio the TV cannot decode (DTS, TrueHD) falls
 
 ## Browser fallback
 
-`src/content/library/remux.ts`: the webui sends `client=web` to `movie-link`; an H.264 file whose audio a browser cannot play (AC3, DTS, TrueHD...) or in an AVI-like container comes back as `/api/local/hls/index.m3u8`. Segments of about 6 s start on the file's own keyframes (read once with ffprobe, stored in `media_files.keyframes`); each segment copies the video and converts only the audio to AAC stereo (measured: 0.17 s per 6 s segment). HEVC files are not remuxed (copying does not help a browser). Setting `browserFallback` (default on). The TV always plays the original file.
+`src/content/library/remux.ts` (Node only): the webui sends `client=web` to `movie-link`; an H.264 file whose audio a browser cannot play (AC3, DTS, TrueHD...) or in an AVI-like container comes back as `/api/local/hls/index.m3u8`. Segments of about 6 s start on the file's own keyframes (read once with ffprobe, stored in `media_files.keyframes`); each segment copies the video and converts only the audio to AAC stereo (measured: 0.17 s per 6 s segment). HEVC files are not remuxed (copying does not help a browser). Setting `browserFallback` (default on). The TV always plays the original file.
 
 ## Not built
 
 Writing NFO files: the owner's library already has Jellyfin's NFOs, and nightly database backups cover recovery, so PortalCast reads NFOs but does not write them.
 
-## Artwork sizes (Phase 4, 2026-10-22)
+## Artwork sizes
 
-`/api/images/local?a=&s=` takes an optional `w` (342, 780, 1280): a JPEG scaled to that width, made once with ffmpeg and kept in `<image cache folder>/local/` under the signed address and width (a changed file has a new version in its address, so a new copy). At most two conversions at a time; without ffmpeg or on failure the original is served (`content/library/artSizes.ts`, `test/art-sizes.test.ts`). The TV and webui ask for `w` on cards (342) and backdrops (780/1280). NAS posters are often 2-5 MB.
+`/api/images/local?a=&s=` takes an optional `w` (342, 780, 1280): a JPEG scaled to that width, made once with ffmpeg and kept in `<image cache folder>/local/` under the signed address and width (a changed file has a new version in its address, so a new copy). At most two conversions at a time; without ffmpeg or on failure the original is served (`src/content/library/artSizes.ts`, `test/art-sizes.test.ts`). The TV and webui ask for `w` on cards (342) and backdrops (780/1280). NAS posters are often 2-5 MB.

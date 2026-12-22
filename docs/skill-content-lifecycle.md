@@ -1,39 +1,39 @@
-# Content Lifecycle — Skill Reference
+# Content Lifecycle
 
-How the server notices content the upstream Stalker/Xtream provider no longer has, and cleans up after it — plus the related but separate table-level cleanup jobs. This logic was scattered across three docs before this session (a `hideTitle()` mention in [[skill-discover]], a stale `XtreamCache` cleanup snippet in [[skill-xtream-provider]], and nothing in [[skill-database]] for the daily purge job) and is consolidated here since it's a cross-cutting concern none of those docs individually own.
+How the server notices content the provider no longer has and cleans up after it, and how this differs from the age-based table clean-up.
 
-Related: [[skill-discover]] (owns `ContentMeta`/tag tables this reads and mutates), [[skill-xtream-provider]] (owns the `XtreamCache` this reads from and the additive warm-cycle this is *not* part of), [[skill-database]] (owns the scheduled `runDbCleanup` job), [[skill-user-system]] (`UserProgress`, cleaned up as part of pruning).
+Related: [[skill-discover]] (`ContentMeta` and tag tables), [[skill-xtream-provider]] (`XtreamCache`, the additive warm cycle), [[skill-database]] (scheduled clean-up), [[skill-user-system]] (`UserProgress`).
 
----
+## Two mechanisms
 
-## Two different problems, two different mechanisms
+1. **Old rows.** `runDbCleanup()` (`src/server.ts`, daily and at start) asks the Rust clean-up (`rust/src/cleanup.rs`, `POST /cleanup/daily`) to remove expired rows by age: guide rows, pairing codes, refresh tokens, broken-stream rows, and expired page answers (`POST /cleanup/pages`). Node does the same by the same ages only when the front door is not there. Nothing is deleted while the clock cannot be believed. Security events are purged by `rust/src/security.rs`.
+2. **A title the provider dropped.** There is no provider event for it, so the server notices: `hideTitle()` and `sweepStaleContent()` in `src/content/metaEnrichment.ts`.
 
-1. **"We have a cache/table row that's just old"** — handled by `runDbCleanup()` in `src/server.ts`, a daily interval + startup call. See [[skill-database#Scheduled Cleanup]] for the full table.
-2. **"The provider removed a title we still think exists"** — handled by `hideTitle()` + `sweepStaleContent()` in `src/content/metaEnrichment.ts`, described below. This is the harder problem: there's no provider event for "this was deleted," so the server has to notice on its own.
+## `hideTitle(contentId, category?)`
 
----
+Takes a title out of what is shown: its `content_meta` row and tags, its entry in the category lists (`vod_streams_*` / `series_list_*`), and the next variant of its group is shown instead. It never touches progress, watched marks or My List, and never a title of another profile. Opening a title is one answer and can be wrong (provider error, stale category, other profile), so a hidden title that is listed again gets its row back and keeps everything viewers had. If someone has progress of it, it is noted in `system_config` under `hidden_titles` (`{ contentId: { category, at } }`).
 
-## `hideTitle(contentId, category?)` and `sweepHiddenProgress()`
+Any new "this content is gone" path calls `hideTitle()`. Callers: the title open (`src/routes/stalkerV2/openTitle.ts`) and the sweep.
 
-`hideTitle` takes a title out of what is shown: its `content_meta` row and tags, its entry in the category lists, and the next variant of its group becomes the one shown. **It never touches progress, watched marks or My List**, and never a title of another profile. If someone has progress of it, it is noted in `system_config` under `hidden_titles`.
+## `sweepStaleContent()` and `sweepHiddenProgress()`
 
-`sweepHiddenProgress` (part of the daily sweep) looks at the noted titles: one that is listed again is forgotten there and has everything it had; one hidden for at least 7 days whose provider still answers an empty list for `*` loses its progress. Nothing else in the server ends progress without its viewer asking.
+- Runs on the 24 h interval in `server.ts`, not at start. Each run takes a rotating slice of `SWEEP_CATEGORIES_PER_RUN` (5) categories (cursor `content_sweep_cursor` in `SystemConfig`) and calls `catchupScan({ genreIds, throttleMs, onRemoved })`; `onRemoved` calls `hideTitle`. Do not scan the whole catalog at once: removal is not time-sensitive, so the cost is spread over days.
+- If another scan is already running (`catchupScan` returns false), the cursor does not move and the same slice is retried next run.
+- `sweepHiddenProgress` runs after it. A noted title that is listed again is forgotten; one hidden for at least 7 days (`KEEP_HIDDEN_MS`) whose provider still answers an empty list in every category loses its progress. Without an answer it waits. Nothing else on the server ends progress without its viewer asking.
 
-## Backdrop enrichment — manual-trigger-only, not automatic
+## `XtreamCache` is never purged by age
 
-Worth stating plainly since it's easy to assume otherwise: `backdropCheckedAt`/`backfillBackdrops()` (`src/content/metaEnrichment.ts`) is **never** part of the automatic startup/24h cycle. `enrichContentMeta()` only runs the backdrop backfill when called with `includeBackdropBackfill: true`, and the *only* caller that ever passes that flag is the manual admin endpoint `POST /api/admin/content-meta/enrich`.
+Write-once rows (`series_info_*`, `vod_info_*`) are never rewritten once complete, so their `expiresAt` freezes and eventually crosses any age threshold while still being read; deleting them forces a full catalog rebuild. An age purge needs either a scope of list-cache keys only (`vod_streams_*`, `series_list_*`) or a real last-read time.
 
-This doesn't mean backdrops are generally missing — most of the catalog gets `backdrop`/`backdropHd` populated automatically as a side effect of the normal TMDB metadata fetch (`resolveMeta()`, which runs on every automatic enrichment pass and pulls both fields from the same TMDB response). `backfillBackdrops()` specifically exists as a narrower *retry pass* for rows enriched by an older version of the code, before `backdrop`/`backdropHd` existed as fields at all — it revisits already-enriched legacy rows using their stored `tmdbId` to fetch just the images, something the normal one-pass-per-row enrichment (which skips anything with `enrichedAt` already set) would never do on its own.
+## Backdrop backfill is manual
 
-At `THROTTLE_MS` (350ms) pace with no batch cap, backfilling a 100k+ row catalog takes hours — expected to be run once, left running, by an admin, not on any schedule.
+`backfillBackdrops()` (a retry pass for rows enriched before `backdrop`/`backdropHd` existed) runs only through `enrichContentMeta({ includeBackdropBackfill: true })`, and the only caller that passes it is `POST /api/admin/content-meta/enrich` (`src/routes/contentmanager/metaEnrichment.ts`). The normal enrichment (`resolveMeta()`) fills both fields for new rows. At `THROTTLE_MS` (350 ms) a 100k-row catalog takes hours: run it once, by hand.
 
----
+## Key files
 
-## Key Files
-
-- `src/content/metaEnrichment.ts` — `hideTitle()`, `sweepStaleContent()`, `backfillBackdrops()`, `enrichContentMeta()`
-- `src/services/xtreamCache.ts` — `catchupScan()` (`CatchupScanOptions`: `genreIds`, `onRemoved`, `throttleMs`), `warmVodCache()`/`warmSeriesCache()` (additive-only warm cycle, separate from catchupScan's reconciliation)
-- `src/routes/stalkerV2/maintenance.ts` — manual `POST /api/v2/catchup-scan` endpoint (calls `catchupScan()` with no options — full catalog, no throttle, no pruning side effect)
-- `src/server.ts` — wiring for `sweepStaleContent`'s 24h interval call (startup-only invocation deliberately removed, see above), plus the unrelated `runDbCleanup()` (see [[skill-database]])
-- `src/models/SystemConfig.ts` — stores the sweep's rotating cursor (`content_sweep_cursor`)
-- `src/models/UserProgress.ts` — ended only by `sweepHiddenProgress()`, see [[skill-user-system]]
+- `src/content/metaEnrichment.ts`: `hideTitle`, `sweepStaleContent`, `sweepHiddenProgress`, `backfillBackdrops`, `enrichContentMeta`
+- `src/services/xtreamCache.ts`: `catchupScan` (`CatchupScanOptions`: `genreIds`, `onRemoved`, `throttleMs`), the warm functions (additive, not part of the sweep)
+- `src/routes/stalkerV2/maintenance.ts`: manual `POST /api/v2/catchup-scan` (full catalog, no throttle, no hiding)
+- `src/server.ts`: the sweep interval and `runDbCleanup`
+- `rust/src/cleanup.rs`: the nightly clean-up
+- `src/models/SystemConfig.ts`: sweep cursor, `hidden_titles`

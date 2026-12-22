@@ -8,9 +8,11 @@ Related: [[skill-stream-tokens]], [[skill-content-manager]], [[skill-content-lif
 
 ## Why this exists
 
-Verified against the owner's real Stalker portal: some titles stay listed but their CDN file is gone. `movie-link` succeeds and mints `/api/proxy?t=…`, then `GET /api/proxy` returns `404 {"error":"Failed to fetch stream"}` because the upstream fetch fails. The content-lifecycle sweep ([[skill-content-lifecycle]]) only removes titles the portal stops *listing* — nothing handled listed-but-dead titles.
+Some titles stay listed while their CDN file is gone: `movie-link` succeeds and mints `/api/proxy?t=...`, then the upstream fetch fails (`404 {"error":"Failed to fetch stream"}`). The content-lifecycle sweep ([[skill-content-lifecycle]]) only removes titles the portal stops *listing*; this handles listed-but-dead ones.
 
-Live channels fail too (`500 {"error":"Failed to generate URL"}` from `/live.m3u8`) but **intermittently** (portal connection limits), so live is never auto-hidden.
+Live channels fail too (`500 {"error":"Failed to generate URL"}` from `/live.m3u8`) but intermittently (portal connection limits), so live is never auto-hidden.
+
+Who reports: with the Rust front door, Rust serves most relays and reports each stream that played or failed to Node (`POST /__front/stream-events`, `rust/src/stream_events.rs`, applied in `src/infra/streamTokenOwner.ts`); the recording, thresholds, admin view and auto-hide stay in Node (`StreamFailures.ts`). Streams Node still serves call `recordFailure`/`recordSuccess` themselves (hooks below).
 
 ---
 
@@ -26,11 +28,11 @@ Live channels fail too (`500 {"error":"Failed to generate URL"}` from `/live.m3u
 | `attemptId` | Set automatically by `mintStreamToken` to the top-level token's own id when `itemId` is present; inherited by every child token |
 
 Producers:
-- `/api/v2/movie-link` — accepts new optional query params **`itemId`** and **`itemType`** (`movie`/`episode`). Without them (older TV clients): `itemId = id` (file id), `itemType` from `series`, and `hideable` only if the id is a movie in the in-memory catalog (`catalog/all.ts` `allItem`, i.e. verifiably a movie list id).
-- `mapChannel` (`stalkerV2/shared.ts`) — `itemType:"live"`, `itemId: channel.id`.
+- `/api/v2/movie-link` (Rust: `play_link.rs`; Node: `movies.ts`) — accepts optional query params **`itemId`** and **`itemType`** (`movie`/`episode`). Without them (older TV clients): `itemId = id` (file id), `itemType` from `series`, and `hideable` only if the id is a movie in the in-memory catalog (`src/content/catalog/all.ts` `allItem`, i.e. verifiably a movie list id).
+- `mapChannel` (`src/routes/stalkerV2/shared.ts`) — `itemType:"live"`, `itemId: channel.id`.
 - `/api/v2/channel-link` — `itemType:"live"` only when the client sends `id`; the cmd is never used as an itemId (it can hold credentials).
 
-Child tokens (sub-playlists, segments, the `/api/proxy` → `/live.m3u8` hand-off, `/player` segments) use **`inheritTokenMeta(entry)`** so they keep the identity and `attemptId`. Never pass a whole entry as meta ([[skill-stream-tokens]] Lessons #1).
+Child tokens (sub-playlists, segments, the `/api/proxy` → `/live.m3u8` hand-off, `/player` segments) use **`inheritTokenMeta(entry)`** so they keep the identity and `attemptId`. Never pass a whole entry as meta ([[skill-stream-tokens]], rules learned the hard way).
 
 ---
 
@@ -43,19 +45,18 @@ Child tokens (sub-playlists, segments, the `/api/proxy` → `/live.m3u8` hand-of
 - **Manual hides are never marked**: if the override is already `hidden`, the row is not flagged `autoHidden`, so **Unhide** can never undo an admin's manual decision. `autoHidden` on the row *is* the marker (no new ContentOverride column).
 - **Success** (`recordSuccess`): only when bytes actually flow — a `/api/proxy`/`/api/proxy/stream` byte stream with status < 400, or a `/player` segment served. A playlist loading is **not** success (a playlist can be fine while every segment 404s — counting it would reset the strikes on every attempt). `/live.m3u8` playlist success counts for `live` only. Success resets `failureCount` unless `autoHidden`.
 - **Hot-path cost**: an in-memory `healthy` map (attemptKey → expiry: 6 h VOD, 10 min live) short-circuits every request after the first success, so the DB is touched at most once per attempt. A failure on an already-healthy VOD attempt is ignored (transient mid-play error, not a strike).
-- All DB work is serialized per item (in-process promise chain) and fire-and-forget — it never delays or breaks the stream response. Rows are created with find-then-create, not `findOrCreate` (which wraps a transaction and held SQLite's single write lock long enough to hit `SQLITE_BUSY` in testing).
+- All DB work is serialized per item (in-process promise chain) and fire-and-forget — it never delays or breaks the stream response. Rows are created with find-then-create, not `findOrCreate` (which wraps a transaction and holds SQLite's single write lock long enough to hit `SQLITE_BUSY`).
 
-Hooks: `proxy.ts` (`handleProxyStream` status, `/api/proxy` playlist non-2xx, both catch blocks), `live.ts` (`/live.m3u8` wraps `serveLivePlaylist` and records any ≥ 400 response; `/player` segment successes).
+Node hooks: `proxy.ts` (`handleProxyStream` status, `/api/proxy` playlist non-2xx, both catch blocks), `live.ts` (`/live.m3u8` wraps `serveLivePlaylist` and records any ≥ 400 response; `/player` segment successes). Rust's side: `stream_events.rs` (it remembers an attempt that played, like Node's `healthy` map).
 
 ---
 
 ## `StreamFailure` model (`stream_failures`)
 
-`id, profileId, itemType, itemId, title, category, failureCount, attemptTokens (JSON), lastStatus, lastError, upstreamHost, resolveParams (JSON, never returned), hideable, firstFailedAt, lastFailedAt, autoHidden, autoHiddenAt, dismissed`, unique on `(profileId, itemType, itemId)`. Created by the plain `sync()` loop (new table). Any later column needs a manual `ALTER TABLE` in `initDB()` ([[skill-database]]).
+`id, profileId, itemType, itemId, title, category, failureCount, attemptTokens (JSON), lastStatus, lastError, upstreamHost, resolveParams (JSON, never returned), hideable, firstFailedAt, lastFailedAt, autoHidden, autoHiddenAt, dismissed`, unique on `(profileId, itemType, itemId)`. Rust creates the schema before Node starts (`rust/src/schema.rs`); a new column goes there and in the model ([[skill-database]]).
 
 - `upstreamHost` is the **host only** — never store/return the full URL (can carry credentials). `lastError` passes through `sanitizeError()` (URLs replaced with `<url>`, 300 chars).
 - `ContentOverride` is not profile-scoped (pre-existing), so an auto-hide applies to that item key on every profile.
-- Discover ([[skill-discover]]) does not apply `ContentOverride.hidden` at all (pre-existing) — an auto-hidden movie can still surface there.
 
 ---
 
@@ -68,7 +69,7 @@ Hooks: `proxy.ts` (`handleProxyStream` status, `/api/proxy` playlist non-2xx, bo
 | `POST` | `/api/admin/stream-failures/{id}/unhide` | Only when `autoHidden` (else 409). Removes the override (or just clears `hidden` if it also carries a rename/move/sort), resets the count, invalidates movie list cache |
 | `DELETE` | `/api/admin/stream-failures/{id}` | `dismissed = true` + count reset; a new failed attempt re-opens it |
 
-Cleanup: `runDbCleanup` (`src/server.ts`) deletes non-`autoHidden` rows with `updatedAt` older than 30 days (`purgeStaleFailures`).
+Cleanup: the nightly clean-up deletes non-`autoHidden` rows with `updatedAt` older than 30 days (Node: `purgeStaleFailures` in `runDbCleanup`, `src/server.ts`; Rust: `rust/src/cleanup.rs`, table `stream_failures`).
 
 ---
 
@@ -84,5 +85,5 @@ Send `itemId` (the list item's `id` — for movies the card id used as `movieId`
 - `src/models/StreamFailure.ts`
 - `src/routes/streaming/streamFailures.ts` — admin API
 - `src/services/StreamTokens.ts` — `StreamTokenMeta`, `inheritTokenMeta`, `attemptId`
-- `src/routes/streaming/proxy.ts`, `src/routes/streaming/live.ts` — hooks
+- `src/routes/streaming/proxy.ts`, `src/routes/streaming/live.ts`, `src/infra/streamTokenOwner.ts`, `rust/src/stream_events.rs` — hooks
 - `src/routes/stalkerV2/movies.ts` (movie-link), `shared.ts` (mapChannel), `channels.ts` (channel-link) — producers

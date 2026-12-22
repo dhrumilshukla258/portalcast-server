@@ -1,147 +1,59 @@
-# Auth System — Skill Reference
+# Auth System
 
-This doc captures the full authentication system implemented in `feature/dual-portal-xtream-support` (commit `54846ea`). Reference this before touching anything in `src/routes/account/auth.ts`, `src/auth/jwt.ts`, `src/auth/password.ts`, `src/auth/email.ts`, or `src/models/User.ts` / `src/models/DeviceCode.ts`.
+Read before touching `src/routes/account/auth.ts`, `src/auth/*`, `src/services/RefreshTokens.ts`, `src/models/User.ts` or `src/models/DeviceCode.ts`. Which side answers what: `docs/rust-server-plan.md` "Where it stands".
 
----
+## Who answers
 
-## Overview
+- Rust (`rust/src/auth.rs`, front door): `POST /api/auth/login`, `refresh`, `logout`, `google`, `jellyfin`, `device/code`, `device/poll`, `device/authorize`; `GET /api/auth/google/client-id`, `jellyfin/enabled`, `setup/status`. Anything it cannot answer exactly as Node does goes to Node. `RUST_LEAVE` can leave areas to Node.
+- Node: `signup`, `forgot-password`, `reset-password`, `setup` (`src/routes/account/setup.ts`), the legacy `POST /api/auth/admin` (`src/routes/providerConfig.ts`), and every input Rust leaves.
+- The request gate (client address, bans, rate limits, `security_events`) is Rust (`rust/src/security.rs`); Node's `onRequest` in `src/server.ts` holds the same rules for the case Rust is left out.
 
-Two login methods: **Google OAuth** and **email/password**. Both share the same JWT token system and the same admin-approval gate for non-admin users.
+## Settings
 
----
+All are in `src/config/settings.ts` (Rust reads the same list, `rust/src/settings.rs`): `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS`, `SMTP_HOST/PORT/USER/PASS/FROM`, `ADMIN_LOGIN_RATE_LIMIT_MAX`, `ADMIN_LOGIN_RATE_LIMIT_WINDOW_MS`. Env only: `ADMIN_EMAIL` (primary admin), `ADMIN_PASSWORD` (admin password, no default), `JWT_SECRET` (optional; when unset a key is generated once into the data folder, `src/infra/serverSecret.ts` / `rust/src/secret.rs`, see [[skill-settings]]).
 
-## Environment Variables
+## Login
 
-| Variable | Purpose |
-|----------|---------|
-| `GOOGLE_CLIENT_ID` | Google OAuth audience for verifying ID tokens |
-| `ADMIN_EMAIL` | Primary admin email (auto-bootstrapped as admin) |
-| `ADMIN_EMAILS` | Comma-separated list of additional admin emails |
-| `ADMIN_PASSWORD` | Env-level admin password (bypasses DB check) |
-| `JWT_SECRET` | Secret used to sign/verify all JWTs. Optional: when unset, a key is generated once into the data folder (`src/infra/serverSecret.ts`, [[skill-settings]]) |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Nodemailer config for approval emails |
+- Google (`POST /api/auth/google`, body `idToken` + `clientType` `"web"` or `"tv"`): token verified with `google-auth-library`. An admin email is created or promoted and skips approval. A new non-admin user is created `isActive: false`, an approval mail goes out, answer `403`. An inactive user gets `403`. An active user gets tokens.
+- Email/password (`POST /api/auth/login`): an admin email with the `ADMIN_PASSWORD` (compared with `secureCompare`) makes or restores the admin account; any email does while no admin is configured. Otherwise the account's own password (`verifyPassword`). A user with no `passwordHash` is Google-only and gets a hint to use Google.
+- Signup (`POST /api/auth/signup`): user created `isActive: false`, approval mail. An admin activates via `PUT /api/admin/users/{id}`; activation sends `sendUserApprovedEmail`.
+- Every successful login sets `user.lastLogin`.
+- Jellyfin sign-in: `POST /api/auth/jellyfin`, switched by the `jellyfinSignIn` setting.
 
----
+## Tokens
 
-## Auth Flow
+- Access token: HMAC-SHA256 JWT (`src/auth/jwt.ts`, `rust/src/auth.rs`), 1 hour, `{ userId, email, role }`.
+- Refresh token: kept as a SHA-256 record in `refresh_tokens` (`src/services/RefreshTokens.ts`). 30 days for web, 180 days for TV. Each login starts a family. `POST /api/auth/refresh` rotates it: the old record is revoked and the new token keeps the family's final expiry. A revoked token shown again revokes its whole family. `logout` revokes the family.
+- `authCheck(request)` reads `Authorization: Bearer`. `requireAdmin(request)` is `authCheck` plus `role === "admin"`; use it for every admin route.
+- `secureCompare` (`src/auth/jwt.ts`): timing-safe string compare for secrets (`ADMIN_PASSWORD` in `auth.ts` and the legacy admin login). Never compare secrets with `===`.
 
-### Google OAuth (`POST /api/auth/google`)
-1. Frontend passes a Google `idToken` + `clientType` (`"web"` or `"tv"`)
-2. Server verifies token with `google-auth-library`
-3. If email matches `ADMIN_EMAIL` / `ADMIN_EMAILS` → auto-bootstrap or promote to admin, skip approval
-4. New non-admin user → created as `isActive: false`, admin approval email sent via SMTP → returns `403`
-5. Existing inactive user → returns `403` (pending approval)
-6. Existing active user → issues tokens
+## Device code (TV)
 
-### Email/Password Login (`POST /api/auth/login`)
-- Admin check: if email is in admin list AND password matches `ADMIN_PASSWORD` (compared via `secureCompare`, see below) → auto-bootstrap admin and issue tokens (no DB password needed)
-- Regular users: `verifyPassword(password, user.passwordHash, user.salt)` using PBKDF2
-- Users without `passwordHash` are Google-only → returns hint to use Google Sign-In
+1. `POST /api/auth/device/code` gives `{ deviceCode, userCode, verificationUrl, expiresIn: 300 }`. `userCode` is `ABC-DEF` (readable alphabet); `verificationUrl` is `<public origin>/#/verify?code=ABC-DEF`.
+2. The user opens it on a phone or PC and authorizes with `POST /api/auth/device/authorize` from a logged-in session.
+3. The TV polls `POST /api/auth/device/poll` with `{ deviceCode }`; `status` is `pending`, `authorized` (with tokens, 6-month TV refresh) or `expired`.
+4. Expired `DeviceCode` rows are removed by the nightly clean-up (`rust/src/cleanup.rs`, [[skill-database]]).
 
-### Signup (`POST /api/auth/signup`)
-- Creates user as `isActive: false`, sends admin approval email
-- Admin must activate via `PUT /api/admin/users/{id}` with `isActive: true`
-- Activation triggers `sendUserApprovedEmail` to notify the user
+The web side of this (`Verify.tsx`, `Login.tsx`) is in the webui repo's auth skill.
 
-All three successful-login paths above (Google, admin-bootstrap, email/password) set `user.lastLogin = new Date()` before issuing tokens — see [[skill-user-system]] / [[skill-admin-dashboard]].
+## Roles
 
-### Token Refresh (`POST /api/auth/refresh`)
-- Accepts a refresh token, verifies it has `type: "refresh"`
-- Issues a new access token; refresh token is reused (not rotated)
+`admin`: all of `/api/admin/*`, active at once. `user`: `/api/user/*`, needs admin activation. Guards stop an admin disabling, downgrading or deleting their own account.
 
----
+## Passwords (`src/auth/password.ts`, `rust/src/password.rs`)
 
-## JWT Tokens
+PBKDF2-HMAC-SHA512. The hash string is `"{iterations}${hex}"`; new hashes use 210000 (`PBKDF2_ITERATIONS`). A hash with no `$` is legacy: 1000 iterations. There is no rehash on login: an old hash stays until the user resets the password.
 
-- **Access token:** 1 hour TTL, contains `{ userId, email, role }`
-- **Refresh token:** 30 days (web) or 6 months (TV), contains `{ userId, type: "refresh", clientType }`
-- (The `sub`/`scope` fields still on `JWTPayload` are leftovers of the 30-day "stream token" the Xtream player emulation used to hand out as the player's password; nothing mints or checks them since that layer was removed on 2026-10-18.)
-- All protected routes call `authCheck(request)` from `src/auth/jwt.ts` which reads `Authorization: Bearer <token>`
-- `requireAdmin(request)` wraps `authCheck` + `role === "admin"` into one call — every route in `userManagement.ts` now goes through it instead of hand-rolling the role check inline (was previously a mix of both).
+## Rate limits
 
-### `secureCompare` (`src/auth/jwt.ts`)
+Credential-guessing endpoints share one bucket per `path:ip`: `POST` to `/api/auth/` `admin`, `login`, `setup`, `google`, `jellyfin`, `refresh`, `forgot-password`, `reset-password`, `device/code`, `device/authorize` (list `THROTTLED_AUTH` in `rust/src/security.rs`, mirrored in `src/server.ts`). Default 5 per 300000 ms, `429` past it; `refresh` gets 12 times the count. First refusal in a window records a `login_throttled` event. A new guess-prone endpoint is not limited until added to both lists. Separate from the stream limiter (`RATE_LIMIT_MAX`, see [[features]] Rate Limiting).
 
-Generic timing-safe string comparison, used anywhere a secret (currently: `ADMIN_PASSWORD`) is compared against user input — `src/routes/account/auth.ts`'s login and `src/routes/providerConfig.ts`'s legacy `/api/auth/admin`. Pads both buffers to equal length before calling `crypto.timingSafeEqual` (which throws on length mismatch), then separately checks true length equality — so unequal-length inputs fail without an early-return timing tell. Same technique `verifyJWT`/`verifyPassword` already used for signature/hash comparison; this factors it out for secret-vs-input comparisons generally.
+Behind a reverse proxy the key uses the client address the gate works out (`rust/src/client_ip.rs`, trusted proxies setting), so deploy config must set `TRUSTED_PROXIES` or all users share one bucket.
 
----
+## Provider key for non-admin clients
 
-## Device Code Flow (TV Auth)
+`/api/config` is admin-only for every method and its GET returns the full provider config. Clients that are not admin read `GET /api/v2/provider-key` -> `{ providerKey: "{providerType}_{hostname}" }` (any valid JWT; Rust answers from the answer stamp, `rust/src/small_routes.rs`). Never point non-admin client code at `/api/config`.
 
-TV clients can't do browser-based OAuth. Flow:
+## Key files
 
-1. TV calls `POST /api/auth/device/code` → gets `{ deviceCode, userCode, verificationUrl, expiresIn: 300 }`
-2. `userCode` is a human-friendly `ABC-DEF` format (6 chars, readable alphabet only)
-3. User opens `verificationUrl` (e.g. `http://server/#/verify?code=ABC-DEF`) on their phone/PC, authenticates there
-4. TV polls `POST /api/auth/device/poll` with `{ deviceCode }` every few seconds
-5. Poll returns `{ status: "pending" | "authorized" | "expired" }` — when authorized, includes tokens
-6. `DeviceCode` records expire after 5 minutes — expired rows are purged by the daily `runDbCleanup()` job (`src/server.ts`, see [[skill-database]]), not by this flow itself
-
-### Webui entry points into `/verify`
-
-Two ways a user reaches the code-entry screen (`portalcast-webui`'s `Verify.tsx`):
-- **Already logged in**: the header profile dropdown has an explicit "Authorize a Device" entry that navigates straight there.
-- **Not logged in**: the logged-out Home page's "Have a TV Pairing Code?" button navigates to `/verify`, which immediately bounces to `/login?redirect=/verify?code=...` since authorization requires being logged in first.
-
-### UX bugs fixed (webui)
-
-- **Login-history loop**: `Login.tsx`'s "already logged in → forward to redirectPath" effect, and the Google/credentials login-success handlers, all used a plain history *push* (`navigate(redirectPath)`). Since the "already logged in" effect re-fires every time `/login` is (re)mounted — including via the browser Back button — a plain push meant every Back press landed back on `/login`, which immediately pushed forward again, trapping the user in a loop that could never reach whatever page existed before Login. Fixed by using `navigate(redirectPath, { replace: true })` everywhere a post-login redirect happens, including on `/verify`'s own post-authorization redirect.
-- **QR tab shown where it shouldn't be**: arriving at `/login` via `/verify`'s not-logged-in bounce (`redirect=/verify?code=...`) means the visitor already has a pairing code to type in — they need real credentials, not a second TV code. `Login.tsx` now detects this (`redirectPath.startsWith('/verify')`) and forces the credentials tab, hiding the QR/TV tab entirely for that path. Without this fix, picking the QR tab there generated an unrelated second code that, once approved, bounced back to `/verify` instead of into the app.
-- **`/verify` no longer strands the user**: on successful authorization, the page used to show a static "TV Authorized!" confirmation requiring a manual "Go to Web Portal" click. It now auto-redirects to `/` after ~1.8s (still with the manual button available for anyone who doesn't want to wait) — relevant now that an already-logged-in user can reach this page via the header entry point above, not just a logged-out phone scanning a QR with nothing else to do.
-
----
-
-## User Roles
-
-| Role | Permissions |
-|------|------------|
-| `admin` | Full access to `/api/admin/*` routes; auto-activated |
-| `user` | Access to `/api/user/*` routes; requires admin activation |
-
-Admin self-protection guards prevent: disabling own account, downgrading own role, deleting own account.
-
----
-
-## Password Hashing (`src/auth/password.ts`)
-
-PBKDF2-HMAC-SHA512, iteration count stored in the hash string itself as `"{iterations}${hex}"` (e.g. `210000$a3f...`). Current default is `210000` (`PBKDF2_ITERATIONS`), bumped from an original `1000` — the old value was ~100x too cheap and made offline brute-force of a leaked `passwordHash`/`salt` pair impractical to defend. `verifyPassword` parses the iteration count out of the stored hash (falling back to the legacy `1000` — `LEGACY_PBKDF2_ITERATIONS` — when there's no `$` separator, i.e. a hash minted before this change) so old rows keep verifying without a migration step. **There is no rehash-on-login** — a user who set their password before this change stays at 1000 iterations until they next reset it; this is an accepted tradeoff over invalidating every existing password.
-
----
-
-## Auth Endpoint Rate Limiting
-
-`src/server.ts`'s `onRequest` hook throttles brute-force/spam-prone auth endpoints, keyed by `${path}:${ip}` (not just IP, so hammering one endpoint doesn't burn another user's budget on a shared IP):
-
-- `POST /api/auth/admin`, `/api/auth/login`, `/api/auth/forgot-password`, `/api/auth/reset-password`
-- Default: `ADMIN_LOGIN_RATE_LIMIT_MAX=5` requests per `ADMIN_LOGIN_RATE_LIMIT_WINDOW_MS=300000` (5 min) window; returns `429` past the limit. Stale entries are swept periodically off `adminLoginRlMap`.
-- Separate from the streaming rate limiter (`RATE_LIMIT_MAX`/`RATE_LIMIT_WINDOW_MS` for `/live.m3u8`, `/player/*`, `/api/media/*` — see `docs/features.md`'s Rate Limiting section) — different buckets, different purpose (credential-guessing vs. stream-hammering).
-- `/api/auth/login` and the two password-reset endpoints were previously unthrottled — only `/api/auth/admin` was covered before this pass.
-- **Known limitation — shared bucket behind a reverse proxy**: the key uses `request.info.remoteAddress`, which behind a proxy is the *proxy's* address (e.g. `192.168.1.1`) for every user, not the real client. So the "per IP" limit becomes 5 logins per 5 minutes for **all** users combined, and one person's attempts (or a health probe / manual test) count against everyone. Fix, if needed: key on the first `X-Forwarded-For` hop when behind a trusted proxy — `infra/publicUrl.ts` already trusts `X-Forwarded-*` for URL building, so the trust assumption exists. Not yet done.
-
-### Provider key for non-admin clients — `GET /api/v2/provider-key`
-
-`/api/config` (any method) is admin-only in `server.ts`'s `onPreHandler` and its GET returns the whole provider config, credentials included. The web UI only needs an identifier for the active provider (it keys per-user preferences like `lastSelectedCategory` on it and gates its initial content load on it), so `providerConfig.ts` exposes `GET /api/v2/provider-key` → `{ providerKey: "{providerType}_{hostname}" }` for any valid JWT. Same string shape the client used to build from `/config`, so already-saved preference keys still match. Before this existed, regular (non-admin) users got a 403 from `/config`, the client's `providerKey` stayed empty, and their home page never loaded until a tab switch — see `portalcast-webui`'s `skill-video-playback.md` bug #5. Don't point non-admin client code at `/api/config`.
-
----
-
-## API Endpoints Summary
-
-| Method | Path | Description |
-|--------|------|-------------|
-| `POST` | `/api/auth/google` | Google OAuth login |
-| `POST` | `/api/auth/login` | Email/password login |
-| `POST` | `/api/auth/signup` | Register (creates inactive user) |
-| `POST` | `/api/auth/refresh` | Refresh access token |
-| `POST` | `/api/auth/device/code` | Get device code (TV) |
-| `POST` | `/api/auth/device/poll` | Poll for TV auth result |
-| `POST` | `/api/auth/device/authorize` | Authorize a device code (from an already-logged-in browser) |
-
----
-
-## Key Files
-
-- `src/routes/account/auth.ts` — all auth endpoints
-- `src/auth/jwt.ts` — `createJWT`, `verifyJWT`, `authCheck`, `requireAdmin`, `secureCompare`
-- `src/auth/password.ts` — `hashPassword`, `verifyPassword` (PBKDF2, per-hash iteration count)
-- `src/auth/email.ts` — `sendAdminApprovalRequest`, `sendUserApprovedEmail` (nodemailer)
-- `src/models/User.ts` — User Sequelize model
-- `src/models/DeviceCode.ts` — DeviceCode Sequelize model
+`src/routes/account/auth.ts`, `src/routes/account/setup.ts`, `src/auth/jwt.ts`, `src/auth/password.ts`, `src/auth/email.ts` (`sendAdminApprovalRequest`, `sendUserApprovedEmail`), `src/services/RefreshTokens.ts`, `src/models/User.ts`, `src/models/DeviceCode.ts`, `rust/src/auth.rs`, `rust/src/password.rs`, `rust/src/security.rs`.
