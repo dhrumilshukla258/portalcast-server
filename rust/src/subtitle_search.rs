@@ -5,11 +5,14 @@
 //!   one have no Debug. SubDL writes the key into its links; only their path is kept.
 //! - **Downloads are counted by the sites**, per day and account. So one is asked for once: what came back
 //!   is stored (subtitles.rs), and a question that went out is never left to Node, which would ask again.
-//!   Logins go one at a time, and only when a download needs one.
+//!   A link OpenSubtitles gave is kept until its file came: the link is what counts.
+//! - A viewer's logins go one at a time, only when a download needs one; one that failed is not tried
+//!   again for `LOGIN_AGAIN`. Nobody waits for another viewer's.
 //! - While OpenSubtitles' downloads fail its files come last (`Down`).
 //! - Everything asked for is at a public address, whatever a site's answer names; Jellyfin's is the
 //!   owner's own setting. On a redirect to another server the keys stay behind.
-//! - An answer is read up to a limit, packed or not.
+//! - An answer is read up to a limit, packed or not. Of what a site found at most `RESULTS_MAX` are taken,
+//!   with names of at most `RELEASE_MAX` characters (Node: all of it).
 //!
 //! Unlike Node, a file OpenSubtitles does not send within `FILE_LIMIT` is given up.
 
@@ -22,8 +25,9 @@ use crate::settings::{js_string, js_trim};
 use crate::stream_playlist::AXIOS;
 use crate::subtitle_text::{
     Id, TEXT_MAX, ZIP_MAX, cut, is_gestdown_id, is_jellyfin_id, is_subdl_path, language_name,
-    text_in_zip, utf8,
+    shortened, text_in_zip, utf8,
 };
+use crate::subtitles::memory::{Kept, Shared};
 use crate::title_clean::Rules;
 use crate::upstream::{self, Facts, Got, Limits, Reach, Upstream};
 use bytes::Bytes;
@@ -32,11 +36,10 @@ use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, StatusCode};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::fmt::Write;
 use std::io::Read;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::time::timeout;
 use url::Url;
 
@@ -59,7 +62,17 @@ const FILE_MAX: usize = 5 * 1024 * 1024;
 const REDIRECTS: usize = 10;
 /// OpenSubtitles' own is 24 hours.
 const SESSION_FOR: Duration = Duration::from_secs(23 * 60 * 60);
-const SESSIONS_MAX: usize = 500;
+const SESSIONS: usize = 1024 * 1024;
+const LOGIN_AGAIN: Duration = Duration::from_secs(60);
+/// OpenSubtitles' links work for three hours.
+const LINK_FOR: Duration = Duration::from_secs(60 * 60);
+const LINKS: usize = 256 * 1024;
+
+const RESULTS_MAX: usize = 100;
+const RELEASE_MAX: usize = 300;
+const LANGUAGE_MAX: usize = 40;
+/// Far more than any id a site gives.
+const ID_MAX: usize = 260;
 
 /// For the sites, and for what is asked of Jellyfin here.
 pub(crate) const LIMITS: Limits = Limits {
@@ -272,7 +285,39 @@ pub(crate) struct Found {
     pub kept: Option<(usize, i64)>,
 }
 
+/// A text or a number of a site's, not longer than it has to be.
+fn plain(value: &Value, most: usize) -> Value {
+    match value {
+        Value::String(text) => shortened(text, most).into(),
+        Value::Array(_) | Value::Object(_) => "".into(),
+        value => value.clone(),
+    }
+}
+
+/// What is taken of a site's results: the first ones, their texts cut.
+fn taken(found: Vec<Found>) -> Vec<Found> {
+    let usable = found.into_iter().filter(|f| f.download.len() <= ID_MAX);
+    let cut = usable.take(RESULTS_MAX).map(|f| Found {
+        id: f.id.map(|id| plain(&id, ID_MAX)),
+        file: f.file.map(|file| plain(&file, ID_MAX)),
+        language: plain(&f.language, LANGUAGE_MAX),
+        release: plain(&f.release, RELEASE_MAX),
+        downloads: plain(&f.downloads, LANGUAGE_MAX),
+        ..f
+    });
+    cut.collect()
+}
+
 impl Found {
+    /// About how many bytes it takes in memory.
+    pub fn size(&self) -> usize {
+        let length = |value: &Value| value.as_str().map_or(0, str::len);
+        let texts = [&self.language, &self.release, &self.downloads];
+        let ids = [&self.id, &self.file].into_iter().flatten();
+        let texts: usize = texts.into_iter().chain(ids).map(length).sum();
+        size_of::<Found>() + self.download.len() + texts
+    }
+
     pub fn json(&self) -> String {
         object(&[
             ("id", self.id.clone()),
@@ -360,7 +405,6 @@ struct Session {
     of: Account,
     token: String,
     base: String,
-    until: Instant,
 }
 
 /// What a download came to.
@@ -376,8 +420,13 @@ pub(crate) enum Fetched {
 
 pub(crate) struct Search {
     upstream: Arc<Upstream>,
-    sessions: Mutex<HashMap<i64, Arc<Session>>>,
-    logins: tokio::sync::Mutex<()>,
+    /// By the viewer's number.
+    sessions: Kept<Arc<Session>>,
+    /// Logins that failed a moment ago.
+    refused: Kept<Account>,
+    logins: Shared<Option<Arc<Session>>>,
+    /// Links whose file has not come yet, by the file's number.
+    links: Kept<String>,
     down: Mutex<Down>,
 }
 
@@ -385,8 +434,10 @@ impl Search {
     pub fn new(upstream: Arc<Upstream>) -> Search {
         Search {
             upstream,
-            sessions: Mutex::default(),
-            logins: tokio::sync::Mutex::default(),
+            sessions: Kept::new(SESSION_FOR, SESSIONS),
+            refused: Kept::new(LOGIN_AGAIN, SESSIONS),
+            logins: Shared::default(),
+            links: Kept::new(LINK_FOR, LINKS),
             down: Mutex::default(),
         }
     }
@@ -520,7 +571,7 @@ impl Search {
             let exact = b.is_exact.cmp(&a.is_exact);
             exact.then_with(|| downloads(b).total_cmp(&downloads(a)))
         });
-        found
+        taken(found)
     }
 
     /// loginOpenSubtitlesUser.
@@ -549,11 +600,10 @@ impl Search {
             of: account.clone(),
             token: js_string(token),
             base: host.map_or(OPEN_SUBTITLES.into(), |h| format!("https://{h}/api/v1")),
-            until: Instant::now() + SESSION_FOR,
         })
     }
 
-    /// getUserSession. One login at a time: a site may lock an account.
+    /// getUserSession.
     async fn session(
         &self,
         user: i64,
@@ -561,21 +611,31 @@ impl Search {
         secret: &Secret,
         key: &str,
     ) -> Option<Arc<Session>> {
-        let _turn = self.logins.lock().await;
-        let held = locked(&self.sessions).get(&user).cloned();
-        let held = held.filter(|s| s.of == *account && s.until > Instant::now());
-        if held.is_some() {
-            return held;
+        let of = user.to_string();
+        let held = || self.sessions.get(&of).filter(|s| s.of == *account);
+        if let Some(held) = held() {
+            return Some(held);
         }
-        let made = Arc::new(self.log_in(account, secret, key).await?);
-        let mut sessions = locked(&self.sessions);
-        if sessions.len() >= SESSIONS_MAX {
-            sessions.retain(|_, s| s.until > Instant::now());
-        }
-        if sessions.len() < SESSIONS_MAX {
-            sessions.insert(user, made.clone());
-        }
-        Some(made)
+        // The stored password's own text: another one is another login.
+        let login = format!("{of} {}", account.password);
+        let work = async {
+            if let Some(held) = held() {
+                return Some(held);
+            }
+            if self.refused.get(&of).is_some_and(|a| a == *account) {
+                return None;
+            }
+            let size = 2 * (account.username.len() + account.password.len());
+            let Some(made) = self.log_in(account, secret, key).await else {
+                self.refused.put(&of, account.clone(), size);
+                return None;
+            };
+            let made = Arc::new(made);
+            let size = size + made.token.len() + made.base.len();
+            self.sessions.put(&of, made.clone(), size);
+            Some(made)
+        };
+        self.logins.run(&login, work).await
     }
 
     async fn ask_link(
@@ -621,7 +681,7 @@ impl Search {
         };
         if let (Some(401), Some(_), Some((user, _))) = (status, &session, login) {
             // It ended early, or was taken back: once more without it.
-            locked(&self.sessions).remove(&user);
+            self.sessions.forget(&user.to_string());
             if let Ok(link) = self.ask_link(file, None, key).await {
                 return link;
             }
@@ -639,17 +699,30 @@ impl Search {
         };
         let login = with.login.as_ref();
         let login = login.map(|(user, account)| (*user, account));
-        let Some(link) = self.link(file, login, &with.secret, key).await else {
-            return Fetched::NoLink;
+        let number = file.to_string();
+        let link = match self.links.get(&number) {
+            Some(link) => link,
+            None => {
+                let Some(link) = self.link(file, login, &with.secret, key).await else {
+                    return Fetched::NoLink;
+                };
+                self.links.put(&number, link.clone(), link.len());
+                link
+            }
         };
         let ask = SiteAsk {
             limit: FILE_LIMIT,
             most: FILE_MAX,
             ..SiteAsk::get("opensubtitles file", &link, AXIOS)
         };
-        match self.ask(ask).await {
+        let answer = self.ask(ask).await;
+        if answer.is_some() {
+            self.links.forget(&number);
+        }
+        match answer {
             Some((status, body)) if status.is_success() => Fetched::Text(utf8(&body)),
             Some(_) => Fetched::Nothing,
+            // The link is kept: the next try is not counted.
             None => Fetched::Broken,
         }
     }
@@ -704,7 +777,7 @@ impl Search {
                 kept: None,
             });
         }
-        found
+        taken(found)
     }
 
     /// downloadSubdlText.
@@ -788,7 +861,7 @@ impl Search {
             let downloads = |f: &Found| count(Some(&f.downloads));
             downloads(b).total_cmp(&downloads(a))
         });
-        Some(found)
+        Some(taken(found))
     }
 
     /// downloadGestdownText.
@@ -904,7 +977,7 @@ impl Search {
                 kept: None,
             });
         }
-        found
+        taken(found)
     }
 
     /// jellyfinSubtitleText.
@@ -969,6 +1042,7 @@ pub(crate) fn film_path(rel: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::subtitles::tests::{Stub, detoured};
 
     #[test]
     fn failing_downloads_are_remembered_longer_each_time() {
@@ -1018,9 +1092,127 @@ mod tests {
     }
 
     #[test]
+    fn what_is_taken_of_a_site_is_bounded() {
+        let one = |n: usize| Found {
+            id: Some(json!({ "odd": [1] })),
+            file: Some(n.into()),
+            download: if n == 1 {
+                "x".repeat(ID_MAX + 1)
+            } else {
+                format!("os:{n}")
+            },
+            source: "opensubtitles",
+            language: "x".repeat(1000).into(),
+            release: "\u{1f600}".repeat(1000).into(),
+            downloads: 5.into(),
+            is_exact: None,
+            kept: None,
+        };
+        let found = taken((0..500).map(one).collect());
+        assert_eq!(found.len(), RESULTS_MAX);
+        assert_eq!(found[1].download, "os:2");
+        assert_eq!(found[0].id, Some("".into()));
+        assert_eq!(found[0].release, "\u{1f600}".repeat(RELEASE_MAX / 2));
+        assert_eq!(found[0].language, "x".repeat(LANGUAGE_MAX));
+        assert!(found[0].size() > 4 * RELEASE_MAX / 2 && found[0].size() < 2000);
+    }
+
+    #[test]
     fn jellyfin_takes_three_letters() {
         assert_eq!(three_letters("EN"), Some("eng"));
         assert_eq!(three_letters("ro"), Some("rum"));
         assert_eq!(three_letters("xx"), None);
+    }
+
+    const SECRET: &str = "a secret of this test";
+
+    fn with(user: i64) -> With {
+        let secret = Secret::from_value(SECRET);
+        let password = crate::crypto::encrypt(&secret.encryption_key(), "word");
+        let username = format!("viewer {user}");
+        With {
+            key: Some("key".into()),
+            login: Some((user, Account { username, password })),
+            secret,
+            config: Config::default(),
+        }
+    }
+
+    async fn search() -> (Arc<Stub>, Search) {
+        let (stub, port) = Stub::start().await;
+        (stub, Search::new(detoured(port, LIMITS)))
+    }
+
+    const LOGIN: &str = "api.opensubtitles.com/api/v1/login";
+    const DOWNLOAD: &str = "api.opensubtitles.com/api/v1/download";
+    const FILE: &str = "www.opensubtitles.com/download/a";
+
+    fn link() -> Value {
+        json!({ "text": r#"{"link":"https://www.opensubtitles.com/download/a"}"# })
+    }
+
+    #[tokio::test]
+    async fn a_login_that_failed_is_not_tried_again_at_once() {
+        let (stub, search) = search().await;
+        stub.show(json!({
+            LOGIN: { "status": 401, "text": "{}" }, DOWNLOAD: link(), FILE: { "text": "text" },
+        }));
+        let with = with(1);
+        // Two at once, and one later: each file comes from the pool all share.
+        let (a, b) = tokio::join!(
+            search.download(Id::OpenSubtitles(1), &with),
+            search.download(Id::OpenSubtitles(2), &with),
+        );
+        let c = search.download(Id::OpenSubtitles(3), &with).await;
+        for fetched in [a, b, c] {
+            assert!(matches!(fetched, Fetched::Text(text) if text == "text"));
+        }
+        assert_eq!(stub.times(LOGIN), 1);
+        // Another login is another matter.
+        let mut other = self::with(1);
+        if let Some((_, account)) = &mut other.login {
+            account.username = "new".into();
+        }
+        search.download(Id::OpenSubtitles(4), &other).await;
+        assert_eq!(stub.times(LOGIN), 2);
+    }
+
+    #[tokio::test]
+    async fn nobody_waits_for_another_viewers_login() {
+        let (stub, search) = search().await;
+        let login = |wait: u64| json!({ "text": r#"{"token":"yes"}"#, "wait": wait });
+        let pages =
+            |wait| json!({ LOGIN: login(wait), DOWNLOAD: link(), FILE: { "text": "text" } });
+        let (one, two) = (with(1), with(2));
+        stub.show(pages(0));
+        search.download(Id::OpenSubtitles(1), &one).await;
+        stub.show(pages(3000));
+        let slow = search.download(Id::OpenSubtitles(2), &two);
+        let quick = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            search.download(Id::OpenSubtitles(3), &one).await
+        };
+        tokio::select! {
+            _ = slow => panic!("the login was slower"),
+            fetched = quick => assert!(matches!(fetched, Fetched::Text(_))),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_link_that_was_counted_is_used_until_its_file_came() {
+        let (stub, search) = search().await;
+        let mut with = with(1);
+        with.login = None;
+        stub.show(json!({ DOWNLOAD: link(), FILE: { "frame": "none" } }));
+        let fetched = search.download(Id::OpenSubtitles(1), &with).await;
+        assert!(matches!(fetched, Fetched::Broken));
+        assert_eq!(stub.times(DOWNLOAD), 1);
+        stub.show(json!({ DOWNLOAD: link(), FILE: { "text": "text" } }));
+        let fetched = search.download(Id::OpenSubtitles(1), &with).await;
+        assert!(matches!(fetched, Fetched::Text(_)));
+        assert_eq!(stub.times(DOWNLOAD), 0);
+        // It came: the next one is counted.
+        search.download(Id::OpenSubtitles(1), &with).await;
+        assert_eq!(stub.times(DOWNLOAD), 1);
     }
 }

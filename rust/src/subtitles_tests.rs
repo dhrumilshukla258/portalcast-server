@@ -9,9 +9,11 @@ use crate::stream_events::StreamEvents;
 use crate::stream_tokens::StreamTokens;
 use crate::subtitle_search::ServerKey;
 use crate::upstream::{Detour, Place as Host};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::IpAddr;
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -81,6 +83,8 @@ pub(crate) struct Stub {
     pub films: AtomicUsize,
     pub holding: AtomicUsize,
     pub held: AtomicUsize,
+    /// Reads refused so far (a page's `refuse`: from where, how often, with which status).
+    refused: AtomicUsize,
 }
 
 struct Holding<'a>(Option<&'a AtomicUsize>);
@@ -108,11 +112,19 @@ impl Stub {
         (stub, port)
     }
 
+    /// How often a page was asked for.
+    pub fn times(&self, page: &str) -> usize {
+        let asked = self.asked.lock().unwrap();
+        let is_it = |a: &&Value| a["asked"].as_str().is_some_and(|a| a.ends_with(page));
+        asked.iter().filter(is_it).count()
+    }
+
     pub fn show(&self, pages: Value) {
         *self.pages.lock().unwrap() = pages;
         self.asked.lock().unwrap().clear();
         self.films.store(0, Ordering::SeqCst);
         self.held.store(0, Ordering::SeqCst);
+        self.refused.store(0, Ordering::SeqCst);
     }
 
     /// Whether the provider is let go of, now or soon.
@@ -208,6 +220,15 @@ impl Stub {
             let (from, to) = range.strip_prefix("bytes=")?.split_once('-')?;
             let from: usize = from.parse().ok()?;
             let last = body.len() - 1;
+            let refuse = &page["refuse"];
+            let is_refused = refuse["from"] == json!(from)
+                && (self.refused.fetch_add(1, Ordering::SeqCst) as u64)
+                    < refuse["times"].as_u64().unwrap();
+            if is_refused {
+                let status = &refuse["status"];
+                let head = format!("HTTP/1.1 {status} No\r\ncontent-length: 0\r\n\r\n");
+                return tcp.write_all(head.as_bytes()).await.ok();
+            }
             let to = to.parse().map_or(last, |to: usize| to.min(last));
             status = 206;
             head += &format!("content-range: bytes {from}-{to}/{}\r\n", body.len());
@@ -607,12 +628,15 @@ async fn answers_are_nodes() {
 
         // Asked no more than Node asks, and the same.
         let many = |key: &str| usize::try_from(case[key].as_u64().unwrap_or(0)).unwrap();
+        let viewers = many("together").max(1);
         let films = stub.films.load(Ordering::SeqCst);
         assert!(
             films <= many("films"),
             "{name}: the provider, {films} times"
         );
-        let viewers = many("together").max(1);
+        if path == INFO && viewers > 1 {
+            assert_eq!(films, 1, "{name}: once for everyone, also when it fails");
+        }
         assert!(
             stub.held.load(Ordering::SeqCst) <= viewers,
             "{name}: at once"
@@ -696,15 +720,79 @@ fn a_hash_adds_up_both_ends() {
     assert_eq!(last_piece(131_071), None);
 }
 
+/// Subtitles on the recorded tables, whose sites are the stand-in.
+async fn set_up(folder: &Path) -> (Arc<Subtitles>, Arc<Stub>, Connection, With) {
+    let secret = Secret::from_value("a secret of this test");
+    let database = build(&recorded(), folder, &secret);
+    let (stub, port) = Stub::start().await;
+    let library = Library::new(database.clone(), Arc::default());
+    let provider = Arc::new(Provider(detoured(port, media_probe::LIMITS)));
+    let prober = Prober::new(provider, programs(), Bounds::default());
+    let search = Search::new(detoured(port, subtitle_search::LIMITS));
+    let conn = Connection::open(&database).unwrap();
+    let with = With {
+        key: None,
+        login: None,
+        secret,
+        config: Config::default(),
+    };
+    let subtitles = Subtitles::with(database, library, prober, search, true);
+    (subtitles, stub, conn, with)
+}
+
+const COUNTED: &str = "api.gestdown.info/subtitles/download/s1s1s1s1s1";
+const ID: &str = "gd:s1s1s1s1s1";
+
+fn again(with: &With) -> With {
+    With {
+        key: None,
+        login: None,
+        secret: with.secret.clone(),
+        config: with.config.clone(),
+    }
+}
+
 #[tokio::test]
-async fn turns_are_one_at_a_time_for_each_key() {
-    let turns = Arc::new(Turns::default());
-    let first = turns.of("a").await;
-    let _other = turns.of("b").await;
-    let waits = turns.clone();
-    let second = tokio::spawn(async move { drop(waits.of("a").await) });
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    assert!(!second.is_finished());
-    drop(first);
-    second.await.unwrap();
+async fn a_download_the_database_does_not_take_is_not_asked_for_again() {
+    let folder = TempFolder::new("subtitles-unstored");
+    let (subtitles, stub, conn, with) = set_up(&folder.0).await;
+    let text = "1\n00:00:01,000 --> 00:00:02,000\nx\n";
+    stub.show(json!({ COUNTED: { "text": text } }));
+    conn.execute_batch(
+        "CREATE TRIGGER full BEFORE INSERT ON subtitle_files BEGIN SELECT RAISE(ABORT, 'full'); END",
+    )
+    .unwrap();
+    let first = subtitles.fetch(ID.into(), again(&with)).await.unwrap();
+    let second = subtitles.fetch(ID.into(), again(&with)).await.unwrap();
+    assert_eq!(first, second);
+    assert_eq!(stub.times(COUNTED), 1);
+    assert_eq!(stored(&conn, ID), Ok(None));
+    // It takes it later.
+    conn.execute_batch("DROP TRIGGER full").unwrap();
+    assert_eq!(
+        subtitles.fetch(ID.into(), again(&with)).await.unwrap(),
+        first
+    );
+    assert_eq!(stored(&conn, ID), Ok(Some(first)));
+    assert_eq!(stub.times(COUNTED), 1);
+    drop(conn);
+    *subtitles.conn.lock().await = None;
+}
+
+#[tokio::test]
+async fn a_download_that_fails_is_asked_for_once_for_all_who_wait() {
+    let folder = TempFolder::new("subtitles-failing");
+    let (subtitles, stub, conn, with) = set_up(&folder.0).await;
+    stub.show(json!({ COUNTED: { "status": 500, "wait": 200 } }));
+    let ask = || subtitles.fetch(ID.into(), again(&with));
+    let (a, b, c) = tokio::join!(ask(), ask(), ask());
+    assert!(a.is_err() && a == b && b == c);
+    assert_eq!(stub.times(COUNTED), 1);
+    // One that is no subtitle stays none for a while.
+    stub.show(json!({ COUNTED: { "text": "<html>" } }));
+    assert!(ask().await.is_err());
+    assert!(ask().await.is_err());
+    assert_eq!(stub.times(COUNTED), 1);
+    drop(conn);
+    *subtitles.conn.lock().await = None;
 }

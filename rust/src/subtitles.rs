@@ -12,7 +12,9 @@
 //! - **The provider is asked no more than Node asks it**: for a film's tracks once however many wait for
 //!   them, for its hash two pieces of 64 KB one after the other; both are kept for six hours.
 //! - **What goes to a site goes on when the app has left**, so that a download that was counted there is
-//!   stored. The same one asked for twice at once is one.
+//!   stored; one that cannot be is kept in memory. The same work asked for by several at once is done once,
+//!   and what comes of it, also a failure, is for all of them.
+//! - What is kept has a budget in bytes (subtitle_memory.rs).
 //! - Before a site or the provider was asked, a request may be left to Node (Err); after that it is
 //!   answered here, but for a film whose server this cannot speak to.
 //!
@@ -34,8 +36,8 @@ use crate::local_files::{
     self, Config, Left, Library, Place, cells, extension, folders_of, text, text_answer, to_vtt,
 };
 use crate::media_probe::{
-    self, Bounds, Failure, Lost, Prober, Programs, Provider, Remote, Source, metadata_json,
-    track_json,
+    self, Bounds, Failure, Leash, Lost, Prober, Programs, Provider, Remote, Source, Whose,
+    metadata_json, track_json,
 };
 use crate::play_link::values;
 use crate::secret::Secret;
@@ -54,20 +56,15 @@ use crate::title_clean::{Rules, RulesCache, exact};
 use crate::upstream::{self, Facts, Got, Upstream};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Limited};
-use hyper::body::{Body as _, Frame};
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Response, StatusCode};
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::task::{Context, Poll};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::OwnedMutexGuard;
-use tokio::time::{Sleep, sleep, timeout};
+use tokio::time::timeout;
 
 const INFO: &str = "/api/media/info";
 const TRACK: &str = "/api/media/subtitle";
@@ -78,7 +75,13 @@ const KEPT: &str = "/api/v2/subtitles/kept";
 /// As Node keeps them.
 const PROBED_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 const SEARCHED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
-const KEPT_MAX: usize = 500;
+/// What they may take in memory, in bytes.
+const PROBED: usize = 1024 * 1024;
+const HASHES: usize = 256 * 1024;
+const SEARCHED: usize = 4 * 1024 * 1024;
+const UNSTORED: usize = 8 * 1024 * 1024;
+/// How long a file that is no subtitle is not asked for again.
+const REFUSED_FOR: Duration = Duration::from_secs(60 * 60);
 /// How long a request waits for the database before it is left to Node.
 const TURN: Duration = Duration::from_secs(5);
 const MAX_KEPT_BODY: usize = 2048;
@@ -90,63 +93,9 @@ const JELLYFIN_TRACK_LIMIT: Duration = Duration::from_secs(120);
 const TRACK_MAX: u32 = 64;
 const MAX_SAFE: i64 = (1 << 53) - 1;
 
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-// ── what is kept in memory ──────────────────────────────────────────────────────
-
-/// Answers for a while, the oldest forgotten first.
-struct Kept<T> {
-    held: Mutex<HashMap<String, (Instant, T)>>,
-    for_long: Duration,
-}
-
-impl<T: Clone> Kept<T> {
-    fn new(for_long: Duration) -> Kept<T> {
-        Kept {
-            held: Mutex::default(),
-            for_long,
-        }
-    }
-
-    fn get(&self, key: &str) -> Option<T> {
-        let held = locked(&self.held);
-        let (at, value) = held.get(key)?;
-        (at.elapsed() < self.for_long).then(|| value.clone())
-    }
-
-    fn put(&self, key: &str, value: T) {
-        let mut held = locked(&self.held);
-        held.insert(key.into(), (Instant::now(), value));
-        if held.len() > KEPT_MAX {
-            let oldest = held.iter().min_by_key(|(_, (at, _))| *at);
-            if let Some(oldest) = oldest.map(|(key, _)| key.clone()) {
-                held.remove(&oldest);
-            }
-        }
-    }
-}
-
-/// One at a time for each key.
-#[derive(Default)]
-struct Turns(Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>);
-
-impl Turns {
-    async fn of(&self, key: &str) -> OwnedMutexGuard<()> {
-        let turn = {
-            let mut held = locked(&self.0);
-            held.retain(|_, turn| turn.strong_count() > 0);
-            let known = held.get(key).and_then(Weak::upgrade);
-            known.unwrap_or_else(|| {
-                let turn = Arc::new(tokio::sync::Mutex::new(()));
-                held.insert(key.into(), Arc::downgrade(&turn));
-                turn
-            })
-        };
-        turn.lock_owned().await
-    }
-}
+#[path = "subtitle_memory.rs"]
+pub(crate) mod memory;
+use memory::{Kept, Shared};
 
 // ── what a token stands for ─────────────────────────────────────────────────────
 
@@ -535,7 +484,14 @@ pub struct Subtitles {
     probed: Kept<String>,
     hashes: Kept<Option<String>>,
     searched: Kept<Arc<Vec<Found>>>,
-    turns: Turns,
+    /// Subtitles the database did not take.
+    unstored: Kept<String>,
+    /// Files that were none, by id.
+    refused: Kept<()>,
+    tracks_wanted: Shared<Result<String, Failure>>,
+    hashes_wanted: Shared<Result<Option<String>, Left>>,
+    searches_wanted: Shared<Arc<Vec<Found>>>,
+    files_wanted: Shared<Result<String, Json>>,
 }
 
 impl Subtitles {
@@ -563,10 +519,15 @@ impl Subtitles {
             search,
             is_direct,
             rules: RulesCache::new(),
-            probed: Kept::new(PROBED_FOR),
-            hashes: Kept::new(PROBED_FOR),
-            searched: Kept::new(SEARCHED_FOR),
-            turns: Turns::default(),
+            probed: Kept::new(PROBED_FOR, PROBED),
+            hashes: Kept::new(PROBED_FOR, HASHES),
+            searched: Kept::new(SEARCHED_FOR, SEARCHED),
+            unstored: Kept::new(PROBED_FOR, UNSTORED),
+            refused: Kept::new(REFUSED_FOR, HASHES),
+            tracks_wanted: Shared::default(),
+            hashes_wanted: Shared::default(),
+            searches_wanted: Shared::default(),
+            files_wanted: Shared::default(),
         })
     }
 
@@ -634,13 +595,15 @@ impl Subtitles {
         if let Some(known) = self.probed.get(key) {
             return Ok(known);
         }
-        let _turn = self.turns.of(&format!("tracks {key}")).await;
-        if let Some(known) = self.probed.get(key) {
-            return Ok(known);
-        }
-        let found = self.prober.probe(source).await?;
-        self.probed.put(key, found.clone());
-        Ok(found)
+        let look = async {
+            if let Some(known) = self.probed.get(key) {
+                return Ok(known);
+            }
+            let found = self.prober.probe(source).await?;
+            self.probed.put(key, found.clone(), found.len());
+            Ok(found)
+        };
+        self.tracks_wanted.run(key, look).await
     }
 
     /// The answer to a request `is_media` knows; it writes its own access line. Err: why it is left to
@@ -671,7 +634,8 @@ impl Subtitles {
             let (status, json) = self.info(ctx, entry.as_deref(), &token).await?;
             api::answer(&files.request, files.stamp, status, json)
         } else {
-            self.track(ctx, entry.as_deref(), track.as_deref()).await?
+            self.track(ctx, entry.as_deref(), track.as_deref(), &token)
+                .await?
         };
         Ok(Answered {
             response: logged(files, started, response),
@@ -724,6 +688,7 @@ impl Subtitles {
         ctx: &MediaCtx<'_>,
         entry: Option<&Entry>,
         track: Option<&str>,
+        token: &str,
     ) -> Result<Response<crate::body::Body>, Left> {
         let files = &ctx.files;
         let say = |status, message| text_answer(files, status, message);
@@ -745,7 +710,6 @@ impl Subtitles {
                     return say(StatusCode::BAD_REQUEST, "Bad track").await;
                 };
                 self.takes(files.facts)?;
-                let alarm = Box::pin(sleep(JELLYFIN_TRACK_LIMIT));
                 let asked = self.search.open_jellyfin(files.config, &path, None);
                 let got = timeout(JELLYFIN_TRACK_LIMIT, asked).await.ok().flatten();
                 let Some(got) = got else {
@@ -757,7 +721,8 @@ impl Subtitles {
                     return say(StatusCode::BAD_GATEWAY, message).await;
                 }
                 let body = got.body.boxed_unsync();
-                return vtt_stream(files, Until { body, alarm }.boxed_unsync()).await;
+                let leash = Leash::new(body, JELLYFIN_TRACK_LIMIT, media_probe::IDLE);
+                return vtt_stream(files, leash.boxed_unsync()).await;
             }
             Playing::File(file) => file.source(&self.library).ok_or("odd_value")?,
             Playing::Remote(remote) if remote.is_playlist() => {
@@ -765,7 +730,11 @@ impl Subtitles {
             }
             Playing::Remote(remote) => Source::Provider(remote),
         };
-        match self.prober.convert(source, track).await {
+        let whose = Whose {
+            stream: token.into(),
+            viewer: entry.user.to_string(),
+        };
+        match self.prober.convert(source, track, whose).await {
             Ok(written) => vtt_stream(files, written).await,
             Err(Failure::Node(why)) => Err(why),
             Err(Failure::Busy) => say(StatusCode::SERVICE_UNAVAILABLE, "Failed").await,
@@ -827,23 +796,26 @@ impl Subtitles {
         if let Some(known) = self.hashes.get(resource) {
             return Ok(known);
         }
-        let _turn = self.turns.of(&format!("hash {resource}")).await;
-        if let Some(known) = self.hashes.get(resource) {
-            return Ok(known);
-        }
-        let hash = match file {
-            Some(file) if file.is_jellyfins() => match film_path(&file.rel) {
-                Some(path) => self.hash_in_jellyfin(ctx.config, &path).await,
-                None => None,
-            },
-            Some(file) => self.hash_on_disk(file).await,
-            None => match Remote::of(resource, ctx.facts, ctx.home_network)? {
-                Some(remote) => self.hash_at_provider(&remote).await?,
-                None => None,
-            },
+        let work = async {
+            if let Some(known) = self.hashes.get(resource) {
+                return Ok(known);
+            }
+            let hash = match file {
+                Some(file) if file.is_jellyfins() => match film_path(&file.rel) {
+                    Some(path) => self.hash_in_jellyfin(ctx.config, &path).await,
+                    None => None,
+                },
+                Some(file) => self.hash_on_disk(file).await,
+                None => match Remote::of(resource, ctx.facts, ctx.home_network)? {
+                    Some(remote) => self.hash_at_provider(&remote).await?,
+                    None => None,
+                },
+            };
+            let size = hash.as_ref().map_or(0, String::len);
+            self.hashes.put(resource, hash.clone(), size);
+            Ok(hash)
         };
-        self.hashes.put(resource, hash.clone());
-        Ok(hash)
+        self.hashes_wanted.run(resource, work).await
     }
 
     async fn hash_at_provider(&self, remote: &Remote) -> Result<Option<String>, Left> {
@@ -1025,7 +997,11 @@ impl Subtitles {
         if let Some(known) = self.searched.get(&question.key) {
             return known;
         }
-        let _turn = self.turns.of(&format!("search {}", question.key)).await;
+        let work = self.ask_sites_now(&question);
+        self.searches_wanted.run(&question.key, work).await
+    }
+
+    async fn ask_sites_now(&self, question: &Question) -> Arc<Vec<Found>> {
         if let Some(known) = self.searched.get(&question.key) {
             return known;
         }
@@ -1062,7 +1038,8 @@ impl Subtitles {
         all.sort_by_key(|f| f.is_exact != Some(true));
         let all = Arc::new(all);
         if !all.is_empty() {
-            self.searched.put(&question.key, all.clone());
+            let size = all.iter().map(Found::size).sum();
+            self.searched.put(&question.key, all.clone(), size);
         }
         all
     }
@@ -1104,13 +1081,29 @@ impl Subtitles {
 
     /// A subtitle from its site, stored as WebVTT: each is downloaded once.
     async fn fetch(&self, key: String, with: With) -> Result<String, Json> {
-        let _turn = self.turns.of(&format!("file {key}")).await;
-        let of = key.clone();
-        if let Ok(Some(vtt)) = self.run(move |conn| stored(conn, &of)).await {
+        let work = self.fetch_now(&key, with);
+        self.files_wanted.run(&key, work).await
+    }
+
+    async fn fetch_now(&self, key: &str, with: With) -> Result<String, Json> {
+        const NONE: &str = "That file is not a subtitle";
+        let bad = |message| Err(refused(StatusCode::BAD_GATEWAY, message));
+        let broken = || Err(failed("Subtitle download failed."));
+        if self.refused.get(key).is_some() {
+            return bad(NONE);
+        }
+        let of = key.to_string();
+        match self.run(move |conn| stored(conn, &of)).await {
+            Ok(Some(vtt)) => return Ok(vtt),
+            Ok(None) => {}
+            // It may be there: a download is not spent on it.
+            Err(_) => return broken(),
+        }
+        if let Some(vtt) = self.unstored.get(key) {
+            self.store(key, &vtt).await;
             return Ok(vtt);
         }
-        let bad = |message| Err(refused(StatusCode::BAD_GATEWAY, message));
-        let fetched = match Id::of(&key) {
+        let fetched = match Id::of(key) {
             Some(id) => self.search.download(id, &with).await,
             None => Fetched::Nothing,
         };
@@ -1118,25 +1111,35 @@ impl Subtitles {
             Fetched::Text(text) if !js_trim(&text).is_empty() => text,
             Fetched::Text(_) | Fetched::Nothing => return bad("Subtitle download failed"),
             Fetched::NoLink => return bad("Failed to resolve subtitle download link"),
-            Fetched::Broken => return Err(failed("Subtitle download failed.")),
+            Fetched::Broken => return broken(),
         };
         let vtt = tokio::task::spawn_blocking(move || to_vtt(&text)).await;
         let Some(vtt) = vtt.ok().flatten() else {
-            return bad("That file is not a subtitle");
+            self.refused.put(key, (), 0);
+            return bad(NONE);
         };
-        let kept = vtt.clone();
+        self.store(key, &vtt).await;
+        Ok(vtt)
+    }
+
+    /// Keeps a subtitle in the database; in memory while that does not take it.
+    async fn store(&self, key: &str, vtt: &str) {
+        let (of, text) = (key.to_string(), vtt.to_string());
         let put = self.run(move |conn| {
             let now = sequelize_date(now_ms());
             let sql = "INSERT INTO subtitle_files (key, vtt, createdAt, updatedAt) \
                        VALUES (?1, ?2, ?3, ?3) \
                        ON CONFLICT (key) DO UPDATE SET vtt = excluded.vtt, updatedAt = excluded.updatedAt";
-            conn.execute(sql, params![key, kept, now])
+            conn.execute(sql, params![of, text, now])
                 .map_err(|_| "database")
         });
-        if let Err(why) = put.await {
-            crate::front::log(json!({ "event": "subtitle_not_stored", "error": why }));
+        match put.await {
+            Ok(_) => self.unstored.forget(key),
+            Err(why) => {
+                crate::front::log(json!({ "event": "subtitle_not_stored", "error": why }));
+                self.unstored.put(key, vtt.into(), vtt.len());
+            }
         }
-        Ok(vtt)
     }
 
     async fn keep(
@@ -1282,28 +1285,6 @@ fn logged(
             End::Left => format!("{start} 499"),
         });
     })
-}
-
-/// A body that is broken off when its time is up.
-struct Until {
-    body: crate::body::Body,
-    alarm: Pin<Box<Sleep>>,
-}
-
-impl hyper::body::Body for Until {
-    type Data = Bytes;
-    type Error = crate::body::BoxError;
-
-    fn poll_frame(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
-        let me = self.get_mut();
-        if me.alarm.as_mut().poll(cx).is_ready() {
-            return Poll::Ready(Some(Err("no end in time".into())));
-        }
-        Pin::new(&mut me.body).poll_frame(cx)
-    }
 }
 
 #[cfg(test)]

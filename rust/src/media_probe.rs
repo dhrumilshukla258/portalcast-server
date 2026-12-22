@@ -9,10 +9,12 @@
 //! - **A file cannot make them open another.** They may speak HTTP to that address only, and read only
 //!   `FORMATS`: no playlist, no list of files. What begins as a playlist is not passed on at all.
 //! - **One connection to the provider for each run.** ffmpeg opens the next before it closes the last;
-//!   here the last one ends first. Where the address leads is remembered, so a run asks once for it; Node
-//!   asked once more, before.
-//! - **They end** when nobody waits any more (the future or the body is dropped), and at `PROBE_LIMIT`
-//!   and `CONVERT_LIMIT`. At most `PROBES` and `CONVERSIONS` run at once.
+//!   here the last one ends first. When the provider refuses the next, ffmpeg reads on from the last, which
+//!   is asked for again from where it was (`Takeover`). Where the address leads is remembered, so a run
+//!   asks once for it; Node asked once more, before.
+//! - **They end** when nobody waits any more (the future or the body is dropped), at `PROBE_LIMIT` and
+//!   `CONVERT_LIMIT`, and when an app has stopped reading (`Leash`). At most `PROBES` and `CONVERSIONS` run
+//!   at once, and for one stream and one viewer fewer: a new one ends their oldest.
 //! - They get none of this server's environment, and what they say of errors goes nowhere: it may hold an
 //!   address.
 
@@ -36,33 +38,44 @@ use std::net::Ipv4Addr;
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::task::{Context, Poll, ready};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::task::{Context, Poll, Waker, ready};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 use tokio::net::TcpListener;
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::{AbortHandle, JoinSet};
-use tokio::time::{Sleep, sleep, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 use url::Url;
 
 const PROBES: usize = 3;
 const CONVERSIONS: usize = 6;
+/// Of those, for one stream and for one viewer.
+const FOR_A_STREAM: usize = 2;
+const FOR_A_VIEWER: usize = 4;
 /// How long a run waits for its place.
 const TURN: Duration = Duration::from_secs(10);
 /// As Node gives ffprobe; here the way to the file is in it.
 const PROBE_LIMIT: Duration = Duration::from_secs(15);
 /// A track is read as fast as its film arrives. A provider may send that no faster than it plays.
 const CONVERT_LIMIT: Duration = Duration::from_secs(4 * 60 * 60);
+/// How long an answer waits for a track's first words: then it is known whether there are any.
+const FIRST_WORDS: Duration = Duration::from_secs(15);
+/// An app that takes nothing for this long has gone.
+pub(crate) const IDLE: Duration = Duration::from_secs(5 * 60);
+/// The waits before a refused read is tried again: a provider may take a moment to see that the
+/// connection before has ended.
+const AGAIN: [Duration; 2] = [Duration::from_millis(200), Duration::from_millis(800)];
 /// The most ffprobe may say (execFile's own limit).
 const SAID_MAX: usize = 1024 * 1024;
 const REDIRECTS: usize = 21;
 /// Connections of one run at once: the one that ends, and the next.
 const CONNECTIONS: usize = 8;
 
-/// ffmpeg's names for the containers films come in.
-const FORMATS: &str = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc";
+/// ffmpeg's names for the containers films come in, and for the text an AVI holds as a file of its own:
+/// avidec.c gives that to srt or ass, which read nothing but it.
+const FORMATS: &str = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass";
 /// What a program gets of this server's environment.
 const ENVIRONMENT: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "SystemRoot"];
 
@@ -209,8 +222,77 @@ pub(crate) enum Source {
 /// What is being sent. A new read takes the place of the one before, whose connection ends with it.
 #[derive(Default)]
 struct Flow {
+    /// The number of the read under way.
     read: u64,
+    /// Where in the file it is, and its last byte when it asked for one.
+    at: u64,
+    last: Option<u64>,
     body: Option<Body>,
+    /// A new read is being opened: this one waits to hear what becomes of it.
+    is_paused: bool,
+    /// Its connection's task.
+    waker: Option<Waker>,
+}
+
+impl Flow {
+    fn wake(&mut self) {
+        self.is_paused = false;
+        if let Some(waker) = self.waker.take() {
+            waker.wake();
+        }
+    }
+}
+
+/// A new read being opened. The one before has lost its connection, and ends when the new one is there.
+/// When there is none it goes on from where it was: ffmpeg falls back to it. Dropped, it ends both.
+struct Takeover<'a> {
+    flow: &'a Mutex<Flow>,
+    /// Where the one before was, when it was not at its end.
+    before: Option<(u64, Option<u64>)>,
+    is_first: bool,
+    is_settled: bool,
+}
+
+impl Takeover<'_> {
+    fn begin(flow: &Mutex<Flow>) -> Takeover<'_> {
+        let mut held = locked(flow);
+        let is_running = held.body.take().is_some();
+        held.is_paused = true;
+        Takeover {
+            flow,
+            before: is_running.then_some((held.at, held.last)),
+            is_first: held.read == 0,
+            is_settled: false,
+        }
+    }
+
+    /// The new read is there; its number.
+    fn settle(mut self, at: u64, last: Option<u64>, body: Body) -> u64 {
+        self.is_settled = true;
+        let mut flow = locked(self.flow);
+        flow.read += 1;
+        (flow.at, flow.last, flow.body) = (at, last, Some(body));
+        flow.wake();
+        flow.read
+    }
+
+    /// There is none; `body`: what the one before still had to read.
+    fn go_on(mut self, body: Body) {
+        self.is_settled = true;
+        let mut flow = locked(self.flow);
+        flow.body = Some(body);
+        flow.wake();
+    }
+}
+
+impl Drop for Takeover<'_> {
+    fn drop(&mut self) {
+        if !self.is_settled {
+            let mut flow = locked(self.flow);
+            flow.read += 1;
+            flow.wake();
+        }
+    }
 }
 
 struct Served {
@@ -250,6 +332,26 @@ fn is_playlist(first: &[u8]) -> bool {
 
 type Sent = (StatusCode, HeaderMap, Body);
 
+/// Where an answer's bytes begin in the file.
+fn begins_at(status: StatusCode, headers: &HeaderMap) -> Option<u64> {
+    if status != StatusCode::PARTIAL_CONTENT {
+        return Some(0);
+    }
+    let range = headers.get(header::CONTENT_RANGE)?.to_str().ok()?;
+    range
+        .strip_prefix("bytes ")?
+        .split_once('-')?
+        .0
+        .parse()
+        .ok()
+}
+
+/// A refusal that may pass: not one that says there is no such file or place in it.
+fn may_pass(status: StatusCode) -> bool {
+    let is_error = status.is_client_error() || status.is_server_error();
+    is_error && !matches!(status.as_u16(), 404 | 410 | 416)
+}
+
 impl Served {
     fn plain(status: StatusCode) -> Response<Body> {
         let mut response = Response::new(body::empty());
@@ -262,18 +364,36 @@ impl Served {
             return Self::plain(StatusCode::NOT_FOUND);
         }
         let range = range.filter(|range| span_of(range).is_some());
-        let is_start = range
-            .as_ref()
-            .and_then(span_of)
-            .is_none_or(|(from, _)| from == 0);
+        let (from, last) = range.as_ref().and_then(span_of).unwrap_or((0, None));
         let _opening = self.opening.lock().await;
-        let read = {
-            let mut flow = locked(&self.flow);
-            flow.body = None;
-            flow.read += 1;
-            flow.read
+        let takeover = Takeover::begin(&self.flow);
+        let sent = self.patiently(range, takeover.is_first).await;
+        let (status, headers, body) = match sent {
+            Some(sent) if sent.0.is_success() => sent,
+            refused => {
+                let status = refused.map_or(StatusCode::BAD_GATEWAY, |(status, ..)| status);
+                if let Some((at, last)) = takeover.before
+                    && let Some(rest) = self.rest(at, last).await
+                {
+                    takeover.go_on(rest);
+                }
+                return Self::plain(status);
+            }
         };
-        let sent = match &self.source {
+        let at = begins_at(status, &headers).unwrap_or(from);
+        let flowing = Flowing {
+            read: takeover.settle(at, last, body),
+            served: self.clone(),
+            is_start: at == 0,
+        };
+        let mut response = Response::new(flowing.boxed_unsync());
+        *response.status_mut() = status;
+        *response.headers_mut() = headers;
+        response
+    }
+
+    async fn read(&self, range: Option<HeaderValue>) -> Option<Sent> {
+        match &self.source {
             Source::Provider(remote) => self.from_provider(remote, range).await,
             Source::Library {
                 library,
@@ -281,20 +401,35 @@ impl Served {
                 what,
                 ..
             } => from_library(library, place, what, range.as_ref()).await,
-        };
-        let Some((status, headers, body)) = sent else {
-            return Self::plain(StatusCode::BAD_GATEWAY);
-        };
-        locked(&self.flow).body = Some(body);
-        let flowing = Flowing {
-            served: self.clone(),
-            read,
-            is_start,
-        };
-        let mut response = Response::new(flowing.boxed_unsync());
-        *response.status_mut() = status;
-        *response.headers_mut() = headers;
-        response
+        }
+    }
+
+    /// Opens a read, again when it is refused right after another one ended (not the run's first).
+    async fn patiently(&self, range: Option<HeaderValue>, is_first: bool) -> Option<Sent> {
+        let mut waits = AGAIN.iter().filter(|_| !is_first);
+        loop {
+            let sent = self.read(range.clone()).await;
+            if sent.as_ref().is_some_and(|(status, ..)| !may_pass(*status)) {
+                return sent;
+            }
+            let Some(wait) = waits.next() else {
+                return sent;
+            };
+            drop(sent);
+            sleep(*wait).await;
+        }
+    }
+
+    /// The file from there on, for a read that lost its connection.
+    async fn rest(&self, at: u64, last: Option<u64>) -> Option<Body> {
+        let last = last.map_or(String::new(), |last| last.to_string());
+        let range = HeaderValue::from_str(&format!("bytes={at}-{last}")).ok()?;
+        let (status, headers, body) = self.patiently(Some(range), false).await?;
+        if status == StatusCode::RANGE_NOT_SATISFIABLE {
+            return Some(body::empty()); // it had it all
+        }
+        let is_there = status.is_success() && begins_at(status, &headers) == Some(at);
+        is_there.then_some(body)
     }
 
     async fn from_provider(&self, remote: &Remote, range: Option<HeaderValue>) -> Option<Sent> {
@@ -380,23 +515,29 @@ impl hyper::body::Body for Flowing {
         let me = self.get_mut();
         let over = || Poll::Ready(Some(Err("this read is over".into())));
         let mut flow = locked(&me.served.flow);
+        let flow = &mut *flow;
         if flow.read != me.read {
             return over();
         }
-        let Some(body) = &mut flow.body else {
-            return Poll::Ready(None);
+        let polled = match &mut flow.body {
+            Some(body) => Pin::new(body).poll_frame(cx),
+            None if flow.is_paused => Poll::Pending,
+            None => return Poll::Ready(None),
         };
-        let frame = ready!(Pin::new(body).poll_frame(cx));
-        if let Some(Ok(frame)) = &frame
-            && let Some(bytes) = frame.data_ref()
-            && std::mem::take(&mut me.is_start)
-            && is_playlist(bytes)
-        {
-            flow.body = None;
-            return over();
-        }
-        if frame.is_none() {
-            flow.body = None;
+        let Poll::Ready(frame) = polled else {
+            flow.waker = Some(cx.waker().clone());
+            return Poll::Pending;
+        };
+        match &frame {
+            Some(Ok(frame)) => {
+                let bytes: &[u8] = frame.data_ref().map_or(&[], |bytes| &bytes[..]);
+                flow.at += bytes.len() as u64;
+                if !bytes.is_empty() && std::mem::take(&mut me.is_start) && is_playlist(bytes) {
+                    flow.body = None;
+                    return over();
+                }
+            }
+            Some(Err(_)) | None => flow.body = None,
         }
         Poll::Ready(frame)
     }
@@ -497,7 +638,7 @@ impl Default for Programs {
 }
 
 /// Why there is no answer.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Failure {
     /// The file cannot be read, or the program is not there.
     Failed,
@@ -513,6 +654,8 @@ pub(crate) struct Bounds {
     pub turn: Duration,
     pub probe: Duration,
     pub convert: Duration,
+    pub first_words: Duration,
+    pub idle: Duration,
 }
 
 impl Default for Bounds {
@@ -523,7 +666,45 @@ impl Default for Bounds {
             turn: TURN,
             probe: PROBE_LIMIT,
             convert: CONVERT_LIMIT,
+            first_words: FIRST_WORDS,
+            idle: IDLE,
         }
+    }
+}
+
+/// Whose track it is.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Whose {
+    /// The stream token's text: one playback.
+    pub stream: String,
+    pub viewer: String,
+}
+
+/// A track being made.
+struct Run {
+    whose: Whose,
+    held: Weak<Mutex<Held>>,
+}
+
+impl Run {
+    fn is_on(&self) -> bool {
+        let held = self.held.upgrade();
+        held.is_some_and(|held| locked(&held).body.is_some())
+    }
+
+    fn end(&self) {
+        if let Some(held) = self.held.upgrade() {
+            locked(&held).cut();
+        }
+    }
+}
+
+fn end_oldest(runs: &mut Vec<Run>, more: usize, most: usize, is_same: impl Fn(&Run) -> bool) {
+    while runs.iter().filter(|run| is_same(run)).count() + more > most {
+        let Some(oldest) = runs.iter().position(&is_same) else {
+            return;
+        };
+        runs.remove(oldest).end();
     }
 }
 
@@ -533,6 +714,8 @@ pub(crate) struct Prober {
     bounds: Bounds,
     probes: Arc<Semaphore>,
     conversions: Arc<Semaphore>,
+    /// Oldest first.
+    runs: Mutex<Vec<Run>>,
     /// It was said that a program is not there.
     said_missing: AtomicBool,
 }
@@ -545,6 +728,7 @@ impl Prober {
             probes: Arc::new(Semaphore::new(bounds.probes)),
             conversions: Arc::new(Semaphore::new(bounds.conversions)),
             bounds,
+            runs: Mutex::default(),
             said_missing: AtomicBool::new(false),
         }
     }
@@ -619,11 +803,26 @@ impl Prober {
         said.ok_or_else(|| loopback.trouble().map_or(Failure::Failed, Failure::Node))
     }
 
-    /// One track as WebVTT, as ffmpeg writes it.
-    pub async fn convert(&self, source: Source, track: u32) -> Result<Body, Failure> {
+    /// Ends the oldest tracks of a stream and of a viewer, so that `more` can begin.
+    fn make_room(&self, whose: &Whose, more: usize) {
+        let mut runs = locked(&self.runs);
+        runs.retain(Run::is_on);
+        end_oldest(&mut runs, more, FOR_A_STREAM, |run| {
+            run.whose.stream == whose.stream
+        });
+        end_oldest(&mut runs, more, FOR_A_VIEWER, |run| {
+            run.whose.viewer == whose.viewer
+        });
+    }
+
+    /// One track as WebVTT, as ffmpeg writes it. Comes back when there is something, or it is clear that
+    /// there is nothing: a film without that track gives an empty text, as in Node.
+    pub async fn convert(&self, source: Source, track: u32, whose: Whose) -> Result<Body, Failure> {
+        self.make_room(&whose, 1);
         let turn = self.turn(&self.conversions).await?;
         let loopback = Loopback::open(source, self.provider.clone()).await;
         let loopback = loopback.ok_or(Failure::Failed)?;
+        let served = loopback.served.clone();
         let map = format!("0:{track}");
         let arguments = [
             "-nostdin",
@@ -645,12 +844,31 @@ impl Prober {
         let written = Written {
             stdout,
             piece: vec![0; 16 * 1024],
-            alarm: Box::pin(sleep(self.bounds.convert)),
             _child: child,
             _loopback: loopback,
             _turn: turn,
         };
-        Ok(written.boxed_unsync())
+        let Bounds { convert, idle, .. } = self.bounds;
+        let leash = Leash::new(written.boxed_unsync(), convert, idle);
+        let held = Arc::downgrade(&leash.0);
+        let run = Run {
+            whose: whose.clone(),
+            held,
+        };
+        locked(&self.runs).push(run);
+        self.make_room(&whose, 0);
+        let mut body = leash.boxed_unsync();
+        let first = match timeout(self.bounds.first_words, body.frame()).await {
+            Ok(Some(Ok(first))) => Some(first),
+            Ok(Some(Err(_))) => return Err(Failure::Failed),
+            Ok(None) => {
+                let trouble = *locked(&served.trouble);
+                return trouble.map_or_else(|| Ok(body::empty()), |why| Err(Failure::Node(why)));
+            }
+            // It takes its time: the app waits for the words, not for the answer.
+            Err(_) => None,
+        };
+        Ok(Begun { first, body }.boxed_unsync())
     }
 }
 
@@ -658,25 +876,19 @@ impl Prober {
 struct Written {
     stdout: ChildStdout,
     piece: Vec<u8>,
-    alarm: Pin<Box<Sleep>>,
     _child: Child,
     _loopback: Loopback,
     _turn: OwnedSemaphorePermit,
 }
 
+type Polled = Poll<Option<Result<Frame<Bytes>, BoxError>>>;
+
 impl hyper::body::Body for Written {
     type Data = Bytes;
     type Error = BoxError;
 
-    fn poll_frame(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+    fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Polled {
         let me = self.get_mut();
-        if me.alarm.as_mut().poll(cx).is_ready() {
-            // Broken off, so that no app takes it for whole.
-            return Poll::Ready(Some(Err("the program took too long".into())));
-        }
         let mut piece = ReadBuf::new(&mut me.piece);
         let read = ready!(Pin::new(&mut me.stdout).poll_read(cx, &mut piece));
         Poll::Ready(match read {
@@ -684,6 +896,107 @@ impl hyper::body::Body for Written {
             Ok(()) if piece.filled().is_empty() => None,
             Ok(()) => Some(Ok(Frame::data(Bytes::copy_from_slice(piece.filled())))),
         })
+    }
+}
+
+/// A body whose first piece was read already.
+struct Begun {
+    first: Option<Frame<Bytes>>,
+    body: Body,
+}
+
+impl hyper::body::Body for Begun {
+    type Data = Bytes;
+    type Error = BoxError;
+
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Polled {
+        match self.first.take() {
+            Some(first) => Poll::Ready(Some(Ok(first))),
+            None => Pin::new(&mut self.body).poll_frame(cx),
+        }
+    }
+}
+
+// ── the end of what an app does not end ─────────────────────────────────────────
+
+struct Held {
+    /// None: it is over.
+    body: Option<Body>,
+    /// It was ended before its own end, and the app does not know yet.
+    is_cut: bool,
+    /// The app waits for more; else it has something to take.
+    is_waiting: bool,
+    /// When it last got something.
+    since: Instant,
+    waker: Option<Waker>,
+}
+
+impl Held {
+    /// Lets go of everything behind it, now.
+    fn cut(&mut self) {
+        if self.body.take().is_some() {
+            self.is_cut = true;
+            if let Some(waker) = self.waker.take() {
+                waker.wake();
+            }
+        }
+    }
+}
+
+/// A body that ends at its limit, and when the app has taken nothing for a while. A task of its own looks:
+/// nobody asks the body of an app that has stopped reading. It is broken off then, so that no app takes
+/// it for whole.
+pub(crate) struct Leash(Arc<Mutex<Held>>);
+
+impl Leash {
+    pub fn new(body: Body, limit: Duration, idle: Duration) -> Leash {
+        let held = Arc::new(Mutex::new(Held {
+            body: Some(body),
+            is_cut: false,
+            is_waiting: false,
+            since: Instant::now(),
+            waker: None,
+        }));
+        let watched = Arc::downgrade(&held);
+        let end = Instant::now() + limit;
+        tokio::spawn(async move {
+            loop {
+                sleep_until(end.min(Instant::now() + idle / 4)).await;
+                let Some(held) = watched.upgrade() else {
+                    return;
+                };
+                let mut held = locked(&held);
+                let is_idle = !held.is_waiting && held.since.elapsed() >= idle;
+                if is_idle || Instant::now() >= end {
+                    held.cut();
+                }
+                if held.body.is_none() {
+                    return;
+                }
+            }
+        });
+        Leash(held)
+    }
+}
+
+impl hyper::body::Body for Leash {
+    type Data = Bytes;
+    type Error = BoxError;
+
+    fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Polled {
+        let mut held = locked(&self.0);
+        let Some(body) = &mut held.body else {
+            let is_cut = std::mem::take(&mut held.is_cut);
+            return Poll::Ready(is_cut.then(|| Err("it was ended".into())));
+        };
+        let polled = Pin::new(body).poll_frame(cx);
+        held.is_waiting = polled.is_pending();
+        match &polled {
+            Poll::Pending => held.waker = Some(cx.waker().clone()),
+            Poll::Ready(Some(Ok(_))) => held.since = Instant::now(),
+            Poll::Ready(_) => held.body = None,
+        }
+        polled
     }
 }
 

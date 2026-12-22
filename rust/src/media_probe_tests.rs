@@ -24,6 +24,14 @@ fn endless(script: Value) -> Value {
     pages
 }
 
+/// `n`: which playback of the viewer.
+fn whose(n: usize) -> Whose {
+    Whose {
+        stream: format!("stream {n}"),
+        viewer: "nils".into(),
+    }
+}
+
 async fn prober(bounds: Bounds) -> (Arc<Stub>, Arc<Prober>) {
     let (stub, port) = Stub::start().await;
     let provider = Arc::new(Provider(detoured(port, LIMITS)));
@@ -79,27 +87,153 @@ async fn a_probe_ends_at_its_limit_and_only_so_many_run() {
     assert_eq!(prober.probes.available_permits(), 1);
 }
 
+/// A track whose first words are there and that then goes on without end.
+fn long_track() -> Value {
+    endless(json!({ "tracks": { "3": "WEBVTT\n" }, "hang": true }))
+}
+
+async fn first_words(body: &mut Body) -> Bytes {
+    let first = body.frame().await.unwrap().unwrap();
+    first.into_data().unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_track_is_broken_off_at_its_limit() {
     let bounds = Bounds {
         conversions: 1,
         turn: Duration::from_millis(100),
-        convert: Duration::from_millis(1500),
+        convert: Duration::from_millis(2500),
         ..Bounds::default()
     };
     let (stub, prober) = prober(bounds).await;
-    stub.show(endless(
-        json!({ "tracks": { "3": "WEBVTT\n" }, "hang": true }),
-    ));
-    let mut body = prober.convert(remote(), 3).await.unwrap();
-    let busy = prober.convert(remote(), 3).await;
+    stub.show(long_track());
+    let mut body = prober.convert(remote(), 3, whose(1)).await.unwrap();
+    let busy = prober.convert(remote(), 3, whose(2)).await;
     assert!(matches!(busy, Err(Failure::Busy)));
-    let first = body.frame().await.unwrap().unwrap();
-    assert_eq!(&**first.data_ref().unwrap(), b"WEBVTT\n");
+    assert_eq!(first_words(&mut body).await, "WEBVTT\n");
     assert!(body.frame().await.unwrap().is_err());
-    drop(body);
+    assert!(body.frame().await.is_none());
     assert!(stub.is_let_go().await);
     assert_eq!(prober.conversions.available_permits(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_track_ends_when_its_app_stops_reading() {
+    // By its limit, and by standing idle: nobody asks these bodies for more.
+    for (convert, idle) in [(2000, 60_000), (60_000, 1000)] {
+        let bounds = Bounds {
+            convert: Duration::from_millis(convert),
+            idle: Duration::from_millis(idle),
+            ..Bounds::default()
+        };
+        let (stub, prober) = prober(bounds).await;
+        stub.show(long_track());
+        let mut body = prober.convert(remote(), 3, whose(1)).await.unwrap();
+        assert!(stub.is_let_go().await, "{convert} {idle}");
+        assert_eq!(prober.conversions.available_permits(), CONVERSIONS);
+        assert_eq!(first_words(&mut body).await, "WEBVTT\n");
+        assert!(body.frame().await.unwrap().is_err());
+    }
+}
+
+#[tokio::test]
+async fn an_app_that_waits_is_not_idle() {
+    let (sender, receiver) = tokio::sync::oneshot::channel::<()>();
+    let slow = async move {
+        let _ = receiver.await;
+        Ok::<_, BoxError>(Bytes::from_static(b"late"))
+    };
+    let slow = Late(Some(Box::pin(slow)));
+    let idle = Duration::from_millis(80);
+    let mut body = Leash::new(slow.boxed_unsync(), Duration::from_secs(60), idle).boxed_unsync();
+    tokio::spawn(async move {
+        sleep(Duration::from_millis(400)).await;
+        let _ = sender.send(());
+    });
+    assert_eq!(first_words(&mut body).await, "late");
+    assert!(body.frame().await.is_none());
+}
+
+type Coming = Pin<Box<dyn Future<Output = Result<Bytes, BoxError>> + Send>>;
+
+/// One piece, when it comes.
+struct Late(Option<Coming>);
+
+impl hyper::body::Body for Late {
+    type Data = Bytes;
+    type Error = BoxError;
+
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Polled {
+        let Some(coming) = &mut self.0 else {
+            return Poll::Ready(None);
+        };
+        let piece = ready!(coming.as_mut().poll(cx));
+        self.0 = None;
+        Poll::Ready(Some(piece.map(Frame::data)))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_track_ends_the_oldest_of_its_stream_and_viewer() {
+    let (stub, prober) = prober(Bounds::default()).await;
+    stub.show(long_track());
+    let mut bodies = Vec::new();
+    // Three of one stream, then one each of three others: 6 in all, and 4 for the viewer.
+    for n in [1, 1, 1, 2, 3, 4] {
+        let mut body = prober.convert(remote(), 3, whose(n)).await.unwrap();
+        assert_eq!(first_words(&mut body).await, "WEBVTT\n");
+        bodies.push(body);
+    }
+    for (n, body) in bodies.iter_mut().enumerate() {
+        let next = timeout(Duration::from_millis(100), body.frame()).await;
+        assert_eq!(next.is_ok(), n < 2, "the track {n}");
+    }
+    assert_eq!(
+        prober.conversions.available_permits(),
+        CONVERSIONS - FOR_A_VIEWER
+    );
+    drop(bodies);
+    assert!(stub.is_let_go().await);
+    assert_eq!(prober.conversions.available_permits(), CONVERSIONS);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_only_node_can_speak_to_is_left_to_it() {
+    let (stub, prober) = prober(Bounds::default()).await;
+    let mut pages = film(json!({ "tracks": { "3": "WEBVTT\n" } }));
+    pages["provider.invalid/movie/7.mkv"]["gzip"] = true.into();
+    stub.show(pages);
+    let track = prober.convert(remote(), 3, whose(1)).await;
+    assert!(matches!(track, Err(Failure::Node("encoding"))));
+    assert_eq!(prober.probe(remote()).await, Err(Failure::Node("encoding")));
+    // A track that is not there is an empty text, as in Node.
+    stub.show(film(json!({ "tracks": {} })));
+    let mut body = prober.convert(remote(), 3, whose(1)).await.unwrap();
+    assert!(body.frame().await.is_none());
+}
+
+/// A long film whose reader jumps while it reads, and falls back when that is refused.
+fn jumps(times: u64) -> Value {
+    const FROM: u64 = 9_000_000;
+    let mut pages = film(json!({ "seek": FROM, "probe": { "format": { "duration": "7" } } }));
+    let page = &mut pages["provider.invalid/movie/7.mkv"];
+    page["pad"] = 20_000_000.into();
+    page["refuse"] = json!({ "from": FROM, "times": times, "status": 458 });
+    pages
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_jump_is_tried_again_and_then_the_old_read_goes_on() {
+    let (stub, prober) = prober(Bounds::default()).await;
+    for (times, asked) in [(0, 2), (1, 3), (99, 5)] {
+        stub.show(jumps(times));
+        let started = Instant::now();
+        // The stand-in says so only when it got every byte from where it was.
+        let said = prober.probe(remote()).await;
+        assert!(said.unwrap().starts_with("{\"duration\":7,"), "{times}");
+        assert!(started.elapsed() < Duration::from_secs(10), "{times}");
+        assert_eq!(stub.films.load(Ordering::SeqCst), asked, "{times}");
+    }
 }
 
 /// Asks a loopback address for a path; the answer's first line, and the connection still open.
@@ -132,10 +266,14 @@ async fn an_address_is_for_one_run_and_one_read_at_a_time() {
     assert_eq!(status, "HTTP/1.1 404 Not Found");
     assert_eq!(stub.films.load(Ordering::SeqCst), 0);
 
-    let (status, _first) = ask(&address, &path).await;
+    let (status, mut first) = ask(&address, &path).await;
     assert_eq!(status, "HTTP/1.1 206 Partial Content");
     let (status, _second) = ask(&address, &path).await;
     assert_eq!(status, "HTTP/1.1 206 Partial Content");
+    // Whoever waits on the first read hears at once that it is over.
+    let mut rest = Vec::new();
+    let ended = timeout(Duration::from_secs(2), first.read_to_end(&mut rest)).await;
+    assert!(ended.is_ok(), "the first read hangs");
     // The first read's connection ended before the second one's began, or as it did.
     for _ in 0..50 {
         if stub.holding.load(Ordering::SeqCst) == 1 {

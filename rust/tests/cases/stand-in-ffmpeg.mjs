@@ -4,7 +4,8 @@
 //   probe: what ffprobe prints (an object or a text; "arguments": the arguments themselves, as a track's title)
 //   much: this many letters instead
 //   tracks: {number: text}, what ffmpeg writes     exit: its exit code     wait: ms before it says anything
-//   seek: read on from here first, while the first read is open     hang: never ends after it wrote
+//   seek: read on from here first, while the first read is open; when that is refused the first read must go
+//     on to its end, byte for byte (as ffmpeg falls back)     hang: never ends after it wrote
 import fs from "node:fs";
 import http from "node:http";
 
@@ -21,25 +22,44 @@ async function open(from) {
     host: "127.0.0.1", port: url.port, path: url.pathname + url.search, agent: false,
     headers: { host: url.host, "user-agent": agent, accept: "*/*", range: `bytes=${from}-`, "icy-metadata": "1" },
   }, resolve).on("error", reject));
+  if (res.statusCode >= 400 && from) { res.resume(); return null; }
   if (res.statusCode >= 400) fail(`Server returned ${res.statusCode}`);
   return res;
 }
 
 try {
   const first = await open(0);
-  let text = "", isWhole = false;
-  first.on("error", (e) => fail(e.message));
+  let text = "", got = 0, isWhole = false, isOver = false, isJumping = false, broke = null;
+  first.on("error", (e) => { if (isJumping) broke = e; else if (!isOver) fail(e.message); });
   await new Promise((done) => {
-    first.on("data", (d) => { text += d.toString("latin1"); if (text.includes("\n")) done(); });
+    first.on("data", (d) => {
+      got += d.length;
+      if (text.includes("\n")) return;
+      text += d.toString("latin1");
+      if (text.includes("\n")) { first.pause(); done(); }
+    });
     first.on("end", () => { isWhole = true; done(); });
     first.on("close", done);
   });
   const script = JSON.parse(Buffer.from(text.split("\n")[0], "latin1").toString("utf8"));
-  if (script.seek !== undefined) {
-    const next = await open(script.seek);
+  const toItsEnd = async (read) => {
+    if (!isWhole) await new Promise((done) => { read.on("end", done).on("close", done); read.resume(); });
+  };
+  isJumping = script.seek !== undefined;
+  const next = isJumping ? await open(script.seek) : null;
+  isJumping = false;
+  if (!next && broke) fail(broke.message);
+  if (next) {
+    isOver = true;
     first.destroy();
-    await new Promise((done) => next.on("data", () => undefined).on("end", done).on("close", done).on("error", done));
-  } else if (!script.hang && !isWhole) await new Promise((done) => first.on("end", done).on("close", done));
+    isWhole = false;
+    await toItsEnd(next);
+    if (!next.complete && next.complete !== undefined) fail("the second read broke off");
+  } else if (script.hang) first.resume();
+  else {
+    await toItsEnd(first);
+    if (first.headers && got !== Number(first.headers["content-length"])) fail(`${got} bytes came`);
+  }
   if (script.wait) await new Promise((r) => setTimeout(r, script.wait));
   let said;
   if (name === "ffmpeg") {

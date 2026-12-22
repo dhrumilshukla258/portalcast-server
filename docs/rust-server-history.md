@@ -782,3 +782,8 @@ and fetched here (upstream.rs), so neither program ever sees it. One film's trac
 provider instead of two, and viewers of the same film share it. On purpose not as Node: a playlist is
 never given to ffprobe. Recorded: 287 requests with stand-ins for the programs, sites and provider
 (gen-subtitles.ts). Before beta: one real probe and one extraction with the image's ffmpeg.
+
+Subtitles, after an independent review: a refused jump goes on with the old read, a server only Node can
+speak to is Node's, logins are looked up before anyone waits and shared per viewer, at most 2
+conversions per stream and 4 per viewer (a further one ends the oldest), a failure is shared by all who
+waited, and what is kept has byte budgets.

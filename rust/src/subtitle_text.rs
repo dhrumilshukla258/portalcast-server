@@ -151,6 +151,12 @@ pub(crate) fn cut(text: &str, most: usize) -> Option<String> {
     String::from_utf16(&units).ok()
 }
 
+/// At most so many of JavaScript's characters, none cut in two.
+pub(crate) fn shortened(text: &str, most: usize) -> String {
+    let short = cut(text, most).or_else(|| cut(text, most.saturating_sub(1)));
+    short.unwrap_or_default()
+}
+
 /// cleanLabel: a release name as it is kept, one line of at most 200 characters. None: left to Node.
 pub(crate) fn clean_label(label: &str) -> Option<Option<String>> {
     let mut line = String::with_capacity(label.len());
@@ -401,6 +407,14 @@ mod tests {
         for code in ["", "e", "pt-br", "e1", "engl"] {
             assert_eq!(language_name(code), None);
         }
+    }
+
+    #[test]
+    fn a_text_is_cut_between_characters() {
+        assert_eq!(shortened("abc", 3), "abc");
+        assert_eq!(shortened("abcd", 3), "abc");
+        assert_eq!(shortened("ab\u{1f600}", 3), "ab");
+        assert_eq!(shortened("", 0), "");
     }
 
     #[test]
