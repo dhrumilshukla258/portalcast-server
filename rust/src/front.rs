@@ -2646,7 +2646,7 @@ async fn hash_turn(
 const HASHED_BODY_WITHIN: Duration = Duration::from_secs(10);
 
 /// The whole body, at most MAX_ANSWERED_BODY of it. Err: what to answer.
-async fn whole_body(mut body: Body) -> Result<Bytes, StatusCode> {
+async fn whole_body(mut body: Body) -> Result<bytes::Bytes, StatusCode> {
     // No `Limited` and no `collect`: with them the compiler cannot tell that this may change threads.
     let mut whole = Vec::new();
     while let Some(frame) = body.frame().await {
@@ -2671,43 +2671,17 @@ async fn turn_in_node(
     peer: IpAddr,
     seen: &Seen,
 ) -> Result<(Body, tokio::sync::SemaphorePermit<'static>), Response<Body>> {
-    if parts.uri.query().is_some() {
-        return Err(sent_away(
-            parts,
-            state,
-            peer,
-            StatusCode::BAD_REQUEST,
-            "Bad Request",
-        ));
-    }
-    let bytes = match tokio::time::timeout(HASHED_BODY_WITHIN, whole_body(body)).await {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(StatusCode::PAYLOAD_TOO_LARGE)) => {
-            return Err(sent_away(
-                parts,
-                state,
-                peer,
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "Payload Too Large",
-            ));
-        }
-        Ok(Err(_)) => {
-            return Err(sent_away(
-                parts,
-                state,
-                peer,
-                StatusCode::BAD_REQUEST,
-                "Bad Request",
-            ));
-        }
-        Err(_) => {
-            return Err(sent_away(
-                parts,
-                state,
-                peer,
-                StatusCode::REQUEST_TIMEOUT,
-                "Request Timeout",
-            ));
+    let read = if parts.uri.query().is_some() {
+        Err(StatusCode::BAD_REQUEST)
+    } else {
+        let read = tokio::time::timeout(HASHED_BODY_WITHIN, whole_body(body)).await;
+        read.unwrap_or(Err(StatusCode::REQUEST_TIMEOUT))
+    };
+    let bytes = match read {
+        Ok(bytes) => bytes,
+        Err(status) => {
+            let message = status.canonical_reason().unwrap_or_default();
+            return Err(sent_away(parts, state, peer, status, message));
         }
     };
     let Some(turn) = hash_turn(state, &seen.path, &seen.ip).await else {
