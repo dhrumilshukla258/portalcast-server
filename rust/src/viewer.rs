@@ -57,7 +57,8 @@ impl ProgressRow {
             Err(e) => {
                 let why = e.to_string();
                 // JavaScript reads these where serde_json refuses.
-                if why.contains("surrogate") || why.contains("recursion") || why.contains("range") {
+                // Half a surrogate has more than one message; any escape in doubt is Node's.
+                if text.contains("\\u") || why.contains("recursion") || why.contains("range") {
                     None
                 } else {
                     Some(Value::Null)
