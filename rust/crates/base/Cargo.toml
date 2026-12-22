@@ -1,0 +1,21 @@
+# What every part of the server stands on (docs/rust-crates-plan.md).
+[package]
+name = "portalcast-base"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+doctest = false
+
+[features]
+# What tests share, also those of other crates; never in the shipped program.
+testing = []
+
+[dependencies]
+rusqlite.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

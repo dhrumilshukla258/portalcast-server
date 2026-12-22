@@ -36,6 +36,7 @@ use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
+pub use portalcast_base::log;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::{ExitCode, Stdio};
@@ -146,10 +147,6 @@ struct Sockets {
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
-}
-
-pub fn log(event: serde_json::Value) {
-    eprintln!("{event}");
 }
 
 fn fail(stage: &str, error: &str) -> ExitCode {

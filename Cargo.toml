@@ -27,6 +27,40 @@ path = "rust/tests/front.rs"
 measure = []
 
 [dependencies]
+portalcast-base = { path = "rust/crates/base" }
+tokio.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+getrandom.workspace = true
+rusqlite.workspace = true
+url.workspace = true
+regex.workspace = true
+flate2.workspace = true
+sha1.workspace = true
+httpdate.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+rustls-native-certs.workspace = true
+ring.workspace = true
+
+[dev-dependencies]
+portalcast-base = { path = "rust/crates/base", features = ["testing"] }
+
+[lints]
+workspace = true
+
+# The program is this package; its parts are the crates in rust/crates (docs/rust-crates-plan.md). A crate's
+# versions and lints come from here.
+[workspace]
+members = ["rust/crates/*"]
+
+[workspace.dependencies]
 tokio = { version = "1.54", features = [
   "rt-multi-thread",
   "net",
@@ -57,7 +91,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 rustls-native-certs = "0.8.5"
 ring = "0.17.14"
 
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
 # Baseline v1 release profile (owner, 2026-12-15): maximum optimisation for the shipped binary.

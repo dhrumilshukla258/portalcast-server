@@ -653,7 +653,7 @@ fn newest_file(folder: &Path) -> Option<Seen> {
 pub(crate) mod tests {
     use super::*;
     use hyper::header::{HeaderName, HeaderValue};
-    use rusqlite::types::Value as Sql;
+    pub(crate) use portalcast_base::testing::{difference, fill};
     use serde_json::Value;
 
     #[test]
@@ -731,26 +731,6 @@ pub(crate) mod tests {
         assert_eq!(origin("", &h), None);
     }
 
-    fn sql(v: &Value) -> Sql {
-        match v {
-            Value::Null => Sql::Null,
-            Value::Bool(b) => Sql::Integer(i64::from(*b)),
-            Value::String(s) => Sql::Text(s.clone()),
-            Value::Number(n) => n
-                .as_i64()
-                .map_or_else(|| Sql::Real(n.as_f64().unwrap()), Sql::Integer),
-            // A Buffer as JSON.stringify writes it.
-            _ => Sql::Blob(
-                v["data"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|b| b.as_u64().unwrap() as u8)
-                    .collect(),
-            ),
-        }
-    }
-
     /// A database file as Node had it, with the snapshot Node built beside it.
     pub(crate) fn install(dir: &Path, snapshot: &Path, tables: &Value) -> PathBuf {
         let _ = std::fs::remove_dir_all(dir);
@@ -767,47 +747,6 @@ pub(crate) mod tests {
         .unwrap();
         fill(&conn, tables);
         path
-    }
-
-    /// Rows of Node's tables, as `{table: [row, ...]}`, put into a database made from the schema.
-    pub(crate) fn fill(conn: &Connection, tables: &Value) {
-        conn.execute_batch("PRAGMA foreign_keys=OFF; BEGIN")
-            .unwrap();
-        for (table, rows) in tables.as_object().unwrap() {
-            // Dates a recording leaves out, which the schema wants.
-            let dated = conn
-                .prepare(&format!("SELECT createdAt, updatedAt FROM `{table}`"))
-                .is_ok();
-            for row in rows.as_array().unwrap() {
-                let mut row = row.as_object().unwrap().clone();
-                for date in ["createdAt", "updatedAt"].iter().filter(|_| dated) {
-                    row.entry(*date).or_insert_with(|| "".into());
-                }
-                let names: Vec<String> = row.keys().map(|k| format!("`{k}`")).collect();
-                let marks = vec!["?"; row.len()].join(", ");
-                conn.execute(
-                    &format!(
-                        "INSERT INTO `{table}` ({}) VALUES ({marks})",
-                        names.join(", ")
-                    ),
-                    rusqlite::params_from_iter(row.values().map(sql)),
-                )
-                .unwrap();
-            }
-        }
-        conn.execute_batch("COMMIT").unwrap();
-    }
-
-    /// Where two answers part, with a little of both.
-    pub(crate) fn difference(got: &str, want: &str) -> String {
-        let same = got
-            .chars()
-            .zip(want.chars())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let part =
-            |s: &str| -> String { s.chars().skip(same.saturating_sub(80)).take(240).collect() };
-        format!("at {same}\n   got {}\n  Node {}", part(got), part(want))
     }
 
     #[test]

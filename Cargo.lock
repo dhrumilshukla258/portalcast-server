@@ -546,6 +546,7 @@ dependencies = [
  "httpdate",
  "hyper",
  "hyper-util",
+ "portalcast-base",
  "regex",
  "ring",
  "rusqlite",
@@ -558,6 +559,14 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "url",
+]
+
+[[package]]
+name = "portalcast-base"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde_json",
 ]
 
 [[package]]

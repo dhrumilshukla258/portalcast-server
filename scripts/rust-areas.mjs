@@ -1,5 +1,7 @@
 // Which code each test of the Rust server can reach, read from the sources. rust-check.mjs runs the tests of an
-// area (a module of rust/src/main.rs) again when anything they reach has changed.
+// area (a module of the program, rust/src/main.rs, or of a crate, rust/crates/*/src/lib.rs) again when anything they
+// reach has changed. A module's name is its own in all crates, and a crate brings the modules it uses into its root, so
+// `crate::time` is the same area wherever it is written.
 //
 // The code is cut into its items (a function, a type, a constant). An item reaches what it names, what that names,
 // and so on; a type reaches every `impl` for it, wherever that stands. What cannot be told apart counts as
@@ -11,10 +13,12 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-const SRC = "rust/src";
+const CRATES = "rust/crates";
 const CASES = "rust/tests/cases";
-/** What every test depends on, beside the crate's own attributes in main.rs. */
+/** What every test depends on, beside the attributes in the roots of the crates. */
 const COMMON = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/rust-areas.mjs", "scripts/rust-check.mjs"];
+/** How tests find their case files. */
+const FINDS_CASES = /\bCARGO_MANIFEST_DIR\b|\btesting\s*::\s*cases\b/;
 /** The end-to-end tests (rust/tests/front.rs) run the program itself, so they reach all it can do. */
 export const WHOLE = "front (end to end)";
 
@@ -166,6 +170,7 @@ export function readAreas() {
       for (const s of strings) if (s.at >= from && s.at < to) n.strings.push(s.text);
       return n;
     };
+    const isRoot = roots.includes(area);
     for (const item of isTest ? [{ from: 0, to: code.length, whole: true }] : itemsOf(code)) {
       const text = code.slice(item.from, item.to);
       if (item.whole || (item.keyword === "mod" && /\bcfg\s*\(\s*(?:all\s*\(\s*)?test\b/.test(item.attributes))) {
@@ -173,7 +178,7 @@ export function readAreas() {
         for (const [name, paths] of importsOf(text)) scope.testImports.set(name, [...(scope.testImports.get(name) ?? []), ...paths]);
       } else {
         for (const [name, paths] of importsOf(text)) scope.imports.set(name, [...(scope.imports.get(name) ?? []), ...paths]);
-        if (item.keyword === "use") continue;
+        if (item.keyword === "use" || (isRoot && isModule(code, item))) continue;
         const named = item.name && !item.keyword.endsWith("!") && item.keyword !== "impl" && item.keyword !== "?" && item.name !== "_";
         const id = named ? `${area}::${item.name}` : item.keyword === "impl" ? `${area}::impl@${item.at}` : `${area}::*`;
         put(id, item.from, item.to);
@@ -185,20 +190,47 @@ export function readAreas() {
           scope.impls.push({ id, target: forType?.[1] ?? head.replace(/^.*?\bimpl\b/s, ""), trait: forType ? head.slice(0, forType.index) : "" });
         }
       }
+      if (isRoot) continue;
       // `mod x;` in here: another file of this area. Its name is a string, so it is read from `strings`.
       for (const m of text.matchAll(/((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?\bmod\s+(\w+)\s*;/g)) {
         const at = item.from + m.index;
         const named = /#\[path\b/.test(m[1]) && strings.find((s) => s.at >= at && s.at < at + m[0].length && s.text.endsWith(".rs"));
-        load(area, `${SRC}/${named ? named.text : `${path.basename(file, ".rs")}/${m[2]}.rs`}`, isTest || /\bcfg\s*\(\s*(?:all\s*\(\s*)?test\b/.test(m[1]));
+        load(area, `${path.posix.dirname(file)}/${named ? named.text : `${path.basename(file, ".rs")}/${m[2]}.rs`}`, isTest || /\bcfg\s*\(\s*(?:all\s*\(\s*)?test\b/.test(m[1]));
       }
     }
   };
 
-  const main = lex(read(`${SRC}/main.rs`));
+  const crates = fs.existsSync(CRATES) ? fs.readdirSync(CRATES).filter((f) => fs.existsSync(`${CRATES}/${f}/src/lib.rs`)).sort() : [];
+  const modules = [];
+  const crateOf = new Map();
+  const roots = []; // the area of what stands in a crate's root itself: "base (root)"
+  const rests = []; // attributes of whole crates
+  const emptyScope = () => ({ items: new Map(), traits: new Set(), impls: [], imports: new Map(), testImports: new Map() });
+  const isModule = (code, i) => i.keyword === "mod" && code[i.to - 1] === ";";
+  const main = lex(read("rust/src/main.rs"));
   const mainItems = itemsOf(main.code);
-  const modules = mainItems.filter((i) => i.keyword === "mod" && main.code[i.to - 1] === ";").map((i) => i.name);
-  for (const area of ["main", ...modules]) areas.set(area, { items: new Map(), traits: new Set(), impls: [], imports: new Map(), testImports: new Map() });
-  for (const area of modules) load(area, `${SRC}/${area}.rs`, false);
+  areas.set("main", emptyScope());
+  const loads = [];
+  const root = (name, file, { code }, items) => {
+    rests.push(...(code.match(/#!\[[^\]]*\]/g) ?? []));
+    for (const i of items.filter((x) => isModule(code, x))) {
+      if (areas.has(i.name)) throw new Error(`two modules are named ${i.name}`);
+      modules.push(i.name);
+      crateOf.set(i.name, name);
+      areas.set(i.name, emptyScope());
+      loads.push([i.name, `${path.posix.dirname(file)}/${i.name}.rs`]);
+    }
+  };
+  root("portalcast", "rust/src/main.rs", main, mainItems);
+  for (const c of crates) {
+    const file = `${CRATES}/${c}/src/lib.rs`;
+    const lib = lex(read(file));
+    root(c, file, lib, itemsOf(lib.code));
+    areas.set(`${c} (root)`, emptyScope());
+    roots.push(`${c} (root)`);
+    loads.push([`${c} (root)`, file]);
+  }
+  for (const [area, file] of loads) load(area, file, false);
   const mainFn = mainItems.find((i) => i.keyword === "fn" && i.name === "main");
   node("main::main", "main").text = main.code.slice(mainFn.from, mainFn.to);
   areas.get("main").items.set("main", "main::main");
@@ -211,18 +243,19 @@ export function readAreas() {
     const scope = areas.get(area);
     if (depth > 8) return whole(area);
     let [first, ...rest] = steps;
+    if (/^portalcast_\w+$/.test(first)) first = "crate";
     if (first === "self") return rest.length ? resolve(area, rest, inTests, depth + 1) : [];
     if (first === "crate" || first === "super") {
       while (rest[0] === "super") rest = rest.slice(1);
       if (rest[0] === "*") return first === "super" && inTests ? [] : modules.flatMap(whole);
       if (first === "super" && rest.length && !areas.has(rest[0])) return resolve(area, rest, inTests, depth + 1); // from an inline module
-      if (!areas.has(rest[0])) return [];
+      if (!areas.has(rest[0])) return roots.flatMap((r) => (areas.get(r).items.has(rest[0]) ? [areas.get(r).items.get(rest[0])] : [])); // a crate's root
       if (rest.length === 1) return []; // the module itself: what is taken from it says more
       return inArea(rest[0], rest.slice(1), depth);
     }
     const paths = [...(inTests ? (scope.testImports.get(first) ?? []) : []), ...(scope.imports.get(first) ?? [])];
     if (scope.items.has(first)) return [scope.items.get(first)];
-    return paths.filter((p) => p[0] !== first || p.length > 1).flatMap((p) => (["crate", "super", "self"].includes(p[0]) || scope.items.has(p[0]) || scope.imports.has(p[0]) ? resolve(area, [...p, ...rest], inTests, depth + 1) : []));
+    return paths.filter((p) => p[0] !== first || p.length > 1).flatMap((p) => (["crate", "super", "self"].includes(p[0]) || /^portalcast_/.test(p[0]) || scope.items.has(p[0]) || scope.imports.has(p[0]) ? resolve(area, [...p, ...rest], inTests, depth + 1) : []));
   };
   const inArea = (area, steps, depth) => {
     const scope = areas.get(area);
@@ -275,12 +308,12 @@ export function readAreas() {
       if (/\{\w*\}/.test(w) && w.replace(/\{\w*\}/g, "").length > 5) patterns.push([new RegExp(`^${w.split(/\{\w*\}/).map((x) => x.replaceAll(".", "\\.")).join(".*")}$`), id]);
     }
   }
-  const finders = [...nodes].filter(([, n]) => n.strings.includes("CARGO_MANIFEST_DIR")).map(([id]) => id);
+  const finders = [...nodes].filter(([, n]) => FINDS_CASES.test(n.text) || n.strings.includes("CARGO_MANIFEST_DIR")).map(([id]) => id);
   const unclaimed = [];
   const data = [...filesUnder("rust/schema"), ...filesUnder(CASES), ...fs.readdirSync("rust/tests").map((f) => `rust/tests/${f}`).filter((f) => /\.(m?js|json|txt)$/.test(f)),
-    ...fs.readdirSync(SRC).filter((f) => !f.endsWith(".rs")).map((f) => `${SRC}/${f}`)].filter((f) => !/\/gen-[^/]*\.ts$/.test(f));
+    ...["rust/src", ...crates.map((c) => `${CRATES}/${c}/src`)].flatMap((d) => fs.readdirSync(d).filter((f) => !f.endsWith(".rs")).map((f) => `${d}/${f}`))].filter((f) => !/\/gen-[^/]*\.ts$/.test(f));
   for (const file of data.sort()) {
-    const steps = file.replace(/^rust\/(?:tests\/cases|tests|schema|src)\//, "").split("/");
+    const steps = file.replace(/^rust\/(?:tests\/cases|tests|schema|src|crates\/\w+\/src)\//, "").split("/");
     const owners = new Set(steps.flatMap((s) => [...(byWord.get(s) ?? []), ...(byWord.get(s.replace(/\.\w+$/, "")) ?? []), ...patterns.filter(([r]) => r.test(s)).map(([, id]) => id)]));
     if (owners.size === 0) unclaimed.push(file);
     for (const id of owners.size ? owners : finders) nodes.get(id).files.push(file);
@@ -291,9 +324,7 @@ export function readAreas() {
     if (!fileDigests.has(file)) fileDigests.set(file, digest(fs.readFileSync(file)));
     return fileDigests.get(file);
   };
-  const rest = mainItems.filter((i) => i !== mainFn && !(i.keyword === "mod" && main.code[i.to - 1] === ";")).map((i) => main.code.slice(i.from, i.to));
-  const attributes = main.code.match(/#!\[[^\]]*\]/g) ?? [];
-  const common = digest([...attributes, ...rest, ...COMMON.map(digestOf)].join("\n"));
+  const common = digest([...rests, ...[...COMMON, ...crates.map((c) => `${CRATES}/${c}/Cargo.toml`)].map(digestOf)].join("\n"));
   const own = new Map([...nodes].map(([id, n]) => [id, digest([n.text.replace(/\s+/g, " "), ...n.strings, ...n.files.map((f) => `${f} ${digestOf(f)}`)].join("\n"))]));
 
   const reach = (id) => {
@@ -303,7 +334,7 @@ export function readAreas() {
   };
   // Without the names: a moved item is the same code (`impl`s are named by their place).
   const keyOf = (id) => digest([common, ...[...reach(id)].map((n) => own.get(n)).sort()].join("\n"));
-  return { modules, nodes, areas, unclaimed, reach, keyOf };
+  return { modules, crateOf, nodes, areas, unclaimed, reach, keyOf };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
