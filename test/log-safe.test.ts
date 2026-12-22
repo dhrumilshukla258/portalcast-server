@@ -33,9 +33,13 @@ test("the worst texts take no time, and what is cut off shows no half of a secre
   for (const piece of ["a://',", "a://", "a://@", "a@", "a:", "a:b@", "aaaaaaaa", "pass", "key ", "pass=\\", "\\", '"', 'token="', "%25", "a%253a", "a%3a%2f%2f'", "bearer ", "authorization:", "password[", "a://b:c ", "'<>", '["token",', "/live/a/", "/live/", "<password>", "<a", "<pass "]) {
     for (const size of [100_000, 3900]) {
       const text = piece.repeat(size / piece.length);
-      const started = performance.now();
-      withoutAddresses(text);
-      const took = performance.now() - started;
+      // The quickest of five: a busy machine holds one up, a rule that takes the square of the length all of them.
+      let took = Infinity;
+      for (let turn = 0; turn < 5 && took >= 20; turn++) {
+        const started = performance.now();
+        withoutAddresses(text);
+        took = Math.min(took, performance.now() - started);
+      }
       assert.ok(took < 20, `${piece}: ${took} ms`);
     }
   }
