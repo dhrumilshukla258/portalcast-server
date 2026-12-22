@@ -8,7 +8,7 @@
 //   - it stops within eight seconds, even while a portal lets it wait for a sign-in.
 //
 // Run: node --test rust/tests/both/two-processes.test.mjs   (after `cargo build` and `npm run build`)
-// PORTALCAST_BINARY: another program than target/debug/portalcast.
+// PORTALCAST_BINARY: another program than the one cargo built.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -21,7 +21,7 @@ import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
-const BINARY = process.env.PORTALCAST_BINARY ?? path.join(ROOT, "target/debug/portalcast");
+const BINARY = process.env.PORTALCAST_BINARY ?? path.join(process.env.CARGO_TARGET_DIR ?? path.join(ROOT, "target"), "debug/portalcast");
 const NODE_ENTRY = path.join(ROOT, "dist/server.js");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -91,7 +91,7 @@ async function portal(name) {
 }
 
 // ---- the server --------------------------------------------------------------------------------
-const folder = fs.mkdtempSync(path.join(os.tmpdir(), "pc-both-"));
+const folder = fs.mkdtempSync(path.join(fs.existsSync("/dev/shm") ? "/dev/shm" : os.tmpdir(), "pc-both-"));
 fs.mkdirSync(path.join(folder, "public"));
 fs.writeFileSync(path.join(folder, "public/index.html"), "<!doctype html>");
 fs.mkdirSync(path.join(folder, "data"));
@@ -121,12 +121,12 @@ async function start() {
   // In the folder: no .env file of a developer's is read.
   const child = spawn(BINARY, [], { cwd: folder, env, stdio: ["ignore", log, log] });
   fs.closeSync(log);
-  const ended = new Promise((r) => child.on("exit", (code, signal) => r({ code, signal })));
+  const ended = new Promise((r) => child.on("exit", (code, signal) => r({ code, signal })).on("error", (error) => r({ error })));
   let isUp = true;
   void ended.then(() => { isUp = false; });
   server = { child, ended, base: `http://127.0.0.1:${port}` };
   await until("the server", async () => {
-    if (!isUp) throw new Error("the server ended while it started");
+    if (!isUp) throw new Error(`the server ended while it started: ${JSON.stringify(await ended)}`);
     return fetch(`${server.base}/api/health`).then((r) => r.ok, () => false);
   }, 60_000);
 }
