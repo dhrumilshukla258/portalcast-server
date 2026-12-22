@@ -13,7 +13,8 @@
 //! - Provider answers are asked for again as Node does (streaming/httpClient.ts): after 1, 2, 4 s when there
 //!   was none, after 10-30 s for a 429, never after a timeout or a refused address. Nothing is held
 //!   meanwhile, and the wait ends when the app leaves.
-//! - At most MAX_PLAYLIST of an answer is read; Node takes over past that.
+//! - At most MAX_PLAYLIST of an answer is read. What is longer is a stream without an end, not a
+//!   playlist, and fails here: Node would hold all of it.
 
 use crate::body::Body;
 use crate::hapi_bytes::{self, Made, Payload};
@@ -192,6 +193,8 @@ fn random() -> f64 {
 pub(crate) enum Read {
     Whole(Vec<u8>),
     Cut,
+    /// More than the most that was asked for.
+    Large,
     Node(&'static str),
 }
 
@@ -210,7 +213,7 @@ pub(crate) async fn read(got: Got, most: usize) -> Read {
         };
         if let Ok(data) = frame.into_data() {
             if bytes.len() + data.len() > most {
-                return Read::Node("large");
+                return Read::Large;
             }
             bytes.extend_from_slice(&data);
         }
@@ -234,9 +237,10 @@ pub(crate) async fn read(got: Got, most: usize) -> Read {
             // br, zstd and the odd ones: Node knows them.
             _ => return None,
         };
-        (read.is_ok() && out.len() <= most).then_some(out)
+        read.is_ok().then_some(out)
     });
     match unpacked.await.ok().flatten() {
+        Some(bytes) if bytes.len() > most => Read::Large,
         Some(bytes) => Read::Whole(bytes),
         None => Read::Node("encoding"),
     }
@@ -312,13 +316,18 @@ pub(crate) async fn answer(
             return Ok(play.failed(Some(status.as_u16()), "stream has been aborted", &reason));
         }
         // An error is answered by its status alone.
-        Read::Node(_) if status.as_u16() >= 400 => Vec::new(),
+        Read::Node(_) | Read::Large if status.as_u16() >= 400 => Vec::new(),
+        Read::Large => {
+            const LARGE: &str = "larger than any playlist";
+            play.say(lines);
+            return Ok(play.failed(Some(status.as_u16()), LARGE, LARGE));
+        }
         Read::Node(why) => {
             relays.leave(play, why);
             return Err(why);
         }
     };
-    relays.reads_well(&play.url);
+    relays.reads_well(&play.url, play.used_as);
     if status.is_redirection() {
         return Err("status");
     }

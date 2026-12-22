@@ -174,6 +174,8 @@ const scenarios: Scenario[] = [
   { name: "the channel: this machine", provider: xtream, cmd: "http://127.0.0.1:3000/7.m3u8", pages: {}, steps: [S("asked", live())] },
   { name: "the channel: not http", provider: m3u, cmd: "rtmp://cdn.invalid/7", pages: {}, steps: [S("asked", live(), { left: true })] },
   one("404", { status: 404, headers: H(["Content-Type", "text/html"]), text: "gone" }), one("no type", { n: 50 }), one("nothing in it", { headers: H(TS), n: 0 }), one("429", { status: 429, text: "slow" }), one("cut", { headers: H(TS), n: 900, frame: "cut" }), one("in chunks", { headers: H(TS), n: 40000, frame: "chunked" }),
+  one("a part of one that is gone", { status: 404, headers: H(["Content-Type", "text/html"]), text: "gone" }, { headers: { range: "bytes=0-9" } }),
+  first("numbered by microseconds", media(1_797_000_000_000_000, 2)), first("numbered past what JavaScript counts", media(9_007_199_254_740_992, 1), { left: true }),
   one("moved", away("http://cdn.invalid/s.ts")), one("octet-stream, gzip accepted", { headers: H(["Content-Type", "application/octet-stream"]), n: 3000 }, { headers: GZ, identity: true }),
   { name: "a segment: nobody there", provider: xtream, cmd: C, pages: { [c]: list("#EXTM3U\nhttp://dead.invalid/1.ts\n") }, steps: [S("the channel", live()), S("the segment", "/player/LINK0.ts")] },
 ];

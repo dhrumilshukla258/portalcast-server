@@ -652,3 +652,8 @@ and a segment is fetched once for all viewers (60 s, 500 segments, 128 MB; Node 
 Recorded: 33 channels, 115 requests in sequence (gen-live.ts). Kept as Node does it: the first request
 reads the master twice, and a segment's error page is sent as a 200. The relays' requests now reach
 Node's outbound counts and portal check too (missing in 95f4ef8). Stalker portals follow.
+
+Live, after an independent review (kiln 1585 and 1586 had passed): what one channel answers no longer
+sends the provider's other channels to Node, a failure is shared by everyone who waited for it, "Now
+watching" keeps the channel's name, segments number up to 2^53-1, a reused number with another address
+is fetched again, a failed range is not cached (Node too), and segments on their way hold 128 MB at most.

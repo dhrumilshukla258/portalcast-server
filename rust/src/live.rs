@@ -30,7 +30,7 @@ use crate::stream_events::refusal;
 use crate::stream_playlist::{
     AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, Trouble, ask, links, read, rewrite_tag,
 };
-use crate::stream_relay::{Answered, CODINGS, Ctx, Lost, PLAYER, Relays, logged};
+use crate::stream_relay::{Answered, CODINGS, Ctx, Lost, PLAYER, Relays, Use, logged};
 use crate::stream_tokens::{Entry, Found, ItemType, Meta, Own, RequestLine, Token, network_of};
 use crate::time::now_ms;
 use crate::upstream::Failed;
@@ -46,6 +46,8 @@ use url::Url;
 
 /// A channel nobody asked for this long is forgotten.
 const KEEP: Duration = Duration::from_secs(600);
+/// How long a channel that Node reads better is left to it.
+const LEFT_FOR: Duration = Duration::from_secs(600);
 /// Channels held before the old ones are looked for.
 const MANY: usize = 64;
 /// A segment larger than this is passed on, not held.
@@ -72,6 +74,11 @@ pub fn is_asked(method: &Method, path: &str) -> bool {
 struct Slot {
     filling: tokio::sync::Mutex<()>,
     held: Mutex<Option<(Channel, Instant)>>,
+    /// How often reading the master failed, and how last.
+    failed: Mutex<(u64, Option<Wrong>)>,
+    /// Since when it is Node's, and whether that is sure: one answer that is not HTTP may be an
+    /// accident, two in a row are not. Only this channel: the provider's others go on here.
+    left: Mutex<Option<(Instant, bool)>>,
 }
 
 impl Slot {
@@ -88,6 +95,27 @@ impl Slot {
             .map(|(channel, _)| look(channel))
     }
 
+    fn is_left(&self) -> bool {
+        locked(&self.left).is_some_and(|(since, is_sure)| is_sure && since.elapsed() < LEFT_FOR)
+    }
+
+    /// Remembers that the channel is Node's, unless that passes by itself or is about its host.
+    fn leave(&self, why: &str) {
+        if matches!(why, "busy" | "address" | "tls") {
+            return;
+        }
+        let mut left = locked(&self.left);
+        let is_second = left.is_some_and(|(since, _)| since.elapsed() < LEFT_FOR);
+        *left = Some((Instant::now(), why != "http" || is_second));
+    }
+
+    fn reads_well(&self) {
+        let mut left = locked(&self.left);
+        if left.is_some_and(|(_, is_sure)| !is_sure) {
+            *left = None;
+        }
+    }
+
     fn used(&self) {
         if let Some((_, since)) = locked(&self.held).as_mut() {
             *since = Instant::now();
@@ -102,6 +130,7 @@ pub struct Live {
 }
 
 /// Why there is no playlist, or no segment.
+#[derive(Clone)]
 enum Wrong {
     /// Left to Node.
     Node(&'static str),
@@ -232,11 +261,14 @@ impl Live {
             relays,
             ctx,
             token,
-            master: relays.address_of(cmd)?,
+            master: relays.address_of(cmd, |_| Use::Live)?,
             cmd,
             entry,
             started,
         };
+        if locked(&self.slots).get(cmd).is_some_and(|s| s.is_left()) {
+            return Err("odd_channel");
+        }
         ctx.events.touch("live", ctx.peer, cmd, &play.entry);
         let answered = match segment {
             Some((seq, list)) => self.segment(&play, seq, list).await,
@@ -258,19 +290,36 @@ impl Live {
             return slot.clone();
         }
         if slots.len() >= MANY {
-            slots.retain(|_, slot| Arc::strong_count(slot) > 1 || slot.is_known());
+            slots
+                .retain(|_, slot| Arc::strong_count(slot) > 1 || slot.is_known() || slot.is_left());
         }
         let slot: Arc<Slot> = Arc::default();
         slots.insert(cmd.to_string(), slot.clone());
         slot
     }
 
-    /// populateCache, for one request at a time.
+    /// populateCache, for one request at a time. Its failure is that of all who waited for it.
     async fn fill(&self, play: &Play<'_>, slot: &Slot) -> Result<(), Wrong> {
+        let before = locked(&slot.failed).0;
         let _one = slot.filling.lock().await;
         if slot.is_known() {
             return Ok(());
         }
+        let (count, last) = locked(&slot.failed).clone();
+        if let Some(wrong) = last.filter(|_| count != before) {
+            return Err(wrong);
+        }
+        let filled = self.read_master(play, slot).await;
+        if let Err(wrong) = &filled {
+            if let Wrong::Node(why) = wrong {
+                slot.leave(why);
+            }
+            *locked(&slot.failed) = (count + 1, Some(wrong.clone()));
+        }
+        filled
+    }
+
+    async fn read_master(&self, play: &Play<'_>, slot: &Slot) -> Result<(), Wrong> {
         let master = play.fetch(&play.master).await?;
         if master.status.as_u16() >= 400 {
             return Err(Wrong::First(master.status.as_u16()));
@@ -345,11 +394,28 @@ impl Live {
         plays: bool,
         asked: Option<&str>,
     ) -> Result<String, Wrong> {
-        const GONE: &str = "the channel is gone";
         let slot = self.slot(play.cmd);
         if !slot.is_known() {
             self.fill(play, &slot).await?;
         }
+        let text = self.read_text(play, &slot, plays, asked).await;
+        match &text {
+            Ok(_) => slot.reads_well(),
+            Err(Wrong::Node(why)) => slot.leave(why),
+            Err(_) => {}
+        }
+        text
+    }
+
+    /// The same for a channel that is known.
+    async fn read_text(
+        &self,
+        play: &Play<'_>,
+        slot: &Slot,
+        plays: bool,
+        asked: Option<&str>,
+    ) -> Result<String, Wrong> {
+        const GONE: &str = "the channel is gone";
         let gone = || Wrong::Failed(GONE.into());
         let name = slot.with(|c| c.allowed(asked).map(String::from));
         let name = name.ok_or_else(gone)?.filter(|n| plays && !n.is_empty());
@@ -468,12 +534,13 @@ impl Live {
     ) -> Result<Made, Wrong> {
         let (relays, ctx) = (play.relays, play.ctx);
         // Checked again: a playlist may lead anywhere.
-        let address = &relays.address_of(address.as_str()).map_err(Wrong::Node)?;
+        let address = relays.address_of(address.as_str(), |_| Use::Segment);
+        let address = &address.map_err(Wrong::Node)?;
         let range = ctx.request.headers.get(header::RANGE);
         if range.is_none_or(HeaderValue::is_empty) {
             let key = segment_key(play.cmd, seq, list);
-            let fetch = || play.fetch_segment(address);
-            if let Some(segment) = self.segments.get(&key, fetch).await {
+            let fetch = || play.fetch_segment(address, &self.segments);
+            if let Some(segment) = self.segments.get(&key, address.path(), fetch).await {
                 return Ok(whole(segment));
             }
         }
@@ -481,11 +548,13 @@ impl Live {
         let asked = relays.follow(ctx, Method::GET, address, &headers, ctx.limit());
         let got = match tokio::time::timeout(ctx.limit(), asked).await {
             Ok(Ok((got, _))) => got,
-            Ok(Err(lost)) => return Err(play.lost(lost, address)),
-            Err(_) => {
-                let lost = Lost::Failed(Failed::Timeout("first byte"));
-                return Err(play.lost(lost, address));
+            Ok(Err(lost)) => {
+                if let Some(why) = lost.for_node() {
+                    relays.leave_host(address, Use::Segment, why);
+                }
+                return Err(play.lost(lost));
             }
+            Err(_) => return Err(play.lost(Lost::Failed(Failed::Timeout("first byte")))),
         };
         let status = got.status;
         relays.count_live(
@@ -495,14 +564,22 @@ impl Live {
         if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(Wrong::TooMany);
         }
-        let mut made = relays.pass_on(address, got, None).map_err(Wrong::Node)?;
+        let made = relays.pass_on(address, Use::Segment, got, None);
+        let mut made = made.map_err(Wrong::Node)?;
         for name in [
             header::ACCESS_CONTROL_ALLOW_METHODS,
             header::ACCESS_CONTROL_ALLOW_HEADERS,
         ] {
             made.headers.remove(name);
         }
-        let cache = HeaderValue::from_static(SEGMENT_CACHE);
+        // A failure is not the segment.
+        let is_segment = status.as_u16() < 400;
+        let cache = if is_segment {
+            SEGMENT_CACHE
+        } else {
+            "no-store"
+        };
+        let cache = HeaderValue::from_static(cache);
         made.headers.insert(header::CACHE_CONTROL, cache);
         Ok(made)
     }
@@ -550,16 +627,19 @@ impl Play<'_> {
         logged(self.ctx, self.started, response)
     }
 
-    /// Leaves the request to Node, and those for `address`'s host for a while.
-    fn for_node(&self, why: &'static str, address: &Url) -> Wrong {
-        self.relays.leave_host(address, why);
+    /// Leaves the request to Node. TLS is about the host, so its other channels go too; the rest is
+    /// remembered for this channel (`Slot::leave`).
+    fn for_node(&self, why: &'static str) -> Wrong {
+        if why == "tls" {
+            self.relays.leave_host(&self.master, Use::Live, why);
+        }
         Wrong::Node(why)
     }
 
-    /// A request to `address` that got no answer.
-    fn lost(&self, lost: Lost, address: &Url) -> Wrong {
+    /// A request that got no answer.
+    fn lost(&self, lost: Lost) -> Wrong {
         if let Some(why) = lost.for_node() {
-            return self.for_node(why, address);
+            return Wrong::Node(why);
         }
         self.relays.count_live(false, None);
         Wrong::Failed(lost.to_string())
@@ -576,12 +656,12 @@ impl Play<'_> {
         let limit = ctx.limit();
         let (got, from) = match ask(relays, ctx, url, Method::GET, &headers, limit).await {
             Ok(found) => found,
-            Err(Trouble::Node(why)) => return Err(self.for_node(why, &self.master)),
+            Err(Trouble::Node(why)) => return Err(self.for_node(why)),
             Err(Trouble::TooMany) => {
                 relays.count_live(false, Some(429));
                 return Err(Wrong::TooMany);
             }
-            Err(Trouble::Lost(lost)) => return Err(self.lost(lost, &self.master)),
+            Err(Trouble::Lost(lost)) => return Err(self.lost(lost)),
         };
         let status = got.status;
         let bytes = match read(got, MAX_PLAYLIST).await {
@@ -591,16 +671,18 @@ impl Play<'_> {
                 return Err(Wrong::Failed(format!("HTTP {}", status.as_u16())));
             }
             // An error is known by its status alone.
-            Read::Node(_) if status.as_u16() >= 400 => Vec::new(),
-            Read::Node(why) => return Err(self.for_node(why, &self.master)),
+            Read::Node(_) | Read::Large if status.as_u16() >= 400 => Vec::new(),
+            // A stream without an end, not a playlist: Node would hold all of it.
+            Read::Large => {
+                relays.count_live(false, Some(status.as_u16()));
+                return Err(Wrong::Failed("larger than any playlist".into()));
+            }
+            Read::Node(why) => return Err(Wrong::Node(why)),
         };
-        if *url == self.master {
-            relays.reads_well(url);
-        }
         relays.count_live(true, Some(status.as_u16()));
         let text = String::from_utf8_lossy(&bytes);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
-        let text = as_axios_reads(text).ok_or_else(|| self.for_node("json", &self.master))?;
+        let text = as_axios_reads(text).ok_or(Wrong::Node("json"))?;
         Ok(Text { status, text, from })
     }
 
@@ -627,8 +709,9 @@ impl Play<'_> {
 
     /// fetchSegmentBuffer: the segment whole, whatever its status but 429. None: it is tried again as
     /// a stream.
-    async fn fetch_segment(&self, address: &Url) -> Option<Segment> {
+    async fn fetch_segment(&self, address: &Url, segments: &Segments) -> Option<Segment> {
         let (relays, ctx) = (self.relays, self.ctx);
+        let mut room = segments.room().await?;
         let headers = self.segment_headers();
         let asked = relays.follow(ctx, Method::GET, address, &headers, ctx.limit());
         let Ok(Ok((got, _))) = tokio::time::timeout(ctx.limit(), asked).await else {
@@ -636,9 +719,21 @@ impl Play<'_> {
             return None;
         };
         let status = got.status.as_u16();
+        let length = got.headers.get(header::CONTENT_LENGTH);
+        let length = length.and_then(|v| v.to_str().ok()?.parse::<usize>().ok());
+        // One too large, or without room now, is asked for again and passed on.
+        let most = if length.is_some_and(|n| n > MAX_SEGMENT) {
+            None
+        } else {
+            room.fit(length).await
+        };
+        let Some(most) = most else {
+            relays.count_live(status != 429, Some(status));
+            return None;
+        };
         let kind = got.headers.get(header::CONTENT_TYPE).cloned();
         let kind = kind.filter(|k| !k.is_empty());
-        let bytes = match read(got, MAX_SEGMENT).await {
+        let bytes = match read(got, most).await {
             Read::Whole(bytes) if status != 429 => bytes,
             _ => {
                 relays.count_live(false, Some(status));
@@ -1035,6 +1130,110 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    /// Asks for each channel once, all at the same time: the statuses, or why it is Node's.
+    async fn asked_at_once(
+        live: &Live,
+        setup: &crate::stream_relay::tests::Setup,
+        channels: &[&str],
+    ) -> Vec<Result<u16, &'static str>> {
+        let (tokens, events) = (StreamTokens::default(), StreamEvents::default());
+        let access_log: Arc<AccessLog> = Arc::default();
+        let (method, headers) = (Method::GET, HeaderMap::new());
+        let queries: Vec<String> = channels
+            .iter()
+            .map(|cmd| {
+                let (meta, own) = (Arc::default(), Own::default());
+                let token = tokens.mint(cmd, "v", None, &meta, own, now_ms());
+                format!("t={}", token.hex())
+            })
+            .collect();
+        let ctxs: Vec<Ctx<'_>> = queries
+            .iter()
+            .map(|query| Ctx {
+                request: api::Asked {
+                    method: &method,
+                    headers: &headers,
+                    secure: false,
+                },
+                path: "/live.m3u8",
+                query: Some(query),
+                peer: "127.0.0.1",
+                ip: "127.0.0.1",
+                agent: None,
+                stamp: None,
+                facts: &setup.facts,
+                direct_links: true,
+                home_network: true,
+                retries: 3,
+                timeout: Duration::from_secs(5),
+                tokens: &tokens,
+                events: &events,
+                access_log: &access_log,
+            })
+            .collect();
+        // Polled in turn on this thread, so each has started before the first answer comes.
+        let mut asks: Vec<_> = ctxs
+            .iter()
+            .map(|ctx| Box::pin(live.answer(&setup.relays, ctx, false)))
+            .collect();
+        let mut out: Vec<Option<Result<u16, &'static str>>> = vec![None; asks.len()];
+        std::future::poll_fn(|cx| {
+            for (ask, out) in asks.iter_mut().zip(&mut out) {
+                if out.is_none()
+                    && let std::task::Poll::Ready(got) = ask.as_mut().poll(cx)
+                {
+                    *out = Some(got.map(|a| a.response.status().as_u16()));
+                }
+            }
+            if out.iter().all(Option::is_some) {
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
+            }
+        })
+        .await;
+        out.into_iter().flatten().collect()
+    }
+
+    #[tokio::test]
+    async fn one_channel_does_not_move_the_others() {
+        let all = recorded();
+        let setup = set_up(&all, &all["scenarios"][0]["head"]).await;
+        *setup.provider.pages.lock().unwrap() = json!({
+            "tv.invalid/ok.m3u8": { "text": "#EXTM3U\na.ts\n" },
+            "tv.invalid/dead.m3u8": { "text": "7" },
+            "tv.invalid/endless.m3u8": { "n": MAX_PLAYLIST + 1 },
+        });
+        let live = Live::default();
+        let channel = |name: &str| format!("http://tv.invalid/{name}.m3u8");
+        let (ok, dead, endless) = (channel("ok"), channel("dead"), channel("endless"));
+        let first = asked_at_once(&live, &setup, &[&ok, &dead]).await;
+        assert_eq!(first, [Ok(200), Err("json")]);
+        let film = Url::parse("http://tv.invalid/film.m3u8").unwrap();
+        setup.relays.leave_host(&film, Use::Film, "encoding");
+        // An endless stream fails here: Node would hold all of it.
+        let then = asked_at_once(&live, &setup, &[&ok, &dead, &endless]).await;
+        assert_eq!(then, [Ok(200), Err("odd_channel"), Ok(500)]);
+        let last = asked_at_once(&live, &setup, &[&endless]).await;
+        assert_eq!(last, [Ok(500)], "nor is it left later");
+    }
+
+    #[tokio::test]
+    async fn who_waits_for_a_channel_shares_its_failure() {
+        let all = recorded();
+        let setup = set_up(&all, &all["scenarios"][0]["head"]).await;
+        *setup.provider.pages.lock().unwrap() = json!({ "tv.invalid/x": { "status": 503 } });
+        let live = Live::default();
+        let cmd = "http://tv.invalid/x";
+        let got = asked_at_once(&live, &setup, &[cmd; 5]).await;
+        assert_eq!(got, [Ok(503); 5]);
+        let asked = || setup.provider.asked.lock().unwrap().len();
+        assert_eq!(asked(), 1);
+        // Who comes later asks again.
+        assert_eq!(asked_at_once(&live, &setup, &[cmd]).await, [Ok(503)]);
+        assert_eq!(asked(), 2);
     }
 
     #[test]

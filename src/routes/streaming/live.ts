@@ -461,8 +461,8 @@ async function servePlayerSegment(request: any, h: any) {
           // Safe to cache aggressively: the token (and therefore this exact
           // URL) is stable per (resource, userLabel) via mintOrReuseStreamToken
           // and maps to one specific, immutable segment — it's never rewritten
-          // to point at different bytes later.
-          .header("Cache-Control", "public, max-age=30");
+          // to point at different bytes later. A failure is not the segment.
+          .header("Cache-Control", streamResponse.status < 400 ? "public, max-age=30" : "no-store");
 
         ["content-length", "accept-ranges", "content-range"].forEach(
           (header) => {

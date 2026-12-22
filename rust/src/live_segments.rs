@@ -5,7 +5,10 @@
 //!   one waiting starts it again, and when nobody waits it ends at once, with its connection.
 //! - **At most `MAX_BYTES` are kept** (Node counts only segments, 500 of them); the oldest go first. What
 //!   is being sent stays until it is sent, whether kept or not.
-//! - A failure is not kept.
+//! - **At most `FETCHING` are on their way** at once: each takes room before it is asked for. One that
+//!   gets none in time is None here, and is passed on as it arrives, which holds next to nothing.
+//! - A failure is not kept, nor a segment whose number now stands for another address (a provider that
+//!   starts again from 1). Only the path counts: a query can carry a new token each time.
 
 use bytes::Bytes;
 use hyper::header::HeaderValue;
@@ -14,13 +17,54 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore};
 
 const KEEP: Duration = Duration::from_secs(60);
 const SWEEP: Duration = Duration::from_secs(10);
 const MAX_SEGMENTS: usize = 500;
 /// Two minutes of a good channel, or a few seconds of twenty.
 const MAX_BYTES: usize = 128 * 1024 * 1024;
+
+/// The bytes on their way at once, and what one counts for before its length is known.
+const FETCHING: usize = 128 * 1024 * 1024;
+const FIRST_ROOM: usize = 8 * 1024 * 1024;
+const ROOM_WAIT: Duration = Duration::from_secs(3);
+/// What one permit stands for.
+const UNIT: usize = 64 * 1024;
+
+fn units(bytes: usize) -> usize {
+    bytes.div_ceil(UNIT).max(1)
+}
+
+/// Room for a segment on its way, given back when it is dropped.
+pub struct Room {
+    all: Arc<Semaphore>,
+    held: OwnedSemaphorePermit,
+    wait: Duration,
+}
+
+impl Room {
+    async fn take(all: &Arc<Semaphore>, count: usize, wait: Duration) -> Option<Room> {
+        let held = all.clone().acquire_many_owned(u32::try_from(count).ok()?);
+        let held = tokio::time::timeout(wait, held).await.ok()?.ok()?;
+        let all = all.clone();
+        Some(Room { all, held, wait })
+    }
+
+    /// Makes it the room for a segment of this length, or, when that is not known, twice the first
+    /// room. Gives the most the segment may have; None: there is not enough in time.
+    pub async fn fit(&mut self, length: Option<usize>) -> Option<usize> {
+        let most = length.unwrap_or(2 * FIRST_ROOM);
+        let (held, wanted) = (self.held.num_permits(), units(most));
+        if wanted > held {
+            let more = Room::take(&self.all, wanted - held, self.wait).await?;
+            self.held.merge(more.held);
+        } else {
+            drop(self.held.split(held - wanted));
+        }
+        Some(most)
+    }
+}
 
 #[derive(Clone)]
 pub struct Segment {
@@ -30,6 +74,8 @@ pub struct Segment {
 
 struct Slot {
     since: Instant,
+    /// The path of its address.
+    path: String,
     made: Arc<OnceCell<Option<Segment>>>,
 }
 
@@ -46,6 +92,8 @@ pub struct Segments {
     slots: Mutex<HashMap<String, Slot>>,
     sweeping: AtomicBool,
     max_bytes: usize,
+    fetching: Arc<Semaphore>,
+    room_wait: Duration,
 }
 
 impl Default for Segments {
@@ -54,6 +102,8 @@ impl Default for Segments {
             slots: Mutex::default(),
             sweeping: AtomicBool::new(false),
             max_bytes: MAX_BYTES,
+            fetching: Arc::new(Semaphore::new(units(FETCHING))),
+            room_wait: ROOM_WAIT,
         }
     }
 }
@@ -63,12 +113,23 @@ impl Segments {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The segment called `key`, kept or from `fetch`. None: it could not be fetched.
-    pub async fn get<F>(self: &Arc<Self>, key: &str, fetch: impl FnOnce() -> F) -> Option<Segment>
+    /// Room for one more segment on its way. None: there is none in time.
+    pub async fn room(&self) -> Option<Room> {
+        Room::take(&self.fetching, units(FIRST_ROOM), self.room_wait).await
+    }
+
+    /// The segment called `key`, whose address has this path, kept or from `fetch`. None: it could not
+    /// be fetched.
+    pub async fn get<F>(
+        self: &Arc<Self>,
+        key: &str,
+        path: &str,
+        fetch: impl FnOnce() -> F,
+    ) -> Option<Segment>
     where
         F: Future<Output = Option<Segment>>,
     {
-        let made = self.slot(key);
+        let made = self.slot(key, path);
         let segment = made.get_or_init(fetch).await.clone();
         let mut slots = self.slots();
         if segment.is_none() {
@@ -81,9 +142,12 @@ impl Segments {
         segment
     }
 
-    fn slot(self: &Arc<Self>, key: &str) -> Arc<OnceCell<Option<Segment>>> {
+    fn slot(self: &Arc<Self>, key: &str, path: &str) -> Arc<OnceCell<Option<Segment>>> {
         let mut slots = self.slots();
-        if let Some(slot) = slots.get(key).filter(|s| s.since.elapsed() < KEEP) {
+        if let Some(slot) = slots.get(key)
+            && slot.since.elapsed() < KEEP
+            && slot.path == path
+        {
             return slot.made.clone();
         }
         if slots.len() >= MAX_SEGMENTS
@@ -95,6 +159,7 @@ impl Segments {
         let since = Instant::now();
         let slot = Slot {
             since,
+            path: path.to_string(),
             made: made.clone(),
         };
         slots.insert(key.to_string(), slot);
@@ -170,7 +235,7 @@ mod tests {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                     segment(10)
                 };
-                segments.get("a", fetch).await.map(|s| s.bytes.len())
+                segments.get("a", "/a", fetch).await.map(|s| s.bytes.len())
             })
         };
         // The first viewer leaves while the others wait: one of them starts it again.
@@ -194,18 +259,64 @@ mod tests {
             max_bytes: 25,
             ..Segments::default()
         });
-        assert!(segments.get("x", || async { None }).await.is_none());
+        assert!(segments.get("x", "/", || async { None }).await.is_none());
         assert!(segments.slots().is_empty());
         for key in ["a", "b", "c"] {
-            segments.get(key, || async { segment(10) }).await.unwrap();
+            segments
+                .get(key, "/", || async { segment(10) })
+                .await
+                .unwrap();
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
         let mut kept: Vec<String> = segments.slots().keys().cloned().collect();
         kept.sort();
         assert_eq!(kept, ["b", "c"]);
         // One larger than all the room is given, and is the only one left.
-        let large = segments.get("d", || async { segment(30) }).await.unwrap();
+        let large = segments
+            .get("d", "/", || async { segment(30) })
+            .await
+            .unwrap();
         assert_eq!(large.bytes.len(), 30);
         assert_eq!(segments.slots().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_number_used_again_is_another_segment() {
+        let segments: Arc<Segments> = Arc::default();
+        for (path, size, given) in [
+            ("/a/7.ts", 10, 10),
+            ("/a/7.ts", 20, 10),
+            ("/b/7.ts", 20, 20),
+            ("/b/7.ts", 30, 20),
+        ] {
+            let got = segments.get("7", path, || async { segment(size) }).await;
+            assert_eq!(got.unwrap().bytes.len(), given, "{path} {size}");
+        }
+        assert_eq!(segments.slots().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn segments_on_their_way_take_room() {
+        let segments = Segments {
+            fetching: Arc::new(Semaphore::new(3 * units(FIRST_ROOM) + 1)),
+            room_wait: Duration::from_millis(20),
+            ..Segments::default()
+        };
+        let free = || segments.fetching.available_permits();
+        let mut first = segments.room().await.unwrap();
+        assert_eq!(first.fit(Some(1000)).await, Some(1000));
+        assert_eq!(free(), 3 * units(FIRST_ROOM));
+        let mut second = segments.room().await.unwrap();
+        let others = (
+            segments.room().await.unwrap(),
+            segments.room().await.unwrap(),
+        );
+        // Twice the first room is not there beside the others.
+        assert!(second.fit(None).await.is_none());
+        assert!(segments.room().await.is_none());
+        drop(others);
+        assert_eq!(second.fit(Some(FIRST_ROOM + 1)).await, Some(FIRST_ROOM + 1));
+        drop((first, second));
+        assert_eq!(free(), 3 * units(FIRST_ROOM) + 1);
     }
 }

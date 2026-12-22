@@ -177,6 +177,22 @@ struct Outbound {
     live: BTreeMap<(bool, Option<u16>), u64>,
 }
 
+/// What an address is asked for as. What Node reads better is remembered for each apart: a film's
+/// playlist says nothing about a live channel or a segment on the same host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Use {
+    /// Bytes of a film, or a part of a stream.
+    File,
+    /// A film's playlist.
+    Film,
+    /// A live channel's second playlist: remembered by its whole address, so no other channel moves.
+    Nested,
+    /// A live channel's own playlists.
+    Live,
+    /// A live channel's segments.
+    Segment,
+}
+
 /// Whether a request is for one of the two routes; `answer` may still leave it.
 pub fn is_asked(method: &Method, path: &str) -> bool {
     (*method == Method::GET || *method == Method::HEAD)
@@ -190,6 +206,7 @@ pub(crate) struct Play<'a> {
     pub entry: Arc<Entry>,
     /// The entry's resource.
     pub url: Url,
+    pub used_as: Use,
     /// The route's name in Node's log.
     pub route: &'static str,
     started: Instant,
@@ -331,10 +348,12 @@ impl Relays {
     }
 
     /// For Node's `POST /__front/outbound`: `{counts: {<kind>: n}, portalAnsweredAt: ms | null, live:
-    /// [{ok, status: n | null, n}]}` since the last call; None when nothing was asked.
+    /// [{ok, status: n | null, n}]}` since the last call; None when nothing happened.
     pub fn outbound(&self) -> Option<serde_json::Value> {
         let asked = std::mem::take(&mut *self.outbound_so_far());
-        if asked.portal + asked.other == 0 {
+        // What was asked before the last call may have been answered since.
+        let is_quiet = asked.portal + asked.other + asked.portal_answered == 0;
+        if is_quiet && asked.live.is_empty() {
             return None;
         }
         let mut counts = serde_json::Map::new();
@@ -386,7 +405,11 @@ impl Relays {
     }
 
     /// The address a token stands for, when it is one that is asked for here.
-    pub(crate) fn address_of(&self, resource: &str) -> Result<Url, &'static str> {
+    pub(crate) fn address_of(
+        &self,
+        resource: &str,
+        used_as: impl FnOnce(&Url) -> Use,
+    ) -> Result<Url, &'static str> {
         let url = plain(Url::parse(resource).map_err(|_| "command")?);
         if !matches!(url.scheme(), "http" | "https") {
             return Err("command");
@@ -394,7 +417,7 @@ impl Relays {
         if !url.username().is_empty() || url.password().is_some() {
             return Err("account");
         }
-        if self.is_odd(&url) {
+        if self.is_odd(&url, used_as(&url)) {
             return Err("odd_host");
         }
         Ok(url)
@@ -422,18 +445,29 @@ impl Relays {
                 });
             }
         };
-        let url = self.address_of(&entry.resource)?;
         let is_stream = ctx.path == "/api/proxy/stream";
+        let is_nested = entry.own.part == Some(Part::Playlist);
+        let used_as = |url: &Url| {
+            let name = url.path().to_ascii_lowercase();
+            if is_stream || FILES.iter().any(|f| name.ends_with(f)) {
+                Use::File
+            } else if is_nested {
+                Use::Nested
+            } else {
+                Use::Film
+            }
+        };
+        let url = self.address_of(&entry.resource, used_as)?;
         let play = Play {
             ctx,
             token,
             entry,
+            used_as: used_as(&url),
             url,
             route: if is_stream { "/proxy/stream" } else { "/proxy" },
             started,
         };
-        let name = play.url.path().to_ascii_lowercase();
-        let response = if is_stream || FILES.iter().any(|f| name.ends_with(f)) {
+        let response = if play.used_as == Use::File {
             self.bytes(&play, vec![play.arrow()]).await?
         } else if self.playlists {
             crate::stream_playlist::answer(self, &play).await?
@@ -489,7 +523,7 @@ impl Relays {
         };
         let status = got.status;
         let is_error = status.as_u16() >= 400;
-        let made = self.pass_on(&play.url, got, part)?;
+        let made = self.pass_on(&play.url, play.used_as, got, part)?;
         let response = hapi_bytes::send(&ctx.request, ctx.stamp, made).await?;
         // Before the body: that it plays, or fails, is known by now.
         if is_error {
@@ -509,6 +543,7 @@ impl Relays {
     pub(crate) fn pass_on(
         &self,
         url: &Url,
+        used_as: Use,
         got: Got,
         part: Option<Part>,
     ) -> Result<Made, &'static str> {
@@ -528,11 +563,11 @@ impl Relays {
         if let Some(why) = odd {
             // An error page says nothing about the host's files.
             if status.is_success() {
-                self.leave_host(url, why);
+                self.leave_host(url, used_as, why);
             }
             return Err(why);
         }
-        self.reads_well(url);
+        self.reads_well(url, used_as);
         let mut headers = kept(&got.headers, part);
         let payload = if is_packed {
             // An error page no player shows: without it, rather than ask a provider that refuses again.
@@ -625,20 +660,23 @@ impl Relays {
         Err(Lost::TooManyRedirects)
     }
 
-    /// A host, for one kind of file.
-    fn kind_of(url: &Url) -> String {
+    /// A host, for one use and one kind of file.
+    fn kind_of(url: &Url, used_as: Use) -> String {
+        if used_as == Use::Nested {
+            return url.to_string();
+        }
         let file = url.path().rsplit('/').next().unwrap_or("");
         let end = file.rsplit_once('.').map_or("", |(_, end)| end);
         let end: String = end.chars().take(8).collect();
-        format!("{} {end}", host_of(url))
+        format!("{used_as:?} {} {end}", host_of(url))
     }
 
     /// Remembers that Node answers better for this, unless it passes by itself.
     pub(crate) fn leave(&self, play: &Play<'_>, why: &'static str) {
-        self.leave_host(&play.url, why);
+        self.leave_host(&play.url, play.used_as, why);
     }
 
-    pub(crate) fn leave_host(&self, url: &Url, why: &'static str) {
+    pub(crate) fn leave_host(&self, url: &Url, used_as: Use, why: &'static str) {
         if matches!(why, "busy" | "address") {
             return;
         }
@@ -646,7 +684,7 @@ impl Relays {
         if odd.len() >= ODD_MAX {
             odd.retain(|_, odd| odd.since.elapsed() < ODD_FOR);
         }
-        let kind = Self::kind_of(url);
+        let kind = Self::kind_of(url, used_as);
         let is_second = odd.get(&kind).is_some_and(|o| o.since.elapsed() < ODD_FOR);
         if odd.len() < ODD_MAX || is_second {
             let since = Instant::now();
@@ -656,21 +694,21 @@ impl Relays {
     }
 
     /// An answer that could be read: what went wrong once before was an accident.
-    pub(crate) fn reads_well(&self, url: &Url) {
+    pub(crate) fn reads_well(&self, url: &Url, used_as: Use) {
         let mut odd = self.odd.lock().unwrap_or_else(PoisonError::into_inner);
         if !odd.is_empty() {
-            let kind = Self::kind_of(url);
+            let kind = Self::kind_of(url, used_as);
             if odd.get(&kind).is_some_and(|o| !o.is_sure) {
                 odd.remove(&kind);
             }
         }
     }
 
-    fn is_odd(&self, url: &Url) -> bool {
+    fn is_odd(&self, url: &Url, used_as: Use) -> bool {
         let odd = self.odd.lock().unwrap_or_else(PoisonError::into_inner);
         !odd.is_empty()
             && odd
-                .get(&Self::kind_of(url))
+                .get(&Self::kind_of(url, used_as))
                 .is_some_and(|o| o.is_sure && o.since.elapsed() < ODD_FOR)
     }
 }
@@ -1360,25 +1398,45 @@ pub(crate) mod tests {
     fn a_host_is_left_to_node_for_one_kind_of_file() {
         let relays = Relays::new(Arc::default(), true);
         let url = |text: &str| Url::parse(text).unwrap();
-        relays.leave_host(&url("http://cdn.invalid:8080/a/en.vtt?x=1"), "encoding");
-        assert!(relays.is_odd(&url("http://cdn.invalid:8080/b/fr.vtt")));
-        assert!(!relays.is_odd(&url("http://cdn.invalid:8080/b/1.ts")));
-        assert!(!relays.is_odd(&url("http://cdn.invalid/b/fr.vtt")));
+        let (file, seen) = (Use::File, "http://cdn.invalid:8080/a/en.vtt?x=1");
+        relays.leave_host(&url(seen), file, "encoding");
+        for other in [Use::Film, Use::Nested, Use::Live, Use::Segment] {
+            assert!(!relays.is_odd(&url(seen), other));
+        }
+        let nested = url("http://cdn.invalid/1/a.m3u8");
+        relays.leave_host(&nested, Use::Nested, "encoding");
+        assert!(relays.is_odd(&nested, Use::Nested));
+        assert!(!relays.is_odd(&url("http://cdn.invalid/2/a.m3u8"), Use::Nested));
+        assert!(relays.is_odd(&url("http://cdn.invalid:8080/b/fr.vtt"), file));
+        assert!(!relays.is_odd(&url("http://cdn.invalid:8080/b/1.ts"), file));
+        assert!(!relays.is_odd(&url("http://cdn.invalid/b/fr.vtt"), file));
     }
 
     #[test]
     fn one_answer_that_is_not_http_changes_nothing() {
         let relays = Relays::new(Arc::default(), true);
         let url = Url::parse("http://cdn.invalid/1.ts").unwrap();
-        relays.leave_host(&url, "http");
-        assert!(!relays.is_odd(&url));
+        relays.leave_host(&url, Use::File, "http");
+        assert!(!relays.is_odd(&url, Use::File));
         // One that could be read in between.
-        relays.reads_well(&url);
-        relays.leave_host(&url, "http");
-        assert!(!relays.is_odd(&url));
-        relays.leave_host(&url, "http");
-        assert!(relays.is_odd(&url));
-        relays.reads_well(&url);
-        assert!(relays.is_odd(&url), "for its ten minutes");
+        relays.reads_well(&url, Use::File);
+        relays.leave_host(&url, Use::File, "http");
+        assert!(!relays.is_odd(&url, Use::File));
+        relays.leave_host(&url, Use::File, "http");
+        assert!(relays.is_odd(&url, Use::File));
+        relays.reads_well(&url, Use::File);
+        assert!(relays.is_odd(&url, Use::File), "for its ten minutes");
+    }
+
+    /// An answer that comes after Node was last told is told by itself.
+    #[test]
+    fn what_ends_later_is_told_too() {
+        let relays = Relays::new(Arc::default(), true);
+        assert!(relays.outbound().is_none());
+        relays.count_live(true, Some(200));
+        assert_eq!(relays.outbound().unwrap()["live"][0]["n"], 1);
+        relays.outbound_so_far().portal_answered = 7;
+        assert_eq!(relays.outbound().unwrap()["portalAnsweredAt"], 7);
+        assert!(relays.outbound().is_none());
     }
 }

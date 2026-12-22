@@ -151,7 +151,7 @@ impl StreamEvents {
             return;
         }
         let meta = &entry.meta;
-        let touch = serde_json::json!({
+        let mut touch = serde_json::json!({
             "type": transport, "ip": ip, "resource": resource, "user": &*entry.user,
             "meta": {
                 "kind": meta.kind.map(Kind::as_str),
@@ -159,6 +159,14 @@ impl StreamEvents {
                 "category": meta.category.as_deref(),
             },
         });
+        // A live segment has no name: what waits for its channel stays, as in StreamTracker.
+        if let Some(before) = waiting.touches.get(&session) {
+            for what in ["kind", "label", "category"] {
+                if touch["meta"][what].is_null() {
+                    touch["meta"][what] = before["meta"][what].clone();
+                }
+            }
+        }
         waiting.touches.insert(session, touch);
     }
 
@@ -389,6 +397,25 @@ mod tests {
             HEALTHY_TTL_VOD_MS + 1,
         );
         assert_eq!(events.take().unwrap()["results"][0]["status"], 404);
+    }
+
+    #[test]
+    fn a_nameless_touch_keeps_the_name() {
+        let events = StreamEvents::default();
+        let (_, channel) = stream(ItemType::Live);
+        let tokens = StreamTokens::default();
+        let nameless = Arc::new(Meta::default());
+        let token = tokens.mint("x", "v", None, &nameless, Own::default(), 0);
+        let Found::Entry(segment) = tokens.resolve(&token, "", 0) else {
+            panic!("just minted");
+        };
+        for entry in [&segment, &channel, &segment] {
+            events.touch("live", "10.0.0.2", "channel", entry);
+        }
+        let message = events.take().unwrap();
+        assert_eq!(message["touches"].as_array().unwrap().len(), 1);
+        assert_eq!(message["touches"][0]["meta"]["label"], "A film");
+        assert_eq!(message["touches"][0]["meta"]["kind"], "movie");
     }
 
     #[test]

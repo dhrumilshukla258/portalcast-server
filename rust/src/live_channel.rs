@@ -13,6 +13,8 @@ use url::Url;
 /// Enough for a master whose addresses carry a new token on every fetch.
 const MAX_OFFERED: usize = 500;
 const MAX_LISTS: usize = 50;
+/// JavaScript's Number.MAX_SAFE_INTEGER. Some packagers number by microseconds since 1970.
+const MAX_SEQUENCE: u64 = (1 << 53) - 1;
 /// How far behind (or ahead of) a live playlist's newest segment one is still known.
 const KEPT_SEGMENTS: u64 = 100;
 
@@ -149,6 +151,7 @@ impl Channel {
             .collect();
         let named: HashSet<&str> = names.iter().map(String::as_str).collect();
         self.offered.retain(|(name, _)| !named.contains(&**name));
+        self.redirects.retain(|asked, _| !named.contains(&**asked));
         self.offered.extend(new);
         let over = self.offered.len().saturating_sub(MAX_OFFERED);
         self.offered.drain(..over);
@@ -189,7 +192,10 @@ impl Channel {
         self.base = folder_of(from);
         let current = self.redirects.get(asked).map_or(asked, String::as_str);
         let fresh = variants_in(master);
-        let new = nearest(fresh.iter().map(String::as_str), current)
+        // Listed under its own name again: where it led meanwhile is over (`offer` forgets it).
+        let own = fresh.iter().map(String::as_str).find(|n| *n == asked);
+        let new = own
+            .or_else(|| nearest(fresh.iter().map(String::as_str), current))
             .or_else(|| {
                 fresh
                     .iter()
@@ -218,7 +224,6 @@ impl Channel {
     ) -> Result<Vec<Line<'a>>, Bad> {
         let first: u64 = match SEQUENCE.captures(text).and_then(|c| c.get(1)) {
             None => 0,
-            Some(digits) if digits.len() > 15 => return Err(Bad::Number),
             Some(digits) => digits.as_str().parse().map_err(|_| Bad::Number)?,
         };
         let (mut next, mut new, mut lines) = (first, Vec::new(), Vec::new());
@@ -227,6 +232,9 @@ impl Channel {
             if name.is_empty() || line.starts_with('#') || is_variant_line(line) {
                 lines.push((line, None));
                 continue;
+            }
+            if next > MAX_SEQUENCE {
+                return Err(Bad::Number);
             }
             let address = from.join(name).map_err(|_| Bad::Address)?;
             new.push((next, address.into()));
@@ -293,8 +301,9 @@ pub fn read_segment_key(key: &str) -> Option<(&str, u64, Option<&str>)> {
         Some((seq, list)) => (seq, Some(list)),
         None => (rest, None),
     };
-    let plain = !seq.is_empty() && seq.len() <= 15 && seq.bytes().all(|b| b.is_ascii_digit());
-    Some((cmd, plain.then(|| seq.parse().ok())??, list))
+    let plain = !seq.is_empty() && seq.bytes().all(|b| b.is_ascii_digit());
+    let seq: u64 = plain.then(|| seq.parse().ok())??;
+    (seq <= MAX_SEQUENCE).then_some((cmd, seq, list))
 }
 
 #[cfg(test)]
@@ -369,6 +378,41 @@ mod tests {
         channel.offer((0..900).map(|n| format!("w{n}.m3u8")).collect());
         assert_eq!(channel.offered.len(), MAX_OFFERED);
         assert_eq!(channel.offered[0].0, "w400.m3u8");
+    }
+
+    #[test]
+    fn a_playlist_listed_again_is_itself_again() {
+        let from = url("http://tv.invalid/live/m.m3u8");
+        let name = "a/x.m3u8?t=1";
+        let mut channel = Channel::new("a/x.m3u8?t=1\n", &from).unwrap();
+        let moved = channel.renewed(name, "b/x.m3u8\n", &from).unwrap();
+        assert_eq!(moved.as_str(), "http://tv.invalid/live/b/x.m3u8");
+        assert_eq!(channel.address_of(name).unwrap(), moved);
+        let own = "http://tv.invalid/live/a/x.m3u8?t=1";
+        let both = "b/x.m3u8\na/x.m3u8?t=1\n";
+        assert_eq!(channel.renewed(name, both, &from).unwrap().as_str(), own);
+        assert_eq!(channel.address_of(name).unwrap().as_str(), own);
+        // Also when the master was read for another reason.
+        channel.renewed(name, "b/x.m3u8\n", &from).unwrap();
+        channel.offer(variants_in(both));
+        assert_eq!(channel.address_of(name).unwrap().as_str(), own);
+    }
+
+    #[test]
+    fn numbers_as_large_as_javascript_counts() {
+        let from = url("http://tv.invalid/m.m3u8");
+        let first = 1_797_000_000_000_000;
+        let mut channel = Channel::new(&media(first, 2), &from).unwrap();
+        assert!(channel.segment(first + 1, Some("")).is_some());
+        let last = MAX_SEQUENCE;
+        assert!(channel.keep("", &media(last, 1), &from).is_ok());
+        let over = media(last, 2);
+        assert_eq!(channel.keep("", &over, &from), Err(Bad::Number));
+        let far = format!("#EXT-X-MEDIA-SEQUENCE:{}\na.ts\n", "9".repeat(30));
+        assert_eq!(channel.keep("", &far, &from), Err(Bad::Number));
+        let key = segment_key("c", last, "");
+        assert_eq!(read_segment_key(&key), Some(("c", last, None)));
+        assert_eq!(read_segment_key(&format!("c<_>{}", last + 1)), None);
     }
 
     #[test]
