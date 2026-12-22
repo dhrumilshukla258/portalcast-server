@@ -838,3 +838,12 @@ Faults found on the way and fixed in Node, in use today: an Xtream or M3U error 
 list, which could have stored an empty guide; a failed M3U guide was downloaded again for every channel; an
 M3U client went on after its profile was replaced; an error page could switch an Xtream provider to "series
 mixed into films" for 30 days.
+
+2026-12-22, 13:02, live: after an idle hour the session was gone from memory, the guide refresh made a new
+handshake, and the portal answered well but without a token. The brake held: one try (before it, one per
+channel). A public client for the same protocol reads such an answer as "the old token is still accepted".
+Now an expired session is renewed with one get_profile first, also after a restart, and only a refusal leads
+to a handshake; the log names the fields of an answer without a token.
+
+A password reset ends the account's other sign-ins. The server keeps the mark of a watched episode whatever
+an app saves later.

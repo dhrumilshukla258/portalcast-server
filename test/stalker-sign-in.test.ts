@@ -13,7 +13,7 @@ process.env.LOG_LEVEL = "fatal";
 process.env.API_RETRIES = "0";
 const { initialConfig } = require("../src/config/server") as typeof import("../src/config/server");
 const { httpClient } = require("../src/streaming/httpClient") as typeof import("../src/streaming/httpClient");
-const { StalkerAPI, stalkerApi } = require("../src/providers/stalker") as typeof import("../src/providers/stalker");
+const { fieldsOf, StalkerAPI, stalkerApi } = require("../src/providers/stalker") as typeof import("../src/providers/stalker");
 const { cmdPlayerV2 } = require("../src/streaming/cmdPlayer") as typeof import("../src/streaming/cmdPlayer");
 const { inBackground, resetPortalPaceForTests } = require("../src/services/portalPace") as typeof import("../src/services/portalPace");
 const { isProviderDown } = require("../src/streaming/providerDown") as typeof import("../src/streaming/providerDown");
@@ -47,12 +47,13 @@ const link = (id: number) => api.getMovieLink({ series: "0", id, download: 0 });
 const fails = (work: Promise<unknown>) => work.then(() => assert.fail("it answered"), (err) => err);
 const MIN = 60_000;
 
-beforeEach(() => {
+beforeEach(async () => {
   Object.assign(initialConfig, { hostname: "portal.invalid", port: 80, contextPath: "", mac: "right", providerType: "stalker" });
   portal = () => undefined;
   asked = [];
   resetPortalPaceForTests();
   api = new StalkerAPI();
+  await (api as any).loading; // there is no database here: no stored token
 });
 
 test("a blocked account is asked once, not by every request", async () => {
@@ -146,6 +147,65 @@ test("the session before is kept when the portal goes away while a new one is ma
   asked = [];
   await link(3);
   assert.deepEqual(asked, ["create_link"]);
+});
+
+test("an hour without use: the session there was is renewed, without a handshake", async () => {
+  await link(1);
+  shift += 61 * MIN;
+  asked = [];
+  await inBackground(() => api.getEPG("1"));
+  assert.deepEqual(asked, ["get_profile", "get_all_program_for_ch"]);
+});
+
+test("an hour without use, and the portal has forgotten the session: then a handshake", async () => {
+  await link(1);
+  shift += 61 * MIN;
+  asked = [];
+  let forgot = true;
+  portal = (action) => { if (action === "handshake") forgot = false; return action === "get_profile" && forgot ? { body: "Authorization failed." } : undefined; };
+  await link(2);
+  assert.deepEqual(asked, ["get_profile", "handshake", "get_profile", "create_link"]);
+});
+
+test("an hour without use, and the portal is away: no handshake, and nothing is asked with the old token", async () => {
+  await link(1);
+  shift += 61 * MIN;
+  asked = [];
+  portal = () => ({ status: 502 });
+  assert.equal(isProviderDown(await fails(link(2))), true);
+  assert.equal(isProviderDown(await fails(link(3))), true);
+  assert.deepEqual(asked, ["get_profile"]);
+  portal = () => undefined;
+  shift += 31_000;
+  await link(2);
+  assert.deepEqual(asked, ["get_profile", "get_profile", "create_link"]);
+});
+
+test("a handshake without a token, twice, then with one", async () => {
+  portal = (action) => (action === "handshake" && count("handshake") <= 2 ? { body: { js: { msg: "no" }, text: "query counter: 1" } } : undefined);
+  await fails(link(1));
+  await fails(link(2));
+  shift += 31_000;
+  await fails(link(1));
+  shift += 61_000;
+  await link(1);
+  assert.deepEqual(asked, ["handshake", "handshake", "handshake", "get_profile", "create_link"]);
+});
+
+test("an admin's new token, but the handshake gives none: the session there was goes on", async () => {
+  await link(1);
+  asked = [];
+  portal = (action) => (action === "handshake" ? { body: { js: [] } } : undefined);
+  assert.equal((await api.fetchNewToken()).token, "always the same");
+  assert.deepEqual(asked, ["handshake", "get_profile"]);
+  await link(2);
+  assert.equal(count("handshake"), 1);
+});
+
+test("of an answer only the names of its fields are logged", () => {
+  assert.equal(fieldsOf({ js: { random: "secret-r", "not valid": 1 }, text: "secret-t" }), "{js, text}, js: {random, not?valid}");
+  assert.equal(fieldsOf({ js: [] }), "{js}, js: a list of 0");
+  assert.equal(fieldsOf({ js: null }), "{js}, js: null");
 });
 
 test("a clock that is set back changes nothing", async () => {

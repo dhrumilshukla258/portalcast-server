@@ -16,7 +16,7 @@ import axios, { AxiosError, AxiosRequestConfig } from "axios";
 import { httpClient } from "@/streaming/httpClient";
 import NodeCache from "node-cache";
 import { createHash } from "crypto";
-import { encryptSecret } from "@/auth/crypto";
+import { decryptSecret, encryptSecret } from "@/auth/crypto";
 import { SystemConfig } from "@/models/SystemConfig";
 import { Token } from "@/models/Token";
 import type { LimitFunction } from "p-limit";
@@ -53,6 +53,8 @@ const FRESH_SESSION_MS = 5 * 60_000;
  *  signing in does not help (several forbidden channels in a row look the same). */
 const TAKEN_AGAIN_MS = 30_000;
 const TAKEN_AGAIN_LONGEST_MS = 30 * 60_000;
+/** How long a token is used before the portal has to say again that it is good. */
+const TOKEN_MS = 60 * 60_000;
 /** A handshake's token whose profile call did not get through is used for the next try this long. */
 const UNFINISHED_MS = 60 * 60_000;
 
@@ -144,6 +146,14 @@ async function httpRequest<T = any>(
     });
 }
 
+/** The names of an answer's fields, for the log: never what is in them. */
+export function fieldsOf(answer: unknown): string {
+  const names = (value: unknown) =>
+    value === null ? "null" : Array.isArray(value) ? `a list of ${value.length}` : typeof value !== "object" ? `a ${typeof value}`
+      : `{${Object.keys(value as object).slice(0, 20).map((name) => name.replace(/[^\w.-]/g, "?").slice(0, 40)).join(", ")}}`;
+  return `${names(answer)}, js: ${names((answer as any)?.js)}`;
+}
+
 export class StalkerAPI implements IProvider {
   private cache = new NodeCache({ stdTTL: 3700, checkperiod: 600 });
   private random: string = "";
@@ -167,6 +177,11 @@ export class StalkerAPI implements IProvider {
   /** The session a refusal ended, until the new one is there: it goes on when the portal cannot be asked. */
   private replaced: { token: string; until: number } | null = null;
   private isTakenSignIn = false;
+  /** The last token the portal took and has not refused since, and whose it is. It outlives its hour in the
+   *  cache: then it is renewed, for an empty cache is no reason for a handshake. */
+  private lastKnown: { token: string; device: string } | null = null;
+  /** While the stored token is read: no sign-in begins before that. */
+  private loading: Promise<void> | null = null;
   /** What noteSession wrote last. */
   private noted: { token: string; device: string; br: boolean } | null = null;
   /** Raised by an admin's action: a sign-in begun before it changes nothing any more. */
@@ -228,17 +243,50 @@ export class StalkerAPI implements IProvider {
     this.loadTokenFromDB();
   }
 
-  async loadTokenFromDB() {
+  loadTokenFromDB(): Promise<void> {
+    const loading: Promise<void> = this.readStoredToken().finally(() => { if (this.loading === loading) this.loading = null; });
+    this.loading = loading;
+    return loading;
+  }
+
+  /** The stored token, when it is not another device's. Older than its hour it is only known: the portal
+   *  is asked to renew it before anything else. */
+  private async readStoredToken(): Promise<void> {
+    const before = this.session;
     try {
-      const tokenRecord = await Token.findOne({ where: { isValid: true } });
-      if (tokenRecord?.token) {
-        logger.info(
-          `[StalkerAPI] Restored valid token from DB (…${String(tokenRecord.token).slice(-4)})`,
-        );
-        this.cache.set("auth_token", tokenRecord.token, 3600);
+      const token = (await Token.findOne({ where: { isValid: true } }))?.token;
+      if (!token) return;
+      const device = this.device();
+      const found = await this.readNote();
+      if (this.session !== before) return; // signed in meanwhile
+      const note = found && found.token === String(token) ? found : null; // null: of a version that noted nothing
+      if (note && note.device !== device) {
+        logger.info("[StalkerAPI] The stored token is another device's: not used");
+        return;
       }
+      this.lastKnown = { token, device };
+      if (note) {
+        this.uid = note.uid || this.uid;
+        this.random = note.random || this.random;
+      }
+      const left = note ? Math.min(TOKEN_MS, TOKEN_MS - (Date.now() - note.at)) : TOKEN_MS;
+      logger.info(`[StalkerAPI] Restored the token from the DB (…${String(token).slice(-4)})${left > 0 ? "" : ", to be renewed"}`);
+      if (left > 0) this.cache.set("auth_token", token, Math.ceil(left / 1000));
     } catch (err) {
       logger.warn("[StalkerAPI] Could not restore token from DB");
+    }
+  }
+
+  /** What noteSession wrote; `at`: when the portal last said that the token is good. null: nothing that reads. */
+  private async readNote(): Promise<{ token: string; device: string; uid?: string; random?: string; at: number } | null> {
+    try {
+      const row = await SystemConfig.findByPk("stalker_session");
+      const enc = (row?.value as any)?.enc;
+      if (!enc) return null;
+      const note = JSON.parse(decryptSecret(enc));
+      return { ...note, at: Number.isFinite(note.at) ? note.at : new Date((row as any).updatedAt).getTime() };
+    } catch {
+      return null;
     }
   }
 
@@ -415,8 +463,10 @@ export class StalkerAPI implements IProvider {
     );
   }
 
-  async getToken(refreshToken: boolean): Promise<string | null> {
+  /** `isNew`: a handshake in any case; else the token there is, or the last known one, is renewed first. */
+  async getToken(refreshToken: boolean, isNew = false): Promise<string | null> {
     try {
+      if (this.loading && !this.cache.get("auth_token")) await this.loading;
       const cachedToken = this.cache.get<string>("auth_token");
       const ttl = this.cache.getTtl("auth_token");
 
@@ -442,7 +492,7 @@ export class StalkerAPI implements IProvider {
         throw paused;
       }
 
-      const signIn: Promise<string | null> = this.signIn(this.generation, cachedToken).finally(() => {
+      const signIn: Promise<string | null> = this.signIn(this.generation, cachedToken, isNew).finally(() => {
         if (this.profileRefreshPromise === signIn) this.profileRefreshPromise = null;
       });
       this.profileRefreshPromise = signIn;
@@ -466,8 +516,14 @@ export class StalkerAPI implements IProvider {
     }
   }
 
-  /** The one sign-in under way: renews the session with `currentToken`, else makes a new one. */
-  private async signIn(generation: number, currentToken: string | undefined): Promise<string | null> {
+  /** The last known token, when it is this device's. */
+  private knownToken(device: string): string | undefined {
+    return this.lastKnown?.device === device ? this.lastKnown.token : undefined;
+  }
+
+  /** The one sign-in under way: renews the session with `cachedToken`, or with the last known token whose
+   *  hour is over, else makes a new one. Only a token within its hour is given back when that fails. */
+  private async signIn(generation: number, cachedToken: string | undefined, isNew: boolean): Promise<string | null> {
     const abort = new AbortController();
     this.signInAbort = abort;
     /** After every wait: an admin's action may have come between. */
@@ -484,11 +540,12 @@ export class StalkerAPI implements IProvider {
       try {
         await portalWantsQuiet(this.getBaseUrl());
       } catch (quiet) {
-        if (currentToken) return currentToken; // it still holds
+        if (cachedToken) return cachedToken; // it still holds
         throw quiet;
       }
       assertCurrent();
 
+      const currentToken = cachedToken ?? (isNew ? undefined : this.knownToken(device));
       if (currentToken) {
         try {
           await this.__refreshToken(currentToken, abort.signal);
@@ -498,6 +555,7 @@ export class StalkerAPI implements IProvider {
         } catch (refreshError) {
           assertCurrent();
           if (failureOf(refreshError) === "away") {
+            if (!cachedToken) throw refreshError; // tried again when the brake lets go
             // The session may be as good as before: it is renewed later, without a new one.
             this.unfinished = { token: currentToken, at: monotonicMs() };
             this.signInFailed(refreshError);
@@ -505,6 +563,7 @@ export class StalkerAPI implements IProvider {
           }
           logger.warn("Token refresh failed, forcing full re-handshake.");
           this.unfinished = null; // it may be this token
+          this.lastKnown = null;
         }
       }
 
@@ -535,9 +594,22 @@ export class StalkerAPI implements IProvider {
         : `Handshake: no token in the answer${response?.text ? ` (${String(response.text).slice(0, 120)})` : ""}`);
       assertAnswer(response);
       if (!response.js?.token) {
-        throw new Error(
-          "Authentication failed - Invalid handshake response",
-        );
+        logger.warn(`[StalkerAPI] The handshake's answer has no token. It has: ${fieldsOf(response)}`);
+        const refused = new Error("Authentication failed - Invalid handshake response");
+        const known = this.knownToken(device);
+        if (!known) throw refused;
+        // The portal never refused the session there was: rather that one than none for everybody.
+        try {
+          await this.__refreshToken(known, abort.signal);
+        } catch (err) {
+          assertCurrent();
+          if (failureOf(err) !== "away") this.lastKnown = null;
+          throw refused;
+        }
+        assertCurrent();
+        this.signedIn(known, device);
+        this.signInFailed(refused); // no other handshake for a while
+        return known;
       }
       const newToken = response.js.token;
       this.random = response.js.random;
@@ -571,7 +643,8 @@ export class StalkerAPI implements IProvider {
 
   private signedIn(token: string, device: string) {
     this.unfinished = null;
-    this.cache.set("auth_token", token, 3600);
+    this.lastKnown = { token, device };
+    this.cache.set("auth_token", token, TOKEN_MS / 1000);
     this.session++;
     this.sessionProvenAt = monotonicMs();
     this.refusedQuestion = null;
@@ -589,14 +662,14 @@ export class StalkerAPI implements IProvider {
   }
 
   /**
-   * Whose session the row in `tokens` is, with what else belongs to it, for the front door's client: it
-   * may only go on with a session of its own device. Not read here.
+   * Whose session the row in `tokens` is, since when, and what else belongs to it: after a restart, or by
+   * the front door's client, only a session of the same device is gone on with.
    */
   private async noteSession(token: string, device: string) {
     try {
       const br = packsAsBr.has(new URL(this.getBaseUrl()).origin);
       this.noted = { token, device, br };
-      const session = { device, token: String(token), uid: this.uid, random: this.random, br };
+      const session = { device, token: String(token), uid: this.uid, random: this.random, br, at: Date.now() };
       await SystemConfig.upsert({ key: "stalker_session", value: { enc: encryptSecret(JSON.stringify(session)) } });
     } catch (e) {
       logger.warn(`[StalkerAPI] Could not note whose session it is: ${reasonOf(e)}`);
@@ -657,6 +730,7 @@ export class StalkerAPI implements IProvider {
     if (token && ttl) this.replaced = { token, until: monotonicMs() + ttl - Date.now() };
     this.isTakenSignIn = isTaken;
     this.cache.del("auth_token");
+    this.lastKnown = null; // refused
     await this.getToken(true);
     return isTaken ? "taken" : "again";
   }
@@ -668,7 +742,7 @@ export class StalkerAPI implements IProvider {
       this.forgetFailedSignIns();
       this.cache.del("auth_token");
 
-      const token = await this.getToken(true);
+      const token = await this.getToken(true, true);
       return { token };
     } catch (error) {
       logger.error(`fetchNewToken failed: ${error}`);
