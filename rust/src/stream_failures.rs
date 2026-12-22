@@ -37,7 +37,6 @@ use hyper::Method;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -98,7 +97,7 @@ pub struct Failure {
     /// One playback: the token it began with (`attemptId`), a live channel's with its ten minutes
     /// (`attemptKeyFor`). The same attempt counts once.
     pub attempt: String,
-    /// Who played it (`account_of`); None: not said.
+    /// Who played it (stream_events.rs `account_of`); None: not said.
     pub account: Option<String>,
     /// What the provider answered; None: no answer.
     pub status: Option<u16>,
@@ -286,12 +285,6 @@ fn first_units(text: &str, max: usize) -> String {
 /// sanitizeError: cleaned as the log's lines are, then 300 characters.
 fn sanitize_error(text: &str) -> String {
     first_units(&crate::log::clean(text), ERROR_MAX)
-}
-
-/// Who played it, as kept with a strike: enough to tell accounts apart, and no address of anybody.
-pub fn account_of(label: &str) -> String {
-    let hash = Sha256::digest(label.as_bytes());
-    hash[..4].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// `Number(text)`; None: NaN.
@@ -1310,6 +1303,7 @@ mod tests {
     use crate::catalog_route::tests::fill;
     use crate::list_source::NO_SLOT;
     use crate::provider_door::Given;
+    use crate::stream_events::account_of;
     use crate::upstream::{Limits, Resolver};
     use serde_json::json;
     use std::collections::HashMap;

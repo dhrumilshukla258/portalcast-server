@@ -16,6 +16,7 @@ use crate::security::Event;
 use crate::stream_tokens::{Entry, Found, ItemType, Kind, Token, meta_json};
 use crate::watching::Watching;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -109,7 +110,7 @@ impl Waiting {
     }
 }
 
-/// Takes what one stream did: `{ok, attempt, token, meta, status, error, host}` (failure_rows.rs `Rows::tell`).
+/// Takes what one stream did: `{ok, attempt, account, token, meta, status, error, host}` (failure_rows.rs `Rows::tell`).
 pub type Teller = Box<dyn Fn(Value) + Send + Sync>;
 
 #[derive(Default)]
@@ -159,95 +160,10 @@ fn is_refused(error: &str) -> bool {
     matches!(error.as_bytes(), [b'4', b'0'..=b'9', b'0'..=b'9', rest @ ..] if rest.first().is_none_or(|c| *c == b' '))
 }
 
-impl Waiting {
-    /// Whether this is new of the attempt: it plays for the first time in a while, or it failed. Once a film
-    /// played, a part of it that fails says nothing.
-    fn is_news(&mut self, attempt: &str, is_live: bool, is_ok: bool, now: u64) -> bool {
-        let has_played = self.healthy.get(attempt).is_some_and(|until| *until > now);
-        if is_ok {
-            let ttl = if is_live {
-                HEALTHY_TTL_LIVE_MS
-            } else {
-                HEALTHY_TTL_VOD_MS
-            };
-            if !has_played {
-                self.healthy.insert(attempt.to_string(), now + ttl);
-            }
-            return !has_played;
-        }
-        if has_played && !is_live {
-            return false;
-        }
-        self.healthy.remove(attempt);
-        true
-    }
-}
-
-#[derive(Default)]
-pub struct StreamEvents {
-    waiting: Mutex<Waiting>,
-    /// "Now watching", when it is kept here (admin_desk.rs); Node hears of each touch all the same.
-    pub watching: OnceLock<Arc<Watching>>,
-    /// Where what played and failed is written, when that is Rust's; else Node is told.
-    pub rows: OnceLock<Rows>,
-    wake: Notify,
-}
-
-fn attempt_key(token: &Token, entry: &Entry, now: u64) -> String {
-    let base = entry.attempt_id(token).unwrap_or_else(|| token.hex());
-    if entry.meta.item_type == Some(ItemType::Live) {
-        format!("{base}@{}", now / LIVE_ATTEMPT_BUCKET_MS)
-    } else {
-        base
-    }
-}
-
-/// An item the failures can be counted for.
-fn is_counted(entry: &Entry) -> bool {
-    entry.meta.item_type.is_some() && entry.meta.item_id.as_ref().is_some_and(|id| !id.is_empty())
-}
-
-/// host[:port] of an address (logSafe.ts hostOf).
-fn host_of(address: &str) -> Option<String> {
-    let url = url::Url::parse(address).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    let host = url.host_str()?;
-    Some(match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_string(),
-    })
-}
-
-/// Its bytes in a message, with the comma.
-fn size_of_json(value: &Value) -> usize {
-    value.to_string().len() + 1
-}
-
-/// Whether Node's answer was a 4xx (`call` gives other statuses as "400 Bad Request").
-fn is_refused(error: &str) -> bool {
-    matches!(error.as_bytes(), [b'4', b'0'..=b'9', b'0'..=b'9', rest @ ..] if rest.first().is_none_or(|c| *c == b' '))
-}
-
-/// Every http address in the text replaced, as Node's sanitizeError does.
-fn without_addresses(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = [rest.find("http://"), rest.find("https://")]
-        .into_iter()
-        .flatten()
-        .min()
-    {
-        out.push_str(&rest[..at]);
-        out.push_str("<url>");
-        let end = rest[at..]
-            .find(char::is_whitespace)
-            .map_or(rest.len(), |n| at + n);
-        rest = &rest[end..];
-    }
-    out.push_str(rest);
-    out.chars().take(ERROR_MAX).collect()
+/// Who played it, as kept with a strike: enough to tell accounts apart, and no address of anybody.
+pub fn account_of(label: &str) -> String {
+    let hash = Sha256::digest(label.as_bytes());
+    hash[..4].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl StreamEvents {
@@ -343,7 +259,7 @@ impl StreamEvents {
             "ok": false,
             "status": status,
             "error": crate::log::clean(error).chars().take(ERROR_MAX).collect::<String>(),
-            "account": crate::stream_failures::account_of(&entry.user),
+            "account": account_of(&entry.user),
             "host": address.and_then(host_of),
         });
         self.result(&attempt, token, entry, failure);
@@ -569,6 +485,7 @@ mod tests {
         assert_eq!(said["status"], 404);
         assert_eq!(said["error"], "gone");
         assert_eq!(said["host"], "cdn.invalid");
+        assert_eq!(said["account"], account_of("v"));
         events.succeeded(&token, &entry, 200);
         let said = next().unwrap();
         assert_eq!(
