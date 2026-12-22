@@ -7,7 +7,7 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { logger } from "@/infra/logger";
 import { serverManager } from "../serverManager";
-import { initialConfig } from "@/config/server";
+import { initialConfig, providerKey } from "@/config/server";
 import { stalkerApi } from "@/providers/stalker";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import crypto from "crypto";
@@ -35,10 +35,7 @@ export const configRoutes: ServerRoute[] = [
     method: "GET",
     path: "/api/v2/provider-key",
     handler: async () => ({
-      // Stable per-provider key for client preferences. Was `<type>_<hostname>`, which
-      // told every signed-in user the upstream portal's address; now a hash of it.
-      // M3U: the playlist link instead of the (unused) hostname.
-      providerKey: `${initialConfig.providerType || "stalker"}_${crypto.createHash("sha256").update(initialConfig.providerType === "m3u" ? String(initialConfig.m3uUrl || "") : `${initialConfig.hostname || "default_host"}:${initialConfig.port || ""}`).digest("hex").slice(0, 16)}`,
+      providerKey: providerKey(),
     }),
   },
   {

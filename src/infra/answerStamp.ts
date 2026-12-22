@@ -9,7 +9,8 @@ import { catalogAnswerVersion, homeAnswerParts, homeAnswerVersion, homeStampPart
 import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 import { upstreamFacts } from "@/infra/upstreamGuard";
-import { initialConfig, isPortal } from "@/config/server";
+import { initialConfig, isPortal, providerKey } from "@/config/server";
+import { serverSubtitleKeys } from "@/content/subtitleKeys";
 import { channelStampState, refreshChannelLogos } from "@/content/channels";
 import { currentTitleWordEdits, type TitleWordEdits } from "@/content/titleClean";
 
@@ -36,6 +37,8 @@ export interface AnswerStamp {
   upstream: ReturnType<typeof upstreamFacts>;
   /** The portal's path, which its logo paths begin with (providers/portalAssets.ts channelLogoPath). */
   contextPath: string;
+  /** What the front door's small routes answer from (rust/src/small_routes.rs). `provider`: config/server.ts providerKey. */
+  small: { provider: string; since: string; checkedAt: string | null; openSubtitles: boolean; subdl: boolean };
 }
 
 /** The stamp now, as httpCaching.ts computes it. */
@@ -43,7 +46,8 @@ export async function currentAnswerStamp(): Promise<AnswerStamp> {
   const catalogVersion = await catalogAnswerVersion().catch(() => null);
   const homeVersion = catalogVersion ? await homeAnswerVersion(catalogVersion, undefined).catch(() => null) : null;
   const viewers = catalogVersion && homeVersion ? await homeAnswerParts(catalogVersion).catch(() => null) : null;
-  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal(), channelGroups: initialConfig.groups ?? [], titleWords: currentTitleWordEdits(), ...channelStampState(), homeParts: await homeStampParts().catch(() => null), upstream: upstreamFacts(), contextPath: initialConfig.contextPath ?? "" };
+  const health = iptvHealth();
+  return { iptv: health.iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal(), channelGroups: initialConfig.groups ?? [], titleWords: currentTitleWordEdits(), ...channelStampState(), homeParts: await homeStampParts().catch(() => null), upstream: upstreamFacts(), contextPath: initialConfig.contextPath ?? "", small: { provider: providerKey(), since: health.since, checkedAt: health.checkedAt, ...serverSubtitleKeys() } };
 }
 
 let sent = "";

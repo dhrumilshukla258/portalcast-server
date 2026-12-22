@@ -23,10 +23,14 @@ import axios from "axios";
 import { setting } from "@/config/settings";
 import { dataDir } from "@/infra/paths";
 import { logger } from "@/infra/logger";
+import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 
 const SIZES = new Set(["w45", "w92", "w154", "w185", "w300", "w342", "w500", "w780", "w1280", "h632", "original"]);
 const FILE_RE = /^[A-Za-z0-9_-]{4,80}\.(jpg|jpeg|png|svg|webp)$/;
 const TMDB_RE = /^https?:\/\/image\.tmdb\.org\/t\/p\/([a-z0-9]+)\/([A-Za-z0-9_-]+\.[a-z]+)$/i;
+
+/** The nightly clean-up is done by the Rust front door (rust/src/cleanup.rs), unless RUST_LEAVE names `small`. */
+export const frontCleansUp = behindFrontDoor && !(process.env.RUST_LEAVE || "").split(",").some((a) => a.trim() === "small");
 
 export function imageCacheEnabled(): boolean {
   return Number(setting<number>("imageCacheGb")) > 0;
@@ -181,9 +185,15 @@ export function tmdbImageParts(url: string): { size: string; file: string } | nu
  * then the least recently used images until the cache is under 90% of its cap.
  */
 export async function evictImageCache(): Promise<string> {
-  const capBytes = Number(setting<number>("imageCacheGb")) * 1024 ** 3;
+  const gb = Number(setting<number>("imageCacheGb"));
+  const capBytes = gb * 1024 ** 3;
   if (!(capBytes > 0)) return "image cache is off";
   const root = imageCacheFolder();
+  if (frontCleansUp) {
+    // Walking a large folder on a NAS takes a while: no short timeout.
+    const { summary } = await frontDoorCall("POST", "/cleanup/images", { folder: root, gb }, 60 * 60 * 1000);
+    return summary;
+  }
   const files: { p: string; size: number; mtime: number }[] = [];
   let total = 0;
   // Non-blocking throughout: this walks the whole folder, which can be on the NAS.

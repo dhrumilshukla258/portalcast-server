@@ -113,6 +113,8 @@ struct State {
     links: Option<Arc<crate::play_link::PlayLinks>>,
     /// An opened title: its files, seasons, episodes (title_open.rs); None: left to Node.
     titles: Option<Arc<crate::title_open::Titles>>,
+    /// The small routes (small_routes.rs); None: left to Node.
+    small: Option<Arc<crate::small_routes::Small>>,
     /// What the relays report to Node (stream_events.rs).
     events: Arc<crate::stream_events::StreamEvents>,
 }
@@ -254,6 +256,19 @@ async fn serve() -> ExitCode {
         ))
     });
     tell_outbound(calls.clone(), images.clone(), relays.clone());
+    let small = (!left_to_node("small"))
+        .then(|| Arc::new(crate::small_routes::Small::new(crate::db::database_path())));
+    if let Some(small) = &small {
+        let calls = calls.clone();
+        let call = move |message: serde_json::Value| {
+            let calls = calls.clone();
+            async move {
+                let limit = Duration::from_secs(5);
+                calls.call("/__front/small-changed", message, limit).await
+            }
+        };
+        tokio::spawn(crate::small_routes::tell_node(small.changes.clone(), call));
+    }
     let titles = (!left_to_node("titles"))
         .then(|| crate::title_open::Titles::new(crate::db::database_path(), catalog.clone()));
     let state = Arc::new(State {
@@ -285,6 +300,7 @@ async fn serve() -> ExitCode {
             ))
         }),
         titles,
+        small,
         links: (!left_to_node("links"))
             .then(|| Arc::new(crate::play_link::PlayLinks::new(crate::db::database_path()))),
         events: events.clone(),
@@ -976,6 +992,58 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         matches!(access, Some(Decision::Open))
             && (parts.uri.path() != "/api/auth/device/authorize" || signed_in_as.is_some())
     };
+    if let (Some(small), Some(Decision::Allowed { .. }), Some(user)) =
+        (&state.small, &access, signed_in_as)
+        && gate == Gate::Pass
+        && let Some(asked) =
+            crate::small_routes::Asked::read(&parts.method, parts.uri.path(), parts.uri.query())
+    {
+        let route = asked.route();
+        let stamp = state.stamps.get();
+        let facts = stamp.and_then(|s| Some((s.iptv, s.small?)));
+        let secret = state.secret.get().cloned();
+        if !asked.is_read_here(&parts.headers) {
+            state.counts.left(route, "shape");
+        } else if let (Some((iptv, facts)), Some(secret)) = (facts, secret) {
+            let started = std::time::Instant::now();
+            let bytes = match outgoing_body.collect().await {
+                Ok(collected) => collected.to_bytes(),
+                Err(_) => {
+                    let mut response = Response::new(body::empty());
+                    *response.status_mut() = StatusCode::BAD_REQUEST;
+                    return response;
+                }
+            };
+            let ctx = crate::small_routes::Ctx {
+                user,
+                secret,
+                iptv,
+                facts,
+            };
+            let door = crate::provider_door::Door(state.calls.clone());
+            match small.answer(asked, &bytes, ctx, &door).await {
+                Ok(outcome) => {
+                    let response = written(&parts, state, peer, user, outcome, false);
+                    let took = started.elapsed().as_millis();
+                    state.access_log.line(format!(
+                        "{peer}: {} {}{} --> {} ({took} ms)",
+                        parts.method,
+                        parts.uri.path(),
+                        logged_query(parts.uri.query()),
+                        response.status().as_u16(),
+                    ));
+                    state.counts.answered(route, took);
+                    return response;
+                }
+                Err(reason) => state.counts.left(route, reason),
+            }
+            outgoing_body = http_body_util::Full::new(bytes)
+                .map_err(|never| match never {})
+                .boxed_unsync();
+        } else {
+            state.counts.left(route, "no_stamp");
+        }
+    }
     let writes =
         crate::viewer_writes::Asked::read(&parts.method, parts.uri.path(), parts.uri.query())
             .filter(|_| matches!(access, Some(Decision::Allowed { .. })) && signed_in_as.is_some());

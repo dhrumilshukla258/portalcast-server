@@ -7,9 +7,13 @@
 //
 // All rows are held in memory (one small object per played title) so decorating a page is
 // an O(page) map lookup; writes go to SQLite and update the map.
+//
+// Behind the Rust front door the reports are stored there (rust/src/media_info.rs). It says so after
+// each one that changed something (mediaInfoWrittenByFront), and the rows are read again then.
 
 import { MediaInfo } from "@/models/MediaInfo";
 import { logger } from "@/infra/logger";
+import { behindFrontDoor } from "@/infra/frontDoor";
 
 export type MediaItemType = "movie" | "episode";
 
@@ -53,14 +57,30 @@ function toInfo(r: { width: number; height: number; fps: number | null; codec: s
 async function load(): Promise<Map<string, VideoInfo>> {
   if (byKey) return byKey;
   if (loading) return loading;
-  loading = (async () => {
-    const rows = await MediaInfo.findAll({ raw: true });
-    const m = new Map<string, VideoInfo>();
-    for (const r of rows as any[]) m.set(keyOf(r.profileId, r.itemType, r.itemId), toInfo(r));
-    byKey = m;
-    return m;
-  })().finally(() => { loading = null; });
+  loading = inTurn(readAll).finally(() => { loading = null; });
   return loading;
+}
+
+async function readAll(): Promise<Map<string, VideoInfo>> {
+  const rows = await MediaInfo.findAll({ raw: true });
+  const m = new Map<string, VideoInfo>();
+  for (const r of rows as any[]) m.set(keyOf(r.profileId, r.itemType, r.itemId), toInfo(r));
+  byKey = m;
+  return m;
+}
+
+/** Reading all rows, and storing behind the front door, take turns: rows read before a store would undo it. */
+let turn: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const mine = turn.then(work, work);
+  turn = mine.catch(() => {});
+  return mine;
+}
+
+/** The front door stored reports: the rows are read again, then what cards show counts as changed. */
+export async function mediaInfoWrittenByFront(): Promise<void> {
+  await inTurn(readAll);
+  for (const fn of changeListeners) fn();
 }
 
 export interface MediaInfoReport {
@@ -91,7 +111,12 @@ export function onMediaInfoChange(fn: () => void): void {
 }
 
 export async function recordMediaInfo(profileId: number, r: MediaInfoReport): Promise<VideoInfo> {
-  const m = await load();
+  // One the front door left to this server: compared with the row as it is now.
+  if (behindFrontDoor) return inTurn(async () => store(await readAll(), profileId, r));
+  return store(await load(), profileId, r);
+}
+
+async function store(m: Map<string, VideoInfo>, profileId: number, r: MediaInfoReport): Promise<VideoInfo> {
   const itemId = normalizeId(r.itemId);
   const fps = r.fps != null ? Math.round(Number(r.fps) * 1000) / 1000 : null;
   const codec = r.codec ? String(r.codec).slice(0, 40) : null;

@@ -34,7 +34,6 @@ pub enum Op {
     Series,
     MovieLink,
     SeriesLink,
-    #[allow(dead_code)] // for /api/v2/expiry, still in Node
     Expiry,
     TmdbSeason,
 }

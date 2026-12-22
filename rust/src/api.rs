@@ -51,6 +51,9 @@ pub struct Stamp {
     /// The portal's path (config/server.ts contextPath); None from a Node that does not send it: the
     /// channel list stays with Node.
     pub context_path: Option<String>,
+    /// What the small routes answer from (small_routes.rs); None from a Node that does not send it:
+    /// they stay with Node.
+    pub small: Option<crate::small_routes::Facts>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -103,6 +106,9 @@ impl Stamp {
                         .collect()
                 }),
             context_path: text("contextPath"),
+            small: value
+                .get("small")
+                .and_then(crate::small_routes::Facts::from_json),
             upstream: value
                 .get("upstream")
                 .and_then(crate::upstream::Facts::from_json)

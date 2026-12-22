@@ -46,6 +46,12 @@ export async function subtitleKeysFor(userId?: number): Promise<SubtitleKeys> {
   return { openSubtitles: own.openSubtitles || serverOpenSubtitlesKey(), subdl: own.subdl || setting<string>("subdlKey") };
 }
 
+/** Whether the server has keys of its own: all the Rust front door is told of them (rust/src/subtitle_accounts.rs). */
+export function serverSubtitleKeys(): { openSubtitles: boolean; subdl: boolean } {
+  return { openSubtitles: Boolean(serverOpenSubtitlesKey()), subdl: Boolean(setting<string>("subdlKey")) };
+}
+
+/** After a user's keys changed, here or at the front door. */
 export function forgetSubtitleKeys(userId: number): void {
   cache.delete(userId);
 }

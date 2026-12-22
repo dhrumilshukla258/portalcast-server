@@ -11,7 +11,7 @@ import { titleImageRoutes } from "./routes/admin/titleImages";
 import { titleMatchRoutes } from "./routes/admin/titleMatch";
 import { titleMergeRoutes } from "./routes/admin/titleMerge";
 import { loadTitleMerges } from "./content/titleMerges";
-import { evictImageCache } from "./content/imageCache";
+import { evictImageCache, frontCleansUp } from "./content/imageCache";
 import { startPortalHealth, iptvHealth } from "./services/portalHealth";
 import { libraryAdminRoutes } from "./routes/library/admin";
 import { localStreamRoutes } from "./routes/library/stream";
@@ -165,7 +165,7 @@ const init = async () => {
   setTimeout(() => { if (setting<boolean>("imdbMatching") && !imdbIndexReady()) runJobNow("imdb-titles"); }, 10 * 60_000).unref?.();
   registerJob({
     name: "page-cache", label: "Remove expired page answers", dailyAtHour: 5,
-    run: async () => `${await ContentCache.destroy({ where: { expiresAt: { [Op.lt]: new Date() } } })} removed`,
+    run: async () => frontCleansUp ? (await frontDoorCall("POST", "/cleanup/pages", {}, 3_600_000)).summary : `${await ContentCache.destroy({ where: { expiresAt: { [Op.lt]: new Date() } } })} removed`,
   });
 
   await loadActiveProfileFromDB();
@@ -538,6 +538,13 @@ const init = async () => {
   // background-refresh pattern reading this table, so a plain expiresAt-based
   // delete is safe with no edge cases to worry about.
   const runDbCleanup = async () => {
+    // Behind the front door Rust cleans up, by the same ages and only while the clock can be believed
+    // (rust/src/cleanup.rs). Its refusal is not a reason to do it here.
+    if (frontCleansUp) {
+      const { summary } = await frontDoorCall("POST", "/cleanup/daily", {}, 3_600_000);
+      logger.info(`[cleanup] ${summary}`);
+      return;
+    }
     try {
       const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
       const epgDeleted = await EpgCache.destroy({ where: { updatedAt: { [Op.lt]: cutoff } } });

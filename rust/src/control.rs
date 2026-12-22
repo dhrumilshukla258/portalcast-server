@@ -11,6 +11,7 @@
 //!   POST /accounts/forget   {userId}: an admin changed this account (route_gate.rs)  -> 204
 //!   POST /answers/stamp     {iptv, catalogVersion, homeVersion}: what every /api answer carries (api.rs) -> 204
 //!   GET /catalog/held        the newest catalog file tried here, and whether it opened -> {file, bytes, modifiedMs, ok} or null
+//!   POST /cleanup/daily, /cleanup/pages, /cleanup/images   the nightly clean-up (cleanup.rs) -> {summary}, or 500 {error}
 //!   POST /tokens/put        new stream links and the reused ones (src/infra/streamTokenOwner.ts) -> {refused, missing}
 //!   POST /tokens/resolve    what a stream link is, for a request that came without the answer -> verdict
 //!   POST /sports/leagues    the leagues and games Sports uses (src/infra/sportsOnline.ts, sports.rs) -> 204
@@ -192,6 +193,29 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
             status(StatusCode::NO_CONTENT)
         }
         (Method::GET, "/catalog/held") => json(&control.catalog.held()),
+        (Method::POST, "/cleanup/daily" | "/cleanup/pages" | "/cleanup/images") => {
+            let path = request.uri().path().to_string();
+            let Some(message) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            let database = control.database.clone();
+            let done = tokio::task::spawn_blocking(move || {
+                crate::cleanup::answer(&path, &message, &database)
+            });
+            match done.await {
+                Ok(Some(Ok(summary))) => json(&serde_json::json!({ "summary": summary })),
+                Ok(None) => status(StatusCode::BAD_REQUEST),
+                failed => {
+                    let error = match failed {
+                        Ok(Some(Err(error))) => error,
+                        _ => "the clean-up broke off".to_string(),
+                    };
+                    let mut response = json(&serde_json::json!({ "error": error }));
+                    *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+                    response
+                }
+            }
+        }
         (Method::POST, "/tokens/put") => {
             match read_json_up_to(request, crate::stream_tokens::MAX_PUT)
                 .await

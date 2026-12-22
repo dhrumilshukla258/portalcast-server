@@ -210,6 +210,8 @@ true now; update it in place and add the step to the history.
 | My Library in movies, series, searches (its matches first), seasons, episodes, versions, and its signed picture addresses everywhere. The pictures and files themselves: Node | local_titles.rs, local_art.rs |
 | Links to films and episodes (`/api/v2/movie-link`, `/api/v2/download-link`). The provider is asked through Node (`POST /__front/provider`), whose session, pace and sharing stay there. My Library's files: Node. `RUST_LEAVE=links` | play_link.rs, sealed_cmd.rs, provider_door.rs (Node: src/infra/providerDoor.ts) |
 | An opened title: a film's files, a show's seasons and episodes, parts and doubles merged, kept 24 h in content_cache (`*-detail-v2:*` rows are Rust's; Node writes one only for a request left to it). `RUST_LEAVE=titles` | title_open.rs, season_merge.rs, episode_info.rs (Node: src/infra/titleCalls.ts removes a title that is gone) |
+| Small routes: portal health, provider key and expiry, reported video sizes, the viewer's own subtitle accounts. `RUST_LEAVE=small` | small_routes.rs, media_info.rs, subtitle_accounts.rs |
+| The nightly clean-up: expired rows by age, the image folder by size. Nothing is deleted while the clock cannot be believed, and a table whose rows are all old is kept. Node starts it (`POST /cleanup/*`) | cleanup.rs |
 | Counting: per route, how often Rust answered and how fast, and why it left the rest to Node; one `routes` log line an hour | left_to_node.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 

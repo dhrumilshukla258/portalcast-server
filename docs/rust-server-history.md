@@ -721,3 +721,13 @@ Titles, after an independent review: opening a title never ends anyone's progres
 empty answer to one category is asked once more over all, ids of another profile are not asked for,
 Specials no longer share a kept row with the list of seasons, and an answer of the provider from before a
 switch is not kept. Recorded again: 280 answers.
+
+Titles, play links and the progress rule went to beta as 4ff07f7 (1694 rust-linux, 1688 linux-all).
+Tests: databases wait for no disk; the channel list's took over a minute on the slower machine.
+
+## Small routes and the nightly clean-up (step 36, 2026-12-22)
+
+Same ages as Node's clean-up, and two guards it did not have: no row goes unless the database shows a
+write in the last 2 days and on 3 of the last 7, and a table whose rows are all old is kept (but for
+expired pages and pairing codes). Every table logs its count before and after. Recorded: 187 requests, and
+what Node's own deletes leave of five tables (gen-small-routes.ts).

@@ -20,6 +20,10 @@ import { behindFrontDoor, isFrontToken } from "@/infra/frontDoor";
 import { addFrontCounts } from "@/content/viewers";
 import { addFrontHidden } from "@/content/notInterested";
 import { addFrontOutbound } from "@/services/outboundTraffic";
+import { mediaInfoWrittenByFront } from "@/content/mediaInfo";
+import { forgetSubtitleKeys } from "@/content/subtitleKeys";
+import { forgetOpenSubtitlesSession } from "@/content/opensubtitles";
+import { sendAnswerStampNow } from "@/infra/answerStamp";
 import { User } from "@/models/User";
 import { socketService } from "@/services/SocketService";
 
@@ -35,6 +39,24 @@ export function registerViewerSync(server: Server): void {
         return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
       }
       addFrontOutbound(request.payload);
+      return { ok: true };
+    },
+  });
+  // What the front door's small routes wrote (rust/src/small_routes.rs); answered once it counts here.
+  server.route({
+    method: "POST",
+    path: "/__front/small-changed",
+    handler: async (request, h) => {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      const { mediaInfo, subtitleUsers } = (request.payload ?? {}) as any;
+      if (mediaInfo) await mediaInfoWrittenByFront();
+      for (const id of Array.isArray(subtitleUsers) ? subtitleUsers : []) {
+        forgetSubtitleKeys(Number(id));
+        forgetOpenSubtitlesSession(Number(id));
+      }
+      await sendAnswerStampNow();
       return { ok: true };
     },
   });

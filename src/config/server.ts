@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { hasPlainCredentials } from "@/config/providerSecrets";
 import { setting } from "@/config/settings";
 import fs from "fs";
@@ -215,4 +216,13 @@ export async function saveProfileToDB(profileData: {
     logger.error({ err }, "Error saving profile to DB");
     throw err;
   }
+}
+
+/**
+ * Stable per-provider key for client preferences (GET /api/v2/provider-key). Was `<type>_<hostname>`, which
+ * told every signed-in user the upstream portal's address; now a hash of it. M3U: the playlist link
+ * instead of the (unused) hostname.
+ */
+export function providerKey(): string {
+  return `${initialConfig.providerType || "stalker"}_${crypto.createHash("sha256").update(initialConfig.providerType === "m3u" ? String(initialConfig.m3uUrl || "") : `${initialConfig.hostname || "default_host"}:${initialConfig.port || ""}`).digest("hex").slice(0, 16)}`;
 }
