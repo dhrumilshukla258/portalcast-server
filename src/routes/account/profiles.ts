@@ -13,6 +13,7 @@ import { stalkerApi } from "@/providers/stalker";
 import { Channel } from "@/models/Channel";
 import { Genre } from "@/models/Genre";
 import { EpgCache } from "@/models/EpgCache";
+import { configStamp } from "@/infra/configStamp";
 import crypto from "crypto";
 import { socketService } from "@/services/SocketService";
 import { requireAdmin } from "@/auth/jwt";
@@ -158,7 +159,7 @@ export const profileRoutes: ServerRoute[] = [
           await EpgCache.destroy({ where: { profileId } });
           logger.info(`Cleared cached database records for profile: ${profile.name}`);
 
-          const hash = crypto.createHash("md5").update(JSON.stringify(payload.config)).digest("hex");
+          const hash = configStamp(payload.config);
           socketService.broadcastConfigChange(hash);
         }
 
@@ -224,7 +225,7 @@ export const profileRoutes: ServerRoute[] = [
         // The catalog snapshot holds the active profile's categories.
         void import("@/content/catalog/store").then((m) => m.rebuildCatalogSoon("profile switch")).catch(() => undefined);
 
-        const hash = crypto.createHash("md5").update(JSON.stringify(profile.config)).digest("hex");
+        const hash = configStamp(profile.config);
         socketService.broadcastConfigChange(hash);
 
         return {

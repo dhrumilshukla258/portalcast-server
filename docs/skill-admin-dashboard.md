@@ -37,7 +37,7 @@ Admin-only (`requireAdmin`). Returns:
 
 ### `GET /api/admin/streams` (`src/routes/account/userManagement.ts`)
 
-Admin-only. Returns `{ count, sessions: StreamSession[] }` straight from `streamTracker.list()`. See [[skill-stream-tokens]] for the `StreamSession` shape (`type`, `kind`, `label`, `category`, `user`, `ip`, `resource`, `startedAt`, `lastSeen`).
+Admin-only. Returns `{ count, sessions }`, each session from `streamTracker.list()` through `publicSession()`: the shape of [[skill-stream-tokens]] (`type`, `kind`, `label`, `category`, `user`, `ip`, `startedAt`, `lastSeen`) with `resource` always `"unknown"` and `key` a short digest, so no stream address or key leaves the server; the page shows the `label`.
 
 ### `GET /api/admin/portal-metrics` (`src/routes/account/userManagement.ts`)
 
@@ -65,7 +65,7 @@ Two admin-only live streams, same pattern for both: client emits a `start_*` eve
 
 Route table and guards: [[skill-user-system]]. Specific here:
 
-Backs the Users tab (approve pending signups, change role, disable, reset password, delete). `POST` creates an active user by default (`isActive` true, `role` `"user"`), so admin-created users skip approval. Rows never carry `passwordHash`, `salt` or `openSubtitlesPasswordEnc`.
+Backs the Users tab (approve pending signups, change role, disable, reset password, delete). `POST` creates an active user by default (`isActive` true, `role` `"user"`), so admin-created users skip approval. The list holds only `USER_FIELDS` (`id`, `email`, `name`, `role`, `isActive`, `avatarUrl`, `preferences`, `lastLogin`, `createdAt`, `updatedAt`). Deleting an account removes its progress, My List and subtitle choices in the same transaction, and no other user's rows.
 
 ### Broken streams — `/api/admin/stream-failures` (`src/routes/streaming/streamFailures.ts`)
 

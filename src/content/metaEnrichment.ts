@@ -149,6 +149,9 @@ interface Resolved {
   unanswered?: boolean;
 }
 
+/** More than 2 % of a step's titles (and at least 10) got no answer: the step is not done. */
+export const tooManyOpen = (open: number, total: number): boolean => open >= 10 && open > total * 0.02;
+
 /** In a row without an answer from TMDB, a pass ends (one log line); see resolveMeta. */
 export const NO_ANSWER_LIMIT = 10;
 
@@ -1080,7 +1083,7 @@ async function runFixups(): Promise<void> {
  * year rule (tmdb.ts pickResult). They get the right entry or, failing that, the portal's own
  * poster, genres and plot, with the wrong cast/description cleared.
  */
-async function fixYearMismatches(): Promise<void | false> {
+export async function fixYearMismatches(): Promise<void | false> {
   const rows = (await ContentMeta.findAll({
     where: { tmdbId: { [Op.ne]: null }, tmdbIdLocked: null }, // not titles an admin matched by hand
     attributes: ["id", "type", "name", "year", "portalCategoryId"],
@@ -1113,7 +1116,7 @@ async function fixYearMismatches(): Promise<void | false> {
     const py = portalYear(portal.get(r.id));
     return py === null || Math.abs(py - Number(r.year)) > 1;
   });
-  let rematched = 0, cleared = 0;
+  let rematched = 0, cleared = 0, open = 0, noEntry = 0;
   const ask = new AskState("year fix");
   for (const row of wrong) {
     if (ask.stopped) break;
@@ -1121,6 +1124,8 @@ async function fixYearMismatches(): Promise<void | false> {
     const portalId = String(row.id).replace(/^(movie|series)_/, "");
     const cacheKey = kind === "movie" ? `tmdb_movie_${portalId}` : `tmdb_tv_${portalId}`;
     const item = portal.get(row.id);
+    // Without the provider's list entry there is nothing to compare or fall back to: the title is left, the step stays open.
+    if (!item) { noEntry++; continue; }
     try {
       const kept = await xtreamCache.get<any>(cacheKey);
       await xtreamCache.delete(cacheKey);
@@ -1136,7 +1141,7 @@ async function fixYearMismatches(): Promise<void | false> {
         undefined,
         ask,
       );
-      if (resolved.unanswered) { if (kept !== undefined) await xtreamCache.set(cacheKey, kept); continue; } // no answer: the title keeps the match and the kept answer
+      if (resolved.unanswered) { open++; if (kept !== undefined) await xtreamCache.set(cacheKey, kept); continue; } // no answer: the title keeps the match and the kept answer
       if (resolved.tmdbId) rematched++; else cleared++;
       await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
     } catch (e: any) {
@@ -1144,7 +1149,7 @@ async function fixYearMismatches(): Promise<void | false> {
     }
   }
   logger.info(`[MetaEnrich] year mismatches: ${suspect.length} found, ${suspect.length - wrong.length} kept (portal year agrees with TMDB), ${wrong.length} re-checked: ${rematched} matched the right entry, ${cleared} back to portal data`);
-  if (ask.stopped) return false; // titles refused one by one do not repeat the step
+  if (ask.stopped || noEntry > 0 || tooManyOpen(open, wrong.length)) return false;
 }
 
 /**
@@ -1751,7 +1756,7 @@ export async function retryUnmatched(): Promise<void | false> {
     raw: true,
   })) as any[];
   let tried = 0;
-  let matched = 0;
+  let matched = 0, open = 0;
   const ask = new AskState("retry of unmatched titles");
   for (const row of rows) {
     if (ask.stopped) break;
@@ -1781,7 +1786,7 @@ export async function retryUnmatched(): Promise<void | false> {
         ask,
       );
       tried++;
-      if (resolved.unanswered) { if (kept !== undefined) await xtreamCache.set(cacheKey, kept); }
+      if (resolved.unanswered) { open++; if (kept !== undefined) await xtreamCache.set(cacheKey, kept); }
       if (resolved.tmdbId) {
         matched++;
         await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
@@ -1792,7 +1797,7 @@ export async function retryUnmatched(): Promise<void | false> {
     if (tried % 200 === 0 && tried > 0) logger.info(`[MetaEnrich] retry: ${tried} tried, ${matched} matched`);
   }
   logger.info(`[MetaEnrich] retry of unmatched titles done: ${tried} tried, ${matched} newly matched (of ${rows.length} unmatched)`);
-  if (ask.stopped) return false; // titles refused one by one do not repeat the step
+  if (ask.stopped || tooManyOpen(open, tried)) return false;
 }
 
 /**
@@ -1806,7 +1811,7 @@ async function recleanChannelNames(): Promise<void | false> {
     raw: true,
   })) as any[];
   let recleaned = 0;
-  let matched = 0;
+  let matched = 0, open = 0;
   const ask = new AskState("channel names re-cleaned");
   for (const row of rows) {
     const trimmed = displayNameOf(row.type, row.name);
@@ -1842,6 +1847,7 @@ async function recleanChannelNames(): Promise<void | false> {
         ask,
       );
       if (resolved.unanswered) {
+        open++;
         // No answer: only the cleaned name and group change; description, poster and the kept answer stay.
         if (kept !== undefined) await xtreamCache.set(cacheKey, kept);
         await ContentMeta.update({ trimmedName: trimmed, groupKey: groupKeyFor(row.type, row.name, row.year, null, row.portalCategoryId) }, { where: { id: row.id } });
@@ -1855,7 +1861,7 @@ async function recleanChannelNames(): Promise<void | false> {
     }
   }
   logger.info(`[MetaEnrich] names re-cleaned: ${recleaned} rows, ${matched} channel titles newly matched on TMDB`);
-  if (ask.stopped) return false; // titles refused one by one do not repeat the step
+  if (ask.stopped || tooManyOpen(open, recleaned)) return false;
 }
 
 export async function enrichContentMeta(options: { includeBackdropBackfill?: boolean } = {}): Promise<void> {

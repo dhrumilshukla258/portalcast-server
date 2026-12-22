@@ -12,6 +12,7 @@ import { serverManager } from "../serverManager";
 import { initialConfig, providerKey } from "@/config/server";
 import { stalkerApi } from "@/providers/stalker";
 import { ConfigProfile } from "@/models/ConfigProfile";
+import { configStamp } from "@/infra/configStamp";
 import crypto from "crypto";
 import { socketService } from "@/services/SocketService";
 import { createJWT, requireAdmin, secureCompare } from "@/auth/jwt";
@@ -81,7 +82,7 @@ export const configRoutes: ServerRoute[] = [
         try {
           await serverManager.reloadConfig();
           stalkerApi.clearCache();
-          const hash = crypto.createHash("md5").update(JSON.stringify(finalConfig)).digest("hex");
+          const hash = configStamp(finalConfig);
           socketService.broadcastConfigChange(hash);
 
           return { message: "Configuration updated and reloaded successfully.", hash };
