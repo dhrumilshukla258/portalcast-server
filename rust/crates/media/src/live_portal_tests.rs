@@ -15,8 +15,7 @@ static LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(\?t=|/player/)([0-9a-f]{32})").unwrap());
 
 fn recorded() -> Value {
-    let file =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/live-portal.json");
+    let file = portalcast_base::testing::cases().join("live-portal.json");
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 

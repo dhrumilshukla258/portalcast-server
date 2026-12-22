@@ -206,8 +206,8 @@ pub fn resolution_label(width: Option<i64>, height: Option<i64>) -> Option<&'sta
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::image_cache::tests::TempFolder;
     use crate::library_names::tests::recorded;
+    use portalcast_base::testing::TempFolder;
 
     #[test]
     fn answers_are_read_as_node_reads_them() {
@@ -234,7 +234,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn it_is_asked_about_one_file_and_ends() {
         let folder = TempFolder::new("library-probe");
-        let program = crate::subtitles::tests::programs().probe;
+        let program = portalcast_media::testing::programs().probe;
         let limit = Duration::from_secs(30);
         let file = |name: &str, script: Value| {
             let path = folder.0.join(name);

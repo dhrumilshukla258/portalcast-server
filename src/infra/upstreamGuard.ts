@@ -64,7 +64,7 @@ export function upstreamFacts() {
     provider: placeOf(providerAddress()),
     guide: placeOf(guide),
     direct: directOutbound(),
-    // The active profile: what is kept of its channels is not another's (rust/src/live_portal.rs).
+    // The active profile: what is kept of its channels is not another's (rust/crates/media/src/live_portal.rs).
     slot: activeSlot(),
   };
 }

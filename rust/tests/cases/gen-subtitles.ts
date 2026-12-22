@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/subtitles.json: what is inside a film and the subtitle routes as Node's own
-// routes answer them, for rust/src/subtitles.rs (GET /api/media/info and /subtitle, GET
+// routes answer them, for rust/crates/media/src/subtitles.rs (GET /api/media/info and /subtitle, GET
 // /api/v2/subtitles/search and /download, POST /api/v2/subtitles/kept), one after another on one
 // database, the route gate in front.
 //

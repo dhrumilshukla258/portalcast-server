@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/live.json: live channels of an Xtream or M3U provider (GET and HEAD
-// /live.m3u8 and /player/{token}.ts) as Node answers them through hapi, for rust/src/live.rs.
+// /live.m3u8 and /player/{token}.ts) as Node answers them through hapi, for rust/crates/media/src/live.rs.
 //
 // A scenario is a channel and what one viewer asks in turn, since each answer depends on the ones before:
 // which playlists the master listed, where their segments are, which links were given. Links are random,

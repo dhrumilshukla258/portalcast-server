@@ -16,9 +16,9 @@ use crate::jellyfin_relay::{Ids, Pass, ROOT, picture_path};
 use crate::local_files::{
     Ctx, Left, Library, OpenFile, Place, cells, extension, folders_of, js_number, text, text_answer,
 };
-use crate::play_link::values;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Response, StatusCode};
+use portalcast_base::query::values;
 use regex::Regex;
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
@@ -35,7 +35,7 @@ const YEAR: &str = "public, max-age=31536000, immutable";
 const STEPS: usize = 8;
 
 /// The SHA-1 of a text, in hex.
-pub(crate) fn sha1(text: &str) -> String {
+pub fn sha1(text: &str) -> String {
     let hash = Sha1::digest(text.as_bytes());
     hash.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -177,7 +177,7 @@ fn chosen(conn: &Connection, folder: &Path, id: String, kind: &str) -> Result<Fo
 }
 
 impl Library {
-    pub(crate) async fn picture(self: &Arc<Self>, ctx: &Ctx<'_>) -> Result<Response<Body>, Left> {
+    pub async fn picture(self: &Arc<Self>, ctx: &Ctx<'_>) -> Result<Response<Body>, Left> {
         let [address, signature, width] = values(ctx.query, ["a", "s", "w"])?;
         let address = address.unwrap_or_default();
         let signature = signature.unwrap_or_default();
@@ -264,7 +264,7 @@ impl Library {
 }
 
 /// Equal, in a time that does not tell where they differ.
-pub(crate) fn is_same(a: &str, b: &str) -> bool {
+pub fn is_same(a: &str, b: &str) -> bool {
     let pairs = a.bytes().zip(b.bytes());
     a.len() == b.len() && pairs.fold(0, |all, (a, b)| all | (a ^ b)) == 0
 }

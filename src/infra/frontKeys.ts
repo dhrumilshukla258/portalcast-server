@@ -1,5 +1,5 @@
 // The OpenSubtitles key built into official builds, handed to the Rust front door once at start: it
-// searches for subtitles itself (rust/src/subtitles.rs) and has no copy. It goes over the control socket
+// searches for subtitles itself (rust/crates/media/src/subtitles.rs) and has no copy. It goes over the control socket
 // only, never into the answer stamp or a log. The admin's own key is read from the settings there.
 
 import { BUILT_IN_OPENSUBTITLES_KEY } from "@/content/builtInKeys";

@@ -2090,8 +2090,8 @@ mod tests {
     use super::*;
     use crate::catalog_route::tests::fill;
     use crate::enrich_sources::{Got, Take};
-    use crate::image_cache::tests::TempFolder;
     use crate::title_clean::Rules;
+    use portalcast_base::testing::TempFolder;
     use rusqlite::types::ValueRef;
     use serde_json::Map;
     use std::collections::{BTreeMap, VecDeque};

@@ -3,14 +3,15 @@
 //! ffmpeg are rust/tests/cases/stand-in-ffmpeg.mjs (needs `node` on PATH, or `NODE`).
 
 use super::*;
-use crate::catalog_route::tests::fill;
-use crate::image_cache::tests::TempFolder;
 use crate::stream_events::StreamEvents;
 use crate::stream_tokens::StreamTokens;
 use crate::subtitle_search::ServerKey;
+use crate::testing::programs;
+use portalcast_base::testing::TempFolder;
+use portalcast_base::testing::fill;
 use portalcast_base::testing::side_by_side;
 use portalcast_net::testing::sites::{JELLYFIN, bytes_of};
-pub(crate) use portalcast_net::testing::sites::{Stub, detoured, facts};
+pub use portalcast_net::testing::sites::{Stub, detoured, facts};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
@@ -19,23 +20,12 @@ use std::sync::atomic::Ordering;
 const JELLYFIN_WORD: &str = "jellyfin-word";
 
 fn cases_folder() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases")
+    portalcast_base::testing::cases()
 }
 
 fn recorded() -> Value {
     let text = std::fs::read_to_string(cases_folder().join("subtitles.json")).unwrap();
     serde_json::from_str(&text).unwrap()
-}
-
-/// The programs' stand-in.
-pub(crate) fn programs() -> Programs {
-    let node = std::env::var_os("NODE").unwrap_or_else(|| "node".into());
-    let script = cases_folder().join("stand-in-ffmpeg.mjs");
-    let of = |name: &str| vec![node.clone(), script.clone().into(), name.into()];
-    Programs {
-        probe: of("ffprobe"),
-        convert: of("ffmpeg"),
-    }
 }
 
 fn no_programs() -> Programs {
@@ -69,7 +59,7 @@ fn build(all: &Value, folder: &Path, secret: &Secret) -> PathBuf {
     }
     let database = folder.join("database.db");
     let conn = Connection::open(&database).unwrap();
-    conn.execute_batch(include_str!("../schema/schema.sql"))
+    conn.execute_batch(include_str!("../../../schema/schema.sql"))
         .unwrap();
     fill(&conn, &tables);
     database

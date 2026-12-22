@@ -48,21 +48,21 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 /// A channel nobody asked for this long is forgotten.
-pub(crate) const KEEP: Duration = Duration::from_secs(600);
+pub const KEEP: Duration = Duration::from_secs(600);
 /// How long a channel that Node reads better is left to it.
-pub(crate) const LEFT_FOR: Duration = Duration::from_secs(600);
+pub const LEFT_FOR: Duration = Duration::from_secs(600);
 /// Channels held before the old ones are looked for.
-pub(crate) const MANY: usize = 64;
+pub const MANY: usize = 64;
 /// A segment larger than this is passed on, not held.
-pub(crate) const MAX_SEGMENT: usize = 64 * 1024 * 1024;
-pub(crate) const PLAYLIST: &str = "application/vnd.apple.mpegurl";
+pub const MAX_SEGMENT: usize = 64 * 1024 * 1024;
+pub const PLAYLIST: &str = "application/vnd.apple.mpegurl";
 /// A segment's link always leads to the same bytes.
-pub(crate) const SEGMENT_CACHE: &str = "public, max-age=30";
+pub const SEGMENT_CACHE: &str = "public, max-age=30";
 
 static URI: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"URI="([^"]+)""#).expect("URI attribute"));
 
-pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -214,14 +214,14 @@ fn asked_for(query: Option<&str>) -> Option<(bool, Option<String>)> {
 }
 
 /// What a request's token stands for.
-pub(crate) enum Checked {
+pub enum Checked {
     Entry(Token, Arc<Entry>),
     /// A token that is over, or another network's: the answer.
     Refused(Box<Answered>),
 }
 
 /// What both kinds of provider look at first, or why the request is left to Node.
-pub(crate) async fn checked(
+pub async fn checked(
     relays: &Relays,
     ctx: &Ctx<'_>,
     direct_streams: bool,
@@ -639,7 +639,7 @@ fn whole(segment: Segment) -> Made {
 }
 
 /// A short text answer: hapi's type for one is HTML.
-pub(crate) async fn said(
+pub async fn said(
     ctx: &Ctx<'_>,
     status: StatusCode,
     text: &'static str,
@@ -878,8 +878,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn recorded() -> Value {
-        let file =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/live.json");
+        let file = portalcast_base::testing::cases().join("live.json");
         serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
     }
 

@@ -14,7 +14,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 /// The film or episode a token was made for (playingItemOf). Each file of a library's title is one of
 /// its own: they are timed differently.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Item {
+pub struct Item {
     pub profile: i64,
     pub kind: &'static str,
     pub id: String,
@@ -41,7 +41,7 @@ impl Item {
 
 /// A subtitle viewers kept on: how many, and the timing most of them used.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Choice {
+pub struct Choice {
     pub key: String,
     pub count: usize,
     pub delay_ms: i64,
@@ -49,11 +49,7 @@ pub(crate) struct Choice {
 }
 
 /// keptFor: the most viewers first, then the latest.
-pub(crate) fn choices(
-    conn: &Connection,
-    item: &Item,
-    language: &str,
-) -> rusqlite::Result<Vec<Choice>> {
+pub fn choices(conn: &Connection, item: &Item, language: &str) -> rusqlite::Result<Vec<Choice>> {
     struct Group {
         key: String,
         delays: Vec<i64>,
@@ -110,12 +106,12 @@ fn median(mut delays: Vec<i64>) -> i64 {
 }
 
 /// `Math.round`.
-pub(crate) fn js_round(n: f64) -> f64 {
+pub fn js_round(n: f64) -> f64 {
     (n + 0.5).floor()
 }
 
 /// withKept: what viewers kept on comes first, also when the search does not know it.
-pub(crate) fn with_choices(results: Vec<Found>, chosen: &[Choice], language: &str) -> Vec<Found> {
+pub fn with_choices(results: Vec<Found>, chosen: &[Choice], language: &str) -> Vec<Found> {
     if chosen.is_empty() {
         return results;
     }
@@ -148,7 +144,7 @@ pub(crate) fn with_choices(results: Vec<Found>, chosen: &[Choice], language: &st
 }
 
 /// recordKept: this viewer's choice for the item and language.
-pub(crate) fn keep(
+pub fn keep(
     conn: &Connection,
     item: &Item,
     user: i64,

@@ -11,8 +11,9 @@
 
 use crate::auth::{Outcome, reply};
 use hyper::StatusCode;
+pub(crate) use portalcast_base::db::active_profile;
 use rusqlite::types::Value as Sql;
-use rusqlite::{Connection, OptionalExtension, params_from_iter};
+use rusqlite::{Connection, params_from_iter};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -83,17 +84,6 @@ struct Override {
     display_name: Sql,
     hidden: Sql,
     sort_order: Sql,
-}
-
-/// The active profile's id, as overrides.ts and storage.ts read it.
-pub(crate) fn active_profile(conn: &Connection) -> Option<Option<i64>> {
-    conn.query_row(
-        "SELECT id FROM config_profiles WHERE isActive = 1 LIMIT 1",
-        [],
-        |r| r.get(0),
-    )
-    .optional()
-    .ok()
 }
 
 /// The list for `kind` ("movie" or "series"); `is_portal`: the provider is a Stalker portal.

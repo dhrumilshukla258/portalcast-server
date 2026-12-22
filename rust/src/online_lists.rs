@@ -1427,10 +1427,10 @@ mod tests {
 #[cfg(test)]
 mod fetch_tests {
     use super::*;
-    use crate::image_cache::tests::TempFolder;
-    use crate::subtitles::tests::Stub;
     use crate::tmdb_http::stand_in_with;
     use crate::upstream::Limits;
+    use portalcast_base::testing::TempFolder;
+    use portalcast_net::testing::sites::Stub;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Instant;
 

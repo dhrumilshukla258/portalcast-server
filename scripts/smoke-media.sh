@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs inside the published image (docker.yml, smoke): the image's own ffprobe and ffmpeg read a small
-# film in every usual container the way rust/src/media_probe.rs lets them, over HTTP and with its list of
+# film in every usual container the way rust/crates/media/src/media_probe.rs lets them, over HTTP and with its list of
 # formats ($1), and refuse a playlist. The tests only have stand-ins for these programs.
 set -eu
 FORMATS=$1

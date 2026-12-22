@@ -18,7 +18,6 @@
 //! - They get none of this server's environment, and what they say of errors goes nowhere: it may hold an
 //!   address.
 
-use crate::auth::truthy;
 use crate::body::{self, Body, BoxError};
 use crate::local_files::{Left, Library, Place};
 use crate::settings::{js_string, js_trim};
@@ -31,6 +30,7 @@ use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use portalcast_net::outcome::truthy;
 use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::ffi::OsString;
@@ -63,7 +63,7 @@ const CONVERT_LIMIT: Duration = Duration::from_secs(4 * 60 * 60);
 /// How long an answer waits for a track's first words: then it is known whether there are any.
 const FIRST_WORDS: Duration = Duration::from_secs(15);
 /// An app that takes nothing for this long has gone.
-pub(crate) const IDLE: Duration = Duration::from_secs(5 * 60);
+pub const IDLE: Duration = Duration::from_secs(5 * 60);
 /// The waits before a refused read is tried again: a provider may take a moment to see that the
 /// connection before has ended.
 const AGAIN: [Duration; 2] = [Duration::from_millis(200), Duration::from_millis(800)];
@@ -75,13 +75,13 @@ const CONNECTIONS: usize = 8;
 
 /// ffmpeg's names for the containers films come in, and for the text an AVI holds as a file of its own:
 /// avidec.c gives that to srt or ass, which read nothing but it.
-pub(crate) const FORMATS: &str = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass";
+pub const FORMATS: &str = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass";
 /// What a program gets of this server's environment.
-pub(crate) const ENVIRONMENT: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "SystemRoot"];
+pub const ENVIRONMENT: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "SystemRoot"];
 
 /// For films read here, not by the app. A connection is kept only for the read that comes at once: a
 /// provider counts it.
-pub(crate) const LIMITS: Limits = Limits {
+pub const LIMITS: Limits = Limits {
     per_host: 16,
     total: 32,
     idle_per_host: 1,
@@ -100,7 +100,7 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// A film at the provider. No Debug: the address holds the account.
 #[derive(Clone)]
-pub(crate) struct Remote {
+pub struct Remote {
     url: Url,
     facts: Arc<Facts>,
     /// Setting `homeNetworkStreams`.
@@ -134,13 +134,13 @@ impl Remote {
 }
 
 /// Why there is no answer of the provider's.
-pub(crate) enum Lost {
+pub enum Lost {
     /// Node may do better.
     Node(Left),
     Gone,
 }
 
-pub(crate) struct Provider(pub Arc<Upstream>);
+pub struct Provider(pub Arc<Upstream>);
 
 impl Provider {
     /// The answer at the end of the redirects from `from` on, and its address.
@@ -207,7 +207,7 @@ impl Provider {
 
 /// The file a run reads.
 #[derive(Clone)]
-pub(crate) enum Source {
+pub enum Source {
     Provider(Remote),
     Library {
         library: Arc<Library>,
@@ -572,7 +572,10 @@ impl Loopback {
         let is_plain =
             (1..=5).contains(&end.len()) && end.bytes().all(|b| b.is_ascii_alphanumeric());
         let extension = if is_plain { extension } else { "" };
-        let path = format!("/{}/film{extension}", crate::auth::random_uuid());
+        let path = format!(
+            "/{}/film{extension}",
+            portalcast_net::outcome::random_uuid()
+        );
         let served = Arc::new(Served {
             source,
             provider,
@@ -623,7 +626,7 @@ async fn serve(listener: TcpListener, served: Arc<Served>) {
 // ── the programs ────────────────────────────────────────────────────────────────
 
 /// Each program with the first of its arguments (tests put a script there).
-pub(crate) struct Programs {
+pub struct Programs {
     pub probe: Vec<OsString>,
     pub convert: Vec<OsString>,
 }
@@ -639,7 +642,7 @@ impl Default for Programs {
 
 /// Why there is no answer.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Failure {
+pub enum Failure {
     /// The file cannot be read, or the program is not there.
     Failed,
     /// As many run as may.
@@ -648,7 +651,7 @@ pub(crate) enum Failure {
 }
 
 /// How much may run, and how long.
-pub(crate) struct Bounds {
+pub struct Bounds {
     pub probes: usize,
     pub conversions: usize,
     pub turn: Duration,
@@ -674,7 +677,7 @@ impl Default for Bounds {
 
 /// Whose track it is.
 #[derive(Clone, PartialEq)]
-pub(crate) struct Whose {
+pub struct Whose {
     /// The stream token's text: one playback.
     pub stream: String,
     pub viewer: String,
@@ -708,7 +711,7 @@ fn end_oldest(runs: &mut Vec<Run>, more: usize, most: usize, is_same: impl Fn(&R
     }
 }
 
-pub(crate) struct Prober {
+pub struct Prober {
     pub provider: Arc<Provider>,
     programs: Programs,
     bounds: Bounds,
@@ -758,7 +761,7 @@ impl Prober {
         let mut child = command.spawn().map_err(|error| {
             if !self.said_missing.swap(true, Ordering::Relaxed) {
                 let kind = error.kind().to_string();
-                crate::front::log(json!({ "event": "media_program_failed", "error": kind }));
+                crate::log(json!({ "event": "media_program_failed", "error": kind }));
             }
             Failure::Failed
         })?;
@@ -946,7 +949,7 @@ impl Held {
 /// A body that ends at its limit, and when the app has taken nothing for a while. A task of its own looks:
 /// nobody asks the body of an app that has stopped reading. It is broken off then, so that no app takes
 /// it for whole.
-pub(crate) struct Leash(Arc<Mutex<Held>>);
+pub struct Leash(Arc<Mutex<Held>>);
 
 impl Leash {
     pub fn new(body: Body, limit: Duration, idle: Duration) -> Leash {
@@ -1003,7 +1006,7 @@ impl hyper::body::Body for Leash {
 // ── what ffprobe says ───────────────────────────────────────────────────────────
 
 /// A track of an answer; None: left out.
-pub(crate) fn track_json(
+pub fn track_json(
     index: Option<Value>,
     codec: Option<Value>,
     kind: Value,
@@ -1020,7 +1023,7 @@ pub(crate) fn track_json(
 }
 
 /// The answer; `duration` as JavaScript writes it.
-pub(crate) fn metadata_json(
+pub fn metadata_json(
     duration: &str,
     video: &Value,
     audio: &[String],
@@ -1059,7 +1062,7 @@ fn duration_json(text: &str) -> Option<String> {
         end += 1;
     }
     match text[..end].parse::<f64>() {
-        Ok(seconds) => crate::catalog_page::js_number(seconds),
+        Ok(seconds) => portalcast_base::js_number::js_number(seconds),
         Err(_) => Some("null".into()),
     }
 }

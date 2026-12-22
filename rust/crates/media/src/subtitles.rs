@@ -26,9 +26,7 @@
 
 use crate::access_log::logged_query;
 use crate::api;
-use crate::catalog_groups::active_profile;
-use crate::catalog_page::js_number as number_json;
-use crate::episode_info::number_of;
+use crate::db::active_profile;
 use crate::hapi_bytes::{self, End, Made, Payload};
 use crate::jellyfin_relay::{Ids, ROOT};
 use crate::js_json::{JsObject, restringify};
@@ -39,7 +37,6 @@ use crate::media_probe::{
     self, Bounds, Failure, Leash, Lost, Prober, Programs, Provider, Remote, Source, Whose,
     metadata_json, track_json,
 };
-use crate::play_link::values;
 use crate::secret::Secret;
 use crate::security::Event;
 use crate::settings::js_trim;
@@ -58,6 +55,8 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Limited};
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Response, StatusCode};
+use portalcast_base::js_number::{js_number as number_json, number_of};
+use portalcast_base::query::values;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde_json::{Value, json};
@@ -94,7 +93,7 @@ const TRACK_MAX: u32 = 64;
 const MAX_SAFE: i64 = (1 << 53) - 1;
 
 #[path = "subtitle_memory.rs"]
-pub(crate) mod memory;
+pub mod memory;
 use memory::{Kept, Shared};
 
 // ── what a token stands for ─────────────────────────────────────────────────────
@@ -202,7 +201,9 @@ fn external(sidecars: Option<&str>, token: &str) -> Result<String, Left> {
             Some(language) => language_name(language).ok_or("language")?,
             None => "Subtitle".into(),
         };
-        let is_forced = side.get("forced").is_some_and(crate::auth::truthy);
+        let is_forced = side
+            .get("forced")
+            .is_some_and(portalcast_net::outcome::truthy);
         let label = if is_forced {
             format!("{name} · forced")
         } else {
@@ -1026,7 +1027,7 @@ impl Subtitles {
                 json!("no key")
             }
         };
-        crate::front::log(json!({
+        crate::log(json!({
             "event": "subtitle_search",
             "opensubtitles": given(question.open_subtitles.is_some(), &open_subtitles),
             "subdl": given(question.subdl.is_some(), &subdl),
@@ -1136,7 +1137,7 @@ impl Subtitles {
         match put.await {
             Ok(_) => self.unstored.forget(key),
             Err(why) => {
-                crate::front::log(json!({ "event": "subtitle_not_stored", "error": why }));
+                crate::log(json!({ "event": "subtitle_not_stored", "error": why }));
                 self.unstored.put(key, vtt.into(), vtt.len());
             }
         }
@@ -1289,4 +1290,4 @@ fn logged(
 
 #[cfg(test)]
 #[path = "subtitles_tests.rs"]
-pub(crate) mod tests;
+mod tests;

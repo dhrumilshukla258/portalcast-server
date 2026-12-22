@@ -36,6 +36,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Response, StatusCode};
+pub use portalcast_net::outcome::viewer_label;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, params};
 use serde_json::Value;
@@ -67,17 +68,6 @@ type Left = &'static str;
 /// Whether this is the route. Node looks at no part of the query (the TV adds `v`).
 pub fn is_asked(method: &Method, path: &str) -> bool {
     *method == Method::GET && path == PATH
-}
-
-/// shared.ts streamUserLabel: who a link belongs to, from the token's payload.
-pub fn viewer_label(user: &Value) -> Option<String> {
-    match user.get("email") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(email)) if email.is_empty() => {}
-        Some(Value::String(email)) => return Some(email.clone()),
-        Some(_) => return None,
-    }
-    Some(format!("user:{}", user.get("userId")?.as_i64()?))
 }
 
 /// What an answer needs besides the database.

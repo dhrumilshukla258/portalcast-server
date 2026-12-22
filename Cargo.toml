@@ -28,6 +28,7 @@ measure = []
 
 [dependencies]
 portalcast-base = { path = "rust/crates/base" }
+portalcast-media = { path = "rust/crates/media" }
 portalcast-net = { path = "rust/crates/net" }
 tokio.workspace = true
 hyper.workspace = true
@@ -50,6 +51,7 @@ ring.workspace = true
 
 [dev-dependencies]
 portalcast-base = { path = "rust/crates/base", features = ["testing"] }
+portalcast-media = { path = "rust/crates/media", features = ["testing"] }
 portalcast-net = { path = "rust/crates/net", features = ["testing"] }
 hmac.workspace = true
 

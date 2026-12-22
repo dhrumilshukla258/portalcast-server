@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/local-titles.json, the snapshot it reads
-// (rust/tests/cases/local-titles/snapshot-<version>.bin) and rust/src/language_names.in: whole
+// (rust/tests/cases/local-titles/snapshot-<version>.bin) and rust/crates/base/src/language_names.in: whole
 // answers from Node's own routes over a library of invented titles. Movies and series (My
 // Library's lists, searches with and without the provider's titles, files, seasons, episodes),
 // and the routes that show local pictures and labels: versions, details, browse, rows, similar,
@@ -178,7 +178,7 @@ function writeLanguageNames(): number {
     const name = names.of(code);
     if (name && name.toLowerCase() !== code) lines.push(`    (${JSON.stringify(code)}, ${JSON.stringify(name)}),`);
   }
-  fs.writeFileSync(path.join(here, "..", "..", "src", "language_names.in"), `&[\n${lines.join("\n")}\n]\n`);
+  fs.writeFileSync(path.join(here, "..", "..", "crates", "base", "src", "language_names.in"), `&[\n${lines.join("\n")}\n]\n`);
   return lines.length;
 }
 

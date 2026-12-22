@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 /// The `root` of a row that comes from Jellyfin.
-pub(crate) const ROOT: &str = "jellyfin";
+pub const ROOT: &str = "jellyfin";
 
 /// As the relays' (stream_relay.rs VIDEO), with the times of Node's fetch.
 const LIMITS: Limits = Limits {
@@ -54,7 +54,7 @@ const ODD_FOR: Duration = Duration::from_secs(600);
 const KEY_NAMES: [&str; 4] = ["api_key", "apikey", "x-emby-token", "x-mediabrowser-token"];
 
 /// jellyfinConfig(): the server and the key it is asked with.
-pub(crate) struct Server {
+pub struct Server {
     pub base: String,
     key: String,
 }
@@ -66,7 +66,7 @@ impl Server {
 
     /// `url`, `key`: the settings jellyfinUrl and jellyfinApiKey.
     pub fn at(url: &str, key: &str) -> Option<Server> {
-        let base = crate::jellyfin::base_url(url, key)?;
+        let base = portalcast_net::outcome::base_url(url, key)?;
         let key = crate::settings::js_trim(key).to_string();
         Some(Server { base, key })
     }
@@ -101,7 +101,7 @@ impl Server {
 }
 
 /// isJellyfinId: 32 hex digits, or those with dashes.
-pub(crate) fn is_id(id: &str) -> bool {
+pub fn is_id(id: &str) -> bool {
     let hex =
         |part: &str, length| part.len() == length && part.bytes().all(|b| b.is_ascii_hexdigit());
     let parts: Vec<&str> = id.split('-').collect();
@@ -113,7 +113,7 @@ pub(crate) fn is_id(id: &str) -> bool {
 }
 
 /// jellyfinIdsOf: `<item id>/<media source id>`.
-pub(crate) struct Ids<'a> {
+pub struct Ids<'a> {
     pub item: &'a str,
     source: &'a str,
 }
@@ -150,14 +150,14 @@ impl Ids<'_> {
 }
 
 /// The session of a stream token.
-pub(crate) fn session_of(token: &str) -> String {
+pub fn session_of(token: &str) -> String {
     let mut hash = crate::local_images::sha1(token);
     hash.truncate(32);
     hash
 }
 
 /// jellyfinImagePath.
-pub(crate) fn picture_path(item: &str, kind: &str, width: Option<u32>) -> Option<String> {
+pub fn picture_path(item: &str, kind: &str, width: Option<u32>) -> Option<String> {
     let name = match kind {
         "backdrop" => "Backdrop/0",
         "logo" => "Logo",
@@ -168,14 +168,14 @@ pub(crate) fn picture_path(item: &str, kind: &str, width: Option<u32>) -> Option
 }
 
 /// jellyfinDirectLink: a link the app plays by itself, with the viewer's own login.
-pub(crate) fn direct_link(
+pub fn direct_link(
     config: &Config,
     ids: &Ids<'_>,
     login: &str,
     token: &str,
     converted: bool,
 ) -> Option<String> {
-    let own = crate::jellyfin::base_url(&config.jellyfin_app_url, "set");
+    let own = portalcast_net::outcome::base_url(&config.jellyfin_app_url, "set");
     let base = own.or_else(|| Server::of(config).map(|s| s.base))?;
     let is_login = (8..=128).contains(&login.len())
         && login
@@ -210,13 +210,7 @@ fn is_playlist_part(part: &str, ids: &Ids<'_>) -> bool {
 }
 
 /// Whether an app may ask for this part: one a playlist sent from here named, for the same link.
-pub(crate) fn may_ask(
-    part: &str,
-    signature: &str,
-    token: &str,
-    ids: &Ids<'_>,
-    secret: &Secret,
-) -> bool {
+pub fn may_ask(part: &str, signature: &str, token: &str, ids: &Ids<'_>, secret: &Secret) -> bool {
     let signed = secret.jellyfin_part_signature(token, part);
     is_playlist_part(part, ids) && crate::local_images::is_same(&signed, signature)
 }
@@ -228,7 +222,7 @@ fn without_key(part: &str) -> String {
     };
     let is_key = |pair: &&str| {
         let name = pair.split('=').next().unwrap_or("");
-        let name = crate::catalog_route::decoded(name).unwrap_or_default();
+        let name = portalcast_base::query::decoded(name).unwrap_or_default();
         KEY_NAMES.contains(&&*name.to_ascii_lowercase())
     };
     if !query.split('&').any(|pair| is_key(&pair)) {
@@ -318,7 +312,7 @@ fn rewritten(text: &str, from: &str, link: &Link<'_>, server: &Server) -> Option
 }
 
 /// The link a playlist belongs to.
-pub(crate) struct Link<'a> {
+pub struct Link<'a> {
     pub ids: &'a Ids<'a>,
     /// The app's stream token.
     pub token: &'a str,
@@ -334,7 +328,7 @@ enum Lost {
 }
 
 /// How an answer of Jellyfin's goes on to the app.
-pub(crate) struct Pass<'a> {
+pub struct Pass<'a> {
     pub path: &'a str,
     /// The app's Range goes with the request.
     pub range: bool,
@@ -365,8 +359,8 @@ impl Jellyfin {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn detoured(
+    #[cfg(any(test, feature = "testing"))]
+    pub fn detoured(
         names: std::collections::HashMap<String, Vec<std::net::IpAddr>>,
         detour: crate::upstream::Detour,
     ) -> Self {
@@ -449,11 +443,7 @@ impl Jellyfin {
     }
 
     /// relayJellyfin.
-    pub(crate) async fn pass_on(
-        &self,
-        ctx: &Ctx<'_>,
-        pass: Pass<'_>,
-    ) -> Result<Response<Body>, Left> {
+    pub async fn pass_on(&self, ctx: &Ctx<'_>, pass: Pass<'_>) -> Result<Response<Body>, Left> {
         let server = Server::of(ctx.config);
         let is_head = *ctx.request.method == Method::HEAD;
         let asked = async {
@@ -538,7 +528,7 @@ impl Jellyfin {
 
     /// One of Jellyfin's playlists, with its addresses leading back here, and whether there is one.
     /// `part`: what it was asked for as ("" for the first).
-    pub(crate) async fn playlist(
+    pub async fn playlist(
         &self,
         ctx: &Ctx<'_>,
         path: &str,
@@ -596,7 +586,7 @@ impl Jellyfin {
     }
 
     /// jellyfinTokenWorks: whether a viewer's own login is still good. Ok(None): Jellyfin did not say.
-    pub(crate) async fn login_works(
+    pub async fn login_works(
         &self,
         config: &Config,
         facts: &Facts,
@@ -627,7 +617,7 @@ impl Jellyfin {
 }
 
 /// A 416 as the library's routes give it: nothing in it, and no type.
-pub(crate) async fn no_range(ctx: &Ctx<'_>, size: HeaderValue) -> Result<Response<Body>, Left> {
+pub async fn no_range(ctx: &Ctx<'_>, size: HeaderValue) -> Result<Response<Body>, Left> {
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_RANGE, size);
     let made = Made {
@@ -664,7 +654,7 @@ fn page_kind(kind: &str) -> Page {
 }
 
 /// The track an app plays first: the default one, else the first. Some(None): there is none.
-pub(crate) fn first_sound(tracks: Option<&str>) -> Option<Option<String>> {
+pub fn first_sound(tracks: Option<&str>) -> Option<Option<String>> {
     let Some(tracks) = tracks else {
         return Some(None);
     };
@@ -673,7 +663,10 @@ pub(crate) fn first_sound(tracks: Option<&str>) -> Option<Option<String>> {
         Value::Array(tracks) => tracks,
         _ => return None,
     };
-    let is_default = |t: &&Value| t.get("default").is_some_and(crate::auth::truthy);
+    let is_default = |t: &&Value| {
+        t.get("default")
+            .is_some_and(portalcast_net::outcome::truthy)
+    };
     let Some(track) = tracks.iter().find(is_default).or(tracks.first()) else {
         return Some(None);
     };
@@ -687,16 +680,12 @@ pub(crate) fn first_sound(tracks: Option<&str>) -> Option<Option<String>> {
 }
 
 /// Sound a browser plays itself.
-pub(crate) fn plays_sound(codec: &str) -> bool {
+pub fn plays_sound(codec: &str) -> bool {
     matches!(codec, "aac" | "mp3" | "opus" | "vorbis" | "flac")
 }
 
 /// needsJellyfinTranscode, for a server whose setting `browserFallback` is on.
-pub(crate) fn needs_converting(
-    video: Option<&str>,
-    sound: Option<&str>,
-    container: Option<&str>,
-) -> bool {
+pub fn needs_converting(video: Option<&str>, sound: Option<&str>, container: Option<&str>) -> bool {
     let video = video.filter(|v| !v.is_empty());
     let container = container.filter(|c| !c.is_empty());
     video.is_some_and(|v| !matches!(v, "h264" | "vp8" | "vp9" | "av1"))

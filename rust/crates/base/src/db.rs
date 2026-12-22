@@ -2,7 +2,7 @@
 //! starts (schema.rs), opens it with Node's connection settings and writes the tables whose
 //! area has moved here (today: security_events).
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -36,6 +36,17 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         "PRAGMA cache_size=-32768; PRAGMA mmap_size=268435456; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;",
     )?;
     Ok(conn)
+}
+
+/// The active profile's id, as overrides.ts and storage.ts read it.
+pub fn active_profile(conn: &Connection) -> Option<Option<i64>> {
+    conn.query_row(
+        "SELECT id FROM config_profiles WHERE isActive = 1 LIMIT 1",
+        [],
+        |r| r.get(0),
+    )
+    .optional()
+    .ok()
 }
 
 /// A test's database: it need not survive a crash, so no write waits for the disk.

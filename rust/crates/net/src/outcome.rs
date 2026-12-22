@@ -1,6 +1,7 @@
 //! What a signed-in route answers with, and small readings of settings and values that many of them share.
 
 use hyper::StatusCode;
+use hyper::header::{self, HeaderMap};
 use serde_json::Value;
 
 /// A security event to record: kind, detail, user.
@@ -85,4 +86,55 @@ pub fn base_url(url: &str, api_key: &str) -> Option<String> {
         .next()
         .is_some_and(|c| c != '/' && !c.is_whitespace());
     host_starts.then(|| url.to_string())
+}
+
+/// publicUrl.ts getPublicOrigin: the configured address, else the one the request came to. None
+/// where Node may read the headers another way (repeated, or a host with unusual characters).
+pub fn origin(configured: &str, headers: &HeaderMap) -> Option<String> {
+    if !configured.is_empty() {
+        return public_origin(configured);
+    }
+    // The header's only value: Some(None) when it is not sent.
+    let only = |name: &str| -> Option<Option<&str>> {
+        let mut values = headers.get_all(name).iter();
+        let Some(first) = values.next() else {
+            return Some(None);
+        };
+        values
+            .next()
+            .is_none()
+            .then(|| first.to_str().ok())
+            .flatten()
+            .map(Some)
+    };
+    // The first of a proxy's list; an empty header counts as none.
+    let forwarded = |name: &str| -> Option<Option<&str>> {
+        Some(
+            only(name)?
+                .filter(|v| !v.is_empty())
+                .map(|v| v.split(',').next().unwrap_or("").trim()),
+        )
+    };
+    let proto = match forwarded("x-forwarded-proto")? {
+        Some("https") => "https",
+        _ => "http",
+    };
+    let host = match forwarded("x-forwarded-host")? {
+        Some(host) => host,
+        None => only(header::HOST.as_str())??,
+    };
+    let plain =
+        |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']');
+    (!host.is_empty() && host.bytes().all(plain)).then(|| format!("{proto}://{host}"))
+}
+
+/// shared.ts streamUserLabel: who a link belongs to, from the token's payload.
+pub fn viewer_label(user: &Value) -> Option<String> {
+    match user.get("email") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(email)) if email.is_empty() => {}
+        Some(Value::String(email)) => return Some(email.clone()),
+        Some(_) => return None,
+    }
+    Some(format!("user:{}", user.get("userId")?.as_i64()?))
 }

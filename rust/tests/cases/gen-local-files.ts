@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/local-files.json: My Library's files and pictures as Node's own routes
 // answer them through hapi (GET and HEAD /api/local/*, /api/images/local, and /api/v2/movie-link for a
-// file of the library), for rust/src/local_files.rs, local_images.rs and jellyfin_relay.rs.
+// file of the library), for rust/crates/media/src/local_files.rs, local_images.rs and jellyfin_relay.rs.
 //
 // The library is made in a temporary folder: `files` and `links` say of what, so that the replay makes
 // the same one ($LIB in the tables is its place). File bytes are a pattern (byte i is i % 251);

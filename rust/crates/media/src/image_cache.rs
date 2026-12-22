@@ -468,7 +468,7 @@ impl ImageCache {
             let written: std::io::Result<()> = write();
             if let Err(error) = &written {
                 let _ = std::fs::remove_file(&part);
-                crate::front::log(serde_json::json!({
+                crate::log(serde_json::json!({
                     "event": "image_not_saved",
                     "error": error.kind().to_string(),
                 }));
@@ -537,14 +537,14 @@ impl ImageCache {
     }
 
     /// Whether nothing is being fetched or written.
-    #[cfg(test)]
-    pub(crate) fn at_rest(&self) -> bool {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn at_rest(&self) -> bool {
         self.state().running.is_empty()
     }
 
     /// How many images are kept, and how many bytes images hold (kept, or being sent).
-    #[cfg(test)]
-    pub(crate) fn held(&self, limit: usize) -> (usize, usize) {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn held(&self, limit: usize) -> (usize, usize) {
         let free = self.room.available_permits();
         (self.state().images.len(), limit - free * 1024)
     }
@@ -706,28 +706,10 @@ impl hyper::body::Body for Pieces {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
+    use portalcast_base::testing::TempFolder;
     use std::sync::atomic::AtomicUsize;
-
-    /// A folder of this test's own, removed at its end.
-    pub(crate) struct TempFolder(pub PathBuf);
-
-    impl TempFolder {
-        pub(crate) fn new(name: &str) -> Self {
-            let folder =
-                crate::db::test_folder().join(format!("pc-images-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&folder);
-            std::fs::create_dir_all(&folder).unwrap();
-            TempFolder(folder)
-        }
-    }
-
-    impl Drop for TempFolder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn image(length: usize) -> Fetched {
         Fetched::Image(vec![7; length], Vec::new())

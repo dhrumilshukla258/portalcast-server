@@ -547,6 +547,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "portalcast-base",
+ "portalcast-media",
  "portalcast-net",
  "regex",
  "ring",
@@ -578,6 +579,26 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "portalcast-media"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "getrandom 0.4.3",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "portalcast-base",
+ "portalcast-net",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "sha1",
  "tokio",
  "url",
 ]

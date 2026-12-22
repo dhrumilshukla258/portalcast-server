@@ -54,7 +54,7 @@ The IPTV profile's password, user name, MAC, device ids and serial are stored as
 
 ## Embedded subtitle probe
 
-`/api/media/info` and `/api/media/subtitle` probe the file the `?t=` stream token was minted for (the token's `resource`). Never a client-supplied address: a `url=` parameter from older webuis is accepted and ignored. The upstream address is not logged. (Rust answers these routes, `rust/src/subtitles.rs`.)
+`/api/media/info` and `/api/media/subtitle` probe the file the `?t=` stream token was minted for (the token's `resource`). Never a client-supplied address: a `url=` parameter from older webuis is accepted and ignored. The upstream address is not logged. (Rust answers these routes, `rust/crates/media/src/subtitles.rs`.)
 
 ## Data folder
 

@@ -25,6 +25,7 @@ use crate::local_titles;
 use crate::secret::{Secret, b64url};
 use crate::settings::js_trim;
 use crate::title_clean::Rules;
+pub(crate) use portalcast_base::js_number::js_number;
 use regex::Regex;
 use rusqlite::Connection;
 use rusqlite::types::ValueRef;
@@ -189,14 +190,6 @@ impl Cell {
             Cell::Text(s) => Some(json_str(s)),
         }
     }
-}
-
-/// JavaScript's text for a number, where it has no exponent (else None).
-pub(crate) fn js_number(f: f64) -> Option<String> {
-    if f == 0.0 {
-        return Some("0".into());
-    }
-    (f.is_finite() && f.abs() >= 1e-6 && f.abs() < 1e21).then(|| format!("{f}"))
 }
 
 /// `Number(x).toFixed(1)` for a positive rating: exact, a tie goes up (Rust's ties go even).

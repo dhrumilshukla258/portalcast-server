@@ -1076,7 +1076,7 @@ fn host_label(address: &str) -> String {
 }
 
 /// Every channel of the portal somebody watched lately.
-pub(crate) struct Portal {
+pub struct Portal {
     slots: Mutex<HashMap<String, Arc<Slot>>>,
     watched: Arc<Watched>,
     fresh: Duration,
@@ -1124,7 +1124,7 @@ enum Asks<'a> {
 impl Portal {
     /// The answer to a request `live::is_asked` knows, or why it is left to Node. `segments`: those
     /// shared with the other providers' channels.
-    pub(crate) async fn answer<N: PortalCalls>(
+    pub async fn answer<N: PortalCalls>(
         &self,
         relays: &Arc<Relays>,
         ctx: &Ctx<'_>,

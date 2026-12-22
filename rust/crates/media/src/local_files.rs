@@ -38,7 +38,6 @@ use crate::jellyfin_relay::{
     Ids, Jellyfin, Link, Pass, ROOT, direct_link, first_sound, may_ask, needs_converting, no_range,
     plays_sound, session_of,
 };
-use crate::play_link::{LocalPlay, values};
 use crate::secret::Secret;
 use crate::settings::{Settings, js_trim};
 use crate::stream_events::{StreamEvents, refusal};
@@ -51,6 +50,7 @@ use http_body_util::BodyExt;
 use hyper::body::{Frame, SizeHint};
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Response, StatusCode};
+use portalcast_base::query::values;
 use regex::Regex;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension};
@@ -68,6 +68,16 @@ use tokio::time::timeout;
 
 /// Why a request is left to Node (left_to_node.rs).
 pub type Left = &'static str;
+
+/// A file of My Library to be played: what local_files.rs makes the link of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalPlay<'a> {
+    /// `LF<number>`.
+    pub id: &'a str,
+    pub title: Option<&'a str>,
+    /// "web" for the web app.
+    pub client: Option<&'a str>,
+}
 
 const PIECE: u64 = 256 * 1024;
 /// Files open at once, a paused viewer's too. Node has no limit: past it a request is Node's.
@@ -136,15 +146,15 @@ pub fn is_asked(method: &Method, path: &str) -> bool {
 /// The settings these routes read.
 #[derive(Clone, Default)]
 pub struct Config {
-    pub(crate) jellyfin_url: String,
-    pub(crate) jellyfin_key: String,
-    pub(crate) jellyfin_app_url: String,
+    pub jellyfin_url: String,
+    pub jellyfin_key: String,
+    pub jellyfin_app_url: String,
     /// Viewers signed in with Jellyfin play straight from it.
-    pub(crate) direct_streams: bool,
+    pub direct_streams: bool,
     /// The web app gets what it cannot play in another form.
-    pub(crate) browser_fallback: bool,
-    pub(crate) custom_art: PathBuf,
-    pub(crate) image_cache: PathBuf,
+    pub browser_fallback: bool,
+    pub custom_art: PathBuf,
+    pub image_cache: PathBuf,
 }
 
 impl Config {
@@ -221,12 +231,12 @@ pub struct Library {
     conn: Mutex<Option<Connection>>,
     disks: Disks,
     files: Arc<Semaphore>,
-    pub(crate) jellyfin: Jellyfin,
+    pub jellyfin: Jellyfin,
     logins: Mutex<HashMap<i64, Login>>,
 }
 
 /// One row's cells; None when there is none.
-pub(crate) fn cells<const N: usize>(
+pub fn cells<const N: usize>(
     conn: &Connection,
     sql: &str,
     id: impl rusqlite::ToSql,
@@ -243,7 +253,7 @@ pub(crate) fn cells<const N: usize>(
         .map_err(|_| "database")
 }
 
-pub(crate) fn text(cell: Sql) -> Result<Option<String>, Left> {
+pub fn text(cell: Sql) -> Result<Option<String>, Left> {
     match cell {
         Sql::Null => Ok(None),
         Sql::Text(text) => Ok(Some(text)),
@@ -260,7 +270,7 @@ fn number(cell: &Sql) -> Result<Option<i64>, Left> {
 }
 
 /// The folders set for a library; none for one that is gone, or is Jellyfin's.
-pub(crate) fn folders_of(conn: &Connection, library: &Sql) -> Result<Vec<String>, Left> {
+pub fn folders_of(conn: &Connection, library: &Sql) -> Result<Vec<String>, Left> {
     let Some(id) = number(library)? else {
         return Ok(Vec::new());
     };
@@ -319,7 +329,7 @@ impl FileRow {
 
 /// Where a file of the tables may be; see the rules at the top.
 #[derive(Clone, Debug)]
-pub(crate) struct Place {
+pub struct Place {
     /// The folder it must stay in.
     folder: PathBuf,
     path: PathBuf,
@@ -563,7 +573,7 @@ impl Disk {
         let places = timeout(patience, self.places()).await.ok()??;
         let done = timeout(self.wait, self.begin(places, work)).await;
         if done.is_err() {
-            crate::front::log(json!({ "event": "library_disk_silent" }));
+            crate::log(json!({ "event": "library_disk_silent" }));
         }
         done.ok()?.ok()
     }
@@ -623,7 +633,7 @@ impl Drop for Handle {
 }
 
 /// A file that may be sent.
-pub(crate) struct OpenFile {
+pub struct OpenFile {
     handle: Handle,
     pub length: u64,
 }
@@ -653,7 +663,7 @@ impl Library {
     }
 
     /// Reads the database on a blocking thread, which waits for no disk of the library.
-    pub(crate) async fn read<T: Send + 'static>(
+    pub async fn read<T: Send + 'static>(
         self: &Arc<Self>,
         read: impl FnOnce(&Connection) -> Result<T, Left> + Send + 'static,
     ) -> Result<T, Left> {
@@ -678,7 +688,7 @@ impl Library {
 
     /// Opens a file by the rules. None: it is gone, may not be sent, or its disk does not answer.
     /// `what`: its id, for the log.
-    pub(crate) async fn open(&self, place: Option<Place>, what: &str) -> Option<OpenFile> {
+    pub async fn open(&self, place: Option<Place>, what: &str) -> Option<OpenFile> {
         match self.look(place, what).await {
             Looked::File(file) => Some(file),
             Looked::Gone | Looked::Refused => None,
@@ -687,7 +697,7 @@ impl Library {
 
     async fn look(&self, place: Option<Place>, what: &str) -> Looked {
         let refused = || {
-            crate::front::log(json!({ "event": "library_path_refused", "of": what }));
+            crate::log(json!({ "event": "library_path_refused", "of": what }));
         };
         let Some(place) = place else {
             refused();
@@ -724,13 +734,13 @@ impl Library {
     }
 
     /// Whether the disk of a folder did not answer a moment ago.
-    pub(crate) fn is_silent(&self, folder: &Path) -> bool {
+    pub fn is_silent(&self, folder: &Path) -> bool {
         self.disks.of(folder).is_silent()
     }
 
     /// `length` bytes of the file from `from` on, read as they are sent; `broken`: told when they could
     /// not be read to the end.
-    pub(crate) fn send(
+    pub fn send(
         &self,
         mut file: OpenFile,
         from: u64,
@@ -1255,13 +1265,13 @@ fn touch(ctx: &Ctx<'_>, entry: &Entry, file: &FileRow) {
 }
 
 /// `{"error": ...}`.
-pub(crate) fn error(ctx: &Ctx<'_>, status: StatusCode, message: &str) -> Response<Body> {
+pub fn error(ctx: &Ctx<'_>, status: StatusCode, message: &str) -> Response<Body> {
     let json = json!({ "error": message }).to_string();
     api::answer(&ctx.request, ctx.stamp, status, json)
 }
 
 /// A short text: hapi's type for one is HTML.
-pub(crate) async fn text_answer(
+pub async fn text_answer(
     ctx: &Ctx<'_>,
     status: StatusCode,
     text: &'static str,
@@ -1344,7 +1354,7 @@ fn span_of(range: &str, size: u64) -> Span {
 }
 
 /// `Number(text)`, NaN for what is none. Err: a form this does not read.
-pub(crate) fn js_number(text: &str) -> Result<f64, Left> {
+pub fn js_number(text: &str) -> Result<f64, Left> {
     let text = js_trim(text);
     if text.is_empty() {
         return Ok(0.0);
@@ -1361,7 +1371,7 @@ pub(crate) fn js_number(text: &str) -> Result<f64, Left> {
 }
 
 /// path.extname in lower case, with its dot; "" for none.
-pub(crate) fn extension(path: &str) -> String {
+pub fn extension(path: &str) -> String {
     let is_separator = |c: char| c == '/' || (cfg!(windows) && c == '\\');
     let name = path.rsplit(is_separator).next().unwrap_or("");
     match name.rfind('.') {
@@ -1388,7 +1398,7 @@ fn video_kind(extension: &str) -> &'static str {
 }
 
 /// subtitleText.ts toVtt: SRT or WebVTT as WebVTT; None for anything else, or with a script in it.
-pub(crate) fn to_vtt(text: &str) -> Option<String> {
+pub fn to_vtt(text: &str) -> Option<String> {
     // JavaScript's `\s`.
     const SPACE: &str = r"[\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]";
     static CUE: LazyLock<Regex> = LazyLock::new(|| {

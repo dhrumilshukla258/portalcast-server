@@ -739,10 +739,10 @@ pub(crate) async fn imdb_ratings<W: Web>(x: &Run<'_, W>) -> Result<Filled, Troub
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::subtitles::tests::Stub;
     use crate::tmdb_http::stand_in;
     use flate2::Compression;
     use flate2::write::GzEncoder;
+    use portalcast_net::testing::sites::Stub;
     use serde_json::json;
 
     // What the passes ask and store is replayed against Node's in enrich_run.rs.

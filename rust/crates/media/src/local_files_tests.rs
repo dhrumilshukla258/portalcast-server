@@ -2,10 +2,10 @@
 //! recorded request on the recorded library, with a stand-in Jellyfin; then what a recording cannot show.
 
 use super::*;
-use crate::catalog_route::tests::fill;
-use crate::image_cache::tests::TempFolder;
 use crate::stream_tokens::Token;
 use crate::upstream::Detour;
+use portalcast_base::testing::TempFolder;
+use portalcast_base::testing::fill;
 use portalcast_base::testing::side_by_side;
 use portalcast_net::testing::{follow_events, lines_of, words};
 use sha1::{Digest, Sha1};
@@ -20,7 +20,7 @@ const THERE: &str = "jellyfin.invalid";
 const DOWN: &str = "down.invalid";
 
 fn recorded() -> Value {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/local-files.json");
+    let file = portalcast_base::testing::cases().join("local-files.json");
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 
@@ -82,7 +82,7 @@ fn build(all: &Value, folder: &Path) {
         }
     }
     let conn = Connection::open(folder.join("database.db")).unwrap();
-    conn.execute_batch(include_str!("../schema/schema.sql"))
+    conn.execute_batch(include_str!("../../../schema/schema.sql"))
         .unwrap();
     fill(&conn, &tables);
     for login in all["logins"].as_array().unwrap() {
@@ -323,7 +323,7 @@ fn unsigned(text: &str, token: &str, secret: &Secret) -> String {
     while let Some(at) = rest.find("&p=") {
         let part = &rest[at + 3..];
         let end = part.find("&s=").expect("a signed part");
-        let decoded = crate::catalog_route::decoded(&part[..end]).unwrap();
+        let decoded = portalcast_base::query::decoded(&part[..end]).unwrap();
         let signed = secret.jellyfin_part_signature(token, &decoded);
         out += &rest[..at + 3 + end + 3];
         rest = &part[end + 3..];
@@ -355,6 +355,14 @@ fn the_library_is_sent_as_node_sends_it() {
         answered >= 280 && left == 28,
         "{answered} answered, {left} left"
     );
+}
+
+/// What play_link.rs reads of such a link; its own test compares the two on the same links.
+fn play_of(link: &str) -> Result<[Option<String>; 3], Left> {
+    match values(Some(link), ["download"])? {
+        [None] => values(Some(link), ["id", "title", "client"]),
+        [Some(_)] => Err("download"),
+    }
 }
 
 /// The requests know nothing of each other: each part has a library and a stand-in of its own.
@@ -412,10 +420,10 @@ async fn replay_part(all: &Value, part: usize) -> (usize, usize) {
 
         let mut token = None;
         let got = if let Some(link) = case["link"].as_str() {
-            let viewer = crate::channel_list::viewer_label(&case["viewer"]).unwrap();
+            let viewer = portalcast_net::outcome::viewer_label(&case["viewer"]).unwrap();
             let mut with_host = headers.clone();
             with_host.insert(header::HOST, "tv.example.org".parse().unwrap());
-            let origin = crate::catalog_route::origin("", &with_host).unwrap();
+            let origin = portalcast_net::outcome::origin("", &with_host).unwrap();
             let ctx = LinkCtx {
                 request,
                 stamp: Some(&stamp),
@@ -428,9 +436,13 @@ async fn replay_part(all: &Value, part: usize) -> (usize, usize) {
                 user: case["viewer"]["userId"].as_i64().unwrap(),
                 origin: &origin,
             };
-            match crate::play_link::Asked::read(crate::play_link::PLAY, Some(link)) {
-                Ok(asked) => {
-                    let asked = asked.local_file().expect("a file of the library");
+            match play_of(link) {
+                Ok([id, title, client]) => {
+                    let asked = LocalPlay {
+                        id: id.as_deref().unwrap(),
+                        title: title.as_deref(),
+                        client: client.as_deref(),
+                    };
                     let response = library.play_link(&asked, &ctx).await;
                     response.map(|response| Answered {
                         response,

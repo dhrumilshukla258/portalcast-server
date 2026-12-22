@@ -182,7 +182,7 @@ impl Asked {
             });
         }
         // `+` is itself in a path.
-        let plain = |text: &str| crate::catalog_route::decoded(&text.replace('+', "%2B"));
+        let plain = |text: &str| portalcast_base::query::decoded(&text.replace('+', "%2B"));
         let decoded = plain(rest)?;
         // hapi resolves dot segments, and decodes a fixed segment before it compares it.
         if decoded.split('/').any(|part| matches!(part, "." | "..")) {
@@ -510,7 +510,7 @@ impl Images {
             None => url.host_str().unwrap_or("").to_string(),
         };
         let say = |event: &str, why: &str| {
-            crate::front::log(json!({ "event": event, "host": host, "why": why }));
+            crate::log(json!({ "event": event, "host": host, "why": why }));
         };
         let got = tokio::time::timeout(FETCH_LIMIT, self.follow(url, source, facts, &say))
             .await
@@ -1025,8 +1025,8 @@ fn unsatisfiable(ctx: &Ctx<'_>, length: u64) -> Response<Body> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::image_cache::tests::TempFolder;
     use crate::upstream::Detour;
+    use portalcast_base::testing::TempFolder;
     use portalcast_net::testing::{names, recorded_images as recorded};
     use sha1::{Digest, Sha1};
     use std::collections::BTreeMap;

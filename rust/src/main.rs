@@ -35,12 +35,9 @@ mod guide_download;
 mod home;
 mod home_facts;
 mod home_themes;
-mod image_cache;
-mod image_relay;
 mod imdb_build;
 mod imdb_match;
 mod jellyfin;
-mod jellyfin_relay;
 mod jellyfin_sync;
 mod jobs;
 mod library_names;
@@ -53,20 +50,13 @@ mod list_routes;
 mod list_source;
 mod list_store;
 mod list_warm;
-mod live;
-mod live_channel;
 mod live_connection;
-mod live_portal;
-mod live_segments;
 mod local_art;
-mod local_files;
-mod local_images;
 mod local_titles;
 mod mail;
 mod match_fix;
 mod match_rules;
 mod media_info;
-mod media_probe;
 mod online_lists;
 mod people_jobs;
 mod people_search;
@@ -98,11 +88,6 @@ mod sports_fetch;
 mod sports_leagues;
 mod sports_match;
 mod sports_skip;
-mod subtitle_accounts;
-mod subtitle_choices;
-mod subtitle_search;
-mod subtitle_text;
-mod subtitles;
 mod title_details;
 mod title_open;
 mod title_people;
@@ -114,12 +99,15 @@ mod viewer_writes;
 use portalcast_base::{
     access_log, backup, body, catalog_build_json, channel_order, crypto, db, env_file, home_names,
     hygiene, integrity, js_json, js_math, left_to_node, local_time, md5, password, private_address,
-    provider_ids, provider_json, schema, sealed_cmd, secret, settings, sniff_image, time,
-    title_clean, web_app,
+    provider_ids, provider_json, schema, sealed_cmd, secret, settings, time, title_clean, web_app,
+};
+use portalcast_media::{
+    image_cache, image_relay, jellyfin_relay, live, live_portal, local_files, local_images,
+    media_probe, subtitle_accounts, subtitle_choices, subtitle_search, subtitles,
 };
 use portalcast_net::{
-    api, engine_polling, hapi_bytes, home_version, http_out, route_gate, security, stream_events,
-    stream_playlist, stream_relay, stream_tokens, tmdb_http, upstream, viewer,
+    api, engine_polling, home_version, http_out, route_gate, security, stream_events, stream_relay,
+    stream_tokens, tmdb_http, upstream, viewer,
 };
 
 fn main() -> std::process::ExitCode {

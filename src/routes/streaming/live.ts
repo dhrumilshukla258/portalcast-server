@@ -445,7 +445,7 @@ async function serveLivePlaylist(request: any, h: any, entry: NonNullable<Return
     }
   }
 
-  // The front door's link for an audio track beside the channel (rust/src/live_portal.rs): the address it had.
+  // The front door's link for an audio track beside the channel (rust/crates/media/src/live_portal.rs): the address it had.
   if (entry.variant) return h.redirect(relayLink(entry.variant, "playlist", { userLabel, meta, live: true, ip: clientIp(request) })).code(302);
 
   const useProxy = forceProxy || (initialConfig.proxy && proxyParam !== "0");

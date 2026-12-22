@@ -59,7 +59,7 @@ export function storedSize(size: string): "w500" | "w1280" {
   return LARGE_SIZES.has(size) ? "w1280" : "w500";
 }
 const STORED_DIRS = new Set(["w500", "w1280"]);
-/** What a download that broke off adds to its image's name (saveInBackground, and rust/src/image_cache.rs). */
+/** What a download that broke off adds to its image's name (saveInBackground, and rust/crates/media/src/image_cache.rs). */
 const PART = String.raw`(?:\.[\d-]+\.[\d-]+\.part)?`;
 /** A name as TMDB gives them, 27 letters and digits, small and capital: not a photo's (IMG_2041.jpg), a
  *  UUID or a checksum. The nightly job touches no other file (rust/src/cleanup.rs is_tmdb_name). */

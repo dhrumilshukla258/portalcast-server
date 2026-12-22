@@ -838,9 +838,9 @@ mod tests {
 #[cfg(test)]
 mod fetch_tests {
     use super::*;
-    use crate::subtitles::tests::Stub;
     use crate::tmdb_http::stand_in_with;
     use crate::upstream::Limits;
+    use portalcast_net::testing::sites::Stub;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
     const T0: u64 = 1_797_940_800_000;

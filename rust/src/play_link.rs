@@ -30,14 +30,15 @@ use crate::body::Body;
 use crate::catalog_all::prefix;
 use crate::catalog_changed::cached_text;
 use crate::catalog_groups::{active_profile, strip_id, truthy};
-use crate::catalog_route::decoded;
 use crate::js_json::{JsObject, falsy};
+pub use crate::local_files::LocalPlay;
 use crate::provider_door::{Answer, Op, ProviderDoor};
 use crate::sealed_cmd::unseal;
 use crate::secret::Secret;
 use crate::stream_tokens::{ItemType, Kind, Meta, Own, Resolve, StreamTokens};
 use hyper::header;
 use hyper::{Method, Response, StatusCode};
+pub(crate) use portalcast_base::query::values;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
@@ -46,8 +47,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 pub const PLAY: &str = "/api/v2/movie-link";
 pub const DOWNLOAD: &str = "/api/v2/download-link";
-/// Node's parser stops there.
-const MAX_PAIRS: usize = 1000;
 const MAX_SAFE: u64 = (1 << 53) - 1;
 
 /// streaming/providerDown.ts providerDownBody.
@@ -82,16 +81,6 @@ pub struct Play {
     client: Option<String>,
 }
 
-/// A file of My Library to be played: what local_files.rs makes the link of.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LocalPlay<'a> {
-    /// `LF<number>`.
-    pub id: &'a str,
-    pub title: Option<&'a str>,
-    /// "web" for the web app.
-    pub client: Option<&'a str>,
-}
-
 /// The query of /api/v2/download-link.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Download {
@@ -100,30 +89,6 @@ pub struct Download {
     is_series: bool,
     cmd: String,
     title: Option<String>,
-}
-
-/// The values of these names, in their order. Err: hapi reads it another way (a name given twice is a
-/// list), or may.
-pub(crate) fn values<const N: usize>(
-    query: Option<&str>,
-    names: [&str; N],
-) -> Result<[Option<String>; N], Left> {
-    let mut found = [const { None }; N];
-    for (n, pair) in query.unwrap_or("").split('&').enumerate() {
-        if n >= MAX_PAIRS {
-            return Err("shape");
-        }
-        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let name = decoded(name).ok_or("shape")?;
-        let Some(at) = names.iter().position(|known| *known == name) else {
-            continue;
-        };
-        let value = decoded(value).ok_or("shape")?;
-        if found[at].replace(value).is_some() {
-            return Err("shape");
-        }
-    }
-    Ok(found)
 }
 
 impl Asked {
@@ -631,6 +596,34 @@ mod tests {
             out.push_str(&part[32..]);
         }
         (first, out)
+    }
+
+    /// The links local_files_tests.rs reads in its own, shorter way.
+    #[test]
+    fn a_link_of_my_library_is_read_as_its_replay_reads_it() {
+        let file = portalcast_base::testing::cases().join("local-files.json");
+        let all: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let cases = all["cases"].as_array().unwrap().iter();
+        let mut seen = 0;
+        for link in cases.filter_map(|case| case["link"].as_str()) {
+            let read = values(Some(link), ["id", "title", "client", "download"]);
+            let got = Asked::read(PLAY, Some(link));
+            match read {
+                Ok([Some(id), title, client, None]) => {
+                    let got = got.unwrap();
+                    let want = LocalPlay {
+                        id: &id,
+                        title: title.as_deref(),
+                        client: client.as_deref(),
+                    };
+                    assert_eq!(got.local_file(), Some(want), "{link}");
+                }
+                Ok(_) => assert_eq!(got, Err("download"), "{link}"),
+                Err(why) => assert_eq!(got, Err(why), "{link}"),
+            }
+            seen += 1;
+        }
+        assert!(seen >= 50, "{seen} links");
     }
 
     #[tokio::test]

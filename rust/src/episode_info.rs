@@ -16,6 +16,7 @@ use crate::catalog_page::{
 use crate::js_json::{JsObject, falsy};
 use crate::settings::js_trim;
 use crate::title_clean::{compile, exact};
+pub(crate) use portalcast_base::js_number::number_of;
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
@@ -39,42 +40,6 @@ pub(crate) fn given<'a>(values: &[Option<&'a str>]) -> Option<&'a str> {
         .copied()
         .find(|v| v.is_some_and(|v| v != "null"))
         .flatten()
-}
-
-/// `Number(value)`, NaN too. None: an object, a list, or a text this cannot be sure of.
-pub(crate) fn number_of(raw: Option<&str>) -> Option<f64> {
-    let Some(raw) = raw else {
-        return Some(f64::NAN);
-    };
-    match raw {
-        "null" | "false" => return Some(0.0),
-        "true" => return Some(1.0),
-        _ => {}
-    }
-    match raw.as_bytes().first()? {
-        b'{' | b'[' => None,
-        b'"' => {
-            let text: String = serde_json::from_str(raw).ok()?;
-            let text = js_trim(&text);
-            if text.is_empty() {
-                return Some(0.0);
-            }
-            let bare = text.strip_prefix(['-', '+']).unwrap_or(text);
-            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-            let plain = match bare.split_once('.') {
-                Some((whole, part)) => digits(whole) && digits(part),
-                None => digits(bare),
-            };
-            if plain {
-                return text.parse().ok();
-            }
-            // What any other number is written with ("1e3", "0x1f", ".5").
-            let could_be = |c: char| c.is_ascii_hexdigit() || "xXoO+-.".contains(c);
-            let not_one = !text.chars().all(could_be) && bare != "Infinity";
-            not_one.then_some(f64::NAN)
-        }
-        _ => raw.parse().ok(),
-    }
 }
 
 /// A number above 0 that is whole; 0 for any other number. None: one with a fraction.

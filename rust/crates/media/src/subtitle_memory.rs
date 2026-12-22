@@ -28,7 +28,7 @@ impl<T> Held<T> {
 }
 
 /// Answers for a while, in at most `budget` bytes: the oldest are forgotten first.
-pub(crate) struct Kept<T> {
+pub struct Kept<T> {
     held: Mutex<Held<T>>,
     for_long: Duration,
     budget: usize,
@@ -85,7 +85,7 @@ impl<T: Clone> Kept<T> {
 
 /// Work that is done once for everyone who waits for it, whatever comes of it: a failure is everyone's
 /// too. When the one whose request does it leaves, the next one who waits begins it anew.
-pub(crate) struct Shared<T>(Mutex<HashMap<String, Weak<OnceCell<T>>>>);
+pub struct Shared<T>(Mutex<HashMap<String, Weak<OnceCell<T>>>>);
 
 impl<T> Default for Shared<T> {
     fn default() -> Self {

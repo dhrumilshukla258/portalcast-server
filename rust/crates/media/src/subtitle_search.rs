@@ -17,7 +17,6 @@
 //! Unlike Node, a file OpenSubtitles does not send within `FILE_LIMIT` is given up.
 
 use crate::api::object;
-use crate::auth::truthy;
 use crate::jellyfin_relay::Ids;
 use crate::local_files::{Config, js_number};
 use crate::secret::Secret;
@@ -34,6 +33,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, StatusCode};
+use portalcast_net::outcome::truthy;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::fmt::Write;
@@ -76,7 +76,7 @@ const ID_MAX: usize = 260;
 
 /// For the sites, and for what is asked of Jellyfin here. No connection is kept: a request on one that has
 /// just closed would be asked again, or lost when it was a download or a login.
-pub(crate) const LIMITS: Limits = Limits {
+pub const LIMITS: Limits = Limits {
     idle_per_host: 0,
     first_byte: Duration::from_secs(120),
     silent: Duration::from_secs(120),
@@ -112,7 +112,7 @@ impl ServerKey {
     }
 
     /// The viewer's own key, else this one. Err: only Node has it.
-    pub(crate) fn or_own(&self, own: Option<String>) -> Result<Option<String>, &'static str> {
+    pub fn or_own(&self, own: Option<String>) -> Result<Option<String>, &'static str> {
         match (own, self) {
             (Some(own), _) => Ok(Some(own)),
             (None, ServerKey::None) => Ok(None),
@@ -130,7 +130,7 @@ pub struct ServerKeys {
 
 /// A viewer's OpenSubtitles login, as it is stored.
 #[derive(Clone, PartialEq)]
-pub(crate) struct Account {
+pub struct Account {
     pub username: String,
     /// Sealed (crypto.rs).
     pub password: String,
@@ -271,7 +271,7 @@ fn text_or(values: &[Option<&Value>], other: &str) -> String {
 
 /// SubtitleResult.
 #[derive(Clone, Debug)]
-pub(crate) struct Found {
+pub struct Found {
     pub id: Option<Value>,
     /// OpenSubtitles' number of the file; 0 for the others.
     pub file: Option<Value>,
@@ -337,7 +337,7 @@ impl Found {
 
 /// What is looked for.
 #[derive(Clone)]
-pub(crate) struct Wanted {
+pub struct Wanted {
     /// Without release words (`Rules::strip_release_noise`).
     pub title: String,
     pub year: Option<String>,
@@ -409,7 +409,7 @@ struct Session {
 }
 
 /// What a download came to.
-pub(crate) enum Fetched {
+pub enum Fetched {
     Text(String),
     /// OpenSubtitles gave no link.
     NoLink,
@@ -419,7 +419,7 @@ pub(crate) enum Fetched {
     Broken,
 }
 
-pub(crate) struct Search {
+pub struct Search {
     upstream: Arc<Upstream>,
     /// By the viewer's number.
     sessions: Kept<Arc<Session>>,
@@ -459,7 +459,7 @@ impl Search {
             Err(_) => "no answer in time".into(),
         };
         let event = json!({ "event": "subtitle_site_failed", "site": site, "error": why });
-        crate::front::log(event);
+        crate::log(event);
         None
     }
 
@@ -507,7 +507,7 @@ impl Search {
         if !status.is_success() {
             let status = status.as_u16();
             let event = json!({ "event": "subtitle_site_refused", "site": site, "status": status });
-            crate::front::log(event);
+            crate::log(event);
             return Err(Some(status));
         }
         Ok(serde_json::from_slice(&body).unwrap_or(Value::Null))
@@ -889,7 +889,7 @@ impl Search {
         path: &str,
         range: Option<&str>,
     ) -> Option<Got> {
-        let base = crate::jellyfin::base_url(&config.jellyfin_url, &config.jellyfin_key)?;
+        let base = portalcast_net::outcome::base_url(&config.jellyfin_url, &config.jellyfin_key)?;
         let key = js_trim(&config.jellyfin_key);
         let url = Url::parse(&format!("{base}{path}")).ok()?;
         let device = format!(
@@ -924,7 +924,7 @@ impl Search {
                 let why = failed.to_string();
                 let event =
                     json!({ "event": "subtitle_site_failed", "site": "jellyfin", "error": why });
-                crate::front::log(event);
+                crate::log(event);
                 None
             }
         }
@@ -1001,7 +1001,7 @@ impl Search {
 }
 
 /// What a download is made with.
-pub(crate) struct With {
+pub struct With {
     /// The key for the site it comes from.
     pub key: Option<String>,
     pub login: Option<(i64, Account)>,
@@ -1036,14 +1036,14 @@ fn three_letters(language: &str) -> Option<&'static str> {
 }
 
 /// Where a Jellyfin file's bytes are, for its hash.
-pub(crate) fn film_path(rel: &str) -> Option<String> {
+pub fn film_path(rel: &str) -> Option<String> {
     Ids::of(rel).map(|ids| ids.stream())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::subtitles::tests::{Stub, detoured};
+    use portalcast_net::testing::sites::{Stub, detoured};
 
     #[test]
     fn failing_downloads_are_remembered_longer_each_time() {

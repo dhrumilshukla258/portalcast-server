@@ -21,7 +21,8 @@ use crate::secret::Secret;
 use crate::title_clean::{Edits, RulesCache};
 use crate::title_details;
 use hyper::StatusCode;
-use hyper::header::{self, HeaderMap};
+pub(crate) use portalcast_base::query::decoded;
+pub use portalcast_net::outcome::origin;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -138,70 +139,6 @@ impl Asked {
     pub fn pins_at(&self) -> Option<&str> {
         self.version.as_deref().filter(|_| !self.opens_title)
     }
-}
-
-/// A query value as hapi's URLSearchParams reads it; None for control characters, and for bytes
-/// that are not UTF-8 (JavaScript would put U+FFFD in their place).
-pub(crate) fn decoded(value: &str) -> Option<String> {
-    let mut out = Vec::with_capacity(value.len());
-    let mut bytes = value.bytes();
-    while let Some(b) = bytes.next() {
-        out.push(match b {
-            b'+' => b' ',
-            b'%' => {
-                let digits = [bytes.next()?, bytes.next()?];
-                if !digits.iter().all(u8::is_ascii_hexdigit) {
-                    return None;
-                }
-                u8::from_str_radix(std::str::from_utf8(&digits).ok()?, 16).ok()?
-            }
-            b if b.is_ascii() => b,
-            _ => return None,
-        });
-    }
-    let text = String::from_utf8(out).ok()?;
-    let odd = |c: char| c.is_control() || c == '\u{feff}';
-    (!text.contains(odd)).then_some(text)
-}
-
-/// publicUrl.ts getPublicOrigin: the configured address, else the one the request came to. None
-/// where Node may read the headers another way (repeated, or a host with unusual characters).
-pub fn origin(configured: &str, headers: &HeaderMap) -> Option<String> {
-    if !configured.is_empty() {
-        return crate::auth::public_origin(configured);
-    }
-    // The header's only value: Some(None) when it is not sent.
-    let only = |name: &str| -> Option<Option<&str>> {
-        let mut values = headers.get_all(name).iter();
-        let Some(first) = values.next() else {
-            return Some(None);
-        };
-        values
-            .next()
-            .is_none()
-            .then(|| first.to_str().ok())
-            .flatten()
-            .map(Some)
-    };
-    // The first of a proxy's list; an empty header counts as none.
-    let forwarded = |name: &str| -> Option<Option<&str>> {
-        Some(
-            only(name)?
-                .filter(|v| !v.is_empty())
-                .map(|v| v.split(',').next().unwrap_or("").trim()),
-        )
-    };
-    let proto = match forwarded("x-forwarded-proto")? {
-        Some("https") => "https",
-        _ => "http",
-    };
-    let host = match forwarded("x-forwarded-host")? {
-        Some(host) => host,
-        None => only(header::HOST.as_str())??,
-    };
-    let plain =
-        |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']');
-    (!host.is_empty() && host.bytes().all(plain)).then(|| format!("{proto}://{host}"))
 }
 
 /// What an answer needs besides the database and the snapshot.
@@ -652,7 +589,7 @@ fn newest_file(folder: &Path) -> Option<Seen> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use hyper::header::{HeaderName, HeaderValue};
+    use hyper::header::{HeaderMap, HeaderName, HeaderValue};
     pub(crate) use portalcast_base::testing::{difference, fill};
     use serde_json::Value;
 

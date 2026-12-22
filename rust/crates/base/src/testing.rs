@@ -97,3 +97,22 @@ pub fn difference(got: &str, want: &str) -> String {
     let part = |s: &str| -> String { s.chars().skip(same.saturating_sub(80)).take(240).collect() };
     format!("at {same}\n   got {}\n  Node {}", part(got), part(want))
 }
+
+/// A folder of this test's own, removed at its end.
+pub struct TempFolder(pub PathBuf);
+
+impl TempFolder {
+    pub fn new(name: &str) -> Self {
+        let folder =
+            crate::db::test_folder().join(format!("pc-images-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        TempFolder(folder)
+    }
+}
+
+impl Drop for TempFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}

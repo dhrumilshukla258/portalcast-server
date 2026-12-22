@@ -28,6 +28,7 @@ use crate::left_to_node::why;
 use crate::local_art::{marker, with_art_urls};
 use crate::settings::js_trim;
 use crate::time::parse_sequelize_date;
+use portalcast_base::language_names::LANGUAGES;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::Value;
 use std::cmp::Reverse;
@@ -1161,10 +1162,6 @@ pub(crate) fn page_of(conn: &Connection, ask: &Ask, page: usize) -> Option<usize
 }
 
 // ── the version picker's label ─────────────────────────────────────────────────
-
-/// `Intl.DisplayNames(["en"], { type: "language" })` of every three-letter code that has a name,
-/// written by gen-local-titles.ts; the two-letter ones are home_names.rs's.
-const LANGUAGES: &[(&str, &str)] = include!("language_names.in");
 
 /// catalog.ts languageName: "mal" -> "Malayalam"; Some(None) for a code without a name.
 fn language_name(code: Option<&Value>) -> Option<Option<&'static str>> {

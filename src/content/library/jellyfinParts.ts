@@ -1,5 +1,5 @@
 // What of Jellyfin's HLS an app may ask for, and what of its answers goes on to one
-// (routes/library/stream.ts; rust/src/jellyfin_relay.rs does the same: change one, change both).
+// (routes/library/stream.ts; rust/crates/media/src/jellyfin_relay.rs does the same: change one, change both).
 //
 // Jellyfin converts to whatever an address asks for (codec, size, bitrate). So an app gets only the
 // addresses Jellyfin's own playlists name, each signed for its link: it cannot make up another one.

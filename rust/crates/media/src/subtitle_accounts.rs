@@ -11,7 +11,6 @@
 //!   failed, and Node does not try it again (sites lock accounts). Trying a key twice does no harm.
 
 use crate::api::{error, object};
-use crate::auth::{Outcome, reply};
 use crate::js_json::{JsObject, falsy};
 use crate::secret::Secret;
 use crate::settings::{js_string, js_trim};
@@ -20,6 +19,7 @@ use crate::upstream::{self, Failed, Limits, Reach, Upstream};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::header::{HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, StatusCode};
+use portalcast_net::outcome::{Outcome, reply};
 pub use portalcast_net::small_facts::ServerKeys;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -419,8 +419,8 @@ pub fn refusal(wanted: &Wanted, status: u16, body: &[u8]) -> Option<Outcome> {
             is_refused.then(|| refused("OpenSubtitles rejected that API key"))
         }
         Wanted::OpenSubtitles { login: Some(_), .. } => {
-            let is_in =
-                (200..300).contains(&status) && of("token").is_some_and(crate::auth::truthy);
+            let is_in = (200..300).contains(&status)
+                && of("token").is_some_and(portalcast_net::outcome::truthy);
             (!is_in).then(|| refused(LOGIN_FAILED))
         }
     }

@@ -1,7 +1,8 @@
 //! What a recording cannot show of media_probe.rs: what a program is given, its limits, and its address.
 
 use super::*;
-use crate::subtitles::tests::{Stub, detoured, facts, programs};
+use crate::testing::programs;
+use portalcast_net::testing::sites::{Stub, detoured, facts};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 

@@ -1,6 +1,6 @@
 # Plan: the Rust server in crates
 
-Steps 0 to 2 are written: the workspace, `base` and `net`. Goal: a change compiles and tests only its own part. While all of it was one crate, every change
+Steps 0 to 2 and the first half of 3 are written: the workspace, `base`, `net` and `media`. Goal: a change compiles and tests only its own part. While all of it was one crate, every change
 compiled 108,000 lines, tests included. Not a goal: other behaviour, a faster server, a crate for others to use.
 
 ## Before the split, measured (2026-12-22, kiln job 2146, warm target folder)
@@ -16,7 +16,7 @@ dependencies; this split was checked against them, and what points the wrong way
 
 | Crate (`rust/crates/…`) | Lines | Modules | Uses |
 |---|---|---|---|
-| `base` | 8,200 | time, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, title_clean | – |
+| `base` | 8,200 | time, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, language_names, js_number, query, title_clean | – |
 | `net` | 9,800 | http_out, upstream, tmdb_http, api, hapi_bytes, outcome, small_facts, home_version, security, route_gate, engine_polling, stream_tokens, stream_events, stream_playlist, stream_relay, viewer | base |
 | `accounts` | 9,100 | auth, account, accounts_write, mail, google, jellyfin, sign_in_page, viewer_writes, media_info, live_connection | net |
 | `titles` | 12,400 | match_rules, imdb_match, imdb_build, tmdb_meta, title_store, title_people, catalog_build, catalog_build_store, enrich_* | net |
@@ -40,11 +40,13 @@ program itself is found only by a build without tests (`rust-release`, `both`).
 | `front::log` (done; `front` passes it on) | base | 33 modules use it, and nothing else of the front door; it is what ties nearly everything into one knot |
 | `Outcome` with its `Event`, `reply`, `truthy`, `random_uuid`, `public_origin` (auth), `base_url` (jellyfin) | `net::outcome` (done; `auth` and `jellyfin` pass them on) | every area answers with them |
 | `home_version` with `Written` (viewer_writes); `Facts` (small_routes) with `ServerKeys` (subtitle_accounts) | `net::home_version`, `net::small_facts` (done) | the answer stamp holds them |
-| `active_profile`, `strip_id` (catalog_groups), `decoded` (catalog_route), `js_number`, `Kind` (catalog_page), `normalize` with its table (catalog_search), `number_of` (episode_info), `of_other_profile` (season_merge) | base | small helpers that other crates borrow |
-| `LocalPlay`, `values` with its limit (play_link) | media | the library's files use them |
+| `active_profile` (catalog_groups), `decoded` (catalog_route), `values` (play_link), `js_number` (catalog_page), `number_of` (episode_info), the table of language names | `base::db`, `query`, `js_number`, `language_names` (done) | small helpers that other crates borrow |
+| `origin` (catalog_route), `viewer_label` (channel_list) | `net::outcome` (done) | the same |
+| `strip_id` (catalog_groups), `Kind` (catalog_page), `normalize` with its table (catalog_search), `of_other_profile` (season_merge) | base | the same, for `titles` and `provider` |
+| `LocalPlay` (play_link) | `media::local_files` (done) | it makes the link |
 | `PortalCalls` (live_portal) | stays in media | its other user, title_open, is in the program |
-| help inside `catalog_route::tests`, `subtitles::tests`, `image_cache::tests` | `base::testing`, `net::testing` (done but for `TempFolder`) | other areas' tests use it |
-| the one test of local_files that reads a play link and a catalog address | the program's tests | it joins three areas |
+| help inside `catalog_route::tests`, `subtitles::tests`, `image_cache::tests` | `base::testing`, `net::testing`, `media::testing` (done) | other areas' tests use it |
+| what the replay of local_files read with play_link | a test of play_link that compares the two readings (done) | it joined two crates |
 
 ## What a change costs afterwards
 
@@ -75,7 +77,7 @@ Each step is one commit, moves files with `git mv`, changes no behaviour, and is
    tests every crate, `rust-areas.mjs` reads every crate.
 1. **`base`** (done).
 2. **`net`** (done), with the small types above.
-3. **`media`**, then **`accounts`**: nobody writes new files there now.
+3. **`media`** (done), then **`accounts`**: nobody writes new files there now.
 4. **`provider`**, once `list_*` and `guide_download` are merged and used.
 5. **`titles`**, once the title store and the IMDb build are; then **`catalog`** after the catalog keeper.
 
@@ -95,7 +97,7 @@ future crate may use (table above). A lane's order names the crate. Lanes then s
 Fat LTO with one codegen unit joins all crates into one before it optimises, so splitting takes nothing away from it: profile,
 target and panic stay as they are, in the root `Cargo.toml` (the only place Cargo reads profiles from). Expected: the same
 speed, size within 1 %, build time about the same, as nearly all of it is that joint step. The Dockerfile copies `rust/`
-whole, so it needs no change; `.github/workflows/docker.yml` reads `rust/src/media_probe.rs` and gets its new path in step 3.
+whole, so it needs no change; `.github/workflows/docker.yml` reads the film formats from `rust/crates/media/src/media_probe.rs`.
 
 Not proven until measured: after steps 1, 3 and 5 compare `rust-release` (seconds, bytes) and the `measure` platform with step 0.
 More than 1 % in size or beyond noise in time is explained or taken back before the next step.

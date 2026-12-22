@@ -240,7 +240,7 @@ impl Resolver {
     }
 
     /// Every address of a host. A name without one is not asked for again for a while.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     async fn addresses_of(&self, host: &str) -> Found {
         self.find(host, true).await
     }

@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/images.json: the image routes (GET /api/images/tmdb/{size}/{file},
 // /api/images/proxy and /api/images/{slug*}) as Node answers them through hapi, with its security
-// headers and GET caching (the same wrappers as gen-guide.ts), for rust/src/image_relay.rs.
+// headers and GET caching (the same wrappers as gen-guide.ts), for rust/crates/media/src/image_relay.rs.
 //
 // The network is a stand-in: names come from NAMES, and every connection Node makes, whatever
 // address it checked, ends at one small HTTP server on this machine (this generator's own detour: the

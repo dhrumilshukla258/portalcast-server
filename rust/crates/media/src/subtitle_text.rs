@@ -11,9 +11,10 @@
 use crate::home_names::LANGUAGE_NAMES;
 use crate::settings::js_trim;
 use flate2::{Decompress, FlushDecompress, Status};
+use portalcast_base::language_names::LANGUAGES;
 
-pub(crate) const ZIP_MAX: usize = 5 * 1024 * 1024;
-pub(crate) const TEXT_MAX: usize = 3 * 1024 * 1024;
+pub const ZIP_MAX: usize = 5 * 1024 * 1024;
+pub const TEXT_MAX: usize = 3 * 1024 * 1024;
 const ENTRIES_MAX: usize = 1000;
 
 // ── a ZIP file ──────────────────────────────────────────────────────────────────
@@ -98,7 +99,7 @@ fn unpacked(packed: &[u8], size: usize) -> Option<Vec<u8>> {
 }
 
 /// The text of the first subtitle in a ZIP file; None when there is none that can be read.
-pub(crate) fn text_in_zip(zip: &[u8]) -> Option<String> {
+pub fn text_in_zip(zip: &[u8]) -> Option<String> {
     let entry = first_subtitle(zip)?;
     if u32_at(zip, entry.at) != Some(0x0403_4b50) {
         return None;
@@ -115,7 +116,7 @@ pub(crate) fn text_in_zip(zip: &[u8]) -> Option<String> {
 // ── text ────────────────────────────────────────────────────────────────────────
 
 /// UTF-8, as every site but SubDL is read: without its byte order mark, what is broken replaced.
-pub(crate) fn utf8(bytes: &[u8]) -> String {
+pub fn utf8(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
     text.strip_prefix('\u{feff}').unwrap_or(&text).to_string()
 }
@@ -146,19 +147,19 @@ fn windows_1252(byte: u8) -> char {
 }
 
 /// `text.slice(0, most)`. None: it would cut a character in two.
-pub(crate) fn cut(text: &str, most: usize) -> Option<String> {
+pub fn cut(text: &str, most: usize) -> Option<String> {
     let units: Vec<u16> = text.encode_utf16().take(most).collect();
     String::from_utf16(&units).ok()
 }
 
 /// At most so many of JavaScript's characters, none cut in two.
-pub(crate) fn shortened(text: &str, most: usize) -> String {
+pub fn shortened(text: &str, most: usize) -> String {
     let short = cut(text, most).or_else(|| cut(text, most.saturating_sub(1)));
     short.unwrap_or_default()
 }
 
 /// cleanLabel: a release name as it is kept, one line of at most 200 characters. None: left to Node.
-pub(crate) fn clean_label(label: &str) -> Option<Option<String>> {
+pub fn clean_label(label: &str) -> Option<Option<String>> {
     let mut line = String::with_capacity(label.len());
     for c in label.chars() {
         let is_space = matches!(c, '\0'..='\u{1f}' | '\u{7f}')
@@ -177,7 +178,7 @@ pub(crate) fn clean_label(label: &str) -> Option<Option<String>> {
 
 /// What a subtitle is downloaded by. Nothing else goes into a site's address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Id<'a> {
+pub enum Id<'a> {
     OpenSubtitles(u64),
     /// Its path at SubDL.
     Subdl(&'a str),
@@ -219,32 +220,30 @@ fn is_made_of(text: &str, length: std::ops::RangeInclusive<usize>, more: &[u8]) 
 }
 
 /// isValidSubdlPath.
-pub(crate) fn is_subdl_path(path: &str) -> bool {
+pub fn is_subdl_path(path: &str) -> bool {
     let name = path.strip_prefix("/subtitle/");
     let name = name.and_then(|name| name.strip_suffix(".zip"));
     name.is_some_and(|name| is_made_of(name, 1..=120, b"_.-"))
 }
 
 /// isValidGestdownId.
-pub(crate) fn is_gestdown_id(id: &str) -> bool {
+pub fn is_gestdown_id(id: &str) -> bool {
     is_made_of(id, 10..=40, b"")
 }
 
 /// An id of a subtitle Jellyfin found.
-pub(crate) fn is_jellyfin_id(id: &str) -> bool {
+pub fn is_jellyfin_id(id: &str) -> bool {
     is_made_of(id, 1..=200, b"_.:-")
 }
 
 // ── languages ───────────────────────────────────────────────────────────────────
 
-/// Names of three-letter codes (gen-local-titles.ts), but for `SAME`.
-const LANGUAGES: &[(&str, &str)] = include!("language_names.in");
 /// Codes whose name is the code with a capital: that list leaves them out.
 const SAME: [&str; 8] = ["ewe", "fon", "ido", "lao", "luo", "tiv", "vai", "yao"];
 
 /// `Intl.DisplayNames(["en"], { type: "language" })` of a code of two or three letters: its name, or
 /// the code when it has none. None: another form.
-pub(crate) fn language_name(code: &str) -> Option<String> {
+pub fn language_name(code: &str) -> Option<String> {
     let code = code.to_ascii_lowercase();
     if !matches!(code.len(), 2 | 3) || !code.bytes().all(|b| b.is_ascii_lowercase()) {
         return None;
