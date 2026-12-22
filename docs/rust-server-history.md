@@ -774,3 +774,11 @@ Session, pace, pause after a 429, breaker, one sign-in for all that were refused
 requests, id ranges of profiles. It takes over the stored token, so neither the switch nor the way back
 needs a new sign-in. Recorded: 294 sequences with 1,345 requests of a stand-in portal, and 39 cases of raw
 bytes (gen-provider-stalker.ts, gen-provider-wire.ts). Nothing uses it yet.
+
+## Subtitles in Rust (step 40, 2026-12-22)
+
+ffprobe and ffmpeg read from a loopback address with a one-time token; the provider's address is checked
+and fetched here (upstream.rs), so neither program ever sees it. One film's tracks cost one request to the
+provider instead of two, and viewers of the same film share it. On purpose not as Node: a playlist is
+never given to ffprobe. Recorded: 287 requests with stand-ins for the programs, sites and provider
+(gen-subtitles.ts). Before beta: one real probe and one extraction with the image's ffmpeg.

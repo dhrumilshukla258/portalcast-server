@@ -29,6 +29,7 @@ import { behindFrontDoor, followFrontDoorLog, frontDoorCall, frontDoorGate, regi
 import { startAnswerStamp } from "./infra/answerStamp";
 import { startHomeOnline } from "./infra/homeOnline";
 import { startSportsOnline } from "./infra/sportsOnline";
+import { sendBuiltInKeys } from "./infra/frontKeys";
 import { registerStreamTokens } from "./infra/streamTokenOwner";
 import { registerLiveCalls } from "./infra/liveCalls";
 import { registerProviderDoor } from "./infra/providerDoor";
@@ -423,6 +424,7 @@ const init = async () => {
   startAnswerStamp();
   startHomeOnline();
   startSportsOnline();
+  sendBuiltInKeys();
   startJobs();
   startPortalHealth();
 

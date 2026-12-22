@@ -12,6 +12,7 @@
 //!   POST /answers/stamp     {iptv, catalogVersion, homeVersion}: what every /api answer carries (api.rs) -> 204
 //!   GET /catalog/held        the newest catalog file tried here, and whether it opened -> {file, bytes, modifiedMs, ok} or null
 //!   POST /cleanup/daily, /cleanup/pages, /cleanup/images   the nightly clean-up (cleanup.rs) -> {summary}, or 500 {error}
+//!   POST /keys/subtitles      {openSubtitles}: the key built into the server, for searches here; never logged -> 204
 //!   POST /tokens/put        new stream links and the reused ones (src/infra/streamTokenOwner.ts) -> {refused, missing}
 //!   POST /tokens/resolve    what a stream link is, for a request that came without the answer -> verdict
 //!   POST /sports/leagues    the leagues and games Sports uses (src/infra/sportsOnline.ts, sports.rs) -> 204
@@ -52,6 +53,8 @@ pub struct Control {
     pub sports: Arc<crate::sports::Sports>,
     pub tokens: Arc<crate::stream_tokens::StreamTokens>,
     pub catalog: Arc<crate::catalog_route::Catalog>,
+    /// The OpenSubtitles key built into the server, which only Node holds.
+    pub built_in_key: Arc<std::sync::OnceLock<String>>,
 }
 
 /// Where Node reaches the control socket.
@@ -215,6 +218,17 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                     response
                 }
             }
+        }
+        (Method::POST, "/keys/subtitles") => {
+            let message = read_json(request).await;
+            let key = message
+                .as_ref()
+                .and_then(|m| m.get("openSubtitles")?.as_str());
+            let Some(key) = key.filter(|key| !key.is_empty()) else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            let _ = control.built_in_key.set(key.to_string());
+            status(StatusCode::NO_CONTENT)
         }
         (Method::POST, "/tokens/put") => {
             match read_json_up_to(request, crate::stream_tokens::MAX_PUT)

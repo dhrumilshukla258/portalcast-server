@@ -214,6 +214,7 @@ true now; update it in place and add the step to the history.
 | The nightly clean-up: expired rows by age, the image folder by size. Nothing is deleted while the clock cannot be believed, and a table whose rows are all old is kept. Node starts it (`POST /cleanup/*`) | cleanup.rs |
 | My Library's pictures and files, from its folders or from Jellyfin, and the links to them. Only files its tables name, inside its own folders after links are followed. What needs ffmpeg (HLS, ass subtitles, a picture's first scaling): Node. `RUST_LEAVE=library` | local_files.rs, local_images.rs, jellyfin_relay.rs |
 | Clients of the providers, written and **switched off** (`Power::Off`): nothing here asks a provider yet. All of a provider's traffic moves at one restart, never per route: two programs with a session each can lock an account | provider_stalker.rs, provider_wire.rs, provider_pace.rs, provider_profile.rs, provider_ids.rs, provider_json.rs, provider_counts.rs |
+| Subtitles: tracks inside films (ffprobe and ffmpeg, which only ever get an address of this server), searches at the three sites and Jellyfin, files, the ones kept on. `RUST_LEAVE=subtitles` | subtitles.rs, media_probe.rs, subtitle_search.rs, subtitle_choices.rs, subtitle_text.rs (Node: src/infra/frontKeys.ts hands over the built-in key) |
 | Counting: per route, how often Rust answered and how fast, and why it left the rest to Node; one `routes` log line an hour | left_to_node.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 
