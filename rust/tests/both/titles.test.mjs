@@ -162,7 +162,7 @@ function withTitles({ folder, start: startWith, api, signUp, sql }) {
       progress: all("SELECT userId, mediaId, progress FROM user_progress ORDER BY mediaId"),
     };
     // A picture's address ends in the second it was stored in.
-    const text = JSON.stringify(found).replaceAll(JSON.stringify(folder).slice(1, -1), "folder").replace(/local-art:([^":]+:[a-z]+):\d+/g, "local-art:$1:v").replace(/"v":\d+/g, "\"v\":1");
+    const text = JSON.stringify(found).replaceAll(JSON.stringify(folder).slice(1, -1), "folder").replace(/local-art:([^":]+:[a-z]+):\d+/g, "local-art:$1:v").replace(/"v":\d+/g, "\"v\":1").replace(/"poster\.\d+\.png"/g, "\"poster.png\"");
     return JSON.parse(text);
   }
 
@@ -191,8 +191,9 @@ function assertKept(install, id, tmdbId) {
   assert.equal(row.tmdbIdLocked, tmdbId, `${id}: its pin`);
   assert.equal(row.tmdbId, tmdbId, `${id}: matched to what it is pinned to`);
   assert.match(row.poster, new RegExp(`^local-art:c${id}:poster:`), `${id}: its own picture`);
-  assert.equal(row.artLocked?.poster, "poster.png", `${id}: the lock`);
-  assert.ok(fs.existsSync(path.join(install.folder, "data/custom-art", id, "poster.png")), `${id}: the file`);
+  // Rust gives every picture a name of its own (custom_art.rs), Node writes over the old one.
+  assert.match(row.artLocked?.poster ?? "", /^poster(\.\d+)?\.png$/, `${id}: the lock`);
+  assert.ok(fs.existsSync(path.join(install.folder, "data/custom-art", id, row.artLocked.poster)), `${id}: the file`);
 }
 
 // ---- three days ----------------------------------------------------------------------------------
@@ -388,7 +389,10 @@ scenarios["the daily comparison hides a title, and it comes back"] = async (inst
   assert.ok(config("hidden_titles")[id], "noted: a viewer has something of it");
   films.asked = [];
   p.shelves = { ...p.shelves, 13: whole };
-  await until("its return", () => isMatched(title(id), 29000));
+  await until("its return", () => isMatched(title(id), 29000)).catch((error) => {
+    const kept = (key) => all(`SELECT value FROM xtream_cache WHERE key = '${key}'`).map((row) => textOf(row.value).slice(0, 1500));
+    throw new Error(`${error.message}; the list: ${kept("vod_streams_13")}; its row: ${JSON.stringify(title(id))}; asked last: ${p.asked.slice(-6).join(" ")}; it gives: ${JSON.stringify(p.shelves[13].map((one) => one.id))}`);
+  });
   assertKept(install, id, 29000);
   assert.ok(!films.asked.some((ask) => ask.startsWith(`/search/movie?query=${encodeURIComponent(name)}&`)), "it is looked up by its pin, not by name");
   await until("the note to go", () => !config("hidden_titles")?.[id]);
