@@ -388,4 +388,5 @@ socket.io-adapter 2.5.9, follow-redirects 1.16.3 (`npm audit fix`), and as overr
 package.json glob 15.0.5 (sequelize-typescript pins 7.2.0; its loader is only used for model
 paths, and the models are passed as classes), tar 8.1.9 and node-gyp 13.2.0 (sqlite3's install
 script only; node-gyp 13 is the one built for tar 8). `npm audit`: 0 vulnerabilities.
-
+Job 778 (after the 15 new packages were approved) failed on `npm_config_offline` in kiln.toml:
+kiln sets it itself for npm inputs. Removed, with the dummy registry address (2026-12-22).
