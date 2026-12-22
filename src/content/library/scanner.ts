@@ -12,6 +12,7 @@
 //      progress is kept). A library folder that is gone or empty while it had files is
 //      skipped instead, so an unplugged disk never empties the library.
 
+import { askTitles, titlesByRust } from "@/content/titlesFromRust";
 import { storePeople, peopleCount, peopleOf, titleKeyOf } from "@/content/people";
 import { withBusyRetry } from "@/infra/busyRetry";
 import { lockOf } from "@/content/customArt";
@@ -388,6 +389,7 @@ export function isScanning(): boolean {
 
 /** Scans one library (or all enabled ones). Returns a one-line summary. */
 export async function scanLibraries(onlyId?: number): Promise<string> {
+  if (titlesByRust()) { await askTitles("scan", {}); return "started by the front door"; }
   if (scanning) {
     pending.add(onlyId ?? "all");
     return "queued: a scan is running, this one follows it";

@@ -139,16 +139,29 @@ impl Stamp {
     }
 }
 
+/// `Stamp::channel_logos` and `Stamp::live_channels`.
+struct Logos {
+    logos: std::collections::HashMap<String, String>,
+    live: Vec<String>,
+}
+
 #[derive(Default)]
 pub struct Stamps {
     stamp: RwLock<Option<Stamp>>,
     /// What this side wrote for viewers, which Node may not have counted yet.
     pub counters: std::sync::Arc<crate::home_version::HomeCounters>,
+    /// The channels' logos, when this side reads them: in place of Node's.
+    logos: RwLock<Option<Logos>>,
 }
 
 impl Stamps {
     pub fn set(&self, stamp: Stamp) {
         *self.stamp.write().unwrap_or_else(|e| e.into_inner()) = Some(stamp);
+    }
+    /// The channels' logos and which channels Live TV has, from now on in place of Node's.
+    pub fn set_logos(&self, logos: std::collections::HashMap<String, String>, live: Vec<String>) {
+        let logos = Logos { logos, live };
+        *self.logos.write().unwrap_or_else(|e| e.into_inner()) = Some(logos);
     }
     /// The stamp as it is now: Node's, with the Home versions both sides' writes make.
     pub fn get(&self) -> Option<Stamp> {
@@ -157,6 +170,12 @@ impl Stamps {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()?;
+        let logos = self.logos.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(here) = logos.as_ref() {
+            stamp.channel_logos = Some(here.logos.clone());
+            stamp.live_channels = Some(here.live.clone());
+        }
+        drop(logos);
         self.count_own(&mut stamp);
         Some(stamp)
     }

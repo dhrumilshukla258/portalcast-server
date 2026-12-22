@@ -4,6 +4,7 @@
 // web pages is against its terms, so the file is the source: it is refreshed every day,
 // and we load it at most once a day. Only titles whose IMDb id TMDB gave us are updated.
 
+import { refuseTitleWrite } from "@/content/titlesFromRust";
 import axios from "axios";
 import zlib from "zlib";
 import readline from "readline";
@@ -17,6 +18,7 @@ const SYNCED_KEY = "imdb_ratings_synced_at";
 const EVERY_MS = 20 * 60 * 60 * 1000;
 
 export async function syncImdbRatings(force = false): Promise<void> {
+  refuseTitleWrite("IMDb's ratings");
   const last = Number((await SystemConfig.findByPk(SYNCED_KEY))?.value ?? 0);
   if (!force && Date.now() - last < EVERY_MS) return;
 

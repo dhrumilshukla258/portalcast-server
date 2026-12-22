@@ -7,6 +7,7 @@
 //! | `users` | admin_users.rs | unless `RUST_LEAVE` names it |
 //! | `content` | admin_content.rs, override_store.rs | unless `RUST_LEAVE` names it |
 //! | `failures` | stream_failures.rs (its rows: failure_rows.rs) | unless `RUST_LEAVE` names it, where the provider is Rust's, both kinds |
+//! | `titles-admin` | admin_titles.rs, admin_libraries.rs, by way of title_side.rs | where the titles are kept here (`PORTALCAST_TITLES=rust`), and then always |
 //! | `figures` | admin_overview.rs, watching.rs, portal_figures.rs, portal_health.rs, log.rs | only with `PORTALCAST_FIGURES=rust`, which needs the provider (both kinds) and the live connection to be Rust's |
 //!
 //! - **An answer is made in a task of its own**: whoever asked may hang up, and what was stored is followed by
@@ -25,6 +26,7 @@ use crate::admin_settings::{
 };
 use crate::admin_users;
 use crate::api::Stamps;
+use crate::body::Body;
 use crate::catalog_route::Catalog;
 use crate::failure_rows::Overrides;
 use crate::jobs::Jobs;
@@ -41,11 +43,13 @@ use crate::security::Security;
 use crate::settings::Settings;
 use crate::stream_failures;
 use crate::time::now_ms;
+use crate::title_side::TitleSide;
 use crate::upstream::Upstream;
 use crate::watching::{DEFAULT_IDLE_MS, Meta, Watching};
 use hyper::Method;
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
@@ -73,6 +77,8 @@ pub struct Given {
     pub overrides: Arc<Overrides>,
     /// The broken streams, when their rows are written here.
     pub failures: Option<FailuresHere>,
+    /// The titles, when they are kept here.
+    pub titles: Option<Arc<TitleSide>>,
 }
 
 /// What a test of a broken stream asks.
@@ -133,6 +139,9 @@ impl Desk {
         if given.figures.is_some() {
             areas.push("figures");
         }
+        if given.titles.is_some() {
+            areas.push("titles-admin");
+        }
         crate::front::log(json!({
             "event": "admin_answered_here", "areas": areas, "settings_left": settings.err(),
         }));
@@ -146,15 +155,52 @@ impl Desk {
 
     /// The answer, once what it changed is followed up: status and JSON. `stream_failures::NOT_HERE`: nothing
     /// was changed, and Node can answer it.
+    /// `origin`: this server as whoever asks reaches it (catalog_route.rs `origin`).
     pub async fn answer(
         self: &Arc<Self>,
         area: &'static str,
         asked: Asked,
         who: Admin,
+        origin: String,
+    ) -> (u16, String) {
+        let desk = self.clone();
+        self.to_its_end(async move {
+            match &desk.given.titles {
+                Some(titles) if area == "titles-admin" => titles.admin(asked, &who, origin).await,
+                _ => desk.made(area, asked, &who).await,
+            }
+        })
+        .await
+    }
+
+    /// A picture that is sent for a title (admin_titles.rs `is_upload`), its body unread.
+    pub async fn upload(
+        self: &Arc<Self>,
+        path: String,
+        content_type: Option<String>,
+        body: Body,
+        who: Admin,
+        origin: String,
+    ) -> (u16, String) {
+        let titles = self.given.titles.clone();
+        self.to_its_end(async move {
+            let Some(titles) = titles else {
+                return admin_settings::not_found();
+            };
+            let kind = content_type.as_deref();
+            titles.upload(&path, kind, body, &who, origin).await
+        })
+        .await
+    }
+
+    /// Makes an answer in a task of its own, and does what follows it.
+    async fn to_its_end(
+        self: &Arc<Self>,
+        answer: impl Future<Output = Said> + Send + 'static,
     ) -> (u16, String) {
         let desk = self.clone();
         let made = tokio::spawn(async move {
-            let said = desk.made(area, asked, &who).await;
+            let said = answer.await;
             // What is only noted first: Node may take its time over the rest.
             let is_event = |after: &After| matches!(after, After::Event(_));
             let (events, rest): (Vec<_>, Vec<_>) = said.after.into_iter().partition(is_event);
@@ -330,8 +376,13 @@ impl Desk {
                 }
             }
             After::Overrides => given.overrides.changed().await,
+            After::Titles => {
+                if let Some(titles) = &given.titles {
+                    titles.changed().await;
+                }
+            }
             // No area that is on says one of these.
-            After::Titles | After::Config | After::Profile(_) => {
+            After::Config | After::Profile(_) => {
                 crate::front::log(json!({ "event": "admin_change_not_told" }));
             }
         }

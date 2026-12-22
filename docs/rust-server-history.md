@@ -961,3 +961,10 @@ does not reach Node is told again half a minute later. Not compiled or run yet w
 at least two accounts where more than one is active; both servers alike. What the details of the film name decides, not
 what the app sends. Error texts are cleaned like log lines. The log also leaves out an account in a stream's path
 without a host, and what stands in a tag named like a secret. Not compiled or run yet when this was written.
+
+2026-12-22: The titles can be kept by Rust, off by default (`PORTALCAST_TITLES=rust`): one runner (`title_side.rs`) for the pass, the
+scans, seven jobs, hidden titles and the logos; the catalog keeper leaves its shadow then. The version still goes out in one
+place, Node's answer stamp: Rust counts it, Node drops its copies, takes it and sends it back, so no old answer is kept
+under a new version. Node refuses every write of these tables, by hooks on the models and a line in each writer in SQL, and
+asks Rust for what it needs. The switch stays off as a whole when anything would be left without a writer. Not
+compiled or run yet when this was written; the rehearsal of both programs follows.

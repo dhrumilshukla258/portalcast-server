@@ -254,6 +254,13 @@ async fn serve() -> ExitCode {
         upstream: sockets.upstream.clone(),
         token: token_value.clone(),
         provider: provider.clone(),
+        titles: Arc::default(),
+    };
+    let events: Arc<crate::stream_events::StreamEvents> = Arc::default();
+    let titles_here = {
+        let secret = secret.get().cloned();
+        let given = (&stamps, &catalog, &events);
+        titles_kept_here(&security, secret, provider.as_ref(), asks, &calls, given)
     };
     let lists = lists_kept_here(&security, provider.as_ref(), asks, &calls);
     let jobs = start_jobs(&security, &stamps, &images, &calls);
@@ -262,7 +269,6 @@ async fn serve() -> ExitCode {
     let whole = provider.as_ref();
     let whole = whole.filter(|_| asks.accounts && asks.playlists);
     let figures = start_figures(&security, whole, live_connection.as_ref(), &catalog);
-    let events: Arc<crate::stream_events::StreamEvents> = Arc::default();
     let node: crate::admin_desk::Call = {
         let calls = calls.clone();
         Arc::new(move |path, message, limit| {
@@ -271,10 +277,13 @@ async fn serve() -> ExitCode {
         })
     };
     // Compares its own catalog versions with Node's and logs where they differ; it writes nothing.
-    let keeper = (env("PORTALCAST_KEEPER").as_deref() == Some("shadow")).then(|| {
+    let is_shadow = titles_here.is_none() && env("PORTALCAST_KEEPER").as_deref() == Some("shadow");
+    let shadow = is_shadow.then(|| {
         let database = crate::db::database_path();
         crate::catalog_keeper::Keeper::shadow(database, stamps.clone(), catalog.clone())
     });
+    let kept = titles_here.as_ref().and_then(|titles| titles.keeper());
+    let keeper = shadow.clone().or(kept);
     let overrides = Arc::new(crate::failure_rows::Overrides {
         node: node.clone(),
         keeper: keeper.clone(),
@@ -306,6 +315,7 @@ async fn serve() -> ExitCode {
             figures: figures.clone(),
             overrides,
             failures,
+            titles: titles_here.clone(),
         };
         let settings = settings_are_known(&security, &crate::admin_settings::variables());
         Desk::new(given, left_to_node, settings)
@@ -319,6 +329,10 @@ async fn serve() -> ExitCode {
         imdb: jobs.is_some() && !left_to_node("imdb"),
         online: fetched.is_some(),
         lists: lists.is_some(),
+        titles: titles_here.is_some(),
+        keeper: titles_here
+            .as_ref()
+            .is_some_and(|titles| titles.has_keeper()),
     };
     let control = Arc::new(Control {
         security: security.clone(),
@@ -335,6 +349,7 @@ async fn serve() -> ExitCode {
         built_in_key: built_in_key.clone(),
         provider: provider.clone(),
         lists: lists.clone(),
+        titles: titles_here.clone(),
         live_connection: live_connection.clone(),
         online_lists: fetched.as_ref().map(|fetched| fetched.lists.clone()),
         jobs: jobs.clone(),
@@ -372,11 +387,18 @@ async fn serve() -> ExitCode {
     let counts = Arc::new(crate::left_to_node::Counts::default());
     count_hourly(counts.clone());
     tell_node(calls.clone(), &stamps);
+    // Before the lists, which ask it to go on.
+    if let Some(titles) = &titles_here {
+        if let Some(lists) = &lists {
+            titles.set_lists(lists.clone());
+        }
+        titles.start();
+    }
     if let Some(lists) = &lists {
         lists.start();
     }
-    if let Some(keeper) = keeper {
-        tokio::spawn(keeper.run());
+    if let Some(shadow) = shadow {
+        tokio::spawn(shadow.run());
     }
     if let Some(fetched) = &fetched {
         tokio::spawn(tell_home_stamps(fetched.lists.clone(), calls.clone()));
@@ -534,7 +556,12 @@ async fn serve() -> ExitCode {
                 lists.stop().await;
             }
         };
-        let all = async { tokio::join!(lists, provider.stop(), last) };
+        let titles = async {
+            if let Some(titles) = &titles_here {
+                titles.stop().await;
+            }
+        };
+        let all = async { tokio::join!(titles, lists, provider.stop(), last) };
         let _ = tokio::time::timeout(LAST_WORDS, all).await;
         drop(pipe);
         NODE_STOP_TIMEOUT_THEN
@@ -560,6 +587,66 @@ async fn serve() -> ExitCode {
     code
 }
 
+/// The titles of the catalog, when this start keeps them (title_side.rs). None: they are Node's; it is said when
+/// they were to be kept here, and what is missing for it.
+fn titles_kept_here(
+    security: &Arc<Security>,
+    secret: Option<Secret>,
+    provider: Option<&Arc<crate::provider_side::Side>>,
+    asks: crate::provider_side::Asks,
+    calls: &NodeCalls,
+    (stamps, catalog, events): (
+        &Arc<Stamps>,
+        &Arc<Catalog>,
+        &Arc<crate::stream_events::StreamEvents>,
+    ),
+) -> Option<Arc<crate::title_side::TitleSide>> {
+    use crate::title_side::{Given, TitleSide, is_wanted};
+    let wanted = is_wanted(asks, left_to_node).and_then(|is_wanted| {
+        if is_wanted {
+            settings_are_known(security, &crate::list_side::FROM_ENV)?;
+            settings_are_known(security, &crate::env_file::ZONE)?;
+            settings_are_known(security, &crate::admin_settings::variables())?;
+        }
+        Ok(is_wanted)
+    });
+    let made = match (wanted, secret, provider) {
+        (Ok(false), ..) => Ok(None),
+        (Err(why), ..) => Err(why),
+        (Ok(true), Some(secret), Some(side)) => {
+            let events = events.clone();
+            let titles = TitleSide::new(Given {
+                database: crate::db::database_path(),
+                security: security.clone(),
+                secret,
+                stamps: stamps.clone(),
+                catalog: catalog.clone(),
+                side: side.clone(),
+                node: calls.patient(),
+                // Known where Admin's figures are kept here too.
+                is_streaming: Arc::new(move || {
+                    let watching = events.watching.get();
+                    watching.is_some_and(|all| all.count(crate::time::now_ms()) > 0)
+                }),
+            });
+            titles
+                .map(Some)
+                .ok_or_else(|| "the server's time zone is not known".into())
+        }
+        (Ok(true), ..) => Err("the server's secret or the provider is missing".into()),
+    };
+    let (titles, why) = match made {
+        Ok(titles) => (titles, None),
+        Err(why) => (None, Some(why)),
+    };
+    let side = if titles.is_some() { "rust" } else { "node" };
+    log(serde_json::json!({ "event": "titles_kept_by", "side": side, "why": why }));
+    if let Some(titles) = &titles {
+        let _ = calls.titles.set(titles.clone());
+    }
+    titles
+}
+
 /// The provider's lists, when this start keeps them (list_side.rs). None: they are Node's; it is said when they were
 /// to be kept here.
 fn lists_kept_here(
@@ -582,12 +669,10 @@ fn lists_kept_here(
     let side = if is_here { "rust" } else { "node" };
     log(serde_json::json!({ "event": "lists_kept_by", "side": side, "why": why }));
     let provider = provider.filter(|_| is_here)?;
-    let calls = calls.clone();
-    let node: crate::list_side::Call = Arc::new(move |path, message| {
-        let calls = calls.clone();
-        // Hiding a title waits for the database.
-        Box::pin(async move { calls.ask(path, message, Duration::from_secs(60)).await })
-    });
+    let node = match calls.titles.get() {
+        Some(titles) => titles.for_lists(),
+        None => calls.patient(),
+    };
     let database = crate::db::database_path();
     Some(Lists::new(
         provider.clone(),
@@ -794,6 +879,10 @@ fn start_jobs(
             }
         })
     };
+    let titles = calls.titles.get().map(|titles| -> crate::jobs::TitleJobs {
+        let (titles, runtime) = (titles.clone(), runtime.clone());
+        Box::new(move |name| titles.job(name, &runtime))
+    });
     let (imdb_node, imdb_waits) = (calls.clone(), runtime.clone());
     let imdb = move |year: i64| -> Result<String, String> {
         let database = crate::db::database_path();
@@ -822,6 +911,9 @@ fn start_jobs(
     };
     let node = calls.clone();
     let repair = move |wanted: Repair| -> Result<Repaired, String> {
+        if let Some(titles) = node.titles.get() {
+            return titles.repair(&wanted, &runtime);
+        }
         let message = serde_json::json!({
             "orphanTags": wanted.orphan_tags,
             "nameOnlyDuplicates": wanted.name_only_duplicates,
@@ -842,6 +934,7 @@ fn start_jobs(
         repair: Box::new(repair),
         imdb: Box::new(imdb),
         imdb_here: !left_to_node("imdb"),
+        titles,
     })
 }
 
@@ -1047,9 +1140,20 @@ struct NodeCalls {
     token: HeaderValue,
     /// The provider, when it is asked from here and not by Node.
     provider: Option<Arc<crate::provider_side::Side>>,
+    /// The titles, when they are kept here: what is asked about them is not Node's to answer.
+    titles: Arc<OnceLock<Arc<crate::title_side::TitleSide>>>,
 }
 
 impl NodeCalls {
+    /// For what waits for the database in Node.
+    fn patient(&self) -> crate::list_side::Call {
+        let calls = self.clone();
+        Arc::new(move |path, message| {
+            let calls = calls.clone();
+            Box::pin(async move { calls.ask(path, message, Duration::from_secs(60)).await })
+        })
+    }
+
     /// The way to the provider.
     fn door(&self) -> crate::provider_side::Doors<NodeCalls> {
         crate::provider_side::Doors {
@@ -1124,6 +1228,13 @@ impl crate::live_portal::PortalCalls for NodeCalls {
         message: serde_json::Value,
         limit: Duration,
     ) -> Result<serde_json::Value, String> {
+        if let Some(titles) = self.titles.get()
+            && path == "/__front/title-gone"
+        {
+            // As Node takes it: only for an answer that held nothing (src/infra/titleCalls.ts).
+            let is_hidden = message["titles"] == 0 && titles.gone(&message, false).await;
+            return Ok(serde_json::json!({ "ok": is_hidden }));
+        }
         if let Some(provider) = &self.provider {
             let here = tokio::time::timeout(limit, provider.live_call(path, &message)).await;
             if let Some(answer) = here.map_err(|_| "no answer in time".to_string())? {
@@ -1617,17 +1728,49 @@ async fn admin_answer(
         "users" => "admin users",
         "failures" => "admin broken streams",
         "content" => "admin content",
+        "titles-admin" => "admin titles",
         _ => "admin figures",
     };
     let who = admin_of(user, seen);
+    let settings = state.security.settings();
+    let origin = crate::catalog_route::origin(settings.text("publicBaseUrl"), &parts.headers);
+    // Only what is stored about titles shows it.
+    if area == "titles-admin" && origin.is_none() {
+        let message = "Bad request";
+        return Some(sent_away(
+            parts,
+            state,
+            peer,
+            StatusCode::BAD_REQUEST,
+            message,
+        ));
+    }
+    let origin = origin.unwrap_or_default();
+    let started = std::time::Instant::now();
+    if crate::admin_titles::is_upload(&parts.method, parts.uri.path()) && area == "titles-admin" {
+        let (path, kind) = (
+            parts.uri.path().to_string(),
+            parts.headers.get(header::CONTENT_TYPE),
+        );
+        let kind = kind.and_then(|kind| kind.to_str().ok()).map(String::from);
+        let body = std::mem::replace(body, body::empty());
+        let viewer = who.as_ref().and_then(|who| Some(who.user?.to_string()));
+        let made = match who {
+            Some(who) => desk.upload(path, kind, body, who, origin).await,
+            None => (403, crate::api::error("Forbidden")),
+        };
+        return Some(admin_response(
+            parts, state, peer, route, viewer, started, made,
+        ));
+    }
     let most = if area == "content" {
         MAX_CONTENT_BODY
     } else {
         MAX_ANSWERED_BODY
     };
     if !admin_body_is_read_here(parts, most) {
-        if area == "users" {
-            // Not Node's: it would let the last admin go.
+        if matches!(area, "users" | "titles-admin") {
+            // Not Node's: it would let the last admin go, and it does not write titles now.
             let message = "Send JSON, with its length";
             return Some(sent_away(
                 parts,
@@ -1640,7 +1783,6 @@ async fn admin_answer(
         state.counts.left(route, "shape");
         return None;
     }
-    let started = std::time::Instant::now();
     let Ok(read) = std::mem::replace(body, body::empty()).collect().await else {
         let mut response = Response::new(body::empty());
         *response.status_mut() = StatusCode::BAD_REQUEST;
@@ -1655,7 +1797,7 @@ async fn admin_answer(
         body: read.clone(),
     };
     let (status, json) = match who {
-        Some(who) => desk.answer(area, asked, who).await,
+        Some(who) => desk.answer(area, asked, who, origin).await,
         None => (403, crate::api::error("Forbidden")),
     };
     if status == crate::stream_failures::NOT_HERE {
@@ -1665,6 +1807,22 @@ async fn admin_answer(
             .boxed_unsync();
         return None;
     }
+    let made = (status, json);
+    Some(admin_response(
+        parts, state, peer, route, viewer, started, made,
+    ))
+}
+
+/// An Admin answer as it goes out, with its line in the access log.
+fn admin_response(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    peer: IpAddr,
+    route: &'static str,
+    viewer: Option<String>,
+    started: std::time::Instant,
+    (status, json): (u16, String),
+) -> Response<Body> {
     let proto = parts.headers.get("x-forwarded-proto");
     let asked = crate::api::Asked {
         method: &parts.method,
@@ -1685,7 +1843,7 @@ async fn admin_answer(
         response.status().as_u16(),
     ));
     state.counts.answered(route, took);
-    Some(response)
+    response
 }
 
 /// A step of `forward` whose type says that it may change threads: the compiler cannot work that out for
@@ -3713,6 +3871,8 @@ struct Here {
     imdb: bool,
     online: bool,
     lists: bool,
+    titles: bool,
+    keeper: bool,
     figures: bool,
     failures: bool,
 }
@@ -3740,6 +3900,9 @@ fn start_node(
         .env("PORTALCAST_ONLINE", side(here.online))
         // Who keeps the provider's lists (src/content/listsFromRust.ts).
         .env("PORTALCAST_LISTS", side(here.lists))
+        // Who keeps the titles, and the catalog's version and file (src/content/titlesFromRust.ts).
+        .env("PORTALCAST_TITLES", side(here.titles))
+        .env("PORTALCAST_KEEPER", side(here.keeper))
         // Who keeps Admin's figures (src/services/figuresFromRust.ts).
         .env("PORTALCAST_FIGURES", side(here.figures))
         // Who writes the broken streams' rows (src/services/StreamFailures.ts).

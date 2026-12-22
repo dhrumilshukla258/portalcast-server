@@ -1,4 +1,5 @@
 import { storePeople, titleKeyOf } from "@/content/people";
+import { askTitles, refuseTitleWrite, titlesByRust } from "@/content/titlesFromRust";
 import { withBusyRetry } from "@/infra/busyRetry";
 import { lockOf, keepTitle, readKept, keptTitleKey } from "@/content/customArt";
 import type { TitleDetails } from "@/content/tmdb";
@@ -619,6 +620,7 @@ async function enrichSeries(ask: AskState): Promise<void> {
 // combining "reset all" and "pick winners" into one statement isn't possible
 // since SQLite has no single-statement UPSERT-across-groups primitive.
 export async function recomputeRepresentatives(): Promise<void> {
+  refuseTitleWrite("which titles are shown");
   const sequelize = ContentMeta.sequelize!;
   // One representative per groupKey: TMDB-sourced first, then has a poster, then most
   // recently enriched (id breaks remaining ties, so the choice is deterministic).
@@ -822,6 +824,11 @@ const listHas = (contentId: string, list: any[]) => list.some((item) => String(c
  * the title out of it (the front door's scan, infra/listCalls.ts).
  */
 export async function hideTitle(contentId: string, category?: string, notFrom?: string): Promise<void> {
+  if (titlesByRust()) {
+    // Its row, its lists and what viewers have of it are looked after there.
+    if (!(await askTitles("hide", { id: contentId, category: category ?? "*", slot: activeSlot() }))) throw new Error(`${contentId} is not hidden`);
+    return;
+  }
   if (ofOtherProfile(rawIdOf(contentId), activeSlot())) return;
   const ownRow = (await ContentMeta.findByPk(contentId, { attributes: ["portalCategoryId"], raw: true })) as any;
   const own = ownRow?.portalCategoryId;
@@ -975,6 +982,7 @@ export async function sweepStaleContent(): Promise<void> {
 const KEEP_HIDDEN_MS = 7 * 24 * 60 * 60 * 1000;
 
 export async function sweepHiddenProgress(compared: Set<string>, categories: Set<string>, now = Date.now()): Promise<void> {
+  refuseTitleWrite("hidden titles");
   const hidden = ((await SystemConfig.findByPk(HIDDEN_KEY))?.value ?? {}) as unknown as HiddenTitles;
   const native = await isNativeSeriesSource();
   for (const [contentId, { category, at }] of Object.entries(hidden)) {
@@ -1368,6 +1376,14 @@ async function regroupAll(alsoRename?: RegExp): Promise<void> {
 let recleanRunning = false;
 const recleanPending = new Set<string>();
 export function recleanForWords(words: string[]): void {
+  if (titlesByRust()) {
+    // It cleans with the words in the answer stamp: they go first.
+    void import("@/infra/answerStamp")
+      .then((stamp) => stamp.sendAnswerStampNow())
+      .then(() => askTitles("reclean", { words }))
+      .catch((e) => logger.error(`[MetaEnrich] the front door was not asked to clean titles again: ${e?.message ?? e}`));
+    return;
+  }
   for (const w of words) if (w.trim()) recleanPending.add(w.trim().toLowerCase());
   if (recleanRunning || !recleanPending.size) return;
   recleanRunning = true;
@@ -1900,6 +1916,10 @@ async function recleanChannelNames(): Promise<void | false> {
 }
 
 export async function enrichContentMeta(options: { includeBackdropBackfill?: boolean } = {}): Promise<void> {
+  if (titlesByRust()) {
+    await askTitles("enrich", { backdrops: !!options.includeBackdropBackfill });
+    return;
+  }
   if (isEnriching) {
     logger.warn("[MetaEnrich] enrichment already in progress — skipping this request");
     return;

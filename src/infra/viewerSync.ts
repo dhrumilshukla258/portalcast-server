@@ -13,6 +13,8 @@
 // header does not tell a call from a client's request. A call also carries this start's token in
 // x-portalcast-call, which no client knows; without it the path is not found.
 
+import { noteVersion } from "@/content/titlesFromRust";
+import { withoutNotes } from "@/infra/answerVersion";
 import { sportsWanted } from "@/infra/sportsOnline";
 import { homeWanted } from "@/infra/homeOnline";
 import { trendingSent } from "@/content/homeThemes";
@@ -70,7 +72,9 @@ export function registerViewerSync(server: Server): void {
         return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
       }
       overridesWrittenByFront();
-      clearDiscoverCache();
+      withoutNotes(clearDiscoverCache);
+      // The version moved with the write; it is known here before the stamp goes.
+      await noteVersion("override");
       await sendAnswerStampNow();
       return { ok: true };
     },

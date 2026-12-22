@@ -1,4 +1,5 @@
 ﻿import { ServerRoute } from "@hapi/hapi";
+import { TITLE_KEY_STARTS, askTitles, titlesByRust } from "@/content/titlesFromRust";
 import {
   writeJSON,
   readChannels,
@@ -277,8 +278,10 @@ export const maintenanceRoutes: ServerRoute[] = [
         const wanted = prefix ? [{ key: { [Op.like]: `${prefix}%` } }] : [];
         // The front door deletes its lists itself, and the rest is deleted here.
         const inRust: number = listsByRust() ? await askLists("clear", { prefix: prefix ?? "" }) : 0;
+        const ofTitles: number = titlesByRust() ? await askTitles("clear", { prefix: prefix ?? "" }) : 0;
+        const notTitles = titlesByRust() ? TITLE_KEY_STARTS.map((start) => ({ key: { [Op.notLike]: `${start}%` } })) : [];
         const notLists = listsByRust() ? LIST_KEY_LIKES.map((like) => ({ key: { [Op.notLike]: like } })) : [];
-        const count = inRust + await XtreamCache.destroy({ where: { [Op.and]: [...wanted, ...notLists] } });
+        const count = inRust + ofTitles + await XtreamCache.destroy({ where: { [Op.and]: [...wanted, ...notLists, ...notTitles] } });
         // Rows were deleted behind xtreamCache's back: drop its 30 s read cache and invalidate
         // views built from it (the in-memory "*" catalog), or they would keep serving them.
         clearXtreamMem();

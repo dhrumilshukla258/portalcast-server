@@ -23,6 +23,7 @@
 //!   POST /provider/download {id, series, isSeries, cmd} or {path}: a portal's file (provider_downloads.rs) -> its bytes, with `x-portalcast-ending`; 404 {error}, 502 {error}
 //!   (the last three: 404 when Node asks the provider itself)
 //!   POST /lists/...   {...}: the provider's lists, when they are kept here (list_side.rs `Lists::answer`): a category, a series' episodes, a title taken out, a run by hand, a profile forgotten, the lists cleared -> {ok}, {down} or {failed, paused}; 404 when Node keeps them
+//!   POST /titles/...  {...}: the titles of the catalog, when they are kept here (title_side.rs `TitleSide::answer`): one that is gone, a pass, a season's episodes to keep, a note that the version has to move -> {ok}; 500 {error}; 404 when Node keeps them
 //!   POST /live/push         {room, event, data} or a list of them: for the apps' live connection (live_connection.rs) -> 204
 //!   GET  /live/devices      -> {devices, logging, portalMetrics}
 //!   (these two: 404 when Node holds the live connection itself)
@@ -52,6 +53,8 @@ const MAX_BODY: usize = 64 * 1024;
 const MAX_ONLINE: usize = 8 * 1024 * 1024;
 /// What Node noted in a few seconds (src/services/figuresFromRust.ts sends 200 streams at most).
 const MAX_NOTED: usize = 1024 * 1024;
+/// A season's episodes, or a film's keyframes (title_side.rs).
+const MAX_TITLES: usize = 8 * 1024 * 1024;
 /// Every league's games (sports.rs).
 const MAX_LEAGUES: usize = 48 * 1024 * 1024;
 
@@ -76,6 +79,8 @@ pub struct Control {
     pub provider: Option<Arc<crate::provider_side::Side>>,
     /// The provider's lists, when they are kept here.
     pub lists: Option<Arc<crate::list_side::Lists>>,
+    /// The titles, when they are kept here.
+    pub titles: Option<Arc<crate::title_side::TitleSide>>,
     /// The apps' live connection, when it is held here.
     pub live_connection: Option<Arc<crate::live_connection::LiveConnection>>,
     /// The online lists of Home, when they are fetched here.
@@ -456,6 +461,24 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 return status(StatusCode::BAD_REQUEST);
             };
             match lists.answer(path, &message).await {
+                Some(Ok(answer)) => json_text(answer),
+                Some(Err(why)) => {
+                    let mut response = json(&serde_json::json!({ "error": why }));
+                    *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+                    response
+                }
+                None => status(StatusCode::NOT_FOUND),
+            }
+        }
+        (Method::POST, path) if path.starts_with("/titles/") => {
+            let Some(titles) = &control.titles else {
+                return status(StatusCode::NOT_FOUND);
+            };
+            let path = path.to_string();
+            let Some(message) = read_json_up_to(request, MAX_TITLES).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            match titles.answer(&path, &message).await {
                 Some(Ok(answer)) => json_text(answer),
                 Some(Err(why)) => {
                     let mut response = json(&serde_json::json!({ "error": why }));

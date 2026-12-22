@@ -89,3 +89,11 @@ Joining `ContentMeta` to a tag table has taken the server down once and hung it 
 ## Related but out of scope here
 
 - `src/content/countryNames.ts` (`countryLabel()`, `COUNTRY_NAMES`) — ISO country code → display name, used by `tmdb.ts` (labeling TMDB's `production_countries`) and `db/index.ts` (a one-time migration). Not Discover-specific, just a shared lookup table Discover's `country` facet happens to depend on transitively.
+
+## Who keeps the titles
+
+Node, unless the container starts with `PORTALCAST_TITLES=rust` (needs `PORTALCAST_LISTS=rust`; what is missing is in the log line
+`titles_kept_by`). Then `rust/src/title_side.rs` runs everything on this page and My Library, and answers Admin's routes for
+titles; here every write of `content_meta`, the tag tables, `people`, `title_people`, `libraries`, `local_items`, `media_files` and
+the keys named in `src/content/titlesFromRust.ts` is refused and logged. With the setting `catalogSnapshot` the catalog's file and
+version are Rust's too; `src/infra/titleSideCalls.ts` says how a new version reaches both sides.

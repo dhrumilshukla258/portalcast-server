@@ -4,6 +4,7 @@
 // index added by the "unique-tags" storage step refuses any repeat that slips through.
 // test/ownership.test.ts fails if another module writes these tables.
 
+import { refuseTitleWrite } from "@/content/titlesFromRust";
 import { Op, QueryTypes, Transaction } from "sequelize";
 import { ContentGenre } from "@/models/ContentGenre";
 import { ContentCountry } from "@/models/ContentCountry";
@@ -68,6 +69,7 @@ export async function markTagsRepresentative(contentId: string, transaction?: Tr
  * db/index.ts recomputeRepresentatives() filled temp.rep_ids (run on its connection).
  */
 export function representativeTagStatements(): string[] {
+  refuseTitleWrite("which titles are shown");
   return ["content_genres", "content_countries", "content_themes"].flatMap((table) => [
     `UPDATE \`${table}\` SET \`isRepresentative\` = 1 WHERE \`isRepresentative\` IS NOT 1 AND \`contentId\` IN (SELECT \`id\` FROM temp.\`rep_ids\`);`,
     `UPDATE \`${table}\` SET \`isRepresentative\` = 0 WHERE \`isRepresentative\` IS NOT 0 AND \`contentId\` NOT IN (SELECT \`id\` FROM temp.\`rep_ids\`);`,
