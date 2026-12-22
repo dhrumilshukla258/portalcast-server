@@ -2,11 +2,13 @@
 //! pictures, "Fix match" and "Merge with". The libraries' part of the same area is admin_libraries.rs, which
 //! `answer` passes on to. rust/tests/cases/admin-titles.json is recorded from Node.
 //!
-//! - **An upload** is one file of at most 15 MB, one at a time (`Shared::pictures`), and what it is, its bytes say.
+//! - **An upload** is one file of at most 15 MB, and what it is, its bytes say. `HELD` are in memory at most; one at a
+//!   time is stored (`Shared::pictures`), once it is all here, so that a slow one holds up nobody.
 //!   Whoever sends it is an admin, and the title is there, before a byte of it is read.
 //! - **TMDB that does not answer changes nothing**: no reset, no match. It is said, where Node clears the picture or
 //!   answers with an empty list.
-//! - **Work that asks and writes in turns** ("Fix match") runs on a thread of its own, one at a time.
+//! - **Work that asks and writes in turns** ("Fix match") runs on a thread of its own, one at a time. The role is read
+//!   again after each answer of TMDB's (`StillAdmin`): it may have taken a while, and what follows is stored.
 //! - The role is read again right before each change; for a picture in the transaction that writes. match_fix.rs and
 //!   title_store.rs make their own transactions, so there it is read just before them.
 //! - Pictures go out as addresses of this server, never the provider's (Node sends those of a search as they are).
@@ -21,8 +23,9 @@ use crate::body::Body;
 use crate::catalog_page::{ImageCtx, Kind, json_str, proxied_image_url};
 use crate::custom_art::{self as art, ArtKind, AtTmdb, Automatic, is_chosen, is_title_id, lock_of};
 use crate::enrich_run::{LOCAL_CATEGORY, Match, Run, by_id};
-use crate::enrich_sources::Web;
+use crate::enrich_sources::{Got, Take, Web};
 use crate::imdb_match::ImdbIndex;
+use crate::list_source::Pace;
 use crate::match_fix::{NotFixed, fix_match, is_busy};
 use crate::match_rules::{KeyInput, is_line_end, len16, natural_group_key, search_path};
 use crate::multipart::{boundary_of, read_form};
@@ -41,7 +44,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use tokio::sync::{OwnedMutexGuard, Semaphore};
+use tokio::sync::{Notify, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
 pub(crate) const IMAGES: &str = "https://image.tmdb.org/t/p";
@@ -50,13 +53,15 @@ const UPLOAD_MAX: usize = 15 * 1024 * 1024;
 /// customArt.ts maxContentLength and timeout, for a picture of TMDB's.
 const TMDB_MAX: usize = 25 * 1024 * 1024;
 const TMDB_LIMIT: Duration = Duration::from_secs(20);
-/// How long a picture waits for the one before it.
+/// How long a picture, or a match made by hand, waits for the one before it.
 const TURN: Duration = Duration::from_secs(20);
 /// A disk may have to start.
 const DISK: Duration = Duration::from_secs(40);
 /// Pictures of one kind that are shown to choose from.
 const CHOICES_MAX: usize = 40;
 const FOUND_MAX: usize = 12;
+/// Pictures in memory at once.
+const HELD: usize = 3;
 /// The largest whole number JavaScript holds exactly.
 const SAFE: f64 = 9_007_199_254_740_991.0;
 
@@ -70,8 +75,12 @@ const SILENT: &str = "TMDB does not answer. Nothing was changed; try again later
 pub struct Shared {
     /// One picture is taken in or put back at a time.
     pictures: Arc<tokio::sync::Mutex<()>>,
+    /// Pictures that are in memory, or on their way there.
+    held: Arc<Semaphore>,
     /// One match is made by hand at a time.
-    pub(crate) matches: Arc<tokio::sync::Mutex<()>>,
+    matches: Arc<tokio::sync::Mutex<()>>,
+    /// `TURN`
+    wait: Duration,
     /// Threads that look at the media folders.
     pub(crate) folders: Arc<Semaphore>,
     /// Who reads the libraries: the nightly job takes its turn here too.
@@ -82,7 +91,9 @@ impl Default for Shared {
     fn default() -> Shared {
         Shared {
             pictures: Arc::default(),
+            held: Arc::new(Semaphore::new(HELD)),
             matches: Arc::default(),
+            wait: TURN,
             folders: Arc::new(Semaphore::new(2)),
             scans: Arc::default(),
         }
@@ -211,9 +222,9 @@ impl<W: Web + 'static> Ctx<W> {
     }
 
     /// For match_fix.rs and library_scan.rs.
-    pub(crate) fn run(&self) -> Run<'_, W> {
+    pub(crate) fn run_by<'a, V>(&'a self, web: &'a V) -> Run<'a, V> {
         Run {
-            web: &*self.web,
+            web,
             db: &self.db,
             rules: &self.rules,
             imdb: self.imdb.as_deref(),
@@ -221,6 +232,76 @@ impl<W: Web + 'static> Ctx<W> {
             omdb_a_key: 0,
         }
     }
+}
+
+/// The way to TMDB of somebody who changes a match: an answer counts while they are an admin. Then `run` ends the
+/// work where it asked, and nothing more is stored.
+pub(crate) struct StillAdmin<'a, W> {
+    x: &'a Ctx<W>,
+    who: &'a Admin,
+    is_over: Notify,
+}
+
+impl<'a, W: Web + 'static> StillAdmin<'a, W> {
+    pub fn new(x: &'a Ctx<W>, who: &'a Admin) -> Result<StillAdmin<'a, W>, Refused> {
+        x.may(who)?;
+        Ok(StillAdmin {
+            x,
+            who,
+            is_over: Notify::new(),
+        })
+    }
+
+    pub async fn run<T>(&self, work: impl Future<Output = T>) -> Result<T, Refused> {
+        tokio::select! {
+            biased;
+            () = self.is_over.notified() => Err(Refused::new(403, "Forbidden")),
+            made = work => Ok(made),
+        }
+    }
+}
+
+impl<W: Web + 'static> Pace for StillAdmin<'_, W> {
+    fn now_ms(&self) -> u64 {
+        self.x.web.now_ms()
+    }
+
+    async fn wait(&self, ms: u64) {
+        self.x.web.wait(ms).await;
+    }
+}
+
+impl<W: Web + 'static> Web for StillAdmin<'_, W> {
+    async fn tmdb(&self, path: &str) -> Answer {
+        let answer = self.x.web.tmdb(path).await;
+        if self.x.may(self.who).is_err() {
+            self.is_over.notify_one();
+            std::future::pending::<()>().await;
+        }
+        answer
+    }
+
+    fn omdb_keys(&self) -> usize {
+        self.x.web.omdb_keys()
+    }
+
+    async fn omdb(&self, key: usize, imdb_id: &str) -> Got {
+        self.x.web.omdb(key, imdb_id).await
+    }
+
+    async fn tvmaze(&self, path: &str) -> Got {
+        self.x.web.tvmaze(path).await
+    }
+
+    async fn ratings_file(&self, take: Take<'_>) -> Result<(), String> {
+        self.x.web.ratings_file(take).await
+    }
+}
+
+/// The turn to make a match by hand.
+pub(crate) async fn match_turn<W>(x: &Ctx<W>) -> Result<OwnedMutexGuard<()>, Refused> {
+    let turn = timeout(x.shared.wait, x.shared.matches.clone().lock_owned()).await;
+    turn.map_err(|_| Refused::new(503, "Another match is being saved. Try again in a minute."))
 }
 
 // ── the routes ─────────────────────────────────────────────────────────────────
@@ -398,11 +479,22 @@ async fn images<W: Web + 'static>(
 type Turn = Arc<OwnedMutexGuard<()>>;
 
 async fn turn<W>(x: &Ctx<W>) -> Result<Turn, Refused> {
-    match timeout(TURN, x.shared.pictures.clone().lock_owned()).await {
+    match timeout(x.shared.wait, x.shared.pictures.clone().lock_owned()).await {
         Ok(turn) => Ok(Arc::new(turn)),
         Err(_) => Err(Refused::new(
             503,
             "Another picture is being saved. Try again in a minute.",
+        )),
+    }
+}
+
+/// Room in memory for one more picture. It is given back once the picture is stored.
+async fn room<W>(x: &Ctx<W>) -> Result<OwnedSemaphorePermit, Refused> {
+    match timeout(x.shared.wait, x.shared.held.clone().acquire_owned()).await {
+        Ok(Ok(room)) => Ok(room),
+        _ => Err(Refused::new(
+            503,
+            "Other pictures are being uploaded. Try again in a minute.",
         )),
     }
 }
@@ -510,13 +602,14 @@ async fn take<W: Web + 'static>(
     let boundary = content_type
         .and_then(boundary_of)
         .ok_or_else(|| Refused::new(415, "Send the picture as a form"))?;
-    // Before the body: only one is ever in memory.
-    let turn = turn(x).await?;
+    let _room = room(x).await?;
     let form = read_form(body, &boundary, UPLOAD_MAX).await?;
     let missing = || Refused::bad("Give kind and an image file");
     let kind = form.field("kind").and_then(ArtKind::named);
     let kind = kind.ok_or_else(missing)?;
     let bytes = form.into_file("file").ok_or_else(missing)?;
+    // Not before all of it is here: however slow it came, nobody waited for it.
+    let turn = turn(x).await?;
     put(x, who, (id, kind), bytes, &turn).await?;
     Ok(kind)
 }
@@ -552,13 +645,14 @@ async fn choose<W: Web + 'static>(
         return Err(Refused::bad("Not a TMDB image path"));
     }
     is_there(&id, who, x).await?;
-    let turn = turn(x).await?;
+    let _room = room(x).await?;
     let size = if kind == ArtKind::Poster {
         "w780"
     } else {
         "original"
     };
     let bytes = from_tmdb(&format!("{IMAGES}/{size}{file}"), x).await?;
+    let turn = turn(x).await?;
     put(x, who, (&id, kind), bytes, &turn).await?;
     let detail = format!("{id} {} chosen", kind.name());
     Ok(done().then(changed(who, path, "setting_changed", detail)))
@@ -635,7 +729,7 @@ async fn automatic<W: Web + 'static>(
         let (is_series, tmdb_id) = *at;
         let kind = if is_series { Kind::Series } else { Kind::Movie };
         let found = if x.has_tmdb {
-            let found = by_id(&x.run(), kind, tmdb_id).await;
+            let found = by_id(&x.run_by(&*x.web), kind, tmdb_id).await;
             found.map_err(|e| Refused::broken(&e.to_string()))?
         } else {
             Match::None
@@ -702,13 +796,17 @@ async fn fix<W: Web + 'static>(
         Ok(wanted) => wanted,
         Err(refused) => return refused.into(),
     };
-    let turn = x.shared.matches.clone().lock_owned().await;
+    let turn = match match_turn(x).await {
+        Ok(turn) => turn,
+        Err(refused) => return refused.into(),
+    };
     let (of, by) = (id.clone(), who.clone());
     let fixed = x.apart(move |x| -> Result<_, Refused> {
         let _turn = turn;
-        x.may(&by)?;
+        let web = StillAdmin::new(x, &by)?;
+        let run = x.run_by(&web);
         let handle = tokio::runtime::Handle::current();
-        Ok(handle.block_on(fix_match(&x.run(), &of, wanted)))
+        handle.block_on(web.run(fix_match(&run, &of, wanted)))
     });
     let fixed = match fixed.await.flatten() {
         Ok(fixed) => fixed,
@@ -1162,7 +1260,7 @@ mod tests {
             }
         }
 
-        fn ctx(&self, web: Stand) -> Arc<Ctx<Stand>> {
+        fn ctx<W>(&self, web: W) -> Arc<Ctx<W>> {
             Arc::new(Ctx {
                 db: self.db.clone(),
                 web: Arc::new(web),
@@ -1218,7 +1316,7 @@ mod tests {
             number.replace_all(&text, "\"${1}.").into_owned()
         }
 
-        async fn ask(&self, who: &Admin, x: &Arc<Ctx<Stand>>, step: &Json) -> Said {
+        async fn ask<W: Web + 'static>(&self, who: &Admin, x: &Arc<Ctx<W>>, step: &Json) -> Said {
             let (method, url) = (&step["ask"][0], step["ask"][1].as_str().unwrap());
             let method: Method = method.as_str().unwrap().parse().unwrap();
             let (path, query) = match url.split_once('?') {
@@ -1533,6 +1631,131 @@ mod tests {
         assert_eq!(world.ask(&admin(None), &x, &remove).await.status, 200);
         assert!(world.rows()["libraries"].is_empty());
         assert!(!world.shared.scans.is_running());
+    }
+
+    /// A body that begins and never goes on.
+    struct Slow;
+
+    impl hyper::body::Body for Slow {
+        type Data = Bytes;
+        type Error = crate::body::BoxError;
+
+        fn poll_frame(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<hyper::body::Frame<Bytes>, Self::Error>>> {
+            std::task::Poll::Pending
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slow_upload_holds_up_no_other() {
+        use http_body_util::BodyExt;
+        let tables = json!({ "content_meta": [title("movie_1", json!({}))] });
+        let mut world = World::new(&tables, &json!({}), 1);
+        world.shared = Arc::new(Shared {
+            wait: Duration::from_millis(20),
+            ..Shared::default()
+        });
+        let x = world.ctx(Stand::new(NOW, &[], None));
+        tokio::select! {
+            biased;
+            _ = send(&world, &x, Slow.boxed_unsync()) => panic!("it never ends"),
+            said = send(&world, &x, form("poster", PNG)) => assert_eq!(said.status, 200),
+        }
+        // Only so many are taken in at once.
+        let held = world
+            .shared
+            .held
+            .clone()
+            .acquire_many_owned(3)
+            .await
+            .unwrap();
+        assert_eq!(send(&world, &x, form("poster", PNG)).await.status, 503);
+        drop(held);
+        // One at a time is stored.
+        let turn = world.shared.pictures.clone().lock_owned().await;
+        assert_eq!(send(&world, &x, form("poster", PNG)).await.status, 503);
+        drop(turn);
+        assert_eq!(send(&world, &x, form("poster", PNG)).await.status, 200);
+        assert_eq!(world.art("movie_1").len(), 1);
+    }
+
+    /// TMDB, while whose answer is on its way the admin's role is taken away.
+    struct Demoting(Stand, Arc<Mutex<Connection>>);
+
+    impl Pace for Demoting {
+        fn now_ms(&self) -> u64 {
+            self.0.now_ms()
+        }
+
+        async fn wait(&self, ms: u64) {
+            self.0.wait(ms).await;
+        }
+    }
+
+    impl Web for Demoting {
+        async fn tmdb(&self, path: &str) -> Answer {
+            let demote = "UPDATE users SET role = 'user'";
+            locked(&self.1).execute_batch(demote).unwrap();
+            self.0.tmdb(path).await
+        }
+
+        fn omdb_keys(&self) -> usize {
+            0
+        }
+
+        async fn omdb(&self, _: usize, _: &str) -> Got {
+            unreachable!()
+        }
+
+        async fn tvmaze(&self, _: &str) -> Got {
+            unreachable!()
+        }
+
+        async fn ratings_file(&self, _: Take<'_>) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_match_waits_its_turn_and_is_stored_only_for_an_admin() {
+        let tables = json!({
+            "content_meta": [title("movie_1", json!({})), title("movie_L1", json!({ "portalCategoryId": "local" }))],
+            "libraries": [{ "id": 1, "name": "Films", "folders": "[]", "enabled": 1 }],
+            "local_items": [{ "id": 1, "libraryId": 1, "kind": "movie", "name": "One" }],
+            "users": [{ "id": 5, "email": "a@example.org", "role": "admin", "isActive": 1 }],
+        });
+        let mut world = World::new(&tables, &json!({}), 1);
+        world.shared = Arc::new(Shared {
+            wait: Duration::from_millis(20),
+            ..Shared::default()
+        });
+        let before = world.rows();
+        let answer = json!({ "json": { "id": 7, "title": "One" } });
+        let web = Stand::new(NOW, &[], Some(answer));
+        let x = world.ctx(Demoting(web, world.db.clone()));
+        for url in [
+            "/api/admin/titles/movie_1/match",
+            "/api/admin/libraries/items/1/match",
+        ] {
+            let step = json!({ "ask": ["POST", url], "body": { "tmdbId": 7 } });
+            let turn = world.shared.matches.clone().lock_owned().await;
+            assert_eq!(world.ask(&admin(Some(5)), &x, &step).await.status, 503);
+            drop(turn);
+            let promote = "UPDATE users SET role = 'admin'";
+            locked(&world.db).execute_batch(promote).unwrap();
+            let asked = x.web.0.asked().len();
+            assert_eq!(world.ask(&admin(Some(5)), &x, &step).await.status, 403);
+            assert_eq!(x.web.0.asked().len(), asked + 1, "{url}");
+            assert_eq!(world.rows(), before, "{url}");
+            // Whoever stays one.
+            assert_eq!(world.ask(&admin(None), &x, &step).await.status, 200);
+            assert_ne!(world.rows(), before, "{url}");
+            let back = "UPDATE content_meta SET tmdbId = NULL, tmdbIdLocked = NULL, poster = NULL, backdrop = NULL, backdropHd = NULL, logo = NULL, groupKey = 'g:' || id;
+                UPDATE local_items SET tmdbIdLocked = NULL, matchedTmdbId = NULL";
+            locked(&world.db).execute_batch(back).unwrap();
+        }
     }
 
     #[test]

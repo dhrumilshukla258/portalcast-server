@@ -73,7 +73,11 @@ pub fn boundary_of(content_type: &str) -> Option<String> {
 pub async fn read_form(body: Body, boundary: &str, most: usize) -> Result<Form, Refused> {
     let bytes = timeout(WHOLE, read(body, most)).await;
     let bytes = bytes.unwrap_or_else(|_| Err(Refused::new(408, "The upload took too long")))?;
-    parse(bytes, boundary)
+    let boundary = boundary.to_string();
+    // 15 MB are looked through: not on a thread others are answered on.
+    let form = tokio::task::spawn_blocking(move || parse(bytes, &boundary));
+    form.await
+        .unwrap_or_else(|_| Err(Refused::broken("a form was not read to its end")))
 }
 
 async fn read(mut body: Body, most: usize) -> Result<Vec<u8>, Refused> {
