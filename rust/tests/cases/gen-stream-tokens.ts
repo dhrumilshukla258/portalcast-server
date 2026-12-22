@@ -14,6 +14,7 @@ import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import v8 from "node:v8";
@@ -69,7 +70,7 @@ function standIn() {
   const held = new Map<string, any>(), gone = new Set<string>(), stable = new Map<string, { token: string; at: number }>();
   const over = (e: any) => now - e.lastSeen > (e.brief ? 30 * MIN : 6 * HOUR);
   const home = (ip: string) => /^(10\.|192\.168\.|127\.|172\.(1[6-9]|2\d|3[01])\.|fd|fc|fe80|::1$)/.test(ip);
-  const key = (e: any) => [e.resource, e.userLabel, e.part ?? "", e.variant ?? ""].join("\0");
+  const key = (e: any) => [e.resource, e.userLabel, e.part ?? "", e.variant ?? "", e.network ?? ""].join("\0");
   const state = { down: false, old: false, calls: [] as { path: string; bytes: number }[] };
   function resolve(id: string, from: string): any {
     const ip = from.replace(/^::ffff:/, ""); // Security::client_ip
@@ -143,9 +144,8 @@ async function steps(owner: ReturnType<typeof standIn> | null) {
   const entryOf = (token: string) => (owner ? owner.held.get(token) : T.heldToken(token));
 
   const after = (ms: number) => { now += ms; };
-  async function mint(name: string, resource: string, user: string, o: { referer?: string; meta?: any; reuse?: boolean } = {}) {
-    const make = o.reuse ? T.mintOrReuseStreamToken : T.mintStreamToken;
-    const token = make(resource, user, o.referer, o.meta);
+  async function mint(name: string, resource: string, user: string, o: { referer?: string; meta?: any; reuse?: boolean; ip?: string } = {}) {
+    const token = o.reuse ? T.mintOrReuseStreamToken(resource, user, o.referer, o.meta, o.ip) : T.mintStreamToken(resource, user, o.referer, o.meta);
     if (called.has(token)) name = called.get(token)!;
     else {
       assert.ok(!names.has(name), `${name} twice`);
@@ -153,7 +153,7 @@ async function steps(owner: ReturnType<typeof standIn> | null) {
     }
     await handOver();
     if (owner) assert.equal(T.heldToken(token), undefined, "let go");
-    out.push({ now, op: "mint", token: name, reuse: Boolean(o.reuse), resource, user, ...(o.referer ? { referer: o.referer } : {}), meta: named(o.meta ?? {}), entry: named(entryOf(token)) });
+    out.push({ now, op: "mint", token: name, reuse: Boolean(o.reuse), resource, user, ...(o.referer ? { referer: o.referer } : {}), ...(o.ip !== undefined ? { ip: o.ip } : {}), meta: named(o.meta ?? {}), entry: named(entryOf(token)) });
     return name;
   }
   function child(of: string) {
@@ -249,6 +249,24 @@ async function steps(owner: ReturnType<typeof standIn> | null) {
   await mint("s1e", "ch5<_>1", "bob@example.invalid", { reuse: true, meta: live });
   use("s1", CAFE); use("s1", PHONE);
 
+  // For a client's network: each has its own link, and keeps it when they take turns.
+  const net = (name: string, ip?: string, part = "file") => mint(name, "http://cdn.invalid/net", "bob@example.invalid", { reuse: true, ip, meta: { ...live, part, brief: true } });
+  const last = () => out[out.length - 1].token as string;
+  await net("nHome", TV); use("nHome", CAST);
+  await net("nPhone", PHONE); assert.equal(last(), "nPhone"); use("nPhone", PHONE);
+  for (const ip of [CAST, DOCKER, ULA, "127.0.0.1"]) { await net("no", ip); assert.equal(last(), "nHome"); }
+  await net("no", PHONE); assert.equal(last(), "nPhone");
+  use("nHome", PHONE); use("nPhone", TV); use("nHome", TV); use("nPhone", PHONE);
+  await net("nCafe", CAFE); await net("nV6", V6); await net("no", CAFE); assert.equal(last(), "nCafe");
+  await net("nKey", PHONE, "key"); await net("no", PHONE, "key"); assert.equal(last(), "nKey");
+  // Not known, or not given: the network is not looked at.
+  await net("nNone"); use("nNone", TV); await net("no", "unknown"); await net("no", ""); await net("no"); assert.equal(last(), "nNone");
+  // Made for one network, used first from another: replaced here, still good there.
+  use("nCafe", TV); assert.equal(use("nCafe", CAFE), "wrong");
+  await net("nCafe2", CAFE); assert.equal(last(), "nCafe2");
+  assert.equal(use("nCafe2", CAFE), "found"); assert.equal(use("nCafe", TV), "found");
+  await net("no", CAFE); assert.equal(last(), "nCafe2");
+
   // Ended by age: 30 minutes for a live playlist's parts, 6 hours for the others, since the last use.
   use("pKey", TV); use("pFile", TV);
   after(30 * MIN);
@@ -318,6 +336,54 @@ async function bans() {
   await run("wrong", "203.0.113.52", () => other);
   assert.equal(out[0].bannedAfter !== null, true);
   return out;
+}
+
+// ---- the playlist routes give each network its own links ---------------------------------------------
+async function playlists() {
+  const { initialConfig } = await import("@/config/server");
+  const { httpClient } = await import("@/streaming/httpClient");
+  const { serverManager } = await import("@/serverManager");
+  const { liveRoutes } = await import("@/routes/streaming/live");
+  const { proxy } = await import("@/routes/streaming/proxy");
+  // The routes' own copy (they are loaded with require).
+  const loaded = createRequire(import.meta.url)("axios");
+  const axios = loaded.default ?? loaded;
+  const text = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-KEY:METHOD=AES-128,URI="k.bin"\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:4,\nseg7.ts\n';
+  const get = async (url: string) => ({ status: 200, data: url.endsWith("master.m3u8") ? "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nindex.m3u8\n" : text, headers: {}, config: { url } });
+  (httpClient as any).get = get; (httpClient as any).head = async () => ({ headers: {} });
+  (axios as any).get = get;
+  const { stalkerApi } = await import("@/providers/stalker");
+  const getChannelLink = async () => ({ js: { cmd: "http://portal.invalid/live/master.m3u8" } });
+  (serverManager as any).getProvider = () => ({ getChannelLink });
+  (stalkerApi as any).getChannelLink = getChannelLink;
+  const h: any = { response: (body: any) => { const r: any = { source: body, statusCode: 200, code(n: number) { r.statusCode = n; return r; }, type: () => r, header: () => r }; return r; } };
+  const TV = "192.168.1.20", PHONE = "203.0.113.9";
+  const routes: [string, string, any, (ip: string) => string][] = [
+    ["xtream", "/live.m3u8", liveRoutes, () => T.mintStreamToken("ch-net-x", "v", undefined, { kind: "live" })],
+    ["stalker", "/live.m3u8", liveRoutes, () => T.mintStreamToken("ch-net-s", "v", undefined, { kind: "live" })],
+    ["stalker", "/api/proxy", proxy, () => T.mintStreamToken("http://cdn.invalid/audio/a.m3u8", "v", undefined, { kind: "live", part: "playlist" })],
+  ];
+  for (const [provider, where, list, token] of routes) {
+    Object.assign(initialConfig, { providerType: provider });
+    const handler = list.find((r: any) => r.path === where).handler;
+    const own = new Map([[TV, token(TV)], [PHONE, token(PHONE)]]);
+    const ask = async (ip: string) => {
+      const r = { ...request(own.get(ip)!, ip), path: where };
+      Object.assign(r.query, { proxy: "1", play: "1" });
+      const answer = await handler(r, h);
+      const body = typeof answer === "string" ? answer : String(answer.source);
+      assert.ok(body.startsWith("#EXTM3U"), `${provider} ${where}: ${JSON.stringify(answer.source)}`);
+      const links = [...body.matchAll(/(?:t=|\/player\/)([0-9a-f]{32})/g)].map((m) => m[1]);
+      assert.equal(links.length, 3, "key, init and segment");
+      for (const link of links) assert.ok(T.resolveStreamTokenFor(request(link, ip), link), `${provider} ${where} from ${ip}`);
+      return links;
+    };
+    const home = await ask(TV), phone = await ask(PHONE);
+    assert.equal(new Set([...home, ...phone]).size, 6);
+    const before = T.streamTokenCounts().held;
+    for (let i = 0; i < 5; i++) { assert.deepEqual(await ask(TV), home); assert.deepEqual(await ask(PHONE), phone); }
+    assert.equal(T.streamTokenCounts().held, before, "taking turns makes no new links");
+  }
 }
 
 // ---- the hand-over failing ------------------------------------------------------------------------
@@ -487,6 +553,26 @@ async function throughHapi() {
   await get("/api/proxy/stream?t=guess"); await get(`/api/proxy/stream?t=${token}&t=${token}`); await get("/api/proxy/stream");
   assert.equal(o.state.calls.length, before);
 
+  // The one POST that takes a token is asked about like the others; another POST is not.
+  let kept: any;
+  for (const path of ["/api/v2/subtitles/kept", "/api/v2/other"]) server.route({ method: "POST", path, handler: (r) => { kept = T.streamTokenFromRequest(r)?.resource ?? null; return {}; } });
+  const postTo = (url: string, more: Record<string, string> = {}) => server.inject({ method: "POST", url, payload: {}, headers: { ...front, ...more } });
+  await postTo(`/api/v2/subtitles/kept?t=${token}`);
+  assert.equal(kept, "http://cdn.invalid/é✓");
+  assert.equal(o.state.calls.length, before + 1);
+  await postTo(`/api/v2/other?t=${token}`);
+  assert.equal(o.state.calls.length, before + 1);
+  // Refused before its route: not looked up, so neither renewed nor tied to a network.
+  const unused = T.mintStreamToken("http://cdn.invalid/unused", "v");
+  await settle();
+  T.letTokenGo(unused);
+  const calls = o.state.calls.length;
+  for (const access of ["unauthorized", "forbidden"]) await postTo(`/api/v2/subtitles/kept?t=${unused}`, { "x-portalcast-access": access });
+  assert.equal(o.state.calls.length, calls);
+  assert.equal(o.held.get(unused).firstIp, undefined);
+  await postTo(`/api/v2/subtitles/kept?t=${unused}`, { "x-portalcast-access": "allowed", "x-portalcast-role": "user" });
+  assert.equal(o.held.get(unused).firstIp, "203.0.113.9");
+
   // Reports of streams served in Rust.
   const report = { seq: 1, touches: [{ type: "proxy", ip: "10.0.0.2", resource: "http://cdn.invalid/a", user: "v", meta: { kind: "movie", label: "A", category: null } }], results: [] };
   const post = (payload: any, more: Record<string, string> = {}) => server.inject({ method: "POST", url: "/__front/stream-events", payload, headers: { ...front, ...more } });
@@ -496,6 +582,10 @@ async function throughHapi() {
   assert.equal((await post({ ...report, touches: [{ ...report.touches[0], ip: "10.0.0.3" }] }, { "x-portalcast-call": FRONT })).statusCode, 200);
   assert.equal(streamTracker.count(), 1, "the same number again is not applied");
   assert.equal((await post({ seq: 2 }, { "x-portalcast-call": FRONT })).statusCode, 400);
+  // The largest Rust sends is read; past the route's limit is a 4xx, which Rust drops.
+  const sized = (bytes: number) => post({ seq: 3, touches: [], results: [], pad: "x".repeat(bytes) }, { "x-portalcast-call": FRONT });
+  assert.equal((await sized(600 * 1024)).statusCode, 200);
+  assert.equal((await sized(1100 * 1024)).statusCode, 413);
   (http as any).request = real;
 }
 
@@ -526,6 +616,7 @@ async function main() {
   if (MODE === "alone") {
     const recorded = await steps(null);
     const banned = await bans();
+    await playlists();
     await measure();
     const run = (mode: string, out: string) => execFileSync(process.execPath, [...process.execArgv, self, mode, out], { stdio: ["ignore", "inherit", "inherit"] });
     const other = path.join(os.tmpdir(), `pc-stream-tokens-${process.pid}.json`);

@@ -18,7 +18,7 @@
 
 import type { Request, Server } from "@hapi/hapi";
 import { clientIp } from "@/infra/clientIp";
-import { behindFrontDoor, frontDoorCall, frontDoorGate, isFrontToken } from "@/infra/frontDoor";
+import { behindFrontDoor, frontDoorAccess, frontDoorCall, frontDoorGate, isFrontToken } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 import { recordFailure, recordSuccess } from "@/services/StreamFailures";
 import { dropAwayToken, heldToken, letTokenGo, setTokenOwner, type StreamTokenEntry, type TokenOwner, type TokenVerdict } from "@/services/StreamTokens";
@@ -224,8 +224,13 @@ function verdictOf(answer: unknown): { id: string; verdict: TokenVerdict } | nul
   return { id, verdict };
 }
 
+/** The one route that takes a stream token and is not read with GET (rust RequestLine::token). */
+const KEPT_SUBTITLE = "/api/v2/subtitles/kept";
+
 /** The stream token a request names, in the only form tokens have. */
-export function tokenAskedFor(request: Pick<Request, "path" | "query">): string | null {
+export function tokenAskedFor(request: Pick<Request, "method" | "path" | "query">): string | null {
+  const { method } = request;
+  if (method !== "get" && method !== "head" && !(method === "post" && request.path === KEPT_SUBTITLE)) return null;
   let t: unknown = (request.query as any)?.t;
   if (request.path.startsWith("/player/")) {
     try { t = decodeURIComponent(request.path.slice("/player/".length)).replace(/\.ts$/, ""); } catch { return null; }
@@ -255,13 +260,18 @@ export function registerStreamTokens(server: Server): void {
       // Vouched for by the token in it: an older front door passes a client's own header on.
       if (end > 0 && isFrontToken(header.slice(0, end))) share.read(request, header.slice(end + 1));
     }
-    if (share.has(request) || (request.method !== "get" && request.method !== "head") || frontDoorGate(request)) return h.continue;
+    // One that is refused before its route is no use of the token: looking it up would renew it.
+    const access = frontDoorAccess(request)?.access;
+    if (share.has(request) || frontDoorGate(request) || access === "unauthorized" || access === "forbidden") return h.continue;
     const token = tokenAskedFor(request);
     // No verdict came with it (too long for a header): held here, or asked for.
     if (token && !heldToken(token)) await share.ask(request, token, clientIp(request));
     return h.continue;
   });
 }
+
+/** The largest report read; Rust's messages end at half of it (stream_events.rs MESSAGE_BYTES). */
+const EVENTS_MAX_BYTES = 1024 * 1024;
 
 const STREAM_KINDS: ReadonlySet<unknown> = new Set(["proxy", "live", "vod"]);
 const isText = (v: unknown): v is string => typeof v === "string";
@@ -295,6 +305,7 @@ function registerStreamEvents(server: Server): void {
   server.route({
     method: "POST",
     path: "/__front/stream-events",
+    options: { payload: { maxBytes: EVENTS_MAX_BYTES } },
     handler: (request, h) => {
       if (!isFrontToken(request.headers[CALL_HEADER])) {
         return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);

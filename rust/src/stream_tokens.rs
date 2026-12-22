@@ -44,9 +44,12 @@ pub const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(10 *
 const ENDED_MAX: usize = 20_000;
 /// The largest body of `POST /tokens/put`; Node sends about 1 MB at a time.
 pub const MAX_PUT: usize = 4 * 1024 * 1024;
-/// Node reads at most 16 KB of headers. Past this a request goes on without the entry, and Node
+/// Node reads at most 16 KB of headers and request target together. Past this a request goes on without the entry, and Node
 /// asks for it (`POST /tokens/resolve`).
 const HEADERS_MAX: usize = 14 * 1024;
+
+/// The one route that takes a stream token and is not read with GET (streamTokenOwner.ts).
+const KEPT_SUBTITLE: &str = "/api/v2/subtitles/kept";
 
 /// The header the entry goes to Node in. The front door must remove it from what clients send.
 pub const STREAM_HEADER: &str = "x-portalcast-stream";
@@ -147,6 +150,20 @@ pub struct Own {
     pub part: Option<Part>,
     /// Ends after 30 minutes without use instead of 6 hours.
     pub brief: bool,
+    /// For `mint_or_reuse`: the network of the client the link is for (`network_of`). None: the
+    /// network is not looked at.
+    pub network: Option<Arc<str>>,
+}
+
+/// The network a client address stands for: "home", or a public address itself. None: not known.
+pub fn network_of(ip: &str) -> Option<Arc<str>> {
+    if ip.is_empty() || ip == "unknown" {
+        None
+    } else if crate::client_ip::is_private_ip(ip) {
+        Some("home".into())
+    } else {
+        Some(ip.into())
+    }
 }
 
 pub struct Entry {
@@ -209,23 +226,22 @@ impl Slot {
 
     /// The network that used it first keeps it; the home network counts as one.
     fn usable_from(&self, ip: &str) -> bool {
-        if ip.is_empty() || ip == "unknown" {
-            return true;
-        }
-        match &self.first_ip {
-            None => true,
-            Some(first) => {
-                **first == *ip
-                    || (crate::client_ip::is_private_ip(first)
-                        && crate::client_ip::is_private_ip(ip))
-            }
+        self.is_of(network_of(ip).as_ref())
+    }
+
+    /// Whether it can be used from this network: nothing used it yet, or this one did first.
+    fn is_of(&self, network: Option<&Arc<str>>) -> bool {
+        match (network, self.first_ip.as_deref().and_then(network_of)) {
+            (Some(network), Some(first)) => **network == *first,
+            _ => true,
         }
     }
 }
 
 type ReuseKey = [u8; 16];
 
-/// What makes two links the same: resource, viewer, part and variant (the referer is not in it).
+/// What makes two links the same: resource, viewer, part, variant and network (the referer is not
+/// in it).
 fn reuse_key(resource: &str, user: &str, own: &Own) -> ReuseKey {
     let mut hash = Sha256::new();
     for (i, text) in [
@@ -233,6 +249,7 @@ fn reuse_key(resource: &str, user: &str, own: &Own) -> ReuseKey {
         user,
         own.part.map_or("", Part::as_str),
         own.variant.as_deref().unwrap_or(""),
+        own.network.as_deref().unwrap_or(""),
     ]
     .into_iter()
     .enumerate()
@@ -341,9 +358,10 @@ impl StreamTokens {
         user: &str,
         referer: Option<&str>,
         meta: &Arc<Meta>,
-        own: Own,
+        mut own: Own,
         created_at: u64,
     ) -> Entry {
+        own.network = own.network.map(|network| held.text(&network));
         Entry {
             resource: shared_resource(resource, meta),
             user: held.text(user),
@@ -371,7 +389,8 @@ impl StreamTokens {
     }
 
     /// mintOrReuseStreamToken: a live playlist's entries keep their links from one refresh to the
-    /// next. The first one's referer and details stay.
+    /// next. The first one's referer and details stay. Each network a viewer uses (`own.network`) has
+    /// its own; one that another network used first is replaced, and stays valid there.
     pub fn mint_or_reuse(
         &self,
         resource: &str,
@@ -386,6 +405,7 @@ impl StreamTokens {
         if let Some((token, _)) = held.stable.get(&key).copied()
             && let Some(slot) = held.tokens.get_mut(&token)
             && !slot.is_over(now)
+            && slot.is_of(own.network.as_ref())
         {
             slot.last_seen = now;
             held.stable.insert(key, (token, now));
@@ -612,6 +632,8 @@ impl StreamTokens {
         let token = request.token()?;
         let verdict = self.verdict(&token, ip, now).to_string();
         let front = front_token.as_bytes();
+        // Node counts the request's target with its headers.
+        let taken = taken + request.path.len() + 1 + request.query.map_or(0, str::len);
         if taken + STREAM_HEADER.len() + front.len() + verdict.len() + 8 > HEADERS_MAX {
             return None;
         }
@@ -637,7 +659,8 @@ impl RequestLine<'_> {
     /// `/player/{token}.ts`, or `t` on every other route that takes one. None also for a text no
     /// token has, and for `t` given twice (a list in hapi): Node finds nothing for it either.
     pub fn token(&self) -> Option<Token> {
-        if *self.method != Method::GET && *self.method != Method::HEAD {
+        let read = *self.method == Method::GET || *self.method == Method::HEAD;
+        if !read && !(*self.method == Method::POST && self.path == KEPT_SUBTITLE) {
             return None;
         }
         if let Some(name) = self.path.strip_prefix("/player/") {
@@ -719,6 +742,7 @@ impl FromNode {
                 "firstIp" => first_ip = text(v)?.map(String::from),
                 "createdAt" => created_at = Some(v.as_u64()?),
                 "lastSeen" => last_seen = Some(v.as_u64()?),
+                "network" => own.network = text(v)?.map(Arc::from),
                 "stable" => stable = flag(v)?.unwrap_or(false),
                 "part" => own.part = word!(Part, v),
                 "variant" => own.variant = text(v)?.map(Arc::from),
@@ -837,6 +861,7 @@ fn to_node(token: &Token, entry: &Entry, last_seen: u64, first_ip: Option<&str>)
     put("variant", entry.own.variant.as_deref().map(Value::from));
     put("brief", entry.own.brief.then(|| true.into()));
     put("stable", entry.stable.then(|| true.into()));
+    put("network", entry.own.network.as_deref().map(Value::from));
     put("createdAt", Some(entry.created_at.into()));
     put("lastSeen", Some(last_seen.into()));
     put("firstIp", first_ip.map(Value::from));
@@ -906,13 +931,16 @@ mod tests {
                     let known = names.0.get(name).copied();
                     let entry = &step["entry"];
                     let stable = step["reuse"] == true;
+                    let network = str_of(step, "ip")
+                        .and_then(|ip| network_of(&crate::client_ip::normalize(ip)));
                     let (resource, user) = (
                         str_of(step, "resource").unwrap(),
                         str_of(step, "user").unwrap(),
                     );
                     let token = match how {
                         Minted::Here => {
-                            let (meta, own) = given(&names.fill(&step["meta"]));
+                            let (meta, mut own) = given(&names.fill(&step["meta"]));
+                            own.network = network;
                             let (referer, meta) = (str_of(step, "referer"), Arc::new(meta));
                             if stable {
                                 tokens.mint_or_reuse(resource, user, referer, &meta, own, now)
@@ -1148,6 +1176,7 @@ mod tests {
             part: Some(Part::File),
             brief: true,
             variant: None,
+            network: None,
         };
         let more = serde_json::json!({"part": "file", "brief": true, "stable": true});
         put(&tokens, &[new_token(id, &more)], &serde_json::json!({}));
@@ -1159,6 +1188,29 @@ mod tests {
             tokens.mint_or_reuse("http://a.invalid/1", "v", None, &meta, own, late) != id,
             "over"
         );
+    }
+
+    #[test]
+    fn two_networks_taking_turns_keep_one_link_each() {
+        let tokens = StreamTokens::default();
+        let meta = Arc::new(Meta::default());
+        let link = |ip: &str, now: u64| {
+            let own = Own {
+                network: network_of(ip),
+                ..Own::default()
+            };
+            let token = tokens.mint_or_reuse("ch<_>1", "v", None, &meta, own, now);
+            assert!(matches!(tokens.resolve(&token, ip, now), Found::Entry(_)));
+            token
+        };
+        let (home, phone) = (link("192.168.1.2", 1), link("203.0.113.9", 2));
+        assert!(home != phone);
+        for turn in 3..100 {
+            assert!(link("10.0.0.7", turn) == home);
+            assert!(link("203.0.113.9", turn) == phone);
+        }
+        assert_eq!(tokens.counts().tokens, 2);
+        assert_eq!(tokens.counts().stable, 2);
     }
 
     #[test]
@@ -1214,6 +1266,11 @@ mod tests {
             query: Some(&once),
         };
         assert!(post.token().is_none());
+        let kept = RequestLine {
+            path: "/api/v2/subtitles/kept",
+            ..post
+        };
+        assert!(kept.token() == Some(id));
     }
 
     #[test]
@@ -1238,6 +1295,10 @@ mod tests {
         assert_eq!(verdict["entry"]["label"], "Ça ✓");
         assert_eq!(verdict["entry"]["firstIp"], "203.0.113.1");
         assert!(header(HEADERS_MAX).is_none(), "no room: Node asks");
+        let long = format!("{query}&pad={}", "x".repeat(HEADERS_MAX - 500));
+        let long = line("/api/proxy", Some(&long));
+        let header = tokens.header_for_node(&long, &front, "203.0.113.1", 100, 1000);
+        assert!(header.is_none(), "the target counts too");
         let asked = serde_json::json!({"token": id.hex(), "ip": "203.0.113.1"});
         assert_eq!(tokens.answer_resolve(&asked, 1000).unwrap(), verdict);
     }

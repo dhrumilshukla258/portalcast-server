@@ -85,6 +85,8 @@ export interface StreamTokenEntry extends StreamTokenMeta {
   firstIp?: string;
   /** Minted by mintOrReuseStreamToken: the same resource gets it again. Never inherited. */
   stable?: boolean;
+  /** The network a stable token was made for (networkOf), when the caller gave one. Never inherited. */
+  network?: string;
 }
 
 /** What Rust said about a request's token. */
@@ -156,8 +158,8 @@ export const streamTokenCounts = () => ({ held: tokens.size, away: away.size, st
 // outlive the token they point at.
 const reuseIndex = new Map<string, { token: string; lastSeen: number }>();
 
-function reuseKey(resource: string, userLabel: string, meta?: StreamTokenMeta): string {
-  const key = [resource, userLabel, meta?.part ?? "", meta?.variant ?? ""].join("\u0000");
+function reuseKey(resource: string, userLabel: string, meta?: StreamTokenMeta, network?: string): string {
+  const key = [resource, userLabel, meta?.part ?? "", meta?.variant ?? "", network ?? ""].join("\u0000");
   // The digest: no address stays here once the token is the owner's.
   return crypto.createHash("sha256").update(key).digest("base64url");
 }
@@ -181,14 +183,14 @@ export function mintStreamToken(resource: string, userLabel: string, referer?: s
   return token;
 }
 
-function keep(token: string, resource: string, userLabel: string, referer?: string, meta?: StreamTokenMeta, more?: { stable: true; firstIp?: string }): void {
+function keep(token: string, resource: string, userLabel: string, referer?: string, meta?: StreamTokenMeta, more?: { stable: true; network?: string; firstIp?: string }): void {
   const now = Date.now();
   // meta is spread FIRST so the explicit params always win — a caller
   // accidentally passing a whole StreamTokenEntry (which itself has a
   // `resource` field) as `meta` must never be able to silently clobber the
   // real resource/referer/userLabel for this new token.
   const attemptId = meta?.attemptId ?? (meta?.itemId ? token : undefined);
-  tokens.set(token, { ...meta, attemptId, resource, referer, userLabel, createdAt: now, lastSeen: now, stable: undefined, ...more });
+  tokens.set(token, { ...meta, attemptId, resource, referer, userLabel, createdAt: now, lastSeen: now, stable: undefined, network: undefined, ...more });
 }
 
 // Same as mintStreamToken, but returns the existing token for this exact
@@ -202,9 +204,19 @@ function keep(token: string, resource: string, userLabel: string, referer?: stri
 // resource + this user's identity, still subject to the same TTL/sweep —
 // this only skips generating a *redundant* token for something already
 // validly minted.
-export function mintOrReuseStreamToken(resource: string, userLabel: string, referer?: string, meta?: StreamTokenMeta): string {
-  const key = reuseKey(resource, userLabel, meta);
-  const existing = reuseIndex.get(key);
+//
+// `ip`: the client the link is for. Each network a viewer uses has its own token (a phone that
+// leaves the home Wi-Fi could not use the old one), so two networks on one channel keep one
+// each. One that another network used first is replaced; it stays valid there. Without `ip` the
+// network is not looked at.
+export function mintOrReuseStreamToken(resource: string, userLabel: string, referer?: string, meta?: StreamTokenMeta, ip?: string): string {
+  const network = networkOf(ip);
+  const key = reuseKey(resource, userLabel, meta, network);
+  let existing = reuseIndex.get(key);
+  if (existing && network) {
+    const first = networkOf((tokens.get(existing.token) ?? away.get(existing.token))?.firstIp);
+    if (first && first !== network) existing = undefined;
+  }
   if (existing) {
     const entry = tokens.get(existing.token);
     if (entry && !isOver(entry)) {
@@ -224,7 +236,7 @@ export function mintOrReuseStreamToken(resource: string, userLabel: string, refe
       existing.lastSeen = now;
       if (!owner?.used(existing.token, now) || late) {
         away.delete(existing.token);
-        keep(existing.token, resource, userLabel, referer, meta, { stable: true, firstIp: gone.firstIp });
+        keep(existing.token, resource, userLabel, referer, meta, { stable: true, network, firstIp: gone.firstIp });
         owner?.changed(existing.token);
       }
       return existing.token;
@@ -232,7 +244,7 @@ export function mintOrReuseStreamToken(resource: string, userLabel: string, refe
     reuseIndex.delete(key);
   }
   const token = crypto.randomBytes(16).toString("hex");
-  keep(token, resource, userLabel, referer, meta, { stable: true });
+  keep(token, resource, userLabel, referer, meta, { stable: true, network });
   owner?.changed(token);
   reuseIndex.set(key, { token, lastSeen: Date.now() });
   return token;
@@ -256,13 +268,16 @@ export function resolveStreamToken(token: string | undefined | null): StreamToke
 // address. A copied link fails anywhere else. Pinning to one exact address would break
 // casting, which fetches the same link from a second device.
 function tokenUsableFrom(entry: StreamTokenEntry, ip: string): boolean {
-  if (!ip || ip === "unknown") return true;
-  if (!entry.firstIp) {
-    entry.firstIp = ip;
-    return true;
-  }
-  if (entry.firstIp === ip) return true;
-  return isPrivateIp(entry.firstIp) && isPrivateIp(ip);
+  const network = networkOf(ip);
+  if (!network) return true;
+  entry.firstIp ||= ip;
+  return networkOf(entry.firstIp) === network;
+}
+
+/** The network an address (clientIp) stands for: "home", or a public address itself; undefined: not known. */
+function networkOf(ip: string | undefined): string | undefined {
+  if (!ip || ip === "unknown") return undefined;
+  return isPrivateIp(ip) ? "home" : ip;
 }
 
 /**

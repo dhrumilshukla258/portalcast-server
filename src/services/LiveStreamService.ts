@@ -112,8 +112,8 @@ export class LiveStreamService {
 
   // Mints an opaque token mapping to resourceId (segmentCache.ts segmentKey) + identity —
   // the client only ever sees /player/{token}.ts, never the real cmd.
-  public generateSignedUrl(resourceId: string, userLabel: string): string {
-    const token = mintOrReuseStreamToken(resourceId, userLabel);
+  public generateSignedUrl(resourceId: string, userLabel: string, ip?: string): string {
+    const token = mintOrReuseStreamToken(resourceId, userLabel, undefined, undefined, ip);
     return `/player/${token}.ts`;
   }
 
@@ -195,6 +195,7 @@ export class LiveStreamService {
     play: string | undefined,
     subpathQuery: string | undefined,
     userLabel: string,
+    ip?: string,
   ): Promise<string | { error: string; code: number }> {
     logger.info(
       `[LiveStreamService] getPlaylist called (play=${play}, variant=${subpathQuery ? "yes" : "no"})`,
@@ -306,11 +307,11 @@ export class LiveStreamService {
         }
 
         const from = res.request?.res?.responseUrl || res.config?.url || subUrl;
-        const link = (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, live: true });
+        const link = (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, live: true, ip });
         // The name the client was given, not the one it leads to now: its links stay the same.
         const list = listOf(record, asked);
         const modifiedLines = this.keepSegments(record, list, String(res.data), from, (line, seq) => {
-          if (seq !== null) return this.generateSignedUrl(segmentKey(cmd, seq, list), userLabel);
+          if (seq !== null) return this.generateSignedUrl(segmentKey(cmd, seq, list), userLabel, ip);
           if (line.trim() === "") return line;
           return line.startsWith("#") ? rewriteTag(line, from, link) : link(new URL(line.trim(), from).href, "playlist");
         });
@@ -343,14 +344,14 @@ export class LiveStreamService {
         }
 
         const from = res.request?.res?.responseUrl || res.config?.url || masterUrl;
-        const link = (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, live: true });
+        const link = (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, live: true, ip });
         offer(record, variantsIn(String(res.data)));
         // The link to one of the master's playlists. Its name stays in the token: it can hold
         // the provider's host or the account, or be one the server's own request check refuses.
         const variantLink = (name: string) =>
-          `/live.m3u8?t=${mintOrReuseStreamToken(cmd, userLabel, undefined, { variant: name.trim() })}&play=1`;
+          `/live.m3u8?t=${mintOrReuseStreamToken(cmd, userLabel, undefined, { variant: name.trim() }, ip)}&play=1`;
         const modifiedLines = this.keepSegments(record, "", String(res.data), from, (line, seq) => {
-          if (seq !== null) return this.generateSignedUrl(segmentKey(cmd, seq), userLabel);
+          if (seq !== null) return this.generateSignedUrl(segmentKey(cmd, seq), userLabel, ip);
           if (line.trim() === "") return line;
           if (line.startsWith("#EXT-X-MEDIA:")) return line.replace(/URI="([^"]+)"/, (_match, uri) => `URI="${variantLink(uri)}"`);
           return line.startsWith("#") ? rewriteTag(line, from, link) : variantLink(line);
@@ -397,6 +398,7 @@ export class LiveStreamService {
     resourceId: string,
     headers: any,
     userLabel: string,
+    ip?: string,
   ): Promise<any> {
     const [cmd, seqStr, ...rest] = resourceId.split("<_>");
     const seqId = Number(seqStr);
@@ -409,7 +411,7 @@ export class LiveStreamService {
       logger.info(
         `[LiveStreamService] Segment ${seqId} missing in cache. Refreshing the playlist...`,
       );
-      await this.getPlaylist(cmd, name ? "1" : undefined, name, userLabel);
+      await this.getPlaylist(cmd, name ? "1" : undefined, name, userLabel, ip);
       segment = this.segmentOf(cmd, seqId, list);
       if (!segment) throw new Error("Segment not found");
     }

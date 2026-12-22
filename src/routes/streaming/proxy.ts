@@ -1,5 +1,6 @@
 import { ServerRoute, Request, ResponseToolkit } from "@hapi/hapi";
 import { recordFromRequest } from "@/services/SecurityEvents";
+import { clientIp } from "@/infra/clientIp";
 import { httpClient } from "@/streaming/httpClient";
 import http from "http";
 import https, { RequestOptions } from "https";
@@ -236,7 +237,8 @@ export const proxy: ServerRoute[] = [
         const subMeta = inheritTokenMeta(entry);
         // A live channel's second playlist (routes/streaming/live.ts) keeps its links stable.
         const live = entry.part === "playlist";
-        const link = (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, referer, meta: subMeta, live });
+        const ip = clientIp(request);
+        const link = (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, referer, meta: subMeta, live, ip });
 
         const rewritten = body.replace(/^[^\n\r]+/gm, (line) =>
           line.startsWith("#") ? rewriteTag(line, finalUrl, link) : line.trim() ? link(new URL(line.trim(), finalUrl).href, lineKind(line)) : line);

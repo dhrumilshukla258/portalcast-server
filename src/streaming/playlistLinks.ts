@@ -39,15 +39,16 @@ export function rewriteTag(tag: string, base: string, link: (address: string, ki
 /**
  * The link on this server for an address in a playlist. `live`: the same address keeps its link
  * from one refresh of the playlist to the next (players match entries by it), and the parts are
- * not counted as a second stream beside the channel itself.
+ * not counted as a second stream beside the channel itself. `ip`: the client the playlist is
+ * for (mintOrReuseStreamToken).
  */
 export function relayLink(
   address: string,
   kind: LinkKind,
-  { userLabel, referer, meta, live = false }: { userLabel: string; referer?: string; meta?: StreamTokenMeta; live?: boolean },
+  { userLabel, referer, meta, live = false, ip }: { userLabel: string; referer?: string; meta?: StreamTokenMeta; live?: boolean; ip?: string },
 ): string {
   const part = kind === "key" || kind === "file" ? kind : live ? (kind === "playlist" ? "playlist" : "file") : undefined;
-  const mint = live ? mintOrReuseStreamToken : mintStreamToken;
-  const token = mint(address, userLabel, referer, part ? { ...meta, part, brief: live } : meta);
+  const own = part ? { ...meta, part, brief: live } : meta;
+  const token = live ? mintOrReuseStreamToken(address, userLabel, referer, own, ip) : mintStreamToken(address, userLabel, referer, own);
   return `${kind === "playlist" ? "/api/proxy" : "/api/proxy/stream"}?t=${token}`;
 }

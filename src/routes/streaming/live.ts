@@ -14,6 +14,7 @@ import { logger } from "@/infra/logger";
 import { hostLabel, publicReason, reasonOf } from "@/infra/logSafe";
 import { relayAgents } from "@/infra/upstreamGuard";
 import { relayLink, rewriteTag, type LinkKind } from "@/streaming/playlistLinks";
+import { clientIp } from "@/infra/clientIp";
 import { streamTracker } from "@/services/StreamTracker";
 import { mintOrReuseStreamToken, streamTokenFromRequest, resolveStreamTokenFor, inheritTokenMeta, type StreamTokenMeta } from "@/services/StreamTokens";
 import { recordFailure, recordSuccess } from "@/services/StreamFailures";
@@ -29,14 +30,14 @@ const sequenceRegex = /#EXT-X-MEDIA-SEQUENCE:(\d+)/;
 // correlates segments between two overlapping live playlists by sequence
 // number and requires their URLs to match, so a fresh token per poll for an
 // unchanged segment reads to it as a fatal "media sequence mismatch".
-function generateSignedUrl(resourceId: string, userLabel: string, meta?: StreamTokenMeta): string {
-  const token = mintOrReuseStreamToken(resourceId, userLabel, undefined, meta);
+function generateSignedUrl(resourceId: string, userLabel: string, meta?: StreamTokenMeta, ip?: string): string {
+  const token = mintOrReuseStreamToken(resourceId, userLabel, undefined, meta, ip);
   return `/player/${token}.ts`;
 }
 
 /** Links on this server for the addresses inside a live playlist (keys, init segments, audio). */
-function linksFor(userLabel: string, meta?: StreamTokenMeta) {
-  return (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, meta, live: true });
+function linksFor(userLabel: string, meta?: StreamTokenMeta, ip?: string) {
+  return (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, meta, live: true, ip });
 }
 
 /** The address a playlist was read from, after redirects. */
@@ -137,7 +138,7 @@ async function populateCache(cmd: string): Promise<void> {
   await promise;
 }
 
-async function handleProxy(cmd: string, play: string | undefined, h: any, userLabel: string, meta?: StreamTokenMeta) {
+async function handleProxy(cmd: string, play: string | undefined, h: any, userLabel: string, meta?: StreamTokenMeta, ip?: string) {
   try {
     if (!cache.get(cmd)) {
       await populateCache(cmd);
@@ -221,7 +222,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
       const firstSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
       let currentSeq = firstSeq;
 
-      const link = linksFor(userLabel, meta);
+      const link = linksFor(userLabel, meta, ip);
       const from = readFrom(res as AxiosResponse, record.baseUrl);
       const lines = (res as AxiosResponse).data.split("\n");
       const modifiedLines = lines.map((line: string) => {
@@ -233,7 +234,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
         record.segments.set(currentSeq, line);
         currentSeq++;
 
-        return generateSignedUrl(resourceId, userLabel, meta);
+        return generateSignedUrl(resourceId, userLabel, meta, ip);
       });
       pruneSegments(record.segments, firstSeq, currentSeq - 1);
 
@@ -255,7 +256,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
       const firstSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
       let currentSeq = firstSeq;
 
-      const link = linksFor(userLabel, meta);
+      const link = linksFor(userLabel, meta, ip);
       const from = readFrom(res as AxiosResponse, masterUrl);
       const lines = (res as AxiosResponse).data.split("\n");
       const modifiedLines = lines.map((line: string) => {
@@ -265,7 +266,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
         if (line.match(".m3u8")) {
           record.subpath = line;
           cache.set(cmd, record as CacheRecord);
-          const token = mintOrReuseStreamToken(cmd, userLabel, undefined, meta);
+          const token = mintOrReuseStreamToken(cmd, userLabel, undefined, meta, ip);
           return `/live.m3u8?t=${token}&play=1&proxy=1`;
         }
 
@@ -273,7 +274,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
         record.segments.set(currentSeq, line);
         currentSeq++;
 
-        return generateSignedUrl(resourceId, userLabel, meta);
+        return generateSignedUrl(resourceId, userLabel, meta, ip);
       });
       pruneSegments(record.segments, firstSeq, currentSeq - 1);
 
@@ -382,7 +383,7 @@ async function serveLivePlaylist(request: any, h: any, entry: NonNullable<Return
       const { liveStreamService } = await import("@/services/LiveStreamService");
       // `subpath`: links handed out before the variant was kept in the token.
       const { subpath } = request.query as { subpath?: string };
-      const result = await liveStreamService.getPlaylist(cmd, play, entry.variant ?? subpath, userLabel);
+      const result = await liveStreamService.getPlaylist(cmd, play, entry.variant ?? subpath, userLabel, clientIp(request));
       if (typeof result === "string") {
         return h.response(result).type("application/vnd.apple.mpegurl");
       } else {
@@ -422,7 +423,7 @@ async function serveLivePlaylist(request: any, h: any, entry: NonNullable<Return
   }
 
   const useProxy = forceProxy || (initialConfig.proxy && proxyParam !== "0");
-  if (useProxy) return handleProxy(cmd, play, h, userLabel, meta);
+  if (useProxy) return handleProxy(cmd, play, h, userLabel, meta, clientIp(request));
   return handleNonProxy(cmd, h);
 }
 
@@ -451,7 +452,7 @@ async function servePlayerSegment(request: any, h: any) {
       streamTracker.touch("live", request.info.remoteAddress, streamKey, segmentUser, segmentMeta);
       const { liveStreamService } = await import("@/services/LiveStreamService");
       try {
-        const streamResponse = await liveStreamService.getSegmentByResourceId(resourceId, request.headers, segmentUser);
+        const streamResponse = await liveStreamService.getSegmentByResourceId(resourceId, request.headers, segmentUser, clientIp(request));
         if (streamResponse.status < 400) recordSuccess(segmentMeta, token);
         const response = h
           .response(streamResponse.data)

@@ -6,7 +6,8 @@
 //! `POST /__front/stream-events {seq, touches, results}` (src/infra/streamTokenOwner.ts). Touches go every
 //! 2 s, one per session however many parts it asked for; results at once. A batch is sent again,
 //! with the same number, until Node has answered, and Node applies a number once: a result is
-//! neither lost nor counted twice. While Node cannot be told, touches collapse by session and the
+//! neither lost nor counted twice. One that Node refuses (4xx) would be refused again: it is
+//! dropped. While Node cannot be told, touches collapse by session and the
 //! oldest results are dropped past RESULTS_MAX; the streams themselves never wait.
 //!
 //! An attempt that played is remembered here as in Node, so a film's parts cost one message, not
@@ -28,6 +29,8 @@ const TOUCHES_MAX: usize = 10_000;
 const RESULTS_MAX: usize = 1000;
 /// Results in one message.
 const BATCH: usize = 200;
+/// The touches and results of one message, as JSON; Node reads twice this (EVENTS_MAX_BYTES).
+const MESSAGE_BYTES: usize = 512 * 1024;
 
 // StreamFailures.ts.
 const LIVE_ATTEMPT_BUCKET_MS: u64 = 10 * 60 * 1000;
@@ -103,6 +106,16 @@ fn host_of(address: &str) -> Option<String> {
         Some(port) => format!("{host}:{port}"),
         None => host.to_string(),
     })
+}
+
+/// Its bytes in a message, with the comma.
+fn size_of_json(value: &Value) -> usize {
+    value.to_string().len() + 1
+}
+
+/// Whether Node's answer was a 4xx (`call` gives other statuses as "400 Bad Request").
+fn is_refused(error: &str) -> bool {
+    matches!(error.as_bytes(), [b'4', b'0'..=b'9', b'0'..=b'9', rest @ ..] if rest.first().is_none_or(|c| *c == b' '))
 }
 
 /// Every http address in the text replaced, as Node's sanitizeError does.
@@ -228,9 +241,40 @@ impl StreamEvents {
             return None;
         }
         waiting.seq += 1;
-        let touches: Vec<Value> = std::mem::take(&mut waiting.touches).into_values().collect();
-        let count = waiting.results.len().min(BATCH);
-        let results: Vec<Value> = waiting.results.drain(..count).collect();
+        let mut room = MESSAGE_BYTES;
+        let mut results = Vec::new();
+        while results.len() < BATCH
+            && let Some(size) = waiting.results.front().map(size_of_json)
+        {
+            if size > room && !results.is_empty() {
+                break;
+            }
+            let result = waiting.results.pop_front();
+            if size > room {
+                waiting.dropped += 1; // alone too big for any message
+            } else {
+                room -= size;
+                results.extend(result);
+            }
+        }
+        // What does not fit goes in the next message.
+        let mut full = false;
+        let touches: Vec<Value> = waiting
+            .touches
+            .extract_if(|_, touch| {
+                let size = size_of_json(touch);
+                if size > MESSAGE_BYTES {
+                    return true;
+                }
+                full = full || size > room;
+                if !full {
+                    room -= size;
+                }
+                !full
+            })
+            .map(|(_, touch)| touch)
+            .filter(|touch| size_of_json(touch) <= MESSAGE_BYTES)
+            .collect();
         Some(serde_json::json!({ "seq": waiting.seq, "touches": touches, "results": results }))
     }
 
@@ -240,12 +284,13 @@ impl StreamEvents {
 }
 
 /// Tells Node, one message at a time, as long as the server runs. `call` sends the body to
-/// `POST /__front/stream-events` and is Ok on a 200.
+/// `POST /__front/stream-events` and is Ok on a 200; any other status is the error, as text.
 pub async fn tell_node<F, Fut>(events: Arc<StreamEvents>, call: F)
 where
     F: Fn(Value) -> Fut,
     Fut: Future<Output = Result<(), String>>,
 {
+    let mut refused = false;
     loop {
         tokio::select! {
             () = events.wake.notified() => {}
@@ -259,7 +304,19 @@ where
                     Err(_) => Err("no answer in time".into()),
                 };
                 match answered {
-                    Ok(()) => break,
+                    Ok(()) => {
+                        refused = false;
+                        break;
+                    }
+                    Err(error) if is_refused(&error) => {
+                        if !refused {
+                            crate::front::log(
+                                serde_json::json!({ "event": "stream_events_refused", "error": error }),
+                            );
+                        }
+                        refused = true;
+                        break;
+                    }
                     Err(error) => {
                         if !failing {
                             crate::front::log(
@@ -355,6 +412,56 @@ mod tests {
         assert_eq!(failure["error"], "connect <url> failed");
         assert_eq!(failure["host"], "cdn.invalid:8080");
         assert!(!message.to_string().contains("pass"));
+    }
+
+    #[test]
+    fn a_message_stays_under_what_node_reads() {
+        let events = StreamEvents::default();
+        let (token, entry) = stream(ItemType::Movie);
+        let long = "x".repeat(60_000);
+        for n in 0..40 {
+            events.touch("proxy", "10.0.0.2", &format!("{n}{long}"), &entry);
+        }
+        events.touch("proxy", "10.0.0.2", &"y".repeat(MESSAGE_BYTES), &entry);
+        events.succeeded(&token, &entry, 0);
+        let (mut touches, mut results, mut messages) = (0, 0, 0);
+        while let Some(message) = events.take() {
+            assert!(message.to_string().len() < MESSAGE_BYTES + 100);
+            touches += message["touches"].as_array().unwrap().len();
+            results += message["results"].as_array().unwrap().len();
+            messages += 1;
+            assert!(messages < 20);
+        }
+        // All but the one no message has room for.
+        assert_eq!((touches, results), (40, 1));
+    }
+
+    #[tokio::test]
+    async fn a_refused_message_is_dropped() {
+        assert!(is_refused("400 Bad Request") && is_refused("413 Payload Too Large"));
+        assert!(!is_refused("503 Service Unavailable") && !is_refused("no answer in time"));
+        let events = Arc::new(StreamEvents::default());
+        let (sender, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let teller = tokio::spawn(tell_node(events.clone(), move |message: Value| {
+            let first = message["seq"] == 1;
+            let _ = sender.send(message);
+            async move {
+                if first {
+                    Err("413 Payload Too Large".into())
+                } else {
+                    Ok(())
+                }
+            }
+        }));
+        let limit = Duration::from_secs(10);
+        let (token, entry) = stream(ItemType::Movie);
+        events.succeeded(&token, &entry, 0);
+        let first = tokio::time::timeout(limit, told.recv()).await.unwrap();
+        assert_eq!(first.unwrap()["seq"], 1);
+        events.touch("proxy", "10.0.0.2", "x", &entry);
+        let next = tokio::time::timeout(limit, told.recv()).await.unwrap();
+        assert_eq!(next.unwrap()["seq"], 2, "not the refused one again");
+        teller.abort();
     }
 
     #[tokio::test]
