@@ -154,6 +154,30 @@ async fn a_switch_that_fails_leaves_nobody() {
     assert_eq!(side.now(), Now::Nobody);
 }
 
+/// A switch that waited for its turn asks once more whether it is still wanted: it must not undo a newer one.
+#[tokio::test]
+async fn a_switch_that_came_too_late_does_nothing() {
+    let folder = Folder::new();
+    let side = folder.side();
+    folder.has(&portal("00:1A:79:00:00:09"));
+    let is_wanted = AtomicBool::new(true);
+    let held = side.switching.lock().await;
+    let wanted = || is_wanted.load(Ordering::Acquire);
+    let late = side.switch_if(true, Value::Null, true, &wanted);
+    let newer = async {
+        // The late one waits already.
+        tokio::task::yield_now().await;
+        is_wanted.store(false, Ordering::Release);
+        drop(held);
+    };
+    let (late, ()) = tokio::join!(late, newer);
+    assert_eq!(late, None);
+    assert_eq!(side.now(), Now::Nobody);
+    is_wanted.store(true, Ordering::Release);
+    let made = side.switch_if(true, Value::Null, true, &wanted).await;
+    assert_eq!(made, Some(Ok(Now::Stalker)));
+}
+
 /// What is kept of the session can't be read: there is no client, so nobody signs in, until it can.
 #[tokio::test]
 async fn a_session_that_cannot_be_read_is_waited_for() {
