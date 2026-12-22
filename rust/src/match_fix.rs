@@ -969,7 +969,7 @@ pub async fn imdb_verify<W: Web>(x: &Run<'_, W>, limit: usize) -> Result<Summary
 }
 
 /// What the provider says of a title that a match can be held against.
-struct Said {
+struct Stated {
     directors: Vec<i32>,
     cast: Vec<i32>,
     /// 0: none.
@@ -977,7 +977,7 @@ struct Said {
 }
 
 /// None: a value the provider does not send.
-fn said_by(item: Option<&String>) -> Option<Said> {
+fn said_by(item: Option<&String>) -> Option<Stated> {
     let people = Portal::of(item)?.people;
     let (directors, cast) = portal_people_hashes(Some(&people))?;
     let item: Value = item
@@ -987,7 +987,7 @@ fn said_by(item: Option<&String>) -> Option<Said> {
         Some(year) => Some(year),
         None => truthy_text(get(&item, "releaseDate"))?,
     };
-    Some(Said {
+    Some(Stated {
         directors,
         cast,
         year: parse_year(&first_four_units(&year.unwrap_or_default())?)?,
@@ -1054,7 +1054,7 @@ fn is_wrong<W>(
     x: &Run<'_, W>,
     index: &ImdbIndex,
     (row, imdb_id): (&Row, &str),
-    said: &Said,
+    said: &Stated,
     better: &ImdbMatch,
 ) -> Option<Option<&'static str>> {
     if !said.directors.is_empty() || !said.cast.is_empty() {
