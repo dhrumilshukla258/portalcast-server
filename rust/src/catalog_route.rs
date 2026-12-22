@@ -825,8 +825,8 @@ pub(crate) mod tests {
         let mut wrong: Vec<String> = Vec::new();
         for (i, state) in data["states"].as_array().unwrap().iter().enumerate() {
             let name = state["name"].as_str().unwrap();
-            let folder =
-                std::env::temp_dir().join(format!("pc-catalog-route-{}-{i}", std::process::id()));
+            let folder = crate::db::test_folder()
+                .join(format!("pc-catalog-route-{}-{i}", std::process::id()));
             let catalog = Catalog::new(install(&folder, &snapshot, &state["tables"]));
             assert!(catalog.refresh().unwrap().is_some(), "{name}: opened");
             assert_eq!(catalog.refresh(), Ok(None), "{name}: held");

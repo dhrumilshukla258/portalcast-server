@@ -73,5 +73,7 @@ strip = true
 [profile.dev]
 debug = false
 
+# SQLite, JSON, regex, TLS: built once, and the tests spend most of their time in them.
 [profile.dev.package."*"]
 debug = false
+opt-level = 2

@@ -1011,7 +1011,7 @@ mod tests {
     /// versions have moved by then.
     #[tokio::test]
     async fn a_write_is_answered_while_node_is_silent() {
-        let dir = std::env::temp_dir().join(format!("pc-viewer-writes-{}", std::process::id()));
+        let dir = crate::db::test_folder().join(format!("pc-viewer-writes-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("database.db");
         let _ = std::fs::remove_file(&path);

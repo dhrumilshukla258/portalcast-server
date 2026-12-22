@@ -47,7 +47,14 @@ fn start() -> Front {
 fn start_with(env: &[(&str, &str)]) -> Front {
     let port = free_port();
     let entry = concat!(env!("CARGO_MANIFEST_DIR"), "/rust/tests/fake-node.mjs");
-    let data = std::env::temp_dir().join(format!("pc-front-data-{port}"));
+    // In memory where there is such a place: every server makes a database of its own.
+    let memory = std::path::Path::new("/dev/shm");
+    let folder = if memory.is_dir() {
+        memory.to_path_buf()
+    } else {
+        std::env::temp_dir()
+    };
+    let data = folder.join(format!("pc-front-data-{port}"));
     std::fs::create_dir_all(&data).expect("test data folder");
     let child = Command::new(env!("CARGO_BIN_EXE_portalcast"))
         .env("PORT", port.to_string())

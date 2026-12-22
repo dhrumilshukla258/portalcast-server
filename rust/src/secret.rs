@@ -299,7 +299,7 @@ mod tests {
 
     #[test]
     fn a_new_install_gets_a_key_file_and_keeps_it() {
-        let dir = std::env::temp_dir().join(format!("pc-secret-{}", std::process::id()));
+        let dir = crate::db::test_folder().join(format!("pc-secret-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let _ = std::fs::remove_file(dir.join("secret.key"));
         if std::env::var_os("JWT_SECRET").is_some() {

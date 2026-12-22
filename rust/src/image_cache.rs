@@ -716,7 +716,7 @@ pub(crate) mod tests {
     impl TempFolder {
         pub(crate) fn new(name: &str) -> Self {
             let folder =
-                std::env::temp_dir().join(format!("pc-images-{name}-{}", std::process::id()));
+                crate::db::test_folder().join(format!("pc-images-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&folder);
             std::fs::create_dir_all(&folder).unwrap();
             TempFolder(folder)

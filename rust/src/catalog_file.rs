@@ -782,7 +782,7 @@ mod tests {
     fn a_damaged_file_is_refused() {
         let (file, _) = cases();
         let good = std::fs::read(&file).unwrap();
-        let dir = std::env::temp_dir().join(format!("pc-catalog-file-{}", std::process::id()));
+        let dir = crate::db::test_folder().join(format!("pc-catalog-file-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let try_with = |bytes: &[u8]| {
             let path = dir.join("snapshot-2.bin");

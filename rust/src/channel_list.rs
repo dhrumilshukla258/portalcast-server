@@ -1050,8 +1050,8 @@ mod tests {
 
     impl Case {
         fn new(name: &str, state: &Value) -> Case {
-            let folder =
-                std::env::temp_dir().join(format!("pc-channel-list-{}-{name}", std::process::id()));
+            let folder = crate::db::test_folder()
+                .join(format!("pc-channel-list-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&folder);
             std::fs::create_dir_all(&folder).unwrap();
             let path = folder.join("database.db");

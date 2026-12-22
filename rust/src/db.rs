@@ -45,3 +45,15 @@ pub fn for_tests(path: impl AsRef<Path>) -> Connection {
     conn.execute_batch("PRAGMA synchronous=OFF").unwrap();
     conn
 }
+
+/// Where tests make their folders: in memory where the system has such a place, so that hundreds of
+/// small databases reach no disk.
+#[cfg(test)]
+pub fn test_folder() -> PathBuf {
+    let memory = PathBuf::from("/dev/shm");
+    if memory.is_dir() {
+        memory
+    } else {
+        std::env::temp_dir()
+    }
+}

@@ -524,7 +524,8 @@ mod tests {
     #[test]
     fn images_go_as_node_removes_them() {
         for (n, case) in recorded()["images"].as_array().unwrap().iter().enumerate() {
-            let folder = std::env::temp_dir().join(format!("pc-trim-{n}-{}", std::process::id()));
+            let folder =
+                crate::db::test_folder().join(format!("pc-trim-{n}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&folder);
             let files = case["files"].as_array().unwrap();
             for file in files {
@@ -558,7 +559,8 @@ mod tests {
     }
 
     fn fresh(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("pc-trim-{name}-{}", std::process::id()));
+        let folder =
+            crate::db::test_folder().join(format!("pc-trim-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         folder

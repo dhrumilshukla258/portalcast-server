@@ -602,7 +602,8 @@ mod tests {
         let data: Value = serde_json::from_str(&text).unwrap();
         let secret = Secret::from_value(data["sealedWith"].as_str().unwrap());
         let key = secret.encryption_key();
-        let folder = std::env::temp_dir().join(format!("pc-small-routes-{}", std::process::id()));
+        let folder =
+            crate::db::test_folder().join(format!("pc-small-routes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let database = folder.join("database.db");
@@ -772,7 +773,8 @@ mod tests {
     /// The site gets a login once: what is lost after that is a failed login, not Node's to try again.
     #[tokio::test]
     async fn a_login_is_never_left_to_node_once_it_is_sent() {
-        let folder = std::env::temp_dir().join(format!("pc-small-login-{}", std::process::id()));
+        let folder =
+            crate::db::test_folder().join(format!("pc-small-login-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let database = folder.join("database.db");

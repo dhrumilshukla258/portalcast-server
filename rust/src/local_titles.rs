@@ -1402,8 +1402,8 @@ mod tests {
                     row["key"] = key;
                 }
             }
-            let folder =
-                std::env::temp_dir().join(format!("pc-local-titles-{}-{name}", std::process::id()));
+            let folder = crate::db::test_folder()
+                .join(format!("pc-local-titles-{}-{name}", std::process::id()));
             let snapshot = cases
                 .join("local-titles")
                 .join(data["file"].as_str().unwrap());

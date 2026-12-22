@@ -884,7 +884,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> (std::path::PathBuf, File) {
-        let path = std::env::temp_dir().join(format!("pc-build-{name}-{}", std::process::id()));
+        let path = crate::db::test_folder().join(format!("pc-build-{name}-{}", std::process::id()));
         let file = File::options()
             .read(true)
             .write(true)

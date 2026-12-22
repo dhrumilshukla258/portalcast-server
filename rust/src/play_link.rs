@@ -638,7 +638,7 @@ mod tests {
         let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
         let text = std::fs::read_to_string(cases.join("play-link.json")).unwrap();
         let data: Value = serde_json::from_str(&text).unwrap();
-        let folder = std::env::temp_dir().join(format!("pc-play-link-{}", std::process::id()));
+        let folder = crate::db::test_folder().join(format!("pc-play-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let database = folder.join("database.db");

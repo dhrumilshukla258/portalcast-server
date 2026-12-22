@@ -1765,7 +1765,7 @@ mod tests {
         let (mut answered, mut left) = (0, 0);
         let mut wrong: Vec<String> = Vec::new();
         for (i, scenario) in data["scenarios"].as_array().unwrap().iter().enumerate() {
-            let folder = std::env::temp_dir()
+            let folder = crate::db::test_folder()
                 .join(format!("pc-title-open-{kind}-{i}-{}", std::process::id()));
             let own = &scenario["tables"];
             let path = database(&folder, &[&data["tables"], own]);
@@ -1907,7 +1907,7 @@ mod tests {
         let scenario = &data["scenarios"][0];
         let step = scenario["steps"][0].clone();
         let folder =
-            std::env::temp_dir().join(format!("pc-title-open-{name}-{}", std::process::id()));
+            crate::db::test_folder().join(format!("pc-title-open-{name}-{}", std::process::id()));
         let path = database(&folder, &[&data["tables"], &scenario["tables"]]);
         let titles = Titles::new(path.clone(), Arc::new(Catalog::new(path.clone())));
         let door = Arc::new(Recorded {
@@ -2018,7 +2018,7 @@ mod tests {
 
     #[test]
     fn node_is_told_the_number_of_a_season_it_did_not_list() {
-        let path = std::env::temp_dir().join("pc-title-open-none/database.db");
+        let path = crate::db::test_folder().join("pc-title-open-none/database.db");
         let titles = Titles::new(path.clone(), Arc::new(Catalog::new(path)));
         let list = r#"[{"id":"5600","name":"Season 4"},{"id":"7","name":"Specials"}]"#;
         titles.memory().seasons(&objects(list).unwrap());

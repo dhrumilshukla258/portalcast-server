@@ -59,7 +59,7 @@ needs = ["linux"]
 toolchains = ["rust", "node"]     # node: rust/tests/front.rs runs a stand-in Node server
 path = ["${toolchain.node}/bin"]
 rustc_cache = true
-build = "cargo build --locked"        # dev profile, shared with cargo test; the shipped binary is rust-release
+build = "cargo test --locked --no-run"   # the program and its tests side by side (dev profile); the shipped binary is rust-release
 test.host = [   # tests first, then lints, then layout
   "cargo test --locked --no-fail-fast",
   "cargo clippy --locked --all-targets --keep-going -- -D warnings",
