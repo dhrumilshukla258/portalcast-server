@@ -3,18 +3,22 @@
 //! category's cached list (services/xtreamCache.ts getOrRefreshVodStreams / ...SeriesList) with
 //! the route's own field changes, then overrides.ts applyPortalItemOverrides without a search
 //! (hidden and moved-out dropped, renamed, items moved in from other categories appended,
-//! sort_order). The list is read from the catalog snapshot, as catalog_all.rs does.
+//! sort_order). The list is read from the catalog snapshot, or from the cache where it changed.
 //! rust/tests/cases/catalog-category.json is recorded from Node's functions.
 //!
 //! Left to Node (None) where Node would call the portal or answer differently:
-//! - a category the snapshot lacks, a list the cache no longer holds or that is empty (Node asks
-//!   the portal), and a list past its expiry (Node answers it but also refreshes it from the
-//!   portal in the background, which only Node does);
-//! - a list, or a source list of an item moved in, that was written since the snapshot with
-//!   other entries (Node reads the cache);
+//! - a category with no list in the snapshot or the cache, an empty one, and a list past its
+//!   expiry (Node answers it but also refreshes it from the portal in the background, which only
+//!   Node does);
+//! - a list this cannot read as Node does (catalog_changed.rs: a number JavaScript writes
+//!   another way, an id that is an object, over the memory kept for changed lists);
 //! - an item moved in whose fields the later `catalog_page::page_data` would change (Node does
 //!   not give moved-in items the route's field changes: a series has no series flag, an item
 //!   without `screenshot_uri` gets none), and any override this cannot read as Node does.
+//!
+//! A list written since the snapshot was built (a provider update), or one the snapshot lacks, is
+//! read from the cache as Node reads it (catalog_changed.rs), and so is the source list of an
+//! item moved in.
 //!
 //! The route's field changes (`id` as text, the `screenshot_uri` fallback, a series' flag and
 //! plot / cast / genre fallbacks) are made here, before the overrides, in Node's order;
@@ -22,7 +26,8 @@
 //! key to a value computed from the fields it falls back to", the computed value is the same the
 //! second time, and a key that exists keeps its place.
 
-use crate::catalog_all::{ListChecks, kind, list_is_current, parse_int_text, prefix};
+use crate::catalog_all::{ListChecks, kind, parse_int_text, prefix};
+use crate::catalog_changed::{ItemRef, list_state};
 use crate::catalog_file::CatalogFile;
 use crate::catalog_groups::{order, truthy};
 use crate::js_json::{JsObject, falsy};
@@ -43,8 +48,8 @@ enum Change {
 }
 
 struct Shown {
-    /// The snapshot list entry.
-    entry: usize,
+    /// The snapshot list entry, or the item of a list written since.
+    entry: ItemRef,
     /// `String(stream_id)` / `String(series_id)`, or for an item moved in the id its override
     /// names.
     id: String,
@@ -114,26 +119,6 @@ fn route_changes(item: &mut JsObject, series: bool, flag: &str) -> Option<()> {
     Some(())
 }
 
-/// The snapshot list of a category.
-fn find_list(cat: &CatalogFile, series: bool, id: &str) -> Option<Option<usize>> {
-    for c in 0..cat.list_category_count() {
-        let l = cat.list_category(c).ok()?;
-        if l.series == series && l.id == id {
-            return Some(Some(c));
-        }
-    }
-    Some(None)
-}
-
-/// An entry's `String(stream_id)` / `String(series_id)`.
-fn item_id(cat: &CatalogFile, entry: usize) -> Option<String> {
-    Some(
-        cat.list_item_id(entry)
-            .ok()?
-            .unwrap_or_else(|| "undefined".into()),
-    )
-}
-
 /// The category's browse list as of `now_ms` (its freshness is part of the answer); None leaves
 /// the request to Node. Not per profile: neither the lists nor the item overrides are.
 /// `series_flag` is the setting seriesFlag (read for a series list only).
@@ -151,7 +136,6 @@ pub fn category_list(
     }
     let kind = kind(series);
     let key = format!("{}{category}", prefix(series));
-    let c = find_list(cat, series, category)??;
     // Fresh: Node answers a list past its expiry from the cache but also refreshes it from the
     // portal (xtreamCache.getWithStaleness, `expiresAt < new Date()`).
     let expires: Option<Sql> = conn
@@ -168,11 +152,10 @@ pub fn category_list(
     if parse_sequelize_date(&expires)? < now {
         return None;
     }
-    if !list_is_current(conn, cat, &key, c, checks)? {
-        return None;
-    }
-    let list = cat.list_category(c).ok()?;
-    if list.end <= list.start {
+    // The list as it is now: the snapshot's, or what the cache holds (written since the
+    // snapshot, or one it lacks). One that is not there or is empty makes Node ask the portal.
+    let list = list_state(conn, cat, series, category, checks)?.items(cat)?;
+    if list.is_empty() {
         return None;
     }
 
@@ -227,11 +210,11 @@ pub fn category_list(
         }
     };
 
-    let mut result: Vec<Shown> = Vec::with_capacity(list.end - list.start);
+    let mut result: Vec<Shown> = Vec::with_capacity(list.len());
     // Overrides that apply to the items returned, by the key they are looked up under.
     let mut used: HashMap<String, usize> = HashMap::new();
-    for entry in list.start..list.end {
-        let id = item_id(cat, entry)?;
+    for entry in list {
+        let id = entry.id(cat)?;
         let key = format!("{kind}_{}", parse_int_text(&id)?);
         let Some(&oi) = by_key.get(&key) else {
             result.push(Shown {
@@ -274,16 +257,10 @@ pub fn category_list(
             if existing.contains(&id) {
                 continue;
             }
-            // Node reads the source list from the cache: the snapshot's must equal it.
-            let source = find_list(cat, series, &original)??;
-            let source_key = format!("{}{original}", prefix(series));
-            if !list_is_current(conn, cat, &source_key, source, checks)? {
-                return None;
-            }
-            let range = cat.list_category(source).ok()?;
+            // Node reads the source list from the cache, as it is now.
             let mut found = None;
-            for entry in range.start..range.end {
-                if item_id(cat, entry)? == id {
+            for entry in list_state(conn, cat, series, &original, checks)?.items(cat)? {
+                if entry.id(cat)? == id {
                     found = Some(entry);
                     break;
                 }
@@ -352,7 +329,7 @@ impl CategoryList {
 
 /// One item as JSON text; None when page_data's own field changes would change a moved-in item.
 fn item_json(cat: &CatalogFile, shown: &Shown, series: bool, flag: &str) -> Option<String> {
-    let mut o = JsObject::from_js(&cat.list_item_json(shown.entry).ok()?)?;
+    let mut o = JsObject::from_js(&shown.entry.json(cat)?)?;
     match &shown.change {
         Change::Plain => route_changes(&mut o, series, flag)?,
         Change::Name(name) => {
@@ -517,7 +494,7 @@ mod tests {
                 pages += 1;
             }
         }
-        assert!(answered >= 10, "{answered} answered");
+        assert!(answered >= 15, "{answered} answered");
         assert!(pages >= 40, "{pages} pages");
     }
 }

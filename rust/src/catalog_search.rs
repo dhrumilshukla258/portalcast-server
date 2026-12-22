@@ -7,9 +7,12 @@
 //!
 //! Left to Node (None): a query with a non-ASCII character (Node folds accents), a blank query
 //! or one with no letters or digits (Node lists everything), more positions than the sort key
-//! holds, and any read error. Entries added to a list since the snapshot never reach this
-//! (a changed list goes to Node), so Node's "extra" entries have no counterpart here.
+//! holds, a view with a changed list whose titles are not ASCII (Node's NFKD fold), and any read
+//! error. Items of lists written since the snapshot (catalog_changed.rs) are Node's "extra"
+//! entries: a raw entry with `EXTRA_BIT` is one of them, found by its terms, ranked by the same
+//! score with the title's relation to the query counted from its normalized text.
 
+use crate::catalog_changed::{EXTRA_BIT, ExtraSet};
 use crate::catalog_file::{CatalogFile, Section};
 use std::collections::HashSet;
 
@@ -227,28 +230,43 @@ impl Marks {
 pub struct SearchView {
     /// Snapshot entry -> raw position, or -1 (not in a visible list).
     pos_of_entry: Vec<i32>,
+    /// Item of a changed list (its global index) -> raw position.
+    extra_pos: Vec<u32>,
     /// Number of raw positions it was made for.
     size: usize,
 }
 
 impl SearchView {
-    /// `raw`: snapshot entry of each raw position (visible lists in genre order).
-    pub fn new(cat: &CatalogFile, raw: &[u32]) -> SearchView {
+    /// `raw`: snapshot entry of each raw position (visible lists in genre order), or an item
+    /// of a changed list (`EXTRA_BIT` and its index among `extras`).
+    pub(crate) fn new(cat: &CatalogFile, raw: &[u32], extras: &ExtraSet) -> SearchView {
         let mut pos_of_entry = vec![-1i32; cat.list_entry_count()];
+        let mut extra_pos = vec![0u32; extras.len()];
         for (pos, &entry) in raw.iter().enumerate() {
-            if let Some(p) = pos_of_entry.get_mut(entry as usize) {
+            if entry & EXTRA_BIT != 0 {
+                if let Some(p) = extra_pos.get_mut((entry & !EXTRA_BIT) as usize) {
+                    *p = pos as u32;
+                }
+            } else if let Some(p) = pos_of_entry.get_mut(entry as usize) {
                 *p = pos as i32;
             }
         }
         SearchView {
             pos_of_entry,
+            extra_pos,
             size: raw.len(),
         }
     }
 
     /// Raw positions matching `query`, best first; None leaves the request to Node.
-    pub fn search(&self, cat: &CatalogFile, raw: &[u32], query: &str) -> Option<Vec<u32>> {
-        self.run(cat, raw, query).ok()
+    pub(crate) fn search(
+        &self,
+        cat: &CatalogFile,
+        raw: &[u32],
+        extras: &ExtraSet,
+        query: &str,
+    ) -> Option<Vec<u32>> {
+        self.run(cat, raw, extras, query).ok()
     }
 
     /// Marks the visible entries among `entries` (postings) with quality `q`.
@@ -299,7 +317,13 @@ impl SearchView {
     }
 
     /// Matches one edit away from `w`, quality 1.
-    fn edit_pass(&self, ix: &Index, w: &[u8], marks: &mut Marks) -> Result<(), String> {
+    fn edit_pass(
+        &self,
+        ix: &Index,
+        extras: &ExtraSet,
+        w: &[u8],
+        marks: &mut Marks,
+    ) -> Result<(), String> {
         let mut seen = HashSet::new();
         for e in edits_one(w) {
             if e.len() < MIN_FUZZY_LEN - 1 || !seen.insert(e.clone()) {
@@ -310,12 +334,35 @@ impl SearchView {
                 let entries = ix.cat.nums(&ix.post, o[0] as usize, o[1] as usize)?;
                 self.mark_postings(&entries, 1, marks)?;
             }
+            self.extra_pass(extras, &e, Some(1), marks);
         }
         Ok(())
     }
 
-    fn run(&self, cat: &CatalogFile, raw: &[u32], query: &str) -> Result<Vec<u32>, String> {
-        if !query.is_ascii() || query.trim().is_empty() {
+    /// Matches among the items of changed lists: terms starting with `w` (3 the word itself, 2
+    /// longer), or with `exact` the terms equal to `w` only (quality 1, one edit away).
+    fn extra_pass(&self, extras: &ExtraSet, w: &[u8], quality: Option<i8>, marks: &mut Marks) {
+        for (start, list) in extras.parts() {
+            for (term, item) in list.with_prefix(w) {
+                let q = match quality {
+                    Some(q) if term.len() == w.len() => q,
+                    Some(_) => break,
+                    None if term.len() == w.len() => 3,
+                    None => 2,
+                };
+                marks.touch(self.extra_pos[*start as usize + item] as usize, q);
+            }
+        }
+    }
+
+    fn run(
+        &self,
+        cat: &CatalogFile,
+        raw: &[u32],
+        extras: &ExtraSet,
+        query: &str,
+    ) -> Result<Vec<u32>, String> {
+        if !query.is_ascii() || query.trim().is_empty() || !extras.searchable() {
             return Err("left to Node".into());
         }
         let n = raw.len();
@@ -352,8 +399,9 @@ impl SearchView {
             let w = w.as_bytes();
             marks.touched.clear();
             self.prefix_pass(&ix, w, &mut marks)?;
+            self.extra_pass(extras, w, None, &mut marks);
             if marks.touched.is_empty() && w.len() >= MIN_FUZZY_LEN {
-                self.edit_pass(&ix, w, &mut marks)?;
+                self.edit_pass(&ix, extras, w, &mut marks)?;
             }
             if marks.touched.is_empty() {
                 return Ok(Vec::new());
@@ -392,9 +440,19 @@ impl SearchView {
         let mut keyed: Vec<(i64, u32)> = Vec::new();
         for d in cand.unwrap_or_default() {
             let entry = raw[d as usize];
-            let rel = relation(&ix.title(entry)?, a, b);
+            let (rel, year) = if entry & EXTRA_BIT != 0 {
+                let (norm, year) = extras
+                    .norm_year(entry & !EXTRA_BIT)
+                    .ok_or("an item of a changed list")?;
+                (relation(norm.as_bytes(), a, b), year)
+            } else {
+                (
+                    relation(&ix.title(entry)?, a, b),
+                    ix.cat.num(&ix.year, entry as usize)? as i64,
+                )
+            };
             let mut s2 = i64::from(total[d as usize]) * 20 + 2 * BONUS[(rel & 3) as usize];
-            if q_year != 0 && ix.cat.num(&ix.year, entry as usize)? as i64 == q_year {
+            if q_year != 0 && year == q_year {
                 s2 += 600;
             }
             s2 -= rel >> 2;
@@ -408,9 +466,11 @@ impl SearchView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog_changed::Changed;
     use crate::catalog_file::Tiers;
     use serde_json::Value;
     use std::path::Path;
+    use std::sync::Arc;
 
     #[test]
     fn normalizes_as_node_does() {
@@ -453,19 +513,34 @@ mod tests {
         ];
         for t in &tiers {
             let cat = CatalogFile::open(&file, t).unwrap();
-            let (mut answered, mut kept) = (0, 0);
+            let (mut answered, mut kept, mut with_extras) = (0, 0, 0);
             for v in data["views"].as_array().unwrap() {
+                // Refs of the changed lists' items are negative: item -1 - ref of the lists in order.
                 let raw: Vec<u32> = v["raw"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|e| e.as_u64().unwrap() as u32)
+                    .map(|e| {
+                        let e = e.as_i64().unwrap();
+                        if e < 0 {
+                            EXTRA_BIT | (-1 - e) as u32
+                        } else {
+                            e as u32
+                        }
+                    })
                     .collect();
-                let view = SearchView::new(&cat, &raw);
+                let mut extras = ExtraSet::default();
+                for list in v["changed"].as_array().map_or(&[][..], Vec::as_slice) {
+                    let parsed = Changed::parse(list.as_str().unwrap(), v["type"] == "series")
+                        .expect("a recorded changed list");
+                    extras.push(Arc::new(parsed)).unwrap();
+                }
+                let non_ascii = v["nonAscii"].as_bool() == Some(true);
+                let view = SearchView::new(&cat, &raw, &extras);
                 for c in v["cases"].as_array().unwrap() {
                     let query = c["query"].as_str().unwrap();
-                    let got = view.search(&cat, &raw, query);
-                    if c["node"].as_bool() == Some(true) {
+                    let got = view.search(&cat, &raw, &extras, query);
+                    if c["node"].as_bool() == Some(true) || non_ascii {
                         assert_eq!(got, None, "{} {query:?}", v["type"]);
                         kept += 1;
                         continue;
@@ -476,13 +551,22 @@ mod tests {
                         .iter()
                         .map(|p| p.as_u64().unwrap() as u32)
                         .collect();
-                    assert_eq!(got, Some(want), "{} {query:?} {t:?}", v["type"]);
+                    assert_eq!(
+                        got,
+                        Some(want),
+                        "{} {} {query:?} {t:?}",
+                        v["type"],
+                        v["name"]
+                    );
                     answered += 1;
+                    if !extras.parts().is_empty() {
+                        with_extras += 1;
+                    }
                 }
             }
             assert!(
-                answered >= 70,
-                "{t:?}: {answered} answered, {kept} left to Node"
+                answered >= 70 && with_extras >= 1500,
+                "{t:?}: {answered} answered ({with_extras} over changed lists), {kept} left to Node"
             );
         }
     }

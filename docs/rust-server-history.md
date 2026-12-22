@@ -497,3 +497,14 @@ Also here: people search and the People tab read the snapshot file, but were kep
 newer change-log version, so a person changed since the build stayed old in the apps. Rust now keeps
 them for a year only when nothing about people or titles changed since the file (found while
 planning rust-node-light-plan.md; Node still has it).
+
+## Phase 4, step 22: lists changed since the snapshot, and counts (2026-12-22)
+
+- A provider list that changed sent "All Movies", its search and that category to Node until the next
+  rebuild (up to 10 min after every provider update). catalog_changed.rs now reads the changed list
+  from the cache once per change and keeps it packed (about 4.2 MB for 5,000 items, estimated; at
+  most 40 MB), as views.ts does with its extra entries. Also lists the snapshot lacks, and items moved
+  in from either. A search over a changed list with a title outside ASCII stays with Node.
+- js_json.rs writes fractions as JavaScript does (ratings are often fractions); exponents stay out.
+- left_to_node.rs: one `routes` log line an hour with, per route, answers, times, and what was left
+  to Node and why.

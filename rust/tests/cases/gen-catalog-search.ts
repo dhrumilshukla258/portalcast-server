@@ -3,7 +3,10 @@
 // (src/content/catalog/views.ts AllView.searchPositions) over a catalog of about 400 movie titles in
 // 3 categories (one of them hidden) and one series category: the raw position -> snapshot entry
 // table of each "*" view, and for each query the raw positions in Node's order. Queries Rust leaves
-// to Node (non-ASCII, blank, nothing to match on) carry `node: true`.
+// to Node (non-ASCII, blank, nothing to match on) carry `node: true`. Further views have lists
+// written after the snapshot was built (Node's "extra" entries, a negative raw ref: item -1 - ref of
+// the changed lists in order, recorded as `changed` list texts; a list the snapshot lacks among
+// them); one has a changed title that is not ASCII (`nonAscii`: Rust leaves every query to Node).
 // rust/src/catalog_search.rs must give the same positions, or None for the `node` ones.
 // Run: npx tsx rust/tests/cases/gen-catalog-search.ts
 import fs from "fs";
@@ -77,10 +80,10 @@ const typo = (w: string, kind: number) => {
   return w.slice(0, i) + "q" + w.slice(i); // inserted
 };
 
-function queries(type: "movie" | "series"): { query: string; node?: boolean }[] {
+function queries(type: "movie" | "series", more: any[] = []): { query: string; node?: boolean }[] {
   const out: { query: string; node?: boolean }[] = [];
   const add = (query: string, node = false) => out.push(node ? { query, node } : { query });
-  const list = (LISTS[type === "movie" ? "vod_streams_10" : "series_list_20"] as any[]).concat(type === "movie" ? (LISTS.vod_streams_11 as any[]) : []);
+  const list = (LISTS[type === "movie" ? "vod_streams_10" : "series_list_20"] as any[]).concat(type === "movie" ? (LISTS.vod_streams_11 as any[]) : [], more);
   // From sampled titles: whole title, first word, 3-letter prefix, joined first two words, a typo each way.
   const pickRand = rng(7);
   for (let n = 0; n < (type === "movie" ? 24 : 8); n++) {
@@ -106,6 +109,35 @@ function queries(type: "movie" | "series"): { query: string; node?: boolean }[] 
   for (const q of ["", "   ", "!!!", "&&", "' '"]) add(q, ["", "   ", "!!!", "' '"].includes(q));
   return out;
 }
+
+// Lists as the cache holds them after the provider updated them (written after the snapshot).
+const changedMovies = (): Record<string, unknown[]> => {
+  const r = rng(99);
+  const pickW = <T,>(a: T[]) => a[Math.floor(r() * a.length)];
+  const t = () => Array.from({ length: 2 + Math.floor(r() * 3) }, () => pickW(WORDS)).map((w, i) => (i === 0 || r() < 0.5 ? w[0].toUpperCase() + w.slice(1) : w)).join(" ");
+  let n = 3000;
+  const kept = (LISTS.vod_streams_11 as any[]).slice(0, 40);
+  const list11: any[] = [
+    ...kept,
+    movie(n++, "Spider-Man: No Way Home", "11", { year: "2021" }), movie(n++, "Batman Returns", "11", { year: "1992-06-19" }), movie(n++, "Dragon Rising", "11", { year: 2018 }),
+    movie(n++, "The Dragon's Lair", "11"), movie(n++, "Fast & Furious 10", "11", { year: "2023" }), movie(n++, "Midnight Express", "11", { year: "1978" }),
+    movie(n++, 2012 as any, "11"), movie(n++, null as any, "11"), { num: n, stream_type: "movie", stream_id: n++, category_id: "11" }, movie(n++, "Zephyrwood Falls", "11", { year: "2020" }),
+    movie(n++, "Dragon", "11", { year: "2011" }), movie(n++, "dragon", "11"), movie(n++, "DRAGON!", "11"), movie(n++, "The The", "11"), movie(n++, "A", "11", { year: true as any }),
+    movie(n++, "Night & Day", "11", { year: "1999" }), movie(n++, "Nightfall", "11"), movie(n++, "Day Night", "11", { year: "99" }),
+  ];
+  for (let i = 0; i < 60; i++) list11.push(movie(n++, t(), "11", yearOf()));
+  const list10 = (LISTS.vod_streams_10 as any[]).slice(0, 50).map((m: any, i: number) => (i % 9 === 0 ? { ...m, name: `${m.name} Extended` } : m));
+  list10.push(movie(n++, "Spider-Man 2", "10", { year: "2004" }), movie(n++, "Spider Man Far From Home", "10", { year: "2019" }), movie(n++, "Dark Knight Returns", "10"));
+  const list13: any[] = [movie(7001, "Quillbert Reborn", "13", { year: "2022" }), movie(7002, "Dragon Garden", "13"), movie(7003, "Thunder Road", "13", { year: "2012" }), movie(7004, "Spider Mania", "13")];
+  for (let i = 0; i < 20; i++) list13.push(movie(7100 + i, t(), "13", yearOf()));
+  return { vod_streams_10: list10, vod_streams_11: list11, vod_streams_13: list13 };
+};
+const changedSeries = (): Record<string, unknown[]> => ({
+  series_list_20: [...(LISTS.series_list_20 as any[]).slice(0, 12), show(300, "Dragon Chronicles Reborn", { year: "2021" }), show(301, "Silent River 2", { year: "2015" }), show(302, "The Winter Kingdom"), show(303, "Galaxy"), show(304, "Hunters of the Galaxy")],
+});
+const changedNonAscii = (): Record<string, unknown[]> => ({
+  vod_streams_11: [...(LISTS.vod_streams_11 as any[]).slice(0, 20), movie(3100, "Amélie 2", "11"), movie(3101, "Dragon Café", "11")],
+});
 
 async function main() {
   const { initDB, sequelize } = await import("../../../src/db");
@@ -160,6 +192,44 @@ async function main() {
     total += cases.length;
     views.push({ type, raw, cases });
     console.log(`${type}: ${raw.length} positions, ${cases.length} queries, ${cases.filter((c) => c.positions.length > 0).length} with hits`);
+  }
+  // Views with lists written after the snapshot was built.
+  const writeLists = async (lists: Record<string, unknown[]>) => { for (const [key, list] of Object.entries(lists)) await xtreamCache.set(key, list); };
+  const putBack = async (lists: Record<string, unknown[]>) => {
+    for (const key of Object.keys(lists)) { if (LISTS[key]) await xtreamCache.set(key, LISTS[key]); else await xtreamCache.delete(key); }
+  };
+  // A category the snapshot has no list for: visible, its list written after.
+  await run("INSERT INTO genres (id, title, number, alias, censored, type, profileId, createdAt, updatedAt) VALUES ('1_movie_13', 'T 1_movie_13', 1, '1_movie_13', 0, 'movie', 1, ?, ?)", [AT, AT]);
+  await Genre.update({ title: "touch" }, { where: { id: "none" } });
+  const scenarios: { name: string; type: "movie" | "series"; lists: Record<string, unknown[]>; order: string[]; nonAscii?: boolean }[] = [
+    { name: "movie lists changed", type: "movie", lists: changedMovies(), order: ["vod_streams_10", "vod_streams_11", "vod_streams_13"] },
+    { name: "one movie list changed", type: "movie", lists: { vod_streams_11: changedMovies().vod_streams_11 }, order: ["vod_streams_11"] },
+    { name: "a list the snapshot lacks", type: "movie", lists: { vod_streams_13: changedMovies().vod_streams_13 }, order: ["vod_streams_13"] },
+    { name: "series list changed", type: "series", lists: changedSeries(), order: ["series_list_20"] },
+    { name: "a changed title that is not ASCII", type: "movie", lists: changedNonAscii(), order: ["vod_streams_11"], nonAscii: true },
+  ];
+  for (const sc of scenarios) {
+    await writeLists(sc.lists);
+    const view: any = await allView(sc.type, 1);
+    if (!view) throw new Error(`${sc.name}: no view`);
+    const raw = Array.from(view.refs as Int32Array);
+    if (!raw.some((r) => r < 0)) throw new Error(`${sc.name}: no extra entries`);
+    const more = sc.order.flatMap((k) => sc.lists[k] as any[]).filter((i: any) => typeof i?.name === "string");
+    const cases = queries(sc.type, more).map(({ query, node }) => {
+      const positions = Array.from(view.searchPositions(query) as ArrayLike<number>);
+      return node ? { query, node, positions } : { query, positions };
+    });
+    // Titles of the changed lists, whole and in part, ranked with the snapshot's.
+    const extra = more.slice(0, 120);
+    for (const m of extra) {
+      const q = norm(String(m.name));
+      if (!q) continue;
+      for (const query of [q, q.split(" ")[0], q.slice(0, 4)]) cases.push({ query, positions: Array.from(view.searchPositions(query) as ArrayLike<number>) });
+    }
+    total += cases.length;
+    views.push({ type: sc.type, name: sc.name, raw, changed: sc.order.map((k) => JSON.stringify(sc.lists[k])), nonAscii: !!sc.nonAscii, cases });
+    console.log(`${sc.name}: ${raw.length} positions (${raw.filter((r) => r < 0).length} extra), ${cases.length} queries, ${cases.filter((c) => c.positions.length > 0).length} with hits`);
+    await putBack(sc.lists);
   }
   fs.writeFileSync(path.join(here, "catalog-search.json"), JSON.stringify({ file, views }) + "\n");
   console.log(`${file}: ${fs.statSync(path.join(dir, file)).size} bytes, ${total} cases`);

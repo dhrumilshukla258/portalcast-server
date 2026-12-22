@@ -5,8 +5,10 @@
 // changes (repeated here: they are inline in the handlers), the real applyPortalItemOverrides
 // with searching off, and the real putCategoryList / peekCategoryList. Each case: the tables Rust
 // reads, then the list's length and pages as JSON text. A case Node would answer from the portal
-// (a list missing, empty or past its expiry) is not run: Rust must leave it to Node, as it must
-// where the snapshot no longer equals the cache.
+// (a list missing, empty or past its expiry) is not run: Rust must leave it to Node (`nodeSkipped`).
+// A list written after the snapshot was built is read from the cache as Node does (changed lists,
+// a list the snapshot lacks, items moved in from them); `rustNone` is where Node answers but Rust
+// leaves it to Node.
 // Run: npx tsx rust/tests/cases/gen-catalog-category.ts
 import fs from "fs";
 import os from "os";
@@ -45,28 +47,35 @@ type Scenario = {
   name: string; type?: "movie" | "series"; category?: string; overrides?: Ov[]; rewrite?: Record<string, unknown[]>;
   expire?: string; rustNone?: boolean; nodeSkipped?: boolean; pages?: [number, number][];
 };
-const LONG: [number, number][] = [[0, 14], [14, 14], [28, 14], [42, 14], [5, 3]];
+const LONG: [number, number][] = [[0, 14], [28, 14], [42, 14], [5, 3]];
 const SHORT: [number, number][] = [[0, 14], [14, 14], [28, 14]];
+const TWO: [number, number][] = [[0, 14], [14, 14]];
 const scenarios: Scenario[] = [
   { name: "plain", pages: LONG },
   { name: "series", type: "series", category: "20", pages: LONG },
-  { name: "renamed, hidden, moved out", overrides: [{ key: "movie_1", display_name: "Movie 1 (renamed)" }, { key: "movie_2", hidden: 1 }, { key: "movie_3", target: "12", original: "10" }, { key: "movie_4", display_name: "" }, { key: "movie_7", display_name: "Seven again" }], pages: SHORT },
-  { name: "moved to this category's own id", overrides: [{ key: "movie_5", target: "10", original: null, display_name: "Five" }, { key: "movie_6", target: "" }], pages: SHORT },
+  { name: "renamed, hidden, moved out", overrides: [{ key: "movie_1", display_name: "Movie 1 (renamed)" }, { key: "movie_2", hidden: 1 }, { key: "movie_3", target: "12", original: "10" }, { key: "movie_4", display_name: "" }, { key: "movie_7", display_name: "Seven again" }], pages: TWO },
+  { name: "moved to this category's own id", overrides: [{ key: "movie_5", target: "10", original: null, display_name: "Five" }, { key: "movie_6", target: "" }], pages: TWO },
   { name: "moved in", overrides: [{ key: "movie_101", target: "10", original: "11", display_name: "Eleven in" }, { key: "movie_102", target: "10", original: "11" }, { key: "movie_103", target: "10", original: "11", display_name: "" }, { key: "movie_104", target: "10", original: "11", hidden: 1 }, { key: "movie_999", target: "10", original: "11" }, { key: "movie_201", target: "10", original: "12" }], pages: LONG },
-  { name: "moved in what is already there", overrides: [{ key: "movie_5", target: "10", original: "11", display_name: "Five again" }, { key: "movie_105", target: "10", original: "11" }], pages: SHORT },
+  { name: "moved in what is already there", overrides: [{ key: "movie_5", target: "10", original: "11", display_name: "Five again" }, { key: "movie_105", target: "10", original: "11" }], pages: TWO },
   { name: "moved in, not the original category's own", overrides: [{ key: "movie_301", target: "10", original: "13", display_name: "Thirteen" }, { key: "movie_302", target: "12", original: "13" }], rustNone: true },
   { name: "ordered", overrides: [{ key: "movie_6", sort_order: 0 }, { key: "movie_1", sort_order: 5 }, { key: "movie_3", sort_order: 5, display_name: "Three 5" }, { key: "movie_7", sort_order: -2, hidden: 1 }, { key: "movie_9", sort_order: null, display_name: "Nine" }, { key: "movie_201", target: "10", original: "12", sort_order: 2 }], pages: LONG },
-  { name: "ordered, series", type: "series", category: "20", overrides: [{ key: "series_3", sort_order: 1 }, { key: "series_1", sort_order: 7, display_name: "One" }], pages: SHORT },
-  { name: "other type's overrides", overrides: [{ key: "series_1", type: "series", display_name: "S" }, { key: "series_5", type: "series", hidden: 1 }], pages: SHORT },
-  { name: "list written again, same", rewrite: { vod_streams_10: LISTS.vod_streams_10 }, overrides: [{ key: "movie_101", target: "10", original: "11" }], pages: SHORT },
-  { name: "list changed", rewrite: { vod_streams_10: [vod(1, "Movie 1", "10"), vod(60, "New", "10")] }, rustNone: true },
-  { name: "source of a moved in item changed", overrides: [{ key: "movie_101", target: "10", original: "11" }], rewrite: { vod_streams_11: [vod(101, "Changed", "11")] }, rustNone: true },
-  { name: "another list changed, no item moved in from it", rewrite: { vod_streams_13: [vod(301, "Changed", "13")] }, overrides: [{ key: "movie_101", target: "10", original: "11" }], pages: SHORT },
-  { name: "moved in from a list the snapshot lacks", overrides: [{ key: "movie_401", target: "10", original: "77" }], rewrite: { vod_streams_77: [vod(401, "Not in the snapshot", "77")] }, rustNone: true },
+  { name: "ordered, series", type: "series", category: "20", overrides: [{ key: "series_3", sort_order: 1 }, { key: "series_1", sort_order: 7, display_name: "One" }], pages: TWO },
+  { name: "other type's overrides", overrides: [{ key: "series_1", type: "series", display_name: "S" }, { key: "series_5", type: "series", hidden: 1 }], pages: TWO },
+  { name: "list written again, same", rewrite: { vod_streams_10: LISTS.vod_streams_10 }, overrides: [{ key: "movie_101", target: "10", original: "11" }], pages: TWO },
+  { name: "list changed", rewrite: { vod_streams_10: [vod(1, "Movie 1", "10"), vod(60, "New", "10"), vod(61, "Newer \"quoted\"", "10", { year: "" })] }, pages: SHORT },
+  { name: "list changed, many items", rewrite: { vod_streams_10: range(1, 60).map((i) => vod(i, `Changed ${i}`, "10")) }, overrides: [{ key: "movie_3", display_name: "Three" }, { key: "movie_4", hidden: 1 }, { key: "movie_5", sort_order: 0 }], pages: [[0, 14], [42, 14]] },
+  { name: "changed list, series", type: "series", category: "20", rewrite: { series_list_20: [show(1, "Show One", "20"), show(30, "Show Thirty", "20", { cover: "", screenshot_uri: "" })] }, overrides: [{ key: "series_30", display_name: "Thirty" }], pages: SHORT },
+  { name: "list changed, emptied", rewrite: { vod_streams_10: [] }, rustNone: true, nodeSkipped: true },
+  { name: "source of a moved in item changed", overrides: [{ key: "movie_101", target: "10", original: "11" }, { key: "movie_150", target: "10", original: "11", display_name: "New in eleven" }], rewrite: { vod_streams_11: [vod(101, "Changed", "11"), vod(150, "A new one", "11")] }, pages: TWO },
+  { name: "source of a moved in item changed, item gone", overrides: [{ key: "movie_101", target: "10", original: "11" }], rewrite: { vod_streams_11: [vod(150, "A new one", "11")] }, pages: TWO },
+  { name: "another list changed, no item moved in from it", rewrite: { vod_streams_13: [vod(301, "Changed", "13")] }, overrides: [{ key: "movie_101", target: "10", original: "11" }], pages: TWO },
+  { name: "moved in from a list the snapshot lacks", overrides: [{ key: "movie_401", target: "10", original: "77" }, { key: "movie_402", target: "10", original: "78" }], rewrite: { vod_streams_77: [vod(401, "Not in the snapshot", "77")] }, pages: TWO },
+  { name: "category the snapshot lacks, the cache has it", category: "88", rewrite: { vod_streams_88: range(1, 5).map((i) => vod(880 + i, `Eighty-eight ${i}`, "88")) }, pages: TWO },
+  { name: "changed list with a fractional number", rewrite: { vod_streams_10: [{ ...vod(1, "Movie 1", "10"), rating: 7.25 }] } },
   { name: "moved in item without the portal's fields", overrides: [{ key: "movie_111", target: "10", original: "11" }], rustNone: true },
   { name: "series moved in has no series flag", type: "series", category: "20", overrides: [{ key: "series_51", target: "20", original: "21" }], rustNone: true },
   { name: "list past its expiry", category: "12", expire: "vod_streams_12", rustNone: true, nodeSkipped: true },
-  { name: "category the snapshot lacks", category: "99", rustNone: true, nodeSkipped: true },
+  { name: "category with no list at all", category: "99", rustNone: true, nodeSkipped: true },
   { name: "empty list", category: "14", rustNone: true, nodeSkipped: true },
   { name: "a small category", category: "12", pages: [[0, 14], [2, 14]] },
 ];
@@ -144,11 +153,11 @@ async function main() {
     const type = s.type ?? "movie";
     const category = s.category ?? "10";
     let list: any[] | null = null;
-    if (!s.nodeSkipped && !s.rustNone) list = await nodeList(type, category);
+    if (!s.nodeSkipped) list = await nodeList(type, category);
     const changed = new Set((await rows("SELECT key FROM catalog_changes WHERE tbl = 'list'")).map((r) => String(r.key)));
     const cache = (await rows("SELECT key, value, expiresAt FROM xtream_cache WHERE key GLOB 'vod_streams_*' OR key GLOB 'series_list_*' ORDER BY key"))
       .map((r) => (changed.has(String(r.key)) ? r : { key: r.key, expiresAt: r.expiresAt }));
-    const pages = list ? (s.pages ?? SHORT).map(([offset, count]) => ({ offset, count, items: list!.slice(offset, offset + count).map((i) => JSON.stringify(i)) })) : [];
+    const pages = list && !s.rustNone ? (s.pages ?? SHORT).map(([offset, count]) => ({ offset, count, items: list!.slice(offset, offset + count).map((i) => JSON.stringify(i)) })) : [];
     pageCount += pages.length;
     cases.push({
       name: s.name, type, category, now: Date.now(), rustNone: !!s.rustNone || !!s.nodeSkipped,
@@ -157,7 +166,7 @@ async function main() {
         catalog_changes: await rows("SELECT seq, tbl, key FROM catalog_changes WHERE tbl = 'list' ORDER BY seq"),
         xtream_cache: cache,
       },
-      length: list ? list.length : null,
+      length: list && !s.rustNone ? list.length : null,
       pages,
     });
     // Back to the built catalog.

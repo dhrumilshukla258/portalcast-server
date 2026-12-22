@@ -197,6 +197,7 @@ true now; update it in place and add the step to the history.
 | Cast pages, people search and the People tab (its columns held, 8-12 MB estimated) | person.rs, people_search.rs |
 | A viewer's Continue Watching, My List, Watched, Not interested | progress.rs, viewer.rs |
 | One provider category browsed, from the snapshot, while its list is fresh | catalog_category.rs |
+| Provider lists changed since the snapshot, read once from the cache and kept packed (at most 40 MB) | catalog_changed.rs |
 | Counting: per route, how often Rust answered and how fast, and why it left the rest to Node; one `routes` log line an hour | left_to_node.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 

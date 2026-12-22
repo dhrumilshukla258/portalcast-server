@@ -1,33 +1,40 @@
 //! "All Movies" / "All Series" (category "*"), browsed or searched, as Node's
 //! src/content/catalog/all.ts allPage gives it over views.ts: the visible categories' lists in
-//! genre order, read from the catalog snapshot file, with the content manager's overrides
-//! (hidden and moved out dropped, renames, sort_order). rust/tests/cases/catalog-all.json is
-//! recorded from Node.
+//! genre order, read from the catalog snapshot file or, for a list written since (a provider
+//! update), from the cache (catalog_changed.rs), with the content manager's overrides (hidden
+//! and moved out dropped, renames, items moved in appended, sort_order).
+//! rust/tests/cases/catalog-all.json is recorded from Node.
 //!
-//! Left to Node (None) where this could answer differently: a visible list written since the
-//! snapshot was built whose entries differ from the snapshot's (Node reads it from the cache), a
-//! list the snapshot lacks, an item moved into "*" from another list, an override this cannot
-//! read as Node does, and a rename of an entry that is not an object. An empty catalog is None
-//! too (Node then answers another way).
+//! Left to Node (None) where this could answer differently: a list this cannot read as Node
+//! does (a number JavaScript writes another way, over the 40 MB kept for changed lists), an
+//! override this cannot read as Node does, a rename of an entry that is not an object, and a
+//! search over a changed list with a title that is not ASCII (catalog_search.rs). An empty
+//! catalog is None too (Node then answers another way).
 
+pub use crate::catalog_changed::ListChecks;
+use crate::catalog_changed::{EXTRA_BIT, ExtraSet, ItemRef, ListState, list_state};
 use crate::catalog_file::CatalogFile;
 use crate::catalog_groups::{order, strip_id, truthy};
 use crate::catalog_search::SearchView;
-use crate::js_json::{self, JsObject};
+use crate::js_json::JsObject;
+use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
-use rusqlite::{Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 /// The visible lists of one kind and what the overrides do to them. A position is a place in
 /// `raw`, the order search ranks ties by.
 #[derive(Default)]
 pub struct AllList {
-    /// Snapshot list entries: the visible categories' lists in genre order.
+    /// The visible categories' lists in genre order: a snapshot list entry, or (with EXTRA_BIT)
+    /// an item of a list written since, by its index in `extras`.
     raw: Vec<u32>,
-    /// Positions in browse order; None when it is `raw` as it stands.
+    extras: ExtraSet,
+    /// Positions in browse order; None when it is `raw` as it stands. A position past `raw` is
+    /// an item moved in from another list (`moved`).
     browse: Option<Vec<u32>>,
+    /// Items moved in, as JSON text.
+    moved: Vec<String>,
     /// Positions an override hides or moves out.
     dropped: HashSet<u32>,
     /// Position -> the override's display name.
@@ -56,16 +63,24 @@ impl AllList {
     /// The positions whose titles match `query`, best first, without what overrides hide
     /// (views.ts search); None leaves the search to Node.
     pub fn search(&self, cat: &CatalogFile, query: &str) -> Option<Vec<u32>> {
-        let view = self.search.get_or_init(|| SearchView::new(cat, &self.raw));
-        let mut found = view.search(cat, &self.raw, query)?;
+        let view = self
+            .search
+            .get_or_init(|| SearchView::new(cat, &self.raw, &self.extras));
+        let mut found = view.search(cat, &self.raw, &self.extras, query)?;
         found.retain(|p| !self.dropped.contains(p));
         Some(found)
     }
 
     /// The item at a position, as JSON text.
     pub fn item(&self, cat: &CatalogFile, position: u32) -> Option<String> {
-        let entry = *self.raw.get(position as usize)?;
-        let json = cat.list_item_json(entry as usize).ok()?;
+        let Some(&entry) = self.raw.get(position as usize) else {
+            return self.moved.get(position as usize - self.raw.len()).cloned();
+        };
+        let json = if entry & EXTRA_BIT != 0 {
+            self.extras.json(entry & !EXTRA_BIT)?.to_string()
+        } else {
+            cat.list_item_json(entry as usize).ok()?
+        };
         match self.names.get(&position) {
             None => Some(json),
             Some(name) => {
@@ -75,12 +90,20 @@ impl AllList {
             }
         }
     }
-}
 
-/// Lists written since the snapshot was built, already compared with it: (key, change number)
-/// -> whether the entries equal the snapshot's. A list is read once per change.
-#[derive(Default)]
-pub struct ListChecks(Mutex<HashMap<(String, i64), bool>>);
+    /// `String(item.stream_id)` of the entry at a raw position.
+    fn id_at(&self, cat: &CatalogFile, position: usize) -> Option<String> {
+        let entry = self.raw[position];
+        if entry & EXTRA_BIT != 0 {
+            return self.extras.id(entry & !EXTRA_BIT).map(str::to_string);
+        }
+        Some(
+            cat.list_item_id(entry as usize)
+                .ok()?
+                .unwrap_or_else(|| "undefined".into()),
+        )
+    }
+}
 
 pub(crate) const fn prefix(series: bool) -> &'static str {
     if series {
@@ -182,71 +205,6 @@ fn visible_categories(
     Some(out)
 }
 
-/// Whether the cache's list `key` still equals the snapshot's list `c` (views.ts currentList).
-pub(crate) fn list_is_current(
-    conn: &Connection,
-    cat: &CatalogFile,
-    key: &str,
-    c: usize,
-    checks: &ListChecks,
-) -> Option<bool> {
-    let seq: Option<i64> = conn
-        .query_row(
-            "SELECT MAX(seq) FROM catalog_changes WHERE tbl = 'list' AND key = ?1 AND seq > ?2",
-            rusqlite::params![key, cat.version],
-            |r| r.get(0),
-        )
-        .ok()?;
-    let Some(seq) = seq else { return Some(true) };
-    let slot = (key.to_string(), seq);
-    if let Some(&same) = checks
-        .0
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&slot)
-    {
-        return Some(same);
-    }
-    let value: Option<Sql> = conn
-        .query_row(
-            "SELECT value FROM xtream_cache WHERE key = ?1",
-            [key],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()?;
-    let text = match value {
-        Some(Sql::Text(t)) => Some(t),
-        Some(Sql::Blob(b)) => {
-            let mut t = String::new();
-            flate2::read::ZlibDecoder::new(&b[..])
-                .read_to_string(&mut t)
-                .ok()?;
-            Some(t)
-        }
-        _ => None,
-    };
-    let list = cat.list_category(c).ok()?;
-    let mut snapshot = String::from("[");
-    for k in list.start..list.end {
-        if k > list.start {
-            snapshot.push(',');
-        }
-        snapshot.push_str(&cat.list_item_json(k).ok()?);
-    }
-    snapshot.push(']');
-    // Not a list, or one this cannot write as JavaScript would: compared as Node compares it
-    // only when it is the snapshot's text exactly.
-    let same = text
-        .is_some_and(|t| t == snapshot || js_json::restringify(&t).is_some_and(|t| t == snapshot));
-    checks
-        .0
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(slot, same);
-    Some(same)
-}
-
 /// The "*" browse list of `series` or movies for `profile` (the route's active profile id, 0
 /// for none); `active` is the active profile as overrides read it. None: leave to Node.
 pub fn all_list(
@@ -259,24 +217,31 @@ pub fn all_list(
 ) -> Option<AllList> {
     let kind = kind(series);
     let cats = visible_categories(conn, series, profile, active)?;
-    // The snapshot's lists by key (first of each).
-    let mut lists: HashMap<(bool, String), usize> = HashMap::new();
-    for c in 0..cat.list_category_count() {
-        let l = cat.list_category(c).ok()?;
-        lists.entry((l.series, l.id)).or_insert(c);
-    }
+    // The visible lists as they are now: the snapshot's, or what the cache holds.
     let mut raw: Vec<u32> = Vec::new();
+    let mut extras = ExtraSet::default();
     for id in &cats {
-        let &c = lists.get(&(series, id.clone()))?;
-        if !list_is_current(conn, cat, &format!("{}{id}", prefix(series)), c, checks)? {
-            return None;
+        match list_state(conn, cat, series, id, checks)? {
+            ListState::Snapshot(c) => {
+                let l = cat.list_category(c).ok()?;
+                let end = u32::try_from(l.end).ok().filter(|e| *e < EXTRA_BIT)?;
+                raw.extend(u32::try_from(l.start).ok()?..end);
+            }
+            ListState::Empty => {}
+            ListState::Changed(list) => {
+                let start = extras.push(list.clone())?;
+                raw.extend((0..list.len() as u32).map(|i| EXTRA_BIT | (start + i)));
+            }
         }
-        let l = cat.list_category(c).ok()?;
-        raw.extend(u32::try_from(l.start).ok()?..u32::try_from(l.end).ok()?);
     }
-    if raw.is_empty() {
+    if raw.is_empty() || raw.len() >= EXTRA_BIT as usize {
         return None;
     }
+    let mut list = AllList {
+        raw,
+        extras,
+        ..AllList::default()
+    };
 
     // Overrides (views.ts buildBrowse, by applyOverridesToUnion's rules).
     let mut statement = conn
@@ -314,10 +279,7 @@ pub fn all_list(
         all.insert(key, ov);
     }
     if all.is_empty() {
-        return Some(AllList {
-            raw,
-            ..AllList::default()
-        });
+        return Some(list);
     }
     let text_of = |v: &Sql| -> Option<Option<String>> {
         match v {
@@ -326,15 +288,17 @@ pub fn all_list(
             _ => None,
         }
     };
+    let n = list.raw.len();
     let mut used: HashSet<String> = HashSet::new();
     let mut present: HashSet<String> = HashSet::new();
-    let mut shown: Vec<u32> = Vec::with_capacity(raw.len());
+    let mut shown: Vec<u32> = Vec::with_capacity(n);
     let mut dropped = HashSet::new();
-    let mut keys: Vec<String> = Vec::with_capacity(raw.len());
+    let mut keys: Vec<String> = Vec::with_capacity(n);
     let mut names = HashMap::new();
-    for (position, &entry) in (0u32..).zip(&raw) {
-        let id = parse_int_text(&cat.list_item_id(entry as usize).ok()?.unwrap_or_default())?;
+    for position in 0..n {
+        let id = parse_int_text(&list.id_at(cat, position)?)?;
         let key = format!("{kind}_{id}");
+        let position = position as u32;
         present.insert(id);
         let Some(ov) = all.get(&key) else {
             shown.push(position);
@@ -353,7 +317,8 @@ pub fn all_list(
         shown.push(position);
         keys.push(key);
     }
-    // Moved into "*" from another list: left to Node.
+    // Moved into "*" from another list, read from the cache as that list is now.
+    let mut moved: Vec<String> = Vec::new();
     for key in &keys_in_order {
         let ov = &all[key];
         if text_of(&ov.target)?.as_deref() != Some("*")
@@ -363,9 +328,32 @@ pub fn all_list(
             continue;
         }
         let item_id = key.replacen(&format!("{kind}_"), "", 1);
-        if !present.contains(&item_id) {
+        if !key.starts_with(&format!("{kind}_")) {
             return None;
         }
+        if present.contains(&item_id) {
+            continue;
+        }
+        let original = text_of(&ov.original)??;
+        let source = list_state(conn, cat, series, &original, checks)?.items(cat)?;
+        let mut found: Option<ItemRef> = None;
+        for item in source {
+            if item.id(cat)? == item_id {
+                found = Some(item);
+                break;
+            }
+        }
+        let Some(found) = found else { continue };
+        // `{ ...srcItem, id: itemId, name: ov.display_name ?? srcItem.name }`.
+        let mut item = JsObject::from_js(&found.json(cat)?)?;
+        item.set("id", Some(serde_json::to_string(&item_id).ok()?));
+        if let Some(name) = text_of(&ov.name)? {
+            item.set("name", Some(serde_json::to_string(&name).ok()?));
+        }
+        shown.push(u32::try_from(n + moved.len()).ok()?);
+        keys.push(format!("{kind}_{}", parse_int_text(&item_id)?));
+        moved.push(item.to_json());
+        used.insert(key.clone());
     }
     let mut has_sort = false;
     for key in &used {
@@ -373,14 +361,12 @@ pub fn all_list(
             has_sort = true;
         }
     }
+    list.dropped = dropped;
+    list.names = names;
+    list.moved = moved;
     if !has_sort {
-        return Some(AllList {
-            raw,
-            browse: Some(shown),
-            dropped,
-            names,
-            search: OnceLock::new(),
-        });
+        list.browse = Some(shown);
+        return Some(list);
     }
     let orders: Vec<f64> = keys
         .iter()
@@ -395,13 +381,8 @@ pub fn all_list(
             .partial_cmp(&orders[b])
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    Some(AllList {
-        browse: Some(idx.iter().map(|&i| shown[i]).collect()),
-        raw,
-        dropped,
-        names,
-        search: OnceLock::new(),
-    })
+    list.browse = Some(idx.iter().map(|&i| shown[i]).collect());
+    Some(list)
 }
 
 #[cfg(test)]
@@ -452,17 +433,13 @@ mod tests {
                 active,
                 &checks,
             );
-            let Some(list) = got else {
-                // Left to Node: only where the cases say Node reads something else.
-                assert!(
-                    matches!(
-                        name,
-                        "no active profile" | "other profile" | "list changed" | "moved in"
-                    ),
-                    "{name}: left to Node"
-                );
+            // Left to Node: where Node has no list, and where Node answers but this cannot
+            // give the same (the case says so).
+            if case["length"].is_null() || case["rustNone"].as_bool() == Some(true) {
+                assert!(got.is_none(), "{name}: should be left to Node");
                 continue;
-            };
+            }
+            let list = got.unwrap_or_else(|| panic!("{name}: left to Node"));
             answered += 1;
             assert_eq!(Some(list.len() as u64), case["length"].as_u64(), "{name}");
             for p in case["pages"].as_array().unwrap() {
@@ -495,7 +472,35 @@ mod tests {
                 .is_some()
             );
         }
-        assert!(answered >= 8, "{answered} answered");
+        assert!(answered >= 20, "{answered} answered");
+    }
+
+    /// The memory a changed list of 5,000 items takes (see catalog_changed.rs) and the cap.
+    #[test]
+    fn a_changed_list_of_5000_items_is_small() {
+        let mut text = String::from("[");
+        for i in 0..5000 {
+            if i > 0 {
+                text.push(',');
+            }
+            text.push_str(&format!(
+                r#"{{"num":{i},"name":"Some Title Number {i} Of The Collection","stream_type":"movie","stream_id":{},"stream_icon":"http://portal.invalid/{i}.jpg","rating":7,"year":"{}","added":"1700000000","category_id":"10","container_extension":"m3u8","screenshot_uri":"http://portal.invalid/{i}.jpg","description":"{}","actors":"","genres_str":"Drama","rating_imdb":"7.1","duration":90}}"#,
+                100_000 + i,
+                1980 + i % 40,
+                "Lorem ipsum dolor sit amet. ".repeat(8)
+            ));
+        }
+        text.push(']');
+        let list = crate::catalog_changed::Changed::parse(&text, false).unwrap();
+        assert_eq!(list.len(), 5000);
+        let bytes = list.bytes();
+        // About 4.4 MB for this item size, so the cap holds some nine such lists of 5,000.
+        assert!(
+            (text.len()..text.len() + (2 << 20)).contains(&bytes),
+            "{bytes} bytes for {} of text",
+            text.len()
+        );
+        assert!(crate::catalog_changed::CAP_BYTES / bytes >= 8);
     }
 
     fn tables_of(case: &Value) -> Connection {

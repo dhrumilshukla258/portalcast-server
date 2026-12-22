@@ -3,9 +3,11 @@
 // (src/content/catalog/all.ts allPage without a search, over views.ts): the visible categories'
 // lists in genre order, with the content manager's overrides (renamed, hidden, moved out, moved
 // in, ordered), for the active profile, and lists written after the snapshot was built (the same
-// list written again; a list that really changed). Each case: the tables Rust reads, then the
-// list's length and pages as JSON text. rust/src/catalog_all.rs must give the same, or leave
-// the request to Node.
+// list written again; lists that really changed, a visible category the snapshot has no list for,
+// items moved in from a changed list, overrides over a changed list's items). Each case: the
+// tables Rust reads, then the list's length and pages as JSON text. rust/src/catalog_all.rs must
+// give the same (`rustNone`: Node answers but Rust leaves it to Node; a null length: Node has no
+// list).
 // Run: npx tsx rust/tests/cases/gen-catalog-all.ts
 import fs from "fs";
 import os from "os";
@@ -25,11 +27,11 @@ const LISTS: Record<string, unknown[]> = {
 };
 const GENRES = [
   ["1_movie_10", "movie"], ["1_movie_11", "movie"], ["1_movie_12", "movie"], ["1_movie_*", "movie"],
-  ["1_series_20", "series"], ["2_movie_13", "movie"],
+  ["1_series_20", "series"], ["2_movie_13", "movie"], ["1_movie_14", "movie"], ["1_movie_15", "movie"],
 ];
 type Ov = { key: string; type?: string; display_name?: string | null; hidden?: number; target?: string | null; original?: string | null; sort_order?: number | null };
 type GOv = { key: string; hidden?: number };
-type Scenario = { name: string; active?: number | null; overrides?: Ov[]; genreOverrides?: GOv[]; rewrite?: Record<string, unknown[]>; type?: "movie" | "series" };
+type Scenario = { name: string; active?: number | null; overrides?: Ov[]; genreOverrides?: GOv[]; rewrite?: Record<string, unknown[]>; type?: "movie" | "series"; rustNone?: boolean };
 const scenarios: Scenario[] = [
   { name: "plain" },
   { name: "series", type: "series" },
@@ -43,6 +45,20 @@ const scenarios: Scenario[] = [
   { name: "other profile", active: 2 },
   { name: "list written again, same", rewrite: { vod_streams_11: LISTS.vod_streams_11 } },
   { name: "list changed", rewrite: { vod_streams_11: [movie(5, "Epsilon"), movie(60, "New")] } },
+  { name: "list changed, emptied", rewrite: { vod_streams_11: [] } },
+  { name: "list changed, deleted", rewrite: { vod_streams_11: null as any } },
+  { name: "several lists changed", rewrite: { vod_streams_10: [movie(1, "Alpha"), movie(2, "Beta new", { year: "2001" }), movie(70, "Seventy")], vod_streams_12: [movie(7, "Eta"), movie(80, "Eighty"), movie(81, "Eighty one")] } },
+  { name: "a visible category without a list", rewrite: {} },
+  { name: "a list the snapshot lacks", rewrite: { vod_streams_14: [movie(90, "Ninety"), movie(91, "Ninety one"), movie(5, "Epsilon again")] } },
+  { name: "lists the snapshot lacks, one empty", rewrite: { vod_streams_14: [], vod_streams_15: [movie(95, "Ninety five")] } },
+  { name: "changed list, series", type: "series", rewrite: { series_list_20: [{ num: 1, name: "Show One", series_id: 101 }, { num: 3, name: "Show Three", series_id: 103, cover: "http://portal.invalid/3.jpg" }] } },
+  { name: "changed list, renamed hidden and ordered", rewrite: { vod_streams_11: [movie(5, "Epsilon"), movie(60, "New"), movie(61, "Newer"), movie(62, "Newest")] }, overrides: [{ key: "movie_60", display_name: "New (renamed)" }, { key: "movie_61", hidden: 1 }, { key: "movie_62", sort_order: 0 }, { key: "movie_3", sort_order: 1 }] },
+  { name: "changed list, moved out", rewrite: { vod_streams_11: [movie(5, "Epsilon"), movie(60, "New")] }, overrides: [{ key: "movie_60", target: "12", original: "11" }] },
+  { name: "moved in from a changed list", rewrite: { vod_streams_13: [movie(9, "Iota (not listed)"), movie(97, "Moved from changed", { rating_5based: 4 })] }, overrides: [{ key: "movie_97", target: "*", original: "13", display_name: "Changed moved in" }, { key: "movie_9", target: "*", original: "13" }] },
+  { name: "moved in from a list the snapshot lacks", rewrite: { vod_streams_77: [movie(98, "From a new list")] }, overrides: [{ key: "movie_98", target: "*", original: "77" }, { key: "movie_99", target: "*", original: "78" }] },
+  { name: "moved in, ordered", overrides: [{ key: "movie_9", target: "*", original: "13", sort_order: 0 }, { key: "movie_8", target: "*", original: "12", sort_order: 1 }] },
+  { name: "changed list with a fractional number", rewrite: { vod_streams_11: [{ ...movie(5, "Epsilon"), rating: 7.25 }] } },
+  { name: "changed list, an id Rust cannot read", rewrite: { vod_streams_11: [{ ...movie(5, "Epsilon"), stream_id: [5] }] }, rustNone: true },
 ];
 const PAGES: [number, number][] = [[0, 14], [0, 3], [3, 3], [8, 14], [100, 14]];
 
@@ -102,7 +118,7 @@ async function main() {
       } as any);
     }
     // Lists written after the build, then put back (each case starts from the built catalog).
-    for (const [key, list] of Object.entries(s.rewrite ?? {})) await xtreamCache.set(key, list);
+    for (const [key, list] of Object.entries(s.rewrite ?? {})) { if (list === null) await xtreamCache.delete(key); else await xtreamCache.set(key, list); }
     const { getActiveProfileId } = await import("../../../src/routes/stalkerV2/shared");
     const profileId = (await getActiveProfileId()) || 0;
     const type = s.type ?? "movie";
@@ -119,10 +135,11 @@ async function main() {
       active: s.active === undefined ? 1 : s.active,
       type,
       tables,
+      rustNone: !!s.rustNone,
       length: list ? list.length : null,
-      pages: list ? PAGES.map(([offset, count]) => ({ offset, count, items: list.page(offset, count).map((i: unknown) => JSON.stringify(i)) })) : [],
+      pages: list && !s.rustNone ? PAGES.map(([offset, count]) => ({ offset, count, items: list.page(offset, count).map((i: unknown) => JSON.stringify(i)) })) : [],
     });
-    for (const key of Object.keys(s.rewrite ?? {})) await xtreamCache.set(key, LISTS[key]);
+    for (const key of Object.keys(s.rewrite ?? {})) { if (LISTS[key]) await xtreamCache.set(key, LISTS[key]); else await xtreamCache.delete(key); }
   }
   fs.writeFileSync(path.join(here, "catalog-all.json"), JSON.stringify({ file, version: snap.version, at: AT, cases }, null, 1) + "\n");
   console.log(`${file}: ${fs.statSync(path.join(dir, file)).size} bytes, ${cases.length} cases`);

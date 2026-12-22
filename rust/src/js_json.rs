@@ -4,7 +4,7 @@
 //! Written without a JSON library, so the key order is kept as given, then reordered as
 //! JavaScript orders an object's keys: whole-number keys ("0", "17") first, ascending, then the
 //! rest in the order written. Anything this cannot write exactly as JavaScript would is None
-//! (the request goes to Node): a number that is not a plain whole number JavaScript holds
+//! (the request goes to Node): a number with an exponent, or a whole one past what JavaScript holds
 //! exactly, a key given twice, a lone surrogate, an escape JavaScript would write another way,
 //! or text that is not JSON.
 
@@ -65,7 +65,9 @@ impl Reader<'_> {
         }
     }
 
-    /// Only `-?(0|[1-9][0-9]*)` within JavaScript's exact range, and never -0.
+    /// `-?(0|[1-9][0-9]*)` within JavaScript's exact range, never -0; or a fraction, written as
+    /// JavaScript writes the number: the fewest digits that give it back, as Rust's Display does
+    /// too. Not an exponent, nor a fraction so small or large that JavaScript writes one.
     fn number(&mut self) -> Option<String> {
         let start = self.at;
         if self.bytes.get(self.at) == Some(&b'-') {
@@ -79,8 +81,23 @@ impl Reader<'_> {
         if text.is_empty() || (text.len() > 1 && text.starts_with('0')) {
             return None;
         }
-        // A fraction or exponent: JavaScript may write it differently.
-        if let Some(b'.' | b'e' | b'E') = self.bytes.get(self.at) {
+        if self.bytes.get(self.at) == Some(&b'.') {
+            self.at += 1;
+            let fraction = self.at;
+            while self.bytes.get(self.at).is_some_and(u8::is_ascii_digit) {
+                self.at += 1;
+            }
+            let more = matches!(self.bytes.get(self.at), Some(b'e' | b'E'));
+            if self.at == fraction || more {
+                return None;
+            }
+            let n: f64 = std::str::from_utf8(&self.bytes[start..self.at])
+                .ok()?
+                .parse()
+                .ok()?;
+            return (1e-6..1e21).contains(&n.abs()).then(|| n.to_string());
+        }
+        if let Some(b'e' | b'E') = self.bytes.get(self.at) {
             return None;
         }
         let n: u64 = text.parse().ok()?;
@@ -411,7 +428,16 @@ mod tests {
                 Some(r#"{"4294967294":2,"4294967295":1}"#),
             ),
             ("\"é\\u0001\\n\u{2028}\"", Some("\"é\\u0001\\n\u{2028}\"")),
-            (r#"{"a":1.5}"#, None),
+            // Recorded from Node: JSON.stringify(JSON.parse(..)).
+            (r#"{"a":1.50}"#, Some(r#"{"a":1.5}"#)),
+            ("[0.1,-3.140,1.0,0.000001]", Some("[0.1,-3.14,1,0.000001]")),
+            ("[0.30000000000000004]", Some("[0.30000000000000004]")),
+            ("[123456789.123456789]", Some("[123456789.12345679]")),
+            ("[9007199254740993.5]", Some("[9007199254740994]")),
+            ("[0.0000001]", None),
+            ("[-0.0]", None),
+            ("[1.5e3]", None),
+            ("[1.]", None),
             (r#"{"a":1e3}"#, None),
             (r#"{"a":-0}"#, None),
             (r#"{"a":9007199254740992}"#, None),
