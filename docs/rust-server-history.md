@@ -924,3 +924,5 @@ titles' hand-over. Old stream links and expired sign-ins of ours count toward no
 address: after a restart every link an app has kept is unknown, and twenty of them banned a viewer outside the home for an
 hour. Making the active profile active again keeps it active, and a profile that leaves a field out does not get it from the one
 before (`test/switch-profile.test.ts`).
+The web app with it (portalcast-webui 6522bdd, kiln job 2486; its 74 screens and 6 stories in job 2438): a film starts on devices set to less
+motion, Continue Watching on LG and Samsung starts with the title watched last, Home's picture has its text at the left.
