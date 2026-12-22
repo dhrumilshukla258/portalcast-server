@@ -11,6 +11,7 @@ import axios from "axios";
 import { fileForToken } from "@/routes/library/stream";
 import { JELLYFIN_ROOT, jellyfinFetch, jellyfinIdsOf, jellyfinStreamPath } from "@/content/library/jellyfin";
 import { logger } from "@/infra/logger";
+import { relayAgents } from "@/infra/upstreamGuard";
 
 const CHUNK = 64 * 1024;
 const MASK = (1n << 64n) - 1n;
@@ -77,6 +78,7 @@ export async function hashForResource(resource: string | undefined): Promise<str
     } else if (/^https?:\/\//i.test(resource)) {
       hash = await hashVia(async (start, end) => {
         const res = await axios.get(resource, {
+          ...relayAgents,
           headers: { Range: `bytes=${start}-${end}`, "User-Agent": "VLC/3.0.16 LibVLC/3.0.16" },
           responseType: "arraybuffer", timeout: 15_000, maxContentLength: CHUNK * 2, validateStatus: (s) => s === 206,
         }).catch(() => null);

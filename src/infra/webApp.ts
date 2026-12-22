@@ -35,7 +35,8 @@ export function registerWebApp(server: Server, publicRoot: string = path.join(pr
       // An unknown API path is a 404, not the webui's index.html: clients probe newer
       // endpoints (e.g. /api/v2/epg/window) and must be able to tell they are missing.
       if (param === "api" || param.startsWith("api/")) {
-        recordFromRequest(request, "unknown_api_path");
+        // An image link an app built from a provider's own value ("N/A") is not probing.
+        if (!param.startsWith("api/images")) recordFromRequest(request, "unknown_api_path");
         return h.response({ error: "Not found" }).code(404);
       }
       const filePath = path.resolve(publicRoot, param);

@@ -4,6 +4,8 @@ import { serverManager } from "@/serverManager";
 import NodeCache from "node-cache";
 import { AxiosResponse } from "axios";
 import { logger } from "@/infra/logger";
+import { reasonOf } from "@/infra/logSafe";
+import { relayLink, rewriteTag, type LinkKind } from "@/streaming/playlistLinks";
 import { mintOrReuseStreamToken } from "@/services/StreamTokens";
 import { requestMetrics } from "@/services/RequestMetrics";
 import { segmentKey, primeSegment, readSegment, type CachedSegment } from "@/services/segmentCache";
@@ -288,10 +290,13 @@ export class LiveStreamService {
         const seqMatch = (res as AxiosResponse).data.match(this.sequenceRegex);
         let currentSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
 
+        const link = (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, live: true });
+        const from = finalVariantUrl || subUrl;
         const lines = (res as AxiosResponse).data.split("\n");
         const modifiedLines = lines.map((line: string) => {
-          if (line.startsWith("#") || line.trim() === "") return line;
-          if (line.match(".m3u8")) return line;
+          if (line.trim() === "") return line;
+          if (line.startsWith("#")) return rewriteTag(line, from, link);
+          if (line.match(".m3u8")) return link(new URL(line.trim(), from).href, "playlist");
 
           const resourceId = `${cmd}<_>${currentSeq}`;
           record.segments.set(currentSeq, line);
@@ -330,26 +335,25 @@ export class LiveStreamService {
         const seqMatch = (res as AxiosResponse).data.match(this.sequenceRegex);
         let currentSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
 
+        const link = (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, live: true });
+        const from = res.request?.res?.responseUrl || res.config?.url || masterUrl;
+        // The link to one of the master's playlists. Its name stays in the token: it can hold
+        // the provider's host or the account, or be one the server's own request check refuses.
+        const variantLink = (uri: string) => {
+          offer(record, uri);
+          return `/live.m3u8?t=${mintOrReuseStreamToken(cmd, userLabel, undefined, { variant: uri })}&play=1`;
+        };
         const lines = (res as AxiosResponse).data.split("\n");
         const modifiedLines = lines.map((line: string) => {
           if (line.trim() === "") return line;
 
           if (line.startsWith("#EXT-X-MEDIA:")) {
-            return line.replace(/URI="([^"]+)"/, (match, uri) => {
-              offer(record, uri);
-              const token = mintOrReuseStreamToken(cmd, userLabel);
-              const newUri = `/live.m3u8?t=${token}&play=1&subpath=${encodeURIComponent(uri)}`;
-              return `URI="${newUri}"`;
-            });
+            return line.replace(/URI="([^"]+)"/, (_match, uri) => `URI="${variantLink(uri)}"`);
           }
 
-          if (line.startsWith("#")) return line;
+          if (line.startsWith("#")) return rewriteTag(line, from, link);
 
-          if (line.match(".m3u8")) {
-            offer(record, line);
-            const token = mintOrReuseStreamToken(cmd, userLabel);
-            return `/live.m3u8?t=${token}&play=1&subpath=${encodeURIComponent(line)}`;
-          }
+          if (line.match(".m3u8")) return variantLink(line);
 
           const resourceId = `${cmd}<_>${currentSeq}`;
           record.segments.set(currentSeq, line);
@@ -363,7 +367,7 @@ export class LiveStreamService {
       }
     } catch (error: any) {
       const message = error instanceof Error ? error.message : String(error);
-      logger.error(`Error generating playlist: ${message}`);
+      logger.error(`Error generating playlist: ${reasonOf(error)}`);
       if (message.includes("Upstream Error")) {
         const code = parseInt(message.split(" ").pop() || "500");
         return { error: message, code: isNaN(code) ? 500 : code };

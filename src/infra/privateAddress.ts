@@ -13,6 +13,12 @@ for (const [address, bits] of [["::", 128], ["::1", 128], ["fc00::", 7], ["fe80:
   blocked.addSubnet(address, bits, "ipv6");
 }
 
+// The part of those a home or container network uses (198.18: what a VPN router's name server
+// answers for every host).
+const home = new net.BlockList();
+for (const [address, bits] of [["10.0.0.0", 8], ["100.64.0.0", 10], ["172.16.0.0", 12], ["192.168.0.0", 16], ["198.18.0.0", 15]] as const) home.addSubnet(address, bits, "ipv4");
+home.addSubnet("fc00::", 7, "ipv6");
+
 /** The eight groups of an IPv6 address, or null. */
 function groups(address: string): number[] | null {
   let text = address.split("%")[0];
@@ -40,13 +46,23 @@ function embeddedV4(g: number[]): string | null {
   return null;
 }
 
+/** Whether `list` holds the address; `otherwise` for text that is not an address. */
+function within(list: net.BlockList, address: string, otherwise: boolean): boolean {
+  if (net.isIPv4(address)) return list.check(address, "ipv4");
+  if (!net.isIPv6(address)) return otherwise;
+  const g = groups(address);
+  if (!g) return otherwise;
+  const v4 = embeddedV4(g);
+  if (v4) return list.check(v4, "ipv4");
+  return list.check(g.map((x) => x.toString(16)).join(":"), "ipv6");
+}
+
 /** True for an address that is not on the public internet, and for anything that is not an address. */
 export function isNotPublicAddress(address: string): boolean {
-  if (net.isIPv4(address)) return blocked.check(address, "ipv4");
-  if (!net.isIPv6(address)) return true;
-  const g = groups(address);
-  if (!g) return true;
-  const v4 = embeddedV4(g);
-  if (v4) return blocked.check(v4, "ipv4");
-  return blocked.check(g.map((x) => x.toString(16)).join(":"), "ipv6");
+  return within(blocked, address, true);
+}
+
+/** True for an address of a home or container network (never this machine or a link-local one). */
+export function isHomeAddress(address: string): boolean {
+  return within(home, address, false);
 }

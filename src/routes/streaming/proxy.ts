@@ -6,6 +6,8 @@ import https, { RequestOptions } from "https";
 import { initialConfig, directLinks } from "@/config/server";
 import { logger } from "@/infra/logger";
 import { streamTracker } from "@/services/StreamTracker";
+import { hostLabel, reasonOf } from "@/infra/logSafe";
+import { lineKind, relayLink, rewriteTag, type LinkKind } from "@/streaming/playlistLinks";
 import { mintStreamToken, streamTokenFromRequest, inheritTokenMeta, type StreamTokenMeta } from "@/services/StreamTokens";
 import { recordFailure, recordSuccess } from "@/services/StreamFailures";
 
@@ -29,15 +31,6 @@ function assertHttpUrl(raw: string) {
   return u;
 }
 
-// Mints an opaque token for a real upstream URL — the client only ever sees
-// `/api/proxy/stream?t=<random>`, never the real address (even base64 is
-// trivially reversible by anyone who copies the link, which is exactly what
-// this replaces).
-export function getProxiedUrl(url: string, userLabel: string, referer?: string, meta?: StreamTokenMeta): string {
-  const token = mintStreamToken(url, userLabel, referer, meta);
-  return `/api/proxy/stream?t=${token}`;
-}
-
 export async function handleProxyStream(
   request: any,
   h: any,
@@ -55,7 +48,11 @@ export async function handleProxyStream(
     requestHeaders["Range"] = request.headers.range;
   }
 
-  streamTracker.touch("proxy", request.info.remoteAddress, resourceKeyFor(decodedUrl), userLabel, meta);
+  // A key or an init segment belongs to a stream that is tracked and counted by its own parts.
+  const part = meta?.part;
+  // A key is 16 bytes used as they are: never compressed on the way.
+  if (part === "key") requestHeaders["Accept-Encoding"] = "identity";
+  if (!part) streamTracker.touch("proxy", request.info.remoteAddress, resourceKeyFor(decodedUrl), userLabel, meta);
 
   const response = await httpClient.get(decodedUrl, {
     responseType: "stream",
@@ -74,7 +71,7 @@ export async function handleProxyStream(
     const tokenId = (request.query as any)?.t;
     if (response.status >= 400) {
       recordFailure(meta, tokenId, response.status, `Upstream returned HTTP ${response.status}`, decodedUrl);
-    } else {
+    } else if (!part) {
       recordSuccess(meta, tokenId);
     }
   }
@@ -94,8 +91,7 @@ export async function handleProxyStream(
     "accept-ranges",
     "content-range",
     "date",
-    "last-modified",
-    "etag",
+    ...(part === "key" ? [] : ["last-modified", "etag"]),
   ];
 
   for (const [key, value] of Object.entries(response.headers)) {
@@ -103,6 +99,9 @@ export async function handleProxyStream(
       hapiResponse.header(key, value.toString());
     }
   }
+
+  // A provider may change the key behind the same address, so no copy of it is kept.
+  if (part === "key") hapiResponse.type("application/octet-stream").header("Cache-Control", "no-store");
 
   hapiResponse.header("Access-Control-Allow-Origin", "*");
   hapiResponse.header("Access-Control-Allow-Methods", "GET, OPTIONS");
@@ -124,11 +123,10 @@ export const proxy: ServerRoute[] = [
 
       try {
         assertHttpUrl(entry.resource);
-        const logUrl = entry.resource.replace(/\?.*$/, "");
-        logger.info(`[/proxy/stream] ${request.info.remoteAddress} → ${logUrl}`);
+        logger.info(`[/proxy/stream] ${request.info.remoteAddress} → ${hostLabel(entry.resource)}`);
         return await handleProxyStream(request, h, entry.resource, entry.referer, entry.userLabel, entry);
       } catch (error: any) {
-        logger.error("[/proxy/stream] error: " + (error?.message ?? error));
+        logger.error(`[/proxy/stream] ${hostLabel(entry.resource)} failed: ${reasonOf(error)}`);
         recordFailure(entry, (request.query as any)?.t, error?.response?.status ?? null, error?.message ?? String(error), entry.resource);
         if (error.response) {
           return h
@@ -164,8 +162,7 @@ export const proxy: ServerRoute[] = [
         }
 
         const playlistUrl = assertHttpUrl(decodedUrl).href;
-        const logUrl = playlistUrl.replace(/\?.*$/, "");
-        logger.info(`[/proxy] ${request.info.remoteAddress} → ${logUrl}`);
+        logger.info(`[/proxy] ${request.info.remoteAddress} → ${hostLabel(playlistUrl)}`);
 
         const u = new URL(playlistUrl);
         const pathLower = u.pathname.toLowerCase();
@@ -209,7 +206,7 @@ export const proxy: ServerRoute[] = [
             return await handleProxyStream(request, h, playlistUrl, referer, userLabel, entry);
           }
         } catch (headErr) {
-          logger.warn({ err: headErr }, "[SmartProxy] HEAD request failed, falling back to GET");
+          logger.warn(`[SmartProxy] HEAD request to ${hostLabel(playlistUrl)} failed (${reasonOf(headErr)}), falling back to GET`);
         }
 
         const resp = await httpClient.get<string>(playlistUrl, {
@@ -233,53 +230,23 @@ export const proxy: ServerRoute[] = [
           return h.response(body).type("text/plain");
         }
 
-        const urlRegex = /(URI="([^"]+)")|((^[^#\n\r].*)$)/gm;
+        // Only kind/label/category and the broken-stream identity are carried forward, never the
+        // whole `entry` (inheritTokenMeta): it holds this playlist's own address, and segment
+        // failures and successes count against the same playback attempt.
+        const subMeta = inheritTokenMeta(entry);
+        // A live channel's second playlist (routes/streaming/live.ts) keeps its links stable.
+        const live = entry.part === "playlist";
+        const link = (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, referer, meta: subMeta, live });
 
-        const rewritten = body.replace(
-          urlRegex,
-          (match, uriAttribute, uriValue, segmentUrl) => {
-            const urlToRewrite = uriValue || segmentUrl;
-            if (!urlToRewrite) return match;
-
-            const absolute = new URL(urlToRewrite, finalUrl).href;
-
-            let proxiedUrl: string;
-
-            // Only carry kind/label/category forward — NOT the full resolved
-            // `entry`, which still has the *parent* playlist's `resource`.
-            // Spreading that wholesale into mintStreamToken's meta would
-            // silently overwrite the new segment/sub-playlist URL with the
-            // old one (object spread order), making every segment re-fetch
-            // the parent playlist instead of real video data.
-            // inheritTokenMeta also carries the broken-stream identity
-            // (itemType/itemId/attemptId) so segment failures/successes
-            // count against the same playback attempt.
-            const subMeta = inheritTokenMeta(entry);
-
-            if (
-              urlToRewrite.endsWith(".m3u8") ||
-              urlToRewrite.includes(".m3u8?")
-            ) {
-              const subToken = mintStreamToken(absolute, userLabel, referer, subMeta);
-              proxiedUrl = `/api/proxy?t=${subToken}`;
-            } else {
-              proxiedUrl = getProxiedUrl(absolute, userLabel, referer, subMeta);
-            }
-
-            if (uriValue) {
-              return `URI="${proxiedUrl}"`;
-            } else {
-              return proxiedUrl;
-            }
-          },
-        );
+        const rewritten = body.replace(/^[^\n\r]+/gm, (line) =>
+          line.startsWith("#") ? rewriteTag(line, finalUrl, link) : line.trim() ? link(new URL(line.trim(), finalUrl).href, lineKind(line)) : line);
 
         return h
           .response(rewritten)
           .type("application/vnd.apple.mpegurl")
           .header("Cache-Control", "no-cache");
       } catch (err: any) {
-        logger.error("[/proxy] error: " + (err?.message ?? err));
+        logger.error(`[/proxy] ${hostLabel(entry.resource)} failed: ${reasonOf(err)}`);
         recordFailure(entry, (request.query as any)?.t, err?.response?.status ?? null, err?.message ?? String(err), entry.resource);
         return h.response({ error: "Failed to proxy playlist" }).code(500);
       }

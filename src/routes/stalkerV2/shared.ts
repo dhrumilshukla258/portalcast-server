@@ -2,6 +2,8 @@ import { Op } from "sequelize";
 import { ContentMeta } from "@/models/ContentMeta";
 import { withArtUrls } from "@/content/library/art";
 import { logger } from "@/infra/logger";
+import { relayAgents } from "@/infra/upstreamGuard";
+import { isUnservable } from "@/infra/imageFetch";
 import { groupDataFor, ratingFields } from "@/content/titleRatings";
 import { sealCmd } from "@/infra/sealedCmd";
 import { normalizeTitleKey, stripReleaseNoise } from "@/content/titleClean";
@@ -79,6 +81,7 @@ export const resolveHlsSegmentUrls = async (
   params: Record<string, any>,
 ): Promise<string[]> => {
   const res = await axios({
+    ...relayAgents,
     method: "get",
     url: playlistUrl,
     headers,
@@ -87,7 +90,7 @@ export const resolveHlsSegmentUrls = async (
     validateStatus: () => true,
   });
   if (res.status !== 200 && res.status !== 206) {
-    throw new Error(`HLS playlist fetch failed (${res.status}): ${playlistUrl}`);
+    throw Object.assign(new Error(`HLS playlist fetch failed (${res.status})`), { status: res.status });
   }
   const text = typeof res.data === "string" ? res.data : String(res.data);
   const lines = text.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
@@ -127,6 +130,7 @@ export async function* streamHlsSegments(
 ): AsyncGenerator<Buffer> {
   for (const segUrl of segmentUrls) {
     const segRes = await axios({
+      ...relayAgents,
       method: "get",
       url: segUrl,
       headers,
@@ -135,7 +139,7 @@ export async function* streamHlsSegments(
       validateStatus: () => true,
     });
     if (segRes.status !== 200 && segRes.status !== 206) {
-      throw new Error(`HLS segment fetch failed (${segRes.status}): ${segUrl}`);
+      throw Object.assign(new Error(`HLS segment fetch failed (${segRes.status})`), { status: segRes.status });
     }
     for await (const chunk of segRes.data as Readable) {
       yield chunk;
@@ -406,9 +410,12 @@ export const mapChannel = (channel: any, origin: string, userLabel?: string, gen
   // origin is passed so the result is absolute — the frontend only prefixes
   // *non*-http values with /api/images itself, so leaving our own already
   // /api/images-shaped proxy path relative here would get double-prefixed.
-  logo = proxiedImageUrl(logo, origin);
+  // A logo the relay is bound to refuse is left out: the apps show the channel's initial.
+  logo = isUnservable(logo) ? "" : proxiedImageUrl(logo, origin);
   return {
     ...channel,
+    // Same as screenshot_uri: some clients read this one first.
+    ...(channel.logo ? { logo } : {}),
     cmd: cmdUrl,
     screenshot_uri: logo,
     isPortal: isPortal(),

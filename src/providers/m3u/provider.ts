@@ -19,6 +19,7 @@ import { createHash } from "crypto";
 import { IProvider } from "@/providers/Provider";
 import { initialConfig } from "@/config/server";
 import { logger } from "@/infra/logger";
+import { hostLabel, reasonOf } from "@/infra/logSafe";
 import { dataDir } from "@/infra/paths";
 import { buildLibrary, M3uParser, type M3uLibrary, type M3uShow } from "./parse";
 import { XmltvReader, type Guide } from "./xmltv";
@@ -32,8 +33,6 @@ const MAX_GUIDE_BYTES = 1024 * 1024 * 1024;
 const TIMEOUT_MS = 120_000;
 // Many IPTV services answer only players they know.
 const DEFAULT_UA = "VLC/3.0.20 LibVLC/3.0.20";
-
-const hostOf = (url: string) => { try { return new URL(url).host; } catch { return "?"; } };
 
 /** Lines of a text download (gzip unpacked when the file is gzipped), streamed. */
 async function* downloadLines(url: string, maxBytes: number): AsyncGenerator<string> {
@@ -157,9 +156,9 @@ export class M3uProvider implements IProvider {
         fs.mkdirSync(path.dirname(this.file), { recursive: true });
         fs.writeFileSync(this.file + ".tmp", JSON.stringify(lib));
         fs.renameSync(this.file + ".tmp", this.file);
-        logger.info(`[m3u] playlist from ${hostOf(this.url)}: ${lib.channels.length} channels, ${lib.movies.length} movies, ${lib.shows.length} series in ${Date.now() - t0} ms`);
+        logger.info(`[m3u] playlist from ${hostLabel(this.url)}: ${lib.channels.length} channels, ${lib.movies.length} movies, ${lib.shows.length} series in ${Date.now() - t0} ms`);
       } catch (e: any) {
-        logger.error(`[m3u] playlist download from ${hostOf(this.url)} failed (keeping the previous one): ${e?.message ?? e}`);
+        logger.error(`[m3u] playlist download from ${hostLabel(this.url)} failed (keeping the previous one): ${reasonOf(e)}`);
       } finally {
         this.loading = null;
       }
@@ -188,9 +187,9 @@ export class M3uProvider implements IProvider {
         }
         reader.push(batch);
         this.guide = reader.finish();
-        logger.info(`[m3u] guide from ${hostOf(url)}: ${this.guide.byChannel.size} channels in ${Date.now() - t0} ms`);
+        logger.info(`[m3u] guide from ${hostLabel(url)}: ${this.guide.byChannel.size} channels in ${Date.now() - t0} ms`);
       } catch (e: any) {
-        logger.error(`[m3u] guide download from ${hostOf(url)} failed: ${e?.message ?? e}`);
+        logger.error(`[m3u] guide download from ${hostLabel(url)} failed: ${reasonOf(e)}`);
       } finally {
         this.guideLoading = null;
       }

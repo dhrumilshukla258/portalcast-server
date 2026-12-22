@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isNotPublicAddress } from "@/infra/privateAddress";
 import { liveStreamService, allowedSubpath } from "@/services/LiveStreamService";
+import Hapi from "@hapi/hapi";
+import { initialConfig } from "@/config/server";
+import { liveRoutes } from "@/routes/streaming/live";
+import { mintStreamToken, resolveStreamToken } from "@/services/StreamTokens";
 import { httpClient } from "@/streaming/httpClient";
 import { serverManager } from "@/serverManager";
 
@@ -39,7 +43,7 @@ test("the variants the provider listed still play, on another host and after a n
     const last = () => asked[asked.length - 1].url;
     const master = await liveStreamService.getPlaylist("chan-ok", undefined, undefined, "viewer");
     assert.equal(typeof master, "string");
-    const listed = [...String(master).matchAll(/subpath=([^"\s]+)/g)].map((m) => decodeURIComponent(m[1]));
+    const listed = [...String(master).matchAll(/\/live\.m3u8\?t=([0-9a-f]+)&play=1/g)].map((m) => resolveStreamToken(m[1])?.variant);
     assert.deepEqual(listed, ["audio.m3u8?t=1", "video.m3u8?t=1", "http://cdn.portal.invalid/hd.m3u8"]);
     for (const [subpath, url] of [
       ["video.m3u8?t=1", `${BASE}video.m3u8?t=1`],
@@ -53,6 +57,42 @@ test("the variants the provider listed still play, on another host and after a n
       assert.match(String(out), /\/player\/.+\.ts/);
       assert.equal(last(), url);
     }
+  });
+});
+
+test("a variant's link holds no name of it, stays the same, and older links play too", async () => {
+  Object.assign(initialConfig, { providerType: "xtream" });
+  const server = Hapi.server();
+  server.route(liveRoutes);
+  await withPortal(async (asked) => {
+    const t = mintStreamToken("chan-links", "viewer");
+    const get = async (url: string) => {
+      const res = await server.inject(url);
+      assert.equal(res.statusCode, 200, url);
+      return res.payload;
+    };
+    const master = await get(`/live.m3u8?t=${t}&proxy=1`);
+    assert.doesNotMatch(master, /invalid|subpath|audio\.m3u8|video\.m3u8|hd\.m3u8/);
+    assert.equal(await get(`/live.m3u8?t=${t}&proxy=1`), master);
+
+    const wanted = [`${BASE}audio.m3u8?t=1`, `${BASE}video.m3u8?t=1`, "http://cdn.portal.invalid/hd.m3u8"];
+    const links = [...master.matchAll(/\/live\.m3u8\?[^"\s]+/g)].map((m) => m[0]);
+    assert.equal(links.length, wanted.length);
+    for (const [i, link] of links.entries()) {
+      const media = await get(link);
+      assert.equal(asked.at(-1)!.url, wanted[i]);
+      assert.equal(await get(link), media);
+      // The link's own variant, whatever is added to it.
+      await get(`${link}&subpath=${encodeURIComponent("http://evil.invalid/x.m3u8")}`);
+      assert.equal(asked.at(-1)!.url, wanted[i]);
+    }
+    for (const [subpath, url] of [["http://cdn.portal.invalid/hd.m3u8", wanted[2]], ["audio.m3u8?t=1", wanted[0]]]) {
+      await get(`/live.m3u8?t=${t}&play=1&subpath=${encodeURIComponent(subpath)}`);
+      assert.equal(asked.at(-1)!.url, url);
+    }
+    await get(`/live.m3u8?t=${t}&play=1&subpath=${encodeURIComponent("http://evil.invalid/x.m3u8")}`);
+    const listed = new Set([`${BASE}master.m3u8`, ...wanted]);
+    assert.deepEqual(asked.map((a) => a.url).filter((u) => !listed.has(u)), []);
   });
 });
 

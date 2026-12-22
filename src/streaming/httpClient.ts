@@ -1,16 +1,11 @@
 import { setting } from "@/config/settings";
 import axios, { AxiosInstance, AxiosError } from "axios";
-import http from "http";
-import https from "https";
+import { isAddressRefused, relayAgents } from "@/infra/upstreamGuard";
 import { onSettingChange } from "@/config/settings";
 import { logger } from "@/infra/logger";
 
-const httpAgent = new http.Agent({ keepAlive: true });
-const httpsAgent = new https.Agent({ keepAlive: true });
-
 const httpClient: AxiosInstance = axios.create({
-  httpAgent,
-  httpsAgent,
+  ...relayAgents,
   timeout: setting<number>("apiTimeoutMs"),
 
   validateStatus: (status) => status !== 429,
@@ -33,7 +28,7 @@ httpClient.interceptors.response.use(
                       error.code === "ERR_CANCELED";
     const isTimeout = error.code === "ECONNABORTED" || error.code === "ETIMEDOUT" || error.message?.toLowerCase().includes("timeout");
 
-    if (!config || config.responseType === "stream" || config.skipRetry || isAborted || isTimeout || config.__retryCount >= MAX_RETRIES()) {
+    if (!config || config.responseType === "stream" || config.skipRetry || isAddressRefused(error) || isAborted || isTimeout || config.__retryCount >= MAX_RETRIES()) {
       return Promise.reject(error);
     }
 

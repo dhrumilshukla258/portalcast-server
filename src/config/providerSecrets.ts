@@ -6,9 +6,10 @@
 // read, so code that uses `profile.config` sees plain values, as before.
 //
 // Over the API: the password goes out as PASSWORD_PLACEHOLDER. A form that sends the
-// placeholder back keeps the stored password; anything else replaces it. The MAC address,
-// device ids, serial and user name stay visible to admins (they edit them), only encrypted
-// at rest.
+// placeholder back keeps the stored password; anything else replaces it. The password inside a
+// playlist or guide link (?password=..., user:password@host) goes out and comes back the same
+// way, so the rest of the link can be edited. The MAC address, device ids, serial and user name
+// stay visible to admins (they edit them), only encrypted at rest.
 
 import { encryptSecret, decryptSecret } from "@/auth/crypto";
 import type { Config } from "@/types/domain";
@@ -56,12 +57,42 @@ export function hasPlainCredentials(stored: any): boolean {
   return ENCRYPTED_FIELDS.some((f) => typeof config[f] === "string" && config[f] !== "" && !config[f].startsWith(PREFIX));
 }
 
-/** A plain config as the admin page may see it: the password replaced by the placeholder. */
+const LINK_FIELDS = ["m3uUrl", "xmltvUrl"] as const;
+/** `link` with each password in it (a query value, or user:password@host) as `replace` gives it. */
+function replacePasswords(link: string, replace: (name: string, password: string) => string): string {
+  return link
+    .replace(/([?&])(password|pass|pwd)=([^&#]*)/gi, (_whole, mark: string, name: string, password: string) =>
+      `${mark}${name}=${replace(name.toLowerCase(), password)}`)
+    .replace(/^([a-z]+:\/\/[^/?#@:]*:)([^/?#@]*)(?=@)/i, (_whole, before: string, password: string) => before + replace("@", password));
+}
+
+const maskLink = (link: string) => replacePasswords(link, (_name, password) => password && PASSWORD_PLACEHOLDER);
+
+function unmaskLink(link: string, existing: string): string {
+  const kept = new Map<string, string>();
+  replacePasswords(existing, (name, password) => { kept.set(name, password); return password; });
+  return replacePasswords(link, (name, password) => (password === PASSWORD_PLACEHOLDER ? kept.get(name) ?? password : password));
+}
+
+/** A plain config as the admin page may see it: each password replaced by the placeholder. */
 export function maskConfig<T extends Partial<Config> | null | undefined>(config: T): T {
   if (!config || typeof config !== "object") return config;
   const out: any = { ...config };
   if (typeof out.password === "string" && out.password !== "") out.password = PASSWORD_PLACEHOLDER;
+  for (const f of LINK_FIELDS) if (typeof out[f] === "string") out[f] = maskLink(out[f]);
   return out;
+}
+
+/** What tells two profiles apart in what the admin page sees. */
+const IDENTITY = ["hostname", "port", "contextPath", "username", "mac", "m3uUrl", "xmltvUrl"] as const;
+
+/** The stored config a new profile's was copied from (the page's "Duplicate"), or undefined. */
+export function copiedFrom(incoming: any, stored: any[]): any {
+  if (!incoming || typeof incoming !== "object") return undefined;
+  return stored.find((config) => {
+    const seen: any = maskConfig(config);
+    return seen && IDENTITY.every((f) => String(seen[f] ?? "") === String(incoming[f] ?? ""));
+  });
 }
 
 /** An incoming config from the admin page: the placeholder password means "keep `existing`". */
@@ -72,6 +103,7 @@ export function unmaskConfig(incoming: any, existing: Partial<Config> | null | u
     if (existing && typeof existing.password === "string") out.password = existing.password;
     else delete out.password;
   }
+  for (const f of LINK_FIELDS) if (typeof out[f] === "string") out[f] = unmaskLink(out[f], String(existing?.[f] ?? ""));
   return out;
 }
 

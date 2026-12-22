@@ -77,7 +77,7 @@ async function httpRequest<T = any>(
     } as any)
     .then((res) => {
       if (res.status !== 200) {
-        throw new Error(`Request failed with status ${res.status} for URL: ${url}`);
+        throw new Error(`Request failed with status ${res.status}`);
       }
       return res.data;
     });

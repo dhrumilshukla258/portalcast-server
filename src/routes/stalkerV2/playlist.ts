@@ -1,4 +1,6 @@
-﻿import { isNotPublicAddress } from "@/infra/privateAddress";
+﻿import { fetchImage, ForbiddenHostError, ForbiddenRedirectError, isImageName, isProviderImage } from "@/infra/imageFetch";
+import { isProviderHost } from "@/infra/upstreamGuard";
+import { hostLabel, reasonOf } from "@/infra/logSafe";
 import { cachedRelayImage } from "@/content/imageCache";
 import { countOutbound, noteOutboundResult } from "@/services/outboundTraffic";
 import { ServerRoute } from "@hapi/hapi";
@@ -18,8 +20,6 @@ import axios from "axios";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { ContentCache } from "@/models/ContentCache";
 import { stalkerApi } from "@/providers/stalker";
-import dns from "dns";
-import { Agent } from "undici";
 import { XtreamCache } from "@/models/XtreamCache";
 import { ContentOverride } from "@/models/ContentOverride";
 import { warmVodCache, warmSeriesCache, warmSeriesInfoCache, cleanupGenres, catchupScan, xtreamCache, getOrRefreshVodStreams, getOrRefreshSeriesList } from "@/services/xtreamCache";
@@ -50,24 +50,6 @@ import {
   mapChannel,
 } from "./shared";
 
-// SSRF guard for /api/images/proxy — blocks anything resolving to a
-// non-routable/internal address (RFC1918, loopback, link-local, unique-local
-// IPv6) so a caller-supplied absolute image URL can never be used to reach
-// this container's internal network.
-// (infra/privateAddress.ts)
-class ForbiddenHostError extends Error {}
-
-// Relayed images are buffered (posters/logos are small) so their real type can be read
-// from the bytes. Anything over the cap or not an image is refused.
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-async function readImageBody(response: Response): Promise<{ buf: Buffer; kind: ImageKind } | null> {
-  const len = Number(response.headers.get("content-length") || 0);
-  if (len > MAX_IMAGE_BYTES) return null;
-  const buf = Buffer.from(await response.arrayBuffer());
-  if (buf.length > MAX_IMAGE_BYTES) return null;
-  const kind = sniffImage(buf);
-  return kind ? { buf, kind } : null;
-}
 function imageResponse(h: any, img: { buf: Buffer; kind: ImageKind }) {
   // Kept 30 days by the apps: a portal image at a given address practically never changes,
   // and every reload used to go back through us to the portal after an hour.
@@ -76,28 +58,23 @@ function imageResponse(h: any, img: { buf: Buffer; kind: ImageKind }) {
   return r;
 }
 
-// Resolves `hostname` once, rejects private/loopback/link-local results, and
-// pins the actual TCP connection to that validated address via undici's
-// `lookup` override — so the IP that was checked is guaranteed to be the IP
-// that gets connected to, closing the DNS-rebinding/TOCTOU gap that a plain
-// dns.lookup() + fetch(url) combo leaves open. `redirect: "manual"` so the
-// caller can re-validate each hop instead of trusting fetch's own follow.
-async function fetchPinnedImage(targetUrl: string): Promise<Response> {
-  const parsed = new URL(targetUrl);
-  const { address, family } = await dns.promises.lookup(parsed.hostname);
-  if (isNotPublicAddress(address)) {
-    throw new ForbiddenHostError(`Forbidden host: ${parsed.hostname}`);
+// An image that cannot be shown is a plain 404, never a security event: the address came from the
+// provider's lists, not from the viewer, and events count toward a ban (services/SecurityEvents.ts).
+// Kept a short while by the apps, so a list full of them is not asked for again at once.
+const MISSING_S = 300;
+const UNREACHABLE_S = 60;
+const noImage = (h: any, seconds: number) =>
+  h.response({ success: false, message: "Image not found" }).code(404).header("cache-control", `public, max-age=${seconds}`);
+
+/** fetchImage for a relay: null, with a line in the log, for a hop that is not allowed. */
+async function relayImage(address: string, options: Parameters<typeof fetchImage>[1]) {
+  try {
+    return await fetchImage(address, options);
+  } catch (err) {
+    if (!(err instanceof ForbiddenHostError || err instanceof ForbiddenRedirectError)) throw err;
+    logger.warn(`[images] ${hostLabel(address)}: not fetched, it leads to an address that is not allowed`);
+    return null;
   }
-
-  const dispatcher = new Agent({
-    connect: {
-      lookup: (_hostname, _options, callback) => {
-        callback(null, [{ address, family, ttl: -1 } as any]);
-      },
-    },
-  });
-
-  return fetch(targetUrl, { redirect: "manual", dispatcher } as any);
 }
 
 export const playlistDomainRoutes: ServerRoute[] = [
@@ -119,7 +96,7 @@ export const playlistDomainRoutes: ServerRoute[] = [
         if (slug.includes("..") || slug.includes("?") || slug.includes("#")) {
           return h.response({ success: false, message: "Invalid path" }).code(400);
         }
-        if (!/\.(png|jpe?g|webp|gif|svg|bmp|ico)$/i.test(slug)) {
+        if (!isImageName(slug)) {
           return h.response({ success: false, message: "Not an image" }).code(400);
         }
 
@@ -128,26 +105,20 @@ export const playlistDomainRoutes: ServerRoute[] = [
         // Kept by the server after the first fetch (content/imageCache.ts cachedRelayImage).
         const buf = await cachedRelayImage(targetUrl, async () => {
           countOutbound(targetUrl, undefined, "portal image");
-          const response = await fetch(targetUrl);
+          // The portal may send its images from another place: its own host, or a public one.
+          const got = await relayImage(targetUrl, { hops: 3, trusts: (url) => isProviderHost(url.hostname) });
           noteOutboundResult(targetUrl, true);
-          if (!response.ok || !response.body) return null;
+          if (!got?.ok) return null;
           // Served by what the bytes are, not by what the portal claims (or the extension).
-          const img = await readImageBody(response);
-          if (!img) recordFromRequest(request, "image_proxy_blocked", `portal path ${slug.slice(0, 80)} is not an image`);
-          return img?.buf ?? null;
+          if (!got.image) logger.warn(`[images] the portal sent something that is not an image (or too large)`);
+          return got.image?.buf ?? null;
         });
         const kind = buf ? sniffImage(buf) : null;
-        if (!buf || !kind) {
-          return h
-            .response({ success: false, message: "Image not found" })
-            .code(404);
-        }
+        if (!buf || !kind) return noImage(h, MISSING_S);
         return imageResponse(h, { buf, kind });
       } catch (err) {
-        logger.error({ err }, "Piping error");
-        return h
-          .response({ success: false, error: "An unexpected error occurred." })
-          .code(500);
+        logger.error(`[images] portal image failed: ${reasonOf(err)}`);
+        return noImage(h, UNREACHABLE_S);
       }
     },
   },
@@ -183,50 +154,28 @@ export const playlistDomainRoutes: ServerRoute[] = [
       }
 
       try {
-        // Resolve, validate, and fetch through a pinned connection so the
-        // address we checked is the address we actually connect to — fetch()
-        // performing its own independent DNS resolution (or silently
-        // following a redirect to an unchecked host) would reopen the SSRF
-        // this guard exists to close.
+        // Every hop must have a public address, checked and then connected to
+        // (infra/imageFetch.ts). An image file on the provider itself is fetched wherever the
+        // provider is, as /api/images/<path> does.
         // Kept by the server after the first fetch (content/imageCache.ts cachedRelayImage).
-        let forbiddenRedirect = false;
         const buf = await cachedRelayImage(targetUrl, async () => {
           countOutbound(targetUrl, undefined, "image proxy");
-          let response = await fetchPinnedImage(targetUrl);
-          for (let redirects = 0; response.status >= 300 && response.status < 400 && redirects < 5; redirects++) {
-            const location = response.headers.get("location");
-            if (!location) break;
-            const nextUrl = new URL(location, targetUrl);
-            if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") {
-              forbiddenRedirect = true;
-              return null;
-            }
-            response = await fetchPinnedImage(nextUrl.toString());
-          }
-          if (!response.ok || !response.body) {
-            logger.warn(`[images/proxy] upstream ${parsed.hostname} returned ${response.status}`);
+          const got = await relayImage(targetUrl, { hops: 5, trusts: isProviderImage });
+          if (!got) return null;
+          if (!got.ok) {
+            logger.warn(`[images/proxy] upstream ${parsed.hostname} returned ${got.status}`);
             return null;
           }
           // Served by what the bytes are, not by the upstream's Content-Type.
-          const img = await readImageBody(response);
-          if (!img) {
-            recordFromRequest(request, "image_proxy_blocked", `${parsed.hostname} returned a non-image`);
-            logger.warn(`[images/proxy] ${parsed.hostname} sent a non-image for ${parsed.pathname}`);
-          }
-          return img?.buf ?? null;
+          if (!got.image) logger.warn(`[images/proxy] ${parsed.hostname} sent something that is not an image (or too large)`);
+          return got.image?.buf ?? null;
         });
-        if (forbiddenRedirect) return h.response({ success: false, message: "Forbidden redirect" }).code(403);
         const kind = buf ? sniffImage(buf) : null;
-        if (!buf || !kind) return h.response({ success: false, message: "Image not found" }).code(404);
+        if (!buf || !kind) return noImage(h, MISSING_S);
         return imageResponse(h, { buf, kind });
       } catch (err) {
-        if (err instanceof ForbiddenHostError) {
-          recordFromRequest(request, "image_proxy_blocked", parsed.hostname);
-          logger.warn(`[images/proxy] ${err.message} (resolves to a private/loopback address)`);
-          return h.response({ success: false, message: "Forbidden host" }).code(403);
-        }
-        logger.error({ err }, "Image proxy fetch error");
-        return h.response({ success: false, message: "Fetch failed" }).code(502);
+        logger.error(`[images/proxy] ${parsed.hostname} failed: ${reasonOf(err)}`);
+        return noImage(h, UNREACHABLE_S);
       }
     },
   },

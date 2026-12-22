@@ -11,6 +11,9 @@ import { initialConfig, directLinks } from "@/config/server";
 import { ReqRefDefaults, ResponseToolkit } from "@hapi/hapi/lib/types";
 import { stalkerApi } from "@/providers/stalker";
 import { logger } from "@/infra/logger";
+import { hostLabel, publicReason, reasonOf } from "@/infra/logSafe";
+import { relayAgents } from "@/infra/upstreamGuard";
+import { relayLink, rewriteTag, type LinkKind } from "@/streaming/playlistLinks";
 import { streamTracker } from "@/services/StreamTracker";
 import { mintOrReuseStreamToken, streamTokenFromRequest, resolveStreamTokenFor, inheritTokenMeta, type StreamTokenMeta } from "@/services/StreamTokens";
 import { recordFailure, recordSuccess } from "@/services/StreamFailures";
@@ -19,9 +22,6 @@ import { portalId } from "@/providers/profileIds";
 import { activeSlot } from "@/config/profileSlots";
 
 const sequenceRegex = /#EXT-X-MEDIA-SEQUENCE:(\d+)/;
-
-const httpAgent = new http.Agent({ keepAlive: true });
-const httpsAgent = new https.Agent({ keepAlive: true });
 
 // Mints an opaque token mapping to resourceId ("cmd<_>seq") + identity — the
 // client only ever sees /player/{token}.ts, never the real cmd. Reuses the
@@ -33,6 +33,14 @@ function generateSignedUrl(resourceId: string, userLabel: string, meta?: StreamT
   const token = mintOrReuseStreamToken(resourceId, userLabel, undefined, meta);
   return `/player/${token}.ts`;
 }
+
+/** Links on this server for the addresses inside a live playlist (keys, init segments, audio). */
+function linksFor(userLabel: string, meta?: StreamTokenMeta) {
+  return (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, meta, live: true });
+}
+
+/** The address a playlist was read from, after redirects. */
+const readFrom = (res: AxiosResponse, asked: string): string => res.request?.res?.responseUrl || res.config?.url || asked;
 
 interface CacheRecord {
   baseUrl: string;
@@ -52,7 +60,7 @@ const cache = new NodeCache({ stdTTL: 600, checkperiod: 60 });
 // for one viewer is reusable by any other viewer requesting the same sequence
 // number — reads no longer delete the entry, unlike the old per-file cache.
 async function fetchSegmentBuffer(url: string): Promise<CachedSegment | undefined> {
-  const res = await axios.get<ArrayBuffer>(url, { responseType: "arraybuffer", timeout: 25_000 });
+  const res = await axios.get<ArrayBuffer>(url, { ...relayAgents, responseType: "arraybuffer", timeout: 25_000 });
   return {
     data: Buffer.from(res.data as any),
     contentType: String(res.headers["content-type"] || "video/mp2t"),
@@ -80,6 +88,7 @@ async function populateCache(cmd: string): Promise<void> {
     if (!masterUrl) throw new Error("Stream Not Found");
 
     const masterRes = await axios.get(masterUrl, {
+      ...relayAgents,
       headers: { "User-Agent": "VLC/3.0.18" },
       timeout: 5000
     });
@@ -95,6 +104,7 @@ async function populateCache(cmd: string): Promise<void> {
 
     const subUrl = new URL(subpath, baseUrl).href;
     const mediaRes = await axios.get(subUrl, {
+      ...relayAgents,
       headers: { "User-Agent": "VLC/3.0.18" },
     });
 
@@ -137,11 +147,11 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
     }
 
     const fetchPlaylist = async (url: string, isSubpath: boolean = false) => {
-      const res = await axios.get(url, { validateStatus: () => true, timeout: 15_000 });
+      const res = await axios.get(url, { ...relayAgents, validateStatus: () => true, timeout: 15_000 });
 
       if (!isSubpath && [301, 302, 403].includes(res.status)) {
         const newMasterUrl = await cmdPlayerV2(cmd);
-        logger.info(`Refreshed Master URL: ${newMasterUrl}`);
+        logger.info(`Refreshed the master playlist link (${hostLabel(newMasterUrl)})`);
 
         if (newMasterUrl) {
           const newBaseUrl = newMasterUrl.substring(
@@ -153,7 +163,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
             record.masterUrl = newMasterUrl;
             cache.set(cmd, record as CacheRecord);
           }
-          return await axios.get(newMasterUrl, { validateStatus: () => true });
+          return await axios.get(newMasterUrl, { ...relayAgents, validateStatus: () => true });
         }
       }
       if (res.status < 200 || res.status >= 300 || !res.data) {
@@ -180,6 +190,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
           newMasterUrl.lastIndexOf("/") + 1,
         );
         const refreshedRes = await axios.get(newMasterUrl, {
+          ...relayAgents,
           validateStatus: () => true,
         });
 
@@ -210,10 +221,13 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
       const seqMatch = (res as AxiosResponse).data.match(sequenceRegex);
       let currentSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
 
+      const link = linksFor(userLabel, meta);
+      const from = readFrom(res as AxiosResponse, record.baseUrl);
       const lines = (res as AxiosResponse).data.split("\n");
       const modifiedLines = lines.map((line: string) => {
-        if (line.startsWith("#") || line.trim() === "") return line;
-        if (line.match(".m3u8")) return line;
+        if (line.trim() === "") return line;
+        if (line.startsWith("#")) return rewriteTag(line, from, link);
+        if (line.match(".m3u8")) return link(new URL(line.trim(), from).href, "playlist");
 
         const resourceId = `${cmd}<_>${currentSeq}`;
         record.segments.set(currentSeq, line);
@@ -239,9 +253,12 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
       const seqMatch = (res as AxiosResponse).data.match(sequenceRegex);
       let currentSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
 
+      const link = linksFor(userLabel, meta);
+      const from = readFrom(res as AxiosResponse, masterUrl);
       const lines = (res as AxiosResponse).data.split("\n");
       const modifiedLines = lines.map((line: string) => {
-        if (line.startsWith("#") || line.trim() === "") return line;
+        if (line.trim() === "") return line;
+        if (line.startsWith("#")) return rewriteTag(line, from, link);
 
         if (line.match(".m3u8")) {
           record.subpath = line;
@@ -264,7 +281,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
     }
   } catch (error: any) {
     const message = error.message || String(error);
-    logger.error(`Error: ${(error as Error)?.stack ?? error}`);
+    logger.error(`[live] ${hostLabel(cmd)} failed: ${reasonOf(error)}`);
 
     if (axios.isAxiosError(error) && error.response) {
       return h
@@ -290,7 +307,7 @@ async function handleNonProxy(cmd: string, h: ResponseToolkit<ReqRefDefaults>) {
     }
     return h.response({ error: "Unable to fetch stream [Non Proxy]" }).code(400);
   } catch (err) {
-    logger.error(`Non-proxy error: ${err}`);
+    logger.error(`Non-proxy error: ${reasonOf(err)}`);
     return h.response({ error: "Stream fetch failed" }).code(500);
   }
 }
@@ -360,8 +377,9 @@ async function serveLivePlaylist(request: any, h: any, entry: NonNullable<Return
     const useProxy = forceProxy || (initialConfig.proxy && proxyParam !== "0");
     if (useProxy) {
       const { liveStreamService } = await import("@/services/LiveStreamService");
+      // `subpath`: links handed out before the variant was kept in the token.
       const { subpath } = request.query as { subpath?: string };
-      const result = await liveStreamService.getPlaylist(cmd, play, subpath, userLabel);
+      const result = await liveStreamService.getPlaylist(cmd, play, entry.variant ?? subpath, userLabel);
       if (typeof result === "string") {
         return h.response(result).type("application/vnd.apple.mpegurl");
       } else {
@@ -379,7 +397,7 @@ async function serveLivePlaylist(request: any, h: any, entry: NonNullable<Return
         }
         return h.response({ error: "Unable to fetch stream [Non Proxy]" }).code(400);
       } catch (err: any) {
-        logger.error(`Non-proxy error: ${err.message || err}`);
+        logger.error(`Non-proxy error: ${reasonOf(err)}`);
         return h.response({ error: "Stream fetch failed" }).code(500);
       }
     }
@@ -395,7 +413,7 @@ async function serveLivePlaylist(request: any, h: any, entry: NonNullable<Return
       }
       return h.response({ error: "Unable to fetch catchup stream" }).code(400);
     } catch (err) {
-      logger.error(`Catchup stream error: ${err}`);
+      logger.error(`Catchup stream error: ${reasonOf(err)}`);
       return h.response({ error: "Catchup stream fetch failed" }).code(500);
     }
   }
@@ -455,7 +473,7 @@ async function servePlayerSegment(request: any, h: any) {
         // Log the real error (may include the upstream host in a DNS/connection
         // failure message) but never forward err.message to the client — that's
         // exactly the kind of string that leaks the real portal address.
-        logger.error(`[Player] Xtream Segment fetch error: ${err.message || err}`);
+        logger.error(`[Player] Xtream Segment fetch error: ${reasonOf(err)}`);
         return h.response("Segment fetch failed").code(err.response?.status || 502);
       }
     }
@@ -479,12 +497,12 @@ async function servePlayerSegment(request: any, h: any) {
     if (!record || !record.segments.has(seqId)) {
       try {
         logger.info(
-          `Segment ${seqId} missing in cache for ${cmd}. Refreshing...`,
+          `Segment ${seqId} missing in cache (${hostLabel(cmd)}). Refreshing...`,
         );
         await populateCache(cmd);
         record = cache.get(cmd);
       } catch (err) {
-        logger.error(`Failed to refresh cache for ${cmd}: ${err}`);
+        logger.error(`Failed to refresh the segment list (${hostLabel(cmd)}): ${reasonOf(err)}`);
       }
     }
 
@@ -537,8 +555,6 @@ async function servePlayerSegment(request: any, h: any) {
         const isHttps = parsedUrl.protocol === "https:";
         const client = isHttps ? https : http;
 
-        const agent = isHttps ? httpsAgent : httpAgent;
-
         const headers: Record<string, string> = {};
 
         ["range", "accept", "accept-encoding"].forEach((header) => {
@@ -547,13 +563,14 @@ async function servePlayerSegment(request: any, h: any) {
           }
         });
 
-        const options: RequestOptions = {
+        const options: RequestOptions & { agents: { http: typeof relayAgents.httpAgent; https: typeof relayAgents.httpsAgent } } = {
           method: "GET",
           hostname: parsedUrl.hostname,
           port: parsedUrl.port || (isHttps ? "443" : "80"),
           path: parsedUrl.pathname + parsedUrl.search,
           headers,
-          agent,
+          // Per protocol, so a redirect from one to the other is checked too.
+          agents: { http: relayAgents.httpAgent, https: relayAgents.httpsAgent },
         };
 
         const req = client.request(options, (res) => {
@@ -607,7 +624,7 @@ async function servePlayerSegment(request: any, h: any) {
         });
 
         req.on("error", (err) => {
-          logger.error(`[Player] HTTP stream error: ${err}`);
+          logger.error(`[Player] HTTP stream error: ${reasonOf(err)}`);
           reject(new Error("Stream connection failed"));
         });
 
@@ -618,20 +635,18 @@ async function servePlayerSegment(request: any, h: any) {
         req.end();
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      logger.error(`[Player] Error fetching segment: ${message}`);
+      logger.error(`[Player] Error fetching segment: ${reasonOf(err)}`);
       return h
-        .response(`[Player] Error fetching segment: ${message}`)
+        .response(`[Player] Error fetching segment: ${publicReason(err)}`)
         .code(502);
     }
   } catch (err: any) {
-    logger.error({ err }, "[Player] Detailed Error");
-    logger.error(`[Player] Error fetching segment: ${err.message || err}`);
+    logger.error({ err }, "[Player] Error fetching segment");
 
     return h
       .response({
         error: "Internal Server Error",
-        details: err.message || "Unknown error occurred",
+        details: publicReason(err),
       })
       .code(500);
   }

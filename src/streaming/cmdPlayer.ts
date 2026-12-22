@@ -1,13 +1,14 @@
 import { stalkerApi } from "../providers/stalker";
 
 import { logger } from "../infra/logger";
+import { hostLabel, reasonOf } from "../infra/logSafe";
 
 const pendingCmds = new Map<string, Promise<string | null>>();
 
 export async function cmdPlayerV2(cmd: string, startTime?: number, endTime?: number): Promise<string | null> {
   const cacheKey = startTime && endTime ? `${cmd}_${startTime}_${endTime}` : cmd;
   if (pendingCmds.has(cacheKey)) {
-    logger.info(`[cmdPlayerV2] Deduping request for ${cacheKey}...`);
+    logger.info(`[cmdPlayerV2] Deduping a request for ${hostLabel(cmd)}...`);
     return pendingCmds.get(cacheKey)!;
   }
 
@@ -23,10 +24,10 @@ export async function cmdPlayerV2(cmd: string, startTime?: number, endTime?: num
           return response.js.cmd;
         }
         logger.warn(
-          `[cmdPlayerV2] Attempt ${attempts + 1} failed to resolve URL for ${cmd}. Retrying...`,
+          `[cmdPlayerV2] Attempt ${attempts + 1} got no address for ${hostLabel(cmd)}. Retrying...`,
         );
       } catch (err) {
-        logger.error(`[cmdPlayerV2] Error on attempt ${attempts + 1}: ${err}`);
+        logger.error(`[cmdPlayerV2] Error on attempt ${attempts + 1}: ${reasonOf(err)}`);
       }
       attempts++;
       if (attempts < maxAttempts) {
@@ -35,7 +36,7 @@ export async function cmdPlayerV2(cmd: string, startTime?: number, endTime?: num
     }
 
     logger.error(
-      `[cmdPlayerV2] Failed to resolve URL for ${cmd} after ${maxAttempts} attempts.`,
+      `[cmdPlayerV2] No address for ${hostLabel(cmd)} after ${maxAttempts} attempts.`,
     );
     return null;
   })();

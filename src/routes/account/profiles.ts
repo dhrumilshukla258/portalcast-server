@@ -1,4 +1,4 @@
-import { maskProfile, unmaskConfig } from "@/config/providerSecrets";
+import { copiedFrom, maskProfile, unmaskConfig } from "@/config/providerSecrets";
 import { ServerRoute } from "@hapi/hapi";
 import { logger } from "@/infra/logger";
 import { ConfigProfile } from "@/models/ConfigProfile";
@@ -81,11 +81,15 @@ export const profileRoutes: ServerRoute[] = [
             .code(409);
         }
 
+        // A copy of a profile, or a form seeded from the active one, sends the password
+        // placeholder: keep the password of the profile it came from.
+        const stored = (await ConfigProfile.findAll({ order: [["isActive", "DESC"]] })).map((p) => ({ active: p.isActive, config: p.config }));
+        const source = copiedFrom(payload.config, stored.map((p) => p.config)) ?? stored.find((p) => p.active)?.config;
+
         const profile = await saveProfileToDB({
           name: safeName,
           description: payload.description,
-          // A form seeded from the active profile sends the password placeholder: keep that password.
-          config: unmaskConfig(payload.config, (await ConfigProfile.findOne({ where: { isActive: true } }))?.config),
+          config: unmaskConfig(payload.config, source),
           isEnabled: payload.isEnabled,
         });
 
@@ -152,7 +156,7 @@ export const profileRoutes: ServerRoute[] = [
           socketService.broadcastConfigChange(hash);
         }
 
-        return profile;
+        return maskProfile(profile);
       } catch (error) {
         logger.error({ err: error }, "Error updating profile");
         return h.response({ error: "Failed to update profile" }).code(500);
@@ -219,7 +223,7 @@ export const profileRoutes: ServerRoute[] = [
 
         return {
           message: `Switched to profile "${profile.name}". Configuration reloaded.`,
-          profile,
+          profile: maskProfile(profile),
           hash
         };
       } catch (error: any) {

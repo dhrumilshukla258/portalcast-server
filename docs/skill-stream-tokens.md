@@ -61,11 +61,15 @@ if (!userLabel) {
 | `mapChannel()` | `stalkerV2.ts` | `channel.cmd` (real upstream cmd, both provider types) | `live` |
 | `/api/v2/movie-link` | `stalkerV2.ts` | `movieLink.js.cmd` from `getMovieLink`/`getSeriesLink` | `movie` / `series` |
 | `/api/v2/channel-link` | `stalkerV2.ts` | `channelLink.js.cmd` | `live` |
-| `/api/proxy`'s own m3u8 rewriter | `proxy.ts` | every segment/sub-playlist URL found in a rewritten playlist | inherited from parent (see below) |
+| `/api/proxy`'s own m3u8 rewriter | `proxy.ts`, through `relayLink`/`rewriteTag` (`src/streaming/playlistLinks.ts`) | every segment/sub-playlist URL found in a rewritten playlist, and every `URI="..."` in its tags (keys, init segments, audio) | inherited from parent (see below) |
+| Live playlists' tags and nested playlists | `live.ts`, `LiveStreamService.ts`, through the same `playlistLinks.ts` | the address in `URI="..."` (`data:` and DRM addresses stay as they are) | inherited |
+| The master playlist of an Xtream or M3U channel | `LiveStreamService.ts` | `cmd`, with the playlist's name in `variant` (never in the link: it can hold the provider's host or the account) | none |
 | `LiveStreamService.generateSignedUrl` | `LiveStreamService.ts` | `"cmd<_>seq"` segment resourceId | inherited |
 | `live.ts`'s own `generateSignedUrl` | `live.ts` | `"cmd<_>seq"` segment resourceId | inherited |
 
 **Segment/sub-playlist tokens must inherit the parent's *metadata*, not the whole parent object** — use `inheritTokenMeta(entry)` (StreamTokens.ts), which copies `{kind, label, category}` plus the broken-stream identity `{itemType, itemId, profileId, hideable, resolve, attemptId}` (see [[skill-stream-failures]]) and never `resource` (see Lessons).
+
+**`part`** (set by `relayLink`, never inherited) says a token is for a piece beside the stream: `"key"` and `"file"` (an init segment, a live part) are not tracked by `StreamTracker` or counted as playing, and a key is answered as `application/octet-stream` with `no-store`; `"playlist"` is a live channel's second playlist, whose entries keep the same link from one refresh to the next. **`variant`** (never inherited either) says which of a live channel's own playlists a `/live.m3u8` token plays; `allowedSubpath` still checks it against what the master lists. A `subpath=` in the query is only read for links from before 2026-12-22. Both are part of `mintOrReuseStreamToken`'s key.
 
 ---
 
@@ -96,6 +100,8 @@ Rule: **no route may return an upstream URL unsealed.** New catalog routes get t
 
 Poster/logo relay to the active portal (`src/routes/stalkerV2/`) — the one route left unauthenticated, since `<img src>` can't attach a Bearer header or a token either. Originally it forwarded the `slug` path param straight into `http(s)://{portalHost}:{portalPort}/{slug}` with **no restriction**, which made it a general unauthenticated GET relay to the portal's entire HTTP surface (any path, any query string) — not actually pinned to images at all. Fixed by rejecting `..`/`?`/`#` in the path and requiring a real image extension (`png|jpe?g|webp|gif|svg|bmp|ico`). Deliberately *not* token-gated like everything else — posters are low-sensitivity (no credentials/streams exposed) and `<img>` tags can't carry a token without JS-mediated fetch+blob-URL plumbing, which was judged not worth it for this asset class (same tradeoff Netflix/Jellyfin make for poster art).
 
+An image that is refused, missing or unreachable is a 404 kept for a few minutes, on this route and on `/api/images/proxy`, and never a security event: the address came from the provider's lists, not from the viewer. Only a bad signature on `/api/images/proxy` counts toward a ban. A channel logo the relays are bound to refuse is sent empty (`isUnservable`, `src/infra/imageFetch.ts`).
+
 ---
 
 ## `StreamTracker` — live "who's watching" (`src/services/StreamTracker.ts`)
@@ -121,7 +127,7 @@ keyed by `${type}:${ip}:${resource}`, refreshing `lastSeen`. A session is swept 
 
 ## Lessons (real bugs hit while building this — read before touching `meta`)
 
-1. **Resource-overwrite via bad `meta` spread.** `proxy.ts`'s m3u8 rewriter once passed the *entire resolved parent token* as `meta` to `mintStreamToken`/`getProxiedUrl` when minting tokens for segments/sub-playlists. Because `meta` was spread *after* the explicit `resource` param at the time, this silently overwrote every segment's real URL with the parent playlist's URL — every segment request re-fetched the playlist instead of video data. Symptom: playback started, then stopped almost immediately; server log showed the identical upstream URL fetched twice in a row. Fixed two ways: (a) always extract just `{kind, label, category}` before passing as `meta`, never the whole entry; (b) reordered `mintStreamToken`'s object literal so explicit params win regardless of what `meta` contains, as defense in depth.
+1. **Resource-overwrite via bad `meta` spread.** `proxy.ts`'s m3u8 rewriter once passed the *entire resolved parent token* as `meta` to `mintStreamToken` when minting tokens for segments/sub-playlists. Because `meta` was spread *after* the explicit `resource` param at the time, this silently overwrote every segment's real URL with the parent playlist's URL — every segment request re-fetched the playlist instead of video data. Symptom: playback started, then stopped almost immediately; server log showed the identical upstream URL fetched twice in a row. Fixed two ways: (a) always extract just `{kind, label, category}` before passing as `meta`, never the whole entry; (b) reordered `mintStreamToken`'s object literal so explicit params win regardless of what `meta` contains, as defense in depth.
 
 2. **Resolved file ≠ real title.** For Stalker portals, `getMovies({movieId, seasonId, episodeId})` / `getMovieLink()` return a *file/quality variant* object whose own `name` is often just a quality/language descriptor (e.g. `"Hindi / Excellent quality (1080)"`), not the actual movie/episode title. Building the tracker `label` from that variant's `.title`/`.name` shows garbage in the admin view. The frontend must pass the *real* title explicitly (from the series/episode/movie card, not the resolved playable file) via `resolveStreamUrl`'s `displayOverride` param — see [[skill-video-playback]] in portalcast-webui.
 
@@ -138,6 +144,7 @@ keyed by `${type}:${ip}:${resource}`, refreshing `lastSeen`. A session is swept 
 - `src/services/StreamTokens.ts` — mint/resolve primitive
 - `src/services/StreamTracker.ts` — live session tracking
 - `src/routes/streaming/proxy.ts` — `/api/proxy`, `/api/proxy/stream`, the m3u8 rewriter
+- `src/streaming/playlistLinks.ts` — the addresses inside a playlist as links on this server (`relayLink`, `rewriteTag`)
 - `src/routes/streaming/portalProxy.ts` — `/portal/proxy`
 - `src/routes/streaming/live.ts` — `/live.m3u8`, `/player/{token}`
 - `src/services/LiveStreamService.ts` — Xtream-provider live HLS proxying

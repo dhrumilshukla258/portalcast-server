@@ -19,6 +19,8 @@ import { XtreamCache } from "@/models/XtreamCache";
 import { ContentOverride } from "@/models/ContentOverride";
 import { warmVodCache, warmSeriesCache, warmSeriesInfoCache, cleanupGenres, catchupScan, xtreamCache, getOrRefreshVodStreams, getOrRefreshSeriesList } from "@/services/xtreamCache";
 import { logger } from "@/infra/logger";
+import { publicReason, reasonOf } from "@/infra/logSafe";
+import { relayAgents } from "@/infra/upstreamGuard";
 import { authCheck } from "@/auth/jwt";
 import { mintStreamToken, proxyUrlFor, streamTokenFromRequest } from "@/services/StreamTokens";
 import {
@@ -158,6 +160,7 @@ export const downloadRoutes: ServerRoute[] = [
               
               // Validate that get_download_link.php doesn't return 404
               const validateRes = await axios({
+                ...relayAgents,
                 method: "get",
                 url: resolvedUrl,
                 headers: config.headers,
@@ -182,6 +185,7 @@ export const downloadRoutes: ServerRoute[] = [
                   }
 
                   const response = await axios({
+                    ...relayAgents,
                     method: "get",
                     url: resolvedUrl,
                     headers: config.headers,
@@ -248,6 +252,7 @@ export const downloadRoutes: ServerRoute[] = [
               } else {
                 // Otherwise stream the play link direct file
                 const response = await axios({
+                  ...relayAgents,
                   method: "get",
                   url: playUrl,
                   headers: config.headers,
@@ -294,6 +299,7 @@ export const downloadRoutes: ServerRoute[] = [
               }
 
               const response = await axios({
+                ...relayAgents,
                 method: "get",
                 url: playUrl,
                 headers: directHeaders,
@@ -358,6 +364,7 @@ export const downloadRoutes: ServerRoute[] = [
         }
 
         const response = await axios({
+          ...relayAgents,
           method: "get",
           url: targetUrl,
           headers: headers,
@@ -387,8 +394,8 @@ export const downloadRoutes: ServerRoute[] = [
         proxyResponse.code(response.status);
         return proxyResponse;
       } catch (error: any) {
-        logger.error("Download proxy error: " + (error?.message ?? error));
-        return h.response({ error: "Failed to proxy download", detail: error?.message ?? String(error) }).code(500);
+        logger.error(`Download proxy error: ${reasonOf(error)}`);
+        return h.response({ error: "Failed to proxy download", detail: publicReason(error) }).code(500);
       }
     },
   },

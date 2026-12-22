@@ -9,6 +9,8 @@ import { ContentCache } from "@/models/ContentCache";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { contentKey } from "@/content/overrides";
 import { logger } from "@/infra/logger";
+import { hostOf } from "@/infra/logSafe";
+import { relayAgents } from "@/infra/upstreamGuard";
 import type { StreamTokenMeta } from "@/services/StreamTokens";
 
 // "Broken stream" tracking — titles the portal still LISTS but whose stream is
@@ -59,13 +61,6 @@ function attemptKeyFor(meta: StreamTokenMeta, tokenId?: string): string {
 /** Upstream said the file does not exist (as opposed to "busy", "error" or no answer). */
 export function isDefinitiveFailure(status: number | null): boolean {
   return status === 404 || status === 410;
-}
-
-export function hostOf(url?: string | null): string | null {
-  if (!url) return null;
-  const m = String(url).match(/https?:\/\/[^\s"']+/);
-  if (!m) return null;
-  try { return new URL(m[0]).host; } catch { return null; }
 }
 
 // Error strings can embed the upstream URL (DNS/connection errors) — strip
@@ -284,6 +279,7 @@ const PROBE_HEADERS = { "User-Agent": "VLC/3.0.16 LibVLC/3.0.16", Accept: "*/*" 
 // variant/segment (up to 2 levels) so "playlist OK but segments dead" fails.
 async function probeUrl(url: string, depth = 0): Promise<{ ok: boolean; status: number | null; error?: string }> {
   const res = await axios.get(url, {
+    ...relayAgents,
     responseType: "stream",
     headers: { ...PROBE_HEADERS, Range: "bytes=0-4095" },
     timeout: PROBE_TIMEOUT_MS,

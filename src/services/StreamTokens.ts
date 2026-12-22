@@ -37,6 +37,14 @@ export interface StreamTokenMeta {
   // sub-playlist/segment token, so player retries within ONE attempt — and
   // failures on any of its segments — count once.
   attemptId?: string;
+  // What of a playlist this token is for, when it is not the stream itself
+  // (streaming/playlistLinks.ts): "key" and "file" (an init segment, a live part) are not
+  // tracked as a stream or counted as playing; "playlist" is a live channel's second playlist,
+  // whose own entries keep their links between refreshes. Never inherited.
+  part?: "playlist" | "key" | "file";
+  // Live only (services/LiveStreamService.ts): which of the channel's own playlists this token
+  // plays, as the provider's master lists it. Never inherited.
+  variant?: string;
 }
 
 // The metadata a child token (segment, sub-playlist, redirect hand-off)
@@ -78,8 +86,8 @@ const tokens = new Map<string, StreamTokenEntry>();
 // outlive the token they point at.
 const reuseIndex = new Map<string, { token: string; lastSeen: number }>();
 
-function reuseKey(resource: string, userLabel: string): string {
-  return `${resource}\u0000${userLabel}`;
+function reuseKey(resource: string, userLabel: string, meta?: StreamTokenMeta): string {
+  return [resource, userLabel, meta?.part ?? "", meta?.variant ?? ""].join("\u0000");
 }
 
 setInterval(() => {
@@ -116,7 +124,7 @@ export function mintStreamToken(resource: string, userLabel: string, referer?: s
 // this only skips generating a *redundant* token for something already
 // validly minted.
 export function mintOrReuseStreamToken(resource: string, userLabel: string, referer?: string, meta?: StreamTokenMeta): string {
-  const key = reuseKey(resource, userLabel);
+  const key = reuseKey(resource, userLabel, meta);
   const existing = reuseIndex.get(key);
   if (existing) {
     const entry = tokens.get(existing.token);

@@ -3,6 +3,8 @@ import http from "http";
 import https from "https";
 import { initialConfig, directLinks } from "@/config/server";
 import { logger } from "@/infra/logger";
+import { hostLabel, reasonOf } from "@/infra/logSafe";
+import { relayAgents } from "@/infra/upstreamGuard";
 import { streamTokenFromRequest } from "@/services/StreamTokens";
 import { streamTracker } from "@/services/StreamTracker";
 
@@ -34,6 +36,7 @@ export const portalProxy: ServerRoute[] = [
           decodedUrl,
           {
             headers,
+            agent: client === https ? relayAgents.httpsAgent : relayAgents.httpAgent,
           },
           (upstreamRes) => {
             const response = h.response(upstreamRes);
@@ -62,7 +65,7 @@ export const portalProxy: ServerRoute[] = [
         );
 
         upstreamReq.on("error", (err) => {
-          logger.error({ err }, "Proxy error");
+          logger.error(`[/portal/proxy] ${hostLabel(decodedUrl)} failed: ${reasonOf(err)}`);
           reject(h.response("Proxy failed").code(500));
         });
       });

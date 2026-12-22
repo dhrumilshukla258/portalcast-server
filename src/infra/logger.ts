@@ -1,5 +1,6 @@
 import pino from "pino";
 import pretty from "pino-pretty";
+import { loggable } from "@/infra/logSafe";
 
 let broadcastLogFn:
   | ((level: string, message: string, timestamp: string) => void)
@@ -23,6 +24,9 @@ const pinoLogger = pino(
   }),
 );
 
+// The admin page shows one line per entry, without the stack.
+const inline = (value: unknown) => JSON.stringify(value, (key, v) => (key === "stack" ? undefined : v));
+
 const logToSocket = (level: string, args: any[]) => {
   try {
     if (!broadcastLogFn) return;
@@ -33,9 +37,9 @@ const logToSocket = (level: string, args: any[]) => {
         message = args.join(" ");
       } else if (typeof args[0] === "object" && args[0] !== null) {
         if (args.length > 1 && typeof args[1] === "string") {
-          message = args[1] + " " + JSON.stringify(args[0]);
+          message = args[1] + " " + inline(args[0]);
         } else {
-          message = JSON.stringify(args[0]);
+          message = inline(args[0]);
         }
       } else {
         message = String(args[0]);
@@ -53,7 +57,8 @@ export const logger = new Proxy(pinoLogger, {
     ) {
       const original = target[prop as keyof typeof target];
       if (typeof original === "function") {
-        return (...args: any[]) => {
+        return (...raw: any[]) => {
+          const args = raw.map(loggable);
           const result = (original as Function).apply(target, args);
 
           logToSocket(prop, args);
