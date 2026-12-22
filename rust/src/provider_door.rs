@@ -73,6 +73,7 @@ pub enum Answer {
     /// The provider cannot be reached (streaming/providerDown.ts isProviderDown).
     Down,
     /// It failed another way; the HTTP status when there was one. Also when Node did not answer.
+    #[allow(dead_code)] // the status; nothing asks for it yet, Node logs it
     Failed(Option<u16>),
 }
 
