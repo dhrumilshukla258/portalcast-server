@@ -190,7 +190,7 @@ impl Core {
     /// Its result was last made at `made`, before this start: the next one is due a period after that. A server
     /// restarted more often than that would else never make it again (jobs.ts firstDueFor).
     fn made_before(&mut self, name: &str, made: i64, now: i64) {
-        let Some(i) = self.index(name) else { return };
+        let Some(i) = Self::index(name) else { return };
         if let Some(period) = DEFS[i].every_ms {
             let due = self.state[i].next_due.min(made.saturating_add(period));
             self.state[i].next_due = due.max(now + AFTER_START_MS);
@@ -597,7 +597,7 @@ impl Jobs {
         if self.env.imdb_here && (self.env.plan)().imdb_matching && !dir.join("imdb.db").exists() {
             let now = crate::time::now_ms() as i64;
             let mut core = self.core();
-            let state = core.index("imdb-titles").map(|i| &core.state[i]);
+            let state = Core::index("imdb-titles").map(|i| &core.state[i]);
             let failed_at = state
                 .filter(|state| state.last_error.is_some())
                 .and_then(|state| state.last_end);
