@@ -23,8 +23,6 @@ const DAY_MS: i64 = 86_400_000;
 /// The index's type code of a series (homeThemes.ts TYPE_SERIES).
 const TYPE_SERIES: u8 = 2;
 /// How long the Netflix and the TMDB lists are used before a fetch (homeCharts.ts).
-pub const NETFLIX_TTL_MS: f64 = 24.0 * 3_600_000.0;
-pub const TMDB_TTL_MS: f64 = 12.0 * 3_600_000.0;
 
 // ── the generator ───────────────────────────────────────────────────────────────────────
 
@@ -428,26 +426,16 @@ pub fn viewer_countries(
 /// missing or past its TTL: Node answers and fetches it again.
 pub fn charts_for(online: &Online, countries: &[String], now_ms: u64) -> Option<Vec<ChartList>> {
     let now = now_ms as f64;
-    let (netflix_at, netflix) = online.netflix.as_ref()?;
-    if now - netflix_at >= NETFLIX_TTL_MS {
-        return None;
-    }
-    let (air_at, air) = online.on_air.as_ref()?;
-    if now - air_at >= TMDB_TTL_MS {
-        return None;
-    }
+    let netflix = online.netflix(now)?;
+    let air = online.on_air(now)?;
     let mut out: Vec<ChartList> = Vec::new();
     for c in countries {
         if let Some(list) = netflix.get(c).filter(|l| !l.names.is_empty()) {
             out.push(list.clone());
         }
-        let (at, lists) = online.countries.get(c)?;
-        if now - at >= TMDB_TTL_MS {
-            return None;
-        }
-        out.extend(lists.iter().cloned());
+        out.extend(online.country_lists(c, now)?.iter().cloned());
     }
-    out.extend(air.iter().cloned());
+    out.extend(air.cloned());
     Some(out)
 }
 

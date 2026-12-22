@@ -71,7 +71,7 @@ pub struct Facts {
     pub provider_added: Vec<f64>,
     pub provider_latest: Vec<f64>,
     /// "type:tmdbId" -> rank, sorted by key (`tmdb_key`).
-    by_tmdb: Vec<(u64, u32)>,
+    pub(crate) by_tmdb: Vec<(u64, u32)>,
     /// Titles first seen after this are "new".
     pub new_since: f64,
 }
@@ -486,10 +486,6 @@ impl Facts {
 
     pub fn len(&self) -> usize {
         self.year.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.year.is_empty()
     }
 
     /// The rank of a TMDB title ("movie:603").

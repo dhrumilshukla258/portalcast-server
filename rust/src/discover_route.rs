@@ -460,7 +460,9 @@ impl Discover {
             facts: facts.map(Arc::new),
             from,
         });
-        let bytes = index.as_ref().map(|i| i.index.bytes());
+        let bytes = index
+            .as_ref()
+            .map(|i| i.index.bytes() + i.facts.as_ref().map_or(0, |f| f.bytes()));
         *self.index.write().unwrap_or_else(PoisonError::into_inner) = index;
         bytes
     }

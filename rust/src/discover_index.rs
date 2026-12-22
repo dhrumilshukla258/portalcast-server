@@ -639,10 +639,6 @@ impl DiscoverIndex {
         self.kind.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.kind.is_empty()
-    }
-
     /// The id at a rank (0 = newest enriched).
     pub fn id_at(&self, rank: usize) -> &str {
         self.ids.strings.get(rank)
@@ -664,7 +660,8 @@ impl DiscoverIndex {
         }]
     }
 
-    pub fn category_counts(&self) -> &HashMap<String, u32> {
+    #[cfg(test)]
+    fn category_counts(&self) -> &HashMap<String, u32> {
         &self.category_counts
     }
 
@@ -911,15 +908,6 @@ impl DiscoverIndex {
     /// A language of `lang_at`.
     pub fn lang_name(&self, lang: u16) -> &str {
         self.langs.get(usize::from(lang)).map_or("", String::as_str)
-    }
-
-    /// The genres of a rank, in the order the index holds them (home.ts `genresAt`).
-    pub fn genres_at(&self, rank: u32) -> Vec<&str> {
-        let genres = self.tag(TagKind::Genre);
-        (0..genres.names.len())
-            .filter(|&i| genres.list(i).binary_search(&rank).is_ok())
-            .map(|i| genres.names[i].as_str())
-            .collect()
     }
 }
 
