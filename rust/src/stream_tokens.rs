@@ -1295,7 +1295,7 @@ mod tests {
         assert_eq!(verdict["entry"]["label"], "Ça ✓");
         assert_eq!(verdict["entry"]["firstIp"], "203.0.113.1");
         assert!(header(HEADERS_MAX).is_none(), "no room: Node asks");
-        let long = format!("{query}&pad={}", "x".repeat(HEADERS_MAX - 500));
+        let long = format!("{query}&pad={}", "x".repeat(HEADERS_MAX - 100));
         let long = line("/api/proxy", Some(&long));
         let header = tokens.header_for_node(&long, &front, "203.0.113.1", 100, 1000);
         assert!(header.is_none(), "the target counts too");
