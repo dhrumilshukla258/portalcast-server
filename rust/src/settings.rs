@@ -62,7 +62,7 @@ const fn flag(key: &'static str, default: bool) -> Def {
     }
 }
 
-fn defs() -> [Def; 22] {
+fn defs() -> [Def; 23] {
     [
         Def {
             key: "trustedProxies",
@@ -103,6 +103,13 @@ fn defs() -> [Def; 22] {
         text("imageCacheFolder", None),
         number("apiRetries", Some("API_RETRIES"), 3.0),
         number("apiTimeoutMs", Some("API_TIMEOUT"), 5000.0),
+        Def {
+            key: "allowDirectStreams",
+            env: Some("ALLOW_DIRECT_STREAMS"),
+            kind: Kind::Bool,
+            default: Value::Bool(false),
+            env_wins: false,
+        },
         Def {
             key: "homeNetworkStreams",
             env: Some("HOME_NETWORK_STREAMS"),

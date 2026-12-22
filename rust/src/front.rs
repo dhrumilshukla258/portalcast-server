@@ -102,7 +102,9 @@ struct State {
     /// Posters, logos and other pictures (image_relay.rs).
     images: Arc<crate::image_relay::Images>,
     /// Films, episodes and parts of streams (stream_relay.rs); None: left to Node.
-    relays: Option<crate::stream_relay::Relays>,
+    relays: Option<Arc<crate::stream_relay::Relays>>,
+    /// Live channels (live.rs), by way of the relays; None: left to Node.
+    live: Option<crate::live::Live>,
     /// The Live TV list (channel_list.rs); None: left to Node.
     channels: Option<Arc<crate::channel_list::Channels>>,
     /// What the relays report to Node (stream_events.rs).
@@ -237,9 +239,13 @@ async fn serve() -> ExitCode {
         tokio::spawn(crate::stream_events::tell_node(events.clone(), call));
     }
     // Name lookups of their own: logos on dead hosts must not hold up a stream.
-    let relays = (!left_to_node("relays"))
-        .then(|| crate::stream_relay::Relays::new(Arc::default(), !left_to_node("playlists")));
-    tell_outbound(calls.clone(), images.clone());
+    let relays = (!left_to_node("relays")).then(|| {
+        Arc::new(crate::stream_relay::Relays::new(
+            Arc::default(),
+            !left_to_node("playlists"),
+        ))
+    });
+    tell_outbound(calls.clone(), images.clone(), relays.clone());
     let state = Arc::new(State {
         upstream,
         token: token_value,
@@ -260,6 +266,7 @@ async fn serve() -> ExitCode {
         tokens: tokens.clone(),
         calls,
         images,
+        live: (relays.is_some() && !left_to_node("live")).then(crate::live::Live::default),
         relays,
         channels: (!left_to_node("channels")).then(|| {
             Arc::new(crate::channel_list::Channels::new(
@@ -487,6 +494,16 @@ impl NodeCalls {
         message: serde_json::Value,
         limit: Duration,
     ) -> Result<(), String> {
+        self.ask(path, message, limit).await.map(|_| ())
+    }
+
+    /// The same, with what Node answered.
+    async fn ask(
+        &self,
+        path: &str,
+        message: serde_json::Value,
+        limit: Duration,
+    ) -> Result<serde_json::Value, String> {
         let text = message.to_string();
         let request = Request::post(path)
             .header(header::HOST, "localhost")
@@ -500,14 +517,20 @@ impl NodeCalls {
                     .boxed_unsync(),
             )
             .map_err(|e| e.to_string())?;
-        let response = tokio::time::timeout(limit, send(&self.upstream, request))
+        let answered = async {
+            let response = send(&self.upstream, request)
+                .await
+                .map_err(|e| e.to_string())?;
+            if response.status() != StatusCode::OK {
+                return Err(response.status().to_string());
+            }
+            let body = http_body_util::Limited::new(response.into_body(), 1024 * 1024);
+            let bytes = body.collect().await.map_err(|e| e.to_string())?.to_bytes();
+            serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+        };
+        tokio::time::timeout(limit, answered)
             .await
             .map_err(|_| "no answer in time".to_string())?
-            .map_err(|e| e.to_string())?;
-        match response.status() {
-            StatusCode::OK => Ok(()),
-            status => Err(status.to_string()),
-        }
     }
 }
 
@@ -533,13 +556,18 @@ fn left_to_node(area: &str) -> bool {
 /// The images kept in memory and being sent, together.
 const IMAGES_IN_MEMORY: usize = 64 * 1024 * 1024;
 
-/// What the images asked of the provider and TMDB, for Node's counts and its portal check
+/// What images and streams asked of the provider and others, for Node's counts and its portal check
 /// (services/outboundTraffic.ts).
-fn tell_outbound(calls: NodeCalls, images: Arc<crate::image_relay::Images>) {
+fn tell_outbound(
+    calls: NodeCalls,
+    images: Arc<crate::image_relay::Images>,
+    relays: Option<Arc<crate::stream_relay::Relays>>,
+) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(10)).await;
-            if let Some(message) = images.outbound() {
+            let streams = relays.as_ref().and_then(|r| r.outbound());
+            for message in images.outbound().into_iter().chain(streams) {
                 let limit = Duration::from_secs(5);
                 let _ = calls.call("/__front/outbound", message, limit).await;
             }
@@ -981,20 +1009,26 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             Err(reason) => state.counts.left("images", reason),
         }
     }
+    let (method, path) = (&parts.method, parts.uri.path());
+    let live = state
+        .live
+        .as_ref()
+        .filter(|_| crate::live::is_asked(method, path));
     if let (Some(relays), Some(seen)) = (&state.relays, &seen)
         && gate == Gate::Pass
         && matches!(access, Some(Decision::Open))
-        && crate::stream_relay::is_asked(&parts.method, parts.uri.path())
+        && (live.is_some() || crate::stream_relay::is_asked(method, path))
     {
+        let route = if live.is_some() { "live" } else { "relays" };
         let started = std::time::Instant::now();
-        // It writes its own access line, when the stream ends.
-        match relay_answer(&parts, state, relays, peer, seen).await {
+        // They write their own access line, when the stream ends.
+        match relay_answer(&parts, state, relays, live, peer, seen).await {
             Ok(response) => {
                 let took = started.elapsed().as_millis();
-                state.counts.answered("relays", took);
+                state.counts.answered(route, took);
                 return response;
             }
-            Err(reason) => state.counts.left("relays", reason),
+            Err(reason) => state.counts.left(route, reason),
         }
     }
     if let (Some(channels), Some(Decision::Allowed { user }), Some(seen)) =
@@ -1177,11 +1211,12 @@ fn open_stamp(
     Ok(stamp.for_viewer(user.map(|id| id.to_string()).as_deref()))
 }
 
-/// A stream passed on from the provider (stream_relay.rs). Err: why it is left to Node.
+/// A stream passed on from the provider (stream_relay.rs), or with `live` a channel (live.rs). Err: why it is left to Node.
 async fn relay_answer(
     parts: &hyper::http::request::Parts,
     state: &State,
     relays: &crate::stream_relay::Relays,
+    live: Option<&crate::live::Live>,
     peer: IpAddr,
     seen: &Seen,
 ) -> Result<Response<Body>, &'static str> {
@@ -1205,7 +1240,8 @@ async fn relay_answer(
         peer: &peer,
         ip: &seen.ip,
         agent: seen.agent.as_deref(),
-        stamp: Some(&stamp),
+        // The live routes are no /api routes.
+        stamp: live.is_none().then_some(&stamp),
         facts: &facts,
         direct_links: !is_portal,
         home_network: settings.flag("homeNetworkStreams"),
@@ -1215,7 +1251,13 @@ async fn relay_answer(
         events: &state.events,
         access_log: &state.access_log,
     };
-    let answered = relays.answer(&ctx).await?;
+    let answered = match live {
+        None => relays.answer(&ctx).await?,
+        Some(live) => {
+            let direct = settings.flag("allowDirectStreams");
+            live.answer(relays, &ctx, direct).await?
+        }
+    };
     if let Some(event) = answered.event {
         state.security.record(event);
     }

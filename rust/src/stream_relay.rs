@@ -33,8 +33,8 @@ use crate::upstream::{Ask, Facts, Failed, Got, Limits, Reach, Resolver, Upstream
 use http_body_util::BodyExt;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Response, StatusCode};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use url::Url;
 
@@ -128,6 +128,17 @@ pub struct Ctx<'a> {
     pub access_log: &'a Arc<AccessLog>,
 }
 
+impl Ctx<'_> {
+    /// `timeout` as axios reads it: 0 is no limit.
+    pub(crate) fn limit(&self) -> Duration {
+        if self.timeout.is_zero() {
+            VIDEO.first_byte
+        } else {
+            self.timeout
+        }
+    }
+}
+
 pub struct Answered {
     /// Logs itself when it has been sent.
     pub response: Response<Body>,
@@ -142,6 +153,7 @@ pub struct Relays {
     /// Playlists are rewritten here too (else only bytes are relayed).
     playlists: bool,
     odd: Mutex<HashMap<String, Odd>>,
+    asked: Mutex<Outbound>,
     /// The first wait before a retry.
     pub(crate) pace: Duration,
 }
@@ -151,6 +163,18 @@ struct Odd {
     since: Instant,
     /// Else it takes a second time: one answer that is not HTTP may be an accident.
     is_sure: bool,
+}
+
+/// Requests made since Node was last told (services/outboundTraffic.ts, RequestMetrics.ts).
+#[derive(Default)]
+struct Outbound {
+    /// To the portal's own host, and to others.
+    portal: u64,
+    other: u64,
+    /// When the portal last answered (0: not since).
+    portal_answered: u64,
+    /// For a live channel, by whether there was an answer and its status.
+    live: BTreeMap<(bool, Option<u16>), u64>,
 }
 
 /// Whether a request is for one of the two routes; `answer` may still leave it.
@@ -301,13 +325,49 @@ impl Relays {
             direct,
             playlists,
             odd: Mutex::default(),
+            asked: Mutex::default(),
             pace: Duration::from_secs(1),
         }
     }
 
-    /// The answer to a request `is_asked` knows, or why it is left to Node (left_to_node.rs).
-    pub async fn answer(&self, ctx: &Ctx<'_>) -> Result<Answered, &'static str> {
-        let started = Instant::now();
+    /// For Node's `POST /__front/outbound`: `{counts: {<kind>: n}, portalAnsweredAt: ms | null, live:
+    /// [{ok, status: n | null, n}]}` since the last call; None when nothing was asked.
+    pub fn outbound(&self) -> Option<serde_json::Value> {
+        let asked = std::mem::take(&mut *self.outbound_so_far());
+        if asked.portal + asked.other == 0 {
+            return None;
+        }
+        let mut counts = serde_json::Map::new();
+        for (kind, count) in [
+            ("portal other", asked.portal),
+            ("stream or other", asked.other),
+        ] {
+            if count > 0 {
+                counts.insert(kind.into(), count.into());
+            }
+        }
+        let live = asked
+            .live
+            .iter()
+            .map(|((ok, status), n)| serde_json::json!({ "ok": ok, "status": status, "n": n }));
+        Some(serde_json::json!({
+            "counts": counts,
+            "portalAnsweredAt": (asked.portal_answered > 0).then_some(asked.portal_answered),
+            "live": live.collect::<Vec<_>>(),
+        }))
+    }
+
+    fn outbound_so_far(&self) -> MutexGuard<'_, Outbound> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A request for a live channel's playlist or segment ended (RequestMetrics.ts).
+    pub(crate) fn count_live(&self, ok: bool, status: Option<u16>) {
+        *self.outbound_so_far().live.entry((ok, status)).or_default() += 1;
+    }
+
+    /// Whether requests of this form can be answered here at all, before their token is looked at.
+    pub(crate) fn takes(&self, ctx: &Ctx<'_>) -> Result<(), &'static str> {
         let headers = ctx.request.headers;
         if !self.direct || !ctx.facts.direct {
             return Err("proxy");
@@ -322,6 +382,28 @@ impl Relays {
         if !hapi_bytes::is_readable(headers) {
             return Err("headers");
         }
+        Ok(())
+    }
+
+    /// The address a token stands for, when it is one that is asked for here.
+    pub(crate) fn address_of(&self, resource: &str) -> Result<Url, &'static str> {
+        let url = plain(Url::parse(resource).map_err(|_| "command")?);
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err("command");
+        }
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err("account");
+        }
+        if self.is_odd(&url) {
+            return Err("odd_host");
+        }
+        Ok(url)
+    }
+
+    /// The answer to a request `is_asked` knows, or why it is left to Node (left_to_node.rs).
+    pub async fn answer(&self, ctx: &Ctx<'_>) -> Result<Answered, &'static str> {
+        let started = Instant::now();
+        self.takes(ctx)?;
         let line = RequestLine {
             method: ctx.request.method,
             path: ctx.path,
@@ -340,16 +422,7 @@ impl Relays {
                 });
             }
         };
-        let url = plain(Url::parse(&entry.resource).map_err(|_| "command")?);
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err("command");
-        }
-        if !url.username().is_empty() || url.password().is_some() {
-            return Err("account");
-        }
-        if self.is_odd(&url) {
-            return Err("odd_host");
-        }
+        let url = self.address_of(&entry.resource)?;
         let is_stream = ctx.path == "/api/proxy/stream";
         let play = Play {
             ctx,
@@ -415,43 +488,8 @@ impl Relays {
             }
         };
         let status = got.status;
-        let has_body = !matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED);
         let is_error = status.as_u16() >= 400;
-        let is_packed = has_body && is_packed(&got.headers);
-        let odd = if is_packed && !is_error {
-            Some("encoding")
-        } else if got.headers.contains_key(header::TRANSFER_ENCODING)
-            && got.headers.contains_key(header::CONTENT_LENGTH)
-        {
-            Some("http") // Node refuses such an answer.
-        } else {
-            None
-        };
-        if let Some(why) = odd {
-            // An error page says nothing about the host's files.
-            if status.is_success() {
-                self.leave(play, why);
-            }
-            return Err(why);
-        }
-        self.reads_well(&play.url);
-        let mut headers = kept(&got.headers, part);
-        let payload = if is_packed {
-            // An error page no player shows: without it, rather than ask a provider that refuses again.
-            for name in [header::CONTENT_ENCODING, header::CONTENT_LENGTH] {
-                headers.remove(name);
-            }
-            drop(got.body);
-            Payload::Stream(crate::body::empty())
-        } else {
-            Payload::Stream(got.body.boxed_unsync())
-        };
-        let made = Made {
-            status,
-            fixed: true,
-            headers,
-            payload,
-        };
+        let made = self.pass_on(&play.url, got, part)?;
         let response = hapi_bytes::send(&ctx.request, ctx.stamp, made).await?;
         // Before the body: that it plays, or fails, is known by now.
         if is_error {
@@ -467,8 +505,83 @@ impl Relays {
         Ok(play.logged(response))
     }
 
+    /// The provider's answer as it goes on to the app; `url`: what was asked first.
+    pub(crate) fn pass_on(
+        &self,
+        url: &Url,
+        got: Got,
+        part: Option<Part>,
+    ) -> Result<Made, &'static str> {
+        let status = got.status;
+        let has_body = !matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED);
+        let is_error = status.as_u16() >= 400;
+        let is_packed = has_body && is_packed(&got.headers);
+        let odd = if is_packed && !is_error {
+            Some("encoding")
+        } else if got.headers.contains_key(header::TRANSFER_ENCODING)
+            && got.headers.contains_key(header::CONTENT_LENGTH)
+        {
+            Some("http") // Node refuses such an answer.
+        } else {
+            None
+        };
+        if let Some(why) = odd {
+            // An error page says nothing about the host's files.
+            if status.is_success() {
+                self.leave_host(url, why);
+            }
+            return Err(why);
+        }
+        self.reads_well(url);
+        let mut headers = kept(&got.headers, part);
+        let payload = if is_packed {
+            // An error page no player shows: without it, rather than ask a provider that refuses again.
+            for name in [header::CONTENT_ENCODING, header::CONTENT_LENGTH] {
+                headers.remove(name);
+            }
+            drop(got.body);
+            Payload::Stream(crate::body::empty())
+        } else {
+            Payload::Stream(got.body.boxed_unsync())
+        };
+        Ok(Made {
+            status,
+            fixed: true,
+            headers,
+            payload,
+        })
+    }
+
     /// The answer at the end of the redirects, and its address. `first_byte` is for each hop.
     pub(crate) async fn follow(
+        &self,
+        ctx: &Ctx<'_>,
+        method: Method,
+        url: &Url,
+        headers: &HeaderMap,
+        first_byte: Duration,
+    ) -> Result<(Got, Url), Lost> {
+        let portal = Url::parse(&ctx.facts.base).ok();
+        let is_portal = portal.is_some_and(|portal| portal.host() == url.host());
+        {
+            let mut asked = self.outbound_so_far();
+            let count = if is_portal {
+                &mut asked.portal
+            } else {
+                &mut asked.other
+            };
+            *count += 1;
+        }
+        let found = self
+            .follow_from(ctx, method, url, headers, first_byte)
+            .await;
+        if is_portal && found.is_ok() {
+            self.outbound_so_far().portal_answered = now_ms();
+        }
+        found
+    }
+
+    async fn follow_from(
         &self,
         ctx: &Ctx<'_>,
         method: Method,
@@ -525,7 +638,7 @@ impl Relays {
         self.leave_host(&play.url, why);
     }
 
-    fn leave_host(&self, url: &Url, why: &'static str) {
+    pub(crate) fn leave_host(&self, url: &Url, why: &'static str) {
         if matches!(why, "busy" | "address") {
             return;
         }
@@ -614,7 +727,7 @@ impl Play<'_> {
 
 /// The answer with its access line, written when it has been sent: hapi's status for one cut off
 /// by the provider (500) or left by the app (499), which have no time.
-fn logged(ctx: &Ctx<'_>, started: Instant, response: Response<Body>) -> Response<Body> {
+pub(crate) fn logged(ctx: &Ctx<'_>, started: Instant, response: Response<Body>) -> Response<Body> {
     let status = response.status().as_u16();
     let start = format!(
         "{}: {} {}{} -->",
@@ -635,7 +748,7 @@ fn logged(ctx: &Ctx<'_>, started: Instant, response: Response<Body>) -> Response
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::stream_tokens::{Meta, Own};
     use crate::upstream::Detour;
@@ -666,11 +779,11 @@ mod tests {
 
     /// The stand-in provider of gen-stream-relay.ts.
     #[derive(Default)]
-    struct Provider {
-        pages: Mutex<Value>,
+    pub(crate) struct Provider {
+        pub pages: Mutex<Value>,
         /// Method and address, and the headers.
-        asked: Mutex<Vec<(String, BTreeMap<String, String>)>>,
-        open: AtomicUsize,
+        pub asked: Mutex<Vec<(String, BTreeMap<String, String>)>>,
+        pub open: AtomicUsize,
         written: AtomicUsize,
     }
 
@@ -784,12 +897,12 @@ mod tests {
         }
     }
 
-    fn sha1(bytes: &[u8]) -> String {
+    pub(crate) fn sha1(bytes: &[u8]) -> String {
         let hash = Sha1::digest(bytes);
         hash.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    fn words(value: &Value) -> BTreeMap<String, String> {
+    pub(crate) fn words(value: &Value) -> BTreeMap<String, String> {
         serde_json::from_value(value.clone()).unwrap()
     }
 
@@ -822,7 +935,7 @@ mod tests {
     }
 
     /// The log, without what differs between runs and the reasons in Node's words.
-    fn log_of(lines: &[String]) -> Vec<String> {
+    pub(crate) fn log_of(lines: &[String]) -> Vec<String> {
         lines
             .iter()
             .map(|line| {
@@ -841,7 +954,7 @@ mod tests {
             .collect()
     }
 
-    async fn lines_of(log: &AccessLog) -> Vec<String> {
+    pub(crate) async fn lines_of(log: &AccessLog) -> Vec<String> {
         let mut body = log.follow();
         let mut text = Vec::new();
         while let Ok(Some(Ok(frame))) =
@@ -895,15 +1008,15 @@ mod tests {
         })
     }
 
-    struct Setup {
-        relays: Relays,
-        provider: Arc<Provider>,
-        facts: Facts,
+    pub(crate) struct Setup {
+        pub relays: Relays,
+        pub provider: Arc<Provider>,
+        pub facts: Facts,
         home_network: bool,
         direct_links: bool,
     }
 
-    async fn set_up(all: &Value, head: &Value) -> Setup {
+    pub(crate) async fn set_up(all: &Value, head: &Value) -> Setup {
         let (provider, port) = Provider::start().await;
         let dead = all["dead"].as_array().unwrap().iter();
         let detour = Detour {
@@ -923,7 +1036,7 @@ mod tests {
     }
 
     /// What Node is told, one message at a time.
-    fn follow_events(
+    pub(crate) fn follow_events(
         events: &Arc<StreamEvents>,
     ) -> (
         tokio::task::JoinHandle<()>,

@@ -7,6 +7,7 @@
 import type { AxiosInstance, AxiosStatic } from "axios";
 import { initialConfig } from "@/config/server";
 import { logger } from "@/infra/logger";
+import { requestMetrics } from "@/services/RequestMetrics";
 
 const counts = new Map<string, number>();
 let lastHour: { at: string; total: number; byKind: Record<string, number> } | null = null;
@@ -60,6 +61,10 @@ export function noteOutboundResult(url: string, answered: boolean): void {
 export function addFrontOutbound(message: any): void {
   for (const [kind, n] of Object.entries(message?.counts ?? {})) {
     if (Number.isSafeInteger(n) && (n as number) > 0) counts.set(kind, (counts.get(kind) ?? 0) + (n as number));
+  }
+  // The live requests, for Admin's provider numbers.
+  for (const { ok, status, n } of Array.isArray(message?.live) ? message.live : []) {
+    for (let i = 0; i < Math.min(Number(n) || 0, 10_000); i++) requestMetrics.record("live", ok ? "success" : "error", status ?? undefined);
   }
   const at = message?.portalAnsweredAt;
   if (Number.isSafeInteger(at)) portalLastAnswer = Math.max(portalLastAnswer, Math.min(at, Date.now()));

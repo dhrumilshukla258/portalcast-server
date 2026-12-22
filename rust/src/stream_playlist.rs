@@ -18,8 +18,8 @@
 use crate::body::Body;
 use crate::hapi_bytes::{self, Made, Payload};
 use crate::settings::js_trim;
-use crate::stream_relay::{CODINGS, Lost, PLAYER, Play, Relays, VIDEO, host_of, is_packed};
-use crate::stream_tokens::{Own, Part, network_of};
+use crate::stream_relay::{CODINGS, Ctx, Lost, PLAYER, Play, Relays, host_of, is_packed};
+use crate::stream_tokens::{Entry, Meta, Own, Part, StreamTokens, network_of};
 use crate::time::now_ms;
 use crate::upstream::{Failed, Got};
 use bytes::Bytes;
@@ -27,25 +27,26 @@ use http_body_util::BodyExt;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Response, StatusCode};
 use regex::Regex;
+use std::borrow::Cow;
 use std::io::Read as _;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use url::Url;
 
 /// A long film's playlist is a few hundred KB.
-const MAX_PLAYLIST: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_PLAYLIST: usize = 8 * 1024 * 1024;
 /// For the playlist's headers, and for a body that sends nothing.
-const PLAYLIST_LIMIT: Duration = Duration::from_secs(15);
+pub(crate) const PLAYLIST_LIMIT: Duration = Duration::from_secs(15);
 /// What axios sends for text, and the name it goes by where Node sets none.
-const TEXT: &str = "application/json, text/plain, */*";
-const AXIOS: &str = "axios/1.20.0";
+pub(crate) const TEXT: &str = "application/json, text/plain, */*";
+pub(crate) const AXIOS: &str = "axios/1.20.0";
 
 static URI: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"URI="([^"]+)""#).expect("URI attribute"));
 
 /// What an address in a playlist is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Playlist,
     Key,
     File,
@@ -75,8 +76,26 @@ fn tag_kind(tag: &str, uri: &str) -> Kind {
     }
 }
 
-/// The playlist with a link for each address: the lines between the tags, and each `URI="..."` in a
-/// tag that is an http one (a data: or DRM address is the player's own). None: a line is no address.
+/// playlistLinks.ts rewriteTag: each `URI="..."` in a tag that is an http address as a link (a data: or
+/// DRM address is the player's own).
+pub(crate) fn rewrite_tag<'a>(
+    tag: &'a str,
+    base: &Url,
+    link: &mut impl FnMut(&str, Kind) -> String,
+) -> Cow<'a, str> {
+    URI.replace_all(tag, |found: &regex::Captures<'_>| {
+        let (whole, uri) = (&found[0], &found[1]);
+        match base.join(js_trim(uri)) {
+            Ok(address) if matches!(address.scheme(), "http" | "https") => {
+                format!("URI=\"{}\"", link(address.as_str(), tag_kind(tag, uri)))
+            }
+            _ => whole.to_string(),
+        }
+    })
+}
+
+/// The playlist with a link for each address: the lines between the tags, and those in the
+/// tags. None: a line is no address.
 fn rewrite(text: &str, base: &Url, mut link: impl FnMut(&str, Kind) -> String) -> Option<String> {
     let mut out = String::with_capacity(text.len() * 2);
     let mut rest = text;
@@ -84,15 +103,7 @@ fn rewrite(text: &str, base: &Url, mut link: impl FnMut(&str, Kind) -> String) -
         let end = rest.find(['\n', '\r']).unwrap_or(rest.len());
         let line = &rest[..end];
         if line.starts_with('#') {
-            out.push_str(&URI.replace_all(line, |found: &regex::Captures<'_>| {
-                let (whole, uri) = (&found[0], &found[1]);
-                match base.join(js_trim(uri)) {
-                    Ok(address) if matches!(address.scheme(), "http" | "https") => {
-                        format!("URI=\"{}\"", link(address.as_str(), tag_kind(line, uri)))
-                    }
-                    _ => whole.to_string(),
-                }
-            }));
+            out.push_str(&rewrite_tag(line, base, &mut link));
         } else if js_trim(line).is_empty() {
             out.push_str(line);
         } else {
@@ -113,7 +124,7 @@ fn rewrite(text: &str, base: &Url, mut link: impl FnMut(&str, Kind) -> String) -
 }
 
 /// Why the provider's answer cannot be used.
-enum Trouble {
+pub(crate) enum Trouble {
     /// Left to Node.
     Node(&'static str),
     Lost(Lost),
@@ -122,7 +133,7 @@ enum Trouble {
 
 impl Trouble {
     /// As logSafe.ts reasonOf words it.
-    fn reason(&self) -> String {
+    pub fn reason(&self) -> String {
         match self {
             Trouble::Node(why) => (*why).to_string(),
             Trouble::Lost(lost) => lost.to_string(),
@@ -132,18 +143,19 @@ impl Trouble {
 }
 
 /// httpClient.ts: asks, and asks again after a wait.
-async fn ask(
+pub(crate) async fn ask(
     relays: &Relays,
-    play: &Play<'_>,
+    ctx: &Ctx<'_>,
+    url: &Url,
     method: Method,
     headers: &HeaderMap,
     limit: Duration,
 ) -> Result<(Got, Url), Trouble> {
     // Node counts a retry before it looks whether one is left: at least one is made.
-    let retries = play.ctx.retries.max(1);
+    let retries = ctx.retries.max(1);
     let mut tried = 0;
     loop {
-        let asked = relays.follow(play.ctx, method.clone(), &play.url, headers, limit);
+        let asked = relays.follow(ctx, method.clone(), url, headers, limit);
         let (trouble, wait) = match tokio::time::timeout(limit, asked).await {
             Err(_) => return Err(Trouble::Lost(Lost::Failed(Failed::Timeout("first byte")))),
             Ok(Ok((got, _))) if got.status == StatusCode::TOO_MANY_REQUESTS => (
@@ -177,14 +189,15 @@ fn random() -> f64 {
 }
 
 /// The end of reading a body.
-enum Read {
+pub(crate) enum Read {
     Whole(Vec<u8>),
     Cut,
     Node(&'static str),
 }
 
 /// The body, unpacked unless it is an error page, which nobody reads.
-async fn read(got: Got) -> Read {
+/// At most `most` bytes, packed or not.
+pub(crate) async fn read(got: Got, most: usize) -> Read {
     let packed = got.status.is_success() && is_packed(&got.headers);
     let coding = got.headers.get(header::CONTENT_ENCODING).cloned();
     let mut bytes = Vec::new();
@@ -196,7 +209,7 @@ async fn read(got: Got) -> Read {
             Ok(Some(Err(_))) | Err(_) => return Read::Cut,
         };
         if let Ok(data) = frame.into_data() {
-            if bytes.len() + data.len() > MAX_PLAYLIST {
+            if bytes.len() + data.len() > most {
                 return Read::Node("large");
             }
             bytes.extend_from_slice(&data);
@@ -207,21 +220,21 @@ async fn read(got: Got) -> Read {
     }
     let coding = coding.and_then(|v| v.to_str().ok().map(str::to_ascii_lowercase));
     let unpacked = tokio::task::spawn_blocking(move || {
-        let most = MAX_PLAYLIST as u64 + 1;
+        let limit = most as u64 + 1;
         let mut out = Vec::new();
         let read = match coding.as_deref() {
             Some("gzip" | "x-gzip") => flate2::read::MultiGzDecoder::new(&*bytes)
-                .take(most)
+                .take(limit)
                 .read_to_end(&mut out),
             Some("deflate") if bytes.first().is_some_and(|b| b & 0x0f == 8) => {
                 flate2::read::ZlibDecoder::new(&*bytes)
-                    .take(most)
+                    .take(limit)
                     .read_to_end(&mut out)
             }
             // br, zstd and the odd ones: Node knows them.
             _ => return None,
         };
-        (read.is_ok() && out.len() <= MAX_PLAYLIST).then_some(out)
+        (read.is_ok() && out.len() <= most).then_some(out)
     });
     match unpacked.await.ok().flatten() {
         Some(bytes) => Read::Whole(bytes),
@@ -243,13 +256,7 @@ pub(crate) async fn answer(
     play.add_referer(&mut headers)?;
     headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(CODINGS));
 
-    // axios reads 0 as no limit.
-    let limit = if ctx.timeout.is_zero() {
-        VIDEO.first_byte
-    } else {
-        ctx.timeout
-    };
-    match ask(relays, play, Method::HEAD, &headers, limit).await {
+    match ask(relays, ctx, &play.url, Method::HEAD, &headers, ctx.limit()).await {
         Ok((got, _)) => {
             let kind = got.headers.get(header::CONTENT_TYPE);
             let kind = kind.and_then(|v| v.to_str().ok()).unwrap_or("");
@@ -272,7 +279,16 @@ pub(crate) async fn answer(
         )),
     }
 
-    let (got, from) = match ask(relays, play, Method::GET, &headers, PLAYLIST_LIMIT).await {
+    let (got, from) = match ask(
+        relays,
+        ctx,
+        &play.url,
+        Method::GET,
+        &headers,
+        PLAYLIST_LIMIT,
+    )
+    .await
+    {
         Ok(found) => found,
         Err(Trouble::Node(why)) => {
             relays.leave(play, why);
@@ -288,7 +304,7 @@ pub(crate) async fn answer(
         }
     };
     let status = got.status;
-    let bytes = match read(got).await {
+    let bytes = match read(got, MAX_PLAYLIST).await {
         Read::Whole(bytes) => bytes,
         Read::Cut => {
             play.say(lines);
@@ -341,13 +357,23 @@ pub(crate) async fn answer(
     Ok(play.logged(response))
 }
 
-/// playlistLinks.ts relayLink for the addresses in this playlist.
 fn linker(play: &Play<'_>) -> impl FnMut(&str, Kind) -> String {
     let (tokens, entry) = (play.ctx.tokens, &play.entry);
     let meta = tokens.child(&play.token, entry);
     // A live channel's second playlist keeps its links.
     let live = entry.own.part == Some(Part::Playlist);
-    let network = network_of(play.ctx.ip).filter(|_| live);
+    links(tokens, entry, meta, play.ctx.ip, live)
+}
+
+/// playlistLinks.ts relayLink for the addresses in a playlist of this viewer's.
+pub(crate) fn links(
+    tokens: &StreamTokens,
+    entry: &Entry,
+    meta: Arc<Meta>,
+    ip: &str,
+    live: bool,
+) -> impl FnMut(&str, Kind) -> String {
+    let network = network_of(ip).filter(|_| live);
     let now = now_ms();
     move |address, kind| {
         let part = match kind {

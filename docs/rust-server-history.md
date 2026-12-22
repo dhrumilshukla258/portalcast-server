@@ -642,3 +642,13 @@ Channel list, after an independent review: each network gets its own set (the ol
 most 8 new sets an hour per viewer, then the newest again; 128 in all, swept every 10 minutes), the list
 is built once while others wait only for that, links are made outside the shared locks, and a failed
 database read is not kept.
+
+Relays, their fixes and the channel list went to beta as 95f4ef8 (1580 rust-linux, 1565 linux).
+
+## Live channels in Rust, Xtream and M3U (step 30, 2026-12-22)
+
+A channel's variants and segment tables are held here, links stay the same from one refresh to the next,
+and a segment is fetched once for all viewers (60 s, 500 segments, 128 MB; Node had no byte limit).
+Recorded: 33 channels, 115 requests in sequence (gen-live.ts). Kept as Node does it: the first request
+reads the master twice, and a segment's error page is sent as a 200. The relays' requests now reach
+Node's outbound counts and portal check too (missing in 95f4ef8). Stalker portals follow.
