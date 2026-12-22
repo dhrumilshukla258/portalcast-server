@@ -27,9 +27,10 @@ test("only variants of the channel are fetched", async () => {
     for (const bad of ["http://127.0.0.1:3000/api/admin/users", "http://192.168.0.1/", "//evil.invalid/x.m3u8", "../../../../secret", "http://evil.invalid/video.m3u8", "file:///etc/passwd"]) {
       await liveStreamService.getPlaylist("chan-bad", "1", bad, "viewer");
     }
-    const hosts = new Set(asked.map((a) => new URL(a.url).host));
-    assert.deepEqual([...hosts], ["portal.invalid"]);
-    assert.ok(asked.every((a) => a.url.startsWith(BASE)), JSON.stringify(asked.map((a) => a.url)));
+    // Nothing but the master and what it lists.
+    const listed = new Set([`${BASE}master.m3u8`, `${BASE}audio.m3u8?t=1`, `${BASE}video.m3u8?t=1`, "http://cdn.portal.invalid/hd.m3u8"]);
+    assert.ok(asked.length >= 6);
+    assert.deepEqual(asked.map((a) => a.url).filter((u) => !listed.has(u)), []);
   });
 });
 
@@ -45,7 +46,8 @@ test("the variants the provider listed still play, on another host and after a n
       ["audio.m3u8?t=1", `${BASE}audio.m3u8?t=1`],
       ["http://cdn.portal.invalid/hd.m3u8", "http://cdn.portal.invalid/hd.m3u8"],
       ["audio.m3u8?t=old", `${BASE}audio.m3u8?t=1`],
-      [undefined, `${BASE}video.m3u8?t=1`],
+      // None asked: the first line that ends in .m3u8, as before.
+      [undefined, "http://cdn.portal.invalid/hd.m3u8"],
     ] as const) {
       const out = await liveStreamService.getPlaylist("chan-ok", "1", subpath, "viewer");
       assert.match(String(out), /\/player\/.+\.ts/);

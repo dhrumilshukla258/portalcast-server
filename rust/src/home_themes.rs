@@ -22,7 +22,6 @@ use std::collections::HashSet;
 const DAY_MS: i64 = 86_400_000;
 /// The index's type code of a series (homeThemes.ts TYPE_SERIES).
 const TYPE_SERIES: u8 = 2;
-/// How long the Netflix and the TMDB lists are used before a fetch (homeCharts.ts).
 
 // ── the generator ───────────────────────────────────────────────────────────────────────
 

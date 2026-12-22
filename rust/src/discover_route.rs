@@ -695,7 +695,7 @@ pub fn write(conn: &mut Connection, asked: &Asked, user: i64, now_ms: u64) -> Op
     let ok = |json: String| Some(reply(StatusCode::OK, json));
     match &asked.what {
         What::Add(id) => match crate::viewer::add_to_list(conn, user, profile, id, now_ms)? {
-            Added::Added => ok(r#"{"success":true,"added":true}"#.into()),
+            Added::New => ok(r#"{"success":true,"added":true}"#.into()),
             Added::Already => ok(r#"{"success":true,"added":false}"#.into()),
             Added::Invalid => None,
             Added::Full => Some(reply(

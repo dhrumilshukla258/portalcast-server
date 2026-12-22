@@ -152,7 +152,7 @@ fn details(
     if tmdb.is_some_and(|t| t != 0) {
         let checked = match column("detailsCheckedAt")? {
             ValueRef::Null => 0,
-            ValueRef::Text(b) if b.is_empty() => 0,
+            ValueRef::Text([]) => 0,
             ValueRef::Text(b) => parse_time(std::str::from_utf8(b).ok()?)? as i128,
             _ => return None,
         };

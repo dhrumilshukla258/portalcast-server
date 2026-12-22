@@ -624,7 +624,7 @@ const MAX_LIST: i64 = 1000;
 /// The result of adding to My List.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Added {
-    Added,
+    New,
     Already,
     Full,
     Invalid,
@@ -685,7 +685,7 @@ pub fn add_to_list(
     )
     .ok()?;
     tx.commit().ok()?;
-    Some(Added::Added)
+    Some(Added::New)
 }
 
 /// myList.ts removeFromList: true when it was there.
@@ -915,7 +915,7 @@ mod tests {
             if o["op"] == "add" {
                 let got = add_to_list(&mut conn, user, profile, id, o["now"].as_u64().unwrap());
                 let want = match o["result"].as_str().unwrap() {
-                    "added" => Added::Added,
+                    "added" => Added::New,
                     "already" => Added::Already,
                     "full" => Added::Full,
                     _ => Added::Invalid,

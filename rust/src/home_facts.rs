@@ -804,7 +804,7 @@ pub fn vote_charts(conn: &Connection, now_ms: f64) -> Option<VoteCharts> {
                 t.rep = Some(id.to_string());
             }
             if let Some(p) = premiered_ms(opt_text(row, 4)?.unwrap_or(""))?
-                && !(p >= t.premiered)
+                && (t.premiered.is_nan() || p < t.premiered)
             {
                 t.premiered = if t.premiered.is_finite() {
                     t.premiered.min(p)

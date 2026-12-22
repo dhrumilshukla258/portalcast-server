@@ -108,7 +108,7 @@ fn dd_div_small(a: Dd, n: f64) -> Dd {
 }
 
 /// ln 2 as the sum of two doubles.
-const LN2: Dd = (6.931_471_805_599_453e-1, 2.319_046_813_846_299_6e-17);
+const LN2: Dd = (std::f64::consts::LN_2, 2.319_046_813_846_299_6e-17);
 
 /// `Math.pow(0.5, x)`.
 pub fn pow_half(x: f64) -> f64 {

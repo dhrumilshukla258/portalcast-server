@@ -516,6 +516,9 @@ const BLOCK: usize = 1 << 16;
 /// people.ts peopleOfTitles: at most this many distinct content ids.
 const BOOST_TITLES: usize = 400;
 
+/// People numbers in list order, by (role, kind) index.
+type RoleLists = HashMap<(usize, usize), Arc<Vec<u32>>>;
+
 pub struct Extras {
     /// The snapshot version these were made for.
     pub snapshot: i64,
@@ -531,7 +534,7 @@ pub struct Extras {
     kinds: Vec<u8>,
     photo: Vec<u8>,
     /// Lists made so far, by (role, kind) index: people numbers in list order.
-    lists: Mutex<HashMap<(usize, usize), Arc<Vec<u32>>>>,
+    lists: Mutex<RoleLists>,
 }
 
 /// One page of the People tab.

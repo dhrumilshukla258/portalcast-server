@@ -400,7 +400,7 @@ fn facet_list(p: &Postings, want: Option<u8>, kinds: &[u8]) -> Vec<Facet> {
             })
         })
         .collect();
-    out.sort_by(|a, b| b.count.cmp(&a.count));
+    out.sort_by_key(|f| std::cmp::Reverse(f.count));
     out
 }
 
