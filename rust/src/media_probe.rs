@@ -26,7 +26,7 @@ use crate::stream_relay::{PLAYER, VIDEO, is_packed};
 use crate::upstream::{Ask, Facts, Failed, Got, Limits, Reach, Upstream};
 use bytes::Bytes;
 use http_body_util::BodyExt;
-use hyper::body::{Body as _, Frame};
+use hyper::body::Frame;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};

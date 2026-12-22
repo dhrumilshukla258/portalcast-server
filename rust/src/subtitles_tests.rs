@@ -386,6 +386,35 @@ fn token_of(case: &Value, tokens: &StreamTokens) -> Option<String> {
     })
 }
 
+/// Every mismatch, told together at the end.
+#[derive(Default)]
+struct Wrong(Vec<String>);
+
+/// Notes a difference; anything that has a JSON form.
+macro_rules! same {
+    ($wrong:expr, $name:expr, $what:expr, $got:expr, $want:expr $(,)?) => {
+        $wrong.note($name, $what, json!($got), json!($want))
+    };
+}
+
+impl Wrong {
+    fn note(&mut self, name: &str, what: &str, got: Value, want: Value) {
+        if got != want {
+            let short = |value: Value| value.to_string().chars().take(700).collect::<String>();
+            let (got, want) = (short(got), short(want));
+            self.0
+                .push(format!("{name}, {what}:\n  got  {got}\n  Node {want}"));
+        }
+    }
+
+    fn tell(&self) {
+        const MOST: usize = 20;
+        let first = self.0.iter().take(MOST).cloned().collect::<Vec<_>>();
+        let count = self.0.len();
+        assert!(count == 0, "{count} wrong:\n{}", first.join("\n"));
+    }
+}
+
 /// An answer as the recording writes one.
 struct Sent {
     status: u16,
@@ -393,9 +422,10 @@ struct Sent {
     text: String,
 }
 
-async fn read(response: Response<crate::body::Body>) -> Sent {
+/// None: its body broke off.
+async fn read(response: Response<crate::body::Body>) -> Option<Sent> {
     let (parts, body) = response.into_parts();
-    let bytes = body.collect().await.unwrap().to_bytes();
+    let bytes = body.collect().await.ok()?.to_bytes();
     let mut headers: HashMap<String, String> = parts
         .headers
         .iter()
@@ -410,11 +440,11 @@ async fn read(response: Response<crate::body::Body>) -> Sent {
     } else {
         text = bytes.to_vec();
     }
-    Sent {
+    Some(Sent {
         status: parts.status.as_u16(),
         headers,
         text: String::from_utf8(text).unwrap(),
-    }
+    })
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -449,6 +479,7 @@ async fn answers_are_nodes() {
     let mut keys = [String::new(), String::new()];
     let (mut files, mut choices) = (names_of_files(&conn), json!([]));
     let (mut answered, mut left, mut gated) = (0, 0, 0);
+    let mut wrong = Wrong::default();
     for case in all["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let text = |key: &str| case[key].as_str();
@@ -580,90 +611,118 @@ async fn answers_are_nodes() {
             let answer = match got {
                 Ok(answer) => answer,
                 Err(why) => {
-                    assert_eq!(case["left"], why, "{name}");
-                    assert_eq!(stub.films.load(Ordering::SeqCst), 0, "{name}");
+                    same!(wrong, name, "left to Node", why, &case["left"]);
+                    let films = stub.films.load(Ordering::SeqCst);
+                    same!(wrong, name, "the provider, before", films, 0);
                     left += 1;
                     continue;
                 }
             };
-            assert!(!is_left, "{name}: answered");
+            same!(wrong, name, "answered", false, is_left);
             answered += 1;
             let event = answer.event.map(|e| {
                 json!([{ "kind": e.kind, "path": e.path, "detail": e.detail, "user": e.user_id }])
             });
-            assert_eq!(event.as_ref(), case.get("events"), "{name}: the event");
+            same!(wrong, name, "the event", event, case.get("events"));
             if case["leaves"] == true {
                 let mut body = answer.response.into_body();
-                assert!(body.frame().await.unwrap().is_ok(), "{name}");
-                assert_eq!(stub.holding.load(Ordering::SeqCst), 1, "{name}");
+                let is_there = matches!(body.frame().await, Some(Ok(_)));
+                same!(wrong, name, "its first words", is_there, true);
+                let holding = stub.holding.load(Ordering::SeqCst);
+                same!(wrong, name, "connections", holding, 1);
                 drop(body);
-                assert!(stub.is_let_go().await, "{name}: the provider is let go");
+                same!(
+                    wrong,
+                    name,
+                    "the provider is let go",
+                    stub.is_let_go().await,
+                    true
+                );
                 continue;
             }
-            let answer = read(answer.response).await;
+            let Some(answer) = read(answer.response).await else {
+                same!(wrong, name, "a whole body", false, true);
+                continue;
+            };
             if let Some(rust) = case.get("rust") {
-                assert_eq!(rust["status"], answer.status, "{name}");
-                assert_eq!(rust["text"], answer.text.as_str(), "{name}");
+                same!(wrong, name, "status", answer.status, &rust["status"]);
+                same!(wrong, name, "text", answer.text, &rust["text"]);
                 continue;
             }
             let want = &case["answer"];
-            assert_eq!(want["status"], answer.status, "{name}");
+            same!(wrong, name, "status", answer.status, &want["status"]);
             let want_text = match want["text"].as_u64() {
                 Some(n) => &all["texts"][usize::try_from(n).unwrap()],
                 None => &want["text"],
             };
             let said = answer.text.replace(&shown, "TOKEN");
-            assert_eq!(want_text.as_str().unwrap(), said, "{name}");
-            let mut headers = answer.headers;
-            let mut want: HashMap<String, String> =
-                serde_json::from_value(want["headers"].clone()).unwrap();
+            same!(wrong, name, "text", said, want_text);
             // The recorded text is without the token's own length.
-            assert_eq!(
-                want.remove("content-length").is_some(),
-                headers.remove("content-length").is_some(),
-                "{name}: a length"
+            let without_length = |headers: Value| {
+                let mut headers = headers;
+                if let Some(length) = headers.get_mut("content-length") {
+                    *length = "some".into();
+                }
+                headers
+            };
+            let (got, want) = (json!(answer.headers), want["headers"].clone());
+            same!(
+                wrong,
+                name,
+                "headers",
+                without_length(got),
+                without_length(want)
             );
-            assert_eq!(want, headers, "{name}: headers");
         }
 
         // Asked no more than Node asks, and the same.
         let many = |key: &str| usize::try_from(case[key].as_u64().unwrap_or(0)).unwrap();
         let viewers = many("together").max(1);
         let films = stub.films.load(Ordering::SeqCst);
-        assert!(
-            films <= many("films"),
-            "{name}: the provider, {films} times"
+        // Once for everyone, also when it fails.
+        let most = if path == INFO && viewers > 1 {
+            1
+        } else {
+            many("films")
+        };
+        same!(
+            wrong,
+            name,
+            "the provider, beyond Node",
+            films.saturating_sub(most),
+            0,
         );
-        if path == INFO && viewers > 1 {
-            assert_eq!(films, 1, "{name}: once for everyone, also when it fails");
-        }
-        assert!(
-            stub.held.load(Ordering::SeqCst) <= viewers,
-            "{name}: at once"
+        let held = stub.held.load(Ordering::SeqCst);
+        same!(
+            wrong,
+            name,
+            "at once, beyond one each",
+            held.saturating_sub(viewers),
+            0,
         );
         let mut asked = stub.asked.lock().unwrap().clone();
         asked.sort_by_key(|a| a["asked"].as_str().unwrap().to_string());
         let want = case.get("asked").cloned().unwrap_or(json!([]));
-        assert_eq!(Value::from(asked), want, "{name}: the sites");
+        same!(wrong, name, "the sites", asked, want);
 
         // The tables.
         if let Some(now) = case.get("files") {
             files = now.clone();
         }
-        assert_eq!(names_of_files(&conn), files, "{name}: files");
+        same!(wrong, name, "files", names_of_files(&conn), &files);
         let after = choices_kept(&conn);
+        let is_changed = case.get("choices").is_some();
         if let Some(now) = case.get("choices") {
             choices = now.clone();
-            assert_ne!(before.1, after.1, "{name}: the time of a change");
-        } else {
-            assert_eq!(before.1, after.1, "{name}: no change");
         }
-        assert_eq!(after.0, choices, "{name}: choices");
+        same!(wrong, name, "a new time", before.1 != after.1, is_changed);
+        same!(wrong, name, "choices", after.0, &choices);
     }
     drop(conn);
     for subtitles in [subtitles, without] {
         *subtitles.conn.lock().await = None;
     }
+    wrong.tell();
     assert!(
         answered >= 250 && left >= 20 && gated >= 4,
         "{answered} answered, {left} left, {gated} stopped by the gate"

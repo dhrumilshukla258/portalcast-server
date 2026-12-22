@@ -74,9 +74,10 @@ const LANGUAGE_MAX: usize = 40;
 /// Far more than any id a site gives.
 const ID_MAX: usize = 260;
 
-/// For the sites, and for what is asked of Jellyfin here.
+/// For the sites, and for what is asked of Jellyfin here. No connection is kept: a request on one that has
+/// just closed would be asked again, or lost when it was a download or a login.
 pub(crate) const LIMITS: Limits = Limits {
-    idle_per_host: 2,
+    idle_per_host: 0,
     first_byte: Duration::from_secs(120),
     silent: Duration::from_secs(120),
     ..Limits::IMAGES
