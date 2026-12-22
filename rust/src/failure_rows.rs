@@ -93,7 +93,7 @@ impl Rows {
         }
     }
 
-    /// `{ok, attempt, meta, status, error, host}`, as stream_events.rs makes it and Node sends it. What names no
+    /// `{ok, attempt, account, meta, status, error, host}`, as stream_events.rs makes it and Node sends it. What names no
     /// item is nothing to count.
     pub fn tell(&self, mut result: Value) {
         let told = if result["ok"] == true {

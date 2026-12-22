@@ -253,6 +253,11 @@ impl Play {
             args["cmd"] = cmd.as_str().into();
         }
         let item_id = given(self.item_id).unwrap_or_else(|| self.id.clone());
+        let mut is_hideable = has_item || (checks_movie && is_listed);
+        if is_hideable && item_type == ItemType::Movie {
+            let file = (self.id.as_str(), cmd.as_deref());
+            is_hideable = !is_series && is_own_file(conn, profile, &item_id, file, secret);
+        }
         Ok(Question {
             op: if is_series {
                 Op::SeriesLink
@@ -273,11 +278,61 @@ impl Play {
                 attempt_id: None,
                 kind: Some(if is_series { Kind::Series } else { Kind::Movie }),
                 item_type: Some(item_type),
-                // Without the listed id, only a file id that is one in the list may hide a title.
-                hideable: Some(has_item || (checks_movie && is_listed)),
+                hideable: Some(is_hideable),
             },
         })
     }
+}
+
+/// Whether what an app asks to play is a file of the film it names. Only then can a failure of it say something about
+/// the film: an app sends the file's id, the film's id and a command as it likes. The film's files are those its
+/// details named (content_cache, kept when somebody opened it): the id must be one of them, and a command the one
+/// that file has. Without details only the film's own id counts, and no command. What cannot be read is no
+/// (content/ownFile.ts).
+fn is_own_file(
+    conn: &Connection,
+    profile: Option<i64>,
+    item: &str,
+    (id, cmd): (&str, Option<&str>),
+    secret: &Secret,
+) -> bool {
+    let Some(profile) = profile else { return false };
+    if item.is_empty() || !item.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let prefix = format!("movie-detail-v2:{item}:0");
+    let kept = || -> rusqlite::Result<Vec<String>> {
+        let mut statement = conn.prepare_cached(
+            "SELECT response FROM content_cache WHERE cacheKey >= ?1 AND cacheKey < ?2 AND profileId = ?3 AND response IS NOT NULL",
+        )?;
+        // ";" comes after ":".
+        let keys = (format!("{prefix}:"), format!("{prefix};"), profile);
+        let rows = statement.query_map(keys, |r| r.get(0))?;
+        rows.collect()
+    };
+    let Ok(kept) = kept() else { return false };
+    let mut files = Vec::new();
+    for text in kept {
+        let Ok(mut kept) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let data = kept.get_mut("response").and_then(|r| r.get_mut("data"));
+        if let Some(Value::Array(data)) = data.map(Value::take) {
+            files.extend(data);
+        }
+    }
+    if files.is_empty() {
+        return id == item && cmd.is_none();
+    }
+    files.iter().any(|file| {
+        let is_it = match &file["id"] {
+            Value::String(text) => text == id,
+            Value::Number(n) => n.to_string() == id,
+            _ => false,
+        };
+        let its = || unseal(file["cmd"].as_str()?, secret);
+        is_it && cmd.is_none_or(|cmd| its().as_deref() == Some(cmd))
+    })
 }
 
 /// content/catalog/all.ts allItem for a movie, as its `fromDatabase` finds it: in the list of the

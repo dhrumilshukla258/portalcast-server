@@ -294,7 +294,7 @@ export function createStreamEvents() {
     for (const r of body.results) {
       if (!r?.meta || !isText(r.token)) continue;
       if (r.ok === true) recordSuccess(r.meta, r.token);
-      else recordFailure(r.meta, r.token, Number.isInteger(r.status) ? r.status : null, String(r.error ?? ""), isText(r.host) ? `http://${r.host}/` : null);
+      else recordFailure(r.meta, r.token, Number.isInteger(r.status) ? r.status : null, String(r.error ?? ""), isText(r.host) ? `http://${r.host}/` : null, isText(r.account) ? r.account : undefined);
     }
     return true;
   };

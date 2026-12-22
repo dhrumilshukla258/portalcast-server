@@ -19,6 +19,8 @@ const SPACED = /[^\s/@:]*:[^/@\r\n]{0,200}@/y;
 const ENCODED = /([a-z][a-z0-9+.-]{0,20})%(?:25)*3a(?:%(?:25)*2f){2}(?:[^\s&"'<>]|["'<>]+[^\s&"'<>,;:)\]}.])*/gi;
 /** user:password@host without a scheme. */
 const LOGIN = /[^\s:/@"'<>=&?,;(){}[\]…]{1,64}:[^\s@"'<>]{1,256}@([a-z0-9[])/gi;
+/** An account in the path of a stream, without the address before it. */
+const PATH = /(\/(?:live|movie|series|timeshift)\/)[^/\s"'<>]{1,128}\/[^/\s"'<>]{1,128}\//gi;
 const IS = `(?:\\[[^\\]\\s]{0,20}\\])?(?:\\\\*["'])?\\s*(?:[:=]|%(?:25)*3[ad])\\s*`;
 const LINE = new RegExp(`((?:authorization|cookie)${IS})[^\\r\\n]+`, "gi");
 const SCHEME = /\b(bearer|basic)\s+[^\s"'<>,;]+/gi;
@@ -32,6 +34,8 @@ const PAIR = new RegExp(`((?:${NAMES})${IS})(?:${QUOTED}|\\[[^\\]]*\\]?|\\{[^}]*
 const HEADERS = "authorization|cookie|token|secret|password|api[_-]?key";
 const NEXT = new RegExp(`((?:${HEADERS})\\\\*["']\\s*,\\s*)(?:${QUOTED})`, "gi");
 const HEADER = new RegExp(`^[a-z0-9_-]*(?:${HEADERS})$`, "i");
+/** <password>...</password>. */
+const TAG = new RegExp(`(<[a-z0-9_:-]{0,40}(?:${NAMES}|authorization|cookies?)(?:\\s[^<>]{0,200})?>)(?:<!\\[CDATA\\[[^\\]]*|[^<]+)`, "gi");
 const SECRET_FIELD = new RegExp(`(?:${NAMES}|authorization|cookies?)$`, "i");
 
 /** Host (and port) of the first http address in a link or portal command, or null. */
@@ -96,10 +100,12 @@ function cutAddresses(text: string): string {
 /** The text with every address cut down to scheme and host, and without what a password, token or key is said to be. */
 export function withoutAddresses(long: string): string {
   const text = cut(long);
-  if (!/[:=%@,]|bearer|basic/i.test(text)) return text;
+  if (!/[:=%@,/]|bearer|basic/i.test(text)) return text;
   return cutAddresses(text)
     .replace(ENCODED, "$1://…")
     .replace(LOGIN, "…@$1")
+    .replace(PATH, "$1…/…/")
+    .replace(TAG, "$1…")
     .replace(LINE, "$1…")
     .replace(SCHEME, "$1 …")
     .replace(NEXT, "$1…")
