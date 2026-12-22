@@ -1322,7 +1322,10 @@ async fn a_server_that_dies_again_and_again_does_not_sign_in_each_time() {
     world.clock.pass(31 * 60_000).await;
     assert!(plays(&world, &stalker, 1000).await);
     let note = world.memory.sign_in(&profile_of(&Value::Null, 0).device());
-    assert!(note == Some(SignInNote::default()), "nothing is left of it");
+    assert!(
+        note == Ok(Some(SignInNote::default())),
+        "nothing is left of it"
+    );
 }
 
 /// Twenty milliseconds: the handshake has gone out, its answer has not come.
