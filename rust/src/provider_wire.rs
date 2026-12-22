@@ -123,10 +123,25 @@ fn push_encoded(text: &str, out: &mut String) {
     }
 }
 
+/// A header's value as axios sends it (sanitizeHeaderValue.js): no control characters, nor a space at
+/// either end. `Bearer ` without a token is `Bearer`.
+pub fn header_text(value: &str) -> String {
+    let mut text = value.to_string();
+    text.retain(|c| c == '\t' || !c.is_ascii_control());
+    text.trim_matches([' ', '\t']).to_string()
+}
+
+/// As Node writes it: one byte for each character up to U+00FF; it refuses others.
+fn header_value(text: &str) -> Option<HeaderValue> {
+    let bytes = text.chars().map(|c| u8::try_from(u32::from(c)).ok());
+    HeaderValue::from_bytes(&bytes.collect::<Option<Vec<u8>>>()?).ok()
+}
+
 /// A request for a provider. It holds the account: no Debug.
 #[derive(Clone)]
 pub struct WireAsk {
     pub url: String,
+    /// Each value as `header_text` gives it.
     pub headers: Vec<(HeaderName, String)>,
     pub timeout_ms: u64,
     /// The provider it is for: its own host may be at home.
@@ -278,8 +293,8 @@ impl HttpWire {
         let mut url = Url::parse(&ask.url).map_err(|_| broken(Failed::Address("text")))?;
         let mut headers = HeaderMap::with_capacity(ask.headers.len());
         for (name, value) in &ask.headers {
-            let value = HeaderValue::from_str(value)
-                .map_err(|_| Broken::new("ERR_INVALID_CHAR", false, false))?;
+            let value = header_value(value);
+            let value = value.ok_or(Broken::new("ERR_INVALID_CHAR", false, false))?;
             headers.insert(name.clone(), value);
         }
         let reach = Reach::Relay {

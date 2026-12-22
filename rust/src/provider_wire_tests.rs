@@ -105,14 +105,24 @@ fn ask_as(asked: &Value) -> WireAsk {
 #[tokio::test]
 async fn answers_are_read_as_nodes_client_reads_them() {
     let cases = recorded();
-    assert_eq!(cases.len(), 38);
+    assert_eq!(cases.len(), 39);
     let mut checks = tokio::task::JoinSet::new();
     for case in cases {
         checks.spawn(check(case));
     }
+    // Every case that differs, not the first alone.
+    let mut differ = Vec::new();
     while let Some(done) = checks.join_next().await {
-        done.unwrap();
+        if let Err(error) = done {
+            differ.push(error.to_string());
+        }
     }
+    assert!(
+        differ.is_empty(),
+        "{} differ:\n{}",
+        differ.len(),
+        differ.join("\n")
+    );
 }
 
 async fn check(case: Value) {
@@ -185,6 +195,20 @@ fn queries_are_written_as_axios_writes_them() {
     ];
     let want = "cmd=a+b%3Fx%3D1%26y%3D%C3%A9,$:~'()*!%2B%2F&metrics%5Bmac%5D=";
     assert_eq!(query(&params), want);
+}
+
+#[test]
+fn header_values_are_cleaned_as_axios_cleans_them() {
+    for (value, want) in [
+        ("Bearer ", "Bearer"),
+        ("\t SN 7\u{7f} \n", "SN 7"),
+        ("a\tb\u{1}c", "a\tbc"),
+        ("", ""),
+    ] {
+        assert_eq!(header_text(value), want);
+    }
+    assert_eq!(header_value("caf\u{e9}").unwrap().as_bytes(), b"caf\xe9");
+    assert!(header_value("\u{100}").is_none());
 }
 
 #[test]

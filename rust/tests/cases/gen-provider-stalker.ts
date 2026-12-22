@@ -15,6 +15,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import crypto from "crypto";
+import { asksOf, clock, failures, meter, ourClock, play, readTexts, REFUSED, HTML, settle, standIn, START, type Asked, type Portal, type Reply, type Step } from "./provider-stand-in";
 
 process.env.SQLITE_DB_PATH = fs.mkdtempSync(path.join(os.tmpdir(), "pc-gen-provider-stalker-"));
 process.env.JWT_SECRET = crypto.randomBytes(24).toString("hex");
@@ -22,50 +23,8 @@ process.env.LOG_LEVEL = "silent";
 for (const name of ["PROVIDER_TIMEOUT", "API_RETRIES", "API_TIMEOUT", "PORTAL_BACKGROUND_GAP_MS", "CB_FAILURE_THRESHOLD", "CB_FAILURE_WINDOW_MS", "CB_COOLDOWN_MS", "PORTALCAST_FRONT_TOKEN", "STALKER_HOST", "STALKER_PORT", "STALKER_PATH", "STALKER_MAC", "STALKER_STB"]) delete process.env[name];
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 
-// ---- the clock -------------------------------------------------------------------------------
-const START = 1_800_000_000_000;
-let now = START;
-let seq = 0;
-let timers: { at: number; seq: number; run: () => void; every?: number }[] = [];
-const realImmediate = setImmediate;
-let pendingDb = 0;
-const settle = async () => {
-  for (let i = 0; i < 6 || pendingDb > 0; i++) await new Promise<void>((r) => realImmediate(r));
-};
-function ourClock() {
-  Date.now = () => now;
-  const add = (run: () => void, ms: number, every?: number) => {
-    const timer = { at: now + Math.max(0, Math.floor(ms || 0)), seq: seq++, run, every, unref() { return this; }, ref() { return this; }, [Symbol.toPrimitive]() { return this.seq; } };
-    timers.push(timer);
-    return timer;
-  };
-  const drop = (timer: any) => { timers = timers.filter((t) => t !== timer); };
-  (globalThis as any).setTimeout = (run: any, ms = 0, ...a: any[]) => add(() => run(...a), ms);
-  (globalThis as any).setInterval = (run: any, ms = 0, ...a: any[]) => add(() => run(...a), ms, ms);
-  (globalThis as any).clearTimeout = drop;
-  (globalThis as any).clearInterval = drop;
-}
-
 // ---- the stand-in portal ---------------------------------------------------------------------
-type Reply = { status?: number; body?: string; retry?: string; after?: number; fail?: string };
-interface Asked { at: number; to: string; as: string; q: Record<string, string>; n: number; same: number }
-type Portal = (asked: Asked) => Reply;
-
-const FAILS: Record<string, [string, string, boolean?]> = {
-  ECONNRESET: ["socket hang up", "ECONNRESET"],
-  ECONNREFUSED: ["connect ECONNREFUSED 203.0.113.5:80", "ECONNREFUSED"],
-  ENOTFOUND: ["getaddrinfo ENOTFOUND portal.invalid", "ENOTFOUND"],
-  ETIMEDOUT: ["connect ETIMEDOUT 203.0.113.5:80", "ETIMEDOUT"],
-  EHOSTUNREACH: ["connect EHOSTUNREACH 203.0.113.5:80", "EHOSTUNREACH"],
-  // The answer began and its connection ended.
-  CUT: ["stream has been aborted", "ERR_BAD_RESPONSE", true],
-  ERR_ADDRESS_REFUSED: ["portal.invalid is this machine", "ERR_ADDRESS_REFUSED"],
-  HPE_INVALID_CONSTANT: ["Parse Error: Expected HTTP/", "HPE_INVALID_CONSTANT"],
-};
-
 const j = (value: unknown, more: Partial<Reply> = {}): Reply => ({ body: JSON.stringify(value), ...more });
-const REFUSED: Reply = { body: "Authorization failed." };
-const HTML: Reply = { body: "<html><body>503 \"busy\"</body></html>\n" };
 const SESSIONS = ["first", "second", "third", "fourth", "fifth", "sixth"];
 
 /** The usual portal: signs in, and gives every list and link something small. */
@@ -88,7 +47,6 @@ function usual(over: (a: Asked) => Reply | undefined = () => undefined): Portal 
 }
 
 // ---- sequences -------------------------------------------------------------------------------
-interface Step { at: number; op: string; args?: any; bg?: boolean }
 interface Sequence { name: string; profile?: Record<string, unknown>; slot?: number; row?: string; knobs?: Record<string, number>; portal?: Portal; steps: Step[] }
 const s = (at: number, op: string, args: any = undefined, bg = false): Step => ({ at, op, ...(args === undefined ? {} : { args }), ...(bg ? { bg } : {}) });
 const list = (page: number, more: any = {}) => ({ category: "12", page, ...more });
@@ -101,23 +59,7 @@ const add = (name: string, steps: Step[], portal?: Portal, more: Partial<Sequenc
 const isMain = (a: Asked) => !["handshake", "get_profile"].includes(a.q.action);
 const first = (reply: Reply) => { let done = false; return (a: Asked) => (isMain(a) && !done ? ((done = true), reply) : undefined); };
 const always = (reply: Reply) => (a: Asked) => (isMain(a) ? reply : undefined);
-const failures: [string, () => (a: Asked) => Reply | undefined][] = [
-  ["the token refused once", () => first(REFUSED)], ["the token refused, and the next", () => always(REFUSED)],
-  ["refused in quotes", () => first({ body: "\"Authorization failed. Again\"" })], ["refused in other words", () => first({ body: "authorization failed." })],
-  ["401 once", () => first({ status: 401, body: "" })], ["401 always", () => always({ status: 401, body: "" })],
-  ["403 once", () => first({ status: 403, ...HTML })], ["403 always", () => always({ status: 403, ...HTML })],
-  ["429 once", () => first({ status: 429, body: "" })], ["429 always", () => always({ status: 429, body: "", retry: "90" })],
-  ["404", () => always({ status: 404, body: "not here" })], ["500", () => always({ status: 500, body: "" })], ["503 once", () => first({ status: 503, ...HTML })],
-  ["204", () => always({ status: 204, body: "" })],
-  ["a page instead of JSON", () => always(HTML)], ["nothing", () => always({ body: "" })], ["null", () => always({ body: "null" })],
-  ["hung up once", () => first({ fail: "ECONNRESET" })], ["hung up always", () => always({ fail: "ECONNRESET" })],
-  ["no connection", () => always({ fail: "ECONNREFUSED" })], ["no such name", () => always({ fail: "ENOTFOUND" })],
-  ["no way there once", () => first({ fail: "EHOSTUNREACH" })], ["the connection times out", () => always({ fail: "ETIMEDOUT" })],
-  ["cut short", () => always({ fail: "CUT" })], ["not HTTP", () => always({ fail: "HPE_INVALID_CONSTANT" })],
-  ["an address not allowed", () => always({ fail: "ERR_ADDRESS_REFUSED" })],
-  ["too slow", () => always({ after: 500_000, ...j({ js: [] }) })], ["slow, but in time", () => always({ after: 119_000, ...j({ js: [] }) })],
-];
-for (const [name, over] of failures) {
+for (const [name, over] of failures(first, always)) {
   add(`a list: ${name}`, [s(0, "movies", list(1)), s(400_000, "movies", list(1))], usual(over()));
   add(`a link: ${name}`, [s(0, "movie_link", film(5)), s(400_000, "movie_link", film(5))], usual(over()));
   add(`in the background: ${name}`, [s(0, "movies", list(1), true), s(10, "movies", list(2), true)], usual(over()));
@@ -330,58 +272,28 @@ async function main() {
   const { Token } = await import("@/models/Token");
   await import("p-limit");
   countAxios(httpClient);
+  const pending = { n: 0 };
   for (const name of ["findOne", "destroy", "create"] as const) {
     const real = (Token as any)[name].bind(Token);
-    (Token as any)[name] = async (...a: any[]) => { pendingDb++; try { return await real(...a); } finally { pendingDb--; } };
+    (Token as any)[name] = async (...a: any[]) => { pending.n++; try { return await real(...a); } finally { pending.n--; } };
   }
   const usualProfile = { ...initialConfig, hostname: "portal.invalid", port: 80, contextPath: "stalker_portal", mac: "00:1A:79:00:00:01", stbType: "MAG254", providerType: "stalker" as const };
   Math.random = () => 0.5;
-  const metrics: any[] = [];
-  requestMetrics.record = ((category: string, outcome: string, status?: number) => { metrics.push([category, outcome === "success", status ?? null]); }) as any;
+  const metrics = meter(requestMetrics);
   const knobKeys = ["providerTimeoutMs", "apiRetries", "portalBackgroundGapMs", "cbFailureThreshold", "cbFailureWindowMs", "cbCooldownMs"];
   const usualKnobs = Object.fromEntries(knobKeys.map((k) => [k, settings.setting<number>(k as any)]));
 
-  let portal: Portal = usual();
-  let asks: any[] = [];
-  let seen = new Map<string, number>();
-  let begun = 0;
-  httpClient.defaults.adapter = (async (config: any) => {
-    const to = axios.getUri({ url: config.url, params: config.params });
-    const q = Object.fromEntries(new URL(to).searchParams);
-    const as = String(config.headers.get("Authorization")).replace(/^Bearer /, "");
-    const same = seen.get(to) ?? 0;
-    seen.set(to, same + 1);
-    const at = now - begun;
-    const answer = portal({ at, to, as, q, n: asks.length, same });
-    const ask: any = { at, to, as };
-    if (answer.fail) ask.fail = answer.fail; else { if ((answer.status ?? 200) !== 200) ask.status = answer.status; ask.body = answer.body ?? ""; }
-    if (answer.retry) ask.retry = answer.retry;
-    ask.after = answer.after ?? 0;
-    asks.push(ask);
-    const limit = config.timeout;
-    await new Promise((r) => setTimeout(r, Math.min(limit, ask.after)));
-    if (ask.after >= limit) throw new AxiosError(`timeout of ${limit}ms exceeded`, "ECONNABORTED", config, {});
-    const response: any = { status: answer.status ?? 200, statusText: "", headers: answer.retry ? { "retry-after": answer.retry } : {}, config, request: {}, data: answer.body ?? "" };
-    if (answer.fail) {
-      const [message, code, answered] = FAILS[answer.fail];
-      throw new AxiosError(message, code, config, {}, answered ? response : undefined);
-    }
-    if (!config.validateStatus(response.status)) throw new AxiosError(`Request failed with status code ${response.status}`, "ERR_BAD_REQUEST", config, {}, response);
-    return response;
-  }) as any;
+  const wire = standIn(axios, AxiosError, httpClient);
 
-  await settle();
+  await settle(pending);
   ourClock();
   const out: any[] = [];
   const names = new Set<string>();
   for (const sequence of sequences) {
     if (names.has(sequence.name)) throw new Error(`twice: ${sequence.name}`);
     names.add(sequence.name);
-    timers = [];
-    now += 3 * 24 * 3600_000; // the hour of the link times is over
-    now = START + Math.ceil((now - START) / 1000) * 1000;
-    begun = now;
-    asks = []; seen = new Map(); metrics.length = 0;
+    const begun = clock.begin();
+    metrics.length = 0;
     resetPortalPaceForTests();
     for (const key of Object.keys(initialConfig)) delete (initialConfig as any)[key];
     Object.assign(initialConfig, usualProfile, sequence.profile);
@@ -394,12 +306,12 @@ async function main() {
     // A date in Retry-After was written for START.
     const shift = begun - START;
     const wrote = sequence.portal ?? usual();
-    portal = (a) => { const r = wrote(a); return r.retry && /GMT$/.test(r.retry) ? { ...r, retry: new Date(Date.parse(r.retry) + shift).toUTCString() } : r; };
+    const asks = wire.answer((a) => { const r = wrote(a); return r.retry && /GMT$/.test(r.retry) ? { ...r, retry: new Date(Date.parse(r.retry) + shift).toUTCString() } : r; });
     const api: any = new StalkerAPI();
     (stalkerApi as any).getChannelLink = (...a: any[]) => api.getChannelLink(...a);
     let provider: any = scopeProvider(api, slot);
     const before = outboundStats().thisHour;
-    await settle();
+    await settle(pending);
     const linkArgs = ({ series, id, download, cmd }: any) => ({ series, id: Number(id), download: Number(download ?? 0), cmd: cmd || undefined });
     const run = (op: string, a: any = {}): Promise<unknown> => {
       switch (op) {
@@ -429,54 +341,19 @@ async function main() {
         default: throw new Error(op);
       }
     };
-    const ends: any[] = sequence.steps.map(() => null);
-    const queue = sequence.steps.map((step, i) => ({ ...step, i })).sort((x, y) => x.at - y.at || x.i - y.i);
-    let left = queue.length;
-    for (;;) {
-      await settle();
-      if (left === 0) break;
-      const next = Math.min(queue.length ? begun + queue[0].at : Infinity, ...timers.map((t) => t.at));
-      if (!Number.isFinite(next)) throw new Error(`stuck: ${sequence.name}`);
-      now = Math.max(now, next);
-      const due = timers.filter((t) => t.at <= now).sort((x, y) => x.at - y.at || x.seq - y.seq);
-      timers = timers.filter((t) => t.at > now);
-      for (const t of due) { if (t.every) timers.push({ ...t, at: now + t.every }); t.run(); }
-      if (due.length) { await settle(); }
-      while (queue.length && begun + queue[0].at <= now) {
-        const { i, op, args, bg } = queue.shift()!;
-        const asked = bg ? inBackground(() => run(op, args)) : run(op, args);
-        asked.then(
-          (ok) => { ends[i] = { at: now - begun, ok: JSON.stringify(ok ?? null) }; },
-          (err: any) => {
-            const status = err?.response?.status;
-            ends[i] = { at: now - begun, ...(isProviderDown(err) ? { down: true } : { failed: Number.isInteger(status) ? status : null }) };
-          },
-        ).finally(() => { left--; });
-      }
-    }
+    const ends = await play(sequence.name, sequence.steps, (step) => (step.bg ? inBackground(() => run(step.op, step.args)) : run(step.op, step.args)), isProviderDown, pending);
     const after = outboundStats().thisHour;
     const outbound = Object.fromEntries(Object.entries(after).map(([k, n]) => [k, n - ((before as any)[k] ?? 0)]).filter(([, n]) => n).sort(([a], [b]) => (a < b ? -1 : 1)));
     const rows = (await Token.findAll()).map((t) => t.token);
-    const counted: Record<string, number> = {};
-    for (const m of metrics) counted[JSON.stringify(m)] = (counted[JSON.stringify(m)] ?? 0) + 1;
-    const times = linkTimingSummary(now - begun + 1);
+    const times = linkTimingSummary(clock.now() - begun + 1);
     out.push({
       name: sequence.name, begun, ...(sequence.profile ? { profile: sequence.profile } : {}), ...(sequence.slot ? { slot: sequence.slot } : {}), row: sequence.row ?? null,
       ...(sequence.knobs ? { knobs: sequence.knobs } : {}), steps: sequence.steps, asks, ends, row_after: rows,
-      metrics: Object.entries(counted).map(([k, n]) => [...JSON.parse(k), n]).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)),
+      metrics: metrics.told(),
       outbound, links: Object.fromEntries(Object.entries(times).map(([k, v]) => [k, [v.n, v.failed]])), pace: portalPaceState().map((p) => [p.gapMs, p.pausedForMs, p.strikes]),
     });
   }
-  // One text for each thing asked: the addresses repeat.
-  const texts: string[] = [];
-  const at = new Map<string, number>();
-  const kept = (text: string) => { let i = at.get(text); if (i === undefined) { at.set(text, (i = texts.length)); texts.push(text); } return i; };
-  for (const one of out) for (const ask of one.asks) {
-    // The time the profile call carries: the ask's own, or so many seconds before (a request sent again).
-    ask.to = kept(ask.to.replace(/^http:\/\//, "").replace(/([?&]timestamp=)(\d+)/, (_: string, name: string, seconds: string) => `${name}NOW-${Math.floor((one.begun + ask.at) / 1000) - Number(seconds)}`));
-    if (ask.body !== undefined) ask.body = kept(ask.body);
-  }
-  for (const one of out) for (const end of one.ends) if (typeof end.ok === "string") end.ok = kept(end.ok);
+  const texts = readTexts(out, asksOf);
   const file = path.join(here, "provider-stalker.json");
   fs.writeFileSync(file, `{"texts":[\n${texts.map((t) => JSON.stringify(t)).join(",\n")}\n],\n"sequences":[\n${out.map((c) => JSON.stringify(c)).join(",\n")}\n]}\n`);
   console.log(`${out.length} sequences, ${out.reduce((n, c) => n + c.asks.length, 0)} requests, ${Math.round(fs.statSync(file).size / 1024)} KB`);

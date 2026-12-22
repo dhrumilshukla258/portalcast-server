@@ -117,6 +117,9 @@ struct State {
     small: Option<Arc<crate::small_routes::Small>>,
     /// My Library's pictures and files (local_files.rs); None: left to Node.
     library: Option<Arc<crate::local_files::Library>>,
+    /// Tracks inside films, subtitle searches (subtitles.rs); None: left to Node.
+    subtitles: Option<Arc<crate::subtitles::Subtitles>>,
+    built_in_key: Arc<OnceLock<String>>,
     /// What the relays report to Node (stream_events.rs).
     events: Arc<crate::stream_events::StreamEvents>,
 }
@@ -190,6 +193,7 @@ async fn serve() -> ExitCode {
     let sports: Arc<crate::sports::Sports> = Arc::default();
     let tokens: Arc<crate::stream_tokens::StreamTokens> = Arc::default();
     let catalog = Arc::new(Catalog::new(crate::db::database_path()));
+    let built_in_key: Arc<OnceLock<String>> = Arc::default();
     let control = Arc::new(Control {
         security: security.clone(),
         token: token_value.clone(),
@@ -202,6 +206,7 @@ async fn serve() -> ExitCode {
         sports: sports.clone(),
         tokens: tokens.clone(),
         catalog: catalog.clone(),
+        built_in_key: built_in_key.clone(),
     });
     tokio::spawn(sockets.control.serve(control));
     // The schema before Node starts (schema.rs); then the gate reads the saved settings.
@@ -271,6 +276,7 @@ async fn serve() -> ExitCode {
         };
         tokio::spawn(crate::small_routes::tell_node(small.changes.clone(), call));
     }
+    let library = crate::local_files::Library::new(crate::db::database_path(), Arc::default());
     let titles = (!left_to_node("titles"))
         .then(|| crate::title_open::Titles::new(crate::db::database_path(), catalog.clone()));
     let state = Arc::new(State {
@@ -303,8 +309,10 @@ async fn serve() -> ExitCode {
         }),
         titles,
         small,
-        library: (!left_to_node("library"))
-            .then(|| crate::local_files::Library::new(crate::db::database_path(), Arc::default())),
+        subtitles: (!left_to_node("subtitles"))
+            .then(|| crate::subtitles::Subtitles::new(crate::db::database_path(), library.clone())),
+        built_in_key,
+        library: (!left_to_node("library")).then_some(library),
         links: (!left_to_node("links"))
             .then(|| Arc::new(crate::play_link::PlayLinks::new(crate::db::database_path()))),
         events: events.clone(),
@@ -1014,6 +1022,43 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         matches!(access, Some(Decision::Open))
             && (parts.uri.path() != "/api/auth/device/authorize" || signed_in_as.is_some())
     };
+    if let (Some(subtitles), Some(Decision::Allowed { user }), Some(seen)) =
+        (&state.subtitles, &access, &seen)
+        && gate == Gate::Pass
+        && let Some(asked) = crate::subtitles::Asked::read(&parts.method, parts.uri.path())
+    {
+        if asked.is_read_here(&parts.headers) {
+            let started = std::time::Instant::now();
+            let bytes = match outgoing_body.collect().await {
+                Ok(collected) => collected.to_bytes(),
+                Err(_) => {
+                    let mut response = Response::new(body::empty());
+                    *response.status_mut() = StatusCode::BAD_REQUEST;
+                    return response;
+                }
+            };
+            match subtitle_answer(&parts, state, subtitles, peer, seen, user, asked, &bytes).await {
+                Ok(response) => {
+                    let took = started.elapsed().as_millis();
+                    state.access_log.line(format!(
+                        "{peer}: {} {}{} --> {} ({took} ms)",
+                        parts.method,
+                        parts.uri.path(),
+                        logged_query(parts.uri.query()),
+                        response.status().as_u16(),
+                    ));
+                    state.counts.answered("subtitles", took);
+                    return response;
+                }
+                Err(reason) => state.counts.left("subtitles", reason),
+            }
+            outgoing_body = http_body_util::Full::new(bytes)
+                .map_err(|never| match never {})
+                .boxed_unsync();
+        } else {
+            state.counts.left("subtitles", "shape");
+        }
+    }
     if let (Some(small), Some(Decision::Allowed { .. }), Some(user)) =
         (&state.small, &access, signed_in_as)
         && gate == Gate::Pass
@@ -1148,6 +1193,22 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 return response;
             }
             Err(reason) => state.counts.left("images", reason),
+        }
+    }
+    if let (Some(subtitles), Some(seen)) = (&state.subtitles, &seen)
+        && gate == Gate::Pass
+        && matches!(access, Some(Decision::Open))
+        && crate::subtitles::is_media(&parts.method, parts.uri.path())
+    {
+        let started = std::time::Instant::now();
+        // It writes its own access line.
+        match media_answer(&parts, state, subtitles, peer, seen).await {
+            Ok(response) => {
+                let took = started.elapsed().as_millis();
+                state.counts.answered("media info", took);
+                return response;
+            }
+            Err(reason) => state.counts.left("media info", reason),
         }
     }
     if let (Some(library), Some(seen)) = (&state.library, &seen)
@@ -1506,6 +1567,64 @@ async fn relay_answer(
     Ok(answered.response)
 }
 
+/// What the routes to files open to everyone read: owned here, borrowed by their Ctx.
+struct FilesCtx {
+    stamp: crate::api::Stamp,
+    facts: Arc<crate::upstream::Facts>,
+    config: crate::local_files::Config,
+    peer: String,
+    secure: bool,
+}
+
+impl FilesCtx {
+    fn of(
+        parts: &hyper::http::request::Parts,
+        state: &State,
+        peer: IpAddr,
+    ) -> Result<FilesCtx, &'static str> {
+        let stamp = open_stamp(parts, state)?;
+        let peer = peer.to_string();
+        let proto = parts
+            .headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok());
+        Ok(FilesCtx {
+            facts: stamp.upstream.clone().ok_or("no_stamp")?,
+            config: library_config(state),
+            secure: state.security.secure_request(&peer, proto),
+            stamp,
+            peer,
+        })
+    }
+
+    fn ctx<'a>(
+        &'a self,
+        parts: &'a hyper::http::request::Parts,
+        state: &'a State,
+        seen: &'a Seen,
+    ) -> Result<crate::local_files::Ctx<'a>, &'static str> {
+        Ok(crate::local_files::Ctx {
+            request: crate::api::Asked {
+                method: &parts.method,
+                headers: &parts.headers,
+                secure: self.secure,
+            },
+            path: parts.uri.path(),
+            query: parts.uri.query(),
+            peer: &self.peer,
+            ip: &seen.ip,
+            agent: seen.agent.as_deref(),
+            stamp: Some(&self.stamp),
+            facts: &self.facts,
+            config: &self.config,
+            secret: state.secret.get().ok_or("no_secret")?,
+            tokens: &state.tokens,
+            events: &state.events,
+            access_log: &state.access_log,
+        })
+    }
+}
+
 /// A picture or a file of My Library (local_files.rs). Err: why it is left to Node.
 async fn library_answer(
     parts: &hyper::http::request::Parts,
@@ -1514,34 +1633,89 @@ async fn library_answer(
     peer: IpAddr,
     seen: &Seen,
 ) -> Result<Response<Body>, &'static str> {
-    let stamp = open_stamp(parts, state)?;
-    let facts = stamp.upstream.clone().ok_or("no_stamp")?;
-    let config = library_config(state);
-    let peer = peer.to_string();
+    let files = FilesCtx::of(parts, state, peer)?;
+    let answered = library.answer(&files.ctx(parts, state, seen)?).await?;
+    if let Some(event) = answered.event {
+        state.security.record(event);
+    }
+    Ok(answered.response)
+}
+
+/// The tracks inside a film, or one of them (subtitles.rs). Err: why it is left to Node.
+async fn media_answer(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    subtitles: &Arc<crate::subtitles::Subtitles>,
+    peer: IpAddr,
+    seen: &Seen,
+) -> Result<Response<Body>, &'static str> {
+    let files = FilesCtx::of(parts, state, peer)?;
+    let ctx = crate::subtitles::MediaCtx {
+        files: files.ctx(parts, state, seen)?,
+        home_network: state.security.settings().flag("homeNetworkStreams"),
+    };
+    let answered = subtitles.media(&ctx).await?;
+    if let Some(event) = answered.event {
+        state.security.record(event);
+    }
+    Ok(answered.response)
+}
+
+/// A search for subtitles, one of its files, or one that was kept on (subtitles.rs). Err: why it is
+/// left to Node.
+#[allow(clippy::too_many_arguments)]
+async fn subtitle_answer(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    subtitles: &Arc<crate::subtitles::Subtitles>,
+    peer: IpAddr,
+    seen: &Seen,
+    user: &serde_json::Value,
+    asked: crate::subtitles::Asked,
+    body: &bytes::Bytes,
+) -> Result<Response<Body>, &'static str> {
+    use crate::subtitle_search::{ServerKey, ServerKeys};
+    let id = user.get("userId").and_then(serde_json::Value::as_i64);
+    let id = id.ok_or("odd_value")?;
+    let viewer = crate::channel_list::viewer_label(user).ok_or("odd_value")?;
+    let stamp = state.stamps.get().ok_or("no_stamp")?;
+    let stamp = stamp.for_viewer(Some(&id.to_string()));
+    let settings = state.security.settings();
+    let in_node = stamp.small.as_ref().ok_or("no_stamp")?.server_keys;
+    let own = settings.text("openSubtitlesKey");
+    let built_in = state.built_in_key.get().map_or("", String::as_str);
+    let keys = ServerKeys {
+        open_subtitles: ServerKey::of(
+            if own.is_empty() { built_in } else { own },
+            in_node.open_subtitles,
+        ),
+        subdl: ServerKey::of(settings.text("subdlKey"), in_node.subdl),
+    };
     let proto = parts
         .headers
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok());
-    let ctx = crate::local_files::Ctx {
+    let ctx = crate::subtitles::Ctx {
         request: crate::api::Asked {
             method: &parts.method,
             headers: &parts.headers,
-            secure: state.security.secure_request(&peer, proto),
+            secure: state.security.secure_request(&peer.to_string(), proto),
         },
         path: parts.uri.path(),
         query: parts.uri.query(),
-        peer: &peer,
         ip: &seen.ip,
         agent: seen.agent.as_deref(),
-        stamp: Some(&stamp),
-        facts: &facts,
-        config: &config,
+        facts: stamp.upstream.as_deref().ok_or("no_stamp")?,
+        stamp: &stamp,
+        config: &library_config(state),
+        home_network: settings.flag("homeNetworkStreams"),
         secret: state.secret.get().ok_or("no_secret")?,
         tokens: &state.tokens,
-        events: &state.events,
-        access_log: &state.access_log,
+        server_keys: keys,
+        user: id,
+        viewer: &viewer,
     };
-    let answered = library.answer(&ctx).await?;
+    let answered = subtitles.answer(asked, body, &ctx).await?;
     if let Some(event) = answered.event {
         state.security.record(event);
     }

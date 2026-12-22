@@ -32,7 +32,7 @@ use crate::provider_ids::{portal_id, scoped_answer};
 use crate::provider_json::{is_list, is_truthy, member, plain_text};
 use crate::provider_pace::{Breaker, Clock, Knobs, KnobsNow, Paces, Turns, Way, locked};
 use crate::provider_profile::{Kind, Profile, Tokens};
-use crate::provider_wire::{Param, Trouble, Wire, WireAsk, query};
+use crate::provider_wire::{Param, Trouble, Wire, WireAsk, header_text, query};
 use crate::upstream::Facts;
 use hyper::header::{self, HeaderName};
 use serde_json::Value;
@@ -502,6 +502,9 @@ impl Session {
         ];
         if let Some(serial) = &device.serial_number {
             headers.push((HeaderName::from_static("sn"), serial.clone()));
+        }
+        for (_, value) in &mut headers {
+            *value = header_text(value);
         }
         headers
     }

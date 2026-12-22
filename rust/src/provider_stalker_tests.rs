@@ -144,7 +144,9 @@ impl Wire for TestPortal {
             .headers
             .iter()
             .find(|(n, _)| *n == header::AUTHORIZATION);
-        let token = token.unwrap().1.strip_prefix("Bearer ").unwrap();
+        let token = token.unwrap().1.as_str();
+        // As the recording: without a token the word itself is left.
+        let token = token.strip_prefix("Bearer ").unwrap_or(token);
         let heard = (now - self.began, with_time_named(url, now), token.into());
         let said = (self.says)(&heard);
         locked(&self.heard).push(heard);
@@ -304,13 +306,36 @@ async fn a_portal_is_asked_as_node_asks_it() {
     let texts = all["texts"].as_array().unwrap();
     let sequences = all["sequences"].as_array().unwrap();
     assert_eq!(sequences.len(), 294);
+    // Every sequence that differs, not the first alone.
+    let (mut lines, mut failed) = (Vec::new(), 0);
     for sequence in sequences {
-        replay(sequence, texts).await;
+        let differ = replay(sequence, texts).await;
+        failed += usize::from(!differ.is_empty());
+        let name = sequence["name"].as_str().unwrap();
+        for what in differ {
+            let line: String = format!("{name}: {what}").chars().take(400).collect();
+            lines.push(line);
+        }
+    }
+    let count = lines.len();
+    lines.truncate(60);
+    assert!(
+        lines.is_empty(),
+        "{failed} sequences differ in {count} points:\n{}",
+        lines.join("\n")
+    );
+}
+
+/// Notes what is otherwise than recorded.
+fn compare<T: PartialEq + std::fmt::Debug>(differ: &mut Vec<String>, what: &str, got: T, node: T) {
+    if got != node {
+        differ.push(format!("{what}: {got:?}, in Node {node:?}"));
     }
 }
 
-async fn replay(sequence: &Value, texts: &[Value]) {
-    let name = sequence["name"].as_str().unwrap();
+/// What is otherwise than in Node.
+async fn replay(sequence: &Value, texts: &[Value]) -> Vec<String> {
+    let mut differ = Vec::new();
     let began = sequence["begun"].as_u64().unwrap();
     let text_of = |at: &Value| texts[at.as_u64().unwrap() as usize].as_str().unwrap();
     // What Node asked, and was told; each once.
@@ -332,14 +357,21 @@ async fn replay(sequence: &Value, texts: &[Value]) {
         (heard, Said { after, what })
     });
     let asks: Vec<(Heard, Said)> = asks.collect();
-    let count = asks.len();
-    let left = Mutex::new(asks);
-    let its_name = name.to_string();
+    let left = Arc::new(Mutex::new(asks));
+    let not_asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (its_left, its_not_asked) = (left.clone(), not_asked.clone());
     let says: Says = Box::new(move |heard| {
-        let mut left = locked(&left);
-        let at = left.iter().position(|(ask, _)| ask == heard);
-        let at = at.unwrap_or_else(|| panic!("{its_name}: Node did not ask {heard:?}"));
-        left.remove(at).1
+        let mut left = locked(&its_left);
+        match left.iter().position(|(ask, _)| ask == heard) {
+            Some(at) => left.remove(at).1,
+            None => {
+                locked(&its_not_asked).push(format!("Node does not ask {heard:?}"));
+                Said {
+                    after: 0,
+                    what: Err(Broken::new("NOT_RECORDED", false, false)),
+                }
+            }
+        }
     });
     let row = sequence["row"].as_str();
     let world = world(began, row, knobs_of(&sequence["knobs"]), says);
@@ -363,9 +395,11 @@ async fn replay(sequence: &Value, texts: &[Value]) {
         }
         let step = waiting.peek().map(|(at, _)| *at);
         let next = [step, world.clock.next()].into_iter().flatten().min();
-        world
-            .clock
-            .go_to(next.unwrap_or_else(|| panic!("{name}: stuck")));
+        let Some(next) = next else {
+            differ.push("a step has no end".into());
+            break;
+        };
+        world.clock.go_to(next);
         settle().await;
         while let Some((_, i)) = waiting.next_if(|(at, _)| *at <= world.clock.now()) {
             let step = &steps[i];
@@ -398,15 +432,20 @@ async fn replay(sequence: &Value, texts: &[Value]) {
         if want["ok"].is_u64() {
             want["ok"] = text_of(&want["ok"]).into();
         }
-        assert_eq!(ends[i], want, "{name}: step {i}");
+        compare(&mut differ, &format!("step {i}"), &ends[i], &want);
     }
-    assert_eq!(world.portal.heard().len(), count, "{name}: requests");
+    differ.append(&mut locked(&not_asked));
+    for (ask, _) in locked(&left).iter() {
+        differ.push(format!("only Node asks {ask:?}"));
+    }
     let row = json!(locked(&world.tokens.0).clone());
-    assert_eq!(row, sequence["row_after"], "{name}: the stored token");
-    same_counts(name, sequence, &world);
+    let what = "the stored token";
+    compare(&mut differ, what, &row, &sequence["row_after"]);
+    compare_counts(&mut differ, sequence, &world);
+    differ
 }
 
-fn same_counts(name: &str, sequence: &Value, world: &World) {
+fn compare_counts(differ: &mut Vec<String>, sequence: &Value, world: &World) {
     let told = world.stalker.counts().take().unwrap_or_default();
     let none = Vec::new();
     let list = |what: &str| told[what].as_array().unwrap_or(&none).clone();
@@ -418,9 +457,9 @@ fn same_counts(name: &str, sequence: &Value, world: &World) {
     let want = sequence["metrics"].as_array().unwrap().iter();
     let mut want: Vec<String> = want.map(Value::to_string).collect();
     want.sort();
-    assert_eq!(outcomes, want, "{name}: metrics");
+    compare(differ, "metrics", outcomes, want);
     let outbound = told.get("counts").cloned().unwrap_or(json!({}));
-    assert_eq!(outbound, sequence["outbound"], "{name}: outbound");
+    compare(differ, "outbound", &outbound, &sequence["outbound"]);
     let mut links: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     for link in list("links") {
         let kind = link["kind"].as_str().unwrap().to_string();
@@ -428,7 +467,7 @@ fn same_counts(name: &str, sequence: &Value, world: &World) {
         *all += 1;
         *failed += u64::from(link["ok"] == false);
     }
-    assert_eq!(json!(links), sequence["links"], "{name}: links");
+    compare(differ, "links", &json!(links), &sequence["links"]);
     let mut pace = world.stalker.pace();
     pace.sort_unstable();
     let want = sequence["pace"].as_array().unwrap().iter();
@@ -439,7 +478,7 @@ fn same_counts(name: &str, sequence: &Value, world: &World) {
         })
         .collect();
     want.sort_unstable();
-    assert_eq!(pace, want, "{name}: pace");
+    compare(differ, "pace", pace, want);
 }
 
 // ---- otherwise than Node ------------------------------------------------------------------------
