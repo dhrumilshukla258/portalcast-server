@@ -789,7 +789,8 @@ pub fn logged(ctx: &Ctx<'_>, started: Instant, response: Response<Body>) -> Resp
 mod tests {
     use super::*;
     use crate::stream_tokens::{Meta, Own};
-    use crate::testing::{follow_events, lines_of, log_of, set_up, sha1, words};
+    use crate::testing::relay::Provider;
+    use crate::testing::{Setup, follow_events, lines_of, log_of, set_up, sha1, words};
     use portalcast_base::testing::side_by_side;
     use serde_json::Value;
     use std::collections::BTreeMap;

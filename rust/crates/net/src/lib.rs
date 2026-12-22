@@ -21,7 +21,9 @@ pub mod viewer;
 pub mod watching;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
+#[cfg(any(test, feature = "testing"))]
+use portalcast_base::crypto;
 use portalcast_base::{
-    access_log, body, client_ip, crypto, hygiene, log, private_address, secret, settings, time,
+    access_log, body, client_ip, hygiene, log, private_address, secret, settings, time,
     title_clean, web_app,
 };
