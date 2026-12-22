@@ -24,3 +24,8 @@ title still throws. Tests changed/added in test/tmdb-no-answer.test.ts (incl. no
 the old title's data); hiding a title keeps art locks and the TMDB pin in system_config "kept_title:<id>" and upsertContent/
 customArtPath use it; the next version after a hide follows My Library first (4/2/1, newest, smaller id). Unused `open` counters
 removed. Tests: test/title-keep.test.ts; tmdb-no-answer, fix-match, rematch-stale pass; tsc clean.
+
+2026-12-22, review round (Node): hidden note restarts on a second hide and is cleared when the title is stored again; the sweep's
+"certain" empty answer needs total_items present and 0; a pass no longer overwrites a pin or a Fix match's cached answer; a 404 on
+a search is no answer; a title back with a pin is looked up by the pin and stored open with it on no answer. Tests in
+title-gone, tmdb-no-answer, title-keep.

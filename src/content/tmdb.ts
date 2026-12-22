@@ -313,6 +313,8 @@ async function search(kind: "movie" | "tv", query: string, year?: string): Promi
     ? (year ? `&year=${year}` : "")
     : (year ? `&first_air_date_year=${year}` : "");
   const a = await tmdbAsk(`/search/${kind}?query=${q}&language=en-US${yearParam}`);
+  // A search that is answered 404 is no answer (a proxy that says 404 to everything); only a 404 on an id is "none".
+  if (a.state === "none") return { state: "unanswered", reason: "TMDB answered 404 to a search" };
   if (a.state !== "found") return a;
   return Array.isArray(a.value?.results) && a.value.results.length ? { state: "found", value: a.value.results } : { state: "none" };
 }
@@ -409,9 +411,9 @@ function similarity(a: string, b: string): number {
   return 1 - prev[n] / Math.max(m, n);
 }
 
-/** Whether TMDB answers at all (any answer counts, also a 404). */
+/** Whether TMDB answers at all (an answer with data: a proxy that says 404 to everything does not count). */
 export async function tmdbReachable(): Promise<boolean> {
-  return (await tmdbAsk("/configuration")).state !== "unanswered";
+  return (await tmdbAsk("/configuration")).state === "found";
 }
 
 /** The result that best fits the query: name match first, then year, then popularity. */
@@ -664,6 +666,7 @@ export async function fetchMetaByTmdbId(kind: "movie" | "tv", tmdbId: number): P
 export async function findTmdbIdByImdbAsked(imdbId: string, kind: "movie" | "tv"): Promise<Asked<number>> {
   if (!/^tt\d+$/.test(imdbId)) return { state: "none" };
   const a = await tmdbAsk(`/find/${imdbId}?external_source=imdb_id`);
+  if (a.state === "none") return { state: "unanswered", reason: "TMDB answered 404 to a lookup" };
   if (a.state !== "found") return a;
   const list = kind === "movie" ? a.value?.movie_results : a.value?.tv_results;
   return Array.isArray(list) && list[0]?.id ? { state: "found", value: Number(list[0].id) } : { state: "none" };

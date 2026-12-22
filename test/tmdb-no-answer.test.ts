@@ -12,12 +12,13 @@ import { ContentMeta } from "../src/models/ContentMeta";
 import { Genre } from "../src/models/Genre";
 import { xtreamCache } from "../src/services/xtreamCache";
 import { logger } from "../src/infra/logger";
-import { lookupMovie, lookupByTmdbId, fetchTvSeasonAsked, fetchMovieMeta } from "../src/content/tmdb";
+import { lookupMovie, lookupByTmdbId, fetchTvSeasonAsked, fetchMovieMeta, tmdbReachable } from "../src/content/tmdb";
 import { AskState, enrichMovies, enrichLocalTitle, retryUnmatched, NO_ANSWER_LIMIT } from "../src/content/metaEnrichment";
 
 // What the stand-in does with the next requests.
-let mode: "down" | "401" | "429" | "500" | "ok" | "empty" | "refuse" = "down"; // refuse: TMDB answers, but always refuses names with "Refused"
+let mode: "down" | "401" | "429" | "500" | "ok" | "empty" | "refuse" | "proxy404" = "down"; // refuse: TMDB answers, but always refuses names with "Refused"
 let asked = 0;
+let searchHook: (() => Promise<void>) | null = null; // runs while a search is being answered
 const detail = (id: number, title: string) => ({
   id, title, release_date: "2001-05-05", genres: [{ id: 18, name: "Drama" }], production_countries: [], original_language: "en",
   overview: `About ${title}`, poster_path: `/p${id}.jpg`, backdrop_path: null, vote_average: 7, vote_count: 100, imdb_id: null,
@@ -28,6 +29,9 @@ const fail = (status?: number) => { const e: any = new Error(status ? `status ${
 async function standIn(url: string) {
   asked++;
   if (mode === "down") throw fail();
+  if (mode === "proxy404") throw fail(404); // a proxy that answers 404 to everything
+  if (searchHook && /\/search\//.test(url)) await searchHook();
+  if (/\/configuration/.test(url)) return { data: { images: {} } };
   if (mode === "401" || mode === "429" || mode === "500") throw fail(Number(mode));
   if (mode === "refuse" && /Refused/.test(decodeURIComponent(url))) throw fail(422);
   const d = /\/movie\/(\d+)\?/.exec(url);
@@ -210,4 +214,35 @@ test("without a TMDB key a new local title is listed as before (no error)", asyn
   for (const n of [1, 2]) assert.equal(((await ContentMeta.findByPk(`local_nokey_${n}`, { raw: true })) as any).enrichedAt, null);
   // Unmatched and stored: a rescan without a key does not fail.
   assert.equal(await enrichLocalTitle({ contentId: "local_nokey_1", type: "movie", name: "Zorblat Jelly", year: null }), undefined);
+});
+
+test("a 404 on a search is no answer (a proxy), a 404 on an id stays none", async () => {
+  await saveSetting("tmdbToken", "stand-in");
+  mode = "proxy404";
+  assert.equal((await lookupMovie("Zorblat 1")).state, "unanswered");
+  assert.equal((await lookupByTmdbId("movie", 5)).state, "none");
+  assert.equal(await tmdbReachable(), false, "a 404 on /configuration is not an answer either");
+  mode = "ok";
+  assert.equal(await tmdbReachable(), true);
+});
+
+test("a Fix match made while TMDB is being asked is not overwritten", async () => {
+  mode = "ok";
+  const pinned = (await lookupByTmdbId("movie", 777)) as any;
+  await ContentMeta.upsert({ id: "movie_950", type: "movie", name: "Zorblat 1", portalCategoryId: "5", year: "2001", poster: "pinned.jpg", tmdbId: 777, source: "tmdb" } as any);
+  await xtreamCache.set("vod_streams_5", [{ stream_id: 950, name: "Zorblat 1", genres_str: "Drama" }]);
+  // The admin pins the title (and its answer is cached) while the search is on its way.
+  searchHook = async () => { await ContentMeta.update({ tmdbIdLocked: 777 }, { where: { id: "movie_950" } }); await xtreamCache.set("tmdb_movie_950", pinned.value); };
+  await enrichMovies(new AskState("race"));
+  searchHook = null;
+  const row: any = await ContentMeta.findByPk("movie_950", { raw: true });
+  assert.equal(Number(row.tmdbId), 777);
+  assert.equal(Number(row.tmdbIdLocked), 777);
+  assert.equal(((await xtreamCache.get("tmdb_movie_950")) as any).tmdbId, 777, "the pinned answer is not replaced by the pass's");
+  // A pin that stands from the start: the title is looked up by the pin, not by the name the search answers 5001 for.
+  await ContentMeta.update({ tmdbIdLocked: 777, enrichedAt: null } as any, { where: { id: "movie_950" } });
+  await xtreamCache.delete("tmdb_movie_950");
+  await enrichMovies(new AskState("race 2"));
+  const again: any = await ContentMeta.findByPk("movie_950", { raw: true });
+  assert.equal(Number(again.tmdbId), 777);
 });

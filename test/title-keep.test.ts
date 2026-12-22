@@ -22,8 +22,10 @@ const detail = (id: number) => ({
   credits: { cast: [], crew: [] }, keywords: { keywords: [] }, external_ids: { imdb_id: null }, videos: { results: [] },
   images: { logos: [], backdrops: [], posters: [] }, release_dates: { results: [] },
 });
-let found = true;
+let found = true, searched = 0, down = false;
 async function standIn(url: string) {
+  if (down) throw new Error("ECONNRESET");
+  if (/\/search\/movie/.test(url)) { searched++; } 
   if (/\/search\/movie/.test(url)) return { data: { results: found ? [{ id: 700, title: decodeURIComponent(/query=([^&]*)/.exec(url)![1]), release_date: "2001-05-05", popularity: 50 }] : [] } };
   const d = /\/movie\/(\d+)\?/.exec(url);
   if (d && found) return { data: detail(+d[1]) };
@@ -86,4 +88,28 @@ test("after a hide the version shown follows My Library first, then the smaller 
   await hideTitle("movie_923");
   assert.equal((await row("movie_920")).isRepresentative, 1);
   assert.ok(!(await row("movie_921")).isRepresentative);
+});
+
+test("a hidden title that comes back with a pin is looked up by the pin, never by name; no answer stores it open with the pin", async () => {
+  found = true;
+  await ContentMeta.upsert({ id: "movie_930", name: "Quixel Pinned", ...base, tmdbId: 333, tmdbIdLocked: 333, source: "tmdb" } as any);
+  await hideTitle("movie_930");
+  assert.equal(Number((await SystemConfig.findByPk(keptTitleKey("movie_930")))!.value.tmdbIdLocked), 333);
+  // It is listed again under a name a search would answer with another film (id 700).
+  await xtreamCache.set("vod_streams_5", [{ stream_id: 930, name: "Quixel Other Film", genres_str: "Drama" }]);
+  searched = 0;
+  down = true;
+  await enrichMovies(new AskState("t"));
+  down = false;
+  assert.equal(searched, 0, "not searched by name");
+  let back: any = await row("movie_930");
+  assert.equal(back.enrichedAt, null, "open");
+  assert.equal(Number(back.tmdbIdLocked), 333, "the pin is back");
+  assert.equal(await SystemConfig.findByPk(keptTitleKey("movie_930")), null);
+  // TMDB answers: the pinned id, not the film the name finds.
+  await enrichMovies(new AskState("t2"));
+  back = await row("movie_930");
+  assert.equal(searched, 0);
+  assert.equal(Number(back.tmdbId), 333);
+  assert.ok(back.enrichedAt);
 });

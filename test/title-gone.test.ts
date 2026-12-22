@@ -10,7 +10,7 @@ import path from "path";
 process.env.SQLITE_DB_PATH = fs.mkdtempSync(path.join(os.tmpdir(), "pc-title-gone-"));
 process.env.LOG_LEVEL = "fatal";
 const { initDB, sequelize } = require("../src/db") as typeof import("../src/db");
-const { hideTitle, sweepStaleContent } = require("../src/content/metaEnrichment") as typeof import("../src/content/metaEnrichment");
+const { hideTitle, sweepStaleContent, enrichMovies, AskState } = require("../src/content/metaEnrichment") as typeof import("../src/content/metaEnrichment");
 const { xtreamCache } = require("../src/services/xtreamCache") as typeof import("../src/services/xtreamCache");
 const { serverManager } = require("../src/serverManager") as typeof import("../src/serverManager");
 const { setActiveSlot } = require("../src/config/profileSlots") as typeof import("../src/config/profileSlots");
@@ -28,11 +28,12 @@ const { saveProgress } = require("../src/content/viewers") as typeof import("../
 
 const item = (id: number) => ({ id: String(id), name: `Film ${id}`, cmd: `/media/${id}.mpg`, category_id: "10" });
 /** What the portal lists in category 10, what it says when asked for a title, and its own count. */
-let listed: number[] = [], there: number[] = [], total: number | null = null, down = false;
+let listed: number[] = [], there: number[] = [], total: number | null = null, down = false, noTotal = false;
 const provider = {
   getMovies: async ({ page, movieId }: any) => {
     if (movieId) {
       if (down) throw new Error("timeout of 1ms exceeded");
+      if (noTotal) return { js: { data: there.includes(Number(movieId)) ? [item(Number(movieId))] : [] } };
       return { js: { total_items: 0, data: there.includes(Number(movieId)) ? [item(Number(movieId))] : [] } };
     }
     return { js: { total_items: total ?? listed.length, data: page === 1 ? listed.map(item) : [] } };
@@ -55,7 +56,7 @@ before(async () => {
 beforeEach(async () => {
   setActiveSlot(0);
   Object.assign(serverManager as any, { provider, slot: 0 });
-  listed = [1, 2, 3]; there = [1, 2, 3]; total = null; down = false;
+  listed = [1, 2, 3]; there = [1, 2, 3]; total = null; down = false; noTotal = false;
   await ContentMeta.destroy({ where: {} });
   for (const id of [1, 2, 3]) await ContentMeta.create({ id: `movie_${id}`, type: "movie", name: `Film ${id}`, portalCategoryId: "10", groupKey: `movie:${id}`, isRepresentative: true } as any);
   await xtreamCache.set("vod_streams_10", [1, 2, 3].map((id) => ({ stream_id: id, name: `Film ${id}` })));
@@ -183,5 +184,34 @@ test("a provider that fails is not a provider without the title", async () => {
   await assert.rejects(playlist.getMovies(film));
   await assert.rejects(playlist.getSeries(film));
   await assert.rejects(playlist.getMovies({ category: "*", page: 1 }), /could not be loaded/);
-  await sequelize.close();
 });
+
+test("an empty list without total_items is not certain: progress stays and the note waits", async () => {
+  listed = [1, 3]; there = [1, 3];
+  await hideTitle("movie_2", "10");
+  await aWeekLater();
+  noTotal = true;
+  await sweepStaleContent();
+  assert.equal(await progressOf("movie_2"), 2);
+  assert.deepEqual(await waiting(), ["movie_2"]);
+});
+
+test("a second hide starts the week again, and a title that is stored again has no note", async () => {
+  listed = [1, 3]; there = [1, 3];
+  await hideTitle("movie_2", "10");
+  await aWeekLater();
+  // Back (its row is made again), then hidden again: the week counts from now.
+  await ContentMeta.create({ id: "movie_2", type: "movie", name: "Film 2", portalCategoryId: "10", groupKey: "movie:2" } as any);
+  await hideTitle("movie_2", "10");
+  await sweepStaleContent();
+  assert.equal(await progressOf("movie_2"), 2, "hidden again today");
+  const at = ((await SystemConfig.findByPk("hidden_titles"))!.value as any).movie_2.at;
+  assert.ok(Date.now() - at < 60_000);
+  // Enrichment stores it again: the note goes.
+  listed = [1, 2, 3];
+  await xtreamCache.set("vod_streams_10", listed.map(item).map((m) => ({ ...m, stream_id: Number(m.id) })));
+  await enrichMovies(new AskState("back"));
+  assert.deepEqual(await waiting(), []);
+});
+
+test("closing", async () => { await sequelize.close(); });

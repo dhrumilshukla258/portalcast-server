@@ -199,6 +199,7 @@ async function resolveMeta(
   ask?: AskState,
 ): Promise<Resolved> {
   let tmdb = await xtreamCache.get<TmdbMeta | { _not_found: true }>(cacheKey);
+  const startedWith = tmdb;
 
   // tmdb_movie_*/tmdb_tv_* cache keys are shared with the pre-existing on-demand detail-page
   // lookups (routes/stalkerV2/shared.ts), which have populated
@@ -242,7 +243,11 @@ async function resolveMeta(
     }
     ask?.answered();
     tmdb = got.state === "found" ? got.value : { _not_found: true };
-    await xtreamCache.set(cacheKey, tmdb);
+    // An admin's "Fix match" may have stored its answer while TMDB was being asked: that one stays.
+    const now = await xtreamCache.get<any>(cacheKey);
+    const sig = (x: any) => (x ? ("_not_found" in x ? "none" : String(x.tmdbId)) : "");
+    if (now && ("_not_found" in now || "details" in now) && sig(now) !== sig(startedWith)) tmdb = now;
+    else await xtreamCache.set(cacheKey, tmdb);
     await sleep(THROTTLE_MS);
   }
 
@@ -277,16 +282,24 @@ async function resolveMeta(
   return withoutTmdb(false);
 }
 
-async function upsertContent(contentId: string, type: ContentType, name: string, resolved: Resolved, categoryId: string): Promise<void> {
+/**
+ * Stores a title. Unless [ignorePin] (the admin's own "Fix match"), nothing is written when the
+ * admin has pinned another TMDB id on the row: the pin is read again here, inside the write, so a
+ * "Fix match" made while TMDB was being asked is not overwritten.
+ */
+async function upsertContent(contentId: string, type: ContentType, name: string, resolved: Resolved, categoryId: string, ignorePin = false): Promise<void> {
   // One transaction for the whole title (upsert + all 3 tag replacements)
   // instead of 4+ separate autocommitted writes — SQLite only allows one
   // writer at a time even under WAL, so each separate write is its own
   // chance to collide with a concurrent user-facing write (e.g. a progress
   // save). Batching cuts that from ~4 lock acquisitions per title to 1,
   // without changing what gets written.
+  let isNewRow = false;
   await ContentMeta.sequelize!.transaction(async (transaction) => {
     // Custom artwork (content/customArt.ts) survives every refresh: kept aside, put back.
-    let before: any = await ContentMeta.findByPk(contentId, { attributes: ["poster", "backdrop", "backdropHd", "logo", "artLocked", "tmdbId", "enrichedAt"], transaction });
+    let before: any = await ContentMeta.findByPk(contentId, { attributes: ["poster", "backdrop", "backdropHd", "logo", "artLocked", "tmdbId", "tmdbIdLocked", "enrichedAt"], transaction });
+    if (!ignorePin && before?.tmdbIdLocked && Number(before.tmdbIdLocked) !== Number(resolved.tmdbId ?? 0)) return;
+    isNewRow = !before;
     // A title hidden earlier had its locks and pin kept aside (removeTitle): they come back with the row.
     const kept = before ? null : await readKept(contentId, transaction);
     if (kept) before = { poster: kept.poster, backdrop: kept.backdrop, backdropHd: kept.backdropHd, logo: kept.logo, artLocked: kept.artLocked };
@@ -343,6 +356,8 @@ async function upsertContent(contentId: string, type: ContentType, name: string,
     await replaceTags(ContentTheme, contentId, resolved.themes, { transaction });
     if (kept) await SystemConfig.destroy({ where: { key: keptTitleKey(contentId) }, transaction });
   });
+  // A title that comes back has no hidden note any more (the sweep would count from the first hide).
+  if (isNewRow) await forgetHidden(contentId);
 }
 
 /** The columns that describe the matched title itself, cleared when the match changes. */
@@ -453,6 +468,25 @@ async function backfillDetails(): Promise<void> {
   logger.info(`[MetaEnrich] details: ${filled} of ${rows.length} titles filled in`);
 }
 
+/**
+ * A title an admin pinned to a TMDB id (on its row, or kept aside while it was hidden) is looked up by
+ * that id, never by name: the answer is cached under [cacheKey] (a cached answer of another id counts as
+ * absent). Null: the pass goes on as usual. A stopped state when TMDB did not answer: the title is then
+ * stored open from portal data (its pin comes back with it, upsertContent), no search by name.
+ */
+async function pinnedFirst(contentId: string, kind: "movie" | "tv", cacheKey: string, existing: any): Promise<AskState | null> {
+  const pin = Number(existing?.tmdbIdLocked ?? (existing ? 0 : (await readKept(contentId))?.tmdbIdLocked) ?? 0);
+  if (!pin) return null;
+  const cached = await xtreamCache.get<any>(cacheKey);
+  if (cached && !("_not_found" in cached) && Number(cached.tmdbId) === pin && "details" in cached) return null;
+  await xtreamCache.delete(cacheKey);
+  const got = await lookupByTmdbId(kind, pin);
+  if (got.state === "unanswered") { const stop = new AskState("pinned title"); stop.stopped = true; return stop; }
+  await xtreamCache.set(cacheKey, got.state === "found" ? got.value : { _not_found: true });
+  await sleep(THROTTLE_MS);
+  return null;
+}
+
 export async function enrichMovies(ask: AskState): Promise<void> {
   const genres = await readGenres("movie");
   const seen = new Set<string>();
@@ -487,7 +521,7 @@ export async function enrichMovies(ask: AskState): Promise<void> {
           m.stream_icon || null,
           portalPlot(m),
           { directors: m.director, cast: m.actors, imdbRating: m.rating_imdb },
-          ask,
+          (await pinnedFirst(contentId, "movie", `tmdb_movie_${id}`, existing)) ?? ask,
         );
         // Open and already in the catalog: nothing new to write. A new title is stored from the
         // portal's data without enrichedAt, so it shows in the lists and is asked again next run.
@@ -537,7 +571,7 @@ async function enrichSeries(ask: AskState): Promise<void> {
           s.cover || null,
           portalPlot(s),
           { directors: s.director, cast: s.cast || s.actors, imdbRating: s.rating_imdb },
-          ask,
+          (await pinnedFirst(contentId, "tv", `tmdb_tv_${seriesId}`, existing)) ?? ask,
         );
         if (!(resolved.unanswered && existing)) await upsertContent(contentId, "series", name, resolved, String(genre.id));
       } catch (e: any) {
@@ -736,6 +770,12 @@ function changeHidden(change: (hidden: HiddenTitles) => void): Promise<void> {
   return next;
 }
 
+/** Ends the hidden note of a title (it is back), when it has one. */
+async function forgetHidden(contentId: string): Promise<void> {
+  const hidden = ((await SystemConfig.findByPk(HIDDEN_KEY))?.value ?? {}) as unknown as HiddenTitles;
+  if (hidden[contentId]) await changeHidden((h) => { delete h[contentId]; });
+}
+
 const rawIdOf = (contentId: string) => contentId.replace(/^(movie|series)_/, "");
 const listKeyOf = (contentId: string, category: string) => `${contentId.startsWith("movie_") ? "vod_streams_" : "series_list_"}${category}`;
 const listHas = (contentId: string, list: any[]) => list.some((item) => String(contentId.startsWith("movie_") ? item.stream_id : item.series_id) === rawIdOf(contentId));
@@ -754,10 +794,12 @@ const listHas = (contentId: string, list: any[]) => list.some((item) => String(c
  */
 export async function hideTitle(contentId: string, category?: string): Promise<void> {
   if (ofOtherProfile(rawIdOf(contentId), activeSlot())) return;
-  const own = ((await ContentMeta.findByPk(contentId, { attributes: ["portalCategoryId"], raw: true })) as any)?.portalCategoryId;
+  const ownRow = (await ContentMeta.findByPk(contentId, { attributes: ["portalCategoryId"], raw: true })) as any;
+  const own = ownRow?.portalCategoryId;
   if (await UserProgress.count({ where: { mediaId: contentId } })) {
     const known = [own, category].find((c) => c && c !== "*") ?? "*";
-    await changeHidden((hidden) => { hidden[contentId] ??= { category: String(known), at: Date.now() }; });
+    // A title that was stored (it was back) starts its week again; one hidden all along keeps its first `at`.
+    await changeHidden((hidden) => { if (ownRow || !hidden[contentId]) hidden[contentId] = { category: String(known), at: Date.now() }; });
   }
   await removeTitle(contentId, category);
 }
@@ -912,6 +954,9 @@ export async function sweepHiddenProgress(compared: Set<string>, categories: Set
       const titles = answer?.js?.data;
       if (!Array.isArray(titles) || slot !== activeSlot() || slot !== serverManager.providerSlot()) continue;
       isBack = titles.length > 0;
+      // Certain only when the provider says so itself: an empty list and a total_items that is present and 0.
+      const total = answer?.js?.total_items;
+      if (!isBack && !(total !== undefined && total !== null && Number(total) === 0)) continue;
       if (!isBack) await endProgress(contentId);
     }
     await changeHidden((h) => { delete h[contentId]; });
@@ -1429,7 +1474,7 @@ async function applyMatch(v: any, kind: "movie" | "tv", meta: TmdbMeta | null, l
   // TMDB could not be asked: the match stays as it was (an error to the admin, not a "none").
   if (resolved.unanswered) throw new Error("TMDB does not answer; the match is unchanged, try again later");
   await withBusyRetry(`[MetaEnrich] fix match ${v.name}`, async () => {
-    await upsertContent(v.id, v.type, v.name, resolved, v.portalCategoryId || "");
+    await upsertContent(v.id, v.type, v.name, resolved, v.portalCategoryId || "", true);
     await ContentMeta.update({ tmdbIdLocked: lockId ?? null }, { where: { id: v.id } });
   });
   return resolved.tmdbId ?? null;
@@ -1530,6 +1575,8 @@ async function rematchOneWordNames(): Promise<string> {
     if (got.state === "unanswered") throw new Error("TMDB stopped answering; trying again on the next start");
     const meta = got.state === "found" ? got.value : null;
     if (meta && Number(meta.tmdbId) === Number(row.tmdbId)) { kept++; continue; }
+    // An admin may have pinned the title while TMDB was being asked: the pin is read again.
+    if (((await ContentMeta.findByPk(row.id, { attributes: ["tmdbIdLocked"], raw: true })) as any)?.tmdbIdLocked) continue;
     if (meta) {
       await applyMatch(row, kind, meta, null, lists);
       moved++;
