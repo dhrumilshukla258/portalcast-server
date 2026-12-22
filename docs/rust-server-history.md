@@ -987,3 +987,8 @@ back. Node hears of a change by `/__front/profile-changed` and never tells the f
 its minute-long memory of which profile is active, which only its own writes cleared. Checked: types, and the Node test
 (`test/profile-from-rust.test.ts`, 4 of 4). The Rust side and its test (`rust/tests/front/admin.rs`) were not compiled or run yet
 when this was written.
+
+2026-12-22: A new address for mail or Jellyfin empties the stored password or key, in both programs; until now it stayed and would
+have gone to the new address (found in the security review of Admin's wiring). Node loads the secret before the address when
+the front door names one. Checked: types and Node tests (`test/setting-secrets.test.ts`, 3 of 3). The Rust tests of the same steps were not
+compiled or run yet when this was written.

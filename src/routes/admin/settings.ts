@@ -5,13 +5,17 @@ import nodemailer from "nodemailer";
 import { requireAdmin } from "@/auth/jwt";
 import { rustSendsMail } from "@/auth/email";
 import { frontDoorCall } from "@/infra/frontDoor";
-import { describeSettings, saveSetting, resetSetting, settingDef, setting, SettingError } from "@/config/settings";
+import { describeSettings, changeSetting, settingDef, setting, SettingError } from "@/config/settings";
 import { recordFromRequest } from "@/services/SecurityEvents";
 import { logger } from "@/infra/logger";
 
+const emptied = (notice: string | null) => (notice ? ", its secret emptied" : "");
+const answer = (notice: string | null) => ({ ...describeSettings(), ...(notice ? { notice } : {}) });
+
 // Admin → Settings: every server setting (config/settings.ts). Under /api/admin/ (admin-gated
 // in server.ts) and re-checked here. Secret values never leave the server: GET masks them,
-// PUT accepts a new one, DELETE forgets the saved value. Every change is written to the
+// PUT accepts a new one, DELETE forgets the saved value. A secret goes only to the address it was
+// entered for: a new address empties it unless `secret` comes along, and `notice` says so. Every change is written to the
 // security log with the setting's name, never its value.
 export const settingsRoutes: ServerRoute[] = [
   {
@@ -53,15 +57,17 @@ export const settingsRoutes: ServerRoute[] = [
       if (!admin) return h.response({ error: "Forbidden" }).code(403);
       const key = String(request.params.key);
       if (!settingDef(key)) return h.response({ error: "Unknown setting" }).code(404);
+      let notice: string | null;
       try {
-        await saveSetting(key, (request.payload as any)?.value);
+        const { value, secret } = (request.payload ?? {}) as { value?: unknown; secret?: unknown };
+        notice = await changeSetting(key, { value, secret });
       } catch (e: any) {
         if (e instanceof SettingError) return h.response({ error: e.message }).code(400);
         throw e;
       }
-      recordFromRequest(request, "setting_changed", `${key} saved`, (admin as any).userId ?? null);
+      recordFromRequest(request, "setting_changed", `${key} saved${emptied(notice)}`, (admin as any).userId ?? null);
       logger.info(`[settings] "${key}" changed in the admin page`);
-      return describeSettings();
+      return answer(notice);
     },
   },
   {
@@ -72,10 +78,10 @@ export const settingsRoutes: ServerRoute[] = [
       if (!admin) return h.response({ error: "Forbidden" }).code(403);
       const key = String(request.params.key);
       if (!settingDef(key)) return h.response({ error: "Unknown setting" }).code(404);
-      await resetSetting(key);
-      recordFromRequest(request, "setting_changed", `${key} reset`, (admin as any).userId ?? null);
+      const notice = await changeSetting(key, null);
+      recordFromRequest(request, "setting_changed", `${key} reset${emptied(notice)}`, (admin as any).userId ?? null);
       logger.info(`[settings] "${key}" reset to the environment/default value`);
-      return describeSettings();
+      return answer(notice);
     },
   },
   {

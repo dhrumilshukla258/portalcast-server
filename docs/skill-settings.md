@@ -36,6 +36,10 @@ One `system_config` row per saved setting, key `setting:<key>`: `{ v: value }`, 
 
 Shown read-only in the page because they are needed before the server starts: the data folder, port, TLS files, thread pool size, the server secret's source and whether `ADMIN_PASSWORD` is set.
 
+## A secret and its address
+
+A stored secret goes only to the address it was entered for: the SMTP password to `smtpHost` and `smtpPort`, the Jellyfin key to `jellyfinUrl` (no other setting is an address a stored secret is sent to). When an admin saves or resets an address and scheme, host or port changes, the secret is emptied in the same transaction, and the answer has `notice` ("Enter the password again for the new address."), which the page shows. From http to https on the same host and port (or 80 to 443) it stays. `PUT /api/admin/settings/{key}` with `{ value, secret }` saves a new one with the address. Emptied means saved as empty, so the environment's does not take its place; that one counts again after a reset, only with the environment's own address. Code: `changeSetting` (`src/config/settings.ts`), `alter` (`rust/src/admin_settings.rs`), both with their own list `SENT_TO`.
+
 ## The server secret
 
 `JWT_SECRET` signs logins, keys the AES-GCM encryption of every stored secret (`src/auth/crypto.ts`) and signs image-proxy links. It is optional: when unset, `serverSecret.ts` generates a random key once and keeps it as `<data folder>/secret.key` (mode 600). Installs that set `JWT_SECRET` keep using it. Changing or losing the key signs everyone out and makes saved secrets unreadable (they fall back to the environment or default, with a warning in the log). The backup job never copies the key file.

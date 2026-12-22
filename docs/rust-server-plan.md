@@ -56,10 +56,6 @@ client --> Rust (public port) --> areas Rust answers
 
 Expected once at start: `{"event":"secret",...}`, `front_listening`, then Node's start-up. Should not appear: `schema_failed` (a schema step failed; Node tries its own), `Migration: added ...` from Node (Rust's schema setup missed something), `secret_failed` (secret.key unreadable; Node decides sign-ins alone), `database_unavailable` (Rust could not open the database), `forward_failed` (a request could not reach Node), `front_waiting_for_node` repeating (Node is not starting). Once an hour a `routes` line counts per route how often Rust answered and why it left the rest to Node.
 
-## Open work for Admin
-
-- Changing `smtpHost` or `jellyfinUrl` should ask for the saved password or key again: an admin's session alone can today send them to another server.
-
 ## Choices
 
 `hyper` without a framework, `rusqlite` with bundled SQLite (one writer, read-only readers on the blocking pool), `rustls` for outbound HTTPS, `unsafe` forbidden (`Cargo.toml`), edition 2024, the toolchain pinned in `rust-toolchain.toml` and kiln.toml, the portable toolchain under `.cache/rust` with Zig as the C compiler. Release profile: `Cargo.toml` (baseline §7). Indexes are laid out by their data (flat arrays, string arenas with offsets, integer ids; `peopleSearch.ts` is the reference). Crates and why: `rust-dependencies.md`.

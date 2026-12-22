@@ -12,6 +12,8 @@
 //!   reads it, in the same transaction, and does not stay if it is not the same. Text for the trusted proxies
 //!   that names none is refused: it would count as no proxy at all, and everybody would have the proxy's
 //!   address. So is a range so wide that strangers are in it: they could say which address they have.
+//! - **A stored secret goes only to the address it was entered for** (`SENT_TO`, `alter`): with a new address it is
+//!   emptied in the same transaction unless the request brings one (`secret`), and the answer's `notice` says so.
 //! - A number that is left empty is refused; Node takes it for 0, which turns backups or a cache off.
 //! - The role is read again with every request, in the transaction that writes.
 //!
@@ -211,6 +213,16 @@ fn opened(def: &Def, row: &str, key: &[u8; 32]) -> Option<Value> {
     }
 }
 
+/// Which of the environment's value and the saved one counts, and where it is from.
+fn counting(def: &Def, outside: Option<Value>, typed: Option<Value>) -> (Value, &'static str) {
+    match (outside, typed) {
+        (Some(value), _) if def.env_wins => (value, "environment"),
+        (_, Some(value)) => (value, "admin"),
+        (Some(value), None) => (value, "environment"),
+        (None, None) => (def.preset.value(), "default"),
+    }
+}
+
 /// Every setting as it is now, for the page.
 pub fn read(c: &Connection, key: &[u8; 32], env: Env<'_>) -> rusqlite::Result<Vec<Shown>> {
     let mut saved: HashMap<String, String> = HashMap::new();
@@ -229,12 +241,7 @@ pub fn read(c: &Connection, key: &[u8; 32], env: Env<'_>) -> rusqlite::Result<Ve
         let outside = outside.and_then(|raw| parse(def.kind, &Json::String(raw)));
         let row = saved.get(&format!("{ROW}{}", def.key));
         let typed = row.and_then(|row| opened(def, row, key));
-        let (value, source) = match (outside, typed) {
-            (Some(value), _) if def.env_wins => (value, "environment"),
-            (_, Some(value)) => (value, "admin"),
-            (Some(value), None) => (value, "environment"),
-            (None, None) => (def.preset.value(), "default"),
-        };
+        let (value, source) = counting(def, outside, typed);
         Shown {
             def,
             source,
@@ -550,6 +557,143 @@ pub fn reset(c: &Connection, name: &str) -> Result<bool, Refused> {
     Ok(gone > 0)
 }
 
+// ── secrets and where they are sent ─────────────────────────────────────────────
+
+/// A stored secret, the settings that say where it is sent, and what an admin reads when it was emptied (the same in
+/// src/config/settings.ts).
+struct SentTo {
+    secret: &'static str,
+    addresses: &'static [&'static str],
+    notice: &'static str,
+}
+
+const SENT_TO: [SentTo; 2] = [
+    SentTo {
+        secret: "smtpPass",
+        addresses: &["smtpHost", "smtpPort"],
+        notice: "Enter the password again for the new address.",
+    },
+    SentTo {
+        secret: "jellyfinApiKey",
+        addresses: &["jellyfinUrl"],
+        notice: "Enter the API key again for the new address.",
+    },
+];
+
+#[derive(PartialEq)]
+struct Place {
+    scheme: String,
+    host: String,
+    port: String,
+}
+
+impl Place {
+    fn of(address: &[String]) -> Place {
+        let text = js_trim(&address[0]);
+        if let Some(port) = address.get(1) {
+            return Place {
+                scheme: String::new(),
+                host: text.to_lowercase(),
+                port: port.clone(),
+            };
+        }
+        let url = url::Url::parse(text).ok();
+        let read = url.as_ref().and_then(|url| {
+            Some(Place {
+                scheme: url.scheme().into(),
+                host: url.host_str()?.into(),
+                port: url.port_or_known_default()?.to_string(),
+            })
+        });
+        read.unwrap_or_else(|| Place {
+            scheme: String::new(),
+            host: text.into(),
+            port: String::new(),
+        })
+    }
+
+    /// Whether what was entered for this place may go to `to`: the same one, or the same by https.
+    fn may_follow(&self, to: &Place) -> bool {
+        let is_upgrade = self.scheme == "http" && to.scheme == "https" && self.host == to.host;
+        let is_usual = self.port == "80" && to.port == "443";
+        self == to || (is_upgrade && (self.port == to.port || is_usual))
+    }
+}
+
+/// What the settings are worth now, as text; `saved` false: as if nothing were saved.
+fn worth(
+    c: &Connection,
+    key: &[u8; 32],
+    env: Env<'_>,
+    names: &[&str],
+    saved: bool,
+) -> Result<Vec<String>, Refused> {
+    let one = |name: &&str| -> Result<String, Refused> {
+        let def = def_of(name)?;
+        let outside = def.env.and_then(env);
+        let outside = outside.and_then(|raw| parse(def.kind, &Json::String(raw)));
+        let sql = "SELECT value FROM system_config WHERE key = ?1";
+        let row = c.query_row(sql, [format!("{ROW}{name}")], |r| {
+            Ok(match r.get::<_, Stored>(0)? {
+                Stored::Text(row) => Some(row),
+                _ => None,
+            })
+        });
+        let row = row.optional()?.flatten().filter(|_| saved);
+        let typed = row.and_then(|row| opened(def, &row, key));
+        Ok(match counting(def, outside, typed).0 {
+            Value::Text(text) => text,
+            other => json_of(&other),
+        })
+    };
+    names.iter().map(one).collect()
+}
+
+/// What an admin saves (`body`: `value`, and `secret` with a new address), or resets (None). A secret whose address
+/// changes is emptied, unless a new one comes along; it is saved as empty, for else the environment's would count.
+/// What the admin has to be told. In a transaction of the caller's, as `save`.
+fn alter(
+    c: &Connection,
+    key: &[u8; 32],
+    env: Env<'_>,
+    name: &str,
+    body: Option<&Json>,
+    now: u64,
+) -> Result<Option<&'static str>, Refused> {
+    let is_part = |sent: &&SentTo| sent.secret == name || sent.addresses.contains(&name);
+    let sent = SENT_TO.iter().find(is_part);
+    let place = |sent: &SentTo, saved: bool| -> Result<Place, Refused> {
+        Ok(Place::of(&worth(c, key, env, sent.addresses, saved)?))
+    };
+    let before = sent.map(|sent| place(sent, true)).transpose()?;
+    match body {
+        Some(body) => save(c, key, name, &body["value"], now)?,
+        None => {
+            reset(c, name)?;
+        }
+    }
+    let (Some(sent), Some(before)) = (sent, before) else {
+        return Ok(None);
+    };
+    let is_kept = if name == sent.secret {
+        // The environment's secret is for the environment's address.
+        body.is_some() || place(sent, false)?.may_follow(&before)
+    } else {
+        let brought = body.map(|body| &body["secret"]);
+        let is_text = |raw: &&Json| raw.as_str().is_some_and(|text| !js_trim(text).is_empty());
+        if let Some(secret) = brought.filter(is_text) {
+            save(c, key, sent.secret, secret, now)?;
+            return Ok(None);
+        }
+        before.may_follow(&place(sent, true)?)
+    };
+    if is_kept || worth(c, key, env, &[sent.secret], true)?[0].is_empty() {
+        return Ok(None);
+    }
+    save(c, key, sent.secret, &json!(""), now)?;
+    Ok(Some(sent.notice))
+}
+
 // ── the routes ──────────────────────────────────────────────────────────────────
 
 /// One request. The caller makes sure that its body is JSON by its headers, or that there is none.
@@ -709,8 +853,7 @@ pub async fn answer(asked: Asked, who: &Admin, x: &Ctx<'_>) -> Said {
         ("GET", "/api/admin/settings") => shown(who, x).await,
         ("POST", "/api/admin/settings/test-email") => test_mail(&body, who, x).await,
         ("PUT", _) if path.starts_with("/api/admin/settings/") => {
-            let value = body.get("value").cloned().unwrap_or(Json::Null);
-            change(path, Some(value), who, x).await
+            change(path, Some(body), who, x).await
         }
         ("DELETE", _) if path.starts_with("/api/admin/settings/") => {
             change(path, None, who, x).await
@@ -734,33 +877,29 @@ async fn shown(who: &Admin, x: &Ctx<'_>) -> Result<Said, Refused> {
     Ok(Said::ok(describe(&settings, &x.facts)))
 }
 
-/// Saves the value of the setting the path names; None: forgets the saved one.
-async fn change(
-    path: &str,
-    value: Option<Json>,
-    who: &Admin,
-    x: &Ctx<'_>,
-) -> Result<Said, Refused> {
+/// Saves the value of the setting the path names (`alter`); None: forgets the saved one.
+async fn change(path: &str, body: Option<Json>, who: &Admin, x: &Ctx<'_>) -> Result<Said, Refused> {
     let name = part(path, 3).unwrap_or_default();
     let (key, clock, setting) = (x.key, x.clock.clone(), name.clone());
-    let what = if value.is_some() { "saved" } else { "reset" };
-    let settings = x
+    let what = if body.is_some() { "saved" } else { "reset" };
+    let (notice, settings) = x
         .writing(who, move |tx| {
-            match value {
-                Some(value) => save(tx, &key, &setting, &value, clock())?,
-                None => {
-                    reset(tx, &setting)?;
-                }
-            }
-            read(tx, &key, &environment).map_err(Refused::from)
+            let notice = alter(tx, &key, &environment, &setting, body.as_ref(), clock())?;
+            Ok((notice, read(tx, &key, &environment)?))
         })
         .await?;
     // It is a setting's name, or this were refused by now.
     crate::front::log(json!({ "event": "setting_saved", "setting": name, "change": what }));
-    let event = changed(who, path, "setting_changed", format!("{name} {what}"));
-    Ok(Said::ok(describe(&settings, &x.facts))
-        .then(After::Setting(name))
-        .then(event))
+    let mut detail = format!("{name} {what}");
+    let mut json = describe(&settings, &x.facts);
+    if let Some(notice) = notice {
+        detail.push_str(", its secret emptied");
+        json.truncate(json.len() - 1);
+        json = format!(r#"{json},"notice":{}}}"#, json_str(notice));
+    }
+    let event = changed(who, path, "setting_changed", detail);
+    // Of the emptied secret Node hears with its address.
+    Ok(Said::ok(json).then(After::Setting(name)).then(event))
 }
 
 /// settings.ts `/^[^\s@]+@[^\s@]+\.[^\s@]+$/`.
@@ -1294,6 +1433,127 @@ pub(crate) mod tests {
             .query_row("SELECT COUNT(*) FROM system_config", [], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 0);
+    }
+
+    /// Every step here is in test/setting-secrets.test.ts too.
+    #[test]
+    fn a_secret_goes_only_to_the_address_it_was_entered_for() {
+        let c = database();
+        let nothing = |_: &str| -> Option<String> { None };
+        let own = |name: &str| worth(&c, &KEY, &nothing, &[name], true).unwrap().remove(0);
+        let put = |name: &str, value: Json| {
+            alter(
+                &c,
+                &KEY,
+                &nothing,
+                name,
+                Some(&json!({ "value": value })),
+                0,
+            )
+            .unwrap()
+        };
+        let again = Some("Enter the API key again for the new address.");
+        assert_eq!(put("jellyfinUrl", json!("http://one.invalid")), None);
+        assert_eq!(put("jellyfinApiKey", json!("an invented value")), None);
+        for (to, told) in [
+            ("http://one.invalid", None),
+            ("http://ONE.invalid:80/films/", None),
+            ("https://one.invalid", None),
+            ("http://one.invalid", again),
+            ("http://one.invalid:8096", again),
+            ("https://one.invalid:8096", None),
+            ("https://one.invalid:8920", again),
+            ("https://two.invalid:8920", again),
+            ("", again),
+        ] {
+            assert_eq!(put("jellyfinUrl", json!(to)), told, "{to}");
+            assert_eq!(own("jellyfinApiKey").is_empty(), told.is_some(), "{to}");
+            save(&c, &KEY, "jellyfinApiKey", &json!("an invented value"), 0).unwrap();
+        }
+        // The new one comes along.
+        let both = json!({ "value": "http://three.invalid", "secret": "another one" });
+        let told = alter(&c, &KEY, &nothing, "jellyfinUrl", Some(&both), 0).unwrap();
+        assert_eq!(
+            (told, own("jellyfinApiKey").as_str()),
+            (None, "another one")
+        );
+        // Refused: nothing is emptied. Reset: the address is another one.
+        let odd = json!({ "value": "ftp://four.invalid" });
+        assert!(alter(&c, &KEY, &nothing, "jellyfinUrl", Some(&odd), 0).is_err());
+        assert_eq!(own("jellyfinApiKey"), "another one");
+        assert_eq!(alter(&c, &KEY, &nothing, "jellyfinUrl", None, 0), Ok(again));
+        assert_eq!(own("jellyfinApiKey"), "");
+        // Nothing to empty, nothing to say.
+        assert_eq!(put("jellyfinUrl", json!("http://five.invalid")), None);
+
+        let again = Some("Enter the password again for the new address.");
+        put("smtpHost", json!("mail.invalid"));
+        for (name, value, told) in [
+            ("smtpHost", json!(" Mail.invalid "), None),
+            ("smtpPort", json!("587"), None),
+            ("smtpUser", json!("anna"), None),
+            ("smtpPort", json!(2525), again),
+            ("smtpHost", json!("other.invalid"), again),
+        ] {
+            save(&c, &KEY, "smtpPass", &json!("an invented value"), 0).unwrap();
+            assert_eq!(put(name, value), told, "{name}");
+            assert_eq!(own("smtpPass").is_empty(), told.is_some(), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_environments_secret_stays_with_its_address() {
+        let c = database();
+        let env = |name: &str| {
+            let set = [
+                ("SMTP_HOST", "mail.invalid"),
+                ("SMTP_PASS", "an invented value"),
+            ];
+            let found = set.iter().find(|(own, _)| *own == name);
+            found.map(|(_, value)| value.to_string())
+        };
+        let own = || {
+            worth(&c, &KEY, &env, &["smtpPass"], true)
+                .unwrap()
+                .remove(0)
+        };
+        let ask = |name: &str, body: Option<Json>| alter(&c, &KEY, &env, name, body.as_ref(), 0);
+        let again = Some("Enter the password again for the new address.");
+        let other = json!({ "value": "other.invalid" });
+        assert_eq!(ask("smtpHost", Some(other)), Ok(again));
+        assert_eq!(own(), "");
+        // Forgetting the empty one does not bring it back for the other address.
+        assert_eq!(ask("smtpPass", None), Ok(again));
+        assert_eq!(own(), "");
+        assert_eq!(ask("smtpHost", None), Ok(None));
+        assert_eq!(ask("smtpPass", None), Ok(None));
+        assert_eq!(own(), "an invented value");
+    }
+
+    #[test]
+    fn the_answer_says_that_a_secret_was_emptied() {
+        let world = World::new(0);
+        world.save("jellyfinUrl", &json!("http://one.invalid"));
+        world.save("jellyfinApiKey", &json!("an invented value"));
+        let path = "/api/admin/settings/jellyfinUrl";
+        let body = r#"{"value":"http://two.invalid"}"#;
+        let said = world.ask(&admin(None), "PUT", path, body);
+        let page: Json = serde_json::from_str(&said.json).unwrap();
+        assert_eq!(
+            page["notice"],
+            "Enter the API key again for the new address."
+        );
+        let all = page["settings"].as_array().unwrap();
+        let secret = all.iter().find(|s| s["key"] == "jellyfinApiKey").unwrap();
+        assert_eq!(secret["isSet"], false);
+        let [After::Setting(name), After::Event(event)] = &said.after[..] else {
+            panic!("a setting and an event follow");
+        };
+        assert_eq!(name, "jellyfinUrl");
+        let detail = "jellyfinUrl saved, its secret emptied";
+        assert_eq!(event.detail.as_deref(), Some(detail));
+        let said = world.ask(&admin(None), "PUT", path, body);
+        assert!(!said.json.contains("\"notice\""));
     }
 
     #[test]

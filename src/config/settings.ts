@@ -219,8 +219,8 @@ function safeJson(s: string): any {
 
 export class SettingError extends Error {}
 
-/** Validates and saves a setting. Returns the parsed value. */
-export async function saveSetting(key: string, raw: unknown): Promise<unknown> {
+/** The value as it is stored; throws SettingError for one that is refused. */
+function checked(key: string, raw: unknown): unknown {
   const def = BY_KEY.get(key);
   if (!def) throw new SettingError(`Unknown setting "${key}"`);
   const value = parse(def, raw);
@@ -246,19 +246,120 @@ export async function saveSetting(key: string, raw: unknown): Promise<unknown> {
   if (key === "trustedProxies" && !areProxies(value as string)) {
     throw new SettingError(`"${def.label}" must be "private" alone, or addresses and IPv4 ranges like 10.0.0.5, 172.18.0.0/16 (none wider than /8)`);
   }
-  const stored = def.secret ? { enc: encryptSecret(JSON.stringify(value)) } : { v: value };
-  await SystemConfig.upsert({ key: ROW_PREFIX + key, value: stored });
-  saved.set(key, value);
-  notify(key);
+  return value;
+}
+
+/** Writes checked values, all or none; undefined: the saved one is forgotten. */
+async function write(rows: Map<string, unknown>): Promise<void> {
+  await SystemConfig.sequelize!.transaction(async (transaction) => {
+    for (const [key, value] of rows) {
+      const row = ROW_PREFIX + key;
+      if (value === undefined) { await SystemConfig.destroy({ where: { key: row }, transaction }); continue; }
+      const stored = BY_KEY.get(key)!.secret ? { enc: encryptSecret(JSON.stringify(value)) } : { v: value };
+      await SystemConfig.upsert({ key: row, value: stored }, { transaction });
+    }
+  });
+  for (const [key, value] of rows) {
+    if (value === undefined) saved.delete(key);
+    else saved.set(key, value);
+  }
+  for (const key of rows.keys()) notify(key);
+}
+
+/** Validates and saves a setting. Returns the parsed value. */
+export async function saveSetting(key: string, raw: unknown): Promise<unknown> {
+  const value = checked(key, raw);
+  await write(new Map([[key, value]]));
   return value;
 }
 
 /** Forgets the saved value, so the environment or default applies again. */
 export async function resetSetting(key: string): Promise<void> {
   if (!BY_KEY.has(key)) throw new SettingError(`Unknown setting "${key}"`);
-  await SystemConfig.destroy({ where: { key: ROW_PREFIX + key } });
-  saved.delete(key);
-  notify(key);
+  await write(new Map([[key, undefined]]));
+}
+
+// ---- Secrets and where they are sent (the same in rust/src/admin_settings.rs) ----
+
+type Place = { scheme: string; host: string; port: string };
+type Worth = (key: string) => unknown;
+
+/** A stored secret, the settings that say where it is sent, and what an admin reads when it was emptied. */
+const SENT_TO: { secret: string; addresses: string[]; place: (worth: Worth) => Place; notice: string }[] = [
+  {
+    secret: "smtpPass",
+    addresses: ["smtpHost", "smtpPort"],
+    place: (worth) => ({ scheme: "", host: String(worth("smtpHost")).trim().toLowerCase(), port: String(worth("smtpPort")) }),
+    notice: "Enter the password again for the new address.",
+  },
+  {
+    secret: "jellyfinApiKey",
+    addresses: ["jellyfinUrl"],
+    place: (worth) => webPlace(String(worth("jellyfinUrl")).trim()),
+    notice: "Enter the API key again for the new address.",
+  },
+];
+
+function webPlace(text: string): Place {
+  try {
+    const u = new URL(text);
+    return { scheme: u.protocol, host: u.hostname, port: u.port || (u.protocol === "https:" ? "443" : "80") };
+  } catch {
+    return { scheme: "", host: text, port: "" };
+  }
+}
+
+/** Whether what was entered for `from` may go to `to`: the same place, or the same by https. */
+function mayFollow(from: Place, to: Place): boolean {
+  if (from.host !== to.host) return false;
+  if (from.scheme === to.scheme) return from.port === to.port;
+  return from.scheme === "http:" && to.scheme === "https:" && (from.port === to.port || (from.port === "80" && to.port === "443"));
+}
+
+/** The secret that is sent to the address this setting is a part of. */
+export const secretSentTo = (key: string): string | undefined => SENT_TO.find((s) => s.addresses.includes(key))?.secret;
+
+let lastChange: Promise<unknown> = Promise.resolve();
+
+/**
+ * What an admin saves, or resets (`change` null). A secret stored for one address is never sent to another: when the
+ * address changes and `secret` does not bring a new one, the stored one is emptied in the same step. It is saved as
+ * empty, for else the environment's would count. Returns what the admin has to be told, or null.
+ */
+export function changeSetting(key: string, change: { value: unknown; secret?: unknown } | null): Promise<string | null> {
+  // One after the other: each compares with the address that counts.
+  const done = lastChange.then(() => changeNow(key, change));
+  lastChange = done.catch(() => undefined);
+  return done;
+}
+
+async function changeNow(key: string, change: { value: unknown; secret?: unknown } | null): Promise<string | null> {
+  if (!BY_KEY.has(key)) throw new SettingError(`Unknown setting "${key}"`);
+  const value = change ? checked(key, change.value) : undefined;
+  const rows = new Map<string, unknown>([[key, value]]);
+  const outside: Worth = (k) => envValue(BY_KEY.get(k)!) ?? BY_KEY.get(k)!.default;
+  const sent = SENT_TO.find((s) => s.secret === key || s.addresses.includes(key));
+  let notice: string | null = null;
+  if (sent) {
+    const now = sent.place(setting);
+    if (sent.secret === key) {
+      // The environment's secret is for the environment's address.
+      if (!change && outside(key) && !mayFollow(sent.place(outside), now)) {
+        rows.set(key, "");
+        notice = sent.notice;
+      }
+    } else if (typeof change?.secret === "string" && change.secret.trim()) {
+      rows.set(sent.secret, checked(sent.secret, change.secret));
+    } else {
+      const next = sent.place((k) => (k === key ? value ?? outside(k) : setting(k)));
+      if (setting(sent.secret) && !mayFollow(now, next)) {
+        rows.set(sent.secret, "");
+        notice = sent.notice;
+      }
+    }
+  }
+  await write(rows);
+  return notice;
 }
 
 function mask(value: unknown): string {

@@ -32,7 +32,7 @@ import { overridesWrittenByFront } from "@/content/overrides";
 import { clearDiscoverCache } from "@/services/discoverCache";
 import { User } from "@/models/User";
 import { socketService } from "@/services/SocketService";
-import { loadSettings, settingDef } from "@/config/settings";
+import { loadSettings, secretSentTo, settingDef } from "@/config/settings";
 
 const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
 
@@ -59,6 +59,9 @@ export function registerViewerSync(server: Server): void {
       }
       const key = (request.payload as any)?.key;
       if (typeof key !== "string" || !settingDef(key)) return h.response({ error: "Unknown setting" }).code(400);
+      // First the secret a new address emptied: never the new address with the old secret.
+      const secret = secretSentTo(key);
+      if (secret) await loadSettings(secret);
       await loadSettings(key);
       return { ok: true };
     },
