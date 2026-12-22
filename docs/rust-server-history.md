@@ -549,3 +549,10 @@ its own answers go out without `X-Home-Version`.
 
 139 requests recorded, 116 answered here (gen-viewer-writes.ts, which also runs Node as it behaves
 behind the front door and requires the same rows and versions).
+
+## The TV guide in Rust (step 24, 2026-12-22)
+
+guide.rs answers both guide routes from the newest epg_cache row: checked by id and time on every
+request, read again when it changed (the old one is dropped first), kept as times, offsets and one
+compressed block per channel. 142 requests recorded from the real routes in 20 scenarios
+(gen-guide.ts). Node keeps its own copy until sports, which searches it, has moved.

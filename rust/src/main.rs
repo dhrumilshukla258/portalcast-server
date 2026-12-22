@@ -25,6 +25,7 @@ mod discover_index;
 mod discover_route;
 mod front;
 mod google;
+mod guide;
 mod home;
 mod home_facts;
 mod home_names;

@@ -93,6 +93,8 @@ struct State {
     counts: Arc<crate::left_to_node::Counts>,
     /// Progress, watched, "Not interested" and preferences (viewer_writes.rs).
     writer: crate::viewer_writes::Writer,
+    /// The TV guide (guide.rs).
+    guides: Arc<crate::guide::Guides>,
 }
 
 /// Where Node and the control socket listen.
@@ -199,6 +201,8 @@ async fn serve() -> ExitCode {
     let counts = Arc::new(crate::left_to_node::Counts::default());
     count_hourly(counts.clone());
     tell_node(upstream.clone(), token_value.clone(), &stamps);
+    let writer =
+        crate::viewer_writes::Writer::new(crate::db::database_path(), stamps.counters.clone());
     let state = Arc::new(State {
         upstream,
         token: token_value,
@@ -213,10 +217,8 @@ async fn serve() -> ExitCode {
         discover: Arc::new(Discover::default()),
         online,
         counts: counts.clone(),
-        writer: crate::viewer_writes::Writer::new(
-            crate::db::database_path(),
-            stamps.counters.clone(),
-        ),
+        writer,
+        guides: Arc::default(),
     });
     follow_catalog(
         state.catalog.clone(),
@@ -808,6 +810,24 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             state.counts.left(route, "shape");
         }
     }
+    let guide = crate::guide::Asked::read(&parts.method, parts.uri.path(), parts.uri.query())
+        .filter(|_| matches!(access, Some(Decision::Allowed { .. })));
+    if let (Some(asked), Some(user)) = (guide, signed_in_as) {
+        let started = std::time::Instant::now();
+        if let Some(response) = guide_answer(&parts, state, peer, user, asked).await {
+            let took = started.elapsed().as_millis();
+            state.access_log.line(format!(
+                "{peer}: {} {}{} --> {} ({took} ms)",
+                parts.method,
+                parts.uri.path(),
+                logged_query(parts.uri.query()),
+                response.status().as_u16(),
+            ));
+            state.counts.answered("guide", took);
+            return response;
+        }
+        state.counts.left("guide", "odd_value");
+    }
     let route = Some(())
         .filter(|()| parts.method == hyper::Method::GET || discover_asked(&parts).is_some())
         .and_then(|()| crate::left_to_node::route(parts.uri.path(), parts.uri.query()));
@@ -900,6 +920,36 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         parts.headers.remove(&HOME_VERSION);
     }
     Response::from_parts(parts, incoming.map_err(BoxError::from).boxed_unsync())
+}
+
+/// The TV guide's answer, made on a blocking thread and a connection of its own: a new guide takes
+/// a while to read. None: left to Node.
+async fn guide_answer(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    peer: IpAddr,
+    user: i64,
+    asked: crate::guide::Asked,
+) -> Option<Response<Body>> {
+    let stamp = state.stamps.get()?.for_viewer(Some(&user.to_string()));
+    let proto = parts
+        .headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    let secure = state.security.secure_request(&peer.to_string(), proto);
+    let (method, headers) = (parts.method.clone(), parts.headers.clone());
+    let (guides, catalog) = (state.guides.clone(), state.catalog.clone());
+    tokio::task::spawn_blocking(move || {
+        let conn = catalog.open().ok()?;
+        let request = crate::api::Asked {
+            method: &method,
+            headers: &headers,
+            secure,
+        };
+        guides.answer(&conn, &asked, &request, Some(&stamp), crate::time::now_ms())
+    })
+    .await
+    .ok()?
 }
 
 /// Whether a viewer's write comes in a form read here: JSON of a known length, or no body.
