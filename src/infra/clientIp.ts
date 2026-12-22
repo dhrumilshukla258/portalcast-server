@@ -58,6 +58,13 @@ function cidrMatcher(entry: string): Matcher | null {
   return null; // IPv6 CIDRs: list the exact address instead
 }
 
+/** What may be saved as trusted proxies (rust/src/admin_settings.rs are_proxies): each part one, and no range so wide that strangers are in it. */
+export function areProxies(text: string): boolean {
+  const isPrivate = (part: string) => part.trim().toLowerCase() === "private";
+  const isProxy = (part: string) => !isPrivate(part) && !(Number(part.split("/")[1] ?? 32) < 8) && cidrMatcher(part) !== null;
+  return isPrivate(text) || text.split(",").map((part) => part.trim()).filter(Boolean).every(isProxy);
+}
+
 // Rebuilt only when the setting's text changes (Admin → Settings, or TRUSTED_PROXIES).
 let builtFor: string | null = null;
 let matchers: Matcher[] = [];

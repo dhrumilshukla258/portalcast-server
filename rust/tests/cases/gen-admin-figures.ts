@@ -86,9 +86,20 @@ const texts = [
   "https://a.invalid/b?token=1&mac=00:11:22&x=2", "?apikey=", "?api_key=k&next=1", "?play_token=z", "x?USERNAME=Bob&Password=p", "&token=a&token=b",
   "?username=a?password=b", "?user=bob", "user=bob", "?users=bob", "?pwd=", "?mac=00:1A:79:00:00:01 end", "a?b=c&d=e",
   "?token=\"quoted\"", "?token='x'", "?token=<x>", "?token=a b", "http://h.invalid/p?pass=1&user=2&token=3",
+  "Authorization: Bearer invented", "sent bearer invented, then", "Basic aW52ZW50ZWQ= was refused", "Set-Cookie: a=1; b=invented", '{"authorization":"Basic invented","x":1}',
+  '{"password":"invented","x":1}', '{"password":"in\\"vented, twice","x":1}', '{"body":"{\\"token\\":\\"in vented\\",\\"y\\":2}"}', '{"password":"in"vented","x":1}', "{'pwd': 'in vented', 'x': 1}", '{"pass":5,"x":1}',
+  "token=invented", "token = invented and more", "access_token=invented&x=1", "refreshToken: invented", "sid=invented key=invented monkey=kept", "session_key=invented", "openSubtitlesKey=invented", "passage: kept", "users: 5",
+  "password=in\"vented&x=1", "password='in vented' x", "secret%3Dinvented&x=1",
+  "u=http%3A%2F%2Fuser%3Ainvented%40a.invalid%2Fx&x=1", "HTTPS%253A%252F%252Fa.invalid%252Finvented end", "socks5://user:invented@p.invalid:1080", "ftp://a.invalid/invented", "ws://a.invalid/invented?x=1", "wss://a.invalid", "ffrt+x-y.z://a.invalid/b",
+  "http://user:in\"vented@a.invalid/x", "http://user:in\",\"vented@a.invalid/x", "http://user:in/vented@a.invalid/x", "http://user:12/in@vented@a.invalid/x", "http://a.invalid/x@2x.png", "http://a.invalid:80/x@2x.png",
+  "http://a.invalid/x?q=in\"vented", "<a href=\"http://a.invalid/x\">text</a>", "[\"http://a.invalid/x\", 1]", "http://…", "http://a.invalid) and more", "3:45 = 2%",
   "already https://a.invalid/…", "failed: ECONNRESET at http://p.invalid:8080/portal.php?type=stb&action=handshake&token=BEARER",
 ];
 out.clean = texts.map((text) => ({ in: text, out: logSafe.withoutAddresses(text) }));
+out.logged = [
+  { password: "invented", smtpPass: ["invented"], token: { a: 1 }, sid: 5, api_key: null, groupKey: "kept", tokens: 3, monkey: "kept" }, { "http://user:invented@a.invalid/": 1, nested: [{ link: "http://a.invalid/x", user: "invented" }] },
+  { Authorization: "invented", cookies: [], at: { userName: "invented", users: 2 } },
+].map((given) => ({ in: given, out: logSafe.loggable(given) }));
 out.reasons = [
   [{ response: { status: 429 } }], [{ status: 503 }], [{ response: { status: 0 }, message: "x" }],
   [{ code: "ECONNRESET", message: "socket hang up" }], [{ code: "ETIMEDOUT", message: "connect ETIMEDOUT 203.0.113.5:80" }],

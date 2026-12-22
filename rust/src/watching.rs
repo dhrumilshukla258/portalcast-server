@@ -11,7 +11,6 @@
 //! (which holds the resource too): a session has an opaque `key`, and `resource` is "unknown" (the page
 //! shows it only when a title has no name).
 
-#![allow(dead_code)] // wired by the lead
 
 use serde_json::{Value, json};
 use std::collections::HashMap;

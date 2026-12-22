@@ -14,8 +14,10 @@ import axios from "axios";
 import { initialConfig } from "@/config/server";
 import { logger } from "@/infra/logger";
 import { isRustKind, providerAnswers } from "@/providers/rust";
+import { figuresByRust, healthFromRust } from "@/services/figuresFromRust";
 
-const EVERY_MS = 60_000;
+/** Where the front door keeps the figures it is asked, which costs nothing: it probes the portal, not this. */
+const EVERY_MS = figuresByRust ? 5_000 : 60_000;
 /** Without real traffic for this long, one probe confirms the portal is still there. */
 const QUIET_PROBE_MS = 5 * 60_000;
 let lastProbe = 0;
@@ -55,6 +57,15 @@ export function providerIsMissing(missing: boolean): void {
 }
 
 async function check(): Promise<void> {
+  if (figuresByRust) {
+    try {
+      const said = await healthFromRust();
+      online = said.iptv === "online";
+      since = Date.parse(said.since);
+      lastCheck = said.checkedAt ? Date.parse(said.checkedAt) : 0;
+    } catch { /* what was last said stays */ }
+    return;
+  }
   if (isMissing) return;
   const base = portalBase();
   if (!base) return; // no portal configured: nothing to report

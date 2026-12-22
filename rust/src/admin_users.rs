@@ -17,7 +17,6 @@
 //! - The time is read inside the transaction: hashing and waiting took theirs, and a sign-in may have been
 //!   made meanwhile.
 //! - A password is hashed before the database is locked, and never gets into what is stored, logged or told.
-#![allow(dead_code)] // wired by the lead
 
 use crate::accounts_write::{PREFERENCES, hashed, log_ended};
 use crate::admin::{Admin, After, Refused, Said, end_sign_ins, must_be_admin, part};

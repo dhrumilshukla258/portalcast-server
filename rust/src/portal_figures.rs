@@ -8,8 +8,6 @@
 //! Where Rust differs from Node on purpose: at most `KINDS_MAX` kinds of destination are counted (more
 //! go to "other"); a kind's name is cleaned and cut to 80 characters.
 
-#![allow(dead_code)] // wired by the lead
-
 use crate::log::{self, Level};
 use crate::time::iso;
 use serde_json::{Value, json};
@@ -183,6 +181,7 @@ impl Figures {
     }
 
     /// requestMetrics.record, `n` times over: one request to the portal and how it went.
+    #[allow(dead_code)] // for what is still Node's
     pub fn asked(&self, category: Category, ok: bool, status: Option<u16>, now: u64) {
         self.asked_many(category, ok, status, 1, now);
     }
@@ -354,6 +353,7 @@ impl Figures {
     }
 
     /// outboundTraffic.ts `outboundStats`: the last full hour and the hour so far.
+    #[allow(dead_code)] // for what is still Node's
     pub fn outbound_stats(&self) -> Value {
         let s = self.state();
         let by_count = |kinds: &[(String, u64)]| {
@@ -371,6 +371,7 @@ impl Figures {
 
     /// outboundTraffic.ts `noteOutboundResult` and the `portalAnsweredAt` and `portalFailedAt` of
     /// `addFrontOutbound`: the portal answered (any status counts) or could not be reached.
+    #[allow(dead_code)] // for what is still Node's
     pub fn contact(&self, answered: bool, now: u64) {
         let mut s = self.state();
         if answered {

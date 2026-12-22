@@ -27,6 +27,9 @@
 //!   GET  /live/devices      -> {devices, logging, portalMetrics}
 //!   (these two: 404 when Node holds the live connection itself)
 //!   POST /home/want         {countries}: a Home Node makes needs the online lists (online_lists.rs) -> the message of /home/online; 404 when Node fetches them
+//!   GET  /figures/health    whether the portal is there (admin_desk.rs)       -> {iptv, since, checkedAt}
+//!   POST /figures/noted     {counts, portalAnsweredAt, portalFailedAt, touches}: what Node asked and streamed itself -> 204
+//!   (these two: 404 when Node keeps the figures itself)
 //!   POST /mail/send         {kind: "test", to} waits for the mail server -> {ok: true} or {ok: false, error}; {kind: "approved" | "approval", name, email} -> {ok: true} (mail.rs)
 //!   /jobs/hello, /jobs/list, /jobs/turn, /jobs/done, /jobs/run   the nightly jobs and the one queue (jobs.rs)
 
@@ -46,6 +49,8 @@ use tokio::sync::Notify;
 const MAX_BODY: usize = 64 * 1024;
 /// The online lists of Home (every country's Netflix Top 10 and TMDB lists).
 const MAX_ONLINE: usize = 8 * 1024 * 1024;
+/// What Node noted in a few seconds (src/services/figuresFromRust.ts sends 200 streams at most).
+const MAX_NOTED: usize = 1024 * 1024;
 /// Every league's games (sports.rs).
 const MAX_LEAGUES: usize = 48 * 1024 * 1024;
 
@@ -76,6 +81,8 @@ pub struct Control {
     pub online_lists: Option<Arc<crate::online_lists::OnlineLists>>,
     /// The nightly jobs, when they run here.
     pub jobs: Option<Arc<crate::jobs::Jobs>>,
+    /// Admin's figures, when they are kept here.
+    pub figures: Option<Arc<crate::admin_desk::FiguresHere>>,
 }
 
 /// Where Node reaches the control socket.
@@ -454,6 +461,20 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 }
                 None => status(StatusCode::NOT_FOUND),
             }
+        }
+        (Method::GET, "/figures/health") => match &control.figures {
+            Some(figures) => json(&figures.health()),
+            None => status(StatusCode::NOT_FOUND),
+        },
+        (Method::POST, "/figures/noted") => {
+            let Some(figures) = &control.figures else {
+                return status(StatusCode::NOT_FOUND);
+            };
+            let Some(message) = read_json_up_to(request, MAX_NOTED).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            figures.noted(&message);
+            status(StatusCode::NO_CONTENT)
         }
         (Method::POST, "/mail/send") => {
             let Some(message) = read_json(request).await else {

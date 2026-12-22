@@ -13,9 +13,7 @@
 //! thread with the database lock, as the counts are one short query set); the memory answer has no JS
 //! heap (`heapUsedMb` and `heapTotalMb` are 0) and reports the catalog's bytes as `buffersMb`.
 
-#![allow(dead_code)] // wired by the lead
-
-use crate::admin::{Refused, Said};
+use crate::admin::{Admin, Refused, Said, must_be_admin};
 use crate::log::{self, Level};
 use crate::portal_figures::Figures;
 use crate::portal_health::Health;
@@ -230,6 +228,8 @@ pub struct Outside {
 }
 
 pub struct Ctx<'a> {
+    /// Whoever asks: it is looked up again whether they are an admin.
+    pub who: &'a Admin,
     pub db: &'a Connection,
     pub cache: &'a CountsCache,
     pub now: u64,
@@ -243,9 +243,11 @@ fn note(text: &str) -> String {
     log::clean(text).chars().take(NOTE_UNITS).collect()
 }
 
-/// The three routes of the `figures` area (admin.rs ROUTES), all GET; None for any other path. Who may ask
-/// was settled by the route gate and `admin::must_be_admin`, which the caller runs first.
+/// The three routes of the `figures` area (admin.rs ROUTES), all GET; None for any other path.
 pub fn answer(path: &str, x: &Ctx<'_>) -> Option<Said> {
+    if let Err(refused) = must_be_admin(x.db, x.who) {
+        return Some(refused.into());
+    }
     Some(match path {
         "/api/admin/overview" => overview(x).map_or_else(|e| Refused::from(e).into(), Said::ok),
         "/api/admin/streams" => Said::ok(x.watching.streams_json(x.now)),
@@ -431,7 +433,13 @@ mod tests {
                 },
             };
             let cache = CountsCache::default();
+            let who = Admin {
+                user: None,
+                ip: String::new(),
+                agent: None,
+            };
             let x = Ctx {
+                who: &who,
                 db: &c,
                 cache: &cache,
                 now,
@@ -523,7 +531,13 @@ mod tests {
             Health::new(T0),
             CountsCache::default(),
         );
+        let who = Admin {
+            user: None,
+            ip: String::new(),
+            agent: None,
+        };
         let x = Ctx {
+            who: &who,
             db: &c,
             cache: &cache,
             now: T0,
@@ -532,6 +546,22 @@ mod tests {
             health: &health,
             outside: &outside,
         };
+        // Whoever the caller lets through: an account that is no admin gets nothing.
+        let stranger = Admin {
+            user: Some(5),
+            ..who.clone()
+        };
+        for path in ["/api/admin/overview", "/api/admin/streams"] {
+            let said = answer(
+                path,
+                &Ctx {
+                    who: &stranger,
+                    ..x
+                },
+            )
+            .unwrap();
+            assert_eq!(said.status, 403);
+        }
         let text = overview(&x).unwrap();
         assert!(!text.contains("hunter2") && !text.contains("pw@"), "{text}");
     }

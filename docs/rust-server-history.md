@@ -932,3 +932,13 @@ provider on). Rust then does the day's work on them and downloads the guide; Nod
 refuses to write them, and drops its copies when told. What was begun for a profile ends when an admin
 switches or edits it. A rehearsal with both programs (`rust/tests/both/lists.test.mjs`) lives three days with Node,
 Rust and Node on one data folder and compares the rows and the questions with Node alone.
+
+2026-12-22: Admin's settings, jobs, set-up guide, security page and users are answered by Rust, each with a way
+back (`RUST_LEAVE=settings`, `users`); the figures and the overview are wired in, off by default
+(`PORTALCAST_FIGURES=rust`). Recorded from Node: 412 saves (every setting with good, bad, too large and empty values),
+the whole page in three situations, 59 answers of Admin › Security. Different from Node on purpose: an empty number is
+refused (it was saved as 0, which turned backups off), a secret under eight signs is shown as dots alone, trusted
+proxies must name one and none wider than /8 (Node refuses these too now), nobody bans the address they ask from.
+The settings Rust reads and those Admin shows are one list. A review found that the log let passwords through in JSON,
+in plain words, in percent-encoded addresses and after a quote; both programs clean by the same new rules, and the
+recording covers each. Not compiled or run yet when this was written.

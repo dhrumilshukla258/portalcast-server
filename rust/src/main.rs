@@ -5,6 +5,12 @@
 mod access_log;
 mod account;
 mod accounts_write;
+mod admin;
+mod admin_desk;
+mod admin_overview;
+mod admin_security;
+mod admin_settings;
+mod admin_users;
 mod answer_version;
 mod api;
 mod auth;
@@ -84,6 +90,7 @@ mod local_files;
 mod local_images;
 mod local_time;
 mod local_titles;
+mod log;
 mod mail;
 mod match_fix;
 mod match_rules;
@@ -96,6 +103,8 @@ mod people_jobs;
 mod people_search;
 mod person;
 mod play_link;
+mod portal_figures;
+mod portal_health;
 mod poster_prefill;
 mod private_address;
 mod progress;
@@ -152,6 +161,7 @@ mod tmdb_meta;
 mod upstream;
 mod viewer;
 mod viewer_writes;
+mod watching;
 mod web_app;
 
 fn main() -> std::process::ExitCode {

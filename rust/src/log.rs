@@ -3,8 +3,8 @@
 //! (docs/rust-crates-plan.md): it uses nothing of the front door.
 //!
 //! - `say(level, event)` takes a structured event. Every text in it goes through `clean`, the same
-//!   cleaning as logSafe.ts: an address is cut to scheme and host, and a user name, password or token
-//!   in a query is left out. Nothing reaches the console or the page that has not been through it.
+//!   cleaning as logSafe.ts: an address is cut to scheme and host, and what a user name, password, token
+//!   or key is said to be is left out, in a query, in JSON or in plain words; so is a field with such a name. Nothing reaches the console or the page that has not been through it.
 //! - `log(event)` is `say` at info level, the line `front::log` has always printed.
 //! - The page keeps no history here, as today. While nobody follows it nothing is formatted or
 //!   kept; while someone does, at most `PAGE_LINES_PER_SECOND` lines a second go to it (the rest are
@@ -14,14 +14,13 @@
 //!   `say` itself never takes a lock of the live connection, so a line logged inside it cannot
 //!   wait for itself.
 
-#![allow(dead_code)] // wired by the lead
-
 use crate::time::{iso, now_ms};
+use regex::{Captures, Regex};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -72,21 +71,6 @@ fn is_on(level: Level) -> bool {
 
 // ── cleaning (logSafe.ts) ───────────────────────────────────────────────────────
 
-const SCHEMES: [&str; 9] = [
-    "https", "http", "rtmps", "rtmp", "rtsps", "rtsp", "rtp", "udp", "mms",
-];
-const CREDENTIAL_KEYS: [&str; 10] = [
-    "username",
-    "password",
-    "user",
-    "pass",
-    "pwd",
-    "token",
-    "mac",
-    "play_token",
-    "api_key",
-    "apikey",
-];
 /// Deeper than this in an event is replaced by null: no deep recursion on a mistake.
 const MAX_DEPTH: usize = 32;
 
@@ -110,176 +94,90 @@ fn is_js_space(c: char) -> bool {
     ) || ('\u{2000}'..='\u{200a}').contains(&c)
 }
 
-/// What ends an address or a value: `[^\s"'<>]` is everything else.
-fn is_stopper(c: char) -> bool {
-    is_js_space(c) || matches!(c, '"' | '\'' | '<' | '>')
+/// logSafe.ts's rules, which say what each is for; (?-u:\b) is JavaScript's.
+struct Rules {
+    address: Regex,
+    encoded: Regex,
+    line: Regex,
+    scheme: Regex,
+    pair: Regex,
+    field: Regex,
+    host: Regex,
 }
 
-/// JavaScript's ASCII `\w`.
-fn is_word(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-/// `(?:\[[0-9a-f:.%]+\]|[\w.-]+)(?::\d+)?` at the start of `s`.
-fn host_prefix(s: &str) -> Option<&str> {
-    let b = s.as_bytes();
-    let mut end;
-    if b.first() == Some(&b'[') {
-        let mut j = 1;
-        while j < b.len() && (b[j].is_ascii_hexdigit() || matches!(b[j], b':' | b'.' | b'%')) {
-            j += 1;
-        }
-        if j == 1 || b.get(j) != Some(&b']') {
-            return None;
-        }
-        end = j + 1;
-    } else {
-        let mut j = 0;
-        while j < b.len() && (is_word(b[j]) || b[j] == b'.' || b[j] == b'-') {
-            j += 1;
-        }
-        if j == 0 {
-            return None;
-        }
-        end = j;
-    }
-    if b.get(end) == Some(&b':') {
-        let mut j = end + 1;
-        while j < b.len() && b[j].is_ascii_digit() {
-            j += 1;
-        }
-        if j > end + 1 {
-            end = j;
-        }
-    }
-    Some(&s[..end])
-}
-
-/// The address that starts at `at` (a letter after a non-word sign): the length of the scheme with
-/// `://`, and of the whole address.
-fn address_at(text: &str, at: usize) -> Option<(usize, usize)> {
-    let rest = &text[at..];
-    let head = rest.as_bytes();
-    for scheme in SCHEMES {
-        let n = scheme.len();
-        if head.len() > n + 3
-            && head[..n].eq_ignore_ascii_case(scheme.as_bytes())
-            && head[n..n + 3] == *b"://"
-        {
-            let body = &rest[n + 3..];
-            let len = body.find(is_stopper).unwrap_or(body.len());
-            return (len > 0).then_some((n + 3, n + 3 + len));
-        }
-    }
-    None
-}
-
-/// An address as logged: scheme and host, and "/…" when there was more.
-fn shorten(address: &str, start: usize) -> String {
-    let after = &address[start..];
-    let authority_len = after
-        .find(|c: char| matches!(c, '/' | '?' | '#' | '\\'))
-        .unwrap_or(after.len());
-    let authority = &after[..authority_len];
-    let host_part = &authority[authority.rfind('@').map_or(0, |i| i + 1)..];
-    let host = host_prefix(host_part).unwrap_or("?");
-    let has_more = after[authority_len..].chars().any(|c| c != '/');
-    format!(
-        "{}{}{}",
-        &address[..start],
-        host,
-        if has_more { "/…" } else { "" }
-    )
-}
-
-/// logSafe.ts `withoutAddresses`, first half: every address cut down to scheme and host.
-fn cut_addresses(text: &str) -> String {
-    let b = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let (mut i, mut copied) = (0, 0);
-    while i < b.len() {
-        if b[i].is_ascii_alphabetic()
-            && (i == 0 || !is_word(b[i - 1]))
-            && let Some((start, len)) = address_at(text, i)
-        {
-            out.push_str(&text[copied..i]);
-            out.push_str(&shorten(&text[i..i + len], start));
-            i += len;
-            copied = i;
-            continue;
-        }
-        i += 1;
-    }
-    out.push_str(&text[copied..]);
-    out
-}
-
-/// The name before the `=` of a `?name=value` or `&name=value` at `at`, with where the value ends.
-fn credential_at(text: &str, at: usize) -> Option<(usize, usize)> {
-    let b = text.as_bytes();
-    if !matches!(b[at], b'?' | b'&') {
-        return None;
-    }
-    let longest = CREDENTIAL_KEYS.iter().map(|k| k.len()).max().unwrap_or(0);
-    let eq = at
-        + 1
-        + b[at + 1..]
-            .iter()
-            .take(longest + 1)
-            .position(|c| *c == b'=')?;
-    let name = &text[at + 1..eq];
-    if !CREDENTIAL_KEYS
-        .iter()
-        .any(|key| name.eq_ignore_ascii_case(key))
-    {
-        return None;
-    }
-    let value = &text[eq + 1..];
-    let len = value
-        .find(|c: char| c == '&' || is_stopper(c))
-        .unwrap_or(value.len());
-    (len > 0).then_some((eq + 1, eq + 1 + len))
-}
-
-/// logSafe.ts, second half: the value of a user name, password or token in a query left out.
-fn cut_credentials(text: &str) -> String {
-    let b = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let (mut i, mut copied) = (0, 0);
-    while i < b.len() {
-        if let Some((keep, end)) = credential_at(text, i) {
-            out.push_str(&text[copied..keep]);
-            out.push('…');
-            i = end;
-            copied = end;
-            continue;
-        }
-        i += 1;
-    }
-    out.push_str(&text[copied..]);
-    out
-}
-
-/// logSafe.ts `withoutAddresses`: the text with every address cut down to scheme and host and no
-/// credential in a query. Borrowed when there was nothing to cut.
-pub fn clean(text: &str) -> Cow<'_, str> {
-    let has_address = text.contains("://");
-    if !has_address && !text.contains('=') {
-        return Cow::Borrowed(text);
-    }
-    let first = if has_address {
-        Cow::Owned(cut_addresses(text))
-    } else {
-        Cow::Borrowed(text)
+static RULES: LazyLock<Rules> = LazyLock::new(|| {
+    const RUN: &str = r#"(?:[^\s"'<>]|["'<>]+[^\s"'<>,;:)\]}.])"#;
+    const IS: &str = r#"(?:\\*["'])? *(?:[:=]|%3[ad]) *"#;
+    const NAMES: &str = r"password|passwd|passphrase|pwd|pass|secret|token|api[_-]?keys?|(?:access|private|subtitles|subdl|omdb)[_-]?keys?|credentials?|user(?:[_-]?name)?|(?:(?-u:\b)|[_-])(?:key|sid|mac|pw|sn|auth)";
+    let quoted = |q: char| {
+        format!(
+            r"\\+{q}(?:[^{q}\\]|\\+[^{q}\\]|\\*{q}+[^\s,;:)\]}}{q}\\])*(?:\\*{q})?|{q}(?:[^{q}\\]|\\[\s\S]|{q}+[^\s,;:)\]}}{q}])*{q}?"
+        )
     };
-    if first.contains('=') {
-        Cow::Owned(cut_credentials(&first))
-    } else {
-        first
+    let bare = r#"[^\s"'<>&](?:[^\s"'<>&]|["'<>]+[^\s"'<>&,;:)\]}.])*"#;
+    let made = |rule: &str| Regex::new(&format!("(?i){rule}")).expect("a rule of the log");
+    Rules {
+        address: made(&format!(r"([a-z][a-z0-9+.-]{{0,20}}://)((?:\S*@)?{RUN}*)")),
+        encoded: made(
+            r#"([a-z][a-z0-9+.-]{0,20})%(?:25)*3a(?:%(?:25)*2f){2}(?:[^\s&"'<>]|["'<>]+[^\s&"'<>,;:)\]}.])*"#,
+        ),
+        line: made(&format!(r"((?:authorization|cookie){IS})[^\r\n]+")),
+        scheme: made(r#"(?-u:\b)(bearer|basic) +[^\s"'<>,;]+"#),
+        pair: made(&format!(
+            "((?:{NAMES}){IS})(?:{}|{}|{bare})",
+            quoted('"'),
+            quoted('\'')
+        )),
+        field: made(&format!("(?:{NAMES}|authorization|cookies?)$")),
+        host: made(r"^(?:\[[0-9a-f:.%]+\]|[a-z0-9_.-]+)(?::[0-9]+)?"),
     }
+});
+
+/// An address as logged: scheme, host, and "/…" when there was more. A host that may be part of a password
+/// is "?".
+fn shortened(scheme: &str, body: &str) -> String {
+    let end = body.find(['/', '?', '#', '\\']).unwrap_or(body.len());
+    let (authority, rest) = body.split_at(end);
+    let at = authority.rfind('@');
+    let is_unsure =
+        rest.contains('@') && (at.is_some() || authority.contains([':', '"', '\'', '<', '>']));
+    let place = &authority[at.map_or(0, |at| at + 1)..];
+    let host = if is_unsure {
+        "?"
+    } else if place.starts_with('…') {
+        "…"
+    } else {
+        RULES.host.find(place).map_or("?", |host| host.as_str())
+    };
+    let more = if rest.chars().any(|c| c != '/') {
+        "/…"
+    } else {
+        ""
+    };
+    format!("{scheme}{host}{more}")
 }
 
-/// Every text in the value cleaned, in place.
+/// logSafe.ts `withoutAddresses`: the text with every address cut down to scheme and host, and without what a
+/// password, token or key is said to be. Borrowed when there was nothing to cut.
+pub fn clean(text: &str) -> Cow<'_, str> {
+    let rules = &*RULES;
+    let short = |found: &Captures| shortened(&found[1], &found[2]);
+    let mut cleaned = rules.address.replace_all(text, short);
+    for (rule, with) in [
+        (&rules.encoded, "${1}://…"),
+        (&rules.line, "${1}…"),
+        (&rules.scheme, "${1} …"),
+        (&rules.pair, "${1}…"),
+    ] {
+        if let Cow::Owned(shorter) = rule.replace_all(&cleaned, with) {
+            cleaned = Cow::Owned(shorter);
+        }
+    }
+    cleaned
+}
+
+/// Every text and every field's name in the value cleaned, in place; a field named like a secret says nothing,
+/// whatever it holds.
 pub fn scrub(value: &mut Value, depth: usize) {
     if depth > MAX_DEPTH {
         *value = Value::Null;
@@ -296,7 +194,16 @@ pub fn scrub(value: &mut Value, depth: usize) {
             }
         }
         Value::Array(list) => list.iter_mut().for_each(|v| scrub(v, depth + 1)),
-        Value::Object(map) => map.values_mut().for_each(|v| scrub(v, depth + 1)),
+        Value::Object(map) => {
+            for (name, mut value) in std::mem::take(map) {
+                if RULES.field.is_match(&name) {
+                    value = "…".into();
+                } else {
+                    scrub(&mut value, depth + 1);
+                }
+                map.insert(clean(&name).into_owned(), value);
+            }
+        }
         _ => {}
     }
 }
@@ -324,6 +231,7 @@ pub fn host_of(address: &str) -> Option<String> {
 }
 
 /// logSafe.ts `hostLabel`.
+#[allow(dead_code)] // for what is still Node's
 pub fn host_label(address: &str) -> String {
     host_of(address).unwrap_or_else(|| "a portal link".into())
 }
@@ -343,6 +251,7 @@ fn first_units(text: &str, units: usize) -> String {
 }
 
 /// logSafe.ts `reasonOf`, for what an HTTP client gave: the status of the answer, its error code and message.
+#[allow(dead_code)] // for what is still Node's
 pub fn reason_of(status: Option<u16>, code: Option<&str>, message: &str) -> String {
     if let Some(status) = status.filter(|s| *s != 0) {
         return format!("HTTP {status}");
@@ -612,6 +521,11 @@ mod tests {
             let text = case["in"].as_str().unwrap();
             assert_eq!(clean(text), case["out"].as_str().unwrap(), "{text}");
         }
+        for case in cases["logged"].as_array().unwrap() {
+            let mut event = case["in"].clone();
+            scrub(&mut event, 0);
+            assert_eq!(event, case["out"]);
+        }
         let reasons = cases["reasons"].as_array().unwrap();
         assert!(reasons.len() >= 8);
         for case in reasons {
@@ -645,6 +559,48 @@ mod tests {
         assert!(text.contains("rtsp://cam.invalid/…"));
         let line = page_line(Level::Error, &event, 1_800_000_000_000);
         assert!(!line["message"].as_str().unwrap().contains(secret));
+    }
+
+    #[test]
+    fn a_secret_says_nothing_wherever_it_stands() {
+        // Every one of these was printed, whole or in part, before the review of 2026-12-22.
+        let s = "hunter2x9";
+        let texts = [
+            format!("Authorization: Bearer {s}"),
+            format!("sent Bearer {s} to it"),
+            format!("cookie: a=1; b={s}"),
+            format!(r#"{{"password":"{s}","x":1}}"#),
+            format!(r#"{{"body":"{{\"password\":\"a\\\"{s}\"}}"}}"#),
+            format!(r#"{{"password":"a\", {s}"}}"#),
+            format!("password=ab\"{s} failed"),
+            format!("token={s}"),
+            format!("access_token={s} refreshToken={s} sid={s} key: {s}"),
+            format!("u=http%3A%2F%2Fa.invalid%2F{s}"),
+            format!("u=http%253A%252F%252Fa.invalid%252F{s}&x=1"),
+            format!("socks5://u:{s}@p.invalid:1080"),
+            format!("ftp://a.invalid/{s} ws://a.invalid/{s}"),
+            format!("http://u:p\"{s}@a.invalid/x"),
+            format!("http://u:p\", {s}@a.invalid/x").replace(", ", ","),
+            format!("http://u:p/{s}@a.invalid/x"),
+            format!("http://a.invalid/x?q=a\"{s}"),
+        ];
+        for text in texts {
+            let cleaned = clean(&text);
+            assert!(!cleaned.contains(s), "{text} -> {cleaned}");
+            assert_eq!(clean(&cleaned), cleaned, "cleaned twice");
+        }
+        let mut event = json!({
+            "password": s, "smtpPass": [s], "token": { "a": s }, "sid": 5, "event": "secret",
+            format!("http://u:{s}@a.invalid/"): 1, "groupKey": "kept", "tokens": 3,
+        });
+        scrub(&mut event, 0);
+        assert!(!event.to_string().contains(s), "{event}");
+        assert_eq!(event["sid"], "…");
+        assert_eq!(event["groupKey"], "kept");
+        assert_eq!(
+            (&event["event"], &event["tokens"]),
+            (&json!("secret"), &json!(3))
+        );
     }
 
     #[test]

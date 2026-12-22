@@ -1,4 +1,5 @@
 import { setting } from "@/config/settings";
+import { noteTouch } from "@/services/figuresFromRust";
 // Tracks "who is watching what right now" across the three proxy paths
 // (generic proxy, live HLS, VOD transcode). HLS/live playback is fundamentally
 // a stream of short-lived HTTP requests (playlist refresh every few seconds,
@@ -56,7 +57,9 @@ class StreamTracker {
   // only the request that kicked the stream off does. The resource key is
   // stable across those follow-up requests, so what was set on first touch
   // carries forward.
-  touch(type: StreamKind, ip: string, resource: string, user?: string | null, meta?: StreamMeta): void {
+  // `isTheirs`: the front door told of it, so it knows.
+  touch(type: StreamKind, ip: string, resource: string, user?: string | null, meta?: StreamMeta, isTheirs = false): void {
+    if (!isTheirs) noteTouch({ type, ip, resource, user, meta });
     const key = `${type}:${ip}:${resource}`;
     const now = Date.now();
     const existing = this.sessions.get(key);

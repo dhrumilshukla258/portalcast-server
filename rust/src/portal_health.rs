@@ -7,8 +7,6 @@
 //! The probe itself is the provider's `alive` (`Knock`); this module only decides when to ask and
 //! what the answer means. `look` is called every minute (`keep`).
 
-#![allow(dead_code)] // wired by the lead
-
 use crate::log::{self, Level};
 use crate::portal_figures::{Contact, Figures};
 use crate::time::{iso, now_ms};
@@ -43,6 +41,8 @@ struct State {
     last_probe: u64,
     /// The provider's client is missing: offline until it is there.
     is_missing: bool,
+    /// Another one each time that changes: what a probe begun before says is of the provider before.
+    turn: u64,
     /// A portal is set up; without one there is nothing to report.
     is_configured: bool,
 }
@@ -77,6 +77,7 @@ impl Health {
             fails: 0,
             last_probe: 0,
             is_missing: false,
+            turn: 0,
             is_configured: true,
         }))
     }
@@ -107,6 +108,7 @@ impl Health {
             return false;
         }
         s.is_missing = is_missing;
+        s.turn += 1;
         s.online = !is_missing;
         s.since = now;
         s.fails = 0;
@@ -116,7 +118,7 @@ impl Health {
 
 /// portalHealth.ts `check`. `now` is the time of the look; None when nothing changed.
 pub async fn look(h: &Health, last: Contact, now: u64, knock: &impl Knock) -> Option<Changed> {
-    {
+    let turn = {
         let mut s = h.state();
         if s.is_missing || !s.is_configured {
             return None;
@@ -140,9 +142,13 @@ pub async fn look(h: &Health, last: Contact, now: u64, knock: &impl Knock) -> Op
         }
         s.last_probe = now;
         s.checked = now;
-    }
+        s.turn
+    };
     let ok = knock.probe().await;
     let mut s = h.state();
+    if s.turn != turn || !s.is_configured {
+        return None;
+    }
     if ok {
         s.fails = 0;
         if !s.online {
@@ -270,6 +276,29 @@ mod tests {
         assert_eq!(portal.probes.load(Ordering::Relaxed), 0);
         assert!(h.set_missing(false, T0 + 20));
         assert!(h.shown().online);
+    }
+
+    #[tokio::test]
+    async fn a_probe_that_ends_after_the_client_went_changes_nothing() {
+        struct Goes<'a>(&'a Health, bool);
+        impl Knock for Goes<'_> {
+            async fn probe(&self) -> bool {
+                self.0.set_missing(true, T0 + 1);
+                if self.1 {
+                    self.0.set_missing(false, T0 + 2);
+                }
+                true
+            }
+        }
+        let h = Health::new(T0);
+        assert_eq!(
+            look(&h, Contact::default(), T0 + 400_000, &Goes(&h, false)).await,
+            None
+        );
+        assert!(!h.shown().online, "missing, whatever the old one answered");
+        let h = Health::new(T0);
+        look(&h, Contact::default(), T0 + 400_000, &Goes(&h, true)).await;
+        assert_eq!(h.shown().since, T0 + 2);
     }
 
     #[tokio::test]

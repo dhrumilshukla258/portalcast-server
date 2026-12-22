@@ -18,7 +18,7 @@ import { localStreamRoutes } from "./routes/library/stream";
 import { scanLibraries } from "./content/library/scanner";
 import { setupRoutes, needsSetup, noteSetup } from "./routes/account/setup";
 import { setupGuideRoutes } from "./routes/admin/setupGuide";
-import { registerJob, startJobs, runJobNow } from "./services/jobs";
+import { registerJob, startJobs, runJobNow, listJobs } from "./services/jobs";
 import { registerJobCalls, rustJobsOn, imdbFromRust } from "./services/jobsRust";
 import { prefillCardPosters } from "./content/posterPrefill";
 import { runIntegrityCheck } from "./services/integrity";
@@ -206,7 +206,7 @@ const init = async () => {
   registerProviderDoor(server);
   registerTitleCalls(server);
   registerListCalls(server);
-  registerJobCalls(server, async () => { await closeImdbReader(); runJobNow("imdb-unmatched"); runJobNow("imdb-verify"); });
+  registerJobCalls(server, async () => { await closeImdbReader(); runJobNow("imdb-unmatched"); runJobNow("imdb-verify"); }, { listJobs, runJobNow });
   // The front door's gate reads the security settings: it reads them again when one changes.
   if (behindFrontDoor) onSettingChange(() => { frontDoorCall("POST", "/settings/changed").catch(() => {}); });
 
