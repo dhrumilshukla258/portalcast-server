@@ -6,7 +6,7 @@
 // same rows. Which copy of a title is shown is chosen after each step, as at the end of a pass.
 // Not recorded: TMDB away in the middle of an IMDb job, where the cursor stands elsewhere on purpose (match_fix.rs).
 // Nor is a title in no list whose year is looked at: Node takes its poster and description (enrich_fixups.rs).
-// Nothing leaves this process, and time passes only in the pauses of src/content.
+// Nothing leaves this process, and time passes only in the pauses of metaEnrichment.ts.
 // Run: npx tsx rust/tests/cases/gen-enrich-fixups.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
 import axios from "axios"; // the instance src/ uses (an `import()` gives another one)
@@ -35,11 +35,13 @@ class StoodDate extends RealDate {
   static now() { return clock; }
 }
 globalThis.Date = StoodDate as DateConstructor;
-// A pause in src/content passes at once and moves the clock; everyone else's timers are real.
+// A pause of the pass is over at once and moves the clock; timers outside src/content are real.
 const realTimeout = globalThis.setTimeout;
 (globalThis as any).setTimeout = (run: any, ms = 0, ...args: any[]) => {
   const caller = String(new Error().stack).split("\n")[2] ?? "";
-  if (/src[\\/]content[\\/]/.test(caller)) { clock += ms; return setImmediate(run, ...args); }
+  if (/src[\\/]content[\\/]metaEnrichment/.test(caller)) { clock += ms; return setImmediate(run, ...args); }
+  // Discover's index is built 2 s after a change, beside the pass: nobody waits for it.
+  if (/src[\\/]content[\\/]/.test(caller)) return setImmediate(run, ...args);
   return realTimeout(run, ms, ...args);
 };
 
