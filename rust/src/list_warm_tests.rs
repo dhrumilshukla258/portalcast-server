@@ -786,7 +786,8 @@ async fn nobody_waits_while_a_list_is_made() {
     let calls = count.clone();
     let mut added = Batch::default();
     added.push(Some(9), r#"{"num":0,"stream_id":9}"#);
-    let ran = change(&world.ctx(), 0, "10", Vec::new(), move |c| {
+    let ctx = world.ctx();
+    let ran = change(&ctx, 0, "10", Vec::new(), move |c| {
         let change = Change {
             kind: Kind::Films,
             category: "10",

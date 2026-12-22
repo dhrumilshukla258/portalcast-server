@@ -307,6 +307,7 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
             films: not_seen(&known.films, false, &walk.seen),
             shows: not_seen(&known.shows, true, &walk.seen),
             is_whole: true,
+            is_partial: false,
         };
         let removed = self
             .tell(missing, (different, walk.seen.len()), gone)

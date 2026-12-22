@@ -277,7 +277,7 @@ async fn serve() -> ExitCode {
         provider: provider.clone(),
         live_connection: live_connection.clone(),
         online_lists: fetched.as_ref().map(|fetched| fetched.lists.clone()),
-        jobs,
+        jobs: jobs.clone(),
     });
     tokio::spawn(sockets.control.serve(control));
 
