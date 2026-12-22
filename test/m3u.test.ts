@@ -148,6 +148,15 @@ test("provider: downloads the playlist and the gzipped guide, answers like Xtrea
   assert.equal(p.localGuide, true);
 });
 
+test("a client that was replaced asks for nothing any more", async () => {
+  const { M3uProvider } = await import("../src/providers/m3u/provider");
+  Object.assign(initialConfig, { providerType: "m3u", m3uUrl: "http://lists.invalid/replaced.m3u", xmltvUrl: "" });
+  const old: any = new M3uProvider();
+  assert.ok(old.timer);
+  old.close();
+  assert.equal(old.timer, null);
+});
+
 test("a failed download is a failure, not an empty list, and not every question tries again", async () => {
   const { httpClient } = await import("../src/streaming/httpClient");
   const { M3uProvider } = await import("../src/providers/m3u/provider");

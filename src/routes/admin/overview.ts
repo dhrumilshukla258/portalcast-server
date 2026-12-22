@@ -1,6 +1,6 @@
 import { linkTimingSummary } from "@/services/linkTimings";
 import { portalPaceState } from "@/services/portalPace";
-import { RustProvider } from "@/providers/rust";
+import { providerNotes, RustProvider, type RustPace } from "@/providers/rust";
 import { serverManager } from "@/serverManager";
 import { ServerRoute } from "@hapi/hapi";
 import { Op } from "sequelize";
@@ -26,10 +26,12 @@ import { memoryNow } from "@/infra/memory";
 // need the database are cached for 15 s (several open admin tabs polling cost one set of
 // queries); streams, jobs, health and traffic are in memory and always current.
 
-/** The pause between background requests, of the side that asks the provider. */
-async function portalPace() {
+/** The pause between background requests, of the side that asks the provider, and what holds it up. */
+async function providerPace(): Promise<RustPace & { askedBy: "rust" | "node" }> {
   const provider = serverManager.getProvider();
-  return provider instanceof RustProvider ? provider.pace().catch(() => []) : portalPaceState();
+  const quiet = { portals: [], signIn: null, hasNoLocks: false };
+  if (!(provider instanceof RustProvider)) return { ...quiet, portals: portalPaceState(), askedBy: "node" };
+  return { ...(await provider.pace().catch(() => quiet)), askedBy: "rust" };
 }
 
 /** Security events worth a look (the Security tab marks the same kinds as severe). */
@@ -93,6 +95,7 @@ export const overviewRoutes: ServerRoute[] = [
         const runningJobs = jobs.filter((j) => j.running).map((j) => j.label);
         const metrics = requestMetrics.snapshot();
         const health = iptvHealth();
+        const pace = await providerPace();
         const mem = memoryNow();
         const snap = setting<boolean>("catalogSnapshot") ? heldCatalog() : null;
         const shadow = shadowStatus();
@@ -117,6 +120,8 @@ export const overviewRoutes: ServerRoute[] = [
             missingLocal: c.missingLocal,
             failedJobs,
             iptvOffline: health.iptv !== "online",
+            // The front door's: a sign-in that waits, a pause, no client, no file locks (providers/rust.ts).
+            providerNotes: pace.askedBy === "rust" ? providerNotes(pace, serverManager.missing) : [],
             // Repeats or orphans the nightly integrity job could not repair (normally 0).
             dataIssues: lastIntegrity()?.issues ?? 0,
             // Answers from the in-memory catalog that differed from the database (normally 0).
@@ -134,7 +139,9 @@ export const overviewRoutes: ServerRoute[] = [
             // How long the portal takes to give a play link, last 24 h (services/linkTimings.ts).
             linkTimes: linkTimingSummary(),
             // Background portal queue: current pause between requests, time left on a 429 pause.
-            portalPace: await portalPace(),
+            portalPace: pace.portals,
+            // Which side asks the provider, and whether a failed sign-in is waited out.
+            provider: { askedBy: pace.askedBy, signIn: pace.signIn },
           },
         };
       } catch (error) {

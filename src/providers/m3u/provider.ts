@@ -137,15 +137,13 @@ export class M3uProvider implements IProvider {
       logger.warn(`[m3u] saved playlist unreadable, downloading it again: ${e}`);
     }
     // Daily refresh, checked hourly; unref'd so it never keeps the process alive.
-    this.timer = setInterval(() => {
-      if (!this.isActive()) clearInterval(this.timer!); // another profile has its own client
-      else if (this.stale() && !this.brake.isOn) void this.refresh();
-    }, 3600_000);
+    this.timer = setInterval(() => { if (this.stale() && !this.brake.isOn) void this.refresh(); }, 3600_000);
     this.timer.unref?.();
   }
 
-  private isActive(): boolean {
-    return initialConfig.providerType === "m3u" && String((initialConfig as any).m3uUrl || "").trim() === this.url;
+  close(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
   }
 
   /** The id tables of the current library (rebuilt when the library changes). */

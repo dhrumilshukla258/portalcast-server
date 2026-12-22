@@ -13,6 +13,8 @@ import { portalContact } from "@/services/outboundTraffic";
 import axios from "axios";
 import { initialConfig } from "@/config/server";
 import { logger } from "@/infra/logger";
+import { askedByRust } from "@/providers/askedHere";
+import { isRustKind, providerAnswers } from "@/providers/rust";
 
 const EVERY_MS = 60_000;
 /** Without real traffic for this long, one probe confirms the portal is still there. */
@@ -71,10 +73,14 @@ async function check(): Promise<void> {
   lastCheck = now;
   let ok = false;
   try {
-    await axios
-      .get(base, { timeout: TIMEOUT_MS, maxRedirects: 0, validateStatus: () => true, responseType: "stream", countAs: "portal health" } as any)
-      .then((r) => r.data?.destroy?.());
-    ok = true;
+    // The front door asks the provider, for this too.
+    if (askedByRust && isRustKind()) ok = await providerAnswers();
+    else {
+      await axios
+        .get(base, { timeout: TIMEOUT_MS, maxRedirects: 0, validateStatus: () => true, responseType: "stream", countAs: "portal health" } as any)
+        .then((r) => r.data?.destroy?.());
+      ok = true;
+    }
   } catch {
     ok = false;
   }

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { Readable } from "stream";
 
 process.env.LOG_LEVEL = "fatal";
-const { RustProvider, portalFile, takeProfile } = require("../src/providers/rust") as typeof import("../src/providers/rust");
+const { RustProvider, portalFile, providerAnswers, providerNotes, takeProfile } = require("../src/providers/rust") as typeof import("../src/providers/rust");
 const { inBackground } = require("../src/services/portalPace") as typeof import("../src/services/portalPace");
 const { isProviderDown } = require("../src/streaming/providerDown") as typeof import("../src/streaming/providerDown");
 const { addFrontOutbound, portalContact, outboundStats } = require("../src/services/outboundTraffic") as typeof import("../src/services/outboundTraffic");
@@ -53,12 +53,28 @@ test("the active profile is told without a MAC, and a failure is a reason", asyn
   assert.equal(typeof (await takeProfile("admin", async () => { throw new Error("timed out"); })), "string");
 });
 
+test("what an admin has to know is said in plain words", () => {
+  const quiet = { portals: [{ gapMs: 1000, pausedForMs: 0, strikes: 0 }], signIn: null, hasNoLocks: false };
+  assert.deepEqual(providerNotes(quiet, null), []);
+  const notes = providerNotes({ portals: [{ gapMs: 1000, pausedForMs: 60_001, strikes: 1 }], signIn: { forMs: 30_000, why: "refused" }, hasNoLocks: true }, "mac does not open");
+  assert.equal(notes.length, 4);
+  assert.match(notes[0], /mac does not open/);
+  assert.match(notes[1], /waits 1 minute: it refused the account/);
+  assert.match(notes[2], /pauses 2 minutes/);
+});
+
 test("a portal's file comes as it is; none is null", async () => {
   const answer = (status: number, headers: any, body: string) => async () => Object.assign(Readable.from([body]), { statusCode: status, headers }) as any;
   const found = await portalFile({ id: "5" }, answer(200, { "x-portalcast-ending": "mkv" }, "film"));
   assert.equal(found!.ending, "mkv");
   assert.equal(await portalFile({ id: "5" }, answer(404, {}, `{"error":"no such file"}`)), null);
   await assert.rejects(portalFile({ id: "5" }, answer(502, {}, `{"error":"timed out"}`)), /timed out/);
+});
+
+test("whether the provider is there is the front door's to say", async () => {
+  assert.equal(await providerAnswers(async () => ({ ok: true, slot: 0 })), true);
+  assert.equal(await providerAnswers(async () => ({ ok: false, slot: 0 })), false);
+  assert.equal(await providerAnswers(async () => ({ down: true })), false);
 });
 
 test("what the front door asked counts here", () => {

@@ -15,6 +15,8 @@ export interface IProvider {
   readonly localGuide?: boolean;
   getToken(refreshToken: boolean): Promise<string | null>;
   clearCache(): void;
+  /** Another client takes its place: nothing of its own goes on. */
+  close?(): void;
   getExpiry(): Promise<string | null>;
   isIdle(thresholdMs?: number): boolean | Promise<boolean>;
 

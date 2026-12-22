@@ -182,6 +182,7 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
   // Channels the portal refused (a 429 that outlasted the retries, a failed sign-in) are asked
   // once more after the rest; any still refused keep the programmes they had.
   const refused: string[] = [];
+  let why = ""; // the first of their reasons: one line for all of them, not one for each channel
   const startedAt = Date.now();
   // A real answer: empty extends the channel's run of empty answers, a guide clears it.
   const noteAnswer = (id: string, programmes: unknown[]) => {
@@ -200,7 +201,7 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
           return { id: channel.id, epg: epg.js || [] };
         } catch (error) {
           refused.push(channel.id);
-          logger.error(`EPG fetch error for channel ${channel.id}: ${error}`);
+          why ||= String(error);
           return { id: channel.id, epg: [] as EPG_List[] };
         }
       })
@@ -227,7 +228,6 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
   let kept = 0;
   let away = 0; // of those: the provider could not be asked
   if (refused.length > 0) {
-    logger.info(`EPG fetch: asking again for ${refused.length} channels the portal refused`);
     // The served guide holds each channel's running and upcoming programmes in compact columns;
     // reading one channel back costs only its own programmes.
     const served = await getEpgSnapshot().catch(() => null);
@@ -240,7 +240,6 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
         epgData.set(id, served ? programmesOf(served, id) : []);
         kept++;
         if (isProviderDown(error) || (error as any)?.signInPaused) away++;
-        logger.warn(`EPG fetch: channel ${id} refused again, keeping its previous programmes: ${error}`);
       }
     }
   }
@@ -261,7 +260,7 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
   for (const id of Object.keys(empty)) if (!listed.has(id)) delete empty[id];
   await SystemConfig.upsert({ key: EMPTY_KEY(profileId), value: empty }).catch((e) => logger.warn(`EPG: could not keep the channels without a guide: ${e?.message ?? e}`));
 
-  if (failed) logger.warn(`EPG: ${kept} of ${toFetch.length} channels were refused: the guide counts as not refreshed, and is asked for again.`);
+  if (refused.length > 0) logger.warn(`EPG: ${refused.length} of ${toFetch.length} channels were refused (the first: ${why}), ${kept} of them twice${failed ? ": the guide counts as not refreshed, and is asked for again" : ", which keep their previous programmes"}.`);
   logger.info(`EPG cache updated: ${filteredChannels.length} channels${skipped ? ` (${skipped} without a guide not asked)` : ""} in ${Math.round((Date.now() - startedAt) / 60000)} min${refused.length ? `; ${refused.length - kept} refused at first and fetched again, ${kept} kept their previous programmes` : ""}.`);
   // Rebuild the served snapshot (full-guide gzip + programme windows) now, not on the first
   // client request after the refresh.

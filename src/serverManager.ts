@@ -19,6 +19,9 @@ class ServerManager {
   private slot = 0;
   /** Says it again when the front door could make no client. */
   private again: NodeJS.Timeout | null = null;
+  private told = 0;
+  /** Why the front door has no client for the active profile, when it should ask. */
+  missing: string | null = null;
 
   private constructor() {}
 
@@ -32,6 +35,7 @@ class ServerManager {
 
   /** The client for the profile that is loaded. When the front door asks the provider, tellFrontDoor must follow. */
   initProvider() {
+    this.provider?.close?.();
     if (askedByRust && isRustKind()) {
       this.slot = activeSlot();
       this.provider = new RustProvider(this.slot);
@@ -60,13 +64,16 @@ class ServerManager {
   /**
    * The front door takes the active profile, when it is the side that asks. Without a client there the
    * provider counts as offline, and the front door is told again every minute; that asks the provider
-   * nothing.
+   * nothing. Of two calls at once the later one's answer counts.
    */
   async tellFrontDoor(reason: "start" | "admin"): Promise<void> {
     if (!askedByRust) return;
     if (this.again) clearTimeout(this.again);
     this.again = null;
+    const mine = ++this.told;
     const why = await takeProfile(reason);
+    if (mine !== this.told) return;
+    this.missing = why;
     providerIsMissing(why !== null);
     if (why === null) return;
     logger.error(`[provider] the front door has no client for the active profile: ${why}. Nobody asks the provider until it has; tried again in a minute`);

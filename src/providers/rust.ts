@@ -22,6 +22,14 @@ const SWITCH_MS = 30_000;
 /** Which providers Rust asks, when it asks at all. */
 export const isRustKind = (): boolean => initialConfig.providerType !== "m3u";
 
+/** What Admin's overview shows of the side that asks. `signIn`: a failed sign-in is waited out. */
+export interface RustPace {
+  portals: PortalPace[];
+  signIn: { forMs: number; why: "refused" | "blocked" | "away" } | null;
+  /** The data folder can't lock files: a second server on it would not be noticed. */
+  hasNoLocks: boolean;
+}
+
 /** The profile was switched while the question was under way, or the provider refused. */
 function failure({ down, failed, paused }: { down?: boolean; failed?: number | null; paused?: boolean }, op: string): Error {
   if (down) return Object.assign(new Error("The provider is not answering"), { providerDown: true });
@@ -60,7 +68,7 @@ export class RustProvider implements IProvider {
     void this.ask("forget").catch((e) => logger.warn(`[provider] could not clear the front door's cache: ${reasonOf(e)}`));
   }
   isIdle(ms = 30_000): Promise<boolean> { return this.value("idle", { ms }); }
-  pace(): Promise<PortalPace[]> { return this.value("pace"); }
+  pace(): Promise<RustPace> { return this.value("pace"); }
 
   async getExpiry(): Promise<string | null> {
     const end = await this.value("expiry");
@@ -95,6 +103,24 @@ export async function portalFile(asked: { id?: string; series?: string; isSeries
   if (file.statusCode === 404) return null;
   throw new Error(`The front door could not get the file: ${JSON.parse(text || "{}").error ?? file.statusCode}`);
 }
+
+const minutes = (ms: number) => { const n = Math.max(1, Math.ceil(ms / 60_000)); return `${n} minute${n === 1 ? "" : "s"}`; };
+const WAITS_BECAUSE = { refused: "it refused the account", blocked: "it says that the account is blocked", away: "it could not be reached" };
+
+/** What an admin has to know before anything is restarted or switched back, in plain words. */
+export function providerNotes(pace: RustPace, missing: string | null): string[] {
+  const notes: string[] = [];
+  if (missing) notes.push(`Nobody asks the provider: ${missing}`);
+  if (pace.signIn) notes.push(`Signing in to the provider waits ${minutes(pace.signIn.forMs)}: ${WAITS_BECAUSE[pace.signIn.why]}. Don't change which side asks it until then`);
+  const paused = Math.max(0, ...pace.portals.map((p) => p.pausedForMs));
+  if (paused > 0) notes.push(`The provider wants fewer requests: background work pauses ${minutes(paused)}`);
+  if (pace.hasNoLocks) notes.push("The data folder can't lock files: never run a second server on it");
+  return notes;
+}
+
+/** Whether the provider's server answers at all (services/portalHealth.ts). */
+export const providerAnswers = async (call: typeof frontDoorCall = frontDoorCall): Promise<boolean> =>
+  (await call("POST", "/provider/ask", { op: "alive", args: {} }, 15_000))?.ok === true;
 
 /** A day as the apps have always got it for an Xtream account (xtream-client.ts getExpiry). */
 export const dateText = (at: number): string => new Date(at).toLocaleString();
