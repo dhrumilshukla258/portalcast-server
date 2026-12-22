@@ -613,3 +613,11 @@ Pictures, after an independent review: a slow host holds at most 8 connections, 
 short and end in Node (at most 16 new addresses a minute per host, 64 in all), a sleeping or hung
 cache disk holds at most 4 threads, a client that takes nothing for 60 s loses the rest, and every SVG
 carries the inert policy (Node too). A provider change is sent to Rust before it is reported done.
+
+## Streams passed on in Rust (step 28, 2026-12-22)
+
+Films, episodes and stream parts go through Rust without being held: the app's speed sets the
+provider's, and the provider's connection closes when the app leaves. On purpose not as Node: only 16
+provider headers go on (hapi passed all of them), video is never gzipped, and Rust gives up after 10
+minutes without a first byte or 15 of silence. Recorded: 185 requests through Node's routes
+(gen-stream-relay.ts). Estimated 200-250 KB per stream. The live routes follow separately.

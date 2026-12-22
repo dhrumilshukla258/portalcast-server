@@ -1,4 +1,3 @@
-#![allow(dead_code)] // waits for the relays
 //! What Rust tells Node about the streams it serves itself: "Now watching" (StreamTracker.ts) and
 //! which streams played or failed (StreamFailures.ts). Both stay in Node: the admin pages, the
 //! scanner and auto-hide read them there. And the security events of a refused stream link.

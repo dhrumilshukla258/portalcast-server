@@ -163,6 +163,7 @@ impl Stamps {
             viewers: from.viewers.clone(),
             home_parts: from.home_parts.clone(),
             upstream: from.upstream.clone(),
+            is_portal: from.is_portal,
             ..Stamp::default()
         };
         drop(held);

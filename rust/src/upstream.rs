@@ -20,7 +20,6 @@
 //!
 //! Unlike Node: names are asked without ADDRCONFIG (the standard library offers no choice), so a
 //! machine without IPv6 may try an IPv6 address first; it fails at once and the next one is used.
-#![allow(dead_code)] // parts of it wait for the video relays
 
 use crate::body::{self, Body, BoxError};
 use crate::private_address::{is_home, is_not_public};
@@ -379,6 +378,8 @@ pub struct Limits {
     /// Requests at once, until their answer is read: to one host, and in all.
     pub per_host: usize,
     pub total: usize,
+    /// Header names as `User-Agent`, the way Node's client writes them.
+    pub title_case: bool,
     /// Connections kept for the next request, per host.
     pub idle_per_host: usize,
     pub idle_for: Duration,
@@ -398,6 +399,7 @@ impl Limits {
     pub const IMAGES: Limits = Limits {
         per_host: 8,
         total: 64,
+        title_case: false,
         idle_per_host: 4,
         idle_for: Duration::from_secs(15),
         turn: Duration::from_secs(12),
@@ -726,6 +728,7 @@ impl Upstream {
     {
         let mut builder = Builder::new();
         builder.max_buf_size(self.limits.buffer.max(8192));
+        builder.title_case_headers(self.limits.title_case);
         let (sender, connection) = builder
             .handshake(TokioIo::new(stream))
             .await

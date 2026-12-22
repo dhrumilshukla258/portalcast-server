@@ -1,4 +1,3 @@
-#![allow(dead_code)] // minting and `child` wait for the relays
 //! Stream tokens (src/services/StreamTokens.ts), owned here: the random text in every stream link
 //! stands for the provider's address and the viewer who asked, which never leave the server.
 //!

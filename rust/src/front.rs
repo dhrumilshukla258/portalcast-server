@@ -101,6 +101,10 @@ struct State {
     calls: NodeCalls,
     /// Posters, logos and other pictures (image_relay.rs).
     images: Arc<crate::image_relay::Images>,
+    /// Films, episodes and parts of streams (stream_relay.rs); None: left to Node.
+    relays: Option<crate::stream_relay::Relays>,
+    /// What the relays report to Node (stream_events.rs).
+    events: Arc<crate::stream_events::StreamEvents>,
 }
 
 /// Where Node and the control socket listen.
@@ -217,7 +221,22 @@ async fn serve() -> ExitCode {
     tell_node(calls.clone(), &stamps);
     let writer =
         crate::viewer_writes::Writer::new(crate::db::database_path(), stamps.counters.clone());
-    let images = crate::image_relay::Images::new(Arc::default(), IMAGES_IN_MEMORY);
+    let resolver: Arc<crate::upstream::Resolver> = Arc::default();
+    let images = crate::image_relay::Images::new(resolver.clone(), IMAGES_IN_MEMORY);
+    let events: Arc<crate::stream_events::StreamEvents> = Arc::default();
+    {
+        let calls = calls.clone();
+        let call = move |message: serde_json::Value| {
+            let calls = calls.clone();
+            async move {
+                let limit = Duration::from_secs(5);
+                calls.call("/__front/stream-events", message, limit).await
+            }
+        };
+        tokio::spawn(crate::stream_events::tell_node(events.clone(), call));
+    }
+    let relays = (!left_to_node("relays"))
+        .then(|| crate::stream_relay::Relays::new(resolver, !left_to_node("playlists")));
     tell_outbound(calls.clone(), images.clone());
     let state = Arc::new(State {
         upstream,
@@ -239,11 +258,14 @@ async fn serve() -> ExitCode {
         tokens: tokens.clone(),
         calls,
         images,
+        relays,
+        events: events.clone(),
     });
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(crate::stream_tokens::SWEEP_EVERY).await;
             tokens.sweep(crate::time::now_ms());
+            events.sweep(crate::time::now_ms());
         }
     });
     follow_catalog(
@@ -473,6 +495,11 @@ impl crate::sports::Wanted for NodeCalls {
         let calls = self.clone();
         tokio::spawn(async move { calls.wanted(&slugs).await });
     }
+}
+
+/// `RUST_LEAVE=relays,playlists`: the areas this start leaves to Node.
+fn left_to_node(area: &str) -> bool {
+    std::env::var("RUST_LEAVE").is_ok_and(|list| list.split(',').any(|a| a.trim() == area))
 }
 
 /// The images kept in memory and being sent, together.
@@ -926,6 +953,22 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             Err(reason) => state.counts.left("images", reason),
         }
     }
+    if let (Some(relays), Some(seen)) = (&state.relays, &seen)
+        && gate == Gate::Pass
+        && matches!(access, Some(Decision::Open))
+        && crate::stream_relay::is_asked(&parts.method, parts.uri.path())
+    {
+        let started = std::time::Instant::now();
+        // It writes its own access line, when the stream ends.
+        match relay_answer(&parts, state, relays, peer, seen).await {
+            Ok(response) => {
+                let took = started.elapsed().as_millis();
+                state.counts.answered("relays", took);
+                return response;
+            }
+            Err(reason) => state.counts.left("relays", reason),
+        }
+    }
     let guide = crate::guide::Asked::read(&parts.method, parts.uri.path(), parts.uri.query())
         .filter(|_| matches!(access, Some(Decision::Allowed { .. })));
     if let (Some(asked), Some(user)) = (guide, signed_in_as) {
@@ -1068,6 +1111,67 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
     Response::from_parts(parts, incoming.map_err(BoxError::from).boxed_unsync())
 }
 
+/// The answer stamp for a route open to everyone: a signed-in caller's carries their Home version.
+fn open_stamp(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+) -> Result<crate::api::Stamp, &'static str> {
+    let stamp = state.stamps.envelope().ok_or("no_stamp")?;
+    let secret = state.secret.get().ok_or("no_secret")?;
+    let user = parts
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|a| secret.check_bearer(Some(a), crate::time::now_ms() / 1000))
+        .and_then(|user| user.get("userId")?.as_i64());
+    Ok(stamp.for_viewer(user.map(|id| id.to_string()).as_deref()))
+}
+
+/// A stream passed on from the provider (stream_relay.rs). Err: why it is left to Node.
+async fn relay_answer(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    relays: &crate::stream_relay::Relays,
+    peer: IpAddr,
+    seen: &Seen,
+) -> Result<Response<Body>, &'static str> {
+    let stamp = open_stamp(parts, state)?;
+    let facts = stamp.upstream.clone().ok_or("no_stamp")?;
+    let is_portal = stamp.is_portal.ok_or("no_stamp")?;
+    let settings = state.security.settings();
+    let peer = peer.to_string();
+    let proto = parts
+        .headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    let ctx = crate::stream_relay::Ctx {
+        request: crate::api::Asked {
+            method: &parts.method,
+            headers: &parts.headers,
+            secure: state.security.secure_request(&peer, proto),
+        },
+        path: parts.uri.path(),
+        query: parts.uri.query(),
+        peer: &peer,
+        ip: &seen.ip,
+        agent: seen.agent.as_deref(),
+        stamp: Some(&stamp),
+        facts: &facts,
+        direct_links: !is_portal,
+        home_network: settings.flag("homeNetworkStreams"),
+        retries: settings.number("apiRetries") as u32,
+        timeout: Duration::from_millis(settings.number("apiTimeoutMs") as u64),
+        tokens: &state.tokens,
+        events: &state.events,
+        access_log: &state.access_log,
+    };
+    let answered = relays.answer(&ctx).await?;
+    if let Some(event) = answered.event {
+        state.security.record(event);
+    }
+    Ok(answered.response)
+}
+
 /// A picture, from the cache or fetched (image_relay.rs). Err: why it is left to Node.
 async fn image_answer(
     parts: &hyper::http::request::Parts,
@@ -1076,17 +1180,9 @@ async fn image_answer(
     seen: &Seen,
     asked: &crate::image_relay::Asked,
 ) -> Result<Response<Body>, &'static str> {
-    let stamp = state.stamps.envelope().ok_or("no_stamp")?;
+    let stamp = open_stamp(parts, state)?;
     let facts = stamp.upstream.clone().ok_or("no_stamp")?;
     let secret = state.secret.get().ok_or("no_secret")?;
-    // Pictures are open to everyone; a signed-in caller's answer carries their Home version.
-    let user = parts
-        .headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|a| secret.check_bearer(Some(a), crate::time::now_ms() / 1000))
-        .and_then(|user| user.get("userId")?.as_i64());
-    let stamp = stamp.for_viewer(user.map(|id| id.to_string()).as_deref());
     let settings = state.security.settings();
     let database = crate::db::database_path();
     let proto = parts
