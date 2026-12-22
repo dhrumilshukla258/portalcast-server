@@ -6,14 +6,14 @@
 //! - **One request here is at most one question to the provider** (provider_door.rs), the one Node's
 //!   route would ask. All that can leave a request to Node is settled before it; after it, this
 //!   answers, whatever came back. Nothing is kept: a link is for one play.
-//! - **The provider's address stays here.** The answer is the provider's own JSON with a stream token
-//!   in its place (stream_tokens.rs). Who the viewer is, is known before anything is asked.
+//! - **The link's address stays here.** The answer is the provider's own JSON with a stream token in
+//!   place of `cmd` (other fields go on as they came, as in Node) (stream_tokens.rs). Who the viewer is, is known before anything is asked.
 //! - The token is minted where it is resolved, so Node is told nothing. It belongs to no network until
 //!   it is used, as Node's.
 //! - A download link asks nobody: /api/v2/download (Node) does, when it is opened.
 //!
 //! Better than Node on purpose (`rust` in play-link.json): an answer that is no JSON object, or that
-//! holds an address where it cannot be replaced, is a failure instead of being passed on, and a second
+//! holds an address under `cmd` that cannot be replaced, is a failure instead of being passed on, and a second
 //! `cmd` beside `js` gets the link too. Two who ask for the same at the same moment each get a link that
 //! plays; in Node the second one's stood for the first one's link.
 //!

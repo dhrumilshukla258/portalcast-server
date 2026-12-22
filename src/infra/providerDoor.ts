@@ -10,13 +10,13 @@
 //
 // Only the front door may ask (infra/viewerSync.ts says how a call is told from a client's request).
 // `ok` holds the provider's addresses: it goes in the answer and nowhere else. The log gets the op
-// and a reason without an address or a host.
+// and the reason as every log line does (logSafe.ts reasonOf: no address, no account).
 
 import type { Server } from "@hapi/hapi";
 import { fetchTvSeason } from "@/content/tmdb";
 import { behindFrontDoor, isFrontToken } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
-import { publicReason } from "@/infra/logSafe";
+import { reasonOf } from "@/infra/logSafe";
 import type { IProvider } from "@/providers/Provider";
 import { serverManager } from "@/serverManager";
 import { xtreamCache } from "@/services/xtreamCache";
@@ -62,7 +62,7 @@ export function registerProviderDoor(server: Server, provider: () => IProvider =
         // Written at once: requests that share an answer get the same object, and a route here changes it.
         return h.response(JSON.stringify({ ok: ok ?? null })).type("application/json");
       } catch (err: any) {
-        logger.warn(`[provider door] ${op}: ${publicReason(err)}`);
+        logger.warn(`[provider door] ${op}: ${reasonOf(err)}`);
         if (isProviderDown(err)) return { down: true };
         const status = err?.response?.status;
         return { failed: Number.isInteger(status) ? status : null };

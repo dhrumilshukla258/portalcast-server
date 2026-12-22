@@ -24,8 +24,9 @@ use std::future::Future;
 use std::time::Duration;
 
 const PATH: &str = "/__front/provider";
-/// Node gives up on the provider after 120 s.
-const LIMIT: Duration = Duration::from_secs(130);
+/// Node is the side that gives up: the setting providerTimeoutMs (120 s, up to 600 s) for each try, and
+/// there can be several. This only ends a call Node has forgotten.
+const LIMIT: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
