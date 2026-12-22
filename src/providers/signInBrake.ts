@@ -1,55 +1,66 @@
-// The brake on signing in to a portal. A portal that refuses the account (blocked, wrong MAC) or does
-// not answer would otherwise be asked for a new session by every request: a guide refresh on a
-// blocked account was thousands of handshakes, which is how an account gets locked for good.
+// The brake on signing in to a portal. A portal that refuses the account (blocked, wrong MAC) would
+// otherwise be asked for a new session by every request: a guide refresh on a blocked account was
+// thousands of handshakes, which is how an account gets locked for good.
 //
-// After a failed sign-in no new one starts for 30 s, twice as long after each further failure, up to
-// 30 min; a blocked account waits the longest at once. A portal that could not be reached saw no
-// sign-in: then 2 min are the most, so that people are not kept out long after it is back. Everybody
-// shares it: a request in that time fails without asking the portal. A success ends it, and so does what an admin does by hand (a new
-// token, a saved or switched profile, clearing the cache).
+// After a failed sign-in no new one starts for a while, and everybody shares that: a request in that
+// time fails without asking the portal. Two kinds of failure are counted apart:
+//   - refused (401, 403, no token in a proper answer): 30 s, twice as long each time, up to 30 min; a
+//     blocked account waits the longest at once;
+//   - the portal is not there, or not itself yet (no connection, 5xx, a maintenance page): 30 s, 1 min,
+//     then every 2 min, so that people are not kept out long after it is back. The apps are told that
+//     the provider does not answer (streaming/providerDown.ts).
+// A success ends it, and so does what an admin does by hand (a new token, a saved or switched profile,
+// clearing the cache).
+
+import { monotonicMs } from "@/infra/monotonic";
 
 const FIRST_MS = 30_000;
 const LONGEST_MS = 30 * 60_000;
-const LONGEST_UNREACHED_MS = 2 * 60_000;
+const LONGEST_AWAY_MS = 2 * 60_000;
 
-/** No sign-in is started now. `code`: the network's, when the last one failed for that, so that the apps
- *  are still told that the provider does not answer (streaming/providerDown.ts). */
+/** "refused": the portal does not want this account. "away": it could not be asked. */
+export type SignInFailure = "refused" | "blocked" | "away";
+
+/** No sign-in is started now. */
 export class SignInPausedError extends Error {
   readonly signInPaused = true;
-  readonly code?: string;
-  constructor(seconds: number, reason: string, code?: string) {
+  constructor(seconds: number, reason: string, readonly providerDown: boolean) {
     super(`Signing in to the portal failed (${reason}); the next try is in ${seconds} s at the earliest`);
-    if (code) this.code = code;
   }
 }
 
 export class SignInBrake {
-  private failures = 0;
+  private refusals = 0;
+  private absences = 0;
   private until = 0;
   private reason = "";
-  private code: string | undefined;
+  private isAway = false;
 
   /** Throws while no sign-in may start. */
   check(): void {
-    const left = this.until - Date.now();
-    if (left > 0) throw new SignInPausedError(Math.ceil(left / 1000), this.reason, this.code);
+    const left = this.until - monotonicMs();
+    if (left > 0) throw new SignInPausedError(Math.ceil(left / 1000), this.reason, this.isAway);
   }
 
-  /** A sign-in failed; gives the wait. `code`: the network's, when the portal was not reached.
-   *  `atLeastMs`: the portal asked for a longer wait. */
-  failed(reason: string, { blocked = false, atLeastMs = 0, code }: { blocked?: boolean; atLeastMs?: number; code?: string } = {}): number {
-    this.failures++;
-    const longest = code ? LONGEST_UNREACHED_MS : LONGEST_MS;
-    const wait = blocked ? LONGEST_MS : Math.min(longest, FIRST_MS * 2 ** Math.min(this.failures - 1, 10));
-    const ms = Math.max(wait, atLeastMs);
-    this.until = Date.now() + ms;
+  /** A sign-in failed; gives the wait. `atLeastMs`: the portal asked for a longer one. */
+  failed(kind: SignInFailure, reason: string, atLeastMs = 0): number {
+    let wait = LONGEST_MS;
+    if (kind === "away") wait = Math.min(LONGEST_AWAY_MS, FIRST_MS * 2 ** Math.min(this.absences++, 10));
+    else {
+      this.absences = 0;
+      const doubled = FIRST_MS * 2 ** Math.min(this.refusals++, 10);
+      if (kind === "refused") wait = Math.min(LONGEST_MS, doubled);
+    }
+    wait = Math.max(wait, atLeastMs);
+    this.until = monotonicMs() + wait;
     this.reason = reason;
-    this.code = code;
-    return ms;
+    this.isAway = kind === "away";
+    return wait;
   }
 
   reset(): void {
-    this.failures = 0;
+    this.refusals = 0;
+    this.absences = 0;
     this.until = 0;
   }
 }

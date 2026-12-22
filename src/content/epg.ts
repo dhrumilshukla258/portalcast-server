@@ -14,6 +14,7 @@ import { logger } from "@/infra/logger";
 import { primeEpgSnapshot, getEpgSnapshot, programmesOf, dropEpgSnapshots } from "@/content/epgServe";
 import { inBackground } from "@/services/portalPace";
 import { SystemConfig } from "@/models/SystemConfig";
+import { monotonicMs } from "@/infra/monotonic";
 import { EpgCache as StoredGuide } from "@/models/EpgCache";
 
 const CACHE_DURATION_MS = 12 * 60 * 60 * 1000;
@@ -54,9 +55,20 @@ export async function getEpgCache(): Promise<EpgCache | null> {
   }
 }
 
-/** The time of a first guide most of whose channels were refused: served, but due again (the background
- *  refresh asks after 6 h, BackgroundJobService.ts). */
-const DUE_AGAIN_MS = 7 * 60 * 60 * 1000;
+/** A guide most of whose channels were refused counts as this old (unless the one before was younger): old
+ *  enough to be due soon, young enough to be served until the next try. */
+const REFUSED_AGE_MS = 5 * 60 * 60 * 1000;
+/** The wait after such a refresh: each asks for thousands of channels. Doubles up to the longest. */
+const REFUSED_FIRST_MS = 30 * 60_000;
+const REFUSED_LONGEST_MS = 6 * 60 * 60 * 1000;
+/** Per profile: how many in a row, and until when (monotonicMs). In memory: a restart may try at once. */
+const refusedRefreshes = new Map<number | undefined, { inARow: number; until: number }>();
+
+/** Whether a refresh that nobody asked for by hand may start: false for a while after one that was mostly refused. */
+export async function guideMayRefresh(): Promise<boolean> {
+  const profile = await ConfigProfile.findOne({ where: { isActive: true }, attributes: ["id"] });
+  return monotonicMs() >= (refusedRefreshes.get(profile?.id)?.until ?? 0);
+}
 
 /** Most channels were refused (signing in is paused, the provider is down): no refresh worth the name. */
 export const mostRefused = (refused: number, asked: number): boolean => refused * 2 > asked;
@@ -218,12 +230,11 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
   }
 
   let kept = 0;
-  let served: Awaited<ReturnType<typeof getEpgSnapshot>> | null = null;
   if (refused.length > 0) {
     logger.info(`EPG fetch: asking again for ${refused.length} channels the portal refused`);
     // The served guide holds each channel's running and upcoming programmes in compact columns;
     // reading one channel back costs only its own programmes.
-    served = await getEpgSnapshot().catch(() => null);
+    const served = await getEpgSnapshot().catch(() => null);
     for (const id of refused) {
       try {
         const programmes = (await serverManager.getProvider().getEPG(id)).js || [];
@@ -241,12 +252,15 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
   // is the old guide, and memory is highest while the new one is written.
   dropEpgSnapshots();
   // Streamed through gzip into one transaction: a failure on the way keeps the stored guide.
-  // Most channels refused: the guide keeps its time, so that the next check asks again.
   const failed = mostRefused(kept, toFetch.length);
   const old = failed ? await StoredGuide.findOne({ where: { profileId: profileId ?? null }, order: [["timestamp", "DESC"]], attributes: ["timestamp"] }) : null;
-  const cache: EpgRefreshed = { timestamp: !failed ? new Date() : old ? new Date(old.timestamp) : new Date(Date.now() - DUE_AGAIN_MS) };
-  // A stored guide too old to be read back stays as it is: the refused channels would lose theirs.
-  if (!old || served) await writeEpgCacheParts(cache.timestamp, epgData.parts(), profileId);
+  const cache: EpgRefreshed = { timestamp: failed ? new Date(Math.max(old ? new Date(old.timestamp).getTime() : 0, Date.now() - REFUSED_AGE_MS)) : new Date() };
+  if (failed) {
+    const inARow = (refusedRefreshes.get(profileId)?.inARow ?? 0) + 1;
+    refusedRefreshes.set(profileId, { inARow, until: monotonicMs() + Math.min(REFUSED_LONGEST_MS, REFUSED_FIRST_MS * 2 ** Math.min(inARow - 1, 10)) });
+  } else refusedRefreshes.delete(profileId);
+  // Not one answer: the stored guide stays as it is.
+  if (kept < toFetch.length || !failed) await writeEpgCacheParts(cache.timestamp, epgData.parts(), profileId);
   // Channels no longer listed are forgotten.
   const listed = new Set(filteredChannels.map((c) => String(c.id)));
   for (const id of Object.keys(empty)) if (!listed.has(id)) delete empty[id];

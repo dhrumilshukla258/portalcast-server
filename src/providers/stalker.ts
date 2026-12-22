@@ -22,7 +22,8 @@ import { CircuitBreaker } from "@/streaming/circuitBreaker";
 import { requestMetrics, PortalRequestCategory } from "@/services/RequestMetrics";
 import { recordLinkTime, type LinkKind } from "@/services/linkTimings";
 import { notePortalLimit, pacedRequest, portalWantsQuiet } from "@/services/portalPace";
-import { SignInBrake } from "@/providers/signInBrake";
+import { SignInBrake, type SignInFailure } from "@/providers/signInBrake";
+import { monotonicMs } from "@/infra/monotonic";
 import { reasonOf } from "@/infra/logSafe";
 import { behindFrontDoor } from "@/infra/frontDoor";
 
@@ -69,10 +70,25 @@ class PortalStatusError extends Error {
 /** "Authorization failed." with status 200. */
 class PortalRefusedError extends Error {}
 class AccountBlockedError extends Error {}
+/** Status 200 with something else than an answer: a maintenance page, nothing. */
+class PortalNotReadyError extends Error {}
+/** An admin changed the profile, or asked for a new session, while this one was being made. */
+class SignInSupersededError extends Error {}
 
-/** The portal could not be asked, or not now: that says nothing about the session. */
-const isTemporary = (err: unknown): boolean =>
-  axios.isAxiosError(err) || (err instanceof PortalStatusError && err.portalStatus >= 500);
+/** Why a sign-in failed. All but a real refusal of the account says nothing about it, nor about the session. */
+function failureOf(err: unknown): SignInFailure {
+  if (err instanceof AccountBlockedError) return "blocked";
+  const isAway = axios.isAxiosError(err) || err instanceof PortalNotReadyError
+    || (err instanceof PortalStatusError && err.portalStatus !== 401 && err.portalStatus !== 403);
+  return isAway ? "away" : "refused";
+}
+
+const isRefusalText = (answer: unknown) => typeof answer === "string" && answer.startsWith("Authorization failed.");
+/** Throws unless the portal answered a sign-in call with an object. */
+function assertAnswer(answer: unknown): void {
+  if (isRefusalText(answer)) throw new PortalRefusedError("Authorization Failed.");
+  if (!answer || typeof answer !== "object") throw new PortalNotReadyError("The portal gave a page instead of an answer");
+}
 
 // Best-effort classification from the Stalker portal's own request params. Note:
 // this portal's protocol uses type:"vod" for both movie AND series listing
@@ -99,6 +115,7 @@ async function httpRequest<T = any>(
     timeout?: number;
     // Background work leaves 429 retries to services/portalPace.ts.
     skipRetry?: boolean;
+    signal?: AbortSignal;
   } = { timeout: 120000 },
 ): Promise<T> {
   assertAskedHere();
@@ -110,6 +127,7 @@ async function httpRequest<T = any>(
       headers: options.headers,
       timeout: PROVIDER_TIMEOUT(),
       skipRetry: options.skipRetry,
+      signal: options.signal,
       retry429: false, // services/portalPace.ts waits those out
     } as any)
     .then((res) => {
@@ -132,13 +150,22 @@ export class StalkerAPI implements IProvider {
   private signInBrake = new SignInBrake();
   /** Counts the sign-ins, to tell a refused session from a newer one (portals give the same token twice). */
   private session = 0;
-  /** When the portal last said that the session is good; 0: not known (a token from before a restart). */
-  private sessionProvenAt = 0;
+  /** When the portal last said that the session is good; before all time: not known (a token from before a
+   *  restart). As the other times here, by monotonicMs. */
+  private sessionProvenAt = -Infinity;
   /** The question a new session was refused, until the portal answers one. */
   private refusedQuestion: string | null = null;
   private takenAgainMs = TAKEN_AGAIN_MS;
   /** A handshake's token that still needs its profile call. */
   private unfinished: { token: string; at: number } | null = null;
+  /** The session a refusal ended, until the new one is there: it goes on when the portal cannot be asked. */
+  private replaced: { token: string; until: number } | null = null;
+  private isTakenSignIn = false;
+  /** Raised by an admin's action: a sign-in begun before it changes nothing any more. */
+  private generation = 0;
+  private signInAbort: AbortController | null = null;
+  /** Such a sign-in, until it has ended: the next one waits, so that never two are under way. */
+  private superseded: Promise<unknown> = Promise.resolve();
 
   private breaker = new CircuitBreaker("StalkerAPI");
   private watchdogInterval: NodeJS.Timeout | null = null;
@@ -350,7 +377,7 @@ export class StalkerAPI implements IProvider {
     };
   }
 
-  private async performHandshake(token: string = "") {
+  private async performHandshake(token: string = "", signal?: AbortSignal) {
     return httpRequest(
       `${this.getBaseUrl()}${this.getPhpUrl()}`,
       {
@@ -371,12 +398,13 @@ export class StalkerAPI implements IProvider {
           method: config.method,
           headers: config.headers as Record<string, string>,
           timeout: config.timeout,
+          signal,
         };
       })(),
     );
   }
 
-  async getToken(refreshToken: boolean) {
+  async getToken(refreshToken: boolean): Promise<string | null> {
     try {
       const cachedToken = this.cache.get<string>("auth_token");
       const ttl = this.cache.getTtl("auth_token");
@@ -392,7 +420,7 @@ export class StalkerAPI implements IProvider {
 
       if (this.profileRefreshPromise) {
         logger.info("Waiting for in-progress token refresh...");
-        return this.profileRefreshPromise;
+        return await this.profileRefreshPromise;
       }
 
       try {
@@ -403,73 +431,127 @@ export class StalkerAPI implements IProvider {
         throw paused;
       }
 
-      this.profileRefreshPromise = (async () => {
-        try {
-          this.isProfileFetching = true;
-          const currentToken = this.cache.get<string>("auth_token");
-
-          try {
-            await portalWantsQuiet(this.getBaseUrl());
-          } catch (quiet) {
-            if (currentToken) return currentToken; // it still holds
-            throw quiet;
-          }
-
-          if (currentToken) {
-            try {
-              await this.__refreshToken(currentToken);
-              this.signedIn(currentToken);
-              return currentToken;
-            } catch (refreshError) {
-              if (isTemporary(refreshError)) {
-                // The session may be as good as before: it is renewed later, without a new one.
-                this.unfinished = { token: currentToken, at: Date.now() };
-                this.signInFailed(refreshError);
-                return currentToken;
-              }
-              logger.warn("Token refresh failed, forcing full re-handshake.");
-            }
-          }
-
-          this.cache.del("auth_token");
-
-          if (!this.unfinished || Date.now() - this.unfinished.at > UNFINISHED_MS) {
-            logger.info("Performing full handshake...");
-            const response: any = await this.performHandshake();
-            // Never the answer itself: it carries the session token (and the "random" signing value).
-            logger.info(response?.js?.token
-              ? `Handshake: token received (…${String(response.js.token).slice(-4)})`
-              : `Handshake: no token in the answer${response?.text ? ` (${String(response.text).slice(0, 120)})` : ""}`);
-            if (!response?.js?.token) {
-              throw new Error(
-                "Authentication failed - Invalid handshake response",
-              );
-            }
-            this.random = response.js.random;
-            this.unfinished = { token: response.js.token, at: Date.now() };
-            this.updateTokenInDB(response.js.token);
-          }
-
-          const newToken = this.unfinished.token;
-          await this.__refreshToken(newToken);
-          this.signedIn(newToken);
-          return newToken;
-        } catch (err) {
-          logger.error(`getToken inner promise error: ${reasonOf(err)}`);
-          this.cache.del("auth_token");
-          if (!isTemporary(err)) this.unfinished = null;
-          this.signInFailed(err);
-          throw err;
-        } finally {
-          this.isProfileFetching = false;
-          this.profileRefreshPromise = null;
-        }
-      })();
-
-      return this.profileRefreshPromise;
+      const signIn: Promise<string | null> = this.signIn(this.generation, cachedToken).finally(() => {
+        if (this.profileRefreshPromise === signIn) this.profileRefreshPromise = null;
+      });
+      this.profileRefreshPromise = signIn;
+      return await signIn;
     } catch (error) {
+      // For who waited too: the corrected profile's session is what they need.
+      if (error instanceof SignInSupersededError) return this.getToken(false);
       logger.error(`getToken outer error: ${reasonOf(error)}`);
       throw error;
+    }
+  }
+
+  /** For a request: until the sign-in under way has ended. `wasRefused`: it needs the new session. */
+  private async waitForSignIn(signIn: Promise<string | null>, wasRefused: boolean): Promise<void> {
+    try {
+      await signIn;
+    } catch (err) {
+      if (err instanceof SignInSupersededError) await this.getToken(false);
+      // When the portal is away, the session of before may be back.
+      else if (wasRefused || !this.cache.get("auth_token")) throw err;
+    }
+  }
+
+  /** The one sign-in under way: renews the session with `currentToken`, else makes a new one. */
+  private async signIn(generation: number, currentToken: string | undefined): Promise<string | null> {
+    const abort = new AbortController();
+    this.signInAbort = abort;
+    /** After every wait: an admin's action may have come between. */
+    const assertCurrent = () => {
+      if (generation !== this.generation) throw new SignInSupersededError("Superseded by an admin's action");
+    };
+    try {
+      this.isProfileFetching = true;
+      await this.superseded;
+      assertCurrent();
+      try {
+        await portalWantsQuiet(this.getBaseUrl());
+      } catch (quiet) {
+        if (currentToken) return currentToken; // it still holds
+        throw quiet;
+      }
+      assertCurrent();
+
+      if (currentToken) {
+        try {
+          await this.__refreshToken(currentToken, abort.signal);
+          assertCurrent();
+          this.signedIn(currentToken);
+          return currentToken;
+        } catch (refreshError) {
+          assertCurrent();
+          if (failureOf(refreshError) === "away") {
+            // The session may be as good as before: it is renewed later, without a new one.
+            this.unfinished = { token: currentToken, at: monotonicMs() };
+            this.signInFailed(refreshError);
+            return currentToken;
+          }
+          logger.warn("Token refresh failed, forcing full re-handshake.");
+          this.unfinished = null; // it may be this token
+        }
+      }
+
+      this.cache.del("auth_token");
+
+      if (this.unfinished && monotonicMs() - this.unfinished.at < UNFINISHED_MS) {
+        const { token } = this.unfinished;
+        try {
+          await this.__refreshToken(token, abort.signal);
+          assertCurrent();
+          this.updateTokenInDB(token);
+          this.signedIn(token);
+          return token;
+        } catch (err) {
+          assertCurrent();
+          // The portal has forgotten it meanwhile: that is no refusal of the account.
+          if (failureOf(err) !== "refused") throw err;
+          this.unfinished = null;
+        }
+      }
+
+      logger.info("Performing full handshake...");
+      const response: any = await this.performHandshake("", abort.signal);
+      assertCurrent();
+      // Never the answer itself: it carries the session token (and the "random" signing value).
+      logger.info(response?.js?.token
+        ? `Handshake: token received (…${String(response.js.token).slice(-4)})`
+        : `Handshake: no token in the answer${response?.text ? ` (${String(response.text).slice(0, 120)})` : ""}`);
+      assertAnswer(response);
+      if (!response.js?.token) {
+        throw new Error(
+          "Authentication failed - Invalid handshake response",
+        );
+      }
+      const newToken = response.js.token;
+      this.random = response.js.random;
+      this.unfinished = { token: newToken, at: monotonicMs() };
+
+      await this.__refreshToken(newToken, abort.signal);
+      assertCurrent();
+      // Only now: a token the portal has not taken is no session to start with after a restart, nor one
+      // for a profile whose MAC was corrected.
+      this.updateTokenInDB(newToken);
+      this.signedIn(newToken);
+      return newToken;
+    } catch (err) {
+      assertCurrent();
+      logger.error(`getToken inner promise error: ${reasonOf(err)}`);
+      this.cache.del("auth_token");
+      if (failureOf(err) !== "away") this.unfinished = null;
+      else if (this.replaced && this.replaced.until > monotonicMs()) {
+        this.cache.set("auth_token", this.replaced.token, Math.ceil((this.replaced.until - monotonicMs()) / 1000));
+      }
+      this.signInFailed(err);
+      throw err;
+    } finally {
+      if (generation === this.generation) {
+        this.isProfileFetching = false;
+        this.isTakenSignIn = false;
+        this.replaced = null;
+      }
     }
   }
 
@@ -477,30 +559,41 @@ export class StalkerAPI implements IProvider {
     this.unfinished = null;
     this.cache.set("auth_token", token, 3600);
     this.session++;
-    this.sessionProvenAt = Date.now();
+    this.sessionProvenAt = monotonicMs();
     this.refusedQuestion = null;
+    // The hour was over: whatever refused before has nothing to do with this session.
+    if (!this.isTakenSignIn) this.takenAgainMs = TAKEN_AGAIN_MS;
     this.signInBrake.reset();
   }
 
   /** No new sign-in for a while (signInBrake.ts), and a failure for the breaker unless it was a 429. */
   private signInFailed(err: unknown) {
     if ((err as any)?.notSent) return; // the portal asked to be left alone: it was not asked
-    if (err instanceof Error) (err as any).signInFailed = true; // counted here, not by the request too
+    const kind = failureOf(err);
+    // Counted here, not by the request too; and the apps say "not answering" for a portal that is away.
+    if (err instanceof Error) Object.assign(err, { signInFailed: true, providerDown: kind === "away" });
     const isLimit = axios.isAxiosError(err) && err.response?.status === 429;
-    const ms = this.signInBrake.failed(reasonOf(err), {
-      blocked: err instanceof AccountBlockedError,
-      atLeastMs: notePortalLimit(this.getBaseUrl(), err),
-      code: axios.isAxiosError(err) && !err.response ? err.code : undefined,
-    });
+    const ms = this.signInBrake.failed(kind, reasonOf(err), notePortalLimit(this.getBaseUrl(), err));
     if (!isLimit) this.breaker.recordFailure();
     logger.warn(`[StalkerAPI] Signing in failed (${reasonOf(err)}): no new try for ${Math.round(ms / 1000)} s`);
   }
 
-  /** An admin's action: whatever failed before, the next request may sign in. */
+  /** An admin's action: whatever failed before, the next request may sign in, and one that is signing in
+   *  now does so for nobody (its requests are ended; what it still brings is not used). */
   private forgetFailedSignIns() {
+    this.generation++;
+    if (this.profileRefreshPromise) {
+      this.superseded = this.profileRefreshPromise.catch(() => undefined);
+      this.profileRefreshPromise = null;
+      this.signInAbort?.abort();
+    }
+    this.isProfileFetching = false;
+    this.isTakenSignIn = false;
+    this.replaced = null;
     this.signInBrake.reset();
+    this.breaker.reset();
     this.unfinished = null;
-    this.sessionProvenAt = 0;
+    this.sessionProvenAt = -Infinity;
     this.refusedQuestion = null;
     this.takenAgainMs = TAKEN_AGAIN_MS;
   }
@@ -514,13 +607,18 @@ export class StalkerAPI implements IProvider {
   private async signInAfterRefusal(used: number, question: string): Promise<false | "again" | "taken"> {
     // Under way, or done since: the request goes out again with that session.
     if (this.profileRefreshPromise || this.session !== used) return "again";
-    const age = Date.now() - this.sessionProvenAt;
+    const age = monotonicMs() - this.sessionProvenAt;
     const isNew = age < Math.max(FRESH_SESSION_MS, this.takenAgainMs);
     const isTaken = isNew || this.takenAgainMs > TAKEN_AGAIN_MS;
     if (isNew) {
       this.refusedQuestion ??= question;
       if (this.refusedQuestion === question || age < this.takenAgainMs) return false;
     }
+    this.signInBrake.check(); // before the session goes: others may still play with it
+    const token = this.cache.get<string>("auth_token");
+    const ttl = this.cache.getTtl("auth_token");
+    if (token && ttl) this.replaced = { token, until: monotonicMs() + ttl - Date.now() };
+    this.isTakenSignIn = isTaken;
     this.cache.del("auth_token");
     await this.getToken(true);
     return isTaken ? "taken" : "again";
@@ -608,7 +706,7 @@ export class StalkerAPI implements IProvider {
     }
   }
 
-  private async __refreshToken(currentToken: string, secondAuth = 0) {
+  private async __refreshToken(currentToken: string, signal?: AbortSignal, secondAuth = 0) {
     try {
       this.stopWatchdog();
 
@@ -654,11 +752,13 @@ export class StalkerAPI implements IProvider {
             method: config.method,
             headers: config.headers as Record<string, string>,
             timeout: config.timeout,
+            signal,
           };
         })(),
       );
 
-      if (typeof profile !== "object" || !profile.js) {
+      assertAnswer(profile);
+      if (!profile.js) {
         throw new Error(
           "Profile refresh failed, invalid response. Likely auth failure.",
         );
@@ -677,7 +777,7 @@ export class StalkerAPI implements IProvider {
       logger.info(`Expires on : ${profile.js.expire_billing_date}`);
 
       if (profile.js.status === 2 && secondAuth == 0) {
-        await this.__refreshToken(currentToken, 1);
+        await this.__refreshToken(currentToken, signal, 1);
       }
     } catch (error) {
       logger.error(
@@ -729,7 +829,7 @@ export class StalkerAPI implements IProvider {
           logger.info(
             `[makeRequest] Waiting for ongoing auth before requesting ${endpoint} (attempt ${attempts})...`,
           );
-          await this.profileRefreshPromise;
+          await this.waitForSignIn(this.profileRefreshPromise, attempts > 1);
         }
 
         let token = this.cache.get<string>("auth_token");
@@ -769,11 +869,7 @@ export class StalkerAPI implements IProvider {
           }), { retry: true });
           requestMetrics.record(classifyStalkerRequest(params), "success");
 
-          if (
-            (typeof response === "string" &&
-              response.startsWith("Authorization failed.")) ||
-            response === "Authorization failed."
-          ) {
+          if (isRefusalText(response)) {
             logger.warn(
               `[StalkerAPI] Auth failed (portal message) for ${endpoint}. Attempt ${attempts}/${maxAttempts}`,
             );

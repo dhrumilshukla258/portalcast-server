@@ -1,6 +1,6 @@
-// A guide refresh most of whose channels were refused (signing in is paused, the breaker is open) is
-// none: the guide keeps its time, so that the next check asks again instead of hours later
-// (content/epg.ts).
+// A guide refresh most of whose channels were refused (signing in is paused, the breaker is open) does
+// not count as fresh: the next check asks again, after a wait that grows, and what was answered is
+// served meanwhile (content/epg.ts).
 import { test, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
@@ -15,10 +15,13 @@ const { writeChannels, writeEpgCache, readEpgCache } = require("../src/infra/sto
 const { EpgCache } = require("../src/models/EpgCache") as typeof import("../src/models/EpgCache");
 const { initialConfig } = require("../src/config/server") as typeof import("../src/config/server");
 const { serverManager } = require("../src/serverManager") as typeof import("../src/serverManager");
-const { fetchAndCacheEpg, mostRefused } = require("../src/content/epg") as typeof import("../src/content/epg");
+const { fetchAndCacheEpg, guideMayRefresh, mostRefused } = require("../src/content/epg") as typeof import("../src/content/epg");
 
 const HOUR = 3600_000;
 const programme = (name: string) => [{ name, start_timestamp: Math.floor(Date.now() / 1000), stop_timestamp: Math.floor(Date.now() / 1000) + 3600 }];
+let shift = 0;
+const elapsed = performance.now.bind(performance);
+performance.now = () => elapsed() + shift;
 const names = (list: any[]) => (list ?? []).map((p) => p.name);
 let refuses: (id: string) => boolean = () => false;
 
@@ -52,7 +55,9 @@ test("most channels refused: the guide keeps its time, and each channel what the
   assert.deepEqual(names(guide.data["2"]), ["old 2"]);
 });
 
-test("a guide too old to be read back is not written over", async () => {
+const ageOf = (guide: any) => (Date.now() - new Date(guide.timestamp).getTime()) / HOUR;
+
+test("not one answer: the stored guide is not touched", async () => {
   const time = await stored(13 * HOUR);
   refuses = () => true;
   await fetchAndCacheEpg();
@@ -61,13 +66,33 @@ test("a guide too old to be read back is not written over", async () => {
   assert.deepEqual(names(guide.data["4"]), ["old 4"]);
 });
 
-test("a first guide most of which is missing is served, and due again", async () => {
+test("an old guide, or none: what was answered is served until the next try", async () => {
   refuses = (id) => id !== "1";
+  for (const age of [13, 0]) {
+    if (age) await stored(age * HOUR);
+    else await EpgCache.destroy({ where: {} });
+    await fetchAndCacheEpg();
+    const guide = await readEpgCache();
+    assert.ok(ageOf(guide) > 4.9 && ageOf(guide) < 5.1, `${ageOf(guide)} h`);
+    assert.deepEqual(names(guide.data["1"]), ["new 1"]);
+  }
+});
+
+test("mostly refused each time: ever longer between the tries, six hours at most; a good one ends that", async () => {
+  refuses = () => false;
   await fetchAndCacheEpg();
-  const guide = await readEpgCache();
-  const age = Date.now() - new Date(guide.timestamp).getTime();
-  assert.ok(age > 6 * HOUR && age < 12 * HOUR, `${age / HOUR} h`);
-  assert.deepEqual(names(guide.data["1"]), ["new 1"]);
+  assert.equal(await guideMayRefresh(), true);
+  refuses = () => true;
+  for (const hours of [0.5, 1, 2, 4, 6, 6]) {
+    await fetchAndCacheEpg();
+    shift += (hours - 0.1) * HOUR;
+    assert.equal(await guideMayRefresh(), false, `${hours} h`);
+    shift += 0.2 * HOUR;
+    assert.equal(await guideMayRefresh(), true, `${hours} h`);
+  }
+  refuses = () => false;
+  await fetchAndCacheEpg();
+  assert.equal(await guideMayRefresh(), true);
 });
 
 test("a few refused: a refresh like any other", async () => {

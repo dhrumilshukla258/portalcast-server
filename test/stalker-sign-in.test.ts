@@ -18,20 +18,23 @@ const { cmdPlayerV2 } = require("../src/streaming/cmdPlayer") as typeof import("
 const { inBackground, resetPortalPaceForTests } = require("../src/services/portalPace") as typeof import("../src/services/portalPace");
 const { isProviderDown } = require("../src/streaming/providerDown") as typeof import("../src/streaming/providerDown");
 
-type Reply = { status?: number; body?: unknown; retry?: string; code?: string };
-let portal: (action: string, token: string) => Reply | undefined = () => undefined;
+type Reply = { status?: number; body?: unknown; retry?: string; code?: string; after?: Promise<void> };
+let portal: (action: string, token: string, mac: string) => Reply | undefined = () => undefined;
 let asked: string[] = [];
 let shift = 0;
-const realNow = Date.now, realAdapter = httpClient.defaults.adapter;
+const realNow = Date.now, realElapsed = performance.now.bind(performance), realAdapter = httpClient.defaults.adapter;
 Date.now = () => realNow() + shift;
-after(() => { Date.now = realNow; httpClient.defaults.adapter = realAdapter; });
+performance.now = () => realElapsed() + shift;
+after(() => { Date.now = realNow; performance.now = realElapsed; httpClient.defaults.adapter = realAdapter; });
 
 httpClient.defaults.adapter = (async (config: any) => {
   const { action } = config.params;
   const token = String(config.headers.get("Authorization")).replace(/^Bearer ?/, "");
   asked.push(action);
   const usual: Reply = action === "handshake" ? { body: { js: { token: "always the same" } } } : action === "get_profile" ? { body: { js: { id: 1 } } } : { body: { js: { cmd: "ffmpeg http://cdn.invalid/1.ts" } } };
-  const { status = 200, body = "", retry, code } = portal(action, token) ?? usual;
+  const mac = String(config.headers.get("Cookie")).match(/mac=([^;]+)/)?.[1] ?? "";
+  const { status = 200, body = "", retry, code, after } = portal(action, token, mac) ?? usual;
+  await Promise.race([after, new Promise((_, stop) => config.signal?.addEventListener("abort", () => stop(new AxiosError("canceled", "ERR_CANCELED", config, {}))))]);
   if (code) throw new AxiosError(`connect ${code}`, code, config, {});
   const response: any = { status, statusText: "", headers: retry ? { "retry-after": retry } : {}, config, request: {}, data: typeof body === "string" ? body : JSON.stringify(body) };
   if (!config.validateStatus(status)) throw new AxiosError(`Request failed with status code ${status}`, "ERR_BAD_REQUEST", config, {}, response);
@@ -45,7 +48,7 @@ const fails = (work: Promise<unknown>) => work.then(() => assert.fail("it answer
 const MIN = 60_000;
 
 beforeEach(() => {
-  Object.assign(initialConfig, { hostname: "portal.invalid", port: 80, contextPath: "", providerType: "stalker" });
+  Object.assign(initialConfig, { hostname: "portal.invalid", port: 80, contextPath: "", mac: "right", providerType: "stalker" });
   portal = () => undefined;
   asked = [];
   resetPortalPaceForTests();
@@ -96,6 +99,68 @@ test("a portal that does not answer is still said to be down, and tried every tw
   await fails(link(1));
   const paused = await fails(link(2));
   assert.equal(isProviderDown(paused), true);
+});
+
+test("an hour away, then 502 while it starts, then back: playing within two minutes", async () => {
+  await link(1);
+  let answer: Reply | undefined = { code: "ETIMEDOUT" };
+  portal = () => answer;
+  const seconds = async (n: number, each = 20) => { for (let t = 0; t < n; t += each) { shift += each * 1000; const err = await link(t).then(() => null, (e) => e); if (!err) return t + each; assert.equal(isProviderDown(err), true, err.message); } return Infinity; };
+  assert.equal(await seconds(3700), Infinity);
+  answer = { status: 502 };
+  assert.equal(await seconds(60), Infinity);
+  answer = { body: "<html>Maintenance</html>" };
+  portal = (action) => (action === "create_link" ? { status: 503 } : answer);
+  assert.equal(await seconds(60), Infinity);
+  portal = () => undefined;
+  const waited = await seconds(300);
+  assert.ok(waited <= 140, `${waited} s`);
+});
+
+test("a wrong MAC corrected while the handshake is under way: the next request signs in with the new one", async () => {
+  initialConfig.mac = "wrong";
+  let answer = () => {};
+  const held = new Promise<void>((r) => (answer = r));
+  const macs: string[] = [];
+  portal = (action, _token, mac) => {
+    if (action === "handshake") macs.push(mac);
+    return action === "handshake" && mac === "wrong" ? { status: 403, after: held } : undefined;
+  };
+  const before = link(1);
+  await new Promise((r) => setImmediate(r));
+  initialConfig.mac = "right";
+  api.clearCache();
+  answer();
+  await Promise.all([before, link(2)]);
+  assert.deepEqual(macs, ["wrong", "right"]);
+  await link(3);
+  assert.equal(count("handshake"), 2);
+});
+
+test("the session before is kept when the portal goes away while a new one is made", async () => {
+  await link(1);
+  shift += 6 * MIN;
+  portal = (action, token) => (action === "handshake" ? { status: 502 } : action === "create_link" && token ? { status: 403 } : undefined);
+  assert.equal(isProviderDown(await fails(link(2))), true);
+  portal = (action) => (action === "handshake" ? { status: 502 } : undefined);
+  asked = [];
+  await link(3);
+  assert.deepEqual(asked, ["create_link"]);
+});
+
+test("a clock that is set back changes nothing", async () => {
+  portal = (action) => (action === "handshake" ? { status: 403 } : undefined);
+  await fails(link(1));
+  const now = Date.now;
+  Date.now = () => realNow() + shift - 24 * 60 * MIN;
+  try {
+    portal = () => undefined;
+    // 31 s pass by the other clock.
+    const elapsed = performance.now;
+    performance.now = () => elapsed() + 31_000;
+    try { await link(1); } finally { performance.now = elapsed; }
+  } finally { Date.now = now; }
+  assert.equal(count("create_link"), 1);
 });
 
 test("a profile call that did not get through is made again with the same token", async () => {
@@ -167,6 +232,24 @@ test("a refusal after another request has signed in uses that session, though it
   await Promise.all([link(1), link(2), link(3)]);
   assert.equal(count("handshake"), 1);
   assert.equal(count("create_link"), 6);
+});
+
+test("a live link: once more after a 5xx, not after a refusal", async () => {
+  const real = stalkerApi.getChannelLink;
+  let calls = 0;
+  const failing = (error: object) => { calls = 0; (stalkerApi as any).getChannelLink = async () => { calls++; throw Object.assign(new Error("no"), error); }; };
+  try {
+    failing({ portalStatus: 502 });
+    assert.equal(await cmdPlayerV2("ffrt http://localhost/ch/3_"), null);
+    assert.equal(calls, 2);
+    for (const error of [{ portalStatus: 403 }, { portalStatus: 502, signInFailed: true }, { signInPaused: true }, { notSent: true }]) {
+      failing(error);
+      assert.equal(await cmdPlayerV2("ffrt http://localhost/ch/4_"), null);
+      assert.equal(calls, 1, JSON.stringify(error));
+    }
+  } finally {
+    (stalkerApi as any).getChannelLink = real;
+  }
 });
 
 test("a live link is asked for again only when the answer held none", async () => {

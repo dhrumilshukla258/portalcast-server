@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "async_hooks";
 import axios, { AxiosError } from "axios";
 import { setting } from "@/config/settings";
 import { logger } from "@/infra/logger";
+import { monotonicMs } from "@/infra/monotonic";
 
 // Background portal work (the guide download, catalog warm, catch-up scan) goes through one
 // queue per portal: one request at a time with a pause between, so a first setup on a big portal
@@ -31,6 +32,7 @@ const BACKGROUND_TRIES = 6;
 const PERSON_TRIES = 2;
 const PERSON_WAIT_MS = 30_000;
 
+/** Times by monotonicMs. */
 interface Pace {
   widened: number;
   pausedUntil: number;
@@ -47,7 +49,7 @@ const paces = new Map<string, Pace>();
 function paceOf(portal: string): Pace {
   let pace = paces.get(portal);
   if (!pace) {
-    pace = { widened: 0, pausedUntil: 0, askedUntil: 0, strikes: 0, okStreak: 0, lastDoneAt: 0, queueTail: Promise.resolve() };
+    pace = { widened: 0, pausedUntil: 0, askedUntil: 0, strikes: 0, okStreak: 0, lastDoneAt: -Infinity, queueTail: Promise.resolve() };
     paces.set(portal, pace);
   }
   return pace;
@@ -62,7 +64,7 @@ async function takeTurn(pace: Pace): Promise<() => void> {
   pace.queueTail = new Promise<void>((r) => (release = r));
   await before;
   for (;;) {
-    const wait = Math.max(pace.pausedUntil, pace.lastDoneAt + gap(pace)) - Date.now();
+    const wait = Math.max(pace.pausedUntil, pace.lastDoneAt + gap(pace)) - monotonicMs();
     if (wait <= 0) return release;
     // Re-checked at least every minute: a lowered setting or a new pause applies on the way.
     await sleep(Math.min(wait, 60_000));
@@ -80,7 +82,7 @@ function retryAfterMs(value: unknown): number | null {
 /** True when error is the portal's 429; also starts (or extends) that portal's background pause. */
 function noteRateLimit(pace: Pace, error: unknown): boolean {
   if (!axios.isAxiosError(error) || error.response?.status !== 429) return false;
-  const now = Date.now();
+  const now = monotonicMs();
   pace.okStreak = 0;
   const asked = retryAfterMs(error.response.headers?.["retry-after"]);
   if (asked !== null) pace.askedUntil = Math.max(pace.askedUntil, now + Math.min(MAX_PAUSE_MS, asked));
@@ -115,7 +117,7 @@ function askedToWait(ms: number): AxiosError {
 
 /** Waits as long as the portal asked for; throws its 429 when that is longer than a person waits. */
 async function leaveAlone(pace: Pace): Promise<void> {
-  const left = pace.askedUntil - Date.now();
+  const left = pace.askedUntil - monotonicMs();
   if (left <= 0) return;
   if (left > PERSON_WAIT_MS) throw askedToWait(left);
   await sleep(left);
@@ -127,7 +129,7 @@ export const portalWantsQuiet = (portal: string): Promise<void> => leaveAlone(pa
 /** For signing in: a 429 it got pauses the background too. How long the portal asked to wait, or 0. */
 export function notePortalLimit(portal: string, error: unknown): number {
   const pace = paceOf(portal);
-  return noteRateLimit(pace, error) ? Math.max(0, pace.askedUntil - Date.now()) : 0;
+  return noteRateLimit(pace, error) ? Math.max(0, pace.askedUntil - monotonicMs()) : 0;
 }
 
 /**
@@ -145,8 +147,8 @@ export async function pacedRequest<T>(portal: string, send: (background: boolean
       } catch (error) {
         if (!noteRateLimit(pace, error) || !retry || attempt >= PERSON_TRIES) throw error;
         // Without a time from the portal: 10 to 30 s.
-        if (pace.askedUntil <= Date.now()) await sleep(Math.floor(Math.random() * 20_001 + 10_000));
-        else if (pace.askedUntil - Date.now() > PERSON_WAIT_MS) throw error;
+        if (pace.askedUntil <= monotonicMs()) await sleep(Math.floor(Math.random() * 20_001 + 10_000));
+        else if (pace.askedUntil - monotonicMs() > PERSON_WAIT_MS) throw error;
       }
     }
   }
@@ -159,7 +161,7 @@ export async function pacedRequest<T>(portal: string, send: (background: boolean
     } catch (error) {
       if (!noteRateLimit(pace, error) || attempt >= BACKGROUND_TRIES) throw error;
     } finally {
-      pace.lastDoneAt = Date.now();
+      pace.lastDoneAt = monotonicMs();
       release();
     }
   }
@@ -169,7 +171,7 @@ export async function pacedRequest<T>(portal: string, send: (background: boolean
 export function portalPaceState() {
   return [...paces.values()].map((pace) => ({
     gapMs: gap(pace),
-    pausedForMs: Math.max(0, pace.pausedUntil - Date.now()),
+    pausedForMs: Math.max(0, pace.pausedUntil - monotonicMs()),
     strikes: pace.strikes,
   }));
 }

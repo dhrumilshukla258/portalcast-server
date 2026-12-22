@@ -1,5 +1,5 @@
 import { memoryNow } from "@/infra/memory";
-import { fetchAndCacheEpg } from "@/content/epg";
+import { fetchAndCacheEpg, guideMayRefresh } from "@/content/epg";
 import { epgGuideStamp } from "@/content/epgServe";
 import { serverManager } from "@/serverManager";
 import { logger } from "@/infra/logger";
@@ -53,8 +53,9 @@ class BackgroundJobService {
     const now = Date.now();
 
     const needsUpdate =
-      !cache ||
-      now - new Date(cache.timestamp).getTime() > EPG_UPDATE_INTERVAL_MS;
+      (!cache ||
+        now - new Date(cache.timestamp).getTime() > EPG_UPDATE_INTERVAL_MS) &&
+      (await guideMayRefresh());
 
     if (needsUpdate) {
       if (serverManager.getProvider().isIdle(IDLE_THRESHOLD_MS)) {

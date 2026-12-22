@@ -18,6 +18,7 @@ export async function cmdPlayerV2(cmd: string, startTime?: number, endTime?: num
     let attempts = 0;
     const maxAttempts = 10;
     const delay = 1000;
+    let failedOnce = false;
 
     while (attempts < maxAttempts) {
       try {
@@ -29,10 +30,12 @@ export async function cmdPlayerV2(cmd: string, startTime?: number, endTime?: num
           `[cmdPlayerV2] Attempt ${attempts + 1} got no address for ${hostLabel(cmd)}. Retrying...`,
         );
       } catch (err) {
-        // Only an answer without a link is asked for again: a portal that refuses, does not answer or
-        // wants fewer requests would get ten times as many.
+        // Only an answer without a link is asked for again and again: a portal that refuses, does not
+        // answer or wants fewer requests would get ten times as many. A 5xx gets one more try.
         logger.error(`[cmdPlayerV2] Error on attempt ${attempts + 1}: ${reasonOf(err)}`);
-        return null;
+        const { portalStatus, signInFailed } = err as { portalStatus?: number; signInFailed?: boolean };
+        if (failedOnce || signInFailed || !(portalStatus && portalStatus >= 500)) return null;
+        failedOnce = true;
       }
       attempts++;
       if (attempts < maxAttempts) {

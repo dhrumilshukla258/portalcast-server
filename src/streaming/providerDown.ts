@@ -15,6 +15,7 @@ const NETWORK_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ECONN
 export function isProviderDown(err: unknown): boolean {
   const e = err as any;
   if (!e) return false;
+  if (e.providerDown) return true; // signing in to a portal that is away (providers/signInBrake.ts)
   const message = String(e.message ?? e);
   if (message.includes("circuit breaker is open")) return true;
   if (NETWORK_CODES.has(String(e.code ?? e.cause?.code ?? ""))) return true;

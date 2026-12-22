@@ -802,3 +802,8 @@ A brake on signing in to a Stalker portal, in Node (docs/skill-stalker-provider.
 Rust client: a blocked account met by a guide refresh is one sign-in now instead of thousands. Over the 294
 recorded sequences 114 handshakes instead of 145 and 1,231 requests instead of 1,345. A guide refresh that
 was mostly refused is not stored as a fresh one.
+
+The brake after its own review (which had said: not live yet, it can keep viewers out after an outage):
+refusals and outages are counted apart, an admin's correction ends a sign-in under way, and durations no
+longer depend on the clock. After an hour without connection and two minutes of 502 a viewer plays 100 s
+after the portal is back. 323 sequences; over the older 294, 113 handshakes instead of 145.

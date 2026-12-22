@@ -1,5 +1,6 @@
 import { setting } from "@/config/settings";
 import { logger } from "@/infra/logger";
+import { monotonicMs } from "@/infra/monotonic";
 
 const FAILURE_THRESHOLD = () => setting<number>("cbFailureThreshold");
 const FAILURE_WINDOW_MS = () => setting<number>("cbFailureWindowMs");
@@ -17,7 +18,7 @@ export class CircuitBreaker {
 
   isOpen(): boolean {
     if (!this.opened) return false;
-    if (Date.now() - this.lastFailureAt > COOLDOWN_MS()) {
+    if (monotonicMs() - this.lastFailureAt > COOLDOWN_MS()) {
       // Cooldown elapsed — half-open: allow one probe request
       this.opened = false;
       this.failures = 0;
@@ -35,8 +36,14 @@ export class CircuitBreaker {
     this.opened = false;
   }
 
+  /** Another provider, or another account at it: what failed before says nothing. */
+  reset(): void {
+    this.failures = 0;
+    this.opened = false;
+  }
+
   recordFailure(): void {
-    const now = Date.now();
+    const now = monotonicMs();
     if (now - this.lastFailureAt > FAILURE_WINDOW_MS()) {
       // Outside the window — reset counter
       this.failures = 0;

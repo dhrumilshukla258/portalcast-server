@@ -33,10 +33,12 @@ Configured entirely through the browser UI's profile form — `POST`/`PUT /api/p
 
 One portal account is one device. Too many sign-ins, or two sessions at once, can lock the owner out for good, so:
 
-- **After a failed sign-in no new one starts** for 30 s, twice as long after each further failure, up to 30 min (2 min when the portal could not be reached at all). A blocked account waits 30 min at once. Every request shares the wait. A success ends it, and so does an admin's action (get-token, a saved or switched profile, clear-cache).
+- **After a failed sign-in no new one starts for a while**, shared by every request. Only what the portal refused (401, 403, blocked, a proper answer without a token) doubles the wait from 30 s up to 30 min; a blocked account waits 30 min at once. Everything else (no connection, 5xx, a page instead of an answer, 429) waits at most 2 min and counts as "provider down" (503 `provider_unavailable`), so viewers are back soon after the portal is. A longer Retry-After is honoured.
+- A success ends the wait, and so does an admin's action (get-token, a saved or switched profile, clear-cache), which also ends a sign-in under way: the next one starts after it and with the new details.
 - **A refused question is not a dead session.** In a session younger than 5 minutes a 401 or 403 is returned as it is. Only when two different questions are refused with no answer in between is there one new sign-in, at least 30 s after the last; if it did not help, that time doubles.
 - A handshake whose profile call failed for a passing reason is finished later with the same token, not started again.
-- A live link is asked for again only when the answer held none, never after an error.
+- A live link is asked for again only when the answer held none, and once after a 5xx. Never after a refusal or a 429.
+- A token is stored only once the portal has accepted it. A guide refresh that was mostly refused is tried again after 30 min, then 1, 2, 4 and at most 6 h.
 - `PORTALCAST_PROVIDER=rust` (behind the front door) makes this client refuse to send. Not in use yet.
 
 Tests: test/stalker-sign-in.test.ts.
