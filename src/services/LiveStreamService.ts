@@ -29,6 +29,40 @@ interface CacheRecord {
   subpath?: string;
   subpathRedirects?: Map<string, string>;
   variantBaseUrl?: string;
+  /** The variant and audio playlists the provider's master listed: the only ones a client's
+   *  `subpath` may name (see allowedSubpath). */
+  offered: Set<string>;
+}
+
+/** Enough for a master whose addresses carry a new token on every fetch. */
+const MAX_OFFERED = 500;
+
+function offer(record: CacheRecord, subpath: string): void {
+  record.offered.delete(subpath);
+  record.offered.add(subpath);
+  if (record.offered.size > MAX_OFFERED) record.offered.delete(record.offered.values().next().value as string);
+}
+
+const fileOf = (subpath: string) => subpath.split("?")[0].split("/").pop() ?? "";
+
+/**
+ * The playlist a client's `subpath` stands for: one the provider's master listed. One from
+ * an older master (a new token since, a restart) becomes the listed one with the same file name,
+ * else the channel's first variant.
+ */
+export function allowedSubpath(record: Pick<CacheRecord, "offered" | "subpath">, asked: string | undefined): string | undefined {
+  if (!asked) return record.subpath;
+  if (record.offered.has(asked)) return asked;
+  const file = fileOf(asked);
+  if (file) for (const o of [...record.offered].reverse()) if (fileOf(o) === file) return o;
+  return record.subpath;
+}
+
+/** The headers a segment request takes to the provider. */
+function upstreamHeaders(headers: any): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of ["user-agent", "accept", "range"]) if (typeof headers?.[name] === "string") out[name] = headers[name];
+  return out;
 }
 
 export class LiveStreamService {
@@ -90,12 +124,16 @@ export class LiveStreamService {
     const lines = res.data.split("\n");
     const segments = new Map<number, string>();
     let subpath: string | undefined;
+    const offered = new Set<string>();
 
     // Only baseUrl/segments/subpath are actually consumed by callers (they
     // re-read this.cache after awaiting populateCache) — the modified line
     // text itself is never used, so just populate segments/subpath here.
     lines.forEach((line: string) => {
+      const media = /^#EXT-X-MEDIA:.*URI="([^"]+)"/.exec(line);
+      if (media) offered.add(media[1]);
       if (line.startsWith("#") || line.trim() === "") return;
+      if (line.match(".m3u8")) offered.add(line);
       if (line.endsWith(".m3u8")) {
         if (!subpath) subpath = line.trim();
         return;
@@ -104,7 +142,7 @@ export class LiveStreamService {
       currentSeq++;
     });
 
-    this.cache.set(cmd, { baseUrl, segments, subpath } as CacheRecord);
+    this.cache.set(cmd, { baseUrl, segments, subpath, offered } as CacheRecord);
     return "";
   }
 
@@ -115,7 +153,7 @@ export class LiveStreamService {
     userLabel: string,
   ): Promise<string | { error: string; code: number }> {
     logger.info(
-      `[LiveStreamService] getPlaylist called for cmd=${cmd} play=${play} subpath=${subpathQuery}`,
+      `[LiveStreamService] getPlaylist called (play=${play}, variant=${subpathQuery ? "yes" : "no"})`,
     );
     try {
       if (!this.cache.get(cmd)) {
@@ -158,7 +196,8 @@ export class LiveStreamService {
         return res;
       };
 
-      let subpath = subpathQuery || record.subpath;
+      let subpath = allowedSubpath(record, subpathQuery);
+      const asked = subpath;
 
       if (
         subpath &&
@@ -170,7 +209,7 @@ export class LiveStreamService {
 
       if (play === "1" && subpath) {
         logger.info(
-          `[LiveStreamService] Fetching media playlist for subpath: ${subpath}`,
+          `[LiveStreamService] Fetching a media playlist`,
         );
         const subUrl = new URL(subpath, record.baseUrl).href;
         let res = await fetchPlaylist(subUrl, true);
@@ -229,9 +268,8 @@ export class LiveStreamService {
           if (!record.subpathRedirects) {
             record.subpathRedirects = new Map();
           }
-          if (subpathQuery) {
-            record.subpathRedirects.set(subpathQuery, newSubpath || subpath);
-          }
+          if (newSubpath) offer(record, newSubpath);
+          if (asked && newSubpath && asked !== newSubpath) record.subpathRedirects.set(asked, newSubpath);
 
           const subUrl = new URL(newSubpath || subpath, record.baseUrl).href;
           res = await fetchPlaylist(subUrl, true);
@@ -265,7 +303,7 @@ export class LiveStreamService {
         this.cache.set(cmd, record as CacheRecord);
         const output = modifiedLines.join("\n");
         logger.info(
-          `[LiveStreamService] Generated media playlist (first 5 lines):\n${modifiedLines.slice(0, 5).join("\n")}`,
+          `[LiveStreamService] Generated a media playlist of ${modifiedLines.length} lines`,
         );
 
         if (output.includes("#EXT-X-STREAM-INF")) {
@@ -277,7 +315,7 @@ export class LiveStreamService {
         return output;
       } else {
         logger.info(
-          `[LiveStreamService] Returning master playlist for ${cmd} (play=${play})`,
+          `[LiveStreamService] Returning a master playlist (play=${play})`,
         );
         const masterUrl = await serverManager
           .getProvider()
@@ -298,6 +336,7 @@ export class LiveStreamService {
 
           if (line.startsWith("#EXT-X-MEDIA:")) {
             return line.replace(/URI="([^"]+)"/, (match, uri) => {
+              offer(record, uri);
               const token = mintOrReuseStreamToken(cmd, userLabel);
               const newUri = `/live.m3u8?t=${token}&play=1&subpath=${encodeURIComponent(uri)}`;
               return `URI="${newUri}"`;
@@ -307,6 +346,7 @@ export class LiveStreamService {
           if (line.startsWith("#")) return line;
 
           if (line.match(".m3u8")) {
+            offer(record, line);
             const token = mintOrReuseStreamToken(cmd, userLabel);
             return `/live.m3u8?t=${token}&play=1&subpath=${encodeURIComponent(line)}`;
           }
@@ -352,7 +392,7 @@ export class LiveStreamService {
       }
       const subpath = record?.subpath;
       logger.info(
-        `[LiveStreamService] Segment ${seqId} missing in cache for ${cmd}. Refreshing playlist (subpath=${subpath})...`,
+        `[LiveStreamService] Segment ${seqId} missing in cache. Refreshing the playlist...`,
       );
       await this.getPlaylist(cmd, subpath ? "1" : undefined, subpath, userLabel);
       record = this.cache.get(cmd);
@@ -389,10 +429,7 @@ export class LiveStreamService {
 
     return await trackedGet(segmentUrl, {
       responseType: "stream",
-      headers: {
-        ...headers,
-        host: undefined,
-      },
+      headers: upstreamHeaders(headers),
       skipRetry: true,
     } as any);
   }
@@ -400,7 +437,7 @@ export class LiveStreamService {
   private async fetchSegmentBuffer(url: string, headers: any): Promise<CachedSegment | undefined> {
     const res = await trackedGet(url, {
       responseType: "arraybuffer",
-      headers: { ...headers, host: undefined },
+      headers: upstreamHeaders(headers),
       skipRetry: true,
     } as any);
     return {

@@ -1,4 +1,5 @@
-﻿import { cachedRelayImage } from "@/content/imageCache";
+﻿import { isNotPublicAddress } from "@/infra/privateAddress";
+import { cachedRelayImage } from "@/content/imageCache";
 import { countOutbound, noteOutboundResult } from "@/services/outboundTraffic";
 import { ServerRoute } from "@hapi/hapi";
 import { sniffImage, mimeOf, svgHeaders, type ImageKind } from "@/infra/sniffImage";
@@ -18,7 +19,6 @@ import { ConfigProfile } from "@/models/ConfigProfile";
 import { ContentCache } from "@/models/ContentCache";
 import { stalkerApi } from "@/providers/stalker";
 import dns from "dns";
-import net from "net";
 import { Agent } from "undici";
 import { XtreamCache } from "@/models/XtreamCache";
 import { ContentOverride } from "@/models/ContentOverride";
@@ -54,25 +54,7 @@ import {
 // non-routable/internal address (RFC1918, loopback, link-local, unique-local
 // IPv6) so a caller-supplied absolute image URL can never be used to reach
 // this container's internal network.
-function isPrivateOrLoopbackAddress(address: string): boolean {
-  if (net.isIPv4(address)) {
-    const [a, b] = address.split(".").map(Number);
-    return (
-      a === 127 ||
-      a === 10 ||
-      a === 0 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
-    );
-  }
-  if (net.isIPv6(address)) {
-    const normalized = address.toLowerCase();
-    return normalized === "::1" || normalized.startsWith("fe80:") || normalized.startsWith("fc") || normalized.startsWith("fd");
-  }
-  return true; // Unrecognized address shape — fail closed.
-}
-
+// (infra/privateAddress.ts)
 class ForbiddenHostError extends Error {}
 
 // Relayed images are buffered (posters/logos are small) so their real type can be read
@@ -103,7 +85,7 @@ function imageResponse(h: any, img: { buf: Buffer; kind: ImageKind }) {
 async function fetchPinnedImage(targetUrl: string): Promise<Response> {
   const parsed = new URL(targetUrl);
   const { address, family } = await dns.promises.lookup(parsed.hostname);
-  if (isPrivateOrLoopbackAddress(address)) {
+  if (isNotPublicAddress(address)) {
     throw new ForbiddenHostError(`Forbidden host: ${parsed.hostname}`);
   }
 

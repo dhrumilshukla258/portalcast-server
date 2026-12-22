@@ -53,7 +53,7 @@ pub enum Found {
 /// The order of two names as `a.localeCompare(b)` gives it, for printable ASCII alone: the
 /// primary weights of the whole string first, then case (lower before upper) over the whole
 /// string. None for any other character.
-fn collate(a: &str, b: &str) -> Option<Ordering> {
+pub(crate) fn collate(a: &str, b: &str) -> Option<Ordering> {
     let printable = |s: &str| s.bytes().all(|c| (0x20..=0x7e).contains(&c));
     if !printable(a) || !printable(b) {
         return None;

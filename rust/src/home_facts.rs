@@ -723,10 +723,12 @@ pub struct VoteCharts {
 
 /// An ISO date as Date.parse reads it (ms); Some(None) is NaN. None: a form this leaves to Node.
 fn premiered_ms(s: &str) -> Option<Option<f64>> {
-    if s.is_empty() {
+    let b = s.as_bytes();
+    // No digit in it: not a date. A five-digit year is later than any window, as no date is.
+    let far = b.len() == 5 && b[0] != b'0' && b.iter().all(u8::is_ascii_digit);
+    if far || !b.iter().any(u8::is_ascii_digit) {
         return Some(None);
     }
-    let b = s.as_bytes();
     let digits = |from: usize, to: usize| -> Option<i64> {
         let part = b.get(from..to)?;
         part.iter()
@@ -841,17 +843,14 @@ pub fn vote_charts(conn: &Connection, now_ms: f64) -> Option<VoteCharts> {
                 a.rep.as_deref().unwrap_or(""),
                 b.rep.as_deref().unwrap_or(""),
             );
-            // localeCompare: the same as bytes for "movie_123" (digits, one underscore).
-            let plain = |r: &str| {
-                r.strip_prefix(if series { "series_" } else { "movie_" })
-                    .is_some_and(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
-            };
             votes(b)
                 .partial_cmp(&votes(a))
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| {
-                    odd |= !plain(ra) || !plain(rb);
-                    ra.cmp(rb)
+                    crate::person::collate(ra, rb).unwrap_or_else(|| {
+                        odd = true;
+                        std::cmp::Ordering::Equal
+                    })
                 })
         });
         if odd {

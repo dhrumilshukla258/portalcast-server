@@ -524,3 +524,12 @@ square of its length: over 60 s for a 5,000-item list, now one character at a ti
 title in a changed list sent its searches to Node. So search now folds letters as normalizeText does
 (search_fold.in, 2,055 characters recorded from Node, 2,524 names compared): queries with accents,
 for titles and people, are answered here too.
+
+kiln job 1445: 139 passed, 1 failed (the vote chart left ids like "movie_L4" and dates that are none
+to Node; both are read here now, ids by person.rs collate).
+
+## Live playlists and relays hardened (2026-12-22)
+
+Live variants are taken only from the channel's own master, segment requests carry only the
+headers a provider needs, and the image relay's address check covers every spelling of an address
+(src/infra/privateAddress.ts). test/live-subpath.test.ts.
