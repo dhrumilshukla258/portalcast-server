@@ -10,6 +10,9 @@ mod backup;
 mod body;
 mod cards;
 mod catalog_all;
+mod catalog_build;
+mod catalog_build_json;
+mod catalog_build_store;
 mod catalog_category;
 mod catalog_changed;
 mod catalog_file;
@@ -88,5 +91,9 @@ mod viewer_writes;
 mod web_app;
 
 fn main() -> std::process::ExitCode {
+    // Node starts this program again for one catalog build (catalog/buildProcess.ts).
+    if std::env::args().nth(1).as_deref() == Some("catalog-build") {
+        return catalog_build::run();
+    }
     front::run()
 }

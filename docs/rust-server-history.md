@@ -731,3 +731,10 @@ Same ages as Node's clean-up, and two guards it did not have: no row goes unless
 write in the last 2 days and on 3 of the last 7, and a table whose rows are all old is kept (but for
 expired pages and pairing codes). Every table logs its count before and after. Recorded: 187 requests, and
 what Node's own deletes leave of five tables (gen-small-routes.ts).
+
+## The catalog file built in Rust (step 37, 2026-12-22)
+
+Setting `catalogBuild` = `rust`, off by default. The build streams rows and puts each section at its final
+place, so its memory should stay under 100 MB (an estimate; Node's build measured 433 MB and 36 s on a
+copy with 132,000 titles). Recorded: 17 small databases, 8 of them with the exact file Node makes
+(gen-catalog-build.ts). Before switching it on: compare the file on a full copy and measure the peak.

@@ -14,8 +14,15 @@
 //
 // The child gets a minimal environment (no JWT_SECRET, ADMIN_PASSWORD or provider keys) and an IPC
 // channel: if the server dies, the channel closes and the child exits by itself.
+//
+// With `catalogBuild` = rust the child is the Rust server's own program instead
+// (rust/src/catalog_build.rs, `portalcast catalog-build`): the same bytes with a fraction of the
+// memory. It gets its input as one line on stdin, which then stays open (when it closes, the child
+// exits), and says on stdout when a stage ends. Only the Rust server tells us where its program is
+// (PORTALCAST_FRONT_PROGRAM); without it (native packages, `npm start`) Node's child builds.
 
 import { spawn, type ChildProcess } from "child_process";
+import fs from "fs";
 import path from "path";
 import { builderSource, CHECKSUM, CHUNK_BITS, type BuildInput } from "./builder";
 import { SNAPSHOT_WRITER, removeSnapshotTemps, BUILD_TIMEOUT_MS } from "./format";
@@ -40,7 +47,21 @@ export interface ProcessBuildOptions {
   holdBeforeRenameMs?: number;
   /** Old-space cap of the child in MB (default 1024; the build needs about 430). */
   heapMb?: number;
+  /** Build with the Rust program (rustBuildProgram() must not be null). */
+  rust?: boolean;
 }
+
+let rustProgram: string[] | null | undefined;
+/** The command that builds in Rust, or null when this install has none. */
+export function rustBuildProgram(): string[] | null {
+  if (rustProgram === undefined) {
+    const file = process.env.PORTALCAST_FRONT_PROGRAM;
+    rustProgram = file && path.isAbsolute(file) && fs.existsSync(file) ? [file, "catalog-build"] : null;
+  }
+  return rustProgram;
+}
+/** Tests: another command in its place; undefined looks for it again. */
+export function setRustBuildProgramForTest(command: string[] | null | undefined): void { rustProgram = command; }
 
 
 let running: ChildProcess | null = null;
@@ -84,16 +105,33 @@ const __port = { postMessage(out) {
 `;
 }
 
+/** Starts the child and gives it its input. */
+function start(input: BuildInput, dir: string, tmpName: string, opts: ProcessBuildOptions): ChildProcess {
+  const holdMs = Math.max(0, Math.floor(opts.holdBeforeRenameMs ?? 0));
+  const builtAt = opts.builtAt ?? null;
+  if (opts.rust) {
+    const program = rustBuildProgram();
+    if (!program) throw new Error("this install has no Rust program to build with");
+    const child = spawn(program[0], program.slice(1), { env: minimalEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    child.stdin!.on("error", () => undefined);
+    child.stdin!.write(`${JSON.stringify({ input, dir, tmpName, builtAt, holdMs })}\n`); // left open: it closes with this process
+    return child;
+  }
+  const child = spawn(process.execPath, [`--max-old-space-size=${opts.heapMb ?? 1024}`, "--max-semi-space-size=2", "-"], {
+    env: minimalEnv(), stdio: ["pipe", "pipe", "pipe", "ipc"], windowsHide: true,
+  });
+  child.stdin!.on("error", () => undefined);
+  child.stdin!.end(script(input, dir, tmpName, builtAt, holdMs));
+  return child;
+}
+
 /** Builds the snapshot in a child process and writes it into `dir`. Rejects on a non-zero exit, a
  *  timeout, a killed child or an answer that is not the expected line; its temporary file is removed. */
 export async function buildSnapshotInProcess(input: BuildInput, dir: string, opts: ProcessBuildOptions = {}): Promise<ProcessBuildOutput> {
   if (running) throw new Error("a snapshot build child is already running");
   await removeSnapshotTemps(dir); // leftovers of a killed child or an earlier crash (old ones only)
   const tmpName = `snapshot-build-${process.pid}-${Date.now()}.tmp`;
-  const src = script(input, dir, tmpName, opts.builtAt ?? null, Math.max(0, Math.floor(opts.holdBeforeRenameMs ?? 0)));
-  const child = spawn(process.execPath, [`--max-old-space-size=${opts.heapMb ?? 1024}`, "--max-semi-space-size=2", "-"], {
-    env: minimalEnv(), stdio: ["pipe", "pipe", "pipe", "ipc"], windowsHide: true,
-  });
+  const child = start(input, dir, tmpName, opts);
   running = child;
   try {
     return await new Promise<ProcessBuildOutput>((resolve, reject) => {
@@ -110,11 +148,9 @@ export async function buildSnapshotInProcess(input: BuildInput, dir: string, opt
         if (code === 0 && msg && !msg.error && typeof msg.file === "string" && typeof msg.version === "number") {
           resolve({ ...msg, file: path.resolve(msg.file) });
         } else {
-          reject(new Error(`snapshot build child ${signal ? `killed by ${signal}` : `exited ${code}`}: ${msg?.error ?? (err.trim().split("\n").pop() || "no result")}`));
+          reject(new Error(`snapshot build child ${signal ? `killed by ${signal}` : `exited ${code}`}: ${msg?.error ?? (err.trim().split("\n").pop() || "no result")}${msg?.stage ? ` (after stage ${msg.stage})` : ""}`));
         }
       }));
-      child.stdin!.on("error", () => undefined);
-      child.stdin!.end(src);
     });
   } catch (e) {
     await removeSnapshotTemps(dir, tmpName);

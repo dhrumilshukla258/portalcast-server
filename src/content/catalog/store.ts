@@ -21,12 +21,12 @@ import { logger } from "@/infra/logger";
 import { setting, onSettingChange } from "@/config/settings";
 import { behindFrontDoor, frontDoorCall, frontDoorTls } from "@/infra/frontDoor";
 import { readGenres } from "@/infra/storage";
-import { buildSnapshot, type ColumnSpec } from "./builder";
+import { buildSnapshot, type BuildInput, type ColumnSpec } from "./builder";
 import { CatalogSnapshot } from "./snapshot";
 import { setChangeCapture, latestChange, pruneChanges, listChangesSince, changesSince } from "./changes";
 import { xtreamCacheKeyVersion } from "@/services/xtreamCache";
 import { listSnapshotFiles, readSnapshotFile, readSnapshotHeader, writeSnapshotFile, type FileHeader } from "./format";
-import { buildSnapshotInProcess, processBuildRunning, stopProcessBuild } from "./buildProcess";
+import { buildSnapshotInProcess, processBuildRunning, rustBuildProgram, stopProcessBuild, type ProcessBuildOutput } from "./buildProcess";
 
 /** content_meta columns the snapshot holds (bookkeeping timestamps left out). */
 export const COPY_COLUMNS: ColumnSpec[] = [
@@ -62,6 +62,9 @@ let listVersions = new Map<string, string>();
 let childFailures = 0;
 let childDisabled = false;
 let childBuild = buildSnapshotInProcess;
+/** Builds by the Rust program (`catalogBuild` = rust) that failed in a row; two, and Node's child builds until restart. */
+let rustFailures = 0;
+let saidNoRust = false;
 
 /** The newest usable file: set only once it is complete on disk, so a version never exists without it. */
 export interface KeptCatalog { version: number; builtAt: string; file: string; counts: Record<string, number>; bytes: number }
@@ -238,7 +241,7 @@ function dropCurrent(): void {
 }
 
 /**
- * Builds a new snapshot (in a worker thread, or a child process: setting `catalogBuild`), saves it
+ * Builds a new snapshot (in a worker thread, or a child process of Node or Rust: setting `catalogBuild`), saves it
  * and, when the snapshot is held always, swaps it in. Held on demand, the build first drops a
  * loaded snapshot and the finished file is only recorded (`kept`), never loaded here.
  * One build at a time; the work runs under the heavy lock.
@@ -278,7 +281,7 @@ async function runBuild(reason: string): Promise<void> {
     // cache until the next rebuild.
     const versions = new Map<string, string>();
     for (const type of ["movie", "series"] as const) for (const id of genres[type]) versions.set(listKeyOf(type, id), xtreamCacheKeyVersion(listKeyOf(type, id)));
-    if (setting<string>("catalogBuild") === "process" && !childDisabled) {
+    if (setting<string>("catalogBuild") !== "worker" && !childDisabled) {
       await rebuildInChild(reason, genres, versions, t0, () => Math.round((peak - rss0) / 1048576), onDemand);
       return;
     }
@@ -325,6 +328,34 @@ async function runBuild(reason: string): Promise<void> {
 }
 
 /**
+ * The build by the Rust program, or null: this install has none, or it failed (then Node's child
+ * builds now, in the same turn). Throws only when it was stopped for a reader.
+ */
+async function rustBuild(reason: string, input: BuildInput): Promise<ProcessBuildOutput | null> {
+  if (setting<string>("catalogBuild") !== "rust" || rustFailures >= 2) return null;
+  if (!rustBuildProgram()) {
+    if (!saidNoRust) logger.info("[catalog] no Rust server in front here; Node builds the snapshot, in its own process");
+    saidNoRust = true;
+    return null;
+  }
+  let file = "";
+  try {
+    const out = await childBuild(input, DIR(), { rust: true });
+    file = out.file;
+    const header = await readSnapshotHeader(file);
+    if (header.version !== out.version || header.checksum !== out.checksum) throw new Error("the file is not the one the program reported");
+    rustFailures = 0;
+    return out;
+  } catch (e: any) {
+    if (file) await (await import("fs")).promises.rm(file, { force: true }).catch(() => undefined);
+    if (stoppedForRead) throw e;
+    rustFailures++;
+    logger.warn(`[catalog] build in Rust failed (${reason}, ${rustFailures} in a row); Node builds${rustFailures >= 2 ? " until restart" : ""}: ${e?.message ?? e}`);
+    return null;
+  }
+}
+
+/**
  * The child-process build: the child writes the finished file. Held always, it is then loaded from
  * there; held on demand, only its header is read and recorded (the sections never come here). Any
  * failure keeps the previous snapshot and logs one line; the second in a row switches to the worker
@@ -336,7 +367,9 @@ async function runBuild(reason: string): Promise<void> {
 async function rebuildInChild(reason: string, genres: { movie: string[]; series: string[] }, versions: Map<string, string>, t0: number, peakMb: () => number, onDemand: boolean): Promise<void> {
   let file = "", done = false;
   try {
-    const out = await childBuild({ dbPath: databasePath, copyColumns: COPY_COLUMNS, genres }, DIR());
+    const input: BuildInput = { dbPath: databasePath, copyColumns: COPY_COLUMNS, genres };
+    const byRust = await rustBuild(reason, input);
+    const out = byRust ?? (await childBuild(input, DIR()));
     file = out.file;
     let header: Pick<FileHeader, "version" | "builtAt" | "counts" | "checksum">;
     let bytes = 0;
@@ -362,13 +395,13 @@ async function rebuildInChild(reason: string, genres: { movie: string[]; series:
     lastBuildAt = Date.now();
     const mb = bytes / 1048576;
     lastStatus = {
-      builtAt: header.builtAt, reason, build: "process", buildMs: lastBuildAt - t0, readMs: out.readMs, swapMs,
+      builtAt: header.builtAt, reason, build: byRust ? "rust" : "process", buildMs: lastBuildAt - t0, readMs: out.readMs, swapMs,
       peakMbOverStart: peakMb(), workerHeapMb: out.heapMb, stages: out.stages, sizeMb: Math.round(mb * 10) / 10, counts: out.counts,
     };
     logger.info(
-      `[catalog] snapshot v${header.version} (${reason}, child process): ${out.counts.copies} copies, ${out.counts.people} people, ${out.counts.credits} credits, ` +
+      `[catalog] snapshot v${header.version} (${reason}, ${byRust ? "Rust" : "child"} process): ${out.counts.copies} copies, ${out.counts.people} people, ${out.counts.credits} credits, ` +
       `${out.counts.listItems} list entries, ${out.counts.strings} distinct strings; ${mb.toFixed(1)} MB; built in ${lastBuildAt - t0} ms ` +
-      `(child heap ${out.heapMb} MB, this process peak +${lastStatus.peakMbOverStart} MB, ${onDemand ? "kept as a file" : `load ${swapMs} ms`})`,
+      `(child ${byRust ? "peak" : "heap"} ${out.heapMb} MB, this process peak +${lastStatus.peakMbOverStart} MB, ${onDemand ? "kept as a file" : `load ${swapMs} ms`})`,
     );
     logger.info(`[catalog] saved ${path.basename(file)}`);
     await removeOtherSnapshots(file);

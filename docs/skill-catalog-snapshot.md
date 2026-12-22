@@ -103,6 +103,7 @@ Memory budget once Phase 1b removes the old views: about 320 MB steady, about 68
 Two settings (group Catalog), both at today's behaviour by default; why and the numbers: rust-node-light-plan.md.
 
 - `catalogBuild`: `worker`, or `process`: a child Node process builds the file, writes it and exits (`buildProcess.ts`), so the build's memory never belongs to the server. Same bytes as the worker's file. It gets no secrets in its environment; after two failures in a row the worker is used until the restart.
+- `catalogBuild` = `rust`: the server's own Rust program builds the file (`portalcast catalog-build`, rust/src/catalog_build*.rs), byte for byte the same, reading row by row. Only behind the front door, which names itself in `PORTALCAST_FRONT_PROGRAM`; without it, or when it fails, the `process` build runs in the same turn, and after two failures in a row Rust is left alone until a restart. It refuses values it cannot read exactly as Node does (odd dates, numbers past JavaScript's range).
 - `catalogHold`: `always`, or `onDemand` (only behind the Rust front door without TLS in Node; otherwise `always`): the server keeps the file's version and header. Cards, details, cast and category lookups read the database; the "All" pages and people search load the snapshot when asked and drop it after 5 idle minutes. Builds, loads and index builds take turns (`withHeavyLock`).
 
 The answer version and the rebuild poll go by the newest usable copy, the file's or the one in memory (`heldCatalog`), never by whether one is loaded.

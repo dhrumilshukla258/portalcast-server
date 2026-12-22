@@ -2423,6 +2423,13 @@ fn start_node(token: &str, env: &[(&'static str, String)]) -> Result<Child, Stri
     command
         .arg(node_entry())
         .env("PORTALCAST_FRONT_TOKEN", token)
+        // The program Node may start for a catalog build (setting catalogBuild = rust).
+        .envs(
+            std::env::current_exe()
+                .ok()
+                .filter(|path| path.is_absolute())
+                .map(|path| ("PORTALCAST_FRONT_PROGRAM", path)),
+        )
         // Node stops when this pipe closes, so it never outlives the front door, even after a crash.
         .env("PORTALCAST_PARENT_STDIN", "1")
         .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
