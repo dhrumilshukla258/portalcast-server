@@ -746,3 +746,35 @@ export function parseDays(v: unknown): number {
   const n = Math.floor(Number(v));
   return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_DAYS) : DEFAULT_DAYS;
 }
+
+// ---- For the Rust front door (infra/sportsOnline.ts) ---------------------------------------------
+
+/** What Rust needs of the store: the loaded leagues and the state around them (read only). */
+export function sportsSnapshot() {
+  return {
+    leagues: [...leagues.values()],
+    dataVersion,
+    updatedAt,
+    settingsChanged,
+    loading: loading !== null,
+    configured: configuredLeagues(),
+  };
+}
+
+/** The channel ids Sports never uses (replay groups and the admin's list), as they are now. */
+export async function sportsSkippedChannels(): Promise<string[]> {
+  return [...(await replayChannels())];
+}
+
+/**
+ * Rust answers GET /api/v2/sports and asks for these leagues (infra/sportsOnline.ts): what
+ * sportsAnswer does before it matches (marks Sports in use, waits up to 8 s for a first or missing
+ * league), without matching, which Rust does.
+ */
+export async function noteWanted(slugs: string[]): Promise<void> {
+  lastRequest = Date.now();
+  for (const s of slugs) requested.set(s, Date.now());
+  if (updatedAt === 0 || settingsChanged || slugs.some((s) => !leagues.has(s))) {
+    await Promise.race([loadOnce().catch(() => ""), new Promise((r) => setTimeout(r, FIRST_WAIT_MS))]);
+  }
+}

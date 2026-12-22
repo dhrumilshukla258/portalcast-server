@@ -19,8 +19,6 @@
 //! JSON as JavaScript writes it back (js_json.rs), has a time this cannot read as JavaScript does,
 //! or holds one above 32 bits. Such a guide is remembered by its row, so it is not tried again.
 
-#![allow(dead_code)] // sports reads the rest (next step)
-
 use crate::api::{self, Stamp};
 use crate::body::{self, Body};
 use crate::catalog_route::decoded;

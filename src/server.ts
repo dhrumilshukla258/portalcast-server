@@ -28,6 +28,7 @@ import { clientIp, isSecureRequest } from "./infra/clientIp";
 import { behindFrontDoor, followFrontDoorLog, frontDoorCall, frontDoorGate, registerFrontDoor, stopWithFrontDoor } from "./infra/frontDoor";
 import { startAnswerStamp } from "./infra/answerStamp";
 import { startHomeOnline } from "./infra/homeOnline";
+import { startSportsOnline } from "./infra/sportsOnline";
 import { registerViewerSync } from "./infra/viewerSync";
 import { suspiciousRequestReason } from "./infra/requestHygiene";
 import { recordFromRequest, isBanned, purgeOld as purgeOldSecurityEvents } from "./services/SecurityEvents";
@@ -412,6 +413,7 @@ const init = async () => {
   // What every /api answer carries, for the answers the front door makes itself.
   startAnswerStamp();
   startHomeOnline();
+  startSportsOnline();
   startJobs();
   startPortalHealth();
 

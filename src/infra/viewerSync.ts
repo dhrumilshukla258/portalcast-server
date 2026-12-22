@@ -13,6 +13,7 @@
 // header does not tell a call from a client's request. A call also carries this start's token in
 // x-portalcast-call, which no client knows; without it the path is not found.
 
+import { sportsWanted } from "@/infra/sportsOnline";
 import crypto from "crypto";
 import type { Server } from "@hapi/hapi";
 import { behindFrontDoor } from "@/infra/frontDoor";
@@ -33,6 +34,18 @@ const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as nu
 
 export function registerViewerSync(server: Server): void {
   if (!behindFrontDoor) return;
+  // The leagues the front door is answering Sports for (infra/sportsOnline.ts).
+  server.route({
+    method: "POST",
+    path: "/__front/sports-wanted",
+    handler: async (request, h) => {
+      if (!isCall(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      await sportsWanted((request.payload as any)?.slugs);
+      return { ok: true };
+    },
+  });
   server.route({
     method: "POST",
     path: "/__front/viewer-changed",

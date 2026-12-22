@@ -10,6 +10,7 @@
 //!   GET  /access-log        lines for requests answered in Rust, streamed (access_log.rs)
 //!   POST /accounts/forget   {userId}: an admin changed this account (route_gate.rs)  -> 204
 //!   POST /answers/stamp     {iptv, catalogVersion, homeVersion}: what every /api answer carries (api.rs) -> 204
+//!   POST /sports/leagues    the leagues and games Sports uses (src/infra/sportsOnline.ts, sports.rs) -> 204
 //!   POST /home/online       {tzOffsetMin, chartCountry, trending, netflix, countries, onAir}: the online lists Home uses (home_facts.rs) -> 204
 //!   POST /db/backup         {folder, keep, day}: the nightly backup (backup.rs) -> {summary}
 
@@ -29,6 +30,8 @@ use tokio::sync::Notify;
 const MAX_BODY: usize = 64 * 1024;
 /// The online lists of Home (every country's Netflix Top 10 and TMDB lists).
 const MAX_ONLINE: usize = 8 * 1024 * 1024;
+/// Every league's games (sports.rs).
+const MAX_LEAGUES: usize = 48 * 1024 * 1024;
 
 pub struct Control {
     pub security: Arc<Security>,
@@ -41,6 +44,8 @@ pub struct Control {
     pub stamps: Arc<crate::api::Stamps>,
     /// The online lists Home uses, as Node last sent them (home_facts.rs).
     pub online: Arc<crate::home_facts::OnlineSlot>,
+    /// The leagues Sports uses, as Node last sent them.
+    pub sports: Arc<crate::sports::Sports>,
 }
 
 /// Where Node reaches the control socket.
@@ -179,6 +184,17 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 return status(StatusCode::BAD_REQUEST);
             };
             control.stamps.set(stamp);
+            status(StatusCode::NO_CONTENT)
+        }
+        (Method::POST, "/sports/leagues") => {
+            let Some(leagues) = read_json_up_to(request, MAX_LEAGUES)
+                .await
+                .as_ref()
+                .and_then(crate::sports::Leagues::from_json)
+            else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            control.sports.set(leagues);
             status(StatusCode::NO_CONTENT)
         }
         (Method::POST, "/home/online") => {

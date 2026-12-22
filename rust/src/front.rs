@@ -95,6 +95,8 @@ struct State {
     writer: crate::viewer_writes::Writer,
     /// The TV guide (guide.rs).
     guides: Arc<crate::guide::Guides>,
+    sports: Arc<crate::sports::Sports>,
+    calls: NodeCalls,
 }
 
 /// Where Node and the control socket listen.
@@ -163,6 +165,7 @@ async fn serve() -> ExitCode {
     let accounts = Arc::new(Accounts::default());
     let stamps = Arc::new(Stamps::default());
     let online = Arc::new(crate::home_facts::OnlineSlot::default());
+    let sports: Arc<crate::sports::Sports> = Arc::default();
     let control = Arc::new(Control {
         security: security.clone(),
         token: token_value.clone(),
@@ -172,6 +175,7 @@ async fn serve() -> ExitCode {
         accounts: accounts.clone(),
         stamps: stamps.clone(),
         online: online.clone(),
+        sports: sports.clone(),
     });
     tokio::spawn(sockets.control.serve(control));
     // The schema before Node starts (schema.rs); then the gate reads the saved settings.
@@ -200,7 +204,11 @@ async fn serve() -> ExitCode {
 
     let counts = Arc::new(crate::left_to_node::Counts::default());
     count_hourly(counts.clone());
-    tell_node(upstream.clone(), token_value.clone(), &stamps);
+    let calls = NodeCalls {
+        upstream: upstream.clone(),
+        token: token_value.clone(),
+    };
+    tell_node(calls.clone(), &stamps);
     let writer =
         crate::viewer_writes::Writer::new(crate::db::database_path(), stamps.counters.clone());
     let state = Arc::new(State {
@@ -219,6 +227,8 @@ async fn serve() -> ExitCode {
         counts: counts.clone(),
         writer,
         guides: Arc::default(),
+        sports,
+        calls,
     });
     follow_catalog(
         state.catalog.clone(),
@@ -396,32 +406,66 @@ fn follow_catalog(catalog: Arc<Catalog>, discover: Arc<Discover>, stamps: Arc<St
     });
 }
 
+/// Calls from here to Node (`/__front/...`), on its socket.
+#[derive(Clone)]
+struct NodeCalls {
+    upstream: Upstream,
+    token: HeaderValue,
+}
+
+impl NodeCalls {
+    /// Posts `message` and waits for Node's 200, at most `limit`.
+    async fn call(
+        &self,
+        path: &str,
+        message: serde_json::Value,
+        limit: Duration,
+    ) -> Result<(), String> {
+        let text = message.to_string();
+        let request = Request::post(path)
+            .header(header::HOST, "localhost")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::CONTENT_LENGTH, text.len())
+            .header(FRONT, self.token.clone())
+            .header(CALL, self.token.clone())
+            .body(
+                http_body_util::Full::new(bytes::Bytes::from(text))
+                    .map_err(|never| match never {})
+                    .boxed_unsync(),
+            )
+            .map_err(|e| e.to_string())?;
+        let response = tokio::time::timeout(limit, send(&self.upstream, request))
+            .await
+            .map_err(|_| "no answer in time".to_string())?
+            .map_err(|e| e.to_string())?;
+        match response.status() {
+            StatusCode::OK => Ok(()),
+            status => Err(status.to_string()),
+        }
+    }
+}
+
+impl crate::sports::Wanted for NodeCalls {
+    async fn wanted(&self, slugs: &[String]) {
+        let message = serde_json::json!({ "slugs": slugs });
+        let _ = self
+            .call("/__front/sports-wanted", message, Duration::from_secs(10))
+            .await;
+    }
+
+    fn touch(&self, slugs: Vec<String>) {
+        let calls = self.clone();
+        tokio::spawn(async move { calls.wanted(&slugs).await });
+    }
+}
+
 /// Tells Node what was written here for viewers, until it answers (home_version.rs).
-fn tell_node(upstream: Upstream, token: HeaderValue, stamps: &Stamps) {
+fn tell_node(calls: NodeCalls, stamps: &Stamps) {
     let call = move |message: serde_json::Value| {
-        let (upstream, token) = (upstream.clone(), token.clone());
+        let calls = calls.clone();
         async move {
-            let text = message.to_string();
-            let request = Request::post("/__front/viewer-changed")
-                .header(header::HOST, "localhost")
-                .header(header::CONTENT_TYPE, "application/json")
-                .header(header::CONTENT_LENGTH, text.len())
-                .header(FRONT, token.clone())
-                .header(CALL, token)
-                .body(
-                    http_body_util::Full::new(bytes::Bytes::from(text))
-                        .map_err(|never| match never {})
-                        .boxed_unsync(),
-                )
-                .map_err(|e| e.to_string())?;
-            let response = tokio::time::timeout(Duration::from_secs(5), send(&upstream, request))
-                .await
-                .map_err(|_| "no answer in 5 s".to_string())?
-                .map_err(|e| e.to_string())?;
-            match response.status() {
-                StatusCode::OK => Ok(()),
-                status => Err(status.to_string()),
-            }
+            let limit = Duration::from_secs(5);
+            calls.call("/__front/viewer-changed", message, limit).await
         }
     };
     tokio::spawn(crate::home_version::tell_node(
@@ -810,6 +854,24 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             state.counts.left(route, "shape");
         }
     }
+    let sports =
+        SportsAsked::read(&parts).filter(|_| matches!(access, Some(Decision::Allowed { .. })));
+    if let (Some(asked), Some(user)) = (sports, signed_in_as) {
+        let started = std::time::Instant::now();
+        if let Some(response) = sports_answer(&parts, state, peer, user, asked).await {
+            let took = started.elapsed().as_millis();
+            state.access_log.line(format!(
+                "{peer}: {} {}{} --> {} ({took} ms)",
+                parts.method,
+                parts.uri.path(),
+                logged_query(parts.uri.query()),
+                response.status().as_u16(),
+            ));
+            state.counts.answered("sports", took);
+            return response;
+        }
+        state.counts.left("sports", "odd_value");
+    }
     let guide = crate::guide::Asked::read(&parts.method, parts.uri.path(), parts.uri.query())
         .filter(|_| matches!(access, Some(Decision::Allowed { .. })));
     if let (Some(asked), Some(user)) = (guide, signed_in_as) {
@@ -920,6 +982,89 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         parts.headers.remove(&HOME_VERSION);
     }
     Response::from_parts(parts, incoming.map_err(BoxError::from).boxed_unsync())
+}
+
+/// What a Sports request asks.
+enum SportsAsked {
+    Games(i64),
+    Leagues,
+}
+
+impl SportsAsked {
+    fn read(parts: &hyper::http::request::Parts) -> Option<SportsAsked> {
+        if parts.method != hyper::Method::GET {
+            return None;
+        }
+        let (path, query) = (parts.uri.path(), parts.uri.query());
+        if path == "/api/v2/sports/leagues" {
+            return query.is_none().then_some(SportsAsked::Leagues);
+        }
+        crate::sports::Asked::read(path, query).map(|a| SportsAsked::Games(a.days))
+    }
+}
+
+/// Sports, from the leagues Node sent and the guide here. The first answer of an hour matches games
+/// to the whole guide, so it runs on a blocking thread. None: left to Node.
+async fn sports_answer(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    peer: IpAddr,
+    user: i64,
+    asked: SportsAsked,
+) -> Option<Response<Body>> {
+    let stamp = state.stamps.get()?.for_viewer(Some(&user.to_string()));
+    let (guides, catalog) = (state.guides.clone(), state.catalog.clone());
+    let (sports, calls) = (state.sports.clone(), state.calls.clone());
+    let runtime = tokio::runtime::Handle::current();
+    let (json, cache_control) = tokio::task::spawn_blocking(move || {
+        let conn = catalog.open().ok()?;
+        let preferences: Option<String> = conn
+            .query_row("SELECT preferences FROM users WHERE id = ?1", [user], |r| {
+                r.get(0)
+            })
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                e => Err(e),
+            })
+            .ok()?;
+        let chosen = crate::sports_leagues::viewer_choice(preferences.as_deref())?;
+        let SportsAsked::Games(days) = asked else {
+            return Some((sports.leagues_answer(chosen.as_deref())?, None));
+        };
+        let now_ms = crate::time::now_ms();
+        let guide = match guides.current(&conn, now_ms) {
+            crate::guide::Current::Ready(guide) => Some(guide),
+            crate::guide::Current::Absent => None,
+            crate::guide::Current::Left => return None,
+        };
+        let answer = sports.answer(
+            days,
+            chosen.as_deref(),
+            guide.as_deref(),
+            &calls,
+            i64::try_from(now_ms).ok()?,
+        );
+        let outcome = runtime.block_on(answer)?;
+        Some((outcome.json, Some(outcome.cache_control)))
+    })
+    .await
+    .ok()??;
+    let proto = parts
+        .headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    let request = crate::api::Asked {
+        method: &parts.method,
+        headers: &parts.headers,
+        secure: state.security.secure_request(&peer.to_string(), proto),
+    };
+    let mut response = crate::api::answer(&request, Some(&stamp), StatusCode::OK, json);
+    if let Some(value) = cache_control {
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
+    }
+    Some(response)
 }
 
 /// The TV guide's answer, made on a blocking thread and a connection of its own: a new guide takes

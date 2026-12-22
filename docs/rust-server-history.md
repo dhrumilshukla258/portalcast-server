@@ -565,3 +565,14 @@ review found nine faults before release, all fixed: home-network streams of a pu
 have stopped (now a setting, on by default), IPv4-only containers lost slow connections, and an
 older one: on Xtream and M3U a channel's audio, video and quality playlists shared one segment list,
 so sound and picture overwrote each other. That list also grew for as long as a channel was watched.
+
+Steps 23 and 24 passed (kiln 1504 rust-linux, 28.8 s; 1502 linux) and went to beta as 3f3d477 with the
+second round of relay work.
+
+## Sports in Rust (step 25, 2026-12-22)
+
+sports.rs matches each game to the guide's programmes as content/sports.ts does; the leagues and games
+stay Node's to fetch and are sent whole when they change. When a viewer's league is not loaded Rust
+asks Node (`POST /__front/sports-wanted`) and waits as Node did. Team and channel names are folded by
+tables recorded from Node over every code point (sports_fold.in). Recorded: 968 programme matches and
+35 whole answers (gen-sports.ts, about 8 minutes; QUICK=1 shortens it).
