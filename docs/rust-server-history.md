@@ -478,3 +478,22 @@ gen-viewer, gen-viewer-more, gen-progress, gen-catalog-category).
 
 First check (job 1386): compiled at once, 112 of 117 tests passed; a regex feature was missing and
 four recordings were mislabelled or refused by the schema. Second (job 1401): 117 of 119.
+
+## Phase 4, step 21: Home in Rust (2026-12-22)
+
+home_facts.rs (what rows read of every title), home_themes.rs (the day's themes, charts, the seeded
+generator) and home.rs (the rows and their order), by two subagents; wired by the lead.
+- TMDB trending, Netflix Top 10, TMDB country lists and on-air stay Node's to fetch. It sends them
+  whole when one changes (src/infra/homeOnline.ts), and refreshes each at 90% of its time while
+  anyone has watched in the last 7 days, so Home does not go back to Node when one expires.
+- A viewer's rows are kept until their Home version or the index moves (at most 200 viewers), made
+  on a connection of its own.
+- Home sets its own ETag: hapi puts the encoding in it and answers 304 for the tag with any
+  encoding (gen-own-etag.ts, 96 cases; api.rs tagged).
+- `Math.pow(0.5, x)`: a correctly rounded power, equal to Node's for 330 recorded values.
+- Always fresh rows: Node's "previous rows while new ones are made" is not copied.
+
+Also here: people search and the People tab read the snapshot file, but were kept for a year at the
+newer change-log version, so a person changed since the build stayed old in the apps. Rust now keeps
+them for a year only when nothing about people or titles changed since the file (found while
+planning rust-node-light-plan.md; Node still has it).

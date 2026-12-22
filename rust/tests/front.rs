@@ -1032,6 +1032,36 @@ fn a_tv_gets_its_pairing_code_here() {
     assert!(!unknown.contains("x-from: fake-node"), "{unknown}");
     let bad = details("id=bad");
     assert!(bad.contains("x-from: fake-node"), "{bad}");
+    // Discover: answered here once its index is made, in the background.
+    let signed = |method: &str, path: &str| {
+        exchange(
+            front.port,
+            &format!("{method} {path} HTTP/1.1\r\nAuthorization: Bearer {access}\r\n"),
+            "",
+        )
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut browse = signed("GET", "/api/v2/discover/browse?page=1");
+    while browse.contains("x-from: fake-node") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+        browse = signed("GET", "/api/v2/discover/browse?page=1");
+    }
+    assert!(!browse.contains("x-from: fake-node"), "{browse}");
+    assert!(browse.contains("max-age=60, must-revalidate"), "{browse}");
+    assert!(json_body(&browse)["data"].is_array(), "{browse}");
+    // My List: added, listed (never kept by the app), removed.
+    let add = signed("PUT", "/api/user/list/movie_7");
+    assert_eq!(json_body(&add)["added"], true, "{add}");
+    let ids = signed("GET", "/api/user/list/ids");
+    assert_eq!(json_body(&ids)["ids"][0], "movie_7", "{ids}");
+    assert!(ids.contains("cache-control: private, no-store"), "{ids}");
+    let gone = signed("DELETE", "/api/user/list/movie_7");
+    assert_eq!(json_body(&gone)["removed"], true, "{gone}");
+    let bad = signed("PUT", "/api/user/list/nothing");
+    assert!(bad.contains("x-from: fake-node"), "{bad}");
+    // Home needs the online lists, which this Node never sent.
+    let home = signed("GET", "/api/v2/home");
+    assert!(home.contains("x-from: fake-node"), "{home}");
     // With a query, or signed out: Node.
     let odd = exchange(
         front.port,

@@ -152,7 +152,7 @@ export function titleFacts(idx: DiscoverIndex, catalogGen: number): Promise<Titl
 // ── trending online ────────────────────────────────────────────────────────────────
 
 const TRENDING_TTL = 6 * 3600_000;
-let trending: { at: number; value: Promise<{ movie: number[]; series: number[] } | null> } | null = null;
+let trending: { at: number; value: Promise<{ movie: number[]; series: number[] } | null>; done?: { value: { movie: number[]; series: number[] } | null } } | null = null;
 
 /** TMDB's trending this week (TMDB ids, most trending first); null without a TMDB key. */
 export function onlineTrending(): Promise<{ movie: number[]; series: number[] } | null> {
@@ -163,10 +163,35 @@ export function onlineTrending(): Promise<{ movie: number[]; series: number[] } 
     logger.debug(`[home] TMDB trending: ${movie?.length ?? 0} movies, ${tv?.length ?? 0} series`);
     return { movie: movie ?? [], series: tv ?? [] };
   })();
-  trending = { at: Date.now(), value };
-  value.catch(() => { if (trending?.value === value) trending = null; });
+  const entry: NonNullable<typeof trending> = { at: Date.now(), value };
+  trending = entry;
+  value.then((v) => { entry.done = { value: v }; }, () => { if (trending === entry) trending = null; });
   return value;
 }
+
+/** What the Rust front door is sent (infra/homeOnline.ts): when trending was fetched and what it
+ *  gave (null value: no TMDB key or no answer); null when not fetched yet or still being fetched.
+ *  Reads state only, never starts a fetch. */
+export function trendingState(): { at: number; value: { movie: number[]; series: number[] } | null } | null {
+  return trending?.done ? { at: trending.at, value: trending.done.value } : null;
+}
+
+/**
+ * Fetch trending again now (infra/homeOnline.ts keeps it fresh before its TTL runs out). True when
+ * TMDB answered; on a failure the previous answer stays. False without a wait when a fetch is
+ * already running.
+ */
+export async function refreshTrending(): Promise<boolean> {
+  if (trending && !trending.done) return false;
+  const previous = trending;
+  trending = null;
+  const value = await onlineTrending().catch(() => null);
+  if (!value && previous?.done?.value) trending = previous;
+  return !!value;
+}
+
+/** How long a fetch of trending is current. */
+export const TRENDING_TTL_MS = TRENDING_TTL;
 
 /** Changes when trending was fetched again: Home rows built before are stale. */
 export function trendingStamp(): number {

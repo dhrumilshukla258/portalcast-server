@@ -14,6 +14,8 @@ use crate::cards::{CardCtx, cards, channel_logo, hidden_keys, variants};
 use crate::catalog_page::{ImageCtx, proxied_image_url};
 use crate::catalog_route::{Catalog, decoded};
 use crate::discover_index::{Browse, DiscoverIndex, Facet, TagKind};
+use crate::home::HomeRows;
+use crate::home_facts::{Facts, Online};
 use crate::js_json::JsObject;
 use crate::people_search::{Extras, Hit};
 use crate::person::Found;
@@ -22,7 +24,7 @@ use crate::viewer::{Added, Recommend};
 use hyper::{Method, StatusCode};
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 /// routes/discover/index.ts PAGE_SIZE, FEATURED_TITLES and the People tab's page.
@@ -49,6 +51,7 @@ const INDEX_REST: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq)]
 enum What {
+    Home,
     Facets,
     Browse {
         tags: Vec<(TagKind, String)>,
@@ -99,6 +102,8 @@ pub enum Kept {
     Never,
     /// No rule: hapi's `no-cache`.
     Plain,
+    /// Its own ETag; a year at the viewer's Home version.
+    Tagged,
 }
 
 fn content_id(id: &str) -> bool {
@@ -156,7 +161,9 @@ impl Asked {
         }
         let person = path.strip_prefix("/api/v2/people/");
         let known: &[&str] = match path {
-            "/api/v2/discover/facets" | "/api/v2/discover/recommendations" => &["type"],
+            "/api/v2/home" | "/api/v2/discover/facets" | "/api/v2/discover/recommendations" => {
+                &["type"]
+            }
             "/api/v2/discover/browse" => &[
                 "type", "genre", "notGenre", "country", "theme", "network", "language", "minImdb",
                 "page",
@@ -189,6 +196,7 @@ impl Asked {
             Some(p) => whole(p).map(|n| n.max(1)),
         };
         let what = match path {
+            "/api/v2/home" => What::Home,
             "/api/v2/discover/facets" => What::Facets,
             "/api/v2/discover/recommendations" => What::Recommendations,
             "/api/v2/discover/browse" => {
@@ -285,6 +293,7 @@ impl Asked {
 
     pub fn kept(&self) -> Kept {
         match self.what {
+            What::Home => Kept::Tagged,
             What::Facets | What::PeopleSearch { .. } => Kept::Seconds(300),
             What::Browse { .. } | What::Rows(_) | What::Recommendations => Kept::Seconds(60),
             What::Variants(_) | What::Person(_) => Kept::Seconds(600),
@@ -299,7 +308,10 @@ impl Asked {
 
     /// httpCaching.ts PERSONAL_PATHS: kept by the viewer's Home version, not the catalog's.
     pub fn personal(&self) -> bool {
-        matches!(self.what, What::Rows(_) | What::Recommendations)
+        matches!(
+            self.what,
+            What::Home | What::Rows(_) | What::Recommendations
+        )
     }
 
     pub fn pins_at(&self) -> Option<&str> {
@@ -320,6 +332,10 @@ pub struct Ctx<'a> {
     pub logos: &'a HashMap<String, String>,
     pub live: &'a [String],
     pub user: i64,
+    /// Changes whenever this viewer's Home may (the stamp's Home version for them).
+    pub home_version: Option<&'a str>,
+    /// The online lists Home uses, as Node last sent them.
+    pub online: Option<Arc<Online>>,
     pub now_ms: u64,
 }
 
@@ -334,6 +350,8 @@ struct MadeFrom {
 
 struct Index {
     index: Arc<DiscoverIndex>,
+    /// What Home's rows read of every title; None: Home stays with Node.
+    facts: Option<Arc<Facts>>,
     from: MadeFrom,
 }
 
@@ -344,8 +362,20 @@ struct People {
     at: Instant,
 }
 
+/// A viewer's Home rows: made for this Home version and index change.
+struct HomeKept {
+    version: String,
+    change: i64,
+    rows: Arc<HomeRows>,
+}
+
+/// Viewers whose rows are kept (each a few hundred ids).
+const MAX_HOMES: usize = 200;
+
 #[derive(Default)]
 pub struct Discover {
+    /// (user, kind) -> rows. Locked while rows are made, so two never are at once.
+    homes: Mutex<HashMap<(i64, String), HomeKept>>,
     index: RwLock<Option<Index>>,
     people: RwLock<Option<People>>,
     /// When the index was last made, or could not be.
@@ -388,6 +418,10 @@ impl Discover {
     pub fn close(&self) {
         *self.index.write().unwrap_or_else(PoisonError::into_inner) = None;
         *self.people.write().unwrap_or_else(PoisonError::into_inner) = None;
+        self.homes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         *self.tried.write().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
@@ -412,13 +446,17 @@ impl Discover {
         let conn = catalog.open().ok()?;
         let built = {
             let tx = conn.unchecked_transaction().ok()?;
-            crate::discover_index::build(&tx, &rules, from.profile)
+            crate::discover_index::build(&tx, &rules, from.profile).map(|index| {
+                let facts = Facts::build(&tx, &index);
+                (index, facts)
+            })
         };
         *self.tried.write().unwrap_or_else(PoisonError::into_inner) =
             Some((Instant::now(), from.clone()));
         // One that could not be made: Node answers until something changes.
-        let index = built.map(|index| Index {
+        let index = built.map(|(index, facts)| Index {
             index: Arc::new(index),
+            facts: facts.map(Arc::new),
             from,
         });
         let bytes = index.as_ref().map(|i| i.index.bytes());
@@ -450,6 +488,56 @@ impl Discover {
         Some(bytes)
     }
 
+    /// This viewer's Home rows, kept until their Home version or the index moves. Made on a
+    /// connection of its own: it reads for longer than a page.
+    fn home_rows(
+        &self,
+        catalog: &Catalog,
+        asked: &Asked,
+        ctx: &Ctx,
+        profile: i64,
+    ) -> Option<Arc<HomeRows>> {
+        let version = ctx.home_version?;
+        let (index, facts, change) = {
+            let held = self.index.read().unwrap_or_else(PoisonError::into_inner);
+            let i = held.as_ref()?;
+            if i.from.profile != Some(profile) || i.from.words.as_ref() != ctx.title_words {
+                return None;
+            }
+            (i.index.clone(), i.facts.clone()?, i.from.change)
+        };
+        let kind = asked
+            .kind
+            .as_deref()
+            .filter(|k| matches!(*k, "movie" | "series"));
+        let key = (ctx.user, kind.unwrap_or("all").to_string());
+        let mut homes = self.homes.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(h) = homes.get(&key)
+            && h.version == version
+            && h.change == change
+        {
+            return Some(h.rows.clone());
+        }
+        let online = ctx.online.as_ref()?;
+        let conn = catalog.open().ok()?;
+        let tx = conn.unchecked_transaction().ok()?;
+        let rows = Arc::new(crate::home::build(
+            &tx, &index, &facts, online, ctx.user, profile, kind, ctx.now_ms,
+        )?);
+        if homes.len() >= MAX_HOMES {
+            homes.clear();
+        }
+        homes.insert(
+            key,
+            HomeKept {
+                version: version.to_string(),
+                change,
+                rows: rows.clone(),
+            },
+        );
+        Some(rows)
+    }
+
     /// The answer, and whether it is from the catalog as it is now (else it must not be kept
     /// for a year).
     pub fn answer(&self, catalog: &Catalog, asked: &Asked, ctx: &Ctx) -> Option<(Outcome, bool)> {
@@ -462,6 +550,15 @@ impl Discover {
             held.as_ref().map(|p| p.extras.clone())
         };
         let rules = catalog.rules(ctx.title_words);
+        let home = if asked.what == What::Home {
+            let profile = catalog.read(|conn, _| active_profile(conn))??;
+            Some(self.home_rows(catalog, asked, ctx, profile)?)
+        } else {
+            None
+        };
+        // People search answers from the snapshot file: not the catalog as it is now once a
+        // person or a credit changed since.
+        let from_file = matches!(asked.what, What::PeopleSearch { .. } | What::People { .. });
         catalog.read(|conn, file| {
             let profile = active_profile(conn)??;
             let current = match &index {
@@ -494,13 +591,20 @@ impl Discover {
             };
             let uses_index = matches!(
                 asked.what,
-                What::Facets
+                What::Home
+                    | What::Facets
                     | What::Browse { .. }
                     | What::Rows(_)
                     | What::Similar(_)
                     | What::Recommendations
             );
+            let current = if from_file {
+                latest_change(conn, "'person', 'credits', 'title'")? <= file?.version
+            } else {
+                current || !uses_index
+            };
             let json = match &asked.what {
+                What::Home => work.home(home.as_ref()?)?,
                 What::Facets => work.facets()?,
                 What::Browse {
                     tags,
@@ -558,7 +662,7 @@ impl Discover {
                 }
                 What::Add(_) | What::Remove(_) => return None,
             };
-            Some((reply(StatusCode::OK, json), current || !uses_index))
+            Some((reply(StatusCode::OK, json), current))
         })
     }
 }
@@ -614,6 +718,22 @@ impl Work<'_> {
             .map(|(_, card)| card)
             .collect();
         Some(json_list(&list))
+    }
+
+    fn home(&self, home: &HomeRows) -> Option<String> {
+        let mut seen = HashSet::new();
+        let ids: Vec<String> = home
+            .rows
+            .iter()
+            .flat_map(|r| &r.ids)
+            .filter(|id| seen.insert(id.as_str()))
+            .cloned()
+            .collect();
+        let made: HashMap<String, String> = cards(self.conn, &ids, &self.cards)?
+            .into_iter()
+            .map(|(id, card)| (id, card.to_json()))
+            .collect();
+        Some(crate::home::body(home, &made))
     }
 
     fn facets(&self) -> Option<String> {

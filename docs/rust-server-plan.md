@@ -193,6 +193,7 @@ true now; update it in place and add the step to the history.
 | Those pages' whole answers: the snapshot file kept open (2 s look for a newer one, 8 MB block cache), a read-only connection of its own, the list kept until a list, override or genre changes | catalog_route.rs |
 | A title's details: its fields (another version's where it has none), cast and crew | title_details.rs |
 | Discover: its index (about 4 MB, rebuilt in the background when titles, tags or genres change; the old one answers meanwhile, never kept for a year), cards and versions, "More like this", "Because you watched" | discover_index.rs, cards.rs, similar.rs, viewer.rs; routes in discover_route.rs |
+| Home: its rows (facts of every title about 4 MB, a viewer's rows kept until their Home version moves), themes, charts over the online lists Node fetches and sends (`POST /home/online`) | home.rs, home_facts.rs, home_themes.rs |
 | Cast pages, people search and the People tab (its columns held, 8-12 MB estimated) | person.rs, people_search.rs |
 | A viewer's Continue Watching, My List, Watched, Not interested | progress.rs, viewer.rs |
 | One provider category browsed, from the snapshot, while its list is fresh | catalog_category.rs |
@@ -205,6 +206,7 @@ true now; update it in place and add the step to the history.
 - GET /api/auth/: google/client-id, jellyfin/enabled, setup/status
 - GET /api/v2/movie-groups, /api/v2/series-groups, /api/v2/groups (cached 600 s; `?all=true` stays with Node)
 - GET /api/v2/discover/: facets, browse, rows, similar, variants, recommendations; /api/v2/people, /people/{id}, /search/people
+- GET /api/v2/home (its own ETag; Node while an online list is missing or past its time)
 - GET /api/user/: progress, list, list/ids, hidden/cards, watched; PUT and DELETE /api/user/list/{id}
 - GET /api/v2/movies, /api/v2/series with one provider category, no search
 - GET /api/v2/discover/details (cached 600 s; a local-library title's art stays with Node)
@@ -251,7 +253,8 @@ loads the snapshot. The plan:
 3. Title details (step 19), then Discover, cast pages, people search and the viewer's lists (step
    20): done. These read a few rows each from the database (Node's own fallback reads, same
    answers), over the Discover index; the channel logos on cards are Node state and come in the
-   answer stamp. Next: Home, then Node stops loading the snapshot.
+   answer stamp. Home (step 21): done. Next: Node stops
+   loading the snapshot, by rust-node-light-plan.md.
    then Discover's ranking and facets (discoverIndex.ts, rebuilt from the snapshot in Rust).
 
    Search follows RFPUnited's rfpu_search (asked 2026-12-14): one file per build, replaced

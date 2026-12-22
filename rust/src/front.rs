@@ -85,6 +85,8 @@ struct State {
     catalog: Arc<Catalog>,
     /// Discover, cast pages and My List (discover_route.rs).
     discover: Arc<Discover>,
+    /// The online lists Home uses (home_facts.rs), sent by Node.
+    online: Arc<crate::home_facts::OnlineSlot>,
 }
 
 /// Where Node and the control socket listen.
@@ -152,6 +154,7 @@ async fn serve() -> ExitCode {
     let secret = Arc::new(OnceLock::new());
     let accounts = Arc::new(Accounts::default());
     let stamps = Arc::new(Stamps::default());
+    let online = Arc::new(crate::home_facts::OnlineSlot::default());
     let control = Arc::new(Control {
         security: security.clone(),
         token: token_value.clone(),
@@ -160,6 +163,7 @@ async fn serve() -> ExitCode {
         database: crate::db::database_path(),
         accounts: accounts.clone(),
         stamps: stamps.clone(),
+        online: online.clone(),
     });
     tokio::spawn(sockets.control.serve(control));
     // The schema before Node starts (schema.rs); then the gate reads the saved settings.
@@ -198,6 +202,7 @@ async fn serve() -> ExitCode {
         google: crate::google::GoogleKeys::default(),
         catalog: Arc::new(Catalog::new(crate::db::database_path())),
         discover: Arc::new(Discover::default()),
+        online,
     });
     follow_catalog(
         state.catalog.clone(),
@@ -977,6 +982,10 @@ async fn answer_here(
         .as_ref()
         .map(|(asked, ..)| (asked.kept(), asked.personal()));
     let discover = state.discover.clone();
+    let online = state.online.get();
+    let home_version = made_at
+        .for_viewer(signed_in_as.map(|id| id.to_string()).as_deref())
+        .home_version;
     // The version that would make the answer permanent (None when it cannot be).
     let pinned_at = all_page
         .as_ref()
@@ -1042,6 +1051,8 @@ async fn answer_here(
                 logos,
                 live,
                 user: signed_in_as?,
+                home_version: home_version.as_deref(),
+                online,
                 now_ms,
             };
             let (outcome, current) = discover.answer(&catalog, asked, &ctx)?;
@@ -1153,25 +1164,35 @@ async fn answer_here(
             .find(|(p, _)| *p == parts.uri.path())
             .map(|(_, n)| *n),
     };
+    // For a year only when the version did not move while the answer was made. The viewer's own
+    // rows are kept by their Home version.
+    let personal = matches!(kept, Some((_, true)));
+    let before = made_at.for_viewer(viewer.as_deref());
+    let version = |s: &crate::api::Stamp| {
+        if personal {
+            s.home_version.clone()
+        } else {
+            s.catalog_version.clone()
+        }
+    };
+    let now = stamp.as_ref().and_then(version);
+    let year = now.is_some()
+        && now == version(&before)
+        && now == pinned_at
+        && current.load(std::sync::atomic::Ordering::Relaxed);
+    if outcome.status == StatusCode::OK
+        && matches!(kept, Some((crate::discover_route::Kept::Tagged, _)))
+    {
+        return Some(crate::api::tagged(
+            &asked,
+            stamp.as_ref(),
+            outcome.json,
+            year,
+        ));
+    }
     Some(match max_age {
         Some(max_age) if outcome.status == StatusCode::OK => {
-            // For a year only when the version did not move while the answer was made. The
-            // viewer's own rows are kept by their Home version.
-            let personal = matches!(kept, Some((_, true)));
-            let before = made_at.for_viewer(viewer.as_deref());
-            let version = |s: &crate::api::Stamp| {
-                if personal {
-                    s.home_version.clone()
-                } else {
-                    s.catalog_version.clone()
-                }
-            };
-            let now = stamp.as_ref().and_then(version);
-            let keep = if now.is_some()
-                && now == version(&before)
-                && now == pinned_at
-                && current.load(std::sync::atomic::Ordering::Relaxed)
-            {
+            let keep = if year {
                 crate::api::Keep::Year
             } else {
                 crate::api::Keep::Seconds(max_age)

@@ -65,13 +65,13 @@ pub struct Browse<'a> {
 }
 
 /// Strings in one buffer.
-struct Strings {
-    buf: String,
-    off: Vec<u32>,
+pub(crate) struct Strings {
+    pub(crate) buf: String,
+    pub(crate) off: Vec<u32>,
 }
 
 impl Strings {
-    fn new() -> Strings {
+    pub(crate) fn new() -> Strings {
         Strings {
             buf: String::new(),
             off: vec![0],
@@ -79,42 +79,42 @@ impl Strings {
     }
 
     /// The new item's number.
-    fn push(&mut self, s: &str) -> Option<u32> {
+    pub(crate) fn push(&mut self, s: &str) -> Option<u32> {
         let n = u32::try_from(self.off.len() - 1).ok()?;
         self.buf.push_str(s);
         self.off.push(u32::try_from(self.buf.len()).ok()?);
         Some(n)
     }
 
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.off.len() - 1
     }
 
-    fn get(&self, i: usize) -> &str {
+    pub(crate) fn get(&self, i: usize) -> &str {
         &self.buf[self.off[i] as usize..self.off[i + 1] as usize]
     }
 
-    fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         self.buf.capacity() + self.off.capacity() * 4
     }
 }
 
 /// Strings found by binary search over a permutation sorted by their bytes (ties: the later item
 /// last, so `find` gives what a Map's last `set` leaves).
-struct Sorted {
-    strings: Strings,
-    order: Vec<u32>,
+pub(crate) struct Sorted {
+    pub(crate) strings: Strings,
+    pub(crate) order: Vec<u32>,
 }
 
 impl Sorted {
-    fn new() -> Sorted {
+    pub(crate) fn new() -> Sorted {
         Sorted {
             strings: Strings::new(),
             order: Vec::new(),
         }
     }
 
-    fn sort(&mut self) {
+    pub(crate) fn sort(&mut self) {
         let s = &self.strings;
         let mut order: Vec<u32> = (0..s.len() as u32).collect();
         order.sort_unstable_by(|&a, &b| {
@@ -125,7 +125,7 @@ impl Sorted {
         self.order = order;
     }
 
-    fn find(&self, key: &str) -> Option<u32> {
+    pub(crate) fn find(&self, key: &str) -> Option<u32> {
         let p = self
             .order
             .partition_point(|&i| self.strings.get(i as usize) <= key);
@@ -133,7 +133,7 @@ impl Sorted {
         (self.strings.get(i as usize) == key).then_some(i)
     }
 
-    fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         self.strings.bytes() + self.order.capacity() * 4
     }
 }
@@ -893,6 +893,33 @@ impl crate::similar::Ranks for DiscoverIndex {
     fn genres(&self) -> Vec<&str> {
         let genres = self.tag(TagKind::Genre);
         genres.names.iter().map(String::as_str).collect()
+    }
+}
+
+/// What Home reads of the index (content/home.ts: `idx.type`, `idx.lang`, `idx.langs`, `genresAt`).
+impl DiscoverIndex {
+    /// The type code at a rank: 1 movie, 2 series, 0 other.
+    pub fn type_at(&self, rank: u32) -> u8 {
+        self.kind[rank as usize]
+    }
+
+    /// The index into `lang_name` of the title's original language; None when it has none.
+    pub fn lang_at(&self, rank: u32) -> Option<u16> {
+        Some(self.lang[rank as usize]).filter(|&l| l != NO_LANG)
+    }
+
+    /// A language of `lang_at`.
+    pub fn lang_name(&self, lang: u16) -> &str {
+        self.langs.get(usize::from(lang)).map_or("", String::as_str)
+    }
+
+    /// The genres of a rank, in the order the index holds them (home.ts `genresAt`).
+    pub fn genres_at(&self, rank: u32) -> Vec<&str> {
+        let genres = self.tag(TagKind::Genre);
+        (0..genres.names.len())
+            .filter(|&i| genres.list(i).binary_search(&rank).is_ok())
+            .map(|i| genres.names[i].as_str())
+            .collect()
     }
 }
 

@@ -196,6 +196,103 @@ pub(crate) fn sequelize_ms(text: &str) -> Option<i64> {
     Some(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + milli)
 }
 
+/// One user_progress row read from the columns (mediaId, progress, completed, meta, updatedAt)
+/// starting at `first`.
+fn progress_row(row: &rusqlite::Row<'_>, first: usize) -> Option<ProgressRow> {
+    let ValueRef::Text(id) = row.get_ref(first).ok()? else {
+        return None;
+    };
+    let progress = match row.get_ref(first + 1).ok()? {
+        ValueRef::Null => None,
+        ValueRef::Real(f) => Some(f),
+        ValueRef::Integer(n) => Some(n as f64),
+        _ => return None,
+    };
+    let completed = match row.get_ref(first + 2).ok()? {
+        ValueRef::Null | ValueRef::Integer(0) => false,
+        ValueRef::Integer(1) => true,
+        _ => return None,
+    };
+    let meta = match row.get_ref(first + 3).ok()? {
+        ValueRef::Null => None,
+        ValueRef::Text(t) => Some(std::str::from_utf8(t).ok()?.to_string()),
+        _ => return None,
+    };
+    let ValueRef::Text(at) = row.get_ref(first + 4).ok()? else {
+        return None;
+    };
+    Some(ProgressRow {
+        media_id: std::str::from_utf8(id).ok()?.to_string(),
+        progress,
+        completed,
+        updated_ms: sequelize_ms(std::str::from_utf8(at).ok()?)?,
+        meta,
+    })
+}
+
+/// Sequelize's text for a time in ms since the epoch (`2026-12-22 10:00:00.000 +00:00`).
+pub(crate) fn sequelize_text(ms: i64) -> String {
+    let days = ms.div_euclid(86_400_000);
+    let rest = ms.rem_euclid(86_400_000);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}.{:03} +00:00",
+        rest / 3_600_000,
+        rest / 60_000 % 60,
+        rest / 1000 % 60,
+        rest % 1000
+    )
+}
+
+/// The rows of every OTHER viewer (a user and profile pair) updated at or after `since_ms`, for
+/// "Popular on this server" (home.ts: allViewerRows, the last 30 days). A viewer with none of
+/// these rows is left out, as one with no rows at all is. None: left to Node, also when a stored
+/// time is not in Sequelize's form (the SQL compares the text, which orders as time only then).
+pub fn others_since(
+    conn: &Connection,
+    user: i64,
+    profile: i64,
+    since_ms: i64,
+) -> Option<Vec<(i64, i64, ProgressRow)>> {
+    let odd: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM user_progress WHERE updatedAt NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9] +00:00'",
+            [],
+            |r| r.get(0),
+        )
+        .ok()?;
+    if odd > 0 {
+        return None;
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT userId, profileId, mediaId, progress, completed, meta, updatedAt FROM user_progress \
+             WHERE updatedAt >= ?1 AND NOT (userId = ?2 AND profileId = ?3)",
+        )
+        .ok()?;
+    let mut rows = stmt
+        .query(rusqlite::params![sequelize_text(since_ms), user, profile])
+        .ok()?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().ok()? {
+        let (ValueRef::Integer(u), ValueRef::Integer(p)) =
+            (row.get_ref(0).ok()?, row.get_ref(1).ok()?)
+        else {
+            return None;
+        };
+        out.push((u, p, progress_row(row, 2)?));
+    }
+    Some(out)
+}
+
 /// viewers.ts recentProgress(user, profile, limit): the viewer's rows, newest `updatedAt`
 /// first. None: left to Node.
 pub fn recent_progress(
@@ -213,35 +310,7 @@ pub fn recent_progress(
     let mut rows = stmt.query([user, profile]).ok()?;
     let mut out = Vec::new();
     while let Some(row) = rows.next().ok()? {
-        let ValueRef::Text(id) = row.get_ref(0).ok()? else {
-            return None;
-        };
-        let progress = match row.get_ref(1).ok()? {
-            ValueRef::Null => None,
-            ValueRef::Real(f) => Some(f),
-            ValueRef::Integer(n) => Some(n as f64),
-            _ => return None,
-        };
-        let completed = match row.get_ref(2).ok()? {
-            ValueRef::Null | ValueRef::Integer(0) => false,
-            ValueRef::Integer(1) => true,
-            _ => return None,
-        };
-        let meta = match row.get_ref(3).ok()? {
-            ValueRef::Null => None,
-            ValueRef::Text(t) => Some(std::str::from_utf8(t).ok()?.to_string()),
-            _ => return None,
-        };
-        let ValueRef::Text(at) = row.get_ref(4).ok()? else {
-            return None;
-        };
-        out.push(ProgressRow {
-            media_id: std::str::from_utf8(id).ok()?.to_string(),
-            progress,
-            completed,
-            updated_ms: sequelize_ms(std::str::from_utf8(at).ok()?)?,
-            meta,
-        });
+        out.push(progress_row(row, 0)?);
     }
     // progressRows' byte order, then the stable newest-first sort.
     out.sort_by(|a, b| a.media_id.as_bytes().cmp(b.media_id.as_bytes()));

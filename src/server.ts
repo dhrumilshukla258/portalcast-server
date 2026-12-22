@@ -27,6 +27,7 @@ import "dotenv/config";
 import { clientIp, isSecureRequest } from "./infra/clientIp";
 import { behindFrontDoor, followFrontDoorLog, frontDoorCall, frontDoorGate, registerFrontDoor, stopWithFrontDoor } from "./infra/frontDoor";
 import { startAnswerStamp } from "./infra/answerStamp";
+import { startHomeOnline } from "./infra/homeOnline";
 import { suspiciousRequestReason } from "./infra/requestHygiene";
 import { recordFromRequest, isBanned, purgeOld as purgeOldSecurityEvents } from "./services/SecurityEvents";
 import { purgeRefreshTokens } from "./services/RefreshTokens";
@@ -406,6 +407,7 @@ const init = async () => {
   if (behindFrontDoor) followFrontDoorLog((line) => logger.info(line));
   // What every /api answer carries, for the answers the front door makes itself.
   startAnswerStamp();
+  startHomeOnline();
   startJobs();
   startPortalHealth();
 

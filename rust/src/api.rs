@@ -290,6 +290,83 @@ pub fn cached(asked: &Asked, stamp: Option<&Stamp>, json: String, keep: Keep) ->
     response
 }
 
+/// A 200 JSON answer whose route sets its own ETag (Home), as hapi sends it
+/// (rust/tests/cases/own-etag.json): a strong tag of the body with the encoding in it, and a 304
+/// for an If-None-Match that names it with any encoding, or weakly without one.
+pub fn tagged(asked: &Asked, stamp: Option<&Stamp>, json: String, year: bool) -> Response<Body> {
+    use sha1::{Digest, Sha1};
+    let base = crate::secret::b64url(&Sha1::digest(json.as_bytes()))[..22].to_string();
+    let header_text = |name| asked.headers.get(name).and_then(|v| v.to_str().ok());
+    let mut matched = None;
+    for tag in header_text(header::IF_NONE_MATCH)
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+    {
+        let strong = ["", "-gzip", "-deflate"]
+            .iter()
+            .any(|e| tag == format!("\"{base}{e}\""));
+        if strong || tag == format!("W/\"{base}\"") {
+            matched = Some(if strong { "" } else { "W/" });
+            break;
+        }
+    }
+    let mut response = answer(asked, stamp, StatusCode::OK, json);
+    let encoding = if matched.is_some() {
+        // hapi names the encoding it would have used, whatever the body's size.
+        accept_encoding(header_text(header::ACCEPT_ENCODING)).unwrap_or(Encoding::Identity)
+    } else {
+        match response.headers().get(header::CONTENT_ENCODING) {
+            Some(v) if v == "gzip" => Encoding::Gzip,
+            Some(_) => Encoding::Deflate,
+            None => Encoding::Identity,
+        }
+    };
+    let suffix = match encoding {
+        Encoding::Identity => String::new(),
+        e => format!("-{}", e.name()),
+    };
+    let h = response.headers_mut();
+    let mut vary = h
+        .get(header::VARY)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("origin")
+        .to_string();
+    if matched.is_some() {
+        for name in [
+            header::CONTENT_LENGTH,
+            header::CONTENT_ENCODING,
+            header::ACCEPT_RANGES,
+        ] {
+            h.remove(name);
+        }
+        vary = "origin,accept-encoding".into();
+    }
+    if year {
+        vary = format!("Authorization,{vary}");
+        h.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, max-age=31536000, immutable"),
+        );
+    }
+    for (name, value) in [
+        (header::VARY, vary),
+        (
+            header::ETAG,
+            format!("{}\"{base}{suffix}\"", matched.unwrap_or("")),
+        ),
+    ] {
+        if let Ok(v) = HeaderValue::from_str(&value) {
+            h.insert(name, v);
+        }
+    }
+    if matched.is_some() {
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+        *response.body_mut() = body::empty();
+    }
+    response
+}
+
 /// An object written as JSON.stringify writes it: fields in this order, `None` left out (an
 /// undefined property).
 pub fn object(fields: &[(&str, Option<serde_json::Value>)]) -> String {
@@ -372,13 +449,11 @@ mod tests {
         }
     }
 
-    /// Every case in rust/tests/cases/http-caching.json (Node's httpCaching.ts on hapi).
-    #[test]
-    fn cached_answers_match_node() {
+    /// Every case of a recording from hapi, against what `make` answers.
+    fn replay(file: &str, make: impl Fn(&Asked, &Stamp, &serde_json::Value) -> Response<Body>) {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
         let data: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("http-caching.json")).unwrap())
-                .unwrap();
+            serde_json::from_str(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
         let stamp = Stamp {
             iptv: "online".into(),
             ..Default::default()
@@ -398,15 +473,9 @@ mod tests {
                 headers: &headers,
                 secure: false,
             };
-            let max_age = data["maxAge"].as_u64().unwrap() as u32;
-            let got = cached(
-                &asked,
-                Some(&stamp),
-                case["json"].as_str().unwrap().to_string(),
-                Keep::Seconds(max_age),
-            );
+            let got = make(&asked, &stamp, case);
             assert_eq!(
-                got.status().as_u16() as u64,
+                u64::from(got.status().as_u16()),
                 want["status"].as_u64().unwrap(),
                 "{name}"
             );
@@ -433,21 +502,37 @@ mod tests {
                 want_headers.insert(k.as_str().unwrap().into(), "online".into());
             }
             assert_eq!(got_headers, want_headers, "{name}");
-            let body = got.into_body();
-            let bytes = body_bytes(body);
-            let text = match encoding_of(&want_headers) {
-                Some("gzip") => {
-                    use std::io::Read;
-                    let mut out = String::new();
-                    flate2::read::GzDecoder::new(&bytes[..])
-                        .read_to_string(&mut out)
-                        .unwrap();
-                    out
+            let bytes = body_bytes(got.into_body());
+            let mut text = String::new();
+            use std::io::Read;
+            match encoding_of(&want_headers) {
+                Some("gzip") => flate2::read::GzDecoder::new(&bytes[..]).read_to_string(&mut text),
+                Some("deflate") => {
+                    flate2::read::ZlibDecoder::new(&bytes[..]).read_to_string(&mut text)
                 }
-                _ => String::from_utf8(bytes).unwrap(),
-            };
+                _ => (&bytes[..]).read_to_string(&mut text),
+            }
+            .unwrap();
             assert_eq!(text, want["body"].as_str().unwrap(), "{name}");
         }
+    }
+
+    /// Node's httpCaching.ts on hapi.
+    #[test]
+    fn cached_answers_match_node() {
+        replay("http-caching.json", |asked, stamp, case| {
+            let json = case["json"].as_str().unwrap().to_string();
+            cached(asked, Some(stamp), json, Keep::Seconds(600))
+        });
+    }
+
+    /// A route that sets its own ETag.
+    #[test]
+    fn tagged_answers_match_node() {
+        replay("own-etag.json", |asked, stamp, case| {
+            let json = case["json"].as_str().unwrap().to_string();
+            tagged(asked, Some(stamp), json, case["year"].as_bool().unwrap())
+        });
     }
 
     fn encoding_of(headers: &std::collections::BTreeMap<String, String>) -> Option<&str> {

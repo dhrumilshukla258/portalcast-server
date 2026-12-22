@@ -42,13 +42,18 @@ const LANGUAGE_COUNTRY: Record<string, string> = {
   el: "GR", cs: "CZ", hu: "HU", ro: "RO", uk: "UA", ru: "RU", fa: "IR", ar: "EG", ms: "MY",
 };
 
+/** The server's default chart country (the chartCountry setting, "US" unless set), upper case. */
+export function chartFallbackCountry(): string {
+  return String(setting<string>("chartCountry") || "US").toUpperCase();
+}
+
 /**
  * The viewer's chart countries from the languages they watch (weights): each language votes
  * for its country (others for the server's default); the top one, and a second one when it has
  * at least a quarter of the weight (a viewer of English and Hindi gets the US and India).
  */
 export function viewerCountries(langWeights: { code: string; weight: number }[]): string[] {
-  const fallback = String(setting<string>("chartCountry") || "US").toUpperCase();
+  const fallback = chartFallbackCountry();
   const votes = new Map<string, number>();
   let total = 0;
   for (const { code, weight } of langWeights) {
@@ -108,6 +113,10 @@ export async function loadNetflix(): Promise<NetflixWeek | null> {
   return out.size ? out : null;
 }
 
+function netflixChart(country: string, titles: { kind: "movie" | "series"; name: string }[]): ChartList {
+  return { key: `netflix:${country}`, title: `On Netflix's Top 10 in ${countryName(country)}`, names: titles };
+}
+
 function netflixWeek(): NetflixWeek | null {
   if (Date.now() - netflix.at >= NETFLIX_TTL && !netflix.loading) {
     netflix.loading = loadNetflix()
@@ -122,6 +131,8 @@ function netflixWeek(): NetflixWeek | null {
 
 interface TmdbLists { at: number; lists: ChartList[] | null; loading: Promise<void> | null }
 const tmdbByCountry = new Map<string, TmdbLists>();
+/** When a Home build last asked for each country's charts (a country nobody asks for is dropped). */
+const askedAt = new Map<string, number>();
 let onAir: { at: number; list: ChartList | null; loading: Promise<void> | null } = { at: 0, list: null, loading: null };
 
 async function loadCountryLists(country: string): Promise<ChartList[]> {
@@ -173,8 +184,9 @@ export function chartsFor(countries: string[]): ChartList[] {
   const out: ChartList[] = [];
   const nf = netflixWeek();
   for (const c of countries) {
+    askedAt.set(c, Date.now());
     const titles = nf?.get(c);
-    if (titles?.length) out.push({ key: `netflix:${c}`, title: `On Netflix's Top 10 in ${countryName(c)}`, names: titles });
+    if (titles?.length) out.push(netflixChart(c, titles));
     out.push(...countryLists(c));
   }
   const air = onAirList();
@@ -185,4 +197,101 @@ export function chartsFor(countries: string[]): ChartList[] {
 /** Changes whenever a list arrives, so Home rows built before it are rebuilt. */
 export function chartsStamp(): string {
   return `${netflix.value ? netflix.at : 0}.${[...tmdbByCountry.values()].map((e) => (e.lists ? e.at : 0)).join(".")}.${onAir.list ? onAir.at : 0}`;
+}
+
+/**
+ * Fetch one source again now, before its TTL runs out (infra/homeOnline.ts). True when it
+ * answered; on a failure the old lists stay and the fetch time is not moved. False without a
+ * wait when that source is already being fetched.
+ */
+export async function refreshNetflix(): Promise<boolean> {
+  if (netflix.loading) return false;
+  const at = netflix.at;
+  try {
+    const p = loadNetflix();
+    netflix.loading = p.then(() => {}, () => {});
+    const v = await p;
+    if (!v) throw new Error("empty");
+    netflix.value = v;
+    netflix.at = Date.now();
+    return true;
+  } catch (e: any) {
+    netflix.at = at;
+    logger.warn(`[home] Netflix Top 10 not refreshed: ${e?.message ?? e}`);
+    return false;
+  } finally {
+    netflix.loading = null;
+  }
+}
+
+export async function refreshCountry(country: string): Promise<boolean> {
+  const entry = tmdbByCountry.get(country);
+  if (!entry || entry.loading) return false;
+  const at = entry.at;
+  try {
+    const p = loadCountryLists(country);
+    entry.loading = p.then(() => {}, () => {});
+    const lists = await p;
+    if (!lists.length) throw new Error("no lists");
+    entry.lists = lists;
+    entry.at = Date.now();
+    return true;
+  } catch (e: any) {
+    entry.at = at;
+    logger.warn(`[home] TMDB lists for ${country} not refreshed: ${e?.message ?? e}`);
+    return false;
+  } finally {
+    entry.loading = null;
+  }
+}
+
+export async function refreshOnAir(): Promise<boolean> {
+  if (onAir.loading) return false;
+  const at = onAir.at;
+  try {
+    const p = fetchOnTheAirIds();
+    onAir.loading = p.then(() => {}, () => {});
+    const ids = await p;
+    if (!ids?.length) throw new Error("no list");
+    onAir.list = { key: "onair", title: "New episodes this week", tmdb: ids.map((id) => ({ kind: "series" as const, id })) };
+    onAir.at = Date.now();
+    return true;
+  } catch (e: any) {
+    onAir.at = at;
+    logger.warn(`[home] on-air list not refreshed: ${e?.message ?? e}`);
+    return false;
+  } finally {
+    onAir.loading = null;
+  }
+}
+
+/** When a Home build last asked for each loaded country, and forgetting one nobody asks for. */
+export function countriesAsked(): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const c of tmdbByCountry.keys()) out[c] = askedAt.get(c) ?? 0;
+  return out;
+}
+export function dropCountry(country: string): void {
+  if (tmdbByCountry.get(country)?.loading) return;
+  tmdbByCountry.delete(country);
+  askedAt.delete(country);
+}
+
+export const NETFLIX_TTL_MS = NETFLIX_TTL;
+export const TMDB_TTL_MS = TMDB_TTL;
+
+/**
+ * What the lists are now, for the Rust front door (infra/homeOnline.ts): when each source was
+ * last fetched (0: not yet) and what it holds. Reads state only; never starts a fetch.
+ */
+export function chartsState(): {
+  netflix: { at: number; lists: Record<string, ChartList> };
+  countries: Record<string, { at: number; lists: ChartList[] }>;
+  onAir: { at: number; list: ChartList | null };
+} {
+  const lists: Record<string, ChartList> = {};
+  for (const [country, titles] of netflix.value ?? []) if (titles.length) lists[country] = netflixChart(country, titles);
+  const countries: Record<string, { at: number; lists: ChartList[] }> = {};
+  for (const [country, e] of tmdbByCountry) if (e.at > 0) countries[country] = { at: e.at, lists: e.lists ?? [] };
+  return { netflix: { at: netflix.at, lists }, countries, onAir: { at: onAir.at, list: onAir.list } };
 }

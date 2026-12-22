@@ -192,7 +192,7 @@ let chartsCache: { gen: number; value: Promise<Charts> } | null = null;
  * titles (50k votes for movies, 20k for series), TMDB's when too few have one. Representative
  * titles only (one card per title).
  */
-function charts(): Promise<Charts> {
+export function charts(): Promise<Charts> {
   if (chartsCache && chartsCache.gen === catalogGen) return chartsCache.value;
   const value = (async () => {
     // Every copy with a TMDB id, folded per title (type + TMDB id): versions of one title can
