@@ -199,7 +199,7 @@ function assertKept(install, id, tmdbId) {
 // ---- three days ----------------------------------------------------------------------------------
 /** `sides`: who keeps the titles on each of three days. Gives the rows after each, and what TMDB was asked on it. */
 async function threeDays(install, sides) {
-  const { start, stop, setUp, api, set, all, title, config, watched, upload, rows, settled, log } = install;
+  const { start, stop, setUp, api, set, sql, all, title, config, watched, upload, rows, settled, log } = install;
   const p = await portal("one", {
     12: [film(506, "Nobody Knows Zorblat"), film(505, "Amber Tide"), film(503, "Copper Moon sürüm"), film(502, "Glass Orchard Tamil"), film(501, "Glass Orchard Hindi 4K")],
     13: [film(510, "Lost Compass yapım"), film(508, "Night Ferry"), film(504, "Slate Harbor")],
@@ -220,8 +220,9 @@ async function threeDays(install, sides) {
   };
   const ran = async (name) => {
     const job = async () => (await api("GET", "/api/admin/jobs")).items.find((one) => one.name === name);
+    const before = (await job())?.lastEnd;
     await api("POST", `/api/admin/jobs/${name}/run`);
-    const done = await until(`the job ${name}`, async () => { const now = await job(); return now?.lastEnd && !now.running && !now.queued ? now : null; });
+    const done = await until(`the job ${name}`, async () => { const now = await job(); return now?.lastEnd && now.lastEnd !== before && !now.running && !now.queued ? now : null; });
     assert.equal(done.lastError ?? null, null, name);
   };
   const isRead = (id) => all("SELECT name FROM local_items WHERE matchedAt IS NOT NULL").some((item) => item.name === id);
@@ -284,6 +285,15 @@ async function threeDays(install, sides) {
   await until("Jellyfin's titles", () => isRead("Harbor Lights") && isRead("Tidewater"));
   await until("the end of the scan", async () => !(await api("GET", "/api/admin/libraries")).scanning);
   for (const name of ["provider-dates", "people"]) await ran(name);
+  if (sides[1] === "rust") {
+    // More than a tenth of these few cast lists are unused: Rust's first run waits a week with them, in case it is the
+    // titles that were lost (people_jobs.rs `decide`). As if that week were over.
+    const waits = config("people_tidy_titles");
+    assert.ok(waits?.refusedAt, "the unused lists wait");
+    waits.refusedAt -= 8 * 86_400_000;
+    sql((db) => db.prepare("UPDATE system_config SET value = ? WHERE key = 'people_tidy_titles'").run(JSON.stringify(waits)));
+    await ran("people");
+  }
   await settled("the second day", () => true);
   await endDay();
 
