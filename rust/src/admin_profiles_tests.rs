@@ -557,7 +557,7 @@ fn odd_requests_are_refused() {
 fn a_start_has_a_profile_and_seals_what_is_open() {
     let world = World::usual();
     world.run("DELETE FROM config_profiles; DELETE FROM system_config;");
-    let config = object(&json!({ "hostname": "h.invalid", "password": "w1" }));
+    let config = object(&json!({ "hostname": "h.invalid", "password": "a word in the open" }));
     let start = || {
         let mut c = world.db.lock().unwrap();
         let tx = c.transaction().unwrap();
@@ -570,7 +570,7 @@ fn a_start_has_a_profile_and_seals_what_is_open() {
     assert_eq!(start(), (false, 0));
     let slots = &world.tables()["system_config"][0]["value"];
     assert_eq!(slots.as_object().unwrap().values().next(), Some(&json!(0)));
-    world.run(r#"UPDATE config_profiles SET config = '{"hostname":"h.invalid","password":"w1"}'"#);
+    world.run(r#"UPDATE config_profiles SET config = '{"hostname":"h.invalid","password":"a word in the open"}'"#);
     assert_eq!(start(), (false, 1));
     let sql = "SELECT config FROM config_profiles";
     let stored: String = world
@@ -579,7 +579,7 @@ fn a_start_has_a_profile_and_seals_what_is_open() {
         .unwrap()
         .query_row(sql, [], |r| r.get(0))
         .unwrap();
-    assert!(!stored.contains("w1"));
+    assert!(!stored.contains("a word in the open"));
 }
 
 #[test]
