@@ -223,8 +223,7 @@ async fn serve() -> ExitCode {
     tell_node(calls.clone(), &stamps);
     let writer =
         crate::viewer_writes::Writer::new(crate::db::database_path(), stamps.counters.clone());
-    let resolver: Arc<crate::upstream::Resolver> = Arc::default();
-    let images = crate::image_relay::Images::new(resolver.clone(), IMAGES_IN_MEMORY);
+    let images = crate::image_relay::Images::new(Arc::default(), IMAGES_IN_MEMORY);
     let events: Arc<crate::stream_events::StreamEvents> = Arc::default();
     {
         let calls = calls.clone();
@@ -237,8 +236,9 @@ async fn serve() -> ExitCode {
         };
         tokio::spawn(crate::stream_events::tell_node(events.clone(), call));
     }
+    // Name lookups of their own: logos on dead hosts must not hold up a stream.
     let relays = (!left_to_node("relays"))
-        .then(|| crate::stream_relay::Relays::new(resolver, !left_to_node("playlists")));
+        .then(|| crate::stream_relay::Relays::new(Arc::default(), !left_to_node("playlists")));
     tell_outbound(calls.clone(), images.clone());
     let state = Arc::new(State {
         upstream,
