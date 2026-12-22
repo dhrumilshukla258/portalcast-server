@@ -1110,7 +1110,9 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         let answer = || answer_here(&parts, &bytes, seen, state, peer, signed_in_as, &wanted);
         let mut answered = answer().await;
         let countries = wanted.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let (None, Some(countries)) = (&answered, countries) {
+        if answered.is_none()
+            && let Some(countries) = countries
+        {
             // Node fetches the lists Home misses; then once more.
             let message = serde_json::json!({ "countries": countries });
             let limit = Duration::from_secs(10);

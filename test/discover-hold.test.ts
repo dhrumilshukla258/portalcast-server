@@ -125,7 +125,7 @@ test("a file Rust cannot open is built again once, not in a loop", async () => {
   const first = built();
   await checkHeldByFront(async () => { throw new Error("no such route"); });
   await checkHeldByFront(async () => null);
-  await checkHeldByFront(async () => ({ ...said(false), file: "snapshot-0.bin" }));
+  await checkHeldByFront(async () => ({ ...said(false), file: `other-${said(false).file}` }));
   await checkHeldByFront(async () => ({ ...said(false), modifiedMs: 1 }));
   assert.equal(built(), first, "no answer, or about another file: nothing");
   await checkHeldByFront(async () => said(false));
