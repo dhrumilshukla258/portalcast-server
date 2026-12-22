@@ -282,7 +282,8 @@ async function main() {
     let token: object | undefined;
     if (minted) {
       const { createdAt, lastSeen, firstIp, attemptId, ...held } = tokens.heldToken(minted)!;
-      token = { ...held, ownAttempt: attemptId === minted };
+      // Half a character in Node's own link (Rust makes none there): the replay could not read it.
+      token = { ...held, resource: (held as any).resource.toWellFormed(), ownAttempt: attemptId === minted };
       // It belongs to the network that uses it first.
       const usable = (ip: string) => tokens.resolveStreamTokenFor({ info: { remoteAddress: ip }, headers: {}, app: {} }, minted) !== null;
       const uses = answered % 2 ? [HOME, AWAY, HOME] : [AWAY, HOME, AWAY];
