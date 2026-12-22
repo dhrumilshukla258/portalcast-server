@@ -362,6 +362,7 @@ fn world(began: u64, row: Option<&str>, knobs: Knobs, says: Says) -> World {
     let memory = Arc::new(TestMemory::default());
     *locked(&memory.session) = row.map(|token| Stored {
         token: token.to_string(),
+        at: began,
         uid: String::new(),
         random: "".into(),
         packs_as_br: false,
@@ -436,7 +437,7 @@ async fn a_portal_is_asked_as_node_asks_it() {
     let all: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let texts = all["texts"].as_array().unwrap();
     let sequences = all["sequences"].as_array().unwrap();
-    assert_eq!(sequences.len(), 330);
+    assert_eq!(sequences.len(), 345);
     // Every sequence that differs, not the first alone.
     let (mut lines, mut failed) = (Vec::new(), 0);
     for sequence in sequences {
@@ -572,6 +573,16 @@ async fn replay(sequence: &Value, texts: &[Value]) -> Vec<String> {
     let row = sequence["row"].as_str();
     let world = world(began, row, knobs_of(&sequence["knobs"]), says);
     let slot = sequence["slot"].as_u64().unwrap_or(0);
+    // What Node had noted beside the token before the restart (gen-provider-stalker.ts `noted`).
+    if let Some(ago) = sequence["noted"]["ago"].as_u64() {
+        let mut session = locked(&world.memory.session);
+        let session = session.as_mut().unwrap();
+        session.at = began - ago;
+        session.uid = "77".into();
+        session.random = "r1".into();
+        let device = sequence["noted"]["device"].as_str();
+        *locked(&world.memory.device) = device.map(String::from);
+    }
     world.goes_to(profile_of(&sequence["profile"], slot));
 
     let steps = sequence["steps"].as_array().unwrap();
@@ -1369,6 +1380,18 @@ async fn no_sign_in_without_its_note() {
     let stalker = started_again(&world);
     assert!(!plays(&world, &stalker, 100).await);
     assert!(world.portal.heard().is_empty());
+}
+
+/// Only names go in the log.
+#[test]
+fn an_answers_values_are_not_logged() {
+    let answer = r#"{"js":{"random":"secret-r","not valid":1},"text":"secret-t"}"#;
+    assert_eq!(fields_of(answer), "{js, text}");
+    let js = member(answer, "js").unwrap();
+    assert_eq!(fields_of(js), "{random, not?valid}");
+    assert_eq!(fields_of("[]"), "a list of 0");
+    assert_eq!(fields_of("null"), "null");
+    assert_eq!(fields_of(r#""secret""#), "a plain value");
 }
 
 /// The end: the sign-in under way is waited for, and nothing new begins. While it is held neither.

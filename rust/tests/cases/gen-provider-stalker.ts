@@ -49,7 +49,7 @@ function usual(over: (a: Asked) => Reply | undefined = () => undefined): Portal 
 }
 
 // ---- sequences -------------------------------------------------------------------------------
-interface Sequence { name: string; profile?: Record<string, unknown>; slot?: number; row?: string; knobs?: Record<string, number>; portal?: Portal; steps: Step[] }
+interface Sequence { name: string; /** What noteSession wrote beside `row`, how long ago. */ noted?: { ago: number; device?: string }; profile?: Record<string, unknown>; slot?: number; row?: string; knobs?: Record<string, number>; portal?: Portal; steps: Step[] }
 const s = (at: number, op: string, args: any = undefined, bg = false): Step => ({ at, op, ...(args === undefined ? {} : { args }), ...(bg ? { bg } : {}) });
 const list = (page: number, more: any = {}) => ({ category: "12", page, ...more });
 const film = (id: number, more: any = {}) => ({ series: "0", id, download: 0, ...more });
@@ -303,6 +303,28 @@ add("forbidden titles in a row: signing in does not help, so ever less often", t
 add("forbidden titles among others: no sign-in", taps(60, 0, 1500), usual((a) => (a.q.action === "create_link" && a.n % 2 ? { status: 403, body: "" } : undefined)), { row: undefined });
 add("the breaker opens while others wait for their turn", Array.from({ length: 12 }, (_, i) => s(0, "movie_link", film(100 + i))), usual((a) => (a.q.action === "create_link" ? { status: 500, body: "" } : undefined)));
 
+// The hour is over, or the server was started again: what is known is renewed, not made anew.
+const HOUR = 3_700_000;
+const NO_TOKEN = j({ js: { msg: "no" }, text: "query counter: 1" });
+const guide = (at: number) => [1, 2, 3].map((id) => s(at, "epg", { id: String(id) }, true));
+add("an hour without use, then the guide", [s(0, "movie_link", film(1)), ...guide(HOUR)], usual(), { row: undefined });
+add("an hour without use, and the renewal is refused", [s(0, "movie_link", film(1)), ...guide(HOUR)], usual((a) => (a.at > 60_000 && a.q.action === "get_profile" && a.as === "first session" ? REFUSED : undefined)), { row: undefined });
+add("an hour without use, and the portal is away", [s(0, "movie_link", film(1)), ...[0, 20, 40, 60, 140].map((n) => s(HOUR + n * 1000, "movie_link", film(2 + n)))], usual((a) => (a.at >= HOUR && a.at < HOUR + 50_000 ? { status: 502, body: "" } : undefined)), { row: undefined });
+add("an hour without use, the renewal refused, and a handshake without a token", [s(0, "movie_link", film(1)), ...[0, 31, 95].map((n) => s(HOUR + n * 1000, "movie_link", film(2 + n)))], usual((a) => (a.at < 60_000 ? undefined : a.q.action === "get_profile" && a.as === "first session" ? REFUSED : a.q.action === "handshake" && a.at < HOUR + 90_000 ? NO_TOKEN : undefined)), { row: undefined });
+add("a handshake without a token twice, then with one", [0, 10, 31, 40, 95, 100].map((n) => s(n * 1000, "movie_link", film(1 + n))), usual(only("handshake", NO_TOKEN, NO_TOKEN, undefined)), { row: undefined });
+add("started again after a day", [s(0, "movie_link", film(1)), ...guide(1000)], usual(), { noted: { ago: 24 * 3600_000 } });
+add("started again after a day, and the portal has forgotten the session", [s(0, "movie_link", film(1)), ...guide(1000)], usual((a) => (a.as === ROW ? REFUSED : undefined)), { noted: { ago: 24 * 3600_000 } });
+add("started again after ten minutes", [s(0, "movie_link", film(1)), s(49 * MIN, "movie_link", film(2)), s(51 * MIN, "movie_link", film(3))], usual(), { noted: { ago: 10 * MIN } });
+add("started again, and the stored session is another device's", [s(0, "movie_link", film(1))], usual(), { noted: { ago: MIN, device: "of another one" } });
+add("an admin's new token, but the handshake gives none: the session there was goes on", [s(0, "movie_link", film(1)), s(1000, "new_token"), s(2000, "movie_link", film(2)), s(40_000, "new_token"), s(41_000, "movie_link", film(3))], usual(only("handshake", NO_TOKEN)), { noted: { ago: MIN } });
+
+const forbidden = (a: Asked) => a.q.action === "create_link" && a.q.cmd?.includes("file_2.");
+add("a dead session answered with a page: given up after three renewals", [s(0, "movie_link", film(1)), ...[0, 180, 360, 540].map((n) => s(HOUR + n * 1000, "movie_link", film(3 + n)))], usual((a) => (a.at > 60_000 && a.q.action === "get_profile" && a.as === "first session" ? HTML : undefined)), { row: undefined });
+add("a session that nobody answers for is not given up", [s(0, "movie_link", film(1)), ...[0, 180, 360, 540, 720].map((n) => s(HOUR + n * 1000, "movie_link", film(3 + n)))], usual((a) => (a.at > 60_000 && a.at < HOUR + 700_000 ? { fail: "ETIMEDOUT" } : undefined)), { row: undefined });
+add("a forbidden title in an older session, and a handshake without a token: the others play on", [s(0, "movie_link", film(1)), s(6 * MIN, "movie_link", film(2)), s(7 * MIN, "movie_link", film(3))], usual((a) => (forbidden(a) ? { status: 403, body: "" } : a.at > 0 && a.q.action === "handshake" ? NO_TOKEN : undefined)), { row: undefined });
+add("a dead session, and a handshake without a token", [s(0, "movie_link", film(1)), s(6 * MIN, "movie_link", film(2)), s(7 * MIN, "movie_link", film(3))], usual((a) => (a.at > 60_000 && a.as === "first session" ? REFUSED : a.at > 0 && a.at < 7 * MIN && a.q.action === "handshake" ? NO_TOKEN : undefined)), { row: undefined });
+add("an older session, a handshake without a token, and no answer about the session", [s(0, "movie_link", film(1)), s(6 * MIN, "movie_link", film(2)), s(7 * MIN, "movie_link", film(3))], usual((a) => (forbidden(a) ? { status: 403, body: "" } : a.at > 60_000 && a.at < 7 * MIN ? (a.q.action === "handshake" ? NO_TOKEN : { status: 502, body: "" }) : undefined)), { row: undefined });
+
 // ---- where Rust does better ------------------------------------------------------------------
 /** One of Node's requests: its place in this sequence, or in another. */
 type Ref = number | [string, number];
@@ -315,7 +337,7 @@ type Asks = [number, Ref, string, { change?: [string, string]; reply?: Ref }?][]
 interface Better { why: string; more?: Record<string, number>; /** So many of Node's requests are as they are. */ first?: number; asks?: Asks; ends?: Record<number, any>; row_after?: string[]; metrics?: any[]; outbound?: Record<string, number>; links?: Record<string, [number, number]>; pace?: any[]; instead?: string }
 const ONE = "first session", TWO = "second session", HAND = "Bearer";
 const NEWEST = "a queued request takes the token when it goes out, so it does not ask with the one refused meanwhile";
-const RENEWS = "the hour over, the session is renewed with one call instead of a new handshake";
+const RENEWS = "the hour is over by then, so the session is renewed";
 const PAGE = "something else than a list is kept for a minute, not for ten or for six hours, so it is asked for once more";
 const DEVICE = "a session belongs to one device: another one's is not tried";
 const HS = "portal stb/handshake", PROFILE = "portal stb/get_profile", LIST = "portal vod/get_ordered_list";
@@ -349,27 +371,6 @@ const better: Record<string, Better> = {
     why: PAGE, asks: [[0, 0, ROW], [1_000_000, 0, ROW, { reply: ["asked for channel_groups 0", 0] }]],
     ends: { 1: { at: 1_000_040, ok: ["asked for channel_groups 0", 0] } }, metrics: [["live", true, null, 2]], outbound: { "portal itv/get_genres": 1 }, more: { get_genres: 1 },
   },
-  "the stored token is an hour old here, then a handshake": {
-    why: RENEWS, asks: [[0, 0, ROW], [3_600_000, RENEWAL, ROW, { reply: ITS_ANSWER }], [3_600_040, 1, ROW, { change: NUMBERED }], [3_600_040, 4, ROW], [3_700_000, 5, ROW]],
-    ends: { 1: { at: 3_600_080 }, 2: { at: 3_600_080 } }, row_after: [ROW], outbound: { [HS]: -1 },
-  },
-  "categories and channels for six hours": {
-    why: RENEWS, asks: [[0, 0, ROW], [0, 1, ROW], [0, 2, ROW], [0, 3, ROW], [21_600_041, RENEWAL, ROW, { reply: ITS_ANSWER }], [21_600_081, 6, ROW], [21_700_000, 7, ROW]],
-    ends: { 5: { at: 21_600_121 } }, row_after: [ROW], outbound: { [HS]: -1 },
-  },
-  "forgotten: the token's hour starts again": {
-    why: RENEWS, asks: [[0, 0, ROW], [5_000_000, 1, ROW], [7_000_000, RENEWAL, ROW, { reply: ITS_ANSWER }], [7_000_040, 4, ROW]],
-    ends: { 3: { at: 7_000_080 } }, row_after: [ROW], outbound: { [HS]: -1 },
-  },
-  "signing in refused, then not: the wait is over": {
-    why: RENEWS, asks: [[0, 0, HAND], [31_000, 1, HAND], [31_040, 2, ONE], [31_080, 3, ONE], [40_000, 4, ONE], [3_700_000, 2, ONE, { change: ["metrics%5Buid%5D=&", "metrics%5Buid%5D=77&"] }], [3_700_040, 7, ONE]],
-    ends: { 3: { at: 3_700_080 } }, row_after: [ONE], outbound: { [HS]: -1 },
-  },
-  "forbidden titles for an hour, then another device takes the session": {
-    why: RENEWS, first: 41,
-    asks: [[3_900_000, 34, "fourth session"], [3_900_040, 43, "fourth session"], [3_931_000, 44, "fourth session"], [3_932_000, 45, "fourth session"], [3_932_040, 46, HAND, { reply: 41 }], [3_932_080, 42, "fifth session"], [3_932_120, 48, "fifth session"]],
-    ends: { 30: { at: 3_900_080 } }, row_after: ["fifth session"], outbound: { [HS]: -1 },
-  },
   "the breaker opens while others wait for their turn": {
     why: "five failures open it, so none of those who wait is sent; Node gives five places on before it counts", first: 5, asks: [],
     ends: Object.fromEntries([5, 6, 7, 8, 9, 10, 11].map((i) => [i, { at: 40, failed: undefined, down: true }])),
@@ -402,8 +403,8 @@ const better: Record<string, Better> = {
     why: "who asked for the old device is not answered by the new one's portal", asks: [[0, 0, HAND], [40, 1, ONE], [65, 2, HAND], [105, 3, TWO], [145, 4, TWO], [260, 6, TWO]],
     ends: { 0: { at: 60, ok: undefined, failed: null }, 2: { at: 185 } }, metrics: TWICE, links: { movie: [2, 0] }, outbound: { "portal vod/create_link": -1 },
   },
-  "an hour away, then 502 for two minutes, then back": { why: RENEWS, instead: "after_an_outage_a_viewer_plays_within_two_minutes" },
-  "an hour away, then a maintenance page for two minutes, then back": { why: RENEWS, instead: "after_an_outage_a_viewer_plays_within_two_minutes" },
+  "an hour away, then 502 for two minutes, then back": { why: "a request is not tried again with a token whose hour ended meanwhile", instead: "after_an_outage_a_viewer_plays_within_two_minutes" },
+  "an hour away, then a maintenance page for two minutes, then back": { why: "a request is not tried again with a token whose hour ended meanwhile", instead: "after_an_outage_a_viewer_plays_within_two_minutes" },
 };
 
 // ---- run -------------------------------------------------------------------------------------
@@ -424,6 +425,8 @@ async function main() {
   const { isProviderDown } = await import("@/streaming/providerDown");
   const { setActiveSlot } = await import("@/config/profileSlots");
   const { Token } = await import("@/models/Token");
+  const { SystemConfig } = await import("@/models/SystemConfig");
+  const { encryptSecret } = await import("@/auth/crypto");
   await import("p-limit");
   countAxios(httpClient);
   const pending = { n: 0 };
@@ -431,6 +434,8 @@ async function main() {
     const real = (Token as any)[name].bind(Token);
     (Token as any)[name] = async (...a: any[]) => { pending.n++; try { return await real(...a); } finally { pending.n--; } };
   }
+  const realFind = (SystemConfig as any).findByPk.bind(SystemConfig);
+  (SystemConfig as any).findByPk = async (...a: any[]) => { pending.n++; try { return await realFind(...a); } finally { pending.n--; } };
   const usualProfile = { ...initialConfig, hostname: "portal.invalid", port: 80, contextPath: "stalker_portal", mac: "00:1A:79:00:00:01", stbType: "MAG254", providerType: "stalker" as const };
   Math.random = () => 0.5;
   const metrics = meter(requestMetrics);
@@ -455,6 +460,12 @@ async function main() {
     setActiveSlot(slot);
     await Token.destroy({ where: {} });
     if (sequence.row) await Token.create({ token: sequence.row, isValid: true });
+    await SystemConfig.destroy({ where: { key: "stalker_session" } });
+    if (sequence.noted) {
+      const device = sequence.noted.device ?? (StalkerAPI.prototype as any).device.call({ getBaseUrl: StalkerAPI.prototype.getBaseUrl });
+      const note = { device, token: sequence.row, uid: "77", random: "r1", br: false, at: begun - sequence.noted.ago };
+      await SystemConfig.upsert({ key: "stalker_session", value: { enc: encryptSecret(JSON.stringify(note)) } });
+    }
     const knobs = { ...usualKnobs, ...sequence.knobs };
     for (const k of knobKeys) await settings.saveSetting(k as any, (knobs as any)[k]);
     // A date in Retry-After was written for START.
@@ -501,7 +512,7 @@ async function main() {
     const rows = (await Token.findAll()).map((t) => t.token);
     const times = linkTimingSummary(clock.now() - begun + 1);
     out.push({
-      name: sequence.name, begun, ...(sequence.profile ? { profile: sequence.profile } : {}), ...(sequence.slot ? { slot: sequence.slot } : {}), row: sequence.row ?? null,
+      name: sequence.name, begun, ...(sequence.profile ? { profile: sequence.profile } : {}), ...(sequence.slot ? { slot: sequence.slot } : {}), row: sequence.row ?? null, ...(sequence.noted ? { noted: sequence.noted } : {}),
       ...(sequence.knobs ? { knobs: sequence.knobs } : {}), steps: sequence.steps, asks, ends, row_after: rows,
       metrics: metrics.told(),
       outbound, links: Object.fromEntries(Object.entries(times).map(([k, v]) => [k, [v.n, v.failed]])), pace: portalPaceState().map((p) => [p.gapMs, p.pausedForMs, p.strikes]),

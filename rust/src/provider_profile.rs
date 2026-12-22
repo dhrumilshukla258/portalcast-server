@@ -258,6 +258,8 @@ fn stored(conn: &Connection, key: &str) -> rusqlite::Result<Value> {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Stored {
     pub token: String,
+    /// When the portal last said that it is good; the wall clock's.
+    pub at: u64,
     /// The device's number at the portal, and what the handshake gave besides the token.
     pub uid: String,
     pub random: Param,
@@ -369,7 +371,7 @@ impl Kept {
             };
             let beside = json!({
                 "device": device, "token": session.token, "uid": session.uid, "random": random,
-                "br": session.packs_as_br,
+                "br": session.packs_as_br, "at": session.at,
             });
             let closed = crate::crypto::encrypt(&self.key, &beside.to_string());
             put(SESSION, &json!({ "enc": closed }))?;
@@ -484,8 +486,15 @@ impl Kept {
         };
         let beside = self.opened(&conn, SESSION)?;
         if beside["device"] == device && beside["token"] == token.as_str() {
+            // A version that did not note the time: the row has it.
+            let at = beside["at"].as_u64().or_else(|| {
+                let row = "SELECT updatedAt FROM system_config WHERE key = ?1";
+                let text = conn.query_row(row, [SESSION], |row| row.get::<_, String>(0));
+                crate::time::parse_sequelize_date(&text.ok()?)
+            });
             return Ok(Some(Stored {
                 token,
+                at: at.unwrap_or_default(),
                 uid: beside["uid"].as_str().unwrap_or_default().to_string(),
                 random: random_of(&beside["random"]),
                 packs_as_br: beside["br"] == true,
@@ -717,6 +726,7 @@ mod tests {
         let (first, file) = kept();
         let session = Stored {
             token: "of rust".into(),
+            at: 1_800_000_000_000,
             uid: "77".into(),
             random: "r1".into(),
             packs_as_br: true,

@@ -10,6 +10,9 @@
 //!   failed one there is a pause for all (provider_brake.rs). An admin's action ends one that is under
 //!   way; the next starts only when it has ended. That one begins is on the disk before the handshake goes
 //!   out (provider_profile.rs `SignInNote`): a server that dies each time does not sign in each time.
+//! - **An hour without use is no reason for a handshake.** The last token is renewed, after a restart too;
+//!   only when the portal refuses it is a new session made. While the portal is away nothing is asked with a
+//!   token whose hour is over.
 //! - **A refused question is not a dead session.** In a new session one question that is refused never
 //!   signs in, however often it is asked; two different ones with no answer between do.
 //! - **Equal questions at the same moment are one request** (lists and play links), on a task of its own:
@@ -23,7 +26,6 @@
 //! provider_stalker_tests.rs has a test):
 //! - a request takes the session's token when it goes out, at every try, and waits for a sign-in that is
 //!   under way then. Node takes it before the request queues;
-//! - the hour of a token over, it is renewed with one call; Node makes a new session each hour;
 //! - only a list is kept for long, and only an answer counts as one: a maintenance page is asked for again
 //!   after a minute, and does not say that the portal is well;
 //! - another device's session is not tried (Node sends it once, and is refused), an edit of the profile
@@ -48,7 +50,7 @@ use crate::provider_counts::{Counts, category_of};
 use crate::provider_door::{self, Op, ProviderDoor};
 use crate::provider_downloads::{Device, address_in};
 use crate::provider_ids::{portal_id, scoped_answer};
-use crate::provider_json::{is_list, is_truthy, member, plain_text};
+use crate::provider_json::{entries, is_list, is_truthy, member, members, plain_text};
 use crate::provider_pace::{Breaker, Clock, Knobs, KnobsNow, Later, Paces, Turns, Way, locked};
 use crate::provider_profile::{Kind, Memory, Profile, SignInNote, Stored, Unfinished};
 use crate::provider_wire::{Param, Trouble, Wire, WireAsk, codings, header_text, query};
@@ -82,6 +84,9 @@ const TAKEN_AGAIN_MS: u64 = 30 * 1000;
 const TAKEN_AGAIN_LONGEST_MS: u64 = 30 * 60 * 1000;
 /// A handshake's token whose profile call did not get through is used for the next try this long.
 const UNFINISHED_MS: u64 = 60 * 60 * 1000;
+/// Some portals say no to a dead token with a page. So many answers in a row that are neither yes nor no,
+/// when a token whose hour is over is renewed, and it counts as refused.
+const UNCLEAR_ANSWERS: u32 = 3;
 const LINK_TRIES: u32 = 10;
 const LINK_PAUSE_MS: u64 = 1000;
 /// After a network failure: this, then twice as long each time.
@@ -376,6 +381,13 @@ struct Kept {
 
 struct State {
     token: Option<Token>,
+    /// The last token the portal took and has not refused since. An admin's new token leaves it: when the
+    /// handshake brings none, it goes on.
+    known: Option<String>,
+    /// Answers in a row to its renewal that were neither yes nor no.
+    unclear_answers: u32,
+    /// The next sign-in is a handshake in any case.
+    wants_new: bool,
     /// What the handshake gave besides the token: a value the profile call sends back.
     random: Param,
     /// The device's number at the portal, from its profile.
@@ -418,6 +430,9 @@ impl State {
     fn new() -> State {
         State {
             token: None,
+            known: None,
+            unclear_answers: 0,
+            wants_new: false,
             random: "".into(),
             uid: String::new(),
             session: 0,
@@ -454,14 +469,16 @@ impl State {
 
     /// The token, unless its hour is over.
     fn good_token(&self, now: u64) -> Option<String> {
-        let good = self.token.as_ref().filter(|token| token.until > now);
+        let good = self.token.as_ref().filter(|token| token.until >= now);
         good.map(|token| token.text.clone())
     }
 
     /// The session as it is kept over a restart.
-    fn stored(&self) -> Option<Stored> {
+    fn stored(&self, now: u64, wall: u64) -> Option<Stored> {
+        let token = self.token.as_ref()?;
         Some(Stored {
-            token: self.token_text()?,
+            token: token.text.clone(),
+            at: (wall + token.until).saturating_sub(now + TOKEN_MS),
             uid: self.uid.clone(),
             random: self.random.clone(),
             packs_as_br: self.packs_as_br,
@@ -492,6 +509,7 @@ impl State {
     /// does so for nobody any more.
     fn start_over(&mut self) {
         self.generation += 1;
+        self.wants_new = false;
         if let Some(told) = under_way(self.sign_in.as_ref()) {
             self.superseded = Some(told);
         }
@@ -692,7 +710,17 @@ impl Session {
         state.is_noted = note != SignInNote::default();
         state.brake = Brake::from_kept(note.brake, now, wall);
         if let Some(kept) = parts.memory.session(&device) {
-            state.set_token(kept.token, parts.clock.now());
+            // Within its hour it is used at once; older, it is renewed before anything is asked.
+            let age = wall.saturating_sub(kept.at);
+            let until = match TOKEN_MS.checked_sub(age) {
+                Some(left) if left > 0 => now + left,
+                _ => now.saturating_sub(1),
+            };
+            state.known = Some(kept.token.clone());
+            state.token = Some(Token {
+                text: kept.token,
+                until,
+            });
             state.uid = kept.uid;
             state.random = kept.random;
             state.packs_as_br = kept.packs_as_br;
@@ -912,7 +940,8 @@ impl Session {
     fn offers_no_br(&self) -> bool {
         let mut state = self.state();
         let was_offered = !std::mem::replace(&mut state.packs_as_br, true);
-        let kept = state.stored().filter(|_| was_offered);
+        let kept = state.stored(self.now(), self.parts.clock.wall());
+        let kept = kept.filter(|_| was_offered);
         drop(state);
         if let Some(kept) = kept
             && !self.closed.load(Ordering::Acquire)
@@ -962,6 +991,7 @@ impl Session {
             let mut state = self.state();
             self.start_over(&mut state);
             state.token = None;
+            state.wants_new = true;
         }
         self.parts.paces.lift(&self.base);
         self.token(true).await
@@ -972,11 +1002,14 @@ impl Session {
         if let Some(told) = under_way(state.sign_in.as_ref()) {
             return Ok(told);
         }
-        let current = state.token_text();
         if let Err(paused) = state.brake.check(self.now()) {
             // One that ends soon still holds.
             return Err(state.good_token(self.now()).ok_or(paused));
         }
+        let current = match std::mem::take(&mut state.wants_new) {
+            true => None,
+            false => state.token_text().or_else(|| state.known.clone()),
+        };
         let (me, generation) = (self.clone(), state.generation);
         let before = state.superseded.take();
         let (told, abort) = shared_until(async move {
@@ -1017,13 +1050,27 @@ impl Session {
             return good().ok_or(quiet);
         }
         if let Some(token) = current {
+            let was_good = good().is_some();
             match self.renew(generation, &token).await {
                 Ok(()) => return self.signed_in(generation, token),
                 Err(Trouble::Switched) => return Err(Trouble::Switched),
                 Err(trouble) if trouble.failure() == Failure::Away => {
                     // The session may be as good as before: it is renewed later, without a new one.
                     let until = self.now() + UNFINISHED_MS;
-                    self.wanted(generation)?.unfinished = Some((token.clone(), until));
+                    {
+                        let mut state = self.wanted(generation)?;
+                        if was_good {
+                            state.unfinished = Some((token.clone(), until));
+                        } else if trouble.was_answered() {
+                            state.unclear_answers += 1;
+                            if state.unclear_answers >= UNCLEAR_ANSWERS {
+                                // The next try is a handshake.
+                                state.token = None;
+                                state.known = None;
+                                state.unfinished = None;
+                            }
+                        }
+                    }
                     self.sign_in_failed(generation, &trouble)?;
                     // But only within its hour: after it nothing is asked until the portal has said yes.
                     return good().ok_or(Trouble::Away);
@@ -1032,6 +1079,7 @@ impl Session {
                     log_trouble("provider_session_not_renewed", &trouble);
                     let mut state = self.wanted(generation)?;
                     state.token = None;
+                    state.known = None;
                     // It may be this one.
                     state.unfinished = None;
                 }
@@ -1040,11 +1088,40 @@ impl Session {
         match self.new_session(generation).await {
             Ok(token) => self.signed_in(generation, token),
             Err(Trouble::Switched) => Err(Trouble::Switched),
+            Err(NO_TOKEN) => {
+                // The session there was, rather than none for everybody.
+                let before = self.renew_before(generation).await?;
+                self.sign_in_failed(generation, &NO_TOKEN)?;
+                before.ok_or(NO_TOKEN)
+            }
             Err(trouble) => {
                 self.sign_in_failed(generation, &trouble)?;
                 // The apps say "not answering" for a portal that is away.
                 let is_away = trouble.failure() == Failure::Away && trouble != Trouble::Quiet;
                 Err(if is_away { Trouble::Away } else { trouble })
+            }
+        }
+    }
+
+    /// The session of before a handshake that brought no token, when the portal still takes it. It may be
+    /// good: the portal never refused it, or only a question in it (a channel the account may not watch).
+    async fn renew_before(self: &Arc<Self>, generation: u64) -> Result<Option<String>, Trouble> {
+        let before = {
+            let state = self.wanted(generation)?;
+            let replaced = state.replaced.as_ref().map(|token| token.text.clone());
+            state.known.clone().or(replaced)
+        };
+        let Some(token) = before else {
+            return Ok(None);
+        };
+        match self.renew(generation, &token).await {
+            Ok(()) => self.signed_in(generation, token).map(Some),
+            Err(Trouble::Switched) => Err(Trouble::Switched),
+            Err(trouble) => {
+                // Without an answer it is asked for again next time, before a handshake.
+                let is_open = trouble.failure() == Failure::Away;
+                self.wanted(generation)?.known = is_open.then_some(token);
+                Ok(None)
             }
         }
     }
@@ -1070,6 +1147,8 @@ impl Session {
         let kept = {
             let mut state = self.wanted(generation)?;
             state.set_token(token.clone(), now);
+            state.known = Some(token.clone());
+            state.unclear_answers = 0;
             state.session += 1;
             state.proven_at = Some(now);
             state.refused_question = None;
@@ -1082,7 +1161,7 @@ impl Session {
             state.is_taken_sign_in = false;
             state.brake.reset();
             self.note_what_is(&mut state);
-            state.stored()
+            state.stored(now, self.parts.clock.wall())
         };
         if let Some(kept) = kept {
             self.parts.memory.keep_session(&self.device, &kept);
@@ -1155,8 +1234,13 @@ impl Session {
         let js = member(&answer, "js").unwrap_or("null");
         let token = member(js, "token")
             .filter(|token| is_truthy(token))
-            .and_then(plain_text)
-            .ok_or(Trouble::SignIn("no token in the portal's answer"))?;
+            .and_then(plain_text);
+        let Some(token) = token else {
+            crate::front::log(serde_json::json!({
+                "event": "provider_handshake_without_token", "answer": fields_of(&answer), "js": fields_of(js),
+            }));
+            return Err(NO_TOKEN);
+        };
         let random = match member(js, "random") {
             None => Param::Undefined,
             Some("null") => Param::Null,
@@ -1296,6 +1380,7 @@ impl Session {
             // Before the session goes: others may still play with it.
             state.brake.check(now)?;
             state.replaced = state.token.take();
+            state.known = None; // refused, at least this question: a handshake comes first
             state.is_taken_sign_in = is_new || taken_again > TAKEN_AGAIN_MS;
             state.is_taken_sign_in
         };
@@ -1860,6 +1945,28 @@ fn answered(json: Arc<str>) -> Answered {
         Some(b'{' | b'[') => Ok(json),
         _ if json.starts_with(REFUSAL) => Err(Trouble::Unauthorized),
         _ => Err(Trouble::NotReady),
+    }
+}
+
+/// A handshake's proper answer that holds no token.
+const NO_TOKEN: Trouble = Trouble::SignIn("no token in the portal's answer");
+
+/// The names of an answer's fields, for the log: never what is in them (stalker.ts fieldsOf).
+fn fields_of(json: &str) -> String {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
+    let shown = |key: std::ops::Range<usize>| -> String {
+        let name = plain_text(&json[key]).unwrap_or_default();
+        let name = name.chars().take(40);
+        name.map(|c| if is_plain(c) { c } else { '?' }).collect()
+    };
+    if let Some(fields) = members(json, 0) {
+        let names = fields.take(20).map(|(key, _)| shown(key));
+        return format!("{{{}}}", names.collect::<Vec<_>>().join(", "));
+    }
+    match entries(json, 0) {
+        Some(list) => format!("a list of {}", list.count()),
+        None if json == "null" => "null".into(),
+        None => "a plain value".into(),
     }
 }
 

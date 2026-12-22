@@ -296,6 +296,15 @@ impl Trouble {
         matches!(self, Trouble::Status(401 | 403) | Trouble::Unauthorized)
     }
 
+    /// The portal was reached and said something, if not what was asked. A 429 says nothing about a token.
+    pub(crate) fn was_answered(&self) -> bool {
+        match self {
+            Trouble::Broken(broken) => broken.status.is_some(),
+            Trouble::Status(_) | Trouble::NotReady => true,
+            _ => false,
+        }
+    }
+
     /// For a failed sign-in: only a real refusal says something about the account.
     pub(crate) fn failure(&self) -> Failure {
         match self {
