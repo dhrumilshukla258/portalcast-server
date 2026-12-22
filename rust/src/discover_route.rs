@@ -17,6 +17,7 @@ use crate::discover_index::{Browse, DiscoverIndex, Facet, TagKind};
 use crate::home::HomeRows;
 use crate::home_facts::{Facts, Online};
 use crate::js_json::JsObject;
+use crate::left_to_node::why;
 use crate::people_search::{Extras, Hit};
 use crate::person::Found;
 use crate::title_clean::Edits;
@@ -500,7 +501,9 @@ impl Discover {
         let version = ctx.home_version?;
         let (index, facts, change) = {
             let held = self.index.read().unwrap_or_else(PoisonError::into_inner);
-            let i = held.as_ref()?;
+            let Some(i) = held.as_ref() else {
+                return why("index_missing");
+            };
             if i.from.profile != Some(profile) || i.from.words.as_ref() != ctx.title_words {
                 return None;
             }
@@ -518,12 +521,17 @@ impl Discover {
         {
             return Some(h.rows.clone());
         }
-        let online = ctx.online.as_ref()?;
+        let Some(online) = ctx.online.as_ref() else {
+            return why("not_ready");
+        };
         let conn = catalog.open().ok()?;
         let tx = conn.unchecked_transaction().ok()?;
-        let rows = Arc::new(crate::home::build(
-            &tx, &index, &facts, online, ctx.user, profile, kind, ctx.now_ms,
-        )?);
+        let rows = Arc::new(
+            crate::home::build(
+                &tx, &index, &facts, online, ctx.user, profile, kind, ctx.now_ms,
+            )
+            .or_else(|| why("online_expired"))?,
+        );
         if homes.len() >= MAX_HOMES {
             homes.clear();
         }
@@ -598,6 +606,12 @@ impl Discover {
                     | What::Similar(_)
                     | What::Recommendations
             );
+            if uses_index && index.is_none() {
+                return why("index_missing");
+            }
+            if from_file && file.is_none() {
+                return why("not_ready");
+            }
             let current = if from_file {
                 latest_change(conn, "'person', 'credits', 'title'")? <= file?.version
             } else {

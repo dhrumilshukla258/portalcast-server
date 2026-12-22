@@ -87,6 +87,7 @@ struct State {
     discover: Arc<Discover>,
     /// The online lists Home uses (home_facts.rs), sent by Node.
     online: Arc<crate::home_facts::OnlineSlot>,
+    counts: Arc<crate::left_to_node::Counts>,
 }
 
 /// Where Node and the control socket listen.
@@ -190,6 +191,8 @@ async fn serve() -> ExitCode {
     };
     log(serde_json::json!({ "event": "front_listening", "port": port }));
 
+    let counts = Arc::new(crate::left_to_node::Counts::default());
+    count_hourly(counts.clone());
     let state = Arc::new(State {
         upstream,
         token: token_value,
@@ -203,6 +206,7 @@ async fn serve() -> ExitCode {
         catalog: Arc::new(Catalog::new(crate::db::database_path())),
         discover: Arc::new(Discover::default()),
         online,
+        counts: counts.clone(),
     });
     follow_catalog(
         state.catalog.clone(),
@@ -218,6 +222,9 @@ async fn serve() -> ExitCode {
         () = shutdown_signal() => ExitCode::SUCCESS,
     };
     drop(pipe);
+    if let Some(event) = counts.take() {
+        log(event);
+    }
     // The last events before stopping.
     let last = security.clone();
     let _ = tokio::task::spawn_blocking(move || last.flush()).await;
@@ -372,6 +379,19 @@ fn follow_catalog(catalog: Arc<Catalog>, discover: Arc<Discover>, stamps: Arc<St
                     log(serde_json::json!({ "event": "catalog_unusable", "error": error }))
                 }
                 _ => {}
+            }
+        }
+    });
+}
+
+/// How often Rust answered and what it left to Node (left_to_node.rs), an hour at a time.
+fn count_hourly(counts: Arc<crate::left_to_node::Counts>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            if let Some(event) = counts.take() {
+                log(event);
             }
         }
     });
@@ -697,8 +717,14 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         matches!(access, Some(Decision::Open))
             && (parts.uri.path() != "/api/auth/device/authorize" || signed_in_as.is_some())
     };
+    let route = crate::left_to_node::route(parts.uri.path(), parts.uri.query());
+    let here = answers_here(&parts, state);
+    // Asked by a viewer the gate let through, in a form this does not read.
+    if let (false, Some(route), Some(Decision::Allowed { .. })) = (here, route, &access) {
+        state.counts.left(route, "shape");
+    }
     if let (true, Some(seen)) = (gate_ok, &seen)
-        && answers_here(&parts, state)
+        && here
     {
         let started = std::time::Instant::now();
         // Its declared length is at most MAX_ANSWERED_BODY, and hyper holds the body to it.
@@ -719,6 +745,9 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 response.status().as_u16(),
                 started.elapsed().as_millis()
             ));
+            if let Some(route) = route {
+                state.counts.answered(route, started.elapsed().as_millis());
+            }
             return response;
         }
         outgoing_body = http_body_util::Full::new(bytes)
@@ -1030,102 +1059,110 @@ async fn answer_here(
     };
     let current = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let is_current = current.clone();
-    let outcome = tokio::task::spawn_blocking(move || {
-        let ctx = crate::auth::Context {
-            secret: &secret,
-            now_ms,
-            ip: &ip,
-        };
-        if let Some((asked, origin, title_words, logos, live)) = &discover_page {
-            if asked.writes() {
-                let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
-                return crate::discover_route::write(&mut conn, asked, signed_in_as?, now_ms);
+    let (outcome, reason) = tokio::task::spawn_blocking(move || {
+        crate::left_to_node::watched(|| {
+            let ctx = crate::auth::Context {
+                secret: &secret,
+                now_ms,
+                ip: &ip,
+            };
+            if let Some((asked, origin, title_words, logos, live)) = &discover_page {
+                if asked.writes() {
+                    let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
+                    return crate::discover_route::write(&mut conn, asked, signed_in_as?, now_ms);
+                }
+                let ctx = crate::discover_route::Ctx {
+                    images: crate::catalog_page::ImageCtx {
+                        origin,
+                        secret: &secret,
+                        image_cache: settings.number("imageCacheGb") > 0.0,
+                    },
+                    title_words: title_words.as_ref(),
+                    logos,
+                    live,
+                    user: signed_in_as?,
+                    home_version: home_version.as_deref(),
+                    online,
+                    now_ms,
+                };
+                let (outcome, current) = discover.answer(&catalog, asked, &ctx)?;
+                is_current.store(current, std::sync::atomic::Ordering::Relaxed);
+                return Some(outcome);
             }
-            let ctx = crate::discover_route::Ctx {
-                images: crate::catalog_page::ImageCtx {
+            if let Some((asked, origin, title_words)) = &all_page {
+                let ctx = crate::catalog_route::Ctx {
                     origin,
                     secret: &secret,
                     image_cache: settings.number("imageCacheGb") > 0.0,
-                },
-                title_words: title_words.as_ref(),
-                logos,
-                live,
-                user: signed_in_as?,
-                home_version: home_version.as_deref(),
-                online,
-                now_ms,
-            };
-            let (outcome, current) = discover.answer(&catalog, asked, &ctx)?;
-            is_current.store(current, std::sync::atomic::Ordering::Relaxed);
-            return Some(outcome);
-        }
-        if let Some((asked, origin, title_words)) = &all_page {
-            let ctx = crate::catalog_route::Ctx {
-                origin,
-                secret: &secret,
-                image_cache: settings.number("imageCacheGb") > 0.0,
-                series_flag: settings.text("seriesFlag"),
-                title_words: title_words.as_ref(),
-                is_portal: is_portal?,
-                now_ms,
-            };
-            return catalog.answer(asked, &ctx);
-        }
-        if let Some((asked, origin)) = &details {
-            let images = crate::catalog_page::ImageCtx {
-                origin,
-                secret: &secret,
-                image_cache: settings.number("imageCacheGb") > 0.0,
-            };
-            return catalog.details(asked, &images);
-        }
-        if path == "/api/auth/login" {
-            // It locks the database itself, and not while the password is checked.
-            return crate::auth::login(&db, &ctx, &login_config, &body);
-        }
-        if let Some(jellyfin) = jellyfin {
-            return match jellyfin {
-                Err(outcome) => Some(outcome),
-                Ok((start, answer)) => {
-                    crate::auth::jellyfin_finish(&db, &ctx, &jellyfin_config, &start, answer)
-                }
-            };
-        }
-        if let Some(keys) = &google_keys {
-            let audience = login_config.google_client_id.clone();
-            let verify = |token: &str| crate::google::verify(token, keys, &audience, now_ms);
-            return crate::auth::google(&db, &ctx, &login_config, &body, &verify);
-        }
-        if open_get.is_some() {
-            return open_get;
-        }
-        let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(kind) = match path.as_str() {
-            "/api/v2/movie-groups" => Some("movie"),
-            "/api/v2/series-groups" => Some("series"),
-            _ => None,
-        } {
-            crate::catalog_groups::groups(&conn, kind, is_portal?)
-        } else if path == "/api/v2/groups" {
-            crate::catalog_groups::channel_groups(&conn, channel_groups.as_deref()?)
-        } else if path == "/api/auth/setup/status" {
-            crate::sign_in_page::setup_status(&conn, admin_password_set)
-        } else if path == "/api/user/profile" {
-            crate::account::profile(&conn, signed_in_as?)
-        } else if path == "/api/auth/device/authorize" {
-            crate::auth::authorize(&conn, &ctx, signed_in_as?, &body)
-        } else if path == "/api/auth/refresh" {
-            crate::auth::refresh(&mut conn, &ctx, &body)
-        } else if path == "/api/auth/device/poll" {
-            crate::auth::poll(&mut conn, &ctx, &body)
-        } else if let (true, Some(origin)) = (path == "/api/auth/device/code", &origin) {
-            crate::auth::device_code(&conn, &ctx, origin)
-        } else {
-            Some(crate::auth::logout(&conn, &ctx, &body))
-        }
+                    series_flag: settings.text("seriesFlag"),
+                    title_words: title_words.as_ref(),
+                    is_portal: is_portal?,
+                    now_ms,
+                };
+                return catalog.answer(asked, &ctx);
+            }
+            if let Some((asked, origin)) = &details {
+                let images = crate::catalog_page::ImageCtx {
+                    origin,
+                    secret: &secret,
+                    image_cache: settings.number("imageCacheGb") > 0.0,
+                };
+                return catalog.details(asked, &images);
+            }
+            if path == "/api/auth/login" {
+                // It locks the database itself, and not while the password is checked.
+                return crate::auth::login(&db, &ctx, &login_config, &body);
+            }
+            if let Some(jellyfin) = jellyfin {
+                return match jellyfin {
+                    Err(outcome) => Some(outcome),
+                    Ok((start, answer)) => {
+                        crate::auth::jellyfin_finish(&db, &ctx, &jellyfin_config, &start, answer)
+                    }
+                };
+            }
+            if let Some(keys) = &google_keys {
+                let audience = login_config.google_client_id.clone();
+                let verify = |token: &str| crate::google::verify(token, keys, &audience, now_ms);
+                return crate::auth::google(&db, &ctx, &login_config, &body, &verify);
+            }
+            if open_get.is_some() {
+                return open_get;
+            }
+            let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(kind) = match path.as_str() {
+                "/api/v2/movie-groups" => Some("movie"),
+                "/api/v2/series-groups" => Some("series"),
+                _ => None,
+            } {
+                crate::catalog_groups::groups(&conn, kind, is_portal?)
+            } else if path == "/api/v2/groups" {
+                crate::catalog_groups::channel_groups(&conn, channel_groups.as_deref()?)
+            } else if path == "/api/auth/setup/status" {
+                crate::sign_in_page::setup_status(&conn, admin_password_set)
+            } else if path == "/api/user/profile" {
+                crate::account::profile(&conn, signed_in_as?)
+            } else if path == "/api/auth/device/authorize" {
+                crate::auth::authorize(&conn, &ctx, signed_in_as?, &body)
+            } else if path == "/api/auth/refresh" {
+                crate::auth::refresh(&mut conn, &ctx, &body)
+            } else if path == "/api/auth/device/poll" {
+                crate::auth::poll(&mut conn, &ctx, &body)
+            } else if let (true, Some(origin)) = (path == "/api/auth/device/code", &origin) {
+                crate::auth::device_code(&conn, &ctx, origin)
+            } else {
+                Some(crate::auth::logout(&conn, &ctx, &body))
+            }
+        })
     })
     .await
-    .ok()??;
+    .ok()?;
+    let Some(outcome) = outcome else {
+        if let Some(route) = crate::left_to_node::route(parts.uri.path(), parts.uri.query()) {
+            state.counts.left(route, reason);
+        }
+        return None;
+    };
     if let Some((kind, detail, user_id)) = outcome.event {
         state.security.record(crate::security::Event {
             kind: kind.into(),

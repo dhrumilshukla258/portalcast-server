@@ -13,6 +13,7 @@ use crate::auth::{Outcome, reply};
 use crate::catalog_all::{AllList, ListChecks, all_list};
 use crate::catalog_file::{CatalogFile, Tiers};
 use crate::catalog_page::{ImageCtx, Kind, MediaIds, PageCtx, page_data};
+use crate::left_to_node::why;
 use crate::secret::Secret;
 use crate::title_clean::{Edits, RulesCache};
 use crate::title_details;
@@ -276,7 +277,9 @@ impl Catalog {
     pub fn answer(&self, asked: &Asked, ctx: &Ctx) -> Option<Outcome> {
         let (file, number) = {
             let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
-            let held = held.as_ref()?;
+            let Some(held) = held.as_ref() else {
+                return why("not_ready");
+            };
             (held.file.clone(), held.number)
         };
         let mut work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
@@ -368,7 +371,11 @@ impl Catalog {
             None => kept_by_node(conn, &asked.cache_key, profile, ctx.now_ms)?,
         };
         if stays {
-            return None;
+            return why(if asked.search.is_some() {
+                "local_titles"
+            } else {
+                "kept_answer"
+            });
         }
         let offset = (asked.page - 1) * PER_PAGE;
         if asked.category != "*" {
@@ -380,7 +387,8 @@ impl Catalog {
                 ctx.series_flag,
                 &self.checks,
                 ctx.now_ms,
-            )?;
+            )
+            .or_else(|| why("list_changed"))?;
             let items = list.page(file, offset, PER_PAGE)?;
             return self.enveloped(conn, asked, ctx, profile, (list.len(), &items, None));
         }
@@ -398,7 +406,10 @@ impl Catalog {
                 // The old list goes first: two are never held.
                 *kept = None;
                 let series = asked.kind == Kind::Series;
-                let list = Arc::new(all_list(conn, file, series, profile, active, &self.checks)?);
+                let list = Arc::new(
+                    all_list(conn, file, series, profile, active, &self.checks)
+                        .or_else(|| why("list_changed"))?,
+                );
                 *kept = Some((made_from, list.clone()));
                 list
             }
