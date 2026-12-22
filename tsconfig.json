@@ -19,7 +19,8 @@
     "rootDir": "src",
     "types": ["node"],
     "lib": [
-      "ES2022"
+      "ES2022",
+      "ES2024.String"
     ]
   },
   "include": [

@@ -171,7 +171,6 @@ pub struct Guide {
     /// `${profile}:${row id}:${stored time in ms}` (epgServe.ts rowKey): names the stored guide.
     row_key: String,
     row_id: i64,
-    timestamp_ms: u64,
     /// JSON.stringify of the stored time.
     timestamp_json: String,
     /// Channel ids in the order of Object.keys of the stored guide.
@@ -431,7 +430,6 @@ impl Guide {
         let mut guide = Guide {
             row_key,
             row_id,
-            timestamp_ms,
             timestamp_json: format!("\"{}\"", iso(timestamp_ms)),
             ids: Vec::with_capacity(list.len()),
             chan_off: vec![0],
@@ -479,11 +477,6 @@ impl Guide {
 
     pub fn row_key(&self) -> &str {
         &self.row_key
-    }
-
-    /// When the stored guide was written, in ms.
-    pub fn timestamp_ms(&self) -> u64 {
-        self.timestamp_ms
     }
 
     pub fn channel_count(&self) -> usize {
@@ -789,6 +782,7 @@ impl Guides {
         // The old guide goes before the new one is made.
         *slot = Slot::default();
         let now = now_ms / 1000;
+        let started = std::time::Instant::now();
         let made = stored_text(conn, row.id).and_then(|text| {
             Guide::make(
                 &text,
@@ -800,6 +794,13 @@ impl Guides {
         });
         match made {
             Some(guide) => {
+                crate::front::log(serde_json::json!({
+                    "event": "guide_made",
+                    "channels": guide.channel_count(),
+                    "programmes": guide.programme_count(),
+                    "bytes": guide.bytes(),
+                    "ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                }));
                 let guide = Arc::new(guide);
                 slot.guide = Some(guide.clone());
                 Current::Ready(guide)
@@ -812,13 +813,10 @@ impl Guides {
     }
 
     /// What the held guide takes, in bytes (0 when none).
+    #[cfg(test)]
     pub fn bytes(&self) -> usize {
         let slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
         slot.guide.as_ref().map_or(0, |g| g.bytes())
-    }
-
-    pub fn close(&self) {
-        *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Slot::default();
     }
 
     /// The answer, or None when Node must give it. `http` is what the envelope depends on in the

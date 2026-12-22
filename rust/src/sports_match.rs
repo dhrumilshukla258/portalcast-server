@@ -55,7 +55,7 @@ fn decompose(c: char, out: &mut Vec<char>) {
         // A Hangul syllable: its jamo.
         let s = u - 0xac00;
         let jamo = [0x1100 + s / 588, 0x1161 + (s % 588) / 28, 0x11a7 + s % 28];
-        let count = if s % 28 == 0 { 2 } else { 3 };
+        let count = if s.is_multiple_of(28) { 2 } else { 3 };
         out.extend(jamo[..count].iter().filter_map(|j| char::from_u32(*j)));
     } else if in_ranges(DROPPED, u) {
         // A mark: gone.
@@ -370,8 +370,17 @@ struct Rule {
     league: Option<&'static str>,
 }
 
-/// (sport, words, teams, mode, league): sports.ts GUIDE_SPORTS, in its order.
-const GUIDE_SPORTS: &[(&str, &str, Option<&str>, Mode, Option<&str>)] = &[
+/// (sport, words, teams, mode, league)
+type GuideSport = (
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    Mode,
+    Option<&'static str>,
+);
+
+/// sports.ts GUIDE_SPORTS, in its order.
+const GUIDE_SPORTS: &[GuideSport] = &[
     (
         "Cricket",
         r" (?:cricket|t20i?|t10|odi|one day international|icc|cwc|acc|asia cup|champions trophy|ipl|big bash|bbl|psl|cpl|sa20|ilt20|the hundred|test match|ranji trophy|sheffield shield|super smash|legends league|world championship of legends) ",
@@ -493,7 +502,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     GUIDE_SPORTS
         .iter()
         .map(|(sport, words, teams, mode, league)| Rule {
-            sport: *sport,
+            sport,
             words: Regex::new(words).unwrap(),
             teams: teams.map(|t| Regex::new(t).unwrap()),
             mode: *mode,
@@ -682,19 +691,20 @@ fn split_guide_name(name: &str) -> (String, String) {
     let clean = trim16(strip_live(&units));
     let sides = search_sides(clean);
     let dash = sides.and_then(|s| find16(clean, &[0x2d], s));
-    if let Some(dash) = dash {
-        if dash > 0 && dash + 3 < clean.len() {
-            let tail = trim16(&clean[dash + 1..]);
-            let letter = tail
-                .iter()
-                .any(|u| u8::try_from(*u).is_ok_and(|b| b.is_ascii_alphabetic()));
-            let words = tail
-                .split(|u| is_js_space(*u))
-                .filter(|w| !w.is_empty())
-                .count();
-            if letter && words >= 2 {
-                return (text16(trim16(&clean[..dash])), text16(tail));
-            }
+    if let Some(dash) = dash
+        && dash > 0
+        && dash + 3 < clean.len()
+    {
+        let tail = trim16(&clean[dash + 1..]);
+        let letter = tail
+            .iter()
+            .any(|u| u8::try_from(*u).is_ok_and(|b| b.is_ascii_alphabetic()));
+        let words = tail
+            .split(|u| is_js_space(*u))
+            .filter(|w| !w.is_empty())
+            .count();
+        if letter && words >= 2 {
+            return (text16(trim16(&clean[..dash])), text16(tail));
         }
     }
     // The competition before the sides, ended by " - " or ": ".
@@ -716,13 +726,13 @@ fn split_guide_name(name: &str) -> (String, String) {
         );
     }
     // No sides (a tournament, a race): the name is the title.
-    if sides.is_none() {
-        if let Some(colon) = find16(clean, &[0x3a, 0x20], 0).filter(|c| *c > 2) {
-            return (
-                text16(trim16(&clean[colon + 2..])),
-                text16(trim16(&clean[..colon])),
-            );
-        }
+    if sides.is_none()
+        && let Some(colon) = find16(clean, &[0x3a, 0x20], 0).filter(|c| *c > 2)
+    {
+        return (
+            text16(trim16(&clean[colon + 2..])),
+            text16(trim16(&clean[..colon])),
+        );
     }
     (text16(clean), "On TV".to_string())
 }

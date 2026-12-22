@@ -10,7 +10,7 @@ import { Channel, EPG_List, Genre } from "@/types/domain";
 import { initialConfig } from "@/config/server";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { logger } from "@/infra/logger";
-import { primeEpgSnapshot, getEpgSnapshot, programmesOf } from "@/content/epgServe";
+import { primeEpgSnapshot, getEpgSnapshot, programmesOf, dropEpgSnapshots } from "@/content/epgServe";
 import { inBackground } from "@/services/portalPace";
 import { SystemConfig } from "@/models/SystemConfig";
 
@@ -183,6 +183,9 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
     }
   }
 
+  // Behind the front door the held guide (built only to read refused channels back) goes now: it
+  // is the old guide, and the parsed programmes below are the refresh's peak.
+  dropEpgSnapshots();
   const cache: EpgCache = { timestamp: new Date(), data: epgData };
   await writeEpgCache(cache, profileId);
   // Channels no longer listed are forgotten.

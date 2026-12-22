@@ -1,6 +1,6 @@
 import { memoryNow } from "@/infra/memory";
 import { fetchAndCacheEpg } from "@/content/epg";
-import { getEpgSnapshot } from "@/content/epgServe";
+import { epgGuideStamp } from "@/content/epgServe";
 import { serverManager } from "@/serverManager";
 import { logger } from "@/infra/logger";
 
@@ -49,7 +49,7 @@ class BackgroundJobService {
 
     // The served snapshot carries the stored guide's timestamp; unlike getEpgCache() this does
     // not gunzip + JSON.parse the whole guide every 30 minutes just to read it.
-    const cache = await getEpgSnapshot();
+    const cache = await epgGuideStamp();
     const now = Date.now();
 
     const needsUpdate =

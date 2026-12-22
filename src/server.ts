@@ -77,7 +77,7 @@ import { warmVodCache, warmSeriesCache, warmSeriesInfoCache, cleanupGenres } fro
 import { enrichContentMeta, sweepStaleContent, recleanForWords, imdbRetryUnmatched, imdbCorrectMatches } from "./content/metaEnrichment";
 import { buildImdbIndex, imdbIndexReady } from "./content/imdbIndex";
 import { fetchAndCacheEpg } from "./content/epg";
-import { getEpgSnapshot } from "./content/epgServe";
+import { epgGuideStamp } from "./content/epgServe";
 import { EpgCache } from "./models/EpgCache";
 import { DeviceCode } from "./models/DeviceCode";
 import { Op } from "sequelize";
@@ -492,9 +492,10 @@ const init = async () => {
   })();
 
   // Fetch EPG on startup if cache is missing or stale
-  // getEpgSnapshot() is null when the guide is missing or > 12 h old (same rule as
-  // getEpgCache), and otherwise builds the served snapshot now instead of on the first request.
-  getEpgSnapshot().then((cache) => {
+  // epgGuideStamp() is null when the guide is missing or > 12 h old (same rule as getEpgCache).
+  // Without the front door it builds the served snapshot now instead of on the first request;
+  // behind it only the stored row's time is read.
+  epgGuideStamp().then((cache) => {
     if (!cache) {
       fetchAndCacheEpg().catch((e) => logger.error(`[EPG startup] ${e}`));
     }

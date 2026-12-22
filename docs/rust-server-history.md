@@ -576,3 +576,7 @@ stay Node's to fetch and are sent whole when they change. When a viewer's league
 asks Node (`POST /__front/sports-wanted`) and waits as Node did. Team and channel names are folded by
 tables recorded from Node over every code point (sports_fold.in). Recorded: 968 programme matches and
 35 whole answers (gen-sports.ts, about 8 minutes; QUICK=1 shortens it).
+
+Behind the front door Node no longer holds the guide (epgServe.ts): built only when a request is left
+to Node, dropped after 5 idle minutes, no hourly matching. The guide's age is read from its row. Rust
+logs `guide_made` with its size and time.

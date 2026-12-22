@@ -275,11 +275,14 @@ pub struct Outcome {
     pub cache_control: &'static str,
 }
 
+/// What was made last, under its key.
+type Kept<T> = Mutex<Option<(String, Arc<T>)>>;
+
 #[derive(Default)]
 pub struct Sports {
     leagues: RwLock<Option<Arc<Leagues>>>,
-    matches: Mutex<Option<(String, Arc<MatchSet>)>>,
-    guide_games: Mutex<Option<(String, Arc<Option<Vec<GuideGame>>>)>>,
+    matches: Kept<MatchSet>,
+    guide_games: Kept<Option<Vec<GuideGame>>>,
     told: Mutex<Told>,
 }
 
@@ -422,10 +425,10 @@ impl Sports {
             leagues.skip_key
         );
         let mut slot = lock(&self.matches);
-        if let Some((have, set)) = slot.as_ref() {
-            if *have == key {
-                return set.clone();
-            }
+        if let Some((have, set)) = slot.as_ref()
+            && *have == key
+        {
+            return set.clone();
         }
         let set = Arc::new(match_games(
             guide,
@@ -451,10 +454,10 @@ impl Sports {
             leagues.skip_key
         );
         let mut slot = lock(&self.guide_games);
-        if let Some((have, games)) = slot.as_ref() {
-            if *have == key {
-                return games.clone();
-            }
+        if let Some((have, games)) = slot.as_ref()
+            && *have == key
+        {
+            return games.clone();
         }
         let games = Arc::new(guide_games_all(
             guide,
@@ -487,7 +490,7 @@ impl Sports {
         let mut games: Vec<&Game> = Vec::new();
         for s in slugs {
             if let Some(l) = leagues.get(s) {
-                games.extend(l.games.iter().filter(|g| upcoming(*g) && g.sort_key() < to));
+                games.extend(l.games.iter().filter(|g| upcoming(g) && g.sort_key() < to));
             }
         }
         // A league with nothing in the window: its next few games.
@@ -500,7 +503,7 @@ impl Sports {
                 games.extend(
                     l.games
                         .iter()
-                        .filter(|g| upcoming(*g))
+                        .filter(|g| upcoming(g))
                         .take(NEXT_PER_EMPTY_LEAGUE),
                 );
             }
@@ -672,11 +675,14 @@ mod tests {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
+    /// (name, start, stop)
+    type Programme = (String, i64, i64);
+
     /// A guide made of recorded programmes.
     struct TestGuide {
         key: String,
         end: i64,
-        channels: Vec<(String, Vec<(String, i64, i64)>)>,
+        channels: Vec<(String, Vec<Programme>)>,
     }
 
     impl TestGuide {

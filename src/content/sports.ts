@@ -21,6 +21,7 @@ import axios from "axios";
 import crypto from "crypto";
 import { setting, onSettingChange } from "@/config/settings";
 import { logger } from "@/infra/logger";
+import { behindFrontDoor } from "@/infra/frontDoor";
 import { getEpgSnapshot, forEachProgramme, guideEnd, type Snapshot } from "@/content/epgServe";
 import { readChannels, readGenres } from "@/infra/storage";
 import { ConfigProfile } from "@/models/ConfigProfile";
@@ -622,6 +623,8 @@ const allGames = () => [...leagues.values()].flatMap((l) => l.games);
 
 /** The hour's guide matching (schedule games and guide-only games), done ahead of requests. */
 async function prepareHour(): Promise<void> {
+  // Behind the front door Rust matches the guide; Node does it only for a request left to it.
+  if (behindFrontDoor) return;
   await matchesFor(allGames());
   await guideGamesAll();
 }
@@ -630,7 +633,7 @@ let hourTimer: NodeJS.Timeout | null = null;
 /** Just after each hour turns (the matches are kept per hour): the new hour's matching, while
  *  Sports is in use, so no viewer's request pays for it. */
 function scheduleHourly(): void {
-  if (hourTimer) return;
+  if (hourTimer || behindFrontDoor) return;
   const next = () => {
     const wait = HOUR_MS - (Date.now() % HOUR_MS) + 2000;
     hourTimer = setTimeout(() => {

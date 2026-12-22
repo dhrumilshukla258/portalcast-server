@@ -36,6 +36,7 @@ import crypto from "crypto";
 import { EpgCache } from "@/models/EpgCache";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { logger } from "@/infra/logger";
+import { behindFrontDoor } from "@/infra/frontDoor";
 
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
@@ -77,6 +78,50 @@ export interface Snapshot {
 const snapshots = new Map<string, Snapshot>();
 const building = new Map<string, Promise<Snapshot | null>>();
 let hourTimer: NodeJS.Timeout | null = null;
+
+// Behind the Rust front door (rust/src/guide.rs) the apps' guide requests are answered there, and
+// Rust holds the columns. Node then holds a snapshot only while something in Node asks for it (a
+// request Rust left to Node, the Sports fallback, a refresh's refused channels), never builds one
+// ahead of time, and drops it after IDLE_DROP_MS without a use. Without the front door nothing
+// changes: built after every refresh and each hour, kept for good.
+export const IDLE_DROP_MS = 5 * 60 * 1000;
+let onDemand = behindFrontDoor;
+/** Tests: the front door is not there, so holding on demand is switched on request. */
+export function setEpgOnDemandForTest(v: boolean | null): void { onDemand = v ?? behindFrontDoor; }
+const lastUsed = new Map<string, number>();
+let sweepTimer: NodeJS.Timeout | null = null;
+const touch = (profileKey: string) => lastUsed.set(profileKey, Date.now());
+
+/** Drops each held snapshot nobody used for IDLE_DROP_MS (only when holding on demand). */
+export function dropIdleSnapshots(now = Date.now()): number {
+  let dropped = 0;
+  if (onDemand) {
+    for (const key of [...snapshots.keys()]) {
+      if (now - (lastUsed.get(key) ?? 0) > IDLE_DROP_MS) {
+        snapshots.delete(key);
+        lastUsed.delete(key);
+        dropped++;
+      }
+    }
+  }
+  if (snapshots.size === 0 && sweepTimer) { clearInterval(sweepTimer); sweepTimer = null; }
+  if (dropped > 0) logger.info(`[EPG] guide dropped from memory after ${IDLE_DROP_MS / 60000} idle minutes`);
+  return dropped;
+}
+function scheduleIdleSweep(): void {
+  if (sweepTimer) return;
+  sweepTimer = setInterval(() => dropIdleSnapshots(), 60_000);
+  sweepTimer.unref?.();
+}
+/** Drops every held snapshot now (a refresh wrote a new guide; the held one is the old one). */
+export function dropEpgSnapshots(): void {
+  if (!onDemand) return;
+  snapshots.clear();
+  lastUsed.clear();
+  dropIdleSnapshots();
+}
+/** Whether a snapshot is held (tests, logs). */
+export const heldEpgSnapshots = () => snapshots.size;
 
 const etagOf = (s: string) => `W/"${crypto.createHash("sha1").update(s).digest("base64url").slice(0, 22)}"`;
 const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
@@ -274,7 +319,7 @@ export async function getEpgSnapshot(): Promise<Snapshot | null> {
   if (Date.now() - ts.getTime() > STALE_MS) return null;
   const rowKey = `${profileKey}:${meta.id}:${ts.getTime()}`;
   const have = snapshots.get(profileKey);
-  if (have && have.rowKey === rowKey) return have;
+  if (have && have.rowKey === rowKey) { touch(profileKey); return have; }
 
   const inflight = building.get(rowKey);
   if (inflight) return inflight;
@@ -282,9 +327,14 @@ export async function getEpgSnapshot(): Promise<Snapshot | null> {
     .then((snap) => {
       if (snap) {
         snapshots.set(profileKey, snap);
-        // Pre-build the default window so the first Live-tab visit is a buffer send.
-        getWindow(snap, DEFAULT_WINDOW_HOURS).catch(() => {});
-        scheduleHourlyPrebuild();
+        touch(profileKey);
+        if (onDemand) {
+          scheduleIdleSweep();
+        } else {
+          // Pre-build the default window so the first Live-tab visit is a buffer send.
+          getWindow(snap, DEFAULT_WINDOW_HOURS).catch(() => {});
+          scheduleHourlyPrebuild();
+        }
       }
       return snap;
     })
@@ -395,8 +445,22 @@ export function guideEnd(snap: Snapshot): number {
   return end;
 }
 
+/**
+ * The stored guide's time, or null when there is none or it is older than 12 h (the same rule as
+ * getEpgSnapshot). Holding on demand it reads only the row's metadata, so nothing is loaded;
+ * otherwise it is the snapshot, as before.
+ */
+export async function epgGuideStamp(): Promise<{ timestamp: Date } | null> {
+  if (!onDemand) return getEpgSnapshot();
+  const meta = await latestRowMeta(await activeProfileId());
+  if (!meta) return null;
+  const timestamp = new Date(meta.timestamp);
+  return Date.now() - timestamp.getTime() > STALE_MS ? null : { timestamp };
+}
+
 /** Called after a new guide is stored so the snapshot is rebuilt before the next client asks. */
 export function primeEpgSnapshot(): void {
+  if (onDemand) return;
   getEpgSnapshot().catch((e) => logger.warn(`[EPG] snapshot prebuild failed: ${e}`));
 }
 
