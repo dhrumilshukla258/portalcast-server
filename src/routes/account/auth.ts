@@ -24,7 +24,7 @@ const client = new OAuth2Client();
 
 /** How long a reset link works, and how long an account waits for the next one. */
 const RESET_MS = 60 * 60 * 1000;
-const NEXT_RESET_MS = 2 * 60 * 1000;
+const NEXT_RESET_MS = 10 * 60 * 1000;
 
 // Helper to generate 6-character user friendly codes (e.g. AB-CDE)
 function generateUserCode(): string {
@@ -349,7 +349,7 @@ export const authRoutes: ServerRoute[] = [
 
         const user = await User.findOne({ where: { email } });
         // Only credentials-based accounts (passwordHash set) can reset a password, and only one that is
-        // switched on gets a letter, at most every two minutes.
+        // switched on gets a letter, at most every ten minutes.
         const last = user?.resetTokenExpires ? user.resetTokenExpires.getTime() - RESET_MS : 0;
         if (!user || !user.passwordHash || !user.isActive || last > Date.now() - NEXT_RESET_MS) {
           return genericResponse;

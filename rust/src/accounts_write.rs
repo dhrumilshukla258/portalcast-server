@@ -13,14 +13,14 @@
 //!
 //! - Sign-up answers the same whether the address has an account or not, after the same work.
 //! - A reset letter goes to an account that is switched on and has a password of its own, at most
-//!   every two minutes; the answer is always the same.
+//!   every ten minutes; the answer is always the same.
 //! - A new password ends the account's sign-ins in the same transaction: its refresh tokens, its
 //!   access tokens (`signInsEndedAt`, route_gate.rs is_over) and the pairing codes it approved.
 //! - Set-up looks for an admin and makes one in one transaction, so two at once give one. An account
 //!   it takes over loses its sign-ins, pairing codes and reset link.
 //!
-//! Hashing a password takes a fifth of a second of one core. HASHING lets two at a time have a thread
-//! (front.rs hash_room), so that no flood of them takes the threads the database needs.
+//! Hashing a password takes a fifth of a second of one core. TURNS lets three at a time have a thread,
+//! here or in Node, so that no flood of them takes the threads the database needs or Node's only one.
 //!
 //! What Node would answer in a way not matched here (an address that is not ASCII, a password that
 //! is not text) is left to it (None).
@@ -54,29 +54,82 @@ pub const ROUTES: [&str; 5] = [SIGNUP, FORGOT, RESET, SETUP, ADMIN];
 
 /// How long a reset link works, and how long an account waits for the next one.
 const RESET_MS: u64 = 60 * 60 * 1000;
-const NEXT_RESET_MS: u64 = 2 * 60 * 1000;
+const NEXT_RESET_MS: u64 = 10 * 60 * 1000;
 /// The admin password's token (jwt.ts createJWT's default).
 const ADMIN_TOKEN_S: u64 = 24 * 60 * 60;
 /// The largest body hapi takes for the set-up (setup.ts maxBytes).
 const MAX_SETUP: usize = 16 * 1024;
 const PREFERENCES: &str = r#"{"preferredContentType":"movie","favorites":[],"recentChannels":[]}"#;
 
-static HASHING: Semaphore = Semaphore::const_new(2);
+/// Who may hash a password now, one each: sign-ups wait for each other only, and an address somebody
+/// is signed in from has a turn that strangers cannot take.
+struct Turns {
+    anyone: Semaphore,
+    known: Semaphore,
+    sign_up: Semaphore,
+}
+
+static TURNS: Turns = Turns::new();
 /// How long a request waits for its turn to hash.
 const TURN_WITHIN: Duration = Duration::from_secs(3);
 
-/// The turn of a request that hashes a password; it is held until the hash is made. None for a route
-/// that hashes none; Err: too many are waiting.
-pub async fn hash_turn(path: &str) -> Result<Option<SemaphorePermit<'static>>, ()> {
-    if !matches!(path, "/api/auth/login" | SIGNUP | RESET | SETUP) {
-        return Ok(None);
-    }
-    turn(&HASHING, TURN_WITHIN).await.map(Some)
+/// The routes that hash a password.
+pub fn hashes(path: &str) -> bool {
+    matches!(path, "/api/auth/login" | SIGNUP | RESET | SETUP)
 }
 
-async fn turn(turns: &Semaphore, limit: Duration) -> Result<SemaphorePermit<'_>, ()> {
-    let turn = tokio::time::timeout(limit, turns.acquire()).await;
-    turn.map_err(|_| ())?.map_err(|_| ())
+/// The turn of a request to a route that hashes; it is held until the hash is made. `is_known` (is
+/// somebody signed in from that address?) is only asked when there is a queue. Err: it is too long.
+pub async fn hash_turn(
+    path: &str,
+    is_known: impl Future<Output = bool>,
+) -> Result<SemaphorePermit<'static>, ()> {
+    TURNS.take(path, TURN_WITHIN, is_known).await
+}
+
+impl Turns {
+    const fn new() -> Turns {
+        Turns {
+            anyone: Semaphore::const_new(1),
+            known: Semaphore::const_new(1),
+            sign_up: Semaphore::const_new(1),
+        }
+    }
+
+    async fn take(
+        &self,
+        path: &str,
+        limit: Duration,
+        is_known: impl Future<Output = bool>,
+    ) -> Result<SemaphorePermit<'_>, ()> {
+        let turn = async {
+            if path == SIGNUP {
+                return self.sign_up.acquire().await;
+            }
+            if let Ok(turn) = self.anyone.try_acquire() {
+                return Ok(turn);
+            }
+            if !is_known.await {
+                return self.anyone.acquire().await;
+            }
+            tokio::select! {
+                turn = self.known.acquire() => turn,
+                turn = self.anyone.acquire() => turn,
+            }
+        };
+        let turn = tokio::time::timeout(limit, turn).await;
+        turn.map_err(|_| ())?.map_err(|_| ())
+    }
+}
+
+/// Whether somebody is signed in from this address: a refresh token given out there still lives.
+pub fn is_known(conn: &Connection, ip: &str, now_ms: u64) -> bool {
+    let found = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM refresh_tokens WHERE ip = ?1 AND revokedAt IS NULL AND expiresAt > ?2)",
+        params![ip, sequelize_date(now_ms)],
+        |r| r.get(0),
+    );
+    found.unwrap_or(false)
 }
 
 /// The settings these routes read, for one request.
@@ -139,7 +192,7 @@ pub fn answer(
         FORGOT => forgotten(db, ctx, config, body),
         RESET => new_password(db, ctx, config, body),
         SETUP if size <= MAX_SETUP => set_up(db, ctx, config, body),
-        ADMIN => Some(admin(ctx, config, body).into()),
+        ADMIN => Some(admin(db, ctx, config, body).into()),
         _ => None,
     }
 }
@@ -523,7 +576,7 @@ fn first_units(text: &str, most: usize) -> String {
 }
 
 /// The admin password alone: a day's token that is an admin's and no account's.
-fn admin(ctx: &Context, config: &Config, body: &Value) -> Outcome {
+fn admin(db: &Mutex<Connection>, ctx: &Context, config: &Config, body: &Value) -> Outcome {
     let Some(expected) = &config.admin_password else {
         return reply(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -536,6 +589,10 @@ fn admin(ctx: &Context, config: &Config, body: &Value) -> Outcome {
             event: Some(("login_failed", Some("admin password".into()), None)),
             ..reply(StatusCode::UNAUTHORIZED, error("Invalid password"))
         };
+    }
+    // There is an admin now, with or without an account.
+    if let Err(e) = mark_set_up(&lock(db), &sequelize_date(ctx.now_ms)) {
+        return broken("admin", &e.to_string());
     }
     let token = ctx.secret.sign(
         &[("role", "admin".into())],

@@ -499,9 +499,9 @@ fn what_is_left_to_node() {
     assert_eq!(count(&db, "SELECT COUNT(*) FROM users"), 0);
 }
 
-/// One letter an account in two minutes; whoever asks more often hears the same.
+/// One letter an account in ten minutes; whoever asks more often hears the same.
 #[test]
-fn an_account_gets_a_letter_every_two_minutes() {
+fn an_account_gets_a_letter_every_ten_minutes() {
     let db = database();
     add_user(&db, 1, "anna@example.org");
     let ask = |at: u64| {
@@ -605,19 +605,84 @@ fn a_new_password_ends_access_tokens() {
     assert!(!is_let_in(answer["refreshToken"].as_str().unwrap()));
 }
 
-/// Two hash at a time; the third waits a little and is then sent away, not left waiting.
+/// One hashes at a time; whoever waits too long is sent away. Sign-ups and strangers take no turn from
+/// an address somebody is signed in from.
 #[tokio::test]
 async fn hashing_has_its_turns() {
-    let turns = Semaphore::new(2);
-    let short = Duration::from_millis(20);
-    let first = turn(&turns, short).await.unwrap();
-    let second = turn(&turns, short).await.unwrap();
-    assert!(turn(&turns, short).await.is_err());
-    drop(first);
-    assert!(turn(&turns, short).await.is_ok());
-    drop(second);
-    assert!(hash_turn(FORGOT).await.unwrap().is_none());
-    for path in ["/api/auth/login", SIGNUP, RESET, SETUP] {
-        assert!(hash_turn(path).await.unwrap().is_some(), "{path}");
+    const LOGIN: &str = "/api/auth/login";
+    let turns = Turns::new();
+    let take = async |path: &str, is_known: bool| {
+        let known = async { is_known };
+        turns.take(path, Duration::from_millis(20), known).await
+    };
+    let first = take(LOGIN, false).await.unwrap();
+    for path in [LOGIN, RESET, SETUP] {
+        assert!(take(path, false).await.is_err(), "{path}");
     }
+    let sign_up = take(SIGNUP, false).await.unwrap();
+    assert!(take(SIGNUP, true).await.is_err());
+    let known = take(LOGIN, true).await.unwrap();
+    assert!(take(LOGIN, true).await.is_err(), "it has one, not more");
+    drop(first);
+    assert!(take(LOGIN, true).await.is_ok(), "or anyone's");
+    assert!(take(LOGIN, false).await.is_ok());
+    drop((sign_up, known));
+    assert!(hashes(LOGIN) && hashes(SIGNUP) && !hashes(FORGOT) && !hashes(ADMIN));
+}
+
+#[test]
+fn an_address_is_known_while_somebody_is_signed_in_from_it() {
+    let db = database();
+    let now = 1_800_000_000_000;
+    let add = |hash: &str, ip: &str, ends: u64, revoked: Option<&str>| {
+        lock(&db)
+            .execute(
+                "INSERT INTO refresh_tokens (tokenHash, userId, family, ip, expiresAt, revokedAt, createdAt, updatedAt) VALUES (?1, 1, 'f', ?2, ?3, ?4, '', '')",
+                params![hash, ip, sequelize_date(ends), revoked],
+            )
+            .unwrap();
+    };
+    add("a", "203.0.113.1", now + 1000, None);
+    add("b", "203.0.113.2", now - 1000, None);
+    add("c", "203.0.113.3", now + 1000, Some("2026"));
+    let known = |ip: &str| is_known(&lock(&db), ip, now);
+    assert!(known("203.0.113.1"));
+    for ip in ["203.0.113.2", "203.0.113.3", "203.0.113.4"] {
+        assert!(!known(ip), "{ip}");
+    }
+}
+
+/// Whoever signs in with the admin password needs no turn, and the first set-up is over with that.
+#[test]
+fn the_admin_password() {
+    let login = crate::auth::LoginConfig {
+        admin_email: "boss@example.org".into(),
+        admin_emails: Vec::new(),
+        admin_password: Some(GOOD.into()),
+        google_client_id: String::new(),
+    };
+    let is_admin = |email: Value, password: Value| {
+        let body = json!({ "email": email, "password": password });
+        crate::auth::is_admin_sign_in(&login, &body)
+    };
+    assert!(is_admin(" Boss@example.org".into(), GOOD.into()));
+    assert!(!is_admin("boss@example.org".into(), "wrong".into()));
+    assert!(!is_admin("anna@example.org".into(), GOOD.into()));
+    assert!(!is_admin(json!(5), GOOD.into()) && !is_admin("boss@example.org".into(), json!(5)));
+
+    let db = database();
+    let config = Config {
+        admin_password: Some(GOOD.into()),
+        ..config()
+    };
+    let try_with = |password: &str| {
+        let body = json!({ "password": password });
+        post(ADMIN, &db, &config, 1_800_000_000_000, &body)
+            .outcome
+            .status
+    };
+    assert_eq!(try_with("wrong"), StatusCode::UNAUTHORIZED);
+    assert!(needs_set_up(&lock(&db), false).unwrap());
+    assert_eq!(try_with(GOOD), StatusCode::OK);
+    assert!(!needs_set_up(&lock(&db), false).unwrap());
 }

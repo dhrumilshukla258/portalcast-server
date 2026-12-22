@@ -1942,3 +1942,37 @@ fn a_flood_of_sign_ins_leaves_the_server_answering() {
         }
     });
 }
+
+/// Requests that would make Node hash a password: none with a query, and one that comes too slowly takes
+/// nobody's turn.
+#[test]
+fn what_node_hashes_is_held_back_too() {
+    let secret = random_text();
+    let front = start_with(&[("JWT_SECRET", secret.as_str())]);
+    stamped(&front);
+    let body = || serde_json::json!({ "email": "a@example.org", "password": "x" });
+    for path in ["login?x", "signup?x=1", "setup?", "reset-password?x"] {
+        let answer = post_json(&front, &format!("/api/auth/{path}"), "", body());
+        assert!(answer.starts_with("HTTP/1.1 400"), "{path}: {answer}");
+        assert!(!answer.contains("x-from: fake-node"), "{path}: {answer}");
+    }
+    let head = "POST /api/auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n";
+    let mut slow: Vec<_> = (0..3).map(|_| connect(front.port)).collect();
+    for stream in &mut slow {
+        write!(stream, "{head}\r\n5\r\n{{\"ema").unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    // Chunked, whole: Node reads it, as before.
+    let mut stream = connect(front.port);
+    let text = body().to_string();
+    let length = text.len();
+    write!(
+        stream,
+        "{head}Connection: close\r\n\r\n{length:x}\r\n{text}\r\n0\r\n\r\n"
+    )
+    .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.contains("x-from: fake-node"), "{answer}");
+    assert_eq!(json_body(&answer)["body"], text.as_str());
+}

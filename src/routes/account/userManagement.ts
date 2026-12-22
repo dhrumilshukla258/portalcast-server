@@ -1,7 +1,9 @@
 import { ServerRoute } from "@hapi/hapi";
-import { revokeAllForUser } from "@/services/RefreshTokens";
+import { issueRefreshToken, revokeAllForUser } from "@/services/RefreshTokens";
+import { accessTokenFor } from "@/auth/accessToken";
+import { clientIp } from "@/infra/clientIp";
 import { forgetAccountStatus } from "@/auth/accountStatus";
-import { Op } from "sequelize";
+import { Op, Transaction } from "sequelize";
 import { logger } from "@/infra/logger";
 import { User } from "../../models/User";
 import { requireAdmin } from "../../auth/jwt";
@@ -226,9 +228,20 @@ export const userManagementRoutes: ServerRoute[] = [
           const { hash, salt } = hashPassword(password);
           user.passwordHash = hash;
           user.salt = salt;
+          user.resetToken = null as any;
+          user.resetTokenExpires = null as any;
         }
 
-        await user.save();
+        if (password) {
+          // A new password ends the sign-ins made with the old one.
+          await User.sequelize!.transaction({ type: Transaction.TYPES.IMMEDIATE }, async (transaction) => {
+            await user.save({ transaction });
+            await revokeAllForUser(user.id, "password set by admin", transaction);
+          });
+          forgetAccountStatus(user.id);
+        } else {
+          await user.save();
+        }
 
         // Trigger the approval email if the status changed from inactive to active
         if (isNewlyApproved) {
@@ -240,6 +253,11 @@ export const userManagementRoutes: ServerRoute[] = [
         const resUser = user.toJSON() as any;
         delete resUser.passwordHash;
         delete resUser.salt;
+        if (password && Number(user.id) === Number(userPayload.userId)) {
+          // Their own password: this sign-in ended with the others, so here is a new one.
+          await user.reload();
+          return { ...resUser, accessToken: accessTokenFor(user), refreshToken: await issueRefreshToken(user.id, "web", clientIp(request)) };
+        }
         return resUser;
       } catch (error) {
         logger.error({ err: error }, "Error updating user");

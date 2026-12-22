@@ -1250,7 +1250,7 @@
    "events": []
   },
   {
-   "name": "forgot, asked a minute ago",
+   "name": "forgot, asked nine minutes ago",
    "route": "forgot-password",
    "body": {
     "email": "anna@example.org"
@@ -1265,7 +1265,7 @@
      "hasPassword": true,
      "reset": {
       "token": "a-token",
-      "endsIn": 3540
+      "endsIn": 3060
      }
     }
    ],
@@ -1292,7 +1292,7 @@
      "salt": "before",
      "avatarUrl": null,
      "resetToken": "before",
-     "resetTokenExpires": 3540,
+     "resetTokenExpires": 3060,
      "lastLogin": null,
      "createdAt": "before",
      "updatedAt": "before",
@@ -1305,7 +1305,7 @@
    "events": []
   },
   {
-   "name": "forgot, asked three minutes ago",
+   "name": "forgot, asked eleven minutes ago",
    "route": "forgot-password",
    "body": {
     "email": "anna@example.org"
@@ -1320,7 +1320,7 @@
      "hasPassword": true,
      "reset": {
       "token": "a-token",
-      "endsIn": 3420
+      "endsIn": 2940
      }
     }
    ],

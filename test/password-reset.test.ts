@@ -61,7 +61,7 @@ test("a reset mail names the configured public address, whatever the request say
   const plain = await ask();
   assert.match(plain, /\n\/#\/reset-password\?token=[0-9a-f]{64}\n/);
   assert.ok(!plain.includes("://"), plain);
-  await User.update({ resetTokenExpires: new Date(Date.now() + 57 * 60_000) } as any, { where: { email: "three@example.com" } });
+  await User.update({ resetTokenExpires: new Date(Date.now() + 49 * 60_000) } as any, { where: { email: "three@example.com" } });
   await saveSetting("publicBaseUrl", "https://play.example.com");
   assert.match(await ask(), /\nhttps:\/\/play\.example\.com\/#\/reset-password\?token=[0-9a-f]{64}\n/);
 });

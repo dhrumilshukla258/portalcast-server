@@ -4,6 +4,7 @@ import { hasPlaceholder, maskConfig, PLACEHOLDER_MESSAGE, unmaskConfig } from "@
 import { ServerRoute } from "@hapi/hapi";
 import { sniffRasterImage } from "@/infra/sniffImage";
 import { recordFromRequest } from "@/services/SecurityEvents";
+import { markSetupDone } from "@/routes/account/setup";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { logger } from "@/infra/logger";
@@ -107,6 +108,8 @@ export const configRoutes: ServerRoute[] = [
           }
 
         if (typeof providedPassword === "string" && secureCompare(providedPassword, expectedPassword)) {
+          // There is an admin now, with or without an account.
+          await markSetupDone();
           const token = createJWT({ role: "admin" });
           return { success: true, token };
         } else {

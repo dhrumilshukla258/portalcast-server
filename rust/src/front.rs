@@ -220,9 +220,9 @@ async fn serve() -> ExitCode {
         Some(_) => crate::provider_side::Asks::at_start(),
         None => crate::provider_side::Asks::default(),
     };
-    let [(_, accounts), (_, playlists)] = asks.for_node();
+    let [(_, portals), (_, playlists)] = asks.for_node();
     log(
-        serde_json::json!({ "event": "provider_asked_by", "side": accounts, "playlists": playlists }),
+        serde_json::json!({ "event": "provider_asked_by", "side": portals, "playlists": playlists }),
     );
     let provider = secret.get().filter(|_| asks.any());
     let provider = provider.map(|secret| {
@@ -1779,6 +1779,17 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             .map_err(|never| match never {})
             .boxed_unsync();
     }
+    let mut turn = None;
+    if let Some(seen) = &seen
+        && gate == Gate::Pass
+        && parts.method == hyper::Method::POST
+        && crate::accounts_write::hashes(&seen.path)
+    {
+        match turn_in_node(&parts, outgoing_body, state, peer, seen).await {
+            Ok((body, its)) => (outgoing_body, turn) = (body, Some(its)),
+            Err(response) => return response,
+        }
+    }
     upstream_headers(&mut parts.headers, &state.token, peer, upgrade, gate);
     let refused = matches!(
         access,
@@ -1832,10 +1843,24 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
     };
     parts.version = hyper::Version::HTTP_11;
     let outgoing = Request::from_parts(parts, outgoing_body);
-    let mut response = match send(&state.upstream, outgoing).await {
+    let sent = if let Some(turn) = turn {
+        // On its own: Node goes on hashing when the caller hangs up, and the turn is held until it is done.
+        let upstream = state.upstream.clone();
+        let work = tokio::spawn(async move {
+            let sent = send(&upstream, outgoing).await.map_err(|e| e.to_string());
+            drop(turn);
+            sent
+        });
+        work.await.unwrap_or_else(|e| Err(e.to_string()))
+    } else {
+        send(&state.upstream, outgoing)
+            .await
+            .map_err(|e| e.to_string())
+    };
+    let mut response = match sent {
         Ok(response) => response,
         Err(error) => {
-            log(serde_json::json!({ "event": "forward_failed", "error": error.to_string() }));
+            log(serde_json::json!({ "event": "forward_failed", "error": error }));
             return unavailable();
         }
     };
@@ -2559,13 +2584,90 @@ impl Afterwards {
     }
 }
 
-/// Too many passwords are being hashed.
-fn busy(asked: &crate::api::Asked, stamp: Option<&crate::api::Stamp>) -> Response<Body> {
-    let json = crate::api::error("The server is busy. Please try again in a moment.");
-    let mut response = crate::api::answer(asked, stamp, StatusCode::SERVICE_UNAVAILABLE, json);
-    let headers = response.headers_mut();
-    headers.insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+/// An answer of our own to a request that is neither answered nor forwarded.
+fn sent_away(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    peer: IpAddr,
+    status: StatusCode,
+    message: &str,
+) -> Response<Body> {
+    let proto = parts.headers.get("x-forwarded-proto");
+    let proto = proto.and_then(|v| v.to_str().ok());
+    let asked = crate::api::Asked {
+        method: &parts.method,
+        headers: &parts.headers,
+        secure: state.security.secure_request(&peer.to_string(), proto),
+    };
+    let stamp = state.stamps.get().map(|s| s.for_viewer(None));
+    let json = crate::api::error(message);
+    let mut response = crate::api::answer(&asked, stamp.as_ref(), status, json);
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        let headers = response.headers_mut();
+        headers.insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+    }
     response
+}
+
+/// Too many passwords are being hashed.
+fn busy(parts: &hyper::http::request::Parts, state: &State, peer: IpAddr) -> Response<Body> {
+    let message = "The server is busy. Please try again in a moment.";
+    sent_away(parts, state, peer, StatusCode::SERVICE_UNAVAILABLE, message)
+}
+
+/// The turn to hash a password (accounts_write.rs hash_turn). None: too many are waiting.
+async fn hash_turn(
+    state: &State,
+    path: &str,
+    ip: &str,
+) -> Option<tokio::sync::SemaphorePermit<'static>> {
+    let is_known = async {
+        let Some(db) = state.security.db() else {
+            return false;
+        };
+        let ip = ip.to_string();
+        let asked = tokio::task::spawn_blocking(move || {
+            let conn = db.lock().unwrap_or_else(|e| e.into_inner());
+            crate::accounts_write::is_known(&conn, &ip, crate::time::now_ms())
+        });
+        asked.await.unwrap_or(false)
+    };
+    crate::accounts_write::hash_turn(path, is_known).await.ok()
+}
+
+/// How long the body of a request that will hash a password may take: it has no turn before it is here.
+const HASHED_BODY_WITHIN: Duration = Duration::from_secs(10);
+
+/// A request that makes Node hash a password, on the thread it does everything on: it needs a turn like
+/// those answered here. Its whole body comes first, so that nobody holds a turn by sending slowly. Err: the
+/// answer to it. No app sends a query to these routes.
+async fn turn_in_node(
+    parts: &hyper::http::request::Parts,
+    body: Body,
+    state: &State,
+    peer: IpAddr,
+    seen: &Seen,
+) -> Result<(Body, tokio::sync::SemaphorePermit<'static>), Response<Body>> {
+    let refuse = |status: StatusCode, message: &str| sent_away(parts, state, peer, status, message);
+    if parts.uri.query().is_some() {
+        return Err(refuse(StatusCode::BAD_REQUEST, "Bad Request"));
+    }
+    let whole = http_body_util::Limited::new(body, MAX_ANSWERED_BODY).collect();
+    let bytes = match tokio::time::timeout(HASHED_BODY_WITHIN, whole).await {
+        Ok(Ok(whole)) => whole.to_bytes(),
+        Ok(Err(error)) if error.is::<http_body_util::LengthLimitError>() => {
+            return Err(refuse(StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large"));
+        }
+        Ok(Err(_)) => return Err(refuse(StatusCode::BAD_REQUEST, "Bad Request")),
+        Err(_) => return Err(refuse(StatusCode::REQUEST_TIMEOUT, "Request Timeout")),
+    };
+    let Some(turn) = hash_turn(state, &seen.path, &seen.ip).await else {
+        return Err(busy(parts, state, peer));
+    };
+    let body = http_body_util::Full::new(bytes)
+        .map_err(|never| match never {})
+        .boxed_unsync();
+    Ok((body, turn))
 }
 
 /// GET routes answered here for a signed-in viewer the gate let through (a live account).
@@ -2847,23 +2949,22 @@ async fn answer_here(
     } else {
         None
     };
-    let Ok(hash_turn) = crate::accounts_write::hash_turn(&path).await else {
-        let proto = parts.headers.get("x-forwarded-proto");
-        let proto = proto.and_then(|v| v.to_str().ok());
-        let asked = crate::api::Asked {
-            method: &parts.method,
-            headers: &parts.headers,
-            secure: state.security.secure_request(&peer.to_string(), proto),
-        };
-        let stamp = state.stamps.get().map(|s| s.for_viewer(None));
-        return Some(busy(&asked, stamp.as_ref()));
+    let hashes = crate::accounts_write::hashes(&path)
+        && !(path == "/api/auth/login" && crate::auth::is_admin_sign_in(&login_config, &body));
+    let turn = if hashes {
+        match hash_turn(state, &path, &seen.ip).await {
+            Some(turn) => Some(turn),
+            None => return Some(busy(parts, state, peer)),
+        }
+    } else {
+        None
     };
     let current = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let is_current = current.clone();
     let wants = wanted.clone();
     let (outcome, reason) = tokio::task::spawn_blocking(move || {
         // Until the hash is made, also when nobody waits for it any more.
-        let _turn = hash_turn;
+        let _turn = turn;
         let mut after = None;
         let (mut outcome, reason) = crate::left_to_node::watched(|| {
             let ctx = crate::auth::Context {

@@ -486,6 +486,26 @@ pub(crate) fn signed_in(
     format!("{},\"user\":{user_json}}}", &tokens[..tokens.len() - 1])
 }
 
+/// Whether this body of a sign-in holds an admin's email (any, while none is configured) and the admin
+/// password: such a sign-in hashes nothing.
+pub fn is_admin_sign_in(config: &LoginConfig, body: &Value) -> bool {
+    let text = |key: &str| body.get(key).and_then(Value::as_str);
+    let (Some(email), Some(password)) =
+        (text("email").and_then(normalized_email), text("password"))
+    else {
+        return false;
+    };
+    let admin_email = crate::settings::js_trim(&config.admin_email).to_lowercase();
+    let is_in_list = config
+        .admin_emails
+        .iter()
+        .any(|e| e.to_lowercase() == email);
+    let no_admin_email = admin_email.is_empty() && config.admin_emails.is_empty();
+    let admin_password = config.admin_password.as_deref();
+    (email == admin_email || is_in_list || no_admin_email)
+        && admin_password.is_some_and(|admin| crate::password::secure_compare(password, admin))
+}
+
 /// POST /api/auth/login with this JSON body. The database lock is held only around reads and
 /// writes, not while a password is checked (PBKDF2, a fifth of a second).
 pub fn login(
@@ -520,18 +540,7 @@ pub fn login(
     };
     let now = sequelize_date(ctx.now_ms);
 
-    let admin_email = crate::settings::js_trim(&config.admin_email).to_lowercase();
-    let admin_emails: Vec<String> = config
-        .admin_emails
-        .iter()
-        .map(|e| e.to_lowercase())
-        .collect();
-    let no_admin_email = admin_email.is_empty() && admin_emails.is_empty();
-    let is_admin_email = email == admin_email || admin_emails.contains(&email) || no_admin_email;
-    if is_admin_email
-        && let Some(admin_password) = &config.admin_password
-        && crate::password::secure_compare(password, admin_password)
-    {
+    if is_admin_sign_in(config, body) {
         let conn = lock();
         let run = || -> rusqlite::Result<String> {
             let (user, created) = match account_by_email(&conn, &email)? {
