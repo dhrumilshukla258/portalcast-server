@@ -221,6 +221,9 @@ function isHandOver(row: ProgressRow, meta: any): boolean {
   return isSeriesMeta(meta) && (Number(row.progress) || 0) <= 2 && idText(meta.itemId) === row.mediaId && next !== null && next !== row.mediaId;
 }
 
+/** The file a row is about (a hand-over row: the finished one). */
+const fileOf = (meta: any): string | null => idText(meta?.itemId) ?? idText(meta?.playbackFileId) ?? idText(meta?.id);
+
 /** A row of one of the show's episodes, from an app that did not store `catalogId`. Never by
  *  title: two shows can have the same one. */
 export function isOfShow(row: ProgressRow, contentId: string): boolean {
@@ -231,13 +234,17 @@ export function isOfShow(row: ProgressRow, contentId: string): boolean {
 /**
  * A "watched" mark outlives a save from an app that does not know of it: a row that was completed,
  * (also the older web apps' way) or said `watched`, says so while it is in progress again, and the episodes a show's row names in
- * `alsoWatched` stay. Only removing the row takes them away. (Rust: viewer_writes.rs keep_marks.)
+ * `alsoWatched` stay. So does `episodeCardId`, which ties the mark to its episode, when the save is
+ * about the same file and does not name one. Only removing the row takes them away. (Rust: viewer_writes.rs keep_marks.)
  */
 function keepMarks(before: ProgressRow | undefined, completed: boolean, meta: any): any {
   if (!before || !meta || typeof meta !== "object" || Array.isArray(meta)) return meta;
   const had = metaOf(before);
   const kept = { ...meta };
-  if (!completed && (before.completed || had?.watched === true || isHandOver(before, had))) kept.watched = true;
+  const mark = before.completed || had?.watched === true || isHandOver(before, had);
+  if (mark && !completed) kept.watched = true;
+  const card = idText(had?.episodeCardId), file = fileOf(had);
+  if (mark && card && file && !idText(meta.episodeCardId) && fileOf(meta) === file) kept.episodeCardId = card;
   const also = texts(had?.alsoWatched);
   if (also.length) kept.alsoWatched = [...new Set([...also, ...texts(meta.alsoWatched)])].slice(0, MAX_ALSO_WATCHED);
   return kept;

@@ -361,9 +361,17 @@ fn is_hand_over(row: &ProgressRow, meta: &Value) -> bool {
         && next.as_deref() != own
 }
 
+/// viewers.ts fileOf: the file a row is about (a hand-over row: the finished one).
+fn file_of(meta: &Value) -> Option<String> {
+    ["itemId", "playbackFileId", "id"]
+        .iter()
+        .find_map(|key| id_text(meta.get(*key)))
+}
+
 /// viewers.ts keepMarks: a "watched" mark outlives a save from an app that does not know of it. A
 /// row that was completed (also the older web apps' way), or said `watched`, says so while it is in progress again, and the
-/// episodes a show's row names in `alsoWatched` stay. Only removing the row takes them away.
+/// episodes a show's row names in `alsoWatched` stay. So does `episodeCardId`, which ties the mark to
+/// its episode, when the save is about the same file and does not name one. Only removing the row takes them away.
 fn keep_marks(before: &ProgressRow, completed: bool, meta: String) -> Option<String> {
     if !meta.starts_with('{') {
         return Some(meta);
@@ -379,17 +387,25 @@ fn keep_marks(before: &ProgressRow, completed: bool, meta: String) -> Option<Str
         .as_deref()
         .and_then(|m| serde_json::from_str(m).ok());
     let had = had.unwrap_or(Value::Null);
-    let watched = !completed
-        && (before.completed
-            || had.get("watched") == Some(&Value::Bool(true))
-            || is_hand_over(before, &had));
+    let mark = before.completed
+        || had.get("watched") == Some(&Value::Bool(true))
+        || is_hand_over(before, &had);
+    let watched = mark && !completed;
+    let card = id_text(had.get("episodeCardId")).filter(|_| mark);
     let mut also = texts(had.get("alsoWatched"));
-    if !watched && also.is_empty() {
+    if !watched && card.is_none() && also.is_empty() {
         return Some(meta);
     }
     let mut fields = JsObject::from_js(&meta)?;
     if watched {
         fields.set("watched", Some("true".into()));
+    }
+    if let Some(card) = card {
+        let new: Value = serde_json::from_str(&meta).ok()?;
+        let file = file_of(&had);
+        if id_text(new.get("episodeCardId")).is_none() && file.is_some() && file_of(&new) == file {
+            fields.set("episodeCardId", Some(Value::from(card).to_string()));
+        }
     }
     if !also.is_empty() {
         let new: Option<Value> = match fields.get("alsoWatched") {

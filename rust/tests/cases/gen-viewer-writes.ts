@@ -267,6 +267,22 @@ const CASES: Case[] = [
     save(`handed over: ${name}`, { mediaId, progress, completed: false, meta }),
     save(`handed over: ${name}, watched again`, { mediaId, progress: 60, completed: false, meta: { type: "series" } }),
   ]),
+  // Which episode a kept mark belongs to.
+  ...([
+    ["in progress again", { itemId: "c", playbackFileId: "c" }, false],
+    ["finished again", { itemId: "c", playbackFileId: "c" }, true],
+    ["handed over", { itemId: "c", playbackFileId: "d", type: "series" }, false],
+    ["only the file's playback id", { playbackFileId: "c" }, false],
+    ["another file", { itemId: "d", playbackFileId: "d" }, false],
+    ["no file", {}, false],
+    ["its own card", { itemId: "c", episodeCardId: "n2" }, false],
+    ["an empty card", { itemId: "c", episodeCardId: "" }, false],
+  ] as [string, object, boolean][]).flatMap(([name, meta, completed], i) => [
+    save(`card: finished ${i}`, { mediaId: `c${i}`, progress: 60, completed: true, meta: { itemId: "c", playbackFileId: "c", episodeCardId: i === 1 ? 77 : "n1" } }),
+    save(`card: ${name}`, { mediaId: `c${i}`, progress: 30, completed, meta }),
+  ]),
+  save("card: not watched", { mediaId: "c9", progress: 60, completed: false, meta: { itemId: "c", episodeCardId: "n1" } }),
+  save("card: not watched, on", { mediaId: "c9", progress: 90, completed: false, meta: { itemId: "c" } }),
   // Rows of a show's episodes that name only the show.
   save("of a show: finished", { mediaId: "f1", progress: 60, completed: true, meta: { mediaId: "300", itemId: "f1", type: "series", title: "Twin" } }),
   save("of a show: a number", { mediaId: "f2", progress: 60, completed: false, meta: { mediaId: 300, is_series: 1, title: "Twin" } }),
