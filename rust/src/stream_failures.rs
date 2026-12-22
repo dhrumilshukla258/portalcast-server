@@ -1382,6 +1382,13 @@ mod tests {
         let data: Value = serde_json::from_str(CASES).unwrap();
         let db = Mutex::new(database());
         fill(&locked(&db), &data["start"]);
+        // The profiles of the recorded run (the first one active), which its tables do not carry.
+        locked(&db)
+            .execute_batch(
+                "INSERT INTO config_profiles (id, name, config, isActive, isEnabled, createdAt, updatedAt) \
+                 VALUES (1, 'First', '{}', 1, 1, '', ''), (2, 'Second', '{}', 0, 1, '', '')",
+            )
+            .unwrap();
         let mut want: HashMap<&str, Value> = TABLES
             .iter()
             .map(|t| (*t, data["start"][*t].clone()))
@@ -1945,13 +1952,11 @@ mod tests {
     #[tokio::test]
     async fn only_an_admin_who_is_one_now_may_change_anything() {
         let db = with_row(r#"{"id":"10","series":"0"}"#, "movie");
-        let c = locked(&db);
-        c.execute_batch("INSERT INTO users (id, email, role, isActive, createdAt, updatedAt) VALUES (7, 'a@example.org', 'user', 1, '', '')").unwrap();
+        locked(&db).execute_batch("INSERT INTO users (id, email, role, isActive, createdAt, updatedAt) VALUES (7, 'a@example.org', 'user', 1, '', '')").unwrap();
         let user = Admin {
             user: Some(7),
             ..admin()
         };
-        drop(c);
         let upstream = Upstream::new(Arc::new(Resolver::default()), Limits::IMAGES);
         let facts = Facts::default();
         let ctx = TestCtx {

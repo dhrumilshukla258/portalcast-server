@@ -152,6 +152,13 @@ export async function encryptStoredCredentials() {
   }
 }
 
+/** The provider's settings from here on: `config`, and the defaults for what it leaves out, never an earlier
+ *  profile's (its address or password). */
+function useConfig(config: Partial<Config>) {
+  for (const key of Object.keys(initialConfig)) delete (initialConfig as unknown as Record<string, unknown>)[key];
+  Object.assign(initialConfig, ConfigDefault, config);
+}
+
 /** Whether the database could be read. */
 export async function loadActiveProfileFromDB(): Promise<boolean> {
   try {
@@ -159,7 +166,7 @@ export async function loadActiveProfileFromDB(): Promise<boolean> {
       where: { isActive: true },
     });
     if (activeProfile) {
-      Object.assign(initialConfig, activeProfile.config);
+      useConfig(Object.assign({ mac: "" }, activeProfile.config));
       setActiveSlot(await slotFor(activeProfile.id).catch((err) => {
         logger.error({ err }, `Profile "${activeProfile.name}" has no id range; using the portal's own ids`);
         return 0;
@@ -172,7 +179,7 @@ export async function loadActiveProfileFromDB(): Promise<boolean> {
       logger.info(`Loaded ${initialConfig.tokens.length} tokens from DB.`);
     } else {
       logger.warn("⚠️ No active profile found. Using defaults.");
-      Object.assign(initialConfig, ConfigDefault);
+      useConfig({});
       setActiveSlot(0);
     }
     return true;

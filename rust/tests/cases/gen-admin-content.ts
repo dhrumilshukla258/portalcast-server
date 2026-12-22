@@ -135,7 +135,7 @@ const CASES: Case[] = [
   { name: "new category, by a viewer", ask: "POST /genres/movie", body: { title: "Picks" }, who: "viewer" },
   { name: "new category, no body", ask: "POST /genres/movie", differs: { why: "Node fails on a request with no body (500)", status: 400, error: "Invalid request body" } },
   { name: "new category, a title that is no text", ask: "POST /genres/movie", body: { title: 5 }, differs: { why: "Node fails on a title that is no text (500)", status: 400, error: "Title required" } },
-  { name: "new category, a title of 201 letters", ask: "POST /genres/movie", body: { title: "x".repeat(201) }, differs: { why: "Node stores any length", status: 400, error: "Names are 200 letters at most" } },
+  { name: "new category, a title of 201 letters", ask: "POST /genres/movie", body: { title: "x".repeat(201) }, differs: { why: "Node stores any length", status: 400, error: "Names are 200 letters at most", after: (b) => b } },
   { name: "new category, a title of 200 letters", ask: "POST /genres/movie", body: { title: "y".repeat(200) } },
   { name: "new category, the same millisecond", ask: "POST /genres/movie", body: { title: "Picks" }, world: w({ genre_overrides: [go(`p1:movie_vcat_${NOW}`, { virtual: 1, virtual_title: "First" })] }), differs: { why: "Node fails when two are made in one millisecond (500); this takes the next free number", id: `vcat_${NOW + 1}` } },
 

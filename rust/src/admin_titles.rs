@@ -1370,13 +1370,23 @@ mod tests {
     }
 
     /// Node's answer where this one says more on purpose: pictures as this server's addresses, and the scan a new
-    /// library has not had yet.
-    fn expected(x: &Ctx<Stand>, world: &World, step: &Json) -> Option<Json> {
+    /// library has not had yet (`first_made`: the first id of a library made during the scenario; Node had read it
+    /// by the time the list was asked for, the scans of these tests do not run).
+    fn expected(x: &Ctx<Stand>, world: &World, step: &Json, first_made: i64) -> Option<Json> {
         let url = step["ask"][1].as_str().unwrap();
         let mut node: Json = serde_json::from_str(step["text"].as_str().unwrap()).unwrap();
         if step["ask"][0] == "POST" && url == "/api/admin/libraries" && step["status"] == 200 {
             node["lastScanAt"] = Json::Null;
             node["lastScanSummary"] = Json::Null;
+            return Some(node);
+        }
+        if step["ask"][0] == "GET" && url == "/api/admin/libraries" {
+            for library in node["items"].as_array_mut()? {
+                if library["id"].as_i64()? >= first_made {
+                    library["lastScanAt"] = Json::Null;
+                    library["lastScanSummary"] = Json::Null;
+                }
+            }
             return Some(node);
         }
         let list = if url.contains("/merge-search?") {
@@ -1414,6 +1424,14 @@ mod tests {
                 world.folder.0.join("media/way out"),
             )
             .unwrap();
+            let first_made = scenario["tables"]["libraries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|library| library["id"].as_i64())
+                .max()
+                .unwrap_or(0)
+                + 1;
             for step in scenario["steps"].as_array().unwrap() {
                 let what = format!("{}: {} {}", scenario["name"], step["ask"], step["body"]);
                 let asks = step["asks"].as_array().unwrap();
@@ -1438,7 +1456,7 @@ mod tests {
                 }
                 assert_eq!(said.status, step["status"], "{what}: {}", said.json);
                 let text = world.plain(&said.json);
-                match expected(&x, &world, step) {
+                match expected(&x, &world, step, first_made) {
                     Some(node) => {
                         assert_eq!(serde_json::from_str::<Json>(&text).unwrap(), node, "{what}");
                     }

@@ -89,6 +89,13 @@ const DEFS: [Def; 13] = [
         hour: 5,
         every_ms: None,
     },
+    // The titles' (title_side.rs `job`), when they are kept here; else Node's (`TITLE_JOBS`).
+    Def {
+        name: "library-scan",
+        label: "Scan local libraries",
+        hour: 3,
+        every_ms: None,
+    },
     Def {
         name: "image-cache",
         label: "Trim the image cache",
@@ -99,26 +106,6 @@ const DEFS: [Def; 13] = [
         name: "poster-prefill",
         label: "Fetch card posters ahead (w342)",
         hour: 2,
-        every_ms: None,
-    },
-    Def {
-        name: "page-cache",
-        label: "Remove expired page answers",
-        hour: 5,
-        every_ms: None,
-    },
-    // The one weekly job (imdb_build.rs): a process of its own builds imdb.db when IMDb matching is on.
-    Def {
-        name: "imdb-titles",
-        label: "Download IMDb titles and build the match index (when IMDb matching is on)",
-        hour: 0,
-        every_ms: Some(7 * 24 * 3_600_000),
-    },
-    // The titles' (title_side.rs `job`), when they are kept here; else Node's (`TITLE_JOBS`).
-    Def {
-        name: "library-scan",
-        label: "Scan local libraries",
-        hour: 3,
         every_ms: None,
     },
     Def {
@@ -145,6 +132,13 @@ const DEFS: [Def; 13] = [
         hour: 0,
         every_ms: Some(6 * 3_600_000),
     },
+    // The one weekly job (imdb_build.rs): a process of its own builds imdb.db when IMDb matching is on.
+    Def {
+        name: "imdb-titles",
+        label: "Download IMDb titles and build the match index (when IMDb matching is on)",
+        hour: 0,
+        every_ms: Some(7 * 24 * 3_600_000),
+    },
     Def {
         name: "imdb-unmatched",
         label: "Try titles TMDB never matched against IMDb",
@@ -156,6 +150,12 @@ const DEFS: [Def; 13] = [
         label: "Correct matches the portal's own people or year contradict (IMDb)",
         hour: 0,
         every_ms: Some(6 * 3_600_000),
+    },
+    Def {
+        name: "page-cache",
+        label: "Remove expired page answers",
+        hour: 5,
+        every_ms: None,
     },
 ];
 
@@ -1120,7 +1120,7 @@ mod tests {
             .unwrap() as i64
         };
         let start = ms(list["start"].as_str().unwrap());
-        let mut core = core_at(Zone::utc(), start);
+        let mut core = core_at(Zone::utc(), start).with_titles();
         let same = |core: &Core, key: &str| {
             let rust: Vec<Value> = core.list();
             for node in list[key].as_array().unwrap() {

@@ -45,6 +45,7 @@ flate2.workspace = true
 sha1.workspace = true
 httpdate.workspace = true
 sha2.workspace = true
+hmac.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true
 ring.workspace = true
@@ -53,7 +54,6 @@ ring.workspace = true
 portalcast-base = { path = "rust/crates/base", features = ["testing"] }
 portalcast-media = { path = "rust/crates/media", features = ["testing"] }
 portalcast-net = { path = "rust/crates/net", features = ["testing"] }
-hmac.workspace = true
 
 [lints]
 workspace = true

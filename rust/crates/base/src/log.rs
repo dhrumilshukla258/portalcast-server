@@ -143,7 +143,11 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
         line: made(&format!(r"((?:authorization|cookie){IS})[^\r\n]+")),
         scheme: made(r#"(?-u:\b)(bearer|basic)\s+[^\s"'<>,;]+"#),
         next: made(&format!(r#"((?:{HEADERS})\\*["']\s*,\s*)(?:{quoted})"#)),
-        pair: made(&format!("((?:{NAMES}){IS})(?:{quoted}|{other})")),
+        // A value that is already the sign "…" (and nothing more before the next separator) is left as it is, so that
+        // cleaning a cleaned text changes nothing; any other value, one that only starts with it too, is replaced.
+        pair: made(&format!(
+            r#"((?:{NAMES}){IS})(?:…([\s"'<>&,;:)\]}}]|$)|{quoted}|{other})"#
+        )),
         field: made(&format!("(?:{NAMES}|authorization|cookies?)$")),
         header: made(&format!("^[a-z0-9_-]*(?:{HEADERS})$")),
         host: made(r"^(?:\[[0-9a-f:.%]+\]|[a-z0-9_.-]+)(?::[0-9]+)?"),
@@ -242,7 +246,7 @@ pub fn clean(text: &str) -> Cow<'_, str> {
         (&rules.line, "${1}…"),
         (&rules.scheme, "${1} …"),
         (&rules.next, "${1}…"),
-        (&rules.pair, "${1}…"),
+        (&rules.pair, "${1}…${2}"),
     ] {
         if let Cow::Owned(shorter) = rule.replace_all(&cleaned, with) {
             cleaned = Cow::Owned(shorter);

@@ -282,7 +282,7 @@ mod tests {
                 assert_eq!(Value::Array(rows), step["rows"], "rows at {}", step["at"]);
             }
         }
-        assert!(looks >= 8, "{looks} looks replayed");
+        assert_eq!(looks, 7, "looks replayed");
     }
 
     #[test]

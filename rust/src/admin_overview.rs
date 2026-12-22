@@ -503,7 +503,7 @@ mod tests {
     fn a_job_error_with_a_link_is_cleaned() {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(
-            "CREATE TABLE users (isActive, lastLogin);
+            "CREATE TABLE users (id, role, isActive, lastLogin);
              CREATE TABLE stream_failures (dismissed, autoHidden, failureCount);
              CREATE TABLE security_events (kind, createdAt);
              CREATE TABLE local_items (missingSince, matchedTmdbId);",

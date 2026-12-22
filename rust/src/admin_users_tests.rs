@@ -98,6 +98,19 @@ fn rows(db: &Mutex<Connection>) -> Value {
     Value::Object(out)
 }
 
+/// The recording leaves out the columns that hold nothing, and the schema would put its default there (role "user",
+/// active): where an account has no role or no isActive, Node stored null, so it is filled in as null.
+fn with_nulls(before: &Value) -> Value {
+    let mut tables = before.clone();
+    for user in tables["users"].as_array_mut().unwrap() {
+        let user = user.as_object_mut().unwrap();
+        for column in ["role", "isActive"] {
+            user.entry(column).or_insert(Value::Null);
+        }
+    }
+    tables
+}
+
 /// What is new and never the same is written as the recording writes it.
 fn normalise(rows: &mut Value, before: &Value, password: &str) {
     let known: Vec<&str> = before["users"]
@@ -147,7 +160,7 @@ fn answers_and_rows_are_the_recorded_ones() {
     for case in data["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let db = database();
-        fill(&db.lock().unwrap(), &case["before"]);
+        fill(&db.lock().unwrap(), &with_nulls(&case["before"]));
         let to = case["path"].as_str().unwrap();
         let to = to.strip_prefix("/api/admin/").unwrap();
         let request = (case["method"].as_str().unwrap(), to, &case["body"]);

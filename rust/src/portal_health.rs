@@ -209,6 +209,19 @@ mod tests {
         }
     }
 
+    /// One event of the script: the portal goes up or down, real traffic is answered or fails.
+    fn happen(e: &Value, portal: &Portal, contact: &mut Contact) {
+        if let Some(up) = e["up"].as_bool() {
+            portal.up.store(up, Ordering::Relaxed);
+        }
+        if let Some(v) = e["answered"].as_u64() {
+            contact.answered = contact.answered.max(T0 + v);
+        }
+        if let Some(v) = e["failed"].as_u64() {
+            contact.failed = contact.failed.max(T0 + v);
+        }
+    }
+
     /// portalHealth.ts's own states, minute by minute, with real traffic and probes scripted.
     #[tokio::test]
     async fn looks_equal_node() {
@@ -225,16 +238,8 @@ mod tests {
         let mut looked = 0;
         for tick in script["ticks"].as_array().unwrap() {
             let at = tick["at"].as_u64().unwrap();
-            while let Some(e) = events.next_if(|e| e["at"].as_u64().unwrap() <= at) {
-                if let Some(up) = e["up"].as_bool() {
-                    portal.up.store(up, Ordering::Relaxed);
-                }
-                if let Some(v) = e["answered"].as_u64() {
-                    contact.answered = contact.answered.max(T0 + v);
-                }
-                if let Some(v) = e["failed"].as_u64() {
-                    contact.failed = contact.failed.max(T0 + v);
-                }
+            while let Some(e) = events.next_if(|e| e["at"].as_u64().unwrap() < at) {
+                happen(e, &portal, &mut contact);
             }
             look(&h, contact, T0 + at, &portal).await;
             let shown = h.shown();
@@ -258,6 +263,11 @@ mod tests {
                 tick["probes"].as_u64().unwrap(),
                 "probes at {at}"
             );
+            // Node's timer of a minute fires before an event of the same instant (the script runs the clock up to
+            // the event, then lets it happen), so such an event is first seen by the next look.
+            while let Some(e) = events.next_if(|e| e["at"].as_u64().unwrap() == at) {
+                happen(e, &portal, &mut contact);
+            }
             looked += 1;
         }
         assert!(looked >= 40, "{looked} looks replayed");
