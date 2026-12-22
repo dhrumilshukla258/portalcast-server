@@ -926,3 +926,9 @@ from the saved library is slower: 81 ms, Node 61 ms.
 2026-12-22: With `PORTALCAST_M3U=rust` the guide stayed empty for every profile but the first (kiln job 2231, the
 two-process test): the M3U client gave its guide and links out as id range 0, and Node takes no answer of another
 range than its profile's. They carry the profile's range now, and the replay checks it for every answer.
+
+2026-12-22: The provider's lists can be kept by Rust, off by default (`PORTALCAST_LISTS=rust`, with both ways to a
+provider on). Rust then does the day's work on them and downloads the guide; Node asks for what it needs,
+refuses to write them, and drops its copies when told. What was begun for a profile ends when an admin
+switches or edits it. A rehearsal with both programs (`rust/tests/both/lists.test.mjs`) lives three days with Node,
+Rust and Node on one data folder and compares the rows and the questions with Node alone.

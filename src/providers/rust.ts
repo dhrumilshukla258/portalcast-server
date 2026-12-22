@@ -14,6 +14,7 @@ import { reasonOf } from "@/infra/logSafe";
 import { upstreamFacts } from "@/infra/upstreamGuard";
 import { askedByRust, playlistsByRust } from "@/providers/askedHere";
 import type { IProvider } from "@/providers/Provider";
+import { failure } from "@/providers/rustFailure";
 import { isBackground, type PortalPace } from "@/services/portalPace";
 
 /** A question can wait for hours in the background's line; Rust is the side that gives up. */
@@ -34,13 +35,6 @@ export interface RustPace {
   guide?: Wait;
   /** The data folder can't lock files: a second server on it would not be noticed. */
   hasNoLocks: boolean;
-}
-
-/** The profile was switched while the question was under way, or the provider refused. */
-function failure({ down, failed, paused }: { down?: boolean; failed?: number | null; paused?: boolean }, op: string): Error {
-  if (down) return Object.assign(new Error("The provider is not answering"), { providerDown: true });
-  const error = new Error(`The provider did not answer ${op}${failed ? `: status ${failed}` : ""}`);
-  return Object.assign(error, failed ? { response: { status: failed } } : {}, paused ? { signInPaused: true } : {});
 }
 
 /** The parts of a list's question; a client's own token among them is not the provider's. */

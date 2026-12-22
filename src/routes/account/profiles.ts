@@ -10,9 +10,7 @@ import {
 } from "@/config/server";
 import { serverManager } from "@/serverManager";
 import { stalkerApi } from "@/providers/stalker";
-import { Channel } from "@/models/Channel";
-import { Genre } from "@/models/Genre";
-import { EpgCache } from "@/models/EpgCache";
+import { forgetProfileLists } from "@/config/profileLists";
 import { configStamp } from "@/infra/configStamp";
 import crypto from "crypto";
 import { socketService } from "@/services/SocketService";
@@ -154,9 +152,7 @@ export const profileRoutes: ServerRoute[] = [
           stalkerApi.clearCache();
 
           // Clear database channels, genres and epgCache for this active profile
-          await Channel.destroy({ where: { profileId } });
-          await Genre.destroy({ where: { profileId } });
-          await EpgCache.destroy({ where: { profileId } });
+          await forgetProfileLists(profileId);
           logger.info(`Cleared cached database records for profile: ${profile.name}`);
 
           const hash = configStamp(payload.config);
@@ -194,9 +190,7 @@ export const profileRoutes: ServerRoute[] = [
         }
 
         logger.info(`Deleting associated data for profile ${profileId}...`);
-        await Channel.destroy({ where: { profileId } });
-        await Genre.destroy({ where: { profileId } });
-        await EpgCache.destroy({ where: { profileId } });
+        await forgetProfileLists(profileId);
 
         await profile.destroy();
 

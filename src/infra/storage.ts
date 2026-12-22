@@ -6,6 +6,7 @@ import { gzipSync, gunzipSync, createGzip } from "zlib";
 import { once } from "events";
 import { logger } from "@/infra/logger";
 import { withBusyRetry } from "@/infra/busyRetry";
+import { refuseListWrite } from "@/content/listsFromRust";
 
 export async function writeJSON(filename: string, data: any) {
   try {
@@ -38,6 +39,7 @@ export async function writeChannels(
   channels: any[],
   profileId?: number,
 ): Promise<void> {
+  refuseListWrite("channels");
   try {
     if (profileId !== undefined) {
       await Channel.destroy({ where: { profileId } });
@@ -89,6 +91,7 @@ export async function writeGenres(
   type: GenreType,
   profileId?: number,
 ): Promise<void> {
+  refuseListWrite(`${type} categories`);
   try {
     if (profileId !== undefined) {
       await Genre.destroy({
@@ -127,6 +130,7 @@ export async function upsertGenres(
   type: GenreType,
   profileId?: number,
 ): Promise<void> {
+  refuseListWrite(`${type} categories`);
   const prefix = profileId !== undefined ? `${profileId}_` : ``;
   const rows = genres.map((genre) => ({
     ...genre,
@@ -140,6 +144,7 @@ export async function upsertGenres(
 }
 
 export async function upsertGenre(genre: any, type: GenreType): Promise<void> {
+  refuseListWrite(`${type} categories`);
   const profileId = genre.profileId ?? null;
   const prefix = profileId != null ? `${profileId}_` : ``;
   await Genre.upsert({
@@ -154,6 +159,7 @@ export async function upsertGenre(genre: any, type: GenreType): Promise<void> {
 }
 
 export async function deleteGenre(genre: any, type: GenreType): Promise<void> {
+  refuseListWrite(`${type} categories`);
   const profileId = genre.profileId ?? null;
   const prefix = profileId != null ? `${profileId}_` : ``;
   await Genre.destroy({ where: { id: `${prefix}${type}_${genre.id}` } });
@@ -168,6 +174,8 @@ export async function deleteGenre(genre: any, type: GenreType): Promise<void> {
 const genresMemo = new Map<string, any[]>();
 let genresGen = 0;
 let genresHooked = false;
+/** The categories were written elsewhere (the front door, content/listsFromRust.ts): the next read is from the table. */
+export function forgetGenres(): void { genresGen++; genresMemo.clear(); }
 function hookGenres(): void {
   if (genresHooked) return;
   genresHooked = true;
@@ -251,6 +259,7 @@ export async function writeEpgCacheParts(timestamp: Date, parts: Iterable<string
  * profileId=undefined means "no active profile": the null-profileId row.
  */
 async function storeEpgGzip(timestamp: Date, gz: Buffer, profileId?: number): Promise<void> {
+  refuseListWrite("the guide");
   const destroyWhere = profileId !== undefined ? { profileId } : { profileId: null };
   const row = { timestamp, data: gz.toString("base64"), profileId: profileId !== undefined ? profileId : null };
   const sequelize = EpgCache.sequelize;

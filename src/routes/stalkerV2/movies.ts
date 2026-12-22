@@ -41,6 +41,7 @@ import {
 import { mintDownloadToken, DownloadPayload } from "@/services/downloadTokens";
 import crypto from "crypto";
 import { getEpgCache, fetchAndCacheEpg } from "@/content/epg";
+import { refuseListWrite } from "@/content/listsFromRust";
 import { getPublicOrigin } from "@/infra/publicUrl";
 import { keptByFrontDoor } from "@/infra/titleCalls";
 import { channelLogoPath, proxiedLogoPath } from "@/providers/portalAssets";
@@ -66,6 +67,7 @@ export const movieRoutes: ServerRoute[] = [
     path: "/api/v2/refresh-movie-groups",
     handler: async (request, h) => {
       try {
+        refuseListWrite("movie categories"); // before the provider is asked
         const profileId = await getActiveProfileId();
         const groups = await serverManager.getProvider().getMoviesGroups();
         const allCats = (Array.isArray(groups.js) ? groups.js : []).filter(

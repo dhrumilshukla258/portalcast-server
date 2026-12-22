@@ -29,6 +29,7 @@ import {
 import { mintDownloadToken, DownloadPayload } from "@/services/downloadTokens";
 import crypto from "crypto";
 import { getEpgCache, fetchAndCacheEpg } from "@/content/epg";
+import { askLists, LIST_KEY_LIKES, listsByRust } from "@/content/listsFromRust";
 import { getPublicOrigin } from "@/infra/publicUrl";
 import { channelLogoPath, proxiedLogoPath } from "@/providers/portalAssets";
 import { fetchMovieMeta, fetchTVMeta } from "@/content/tmdb";
@@ -273,9 +274,11 @@ export const maintenanceRoutes: ServerRoute[] = [
       try {
         const { prefix } = request.query as { prefix?: string };
         const { Op } = await import("sequelize");
-        const count = await XtreamCache.destroy({
-          where: prefix ? { key: { [Op.like]: `${prefix}%` } } : {},
-        });
+        const wanted = prefix ? [{ key: { [Op.like]: `${prefix}%` } }] : [];
+        // The front door deletes its lists itself, and the rest is deleted here.
+        const inRust: number = listsByRust() ? await askLists("clear", { prefix: prefix ?? "" }) : 0;
+        const notLists = listsByRust() ? LIST_KEY_LIKES.map((like) => ({ key: { [Op.notLike]: like } })) : [];
+        const count = inRust + await XtreamCache.destroy({ where: { [Op.and]: [...wanted, ...notLists] } });
         // Rows were deleted behind xtreamCache's back: drop its 30 s read cache and invalidate
         // views built from it (the in-memory "*" catalog), or they would keep serving them.
         clearXtreamMem();

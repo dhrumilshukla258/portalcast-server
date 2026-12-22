@@ -14,7 +14,12 @@ const OWNERS: Record<string, string[]> = {
   people: ["content/people.ts"],
   progress: ["content/viewers.ts"],
   list: ["content/myList.ts"],
+  // The provider's lists: each of these refuses when the Rust front door keeps them (content/listsFromRust.ts).
+  provider: ["infra/storage.ts", "config/profileLists.ts", "content/episodeIndex.ts"],
+  cache: ["services/xtreamCache.ts", "routes/stalkerV2/series.ts", "routes/stalkerV2/maintenance.ts"],
 };
+/** The guide's old rows, only where there is no front door. */
+const WITHOUT_FRONT_DOOR = ["server.ts"];
 // One-time storage steps and schema setup may touch any table.
 const ALWAYS_ALLOWED = ["db/storageMigrations.ts", "db/index.ts"];
 
@@ -35,6 +40,10 @@ const RULES = [
   { owner: "progress", pattern: sqlWrite("user_progress") },
   { owner: "list", pattern: sqlWrite("user_list") },
   { owner: "progress", pattern: /\bUserProgress\.(?:create|bulkCreate|destroy|update|upsert)\b/ },
+  { owner: "provider", pattern: sqlWrite("channels|genres|epg_cache|episode_index") },
+  { owner: "provider", pattern: /\b(?:Channel|Genre|EpgCache)\.(?:create|bulkCreate|destroy|update|upsert)\b/ },
+  { owner: "cache", pattern: sqlWrite("xtream_cache") },
+  { owner: "cache", pattern: /\bXtreamCache\.(?:create|bulkCreate|destroy|update|upsert)\b/ },
 ];
 
 function files(dir: string): string[] {
@@ -63,6 +72,13 @@ test("the write patterns catch the forms used in this code", () => {
   }
 });
 
+test("whoever writes the provider's lists asks first whether the front door keeps them", () => {
+  for (const rel of [...OWNERS.provider, ...OWNERS.cache]) {
+    const text = fs.readFileSync(path.join(SRC, rel), "utf8");
+    assert.match(text, /\b(?:refuseListWrite|listsByRust)\(/, rel);
+  }
+});
+
 test("only the owning module writes the tag, people and progress tables", () => {
   const offenders: string[] = [];
   for (const file of files(SRC)) {
@@ -70,7 +86,7 @@ test("only the owning module writes the tag, people and progress tables", () => 
     if (ALWAYS_ALLOWED.includes(rel)) continue;
     const text = fs.readFileSync(file, "utf8");
     for (const { owner, pattern } of RULES) {
-      if (OWNERS[owner].includes(rel)) continue;
+      if (OWNERS[owner].includes(rel) || (owner === "provider" && WITHOUT_FRONT_DOOR.includes(rel))) continue;
       const m = text.match(pattern);
       if (m) offenders.push(`${rel}: "${m[0]}" (owner: ${OWNERS[owner].join(", ")})`);
     }

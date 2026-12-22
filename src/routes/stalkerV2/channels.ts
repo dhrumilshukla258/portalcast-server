@@ -31,6 +31,7 @@ import {
 import { mintDownloadToken, DownloadPayload } from "@/services/downloadTokens";
 import crypto from "crypto";
 import { getEpgCache, fetchAndCacheEpg } from "@/content/epg";
+import { refuseListWrite } from "@/content/listsFromRust";
 import { getPublicOrigin } from "@/infra/publicUrl";
 import { channelLogoPath, proxiedLogoPath } from "@/providers/portalAssets";
 import { fetchMovieMeta, fetchTVMeta } from "@/content/tmdb";
@@ -69,6 +70,9 @@ async function sendCachedChannels(request: Request, h: ResponseToolkit, entry: {
     .header("vary", "accept-encoding");
 }
 
+/** The front door wrote the channels or their groups (infra/listCalls.ts). */
+export function dropChannelResponses(): void { channelsResponseCache.clear(); }
+
 function invalidateChannelsCache(profileId: number | undefined) {
   for (const key of channelsResponseCache.keys()) {
     if (key.startsWith(`${profileId}:`)) channelsResponseCache.delete(key);
@@ -81,6 +85,7 @@ export const channelRoutes: ServerRoute[] = [
     path: "/api/v2/refresh-groups",
     handler: async (request, h) => {
       try {
+        refuseListWrite("channel groups"); // before the provider is asked
         const profileId = await getActiveProfileId();
         const category = await serverManager.getProvider().getChannelGroups();
         const filteredCategory = category.js.filter(
@@ -137,6 +142,7 @@ export const channelRoutes: ServerRoute[] = [
     path: "/api/v2/refresh-channels",
     handler: async (request, h) => {
       try {
+        refuseListWrite("channels"); // before the provider is asked
         const profileId = await getActiveProfileId();
         const channels = await serverManager.getProvider().getChannels();
         const filteredChannels = channels.js.data.filter(

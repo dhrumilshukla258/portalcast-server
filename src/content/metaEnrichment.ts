@@ -9,7 +9,8 @@ import { findTvmazeShow } from "@/content/tvmaze";
 import { deleteProgressForMedia, sealProgressLinks } from "@/content/viewers";
 import { channelOf } from "@/content/titleClean";
 import { Op, Transaction } from "sequelize";
-import { xtreamCache, catchupScan, isNativeSeriesSource } from "@/services/xtreamCache";
+import { xtreamCache, catchupScan, forgetLists, isNativeSeriesSource } from "@/services/xtreamCache";
+import { askLists, listsByRust } from "@/content/listsFromRust";
 import { inBackground } from "@/services/portalPace";
 import { serverManager } from "@/serverManager";
 import { activeSlot } from "@/config/profileSlots";
@@ -793,9 +794,10 @@ const listHas = (contentId: string, list: any[]) => list.some((item) => String(c
  * and everything a viewer had is on it. If it is gone, the sweep below ends its progress.
  *
  * `category`: where it was looked up; the row's own category's list is cleaned too. A title of
- * another profile is never touched.
+ * another profile is never touched. `notFrom`: this category's list is not looked at, for whoever calls takes
+ * the title out of it (the front door's scan, infra/listCalls.ts).
  */
-export async function hideTitle(contentId: string, category?: string): Promise<void> {
+export async function hideTitle(contentId: string, category?: string, notFrom?: string): Promise<void> {
   if (ofOtherProfile(rawIdOf(contentId), activeSlot())) return;
   const ownRow = (await ContentMeta.findByPk(contentId, { attributes: ["portalCategoryId"], raw: true })) as any;
   const own = ownRow?.portalCategoryId;
@@ -804,7 +806,7 @@ export async function hideTitle(contentId: string, category?: string): Promise<v
     // A title that was stored (it was back) starts its week again; one hidden all along keeps its first `at`.
     await changeHidden((hidden) => { if (ownRow || !hidden[contentId]) hidden[contentId] = { category: String(known), at: Date.now() }; });
   }
-  await removeTitle(contentId, category);
+  await removeTitle(contentId, category, notFrom);
 }
 
 /** The one place where a title's progress ends without its viewer asking for it (sweepHiddenProgress). */
@@ -817,7 +819,7 @@ async function endProgress(contentId: string): Promise<void> {
   }
 }
 
-async function removeTitle(contentId: string, portalCategoryId?: string): Promise<void> {
+async function removeTitle(contentId: string, portalCategoryId?: string, notFrom?: string): Promise<void> {
   const existing = await ContentMeta.findByPk(contentId);
   if (!existing && !portalCategoryId) return;
 
@@ -831,6 +833,11 @@ async function removeTitle(contentId: string, portalCategoryId?: string): Promis
     await existing.destroy();
   }
 
+  if (notFrom) categories.delete(notFrom);
+  if (listsByRust()) {
+    if (categories.size) forgetLists(await askLists("hide", { id: contentId, categories: [...categories] }));
+    categories.clear();
+  }
   for (const category of categories) {
     const key = listKeyOf(contentId, category);
     const list = await xtreamCache.get<any[]>(key);
@@ -891,6 +898,7 @@ const SWEEP_CATEGORIES_PER_RUN = 5;
 const SWEEP_CURSOR_KEY = "content_sweep_cursor";
 
 export async function sweepStaleContent(): Promise<void> {
+  if (listsByRust()) return; // the front door compares, and says what is gone (infra/listCalls.ts)
   const movieGenres = await readGenres("movie");
   const seriesGenres = await readGenres("series");
   const genreIds = new Set<string>();

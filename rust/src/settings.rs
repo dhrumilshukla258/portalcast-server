@@ -124,6 +124,12 @@ fn defs() -> [Def; 46] {
         number("cbFailureThreshold", Some("CB_FAILURE_THRESHOLD"), 5.0),
         number("cbFailureWindowMs", Some("CB_FAILURE_WINDOW_MS"), 60_000.0),
         number("cbCooldownMs", Some("CB_COOLDOWN_MS"), 30_000.0),
+        number("epgBatchDelayMs", Some("EPG_FETCH_BATCH_DELAY_MS"), 500.0),
+        number(
+            "epgEmptyRecheckHours",
+            Some("EPG_EMPTY_RECHECK_HOURS"),
+            72.0,
+        ),
         number("apiTimeoutMs", Some("API_TIMEOUT"), 5000.0),
         Def {
             key: "allowDirectStreams",

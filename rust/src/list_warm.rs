@@ -1152,6 +1152,49 @@ async fn new_shows<S: ListSource, P: Pace>(
     .await
 }
 
+// ---- a title that is gone ----
+
+/// Takes a title (`movie_12`, `series_12`) out of these categories' lists (metaEnrichment.ts removeTitle, whose
+/// other tables are Node's). The rest of a list stays as it is, its numbers too. Gives the lists that
+/// changed.
+pub async fn take_out<S: ListSource, P: Pace>(
+    x: &Ctx<'_, S, P>,
+    title: &str,
+    categories: &[String],
+) -> Result<Vec<String>, Missed> {
+    let (kind, id) = match title.split_once('_') {
+        Some(("movie", id)) => (Kind::Films, id),
+        Some(("series", id)) => (Kind::Shows, id),
+        _ => return Err(broken("no title's id")),
+    };
+    let id: i64 = id.parse().map_err(|_| broken("no title's id"))?;
+    let slot = x.source.slot();
+    let mut changed = Vec::new();
+    for category in categories {
+        let key = kind.key(category);
+        let done = change(x, slot, category, Vec::new(), move |c| {
+            let old = raw(c, &key)?;
+            let list = stored(c, &key)?;
+            let list = list.filter(|list| list.ids(kind).any(|one| one == Some(id)));
+            let Some(list) = list else {
+                return Ok(Plan::default());
+            };
+            let kept = list.items().zip(list.ids(kind));
+            let kept = kept.filter(|(_, one)| *one != Some(id));
+            let kept: Vec<&str> = kept.map(|(item, _)| item).collect();
+            let text = format!("[{}]", kept.join(","));
+            let new = new_value(old.as_ref(), Some(&list.text), &text);
+            let key = key.clone();
+            Ok(Plan {
+                lists: vec![Ready { key, old, new }],
+                ..Plan::default()
+            })
+        });
+        changed.extend(done.await?.changed);
+    }
+    Ok(changed)
+}
+
 // ---- a category somebody opens ----
 
 /// A category's list, as JSON.

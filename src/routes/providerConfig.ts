@@ -17,9 +17,7 @@ import crypto from "crypto";
 import { socketService } from "@/services/SocketService";
 import { createJWT, requireAdmin, secureCompare } from "@/auth/jwt";
 import { SystemConfig } from "../models/SystemConfig";
-import { Channel } from "@/models/Channel";
-import { Genre } from "@/models/Genre";
-import { EpgCache } from "@/models/EpgCache";
+import { forgetProfileLists } from "@/config/profileLists";
 import { ContentCache } from "@/models/ContentCache";
 
 // Uploads live in the data folder, beside the database, so they survive redeployments.
@@ -70,9 +68,7 @@ export const configRoutes: ServerRoute[] = [
           await activeProfile.save();
 
           const profileId = activeProfile.id;
-          await Channel.destroy({ where: { profileId } });
-          await Genre.destroy({ where: { profileId } });
-          await EpgCache.destroy({ where: { profileId } });
+          await forgetProfileLists(profileId);
           await ContentCache.destroy({ where: { profileId } }); // Flush ContentCache as configuration profile changes
           logger.info(`Cleared cached database and content records for profile: ${activeProfile.name}`);
         } else {
@@ -134,9 +130,7 @@ export const configRoutes: ServerRoute[] = [
         const activeProfile = await ConfigProfile.findOne({ where: { isActive: true } });
         if (activeProfile) {
           const profileId = activeProfile.id;
-          await Channel.destroy({ where: { profileId } });
-          await Genre.destroy({ where: { profileId } });
-          await EpgCache.destroy({ where: { profileId } });
+          await forgetProfileLists(profileId);
           await ContentCache.destroy({ where: { profileId } }); // Manual purge removes persistent entries instantly!
           logger.info(`Cleared cached database and video content records for profile: ${activeProfile.name}`);
         }

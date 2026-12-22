@@ -4,9 +4,7 @@
 // next slot the first time it is active. Slots are never given again, so data left by a deleted
 // profile can never be read as another's.
 import { SystemConfig } from "@/models/SystemConfig";
-import { Channel } from "@/models/Channel";
-import { Genre } from "@/models/Genre";
-import { EpgCache } from "@/models/EpgCache";
+import { forgetProfileLists } from "@/config/profileLists";
 import { ContentCache } from "@/models/ContentCache";
 import { MAX_SLOT } from "@/providers/profileIds";
 import { logger } from "@/infra/logger";
@@ -48,11 +46,8 @@ export async function slotFor(profileId: number): Promise<number> {
     throw new Error(`This server has given out all ${MAX_SLOT + 1} profile id ranges; edit an existing profile instead of adding one.`);
   }
   if (slot > 0) {
-    await Channel.destroy({ where: { profileId } });
-    await Genre.destroy({ where: { profileId } });
-    await EpgCache.destroy({ where: { profileId } });
+    await forgetProfileLists(profileId, { emptyMark: true });
     await ContentCache.destroy({ where: { profileId } });
-    await SystemConfig.destroy({ where: { key: `epg_empty_${profileId}` } });
   }
   slots[String(profileId)] = slot;
   await SystemConfig.upsert({ key: KEY, value: slots });

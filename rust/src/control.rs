@@ -22,6 +22,7 @@
 //!   POST /provider/ask      {op, args, background}: a question for the provider -> {ok, slot}, {down} or {failed, paused}
 //!   POST /provider/download {id, series, isSeries, cmd} or {path}: a portal's file (provider_downloads.rs) -> its bytes, with `x-portalcast-ending`; 404 {error}, 502 {error}
 //!   (the last three: 404 when Node asks the provider itself)
+//!   POST /lists/...   {...}: the provider's lists, when they are kept here (list_side.rs `Lists::answer`): a category, a series' episodes, a title taken out, a run by hand, a profile forgotten, the lists cleared -> {ok}, {down} or {failed, paused}; 404 when Node keeps them
 //!   POST /live/push         {room, event, data} or a list of them: for the apps' live connection (live_connection.rs) -> 204
 //!   GET  /live/devices      -> {devices, logging, portalMetrics}
 //!   (these two: 404 when Node holds the live connection itself)
@@ -67,6 +68,8 @@ pub struct Control {
     pub built_in_key: Arc<std::sync::OnceLock<String>>,
     /// The provider, when it is asked from here.
     pub provider: Option<Arc<crate::provider_side::Side>>,
+    /// The provider's lists, when they are kept here.
+    pub lists: Option<Arc<crate::list_side::Lists>>,
     /// The apps' live connection, when it is held here.
     pub live_connection: Option<Arc<crate::live_connection::LiveConnection>>,
     /// The online lists of Home, when they are fetched here.
@@ -399,6 +402,9 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
             let by_hand = asked["reason"] == "admin";
             let is_direct = asked["direct"] == true;
             let defaults = asked["defaults"].take();
+            if let Some(lists) = control.lists.as_ref().filter(|_| by_hand) {
+                lists.switched();
+            }
             match side.switch(by_hand, defaults, is_direct).await {
                 Ok(now) => {
                     let now = format!("{now:?}").to_lowercase();
@@ -431,6 +437,23 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
             let mut response = json(&serde_json::json!({ "error": why }));
             *response.status_mut() = code;
             response
+        }
+        (Method::POST, path) if path.starts_with("/lists/") => {
+            let Some(lists) = &control.lists else {
+                return status(StatusCode::NOT_FOUND);
+            };
+            let Some(message) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            match lists.answer(path, &message).await {
+                Some(Ok(answer)) => json_text(answer),
+                Some(Err(why)) => {
+                    let mut response = json(&serde_json::json!({ "error": why }));
+                    *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+                    response
+                }
+                None => status(StatusCode::NOT_FOUND),
+            }
         }
         (Method::POST, "/mail/send") => {
             let Some(message) = read_json(request).await else {

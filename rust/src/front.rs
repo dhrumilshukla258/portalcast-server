@@ -107,6 +107,8 @@ struct State {
     /// The links streams are played through (stream_tokens.rs).
     tokens: Arc<crate::stream_tokens::StreamTokens>,
     calls: NodeCalls,
+    /// The provider's lists (list_side.rs), when they are kept here; None: Node keeps them.
+    lists: Option<Arc<crate::list_side::Lists>>,
     /// The online lists of Home and the leagues of Sports, when they are fetched here.
     fetched: Option<Fetched>,
     /// Posters, logos and other pictures (image_relay.rs).
@@ -252,6 +254,7 @@ async fn serve() -> ExitCode {
         token: token_value.clone(),
         provider: provider.clone(),
     };
+    let lists = lists_kept_here(&security, provider.as_ref(), asks, &calls);
     let jobs = start_jobs(&security, &stamps, &images, &calls);
     let fetched = start_online(&security, &online, &sports);
     // What this start does itself; Node is told, and does the rest.
@@ -260,6 +263,7 @@ async fn serve() -> ExitCode {
         jobs: jobs.is_some(),
         imdb: jobs.is_some() && !left_to_node("imdb"),
         online: fetched.is_some(),
+        lists: lists.is_some(),
     };
     let control = Arc::new(Control {
         security: security.clone(),
@@ -275,6 +279,7 @@ async fn serve() -> ExitCode {
         catalog: catalog.clone(),
         built_in_key: built_in_key.clone(),
         provider: provider.clone(),
+        lists: lists.clone(),
         live_connection: live_connection.clone(),
         online_lists: fetched.as_ref().map(|fetched| fetched.lists.clone()),
         jobs: jobs.clone(),
@@ -310,6 +315,9 @@ async fn serve() -> ExitCode {
     let counts = Arc::new(crate::left_to_node::Counts::default());
     count_hourly(counts.clone());
     tell_node(calls.clone(), &stamps);
+    if let Some(lists) = &lists {
+        lists.start();
+    }
     // Compares its own catalog versions with Node's and logs where they differ; it writes nothing.
     if env("PORTALCAST_KEEPER").as_deref() == Some("shadow") {
         let database = crate::db::database_path();
@@ -382,6 +390,7 @@ async fn serve() -> ExitCode {
         sports,
         tokens: tokens.clone(),
         calls,
+        lists: lists.clone(),
         fetched,
         images,
         live_portal: !left_to_node("portal-live"),
@@ -463,8 +472,13 @@ async fn serve() -> ExitCode {
         // Before Node goes, whose questions to the provider fail from here on: the provider's session and
         // the last events.
         let last = tokio::task::spawn_blocking(last);
-        let both = async { tokio::join!(provider.stop(), last) };
-        let _ = tokio::time::timeout(LAST_WORDS, both).await;
+        let lists = async {
+            if let Some(lists) = &lists {
+                lists.stop().await;
+            }
+        };
+        let all = async { tokio::join!(lists, provider.stop(), last) };
+        let _ = tokio::time::timeout(LAST_WORDS, all).await;
         drop(pipe);
         NODE_STOP_TIMEOUT_THEN
     } else {
@@ -487,6 +501,43 @@ async fn serve() -> ExitCode {
         }
     }
     code
+}
+
+/// The provider's lists, when this start keeps them (list_side.rs). None: they are Node's; it is said when they were
+/// to be kept here.
+fn lists_kept_here(
+    security: &Arc<Security>,
+    provider: Option<&Arc<crate::provider_side::Side>>,
+    asks: crate::provider_side::Asks,
+    calls: &NodeCalls,
+) -> Option<Arc<crate::list_side::Lists>> {
+    use crate::list_side::{FROM_ENV, Lists, is_wanted};
+    let wanted = is_wanted(asks).and_then(|is_wanted| {
+        if is_wanted {
+            settings_are_known(security, &FROM_ENV)?;
+        }
+        Ok(is_wanted)
+    });
+    let (is_here, why) = match wanted {
+        Ok(is_wanted) => (is_wanted, None),
+        Err(why) => (false, Some(why)),
+    };
+    let side = if is_here { "rust" } else { "node" };
+    log(serde_json::json!({ "event": "lists_kept_by", "side": side, "why": why }));
+    let provider = provider.filter(|_| is_here)?;
+    let calls = calls.clone();
+    let node: crate::list_side::Call = Arc::new(move |path, message| {
+        let calls = calls.clone();
+        // Hiding a title waits for the database.
+        Box::pin(async move { calls.ask(path, message, Duration::from_secs(60)).await })
+    });
+    let database = crate::db::database_path();
+    Some(Lists::new(
+        provider.clone(),
+        database,
+        security.clone(),
+        node,
+    ))
 }
 
 /// What is fetched here for Home and Sports, in place of Node.
@@ -1395,6 +1446,38 @@ async fn live_answer(
     live.answer(&parts, body, from).await
 }
 
+/// The provider's lists fetched again (list_routes.rs), for whom the route gate let through. None: the server ends.
+async fn lists_answer(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    lists: &Arc<crate::list_side::Lists>,
+    peer: IpAddr,
+    asked: crate::list_routes::Asked,
+) -> Option<Response<Body>> {
+    let said = lists.route(asked).await?;
+    let proto = parts
+        .headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    let asked = crate::api::Asked {
+        method: &parts.method,
+        headers: &parts.headers,
+        secure: state.security.secure_request(&peer.to_string(), proto),
+    };
+    let status = StatusCode::from_u16(said.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let (place, body) = if status.is_redirection() {
+        (HeaderValue::from_str(&said.body).ok(), String::new())
+    } else {
+        (None, said.body)
+    };
+    let stamp = state.stamps.get();
+    let mut response = crate::api::answer(&asked, stamp.as_ref(), status, body);
+    if let Some(place) = place {
+        response.headers_mut().insert(header::LOCATION, place);
+    }
+    Some(response)
+}
+
 /// A step of `forward` whose type says that it may change threads: the compiler cannot work that out for
 /// the borrows of all steps together ("implementation of Send is not general enough").
 type Sendable<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -1672,6 +1755,26 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 return response;
             }
             Err(reason) => state.counts.left(route, reason),
+        }
+    }
+    if let (Some(lists), Some(Decision::Allowed { .. })) = (&state.lists, &access)
+        && gate == Gate::Pass
+        && let Some(asked) =
+            crate::list_routes::read(&parts.method, parts.uri.path(), parts.uri.query())
+    {
+        let started = std::time::Instant::now();
+        let answered: Sendable<_> = Box::pin(lists_answer(&parts, state, lists, peer, asked));
+        if let Some(response) = answered.await {
+            let took = started.elapsed().as_millis();
+            state.access_log.line(format!(
+                "{peer}: {} {}{} --> {} ({took} ms)",
+                parts.method,
+                parts.uri.path(),
+                logged_query(parts.uri.query()),
+                response.status().as_u16(),
+            ));
+            state.counts.answered("lists", took);
+            return response;
         }
     }
     if let (Some(channels), Some(Decision::Allowed { user }), Some(seen)) =
@@ -3379,6 +3482,7 @@ struct Here {
     jobs: bool,
     imdb: bool,
     online: bool,
+    lists: bool,
 }
 
 fn start_node(
@@ -3402,6 +3506,8 @@ fn start_node(
         .env("PORTALCAST_IMDB", side(here.imdb))
         // Who fetches the online lists of Home and Sports (src/content/onlineFromRust.ts).
         .env("PORTALCAST_ONLINE", side(here.online))
+        // Who keeps the provider's lists (src/content/listsFromRust.ts).
+        .env("PORTALCAST_LISTS", side(here.lists))
         // The program Node may start for a catalog build (setting catalogBuild = rust).
         .envs(
             std::env::current_exe()
