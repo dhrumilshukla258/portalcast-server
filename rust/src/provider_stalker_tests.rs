@@ -866,7 +866,7 @@ async fn one_sign_in_serves_all_who_wait() {
         .iter()
         .map(|(_, to, _)| to.split("&p=").nth(1).unwrap());
     let order = order.map(|rest| rest.split('&').next().unwrap().parse::<u32>().unwrap());
-    let want: Vec<u32> = (1..40).chain([0]).collect();
+    let want: Vec<u32> = (0..40).collect();
     assert_eq!(order.collect::<Vec<_>>(), want);
 }
 

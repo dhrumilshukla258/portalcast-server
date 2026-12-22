@@ -305,7 +305,7 @@ type Ref = number | [string, number];
 type Asks = [number, Ref, string, { change?: [string, string]; reply?: Ref }?][];
 /** `outbound`: how many more (or fewer) of each. `instead`: nothing here is compared but the rules; that
  *  test of provider_stalker_tests.rs says what Rust does. */
-interface Better { why: string; /** So many of Node's requests are as they are. */ first?: number; asks?: Asks; ends?: Record<number, any>; row_after?: string[]; metrics?: any[]; outbound?: Record<string, number>; pace?: any[]; instead?: string }
+interface Better { why: string; /** So many of Node's requests are as they are. */ first?: number; asks?: Asks; ends?: Record<number, any>; row_after?: string[]; metrics?: any[]; outbound?: Record<string, number>; links?: Record<string, [number, number]>; pace?: any[]; instead?: string }
 const ONE = "first session", TWO = "second session", HAND = "Bearer";
 const NEWEST = "a queued request takes the token when it goes out, so it does not ask with the one refused meanwhile";
 const RENEWS = "the hour over, the session is renewed with one call instead of a new handshake";
@@ -363,9 +363,14 @@ const better: Record<string, Better> = {
     asks: [[3_900_000, 34, "fourth session"], [3_900_040, 43, "fourth session"], [3_931_000, 44, "fourth session"], [3_932_000, 45, "fourth session"], [3_932_040, 46, HAND, { reply: 41 }], [3_932_080, 42, "fifth session"], [3_932_120, 48, "fifth session"]],
     ends: { 30: { at: 3_900_080 } }, row_after: ["fifth session"], outbound: { [HS]: -1 },
   },
+  "the breaker opens while others wait for their turn": {
+    why: "five failures open it, so none of those who wait is sent; Node gives five places on before it counts", first: 5, asks: [],
+    ends: Object.fromEntries([5, 6, 7, 8, 9, 10, 11].map((i) => [i, { at: 40, failed: undefined, down: true }])),
+    metrics: [["movie", false, null, 5]], outbound: { "portal vod/create_link": -5 }, links: { movie: [5, 5] },
+  },
   "a person joins what the background asks": {
     why: "a person does not wait for the background's line, and the background takes that answer", asks: [[0, 0, ROW], [500, 2, ROW], [1040, 1, ROW]],
-    ends: { 3: { at: 540 } },
+    ends: { 2: { at: 2080 }, 3: { at: 540 } },
   },
   "the background: 429 for a day is half an hour": {
     why: `a portal may ask for a day; ${RENEWS}`,
@@ -384,11 +389,11 @@ const better: Record<string, Better> = {
   },
   "a wrong MAC corrected while the handshake is under way": {
     why: "who asked for the old device is not answered by the new one's portal", asks: [[0, 0, HAND], [25, 1, HAND], [65, 2, TWO], [105, 3, TWO], [220, 5, TWO]],
-    ends: { 0: { at: 20, ok: undefined, failed: null }, 2: { at: 145 } }, metrics: TWICE, outbound: { "portal vod/create_link": -1 },
+    ends: { 0: { at: 20, ok: undefined, failed: null }, 2: { at: 145 } }, metrics: TWICE, links: { movie: [2, 0] }, outbound: { "portal vod/create_link": -1 },
   },
   "a wrong MAC corrected while the profile is asked for": {
     why: "who asked for the old device is not answered by the new one's portal", asks: [[0, 0, HAND], [40, 1, ONE], [65, 2, HAND], [105, 3, TWO], [145, 4, TWO], [260, 6, TWO]],
-    ends: { 0: { at: 60, ok: undefined, failed: null }, 2: { at: 185 } }, metrics: TWICE, outbound: { "portal vod/create_link": -1 },
+    ends: { 0: { at: 60, ok: undefined, failed: null }, 2: { at: 185 } }, metrics: TWICE, links: { movie: [2, 0] }, outbound: { "portal vod/create_link": -1 },
   },
   "an hour away, then 502 for two minutes, then back": { why: RENEWS, instead: "after_an_outage_a_viewer_plays_within_two_minutes" },
   "an hour away, then a maintenance page for two minutes, then back": { why: RENEWS, instead: "after_an_outage_a_viewer_plays_within_two_minutes" },

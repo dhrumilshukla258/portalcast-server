@@ -556,7 +556,7 @@ mod tests {
         (Kept::new(file.clone(), KEY), file)
     }
 
-    fn tokens_in(file: &PathBuf) -> i64 {
+    fn tokens_in(file: &std::path::Path) -> i64 {
         let conn = crate::db::for_tests(file);
         conn.query_row("SELECT COUNT(*) FROM tokens", [], |r| r.get(0))
             .unwrap()

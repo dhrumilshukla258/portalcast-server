@@ -28,6 +28,8 @@
 //! - another device's session is not tried (Node sends it once, and is refused), an edit of the profile
 //!   that leaves the device as it is keeps the session, and nothing goes to the old portal after a switch;
 //! - a person does not wait for what the background asks;
+//! - when the breaker opens, who waits for one of the five places is not sent any more; Node gives the
+//!   places on before it counts the failures;
 //! - a portal may ask for a wait of more than half an hour, and a pause survives a restart.
 //!
 //! Not here: the watchdog, which Node never starts.
@@ -1199,8 +1201,6 @@ impl Session {
             let needs_session = self.state().needs_session(now);
             if needs_session {
                 self.token(false).await?;
-                // As in Node, who began the sign-in goes after those who waited for it.
-                tokio::task::yield_now().await;
             }
             self.check_breaker()?;
             let sent = Mutex::new(None);
@@ -1251,10 +1251,6 @@ impl Session {
                         continue;
                     }
                 }
-            } else if !matches!(trouble, Trouble::RateLimited { .. }) {
-                // Neither a refusal nor "too many requests" says that the portal is down.
-                let (now, knobs) = (self.now(), self.knobs());
-                self.state().breaker.failure(now, &knobs);
             }
             return Err(trouble);
         }
@@ -1322,8 +1318,25 @@ impl Session {
         params.extend(question.params.iter().cloned());
         let name = format!("{}/{}", question.kind, question.action);
         let auth = Auth::Session(sent);
-        self.send(&name, question.endpoint, &params, auth, background)
-            .await
+        let sending = self.send(&name, question.endpoint, &params, auth, background);
+        let got = sending.await;
+        if let Err(trouble) = &got
+            && locked(sent).is_some()
+        {
+            self.note_failure(trouble);
+        }
+        got
+    }
+
+    /// For the breaker. Before the place is given back: who takes it must see that the breaker opened.
+    fn note_failure(&self, trouble: &Trouble) {
+        // Neither a refusal nor "too many requests" says that the portal is down.
+        let is_answered = trouble.is_refusal() || matches!(trouble, Trouble::RateLimited { .. });
+        if is_answered || *trouble == Trouble::Switched {
+            return;
+        }
+        let (now, knobs) = (self.now(), self.knobs());
+        self.state().breaker.failure(now, &knobs);
     }
 
     fn question(&self, kind: &'static str, action: &'static str, params: Params) -> Question {
