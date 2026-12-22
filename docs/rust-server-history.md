@@ -807,3 +807,7 @@ The brake after its own review (which had said: not live yet, it can keep viewer
 refusals and outages are counted apart, an admin's correction ends a sign-in under way, and durations no
 longer depend on the clock. After an hour without connection and two minutes of 502 a viewer plays 100 s
 after the portal is back. 323 sequences; over the older 294, 113 handshakes instead of 145.
+
+Its second review said it may go live. One thing was changed first: the guide's wait after a mostly
+refused refresh is 3 h at most, stays at 30 min while the provider is away, and an admin's action ends it
+(it could have kept the guide away for hours after an outage).

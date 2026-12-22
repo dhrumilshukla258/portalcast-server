@@ -1,3 +1,4 @@
+import { forgetGuideWaits } from "@/content/guideWait";
 import { uploadsDir } from "@/infra/paths";
 import { hasPlaceholder, maskConfig, PLACEHOLDER_MESSAGE, unmaskConfig } from "@/config/providerSecrets";
 import { ServerRoute } from "@hapi/hapi";
@@ -124,6 +125,7 @@ export const configRoutes: ServerRoute[] = [
       if (!requireAdmin(request)) return h.response({ error: "Forbidden" }).code(403);
       try {
         serverManager.getProvider().clearCache();
+        forgetGuideWaits();
         const activeProfile = await ConfigProfile.findOne({ where: { isActive: true } });
         if (activeProfile) {
           const profileId = activeProfile.id;

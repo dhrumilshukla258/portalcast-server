@@ -38,7 +38,7 @@ One portal account is one device. Too many sign-ins, or two sessions at once, ca
 - **A refused question is not a dead session.** In a session younger than 5 minutes a 401 or 403 is returned as it is. Only when two different questions are refused with no answer in between is there one new sign-in, at least 30 s after the last; if it did not help, that time doubles.
 - A handshake whose profile call failed for a passing reason is finished later with the same token, not started again.
 - A live link is asked for again only when the answer held none, and once after a 5xx. Never after a refusal or a 429.
-- A token is stored only once the portal has accepted it. A guide refresh that was mostly refused is tried again after 30 min, then 1, 2, 4 and at most 6 h.
+- A token is stored only once the portal has accepted it. A guide refresh that was mostly refused is tried again after 30 min, then 1, 2 and at most 3 h (src/content/guideWait.ts); every 30 min while the provider is away, and at once after an admin's action.
 - `PORTALCAST_PROVIDER=rust` (behind the front door) makes this client refuse to send. Not in use yet.
 
 Tests: test/stalker-sign-in.test.ts.

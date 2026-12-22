@@ -16,6 +16,7 @@ const { EpgCache } = require("../src/models/EpgCache") as typeof import("../src/
 const { initialConfig } = require("../src/config/server") as typeof import("../src/config/server");
 const { serverManager } = require("../src/serverManager") as typeof import("../src/serverManager");
 const { fetchAndCacheEpg, guideMayRefresh, mostRefused } = require("../src/content/epg") as typeof import("../src/content/epg");
+const { forgetGuideWaits } = require("../src/content/guideWait") as typeof import("../src/content/guideWait");
 
 const HOUR = 3600_000;
 const programme = (name: string) => [{ name, start_timestamp: Math.floor(Date.now() / 1000), stop_timestamp: Math.floor(Date.now() / 1000) + 3600 }];
@@ -24,6 +25,7 @@ const elapsed = performance.now.bind(performance);
 performance.now = () => elapsed() + shift;
 const names = (list: any[]) => (list ?? []).map((p) => p.name);
 let refuses: (id: string) => boolean = () => false;
+let away = false;
 
 before(async () => {
   await initDB();
@@ -31,7 +33,7 @@ before(async () => {
   await writeChannels(["1", "2", "3", "4"].map((id) => ({ id, name: `Channel ${id}`, cmd: "c", tv_genre_id: "1" })));
   (serverManager as any).getProvider = () => ({
     getEPG: async (id: string) => {
-      if (refuses(id)) throw new Error("Signing in to the portal failed; the next try is in 30 s at the earliest");
+      if (refuses(id)) throw Object.assign(new Error("refused"), { providerDown: away });
       return { js: programme(`new ${id}`) };
     },
   });
@@ -78,12 +80,12 @@ test("an old guide, or none: what was answered is served until the next try", as
   }
 });
 
-test("mostly refused each time: ever longer between the tries, six hours at most; a good one ends that", async () => {
+test("mostly refused each time: ever longer between the tries, three hours at most; a good one ends that", async () => {
   refuses = () => false;
   await fetchAndCacheEpg();
   assert.equal(await guideMayRefresh(), true);
   refuses = () => true;
-  for (const hours of [0.5, 1, 2, 4, 6, 6]) {
+  for (const hours of [0.5, 1, 2, 3, 3]) {
     await fetchAndCacheEpg();
     shift += (hours - 0.1) * HOUR;
     assert.equal(await guideMayRefresh(), false, `${hours} h`);
@@ -92,6 +94,22 @@ test("mostly refused each time: ever longer between the tries, six hours at most
   }
   refuses = () => false;
   await fetchAndCacheEpg();
+  assert.equal(await guideMayRefresh(), true);
+});
+
+test("the provider away: every 30 minutes, however long; an admin's action ends the wait", async () => {
+  refuses = () => true;
+  away = true;
+  for (let i = 0; i < 6; i++) {
+    await fetchAndCacheEpg();
+    assert.equal(await guideMayRefresh(), false);
+    shift += 0.6 * HOUR;
+    assert.equal(await guideMayRefresh(), true);
+  }
+  away = false;
+  await fetchAndCacheEpg();
+  assert.equal(await guideMayRefresh(), false);
+  forgetGuideWaits();
   assert.equal(await guideMayRefresh(), true);
 });
 

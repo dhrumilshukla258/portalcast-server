@@ -1,3 +1,4 @@
+import { forgetGuideWaits } from "@/content/guideWait";
 import { Server } from "@hapi/hapi";
 import { IProvider } from "@/providers/Provider";
 import { stalkerApi } from "@/providers/stalker";
@@ -62,6 +63,7 @@ class ServerManager {
   }
 
   async reloadConfig() {
+    forgetGuideWaits();
     try {
       await loadActiveProfileFromDB();
       this.initProvider();
