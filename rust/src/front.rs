@@ -1341,6 +1341,10 @@ async fn live_answer(
     live.answer(&parts, body, from).await
 }
 
+/// A step of `forward` whose type says that it may change threads: the compiler cannot work that out for
+/// the borrows of all steps together ("implementation of Send is not general enough").
+type Sendable<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
 async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) -> Response<Body> {
     if let Some(live) = &state.live_connection {
         let target = request.uri().path_and_query().map_or("/", |p| p.as_str());
@@ -1785,7 +1789,8 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         && parts.method == hyper::Method::POST
         && crate::accounts_write::hashes(&seen.path)
     {
-        match turn_in_node(&parts, outgoing_body, state, peer, seen).await {
+        let taken: Sendable<_> = Box::pin(turn_in_node(&parts, outgoing_body, state, peer, seen));
+        match taken.await {
             Ok((body, its)) => (outgoing_body, turn) = (body, Some(its)),
             Err(response) => return response,
         }
@@ -1950,10 +1955,12 @@ async fn relay_answer(
         Some(live) => {
             let direct = settings.flag("allowDirectStreams");
             if !is_portal {
-                live.answer(relays, &ctx, direct).await?
+                let answer: Sendable<_> = Box::pin(live.answer(relays, &ctx, direct));
+                answer.await?
             } else if state.live_portal {
-                live.answer_portal(relays, &ctx, direct, &state.calls)
-                    .await?
+                let answer: Sendable<_> =
+                    Box::pin(live.answer_portal(relays, &ctx, direct, &state.calls));
+                answer.await?
             } else {
                 return Err("portal");
             }
@@ -2621,17 +2628,17 @@ async fn hash_turn(
     path: &str,
     ip: &str,
 ) -> Option<tokio::sync::SemaphorePermit<'static>> {
-    let is_known = async {
-        let Some(db) = state.security.db() else {
+    let (db, ip) = (state.security.db(), ip.to_string());
+    let is_known: Sendable<bool> = Box::pin(async move {
+        let Some(db) = db else {
             return false;
         };
-        let ip = ip.to_string();
         let asked = tokio::task::spawn_blocking(move || {
             let conn = db.lock().unwrap_or_else(|e| e.into_inner());
             crate::accounts_write::is_known(&conn, &ip, crate::time::now_ms())
         });
         asked.await.unwrap_or(false)
-    };
+    });
     crate::accounts_write::hash_turn(path, is_known).await.ok()
 }
 
