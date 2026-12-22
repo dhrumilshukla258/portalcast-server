@@ -34,6 +34,8 @@ mod db;
 mod discover_index;
 mod discover_route;
 mod engine_polling;
+mod enrich_run;
+mod enrich_sources;
 mod env_file;
 mod episode_info;
 mod front;

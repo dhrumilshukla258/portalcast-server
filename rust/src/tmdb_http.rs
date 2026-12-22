@@ -15,8 +15,8 @@
 use crate::upstream::{Ask, Facts, Got, Limits, Reach, Upstream};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Limited};
-use hyper::Method;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
+use hyper::{Method, StatusCode};
 use serde_json::Value;
 use std::io::Read;
 use std::sync::Arc;
@@ -180,6 +180,17 @@ fn js_number(value: &Value) -> Option<f64> {
 
 // ── TMDB ────────────────────────────────────────────────────────────────────────
 
+/// What TMDB said to one question. Only the first two say something about a title: after `NoAnswer`
+/// nothing may be stored for it.
+#[allow(dead_code)] // wired by the lead
+#[derive(Clone, Debug, PartialEq)]
+pub enum Said {
+    Json(Value),
+    /// A 404: there is none.
+    Missing,
+    NoAnswer,
+}
+
 pub struct Tmdb {
     upstream: Arc<Upstream>,
 }
@@ -218,6 +229,42 @@ impl Tmdb {
             Ok(json) => Some(json),
             Err(_) => fail(path, "not JSON"),
         }
+    }
+
+    /// tmdb.ts tmdbAsk: as `get`, but "there is none" (a 404) is told apart from no answer: no key, no
+    /// connection, too slow, any other status, or a body that is not JSON.
+    #[allow(dead_code)] // wired by the lead
+    pub async fn ask(&self, key: Option<&Key>, path: &str) -> Said {
+        let Some(key) = key else {
+            return Said::NoAnswer;
+        };
+        let url = format!("{BASE}{path}");
+        let bearer = format!("Bearer {}", key.0);
+        let headers = [
+            ("authorization", bearer.as_str()),
+            ("accept", "application/json, text/plain, */*"),
+            ("user-agent", AGENT),
+        ];
+        let read = async {
+            let got = open(&self.upstream, &url, &headers, REDIRECTS).await?;
+            match got.status {
+                StatusCode::NOT_FOUND => return Ok(Said::Missing),
+                status if !status.is_success() => {
+                    return Err(format!("status {}", status.as_u16()));
+                }
+                _ => {}
+            }
+            let body = whole(got, PAGE_MAX).await?;
+            let json = serde_json::from_str(&String::from_utf8_lossy(&body));
+            json.map(Said::Json).map_err(|_| "not JSON".to_string())
+        };
+        let why = match tokio::time::timeout(GET_LIMIT, read).await {
+            Ok(Ok(said)) => return said,
+            Ok(Err(why)) => why,
+            Err(_) => "no answer in time".to_string(),
+        };
+        fail(path, &why);
+        Said::NoAnswer
     }
 
     /// fetchTrendingIds: [pages] x 20 ids, most trending first. None without a key or when the
