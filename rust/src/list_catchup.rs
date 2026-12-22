@@ -65,6 +65,9 @@ struct Tally {
     answered: usize,
     /// The provider could not be asked.
     away: usize,
+    /// Titles that are in a stored list more than once: each can hide one that was missed, for the
+    /// numbers then agree.
+    repeated: usize,
 }
 
 /// catchupScan. `only`: these categories; None: all. `gap_ms`: after each. `ran` is false when another scan is
@@ -115,7 +118,7 @@ pub async fn catch_up<S: ListSource, P: Pace, G: Gone>(
             kind,
             genre: &genre,
         };
-        match one.compare(gone, &mut ran).await {
+        match one.compare(gone, &mut ran, &mut tally).await {
             Ok(()) => tally.answered += 1,
             Err(missed) => {
                 log_missed("catch_up", Some(&genre.id), &missed);
@@ -136,7 +139,7 @@ pub async fn catch_up<S: ListSource, P: Pace, G: Gone>(
     ran.ran = tally.answered > 0 || tally.away == 0;
     crate::front::log(json!({
         "event": "lists_compared", "categories": tally.answered, "away": tally.away,
-        "changed": ran.changed.len(),
+        "changed": ran.changed.len(), "repeated": tally.repeated,
     }));
     ran
 }
@@ -156,7 +159,12 @@ struct Category<'a, S, P> {
 
 impl<S: ListSource, P: Pace> Category<'_, S, P> {
     /// reconcileMovieGenre, reconcileSeriesGenre.
-    async fn compare<G: Gone>(&self, gone: &G, ran: &mut Ran) -> Result<(), Missed> {
+    async fn compare<G: Gone>(
+        &self,
+        gone: &G,
+        ran: &mut Ran,
+        tally: &mut Tally,
+    ) -> Result<(), Missed> {
         let id = self.genre.id.as_str();
         let mut walk = Walk::new(self.x, self.slot, self.is_native, id);
         let Some(first) = walk.next().await? else {
@@ -175,6 +183,8 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
         }
         let count = |list: &Option<Vec<Id>>| list.as_ref().map_or(0, Vec::len);
         let local = (count(&known.films) + count(&known.shows)) as f64;
+        let lists = Lists::of(&known);
+        tally.repeated += local as usize - lists.films.len() - lists.shows.len();
         if total >= local {
             self.believed().await?;
         }
@@ -182,7 +192,6 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
             return Ok(());
         }
 
-        let lists = Lists::of(&known);
         let mut found = Found::default();
         let mut balance = 0.0;
         let mut page = Some(first);
@@ -337,6 +346,7 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
             let mut doubts = doubts(c)?;
             if doubts.remove(&key).is_some() {
                 set_config(c, DOUBTS, &Value::Object(doubts), now)?;
+                log_doubt("ended", &key, "the list is whole again");
             }
             Ok(())
         })
@@ -423,13 +433,28 @@ fn doubts(c: &Connection) -> rusqlite::Result<Map<String, Value>> {
 fn is_said_twice(c: &Connection, key: &str, now: u64) -> rusqlite::Result<bool> {
     let mut doubts = doubts(c)?;
     let since = doubts.get(key).and_then(Value::as_u64);
-    match since.filter(|since| *since <= now) {
-        Some(since) if now - since < DOUBTED_FOR_MS => return Ok(false),
-        Some(_) => doubts.remove(key),
-        None => doubts.insert(key.to_string(), now.into()),
-    };
+    let since = since.filter(|since| *since <= now);
+    if since.is_some_and(|since| now - since < DOUBTED_FOR_MS) {
+        return Ok(false);
+    }
+    if since.is_some() {
+        doubts.remove(key);
+    } else {
+        doubts.insert(key.to_string(), now.into());
+    }
     set_config(c, DOUBTS, &Value::Object(doubts), now)?;
-    Ok(since.is_some_and(|since| since <= now))
+    if since.is_some() {
+        log_doubt("ended", key, "said twice: the titles go");
+    } else {
+        log_doubt("began", key, "most of the list is missing");
+    }
+    Ok(since.is_some())
+}
+
+fn log_doubt(what: &str, key: &str, why: &str) {
+    crate::front::log(json!({
+        "event": format!("lists_doubt_{what}"), "list": key, "why": why,
+    }));
 }
 
 // ---- a few categories a day ----
