@@ -348,6 +348,12 @@ async function main() {
   const later = globalThis.setTimeout;
   (globalThis as any).setTimeout = (fn: any, ms?: number, ...args: any[]) => later(fn, ms && ms >= 1000 && ms < 60_000 && /httpClient\.ts/.test(new Error().stack ?? "") ? 0 : ms, ...args);
 
+  // seasonMerge.ts remembers a show's parts for a minute: each scenario starts later than that, or one
+  // would be answered with the parts (and the hidden ones) of the scenario before it.
+  const clock = Date.now;
+  let ahead = 0;
+  Date.now = () => clock() + ahead;
+
   const { initDB, sequelize } = await import("../../../src/db");
   await initDB();
   const { loadSettings, saveSetting } = await import("../../../src/config/settings");
@@ -423,6 +429,7 @@ async function main() {
     serverManager.initProvider();
     const list = typeof scenarios === "function" ? await scenarios(serverManager.getProvider()) : scenarios;
     for (const scenario of list) {
+      ahead += 61_000;
       await base();
       const profile = scenario.profile ?? 1;
       for (const id of [1, 2]) await insert("config_profiles", { id, name: `P${id}`, isActive: id === profile ? 1 : 0, config: {}, createdAt: AT, updatedAt: AT });
