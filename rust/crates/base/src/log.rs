@@ -138,7 +138,7 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
         login: made(r#"[^\s:/@"'<>=&?,;(){}\[\]…]{1,64}:[^\s@"'<>]{1,256}@([a-z0-9\[])"#),
         path: made(r#"(/(?:live|movie|series|timeshift)/)[^/\s"'<>]{1,128}/[^/\s"'<>]{1,128}/"#),
         tag: made(&format!(
-            r"(<[a-z0-9_:-]{{0,40}}(?:{NAMES}|authorization|cookies?)(?:\s[^<>]{{0,200}})?>)(?:<!\[CDATA\[[^\]]*|[^<]+)"
+            r"(<[a-z0-9_:-]{{0,40}}(?:{NAMES}|authorization|cookies?)(?:\s[^<>]{{0,200}})?>)(?:<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|[^<]+)"
         )),
         line: made(&format!(r"((?:authorization|cookie){IS})[^\r\n]+")),
         scheme: made(r#"(?-u:\b)(bearer|basic)\s+[^\s"'<>,;]+"#),
@@ -688,6 +688,7 @@ mod tests {
             format!(
                 "<password>{s}</password><a:token x=\"1\">{s}</a:token><pass><![CDATA[{s}]]></pass>"
             ),
+            format!("<pass><![CDATA[a]b<{s}]]></pass> <pass><![CDATA[a]{s}"),
             format!("x?password%3D{s} password%253D{s}"),
             format!(r#"["Host","a","Authorization","Basic {s}","X-Api-Key","{s}"]"#),
             format!("{} token={s}", "x ".repeat(3000)),
