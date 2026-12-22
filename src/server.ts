@@ -18,7 +18,7 @@ import { localStreamRoutes } from "./routes/library/stream";
 import { scanLibraries } from "./content/library/scanner";
 import { setupRoutes, needsSetup, noteSetup } from "./routes/account/setup";
 import { setupGuideRoutes } from "./routes/admin/setupGuide";
-import { registerJob, startJobs, runJobNow } from "./services/jobs";
+import { registerJob, startJobs, runJobNow, listJobs } from "./services/jobs";
 import { registerJobCalls, rustJobsOn, imdbFromRust } from "./services/jobsRust";
 import { prefillCardPosters } from "./content/posterPrefill";
 import { runIntegrityCheck } from "./services/integrity";
@@ -36,6 +36,8 @@ import { registerStreamTokens } from "./infra/streamTokenOwner";
 import { registerLiveCalls } from "./infra/liveCalls";
 import { registerProviderDoor } from "./infra/providerDoor";
 import { registerTitleCalls } from "./infra/titleCalls";
+import { registerListCalls } from "./infra/listCalls";
+import { listsByRust, listsHandedOver } from "./content/listsFromRust";
 import { registerViewerSync } from "./infra/viewerSync";
 import { suspiciousRequestReason } from "./infra/requestHygiene";
 import { recordFromRequest, isBanned, purgeOld as purgeOldSecurityEvents } from "./services/SecurityEvents";
@@ -203,7 +205,8 @@ const init = async () => {
   registerLiveCalls(server);
   registerProviderDoor(server);
   registerTitleCalls(server);
-  registerJobCalls(server, async () => { await closeImdbReader(); runJobNow("imdb-unmatched"); runJobNow("imdb-verify"); });
+  registerListCalls(server);
+  registerJobCalls(server, async () => { await closeImdbReader(); runJobNow("imdb-unmatched"); runJobNow("imdb-verify"); }, { listJobs, runJobNow });
   // The front door's gate reads the security settings: it reads them again when one changes.
   if (behindFrontDoor) onSettingChange(() => { frontDoorCall("POST", "/settings/changed").catch(() => {}); });
 
@@ -430,6 +433,8 @@ const init = async () => {
     );
   });
 
+  // From here on only the front door writes the provider's lists, when it keeps them.
+  listsHandedOver();
   await server.start();
   stopWithFrontDoor();
   // Requests the front door answered itself (the web app's files) are logged here too.
@@ -502,7 +507,9 @@ const init = async () => {
 
   // Warm the XtreamCache catalog in the background on startup (every /api/v2
   // movie/series route reads from it), then cleanup stale genres.
-  (async () => {
+  // When the front door keeps the lists it does all of this in its own order, the guide and the next days
+  // too, and asks for the enrichment (rust/src/list_day.rs, infra/listCalls.ts).
+  if (!listsByRust()) (async () => {
     await Promise.all([
       warmVodCache().catch((e) => { logger.error(`[warmVodCache] ${e}`); return false; }),
       warmSeriesCache().catch((e) => { logger.error(`[warmSeriesCache] ${e}`); return false; }),
@@ -524,14 +531,14 @@ const init = async () => {
   // epgGuideStamp() is null when the guide is missing or > 12 h old (same rule as getEpgCache).
   // Without the front door it builds the served snapshot now instead of on the first request;
   // behind it only the stored row's time is read.
-  epgGuideStamp().then((cache) => {
+  if (!listsByRust()) epgGuideStamp().then((cache) => {
     if (!cache) {
       fetchAndCacheEpg().catch((e) => logger.error(`[EPG startup] ${e}`));
     }
   }).catch((e) => logger.error(`[EPG startup check] ${e}`));
 
   // Re-warm the XtreamCache catalog every 24 hours
-  setInterval(() => {
+  if (!listsByRust()) setInterval(() => {
     (async () => {
       await Promise.all([
         warmVodCache().catch((e) => { logger.error(`[warmVodCache interval] ${e}`); }),

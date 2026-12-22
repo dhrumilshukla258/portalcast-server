@@ -46,7 +46,7 @@ client --> Rust (public port) --> areas Rust answers
 
 ### Ways back
 
-- **One area:** `RUST_LEAVE=<area,...>` in the service's environment leaves it to Node at the next start. Areas: `tokens`, `relays`, `playlists`, `live`, `portal-live`, `channels`, `links`, `titles`, `small`, `library`, `subtitles`, `sockets`, `jobs`, `imdb`, `online`, `accounts` (what each covers: the table below).
+- **One area:** `RUST_LEAVE=<area,...>` in the service's environment leaves it to Node at the next start. Areas: `tokens`, `relays`, `playlists`, `live`, `portal-live`, `channels`, `links`, `titles`, `small`, `library`, `subtitles`, `sockets`, `jobs`, `imdb`, `online`, `accounts`, `settings`, `users`, `figures` (what each covers: the table below).
 - **No Rust at all:** `command: ["node", "dist/server.js"]` in the compose service.
 - **Previous image:** note the running image's digest before a deploy and put it back in the `image:` line.
 - Rust's database changes are additive (tables, columns, indexes); the previous image runs on them unchanged.
@@ -55,6 +55,10 @@ client --> Rust (public port) --> areas Rust answers
 ### Log lines after a deploy
 
 Expected once at start: `{"event":"secret",...}`, `front_listening`, then Node's start-up. Should not appear: `schema_failed` (a schema step failed; Node tries its own), `Migration: added ...` from Node (Rust's schema setup missed something), `secret_failed` (secret.key unreadable; Node decides sign-ins alone), `database_unavailable` (Rust could not open the database), `forward_failed` (a request could not reach Node), `front_waiting_for_node` repeating (Node is not starting). Once an hour a `routes` line counts per route how often Rust answered and why it left the rest to Node.
+
+## Open work for Admin
+
+- Changing `smtpHost` or `jellyfinUrl` should ask for the saved password or key again: an admin's session alone can today send them to another server.
 
 ## Choices
 
@@ -141,8 +145,12 @@ true now; update it in place and add the step to the history.
 | The nightly jobs: backup, integrity counts (Node repairs its tables when asked, `POST /__front/jobs-repair`), image folder, poster pre-fill, page answers, at the server's local hour. One queue for both programs: Node's own jobs wait for their turn in it. Node is told who has them in `PORTALCAST_JOBS`. `RUST_LEAVE=jobs`, or a time zone Rust cannot read (Windows, no zone files; log line `jobs_left_to_node`): Node has all | jobs.rs, local_time.rs, integrity.rs, poster_prefill.rs, backup.rs (Node: src/services/jobsRust.ts) |
 | My Library's pictures and files, from its folders or from Jellyfin, and the links to them. Only files its tables name, inside its own folders after links are followed. What needs ffmpeg (HLS, ass subtitles, a picture's first scaling): Node. `RUST_LEAVE=library` | local_files.rs, local_images.rs, jellyfin_relay.rs |
 | Clients of Stalker and Xtream providers, wired in and **off** unless `PORTALCAST_PROVIDER=rust`. Then all of a provider's traffic is Rust's, Node's routes, jobs and downloads included: two programs with a session each can lock an account. (docs/skill-stalker-provider.md "Which side asks the portal"). M3U playlists have a value of their own, `PORTALCAST_M3U=rust`, off too (docs/skill-m3u-provider.md) | provider_side.rs (which client, the switch, the lock), provider_stalker.rs, provider_xtream.rs, provider_m3u.rs, provider_m3u_parse.rs, provider_xmltv.rs, provider_downloads.rs, provider_wire.rs, provider_http.rs, provider_brake.rs, provider_pace.rs, provider_profile.rs, provider_ids.rs, provider_json.rs, provider_values.rs, provider_counts.rs (Node: src/providers/rust.ts) |
+| The provider's lists: channels, categories, films and series of each category, seasons and episodes, the guide's download, the daily comparison, the refresh routes. Wired in and **off** unless `PORTALCAST_LISTS=rust`, which needs `PORTALCAST_PROVIDER` and `PORTALCAST_M3U` on too (log line `lists_kept_by`). One side writes them (docs/skill-xtream-provider.md "Which side keeps the lists") | list_side.rs (what runs when, Node's questions), list_store.rs, list_source.rs, list_warm.rs, list_catchup.rs, list_day.rs, list_routes.rs, guide_download.rs (Node: src/content/listsFromRust.ts, src/infra/listCalls.ts) |
 | Subtitles: tracks inside films (ffprobe and ffmpeg, which only ever get an address of this server), searches at the three sites and Jellyfin, files, the ones kept on. `RUST_LEAVE=subtitles` | subtitles.rs, media_probe.rs, subtitle_search.rs, subtitle_choices.rs, subtitle_text.rs (Node: src/infra/frontKeys.ts hands over the built-in key) |
 | Sign-up, forgotten and new password, the first set-up, the admin password sign-in, and all mail: our own SMTP client, no crate. Node asks for the letters it needs (`POST /mail/send`) and hears of the setting the set-up saves (`POST /__front/setting-saved`). `RUST_LEAVE=accounts` leaves all of it to Node | accounts_write.rs, mail.rs (Node: src/auth/email.ts) |
+| Admin › Settings (every setting, the test mail), the jobs of both programs, the set-up guide, Admin › Security. A saved setting counts in both programs before the answer goes out (`POST /__front/setting-saved`); Node lists and starts its own jobs when asked (`/__front/jobs-list`, `/__front/jobs-run`). `RUST_LEAVE=settings`, or a variable the page shows that is only in Node's `.env` file, leaves it to Node | admin_desk.rs (which area is on, what follows an answer), admin.rs, admin_settings.rs, setting_list.in (the list of settings), admin_security.rs |
+| Admin › Users. `RUST_LEAVE=users` | admin_users.rs |
+| Admin's figures: who watches, requests to the outside, the portal's health, the overview, accounts in numbers, and Rust's own lines on the log page. Wired in and **off** unless `PORTALCAST_FIGURES=rust`, which needs `PORTALCAST_PROVIDER`, `PORTALCAST_M3U` and the live connection in Rust (log line `figures_left_to_node`). Node then tells what it streams and asks itself, and asks here for the portal's health. `RUST_LEAVE=figures` | admin_overview.rs, watching.rs, portal_figures.rs, portal_health.rs, log.rs (Node: src/services/figuresFromRust.ts) |
 | Counting: per route, how often Rust answered and how fast, and why it left the rest to Node; one `routes` log line an hour | left_to_node.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 
@@ -150,11 +158,13 @@ true now; update it in place and add the step to the history.
 
 - POST /api/auth/: refresh, logout, login, google, jellyfin, device/code, device/poll, device/authorize; signup, forgot-password, reset-password, setup, admin (accounts_write.rs ROUTES)
 - GET /api/user/profile
+- /api/admin/: settings, jobs, setup-guide, security, users; with the figures on: overview, streams, portal-metrics, stats (admin.rs ROUTES)
 - GET /api/auth/: google/client-id, jellyfin/enabled, setup/status
 - GET /api/v2/movie-groups, /api/v2/series-groups, /api/v2/groups (cached 600 s; `?all=true` stays with Node)
 - GET /api/v2/discover/: facets, browse, rows, similar, variants, recommendations; /api/v2/people, /people/{id}, /search/people
 - PUT and DELETE /api/user/progress, /watched, /hidden; GET /api/user/hidden; PUT /api/user/preferences; POST /api/user/clear-history (Node: sports leagues lists)
 - GET /api/v2/sports, /api/v2/sports/leagues
+- GET /api/v2/refresh-groups, refresh-channels, refresh-movie-groups, refresh-series-groups, when Rust keeps the lists
 - GET /api/v2/epg, /api/v2/epg/window (a Range request: Node)
 - GET /api/v2/home (its own ETag; Node while an online list is missing or past its time)
 - GET /api/user/: progress, list, list/ids, hidden/cards, watched; PUT and DELETE /api/user/list/{id}

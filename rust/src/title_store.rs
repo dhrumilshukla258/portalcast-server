@@ -14,6 +14,9 @@
 //! What the admin chose for a title (own pictures, a pinned TMDB id) outlives the title being hidden, in
 //! `system_config` under `kept_title:<id>` (customArt.ts keepTitle), and is on its row when it is made again.
 //!
+//! When a title was hidden is kept under `hidden_at:<id>`, whoever has progress of it: a pass that read its list
+//! before that does not make it again (`store_listed`), only one that finds it in a list read later.
+//!
 //! Left alone (`is_odd`), nothing written: a name the rules cannot read exactly (match_rules.rs), and a
 //! stored lock, merge list or list of hidden titles that is not the JSON it should be.
 //!
@@ -670,7 +673,30 @@ pub fn store(
     t: &Title,
     now: u64,
 ) -> rusqlite::Result<bool> {
-    write_title(c, rules, merges, t, now, How::Found)
+    write_title(c, rules, merges, t, (now, now), How::Found)
+}
+
+/// As `store`, for a pass that read the title in a list, or its row, at `read_at`: a title hidden since is not
+/// made again (false). `read_at` 0: only a row that is there is refreshed, or one that was never hidden made.
+pub fn store_listed(
+    c: &mut Connection,
+    rules: &Rules,
+    merges: &Merges,
+    t: &Title,
+    (read_at, now): (u64, u64),
+) -> rusqlite::Result<bool> {
+    write_title(c, rules, merges, t, (read_at, now), How::Found)
+}
+
+/// `store_open`, in the same way.
+pub fn store_open_listed(
+    c: &mut Connection,
+    rules: &Rules,
+    merges: &Merges,
+    t: &Title,
+    (read_at, now): (u64, u64),
+) -> rusqlite::Result<bool> {
+    write_title(c, rules, merges, t, (read_at, now), How::Open)
 }
 
 /// The admin's own "Fix match" (metaEnrichment.ts applyMatch): stored whatever was chosen before, with its
@@ -683,7 +709,7 @@ pub fn store_by_hand(
     pin: Option<i64>,
     now: u64,
 ) -> rusqlite::Result<()> {
-    write_title(c, rules, merges, t, now, How::ByHand(pin)).map(|_| ())
+    write_title(c, rules, merges, t, (now, now), How::ByHand(pin)).map(|_| ())
 }
 
 /// As `store`, and pinned to its new match in the same transaction: a pass that is certain, so that no other
@@ -695,7 +721,7 @@ pub fn store_pinned(
     t: &Title,
     now: u64,
 ) -> rusqlite::Result<bool> {
-    write_title(c, rules, merges, t, now, How::Certain)
+    write_title(c, rules, merges, t, (now, now), How::Certain)
 }
 
 /// A title TMDB gave no answer for, as the provider has it: it is in the lists, and without `enrichedAt`
@@ -709,7 +735,7 @@ pub fn store_open(
     t: &Title,
     now: u64,
 ) -> rusqlite::Result<bool> {
-    write_title(c, rules, merges, t, now, How::Open)
+    write_title(c, rules, merges, t, (now, now), How::Open)
 }
 
 /// Where what is stored comes from.
@@ -730,7 +756,7 @@ fn write_title(
     rules: &Rules,
     merges: &Merges,
     title: &Title,
-    now: u64,
+    (read_at, now): (u64, u64),
     how: How,
 ) -> rusqlite::Result<bool> {
     let is_answered = !matches!(how, How::Open);
@@ -772,6 +798,9 @@ fn write_title(
         return Ok(false);
     }
     if is_new && matches!(how, How::Certain) {
+        return Ok(false);
+    }
+    if is_new && hidden_at(&t, id)?.is_some_and(|at| at > read_at) {
         return Ok(false);
     }
     let mut patch = Patch::default();
@@ -848,6 +877,10 @@ fn write_title(
     }
     if is_new {
         forget_hidden(&t, id, now)?;
+        t.execute(
+            "DELETE FROM system_config WHERE key = ?1",
+            [hidden_at_key(id)],
+        )?;
     }
     if is_back {
         t.execute("DELETE FROM system_config WHERE key = ?1", [kept_key(id)])?;
@@ -937,6 +970,27 @@ fn note_hidden(
     write_config(t, HIDDEN_KEY, &hidden.to_json(), now)
 }
 
+fn hidden_at_key(id: &str) -> String {
+    format!("hidden_at:{id}")
+}
+
+/// When the title was hidden. None: it was not, or it is back.
+fn hidden_at(t: &Transaction, id: &str) -> rusqlite::Result<Option<u64>> {
+    let at = read_config(t, &hidden_at_key(id))?;
+    Ok(at.and_then(|at| at.parse().ok()))
+}
+
+/// metaEnrichment.ts noteHiddenAt; those of a month ago go.
+fn note_hidden_at(t: &Transaction, id: &str, at: u64, now: u64) -> rusqlite::Result<()> {
+    const KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+    write_config(t, &hidden_at_key(id), &at.to_string(), now)?;
+    t.execute(
+        "DELETE FROM system_config WHERE key LIKE 'hidden_at:%' AND updatedAt < ?1",
+        [sequelize_date(now.saturating_sub(KEPT_MS))],
+    )?;
+    Ok(())
+}
+
 /// A title is back: it is no longer noted. A list that cannot be read stays, and ends nothing.
 fn forget_hidden(t: &Transaction, id: &str, now: u64) -> rusqlite::Result<()> {
     let text = read_config(t, HIDDEN_KEY)?;
@@ -959,6 +1013,30 @@ pub fn hide(
     category: Option<&str>,
     slot: i64,
     now: u64,
+) -> rusqlite::Result<TakeOut> {
+    hide_until(c, id, category, slot, (now, now))
+}
+
+/// As `hide`, for a scan (list_catchup.rs `Gone`), which takes what it hides out of its list only after the last
+/// of them: a list read until then still has the title, and proves nothing.
+pub fn hide_for_scan(
+    c: &mut Connection,
+    id: &str,
+    category: Option<&str>,
+    slot: i64,
+    now: u64,
+) -> rusqlite::Result<TakeOut> {
+    /// metaEnrichment.ts SCAN_WRITES_MS.
+    const SCAN_WRITES_MS: u64 = 10 * 60 * 1000;
+    hide_until(c, id, category, slot, (now + SCAN_WRITES_MS, now))
+}
+
+fn hide_until(
+    c: &mut Connection,
+    id: &str,
+    category: Option<&str>,
+    slot: i64,
+    (at, now): (u64, u64),
 ) -> rusqlite::Result<TakeOut> {
     let raw = ["movie_", "series_"]
         .iter()
@@ -995,6 +1073,7 @@ pub fn hide(
             .unwrap_or("*");
         note_hidden(&t, id, known, row.is_some(), now)?;
     }
+    note_hidden_at(&t, id, at, now)?;
     let mut lists: Vec<String> = Vec::new();
     for category in [category, own].into_iter().flatten() {
         let list = if id.starts_with("movie_") {
@@ -1983,6 +2062,50 @@ mod tests {
         let done = crate::enrich_run::end_hidden(&swept, &all, &all).await;
         assert_eq!(done.ok(), Some(crate::enrich_run::Hidden::default()));
         assert_eq!(dump(&db.lock().unwrap())["user_progress"], had);
+    }
+
+    /// A pass that read its list before a title was hidden has it still, for hours: it does not make it again,
+    /// whether someone has progress of it or not. One that reads it in a list later does.
+    #[test]
+    fn a_pass_that_began_before_does_not_bring_a_hidden_title_back() {
+        let rules = Rules::new(None);
+        for is_watched in [false, true] {
+            let (mut conn, step) = at_step(LIFE, 3);
+            if !is_watched {
+                conn.execute("DELETE FROM user_progress", []).unwrap();
+            }
+            let found = found_of(&step["found"]);
+            let none = Merges::default();
+            let known = title("Glass Orchard", &found);
+            let c = &mut conn;
+            hide(c, "movie_1", None, 0, NOW).unwrap();
+            let gone = dump(c);
+            for read_at in [0, NOW - 1] {
+                let times = (read_at, NOW + 60_000);
+                assert!(!store_listed(c, &rules, &none, &known, times).unwrap());
+                assert!(!store_open_listed(c, &rules, &none, &known, times).unwrap());
+            }
+            assert_eq!(dump(c), gone);
+            let times = (NOW + 1, NOW + 60_000);
+            assert!(store_listed(c, &rules, &none, &known, times).unwrap());
+            let left: i64 = c
+                .query_row(
+                    "SELECT COUNT(*) FROM system_config WHERE key LIKE 'hidden_at:%'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(left, 0);
+            // A row that is there is refreshed whenever it was read.
+            assert!(store_listed(c, &rules, &none, &known, (0, NOW + 60_000)).unwrap());
+
+            // A scan's list still has it for a while.
+            hide_for_scan(c, "movie_1", None, 0, NOW + 100_000).unwrap();
+            let times = (NOW + 160_000, NOW + 160_000);
+            assert!(!store_listed(c, &rules, &none, &known, times).unwrap());
+            let times = (NOW + 800_000, NOW + 800_000);
+            assert!(store_listed(c, &rules, &none, &known, times).unwrap());
+        }
     }
 
     /// Stored and not pinned, a later pass could match the title again: there is no moment between the two.

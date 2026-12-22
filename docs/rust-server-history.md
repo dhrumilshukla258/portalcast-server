@@ -917,3 +917,28 @@ lists (list_store, list_warm, list_catchup), the guide download, storing titles 
 runs. The catalog keeper can run beside Node and only compare (`PORTALCAST_KEEPER=shadow`). The review found
 faults Node had too; corrected in both: a title that came and went could end a viewer's progress early, a match
 made by hand could be overwritten by a pass, and a TMDB that did not answer counted as "not found".
+
+2026-12-22, the M3U client measured (kiln job 2166, platform `measure`, at 8876303; both programs in one run):
+a playlist of 100,000 entries: Rust 160 ms and 22 MB more at the most, Node 669 ms and 156 MB. A guide of 50 MB:
+97 ms and 7 MB, Node 1190 ms and 67 MB. The process with everything held: 66 MB, Node 308 MB. Only a restart
+from the saved library is slower: 81 ms, Node 61 ms.
+
+2026-12-22: With `PORTALCAST_M3U=rust` the guide stayed empty for every profile but the first (kiln job 2231, the
+two-process test): the M3U client gave its guide and links out as id range 0, and Node takes no answer of another
+range than its profile's. They carry the profile's range now, and the replay checks it for every answer.
+
+2026-12-22: The provider's lists can be kept by Rust, off by default (`PORTALCAST_LISTS=rust`, with both ways to a
+provider on). Rust then does the day's work on them and downloads the guide; Node asks for what it needs,
+refuses to write them, and drops its copies when told. What was begun for a profile ends when an admin
+switches or edits it. A rehearsal with both programs (`rust/tests/both/lists.test.mjs`) lives three days with Node,
+Rust and Node on one data folder and compares the rows and the questions with Node alone.
+
+2026-12-22: Admin's settings, jobs, set-up guide, security page and users are answered by Rust, each with a way
+back (`RUST_LEAVE=settings`, `users`); the figures and the overview are wired in, off by default
+(`PORTALCAST_FIGURES=rust`). Recorded from Node: 412 saves (every setting with good, bad, too large and empty values),
+the whole page in three situations, 59 answers of Admin › Security. Different from Node on purpose: an empty number is
+refused (it was saved as 0, which turned backups off), a secret under eight signs is shown as dots alone, trusted
+proxies must name one and none wider than /8 (Node refuses these too now), nobody bans the address they ask from.
+The settings Rust reads and those Admin shows are one list. A review found that the log let passwords through in JSON,
+in plain words, in percent-encoded addresses and after a quote; both programs clean by the same new rules, and the
+recording covers each. Not compiled or run yet when this was written.

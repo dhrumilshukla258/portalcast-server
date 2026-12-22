@@ -30,6 +30,7 @@ const END_TO_END = {
   door: ["access_log", "api", "body", "client_ip", "db", "engine_polling", "env_file", "hygiene", "live_connection", "route_gate", "schema", "secret", "security", "settings", "web_app"],
   jobs: ["backup", "cleanup", "env_file", "home_facts", "integrity", "jobs", "online_lists", "poster_prefill", "schema", "sports", "sports_fetch"],
   provider: ["provider_*"],
+  admin: ["account", "accounts_write", "admin*", "auth", "db", "jobs", "live_connection", "log", "mail", "portal_figures", "portal_health", "route_gate", "schema", "secret", "security", "settings", "watching"],
   accounts: ["account", "accounts_write", "api", "auth", "google", "jellyfin", "mail", "route_gate", "schema", "secret", "security", "settings", "sign_in_page"],
   pages: ["account", "auth", "catalog_groups", "catalog_route", "discover_route", "home_version", "route_gate", "schema", "title_details", "viewer", "viewer_writes"],
 };
@@ -278,7 +279,8 @@ export function readAreas() {
       if (rest[0] === "*") return first === "super" && inTests ? [] : modules.flatMap(whole);
       if (first === "super" && rest.length && !areas.has(rest[0])) return resolve(area, rest, inTests, depth + 1); // from an inline module
       if (!areas.has(rest[0])) return roots.flatMap((r) => (areas.get(r).items.has(rest[0]) ? [areas.get(r).items.get(rest[0])] : [])); // a crate's root
-      if (rest.length === 1) return []; // the module itself: what is taken from it says more
+      // The module itself, of which what is taken says more; or what a crate's root brings of the same name (`log`).
+      if (rest.length === 1) return areas.get(rest[0]).items.has(rest[0]) ? inArea(rest[0], rest, depth) : [];
       return inArea(rest[0], rest.slice(1), depth);
     }
     const paths = [...(inTests ? (scope.testImports.get(first) ?? []) : []), ...(scope.imports.get(first) ?? [])];

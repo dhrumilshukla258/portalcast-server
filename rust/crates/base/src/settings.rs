@@ -31,173 +31,21 @@ pub enum Value {
     Bool(bool),
 }
 
-/// Only the settings an area moved to Rust reads; each keeps Node's key, variable and default.
-const fn number(key: &'static str, env: Option<&'static str>, default: f64) -> Def {
-    Def {
-        key,
-        env,
-        kind: Kind::Number,
-        default: Value::Number(default),
-        env_wins: false,
-    }
-}
-
-const fn text(key: &'static str, env: Option<&'static str>) -> Def {
-    Def {
-        key,
-        env,
-        kind: Kind::Text,
-        default: Value::Text(String::new()),
-        env_wins: false,
-    }
-}
-
-const fn flag(key: &'static str, default: bool) -> Def {
-    Def {
-        key,
-        env: None,
-        kind: Kind::Bool,
-        default: Value::Bool(default),
-        env_wins: false,
-    }
-}
-
-fn defs() -> [Def; 46] {
-    [
-        Def {
-            key: "trustedProxies",
-            env: Some("TRUSTED_PROXIES"),
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-            env_wins: true,
+/// Every setting, from the one list (setting_list.in).
+fn defs() -> impl Iterator<Item = Def> {
+    use crate::setting_list::{Kind as Listed, LIST};
+    LIST.iter().map(|def| Def {
+        key: def.key,
+        env: def.env,
+        kind: match def.kind {
+            Listed::Text => Kind::Text,
+            Listed::Number => Kind::Number,
+            Listed::Flag => Kind::Bool,
+            Listed::List => Kind::List,
         },
-        number("rateLimitMax", Some("RATE_LIMIT_MAX"), 120.0),
-        number("rateLimitWindowMs", Some("RATE_LIMIT_WINDOW_MS"), 60_000.0),
-        number(
-            "adminLoginRateLimitMax",
-            Some("ADMIN_LOGIN_RATE_LIMIT_MAX"),
-            5.0,
-        ),
-        number(
-            "adminLoginRateLimitWindowMs",
-            Some("ADMIN_LOGIN_RATE_LIMIT_WINDOW_MS"),
-            300_000.0,
-        ),
-        number("banAfterFailures", Some("SECURITY_BAN_AFTER"), 20.0),
-        number("banMinutes", Some("SECURITY_BAN_MINUTES"), 60.0),
-        text("adminEmail", Some("ADMIN_EMAIL")),
-        text("publicBaseUrl", Some("PUBLIC_BASE_URL")),
-        text("smtpHost", Some("SMTP_HOST")),
-        number("smtpPort", Some("SMTP_PORT"), 587.0),
-        text("smtpUser", Some("SMTP_USER")),
-        text("smtpPass", Some("SMTP_PASS")),
-        text("smtpFrom", Some("SMTP_FROM")),
-        text("googleClientId", Some("GOOGLE_CLIENT_ID")),
-        text("jellyfinUrl", Some("JELLYFIN_URL")),
-        text("jellyfinApiKey", Some("JELLYFIN_API_KEY")),
-        flag("jellyfinSignIn", false),
-        Def {
-            key: "jellyfinNewUsers",
-            env: None,
-            kind: Kind::Text,
-            default: Value::Text("approve".into()),
-            env_wins: false,
-        },
-        flag("jellyfinAdmins", false),
-        number("imageCacheGb", None, 200.0),
-        text("imageCacheFolder", None),
-        text("backupFolder", None),
-        number("backupKeep", None, 7.0),
-        text("openSubtitlesKey", Some("OPENSUBTITLES_API_KEY")),
-        text("subdlKey", Some("SUBDL_API_KEY")),
-        text("customArtFolder", None),
-        text("jellyfinAppUrl", None),
-        flag("jellyfinDirectStreams", true),
-        flag("browserFallback", true),
-        number("apiRetries", Some("API_RETRIES"), 3.0),
-        number("providerTimeoutMs", Some("PROVIDER_TIMEOUT"), 120_000.0),
-        number(
-            "portalBackgroundGapMs",
-            Some("PORTAL_BACKGROUND_GAP_MS"),
-            1000.0,
-        ),
-        number("cbFailureThreshold", Some("CB_FAILURE_THRESHOLD"), 5.0),
-        number("cbFailureWindowMs", Some("CB_FAILURE_WINDOW_MS"), 60_000.0),
-        number("cbCooldownMs", Some("CB_COOLDOWN_MS"), 30_000.0),
-        number("apiTimeoutMs", Some("API_TIMEOUT"), 5000.0),
-        Def {
-            key: "allowDirectStreams",
-            env: Some("ALLOW_DIRECT_STREAMS"),
-            kind: Kind::Bool,
-            default: Value::Bool(false),
-            env_wins: false,
-        },
-        Def {
-            key: "homeNetworkStreams",
-            env: Some("HOME_NETWORK_STREAMS"),
-            kind: Kind::Bool,
-            default: Value::Bool(true),
-            env_wins: false,
-        },
-        Def {
-            key: "seriesFlag",
-            env: Some("SERIES_FLAG"),
-            kind: Kind::Text,
-            default: Value::Text("is_series".into()),
-            env_wins: false,
-        },
-        Def {
-            key: "adminEmails",
-            env: Some("ADMIN_EMAILS"),
-            kind: Kind::List,
-            default: Value::List(Vec::new()),
-            env_wins: false,
-        },
-        text("tmdbToken", Some("TMDB_API_READ_TOKEN")),
-        Def {
-            key: "chartCountry",
-            env: Some("CHART_COUNTRY"),
-            kind: Kind::Text,
-            default: Value::Text("US".into()),
-            env_wins: false,
-        },
-        Def {
-            key: "sportsExcludedChannels",
-            env: None,
-            kind: Kind::List,
-            default: Value::List(Vec::new()),
-            env_wins: false,
-        },
-        Def {
-            key: "sportsLeagues",
-            env: None,
-            kind: Kind::List,
-            default: Value::List(
-                [
-                    "cricket",
-                    "ipl",
-                    "tennis",
-                    "premier-league",
-                    "champions-league",
-                    "la-liga",
-                    "formula-1",
-                    "nba",
-                    "nfl",
-                ]
-                .map(String::from)
-                .to_vec(),
-            ),
-            env_wins: false,
-        },
-        // Read once, at start (live_connection.rs).
-        Def {
-            key: "allowedOrigins",
-            env: Some("ALLOWED_ORIGINS"),
-            kind: Kind::List,
-            default: Value::List(Vec::new()),
-            env_wins: false,
-        },
-    ]
+        default: def.preset.value(),
+        env_wins: def.env_wins,
+    })
 }
 
 /// JavaScript's `Number(String(raw).trim())` for the plain decimal values settings hold.
@@ -310,7 +158,7 @@ impl Settings {
         let rows = statement.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
         })?;
-        let kinds: HashMap<&str, Kind> = defs().iter().map(|d| (d.key, d.kind)).collect();
+        let kinds: HashMap<&str, Kind> = defs().map(|d| (d.key, d.kind)).collect();
         let mut saved = HashMap::new();
         for row in rows {
             let (key, value) = row?;

@@ -161,6 +161,23 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  // Node's own jobs, for Admin's list (src/services/jobsRust.ts registerJobCalls).
+  if (req.url === "/__front/jobs-list") {
+    const out = JSON.stringify({ items: [{ name: "sports", label: "Sports", running: false, lastError: null }] });
+    res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    return;
+  }
+  // Admin's figures (src/services/figuresFromRust.ts): one stream of Node's own, and the portal's health.
+  if (req.url === "/test/figures") {
+    const film = { type: "vod", ip: "10.0.0.9", resource: "local:1", user: "U", meta: { kind: "movie", label: "A film" } };
+    control("POST", "/figures/noted", { counts: {}, touches: [film] })
+      .then((noted) => control("GET", "/figures/health").then((health) => [noted, health]))
+      .then(([noted, health]) => {
+        const out = JSON.stringify({ side: process.env.PORTALCAST_FIGURES, noted: noted.status, health: health.text ? JSON.parse(health.text) : null });
+        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+      });
+    return;
+  }
   if (req.url === "/test/bans") {
     control("GET", "/security/bans").then((r) => res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(r.text) }).end(r.text));
     return;

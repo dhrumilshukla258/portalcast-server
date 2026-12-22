@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { AxiosError } from "axios";
 import { initialConfig } from "@/config/server";
-import { hostLabel, hostOf, publicReason, reasonOf, withoutAddresses } from "@/infra/logSafe";
+import { hostLabel, hostOf, loggable, publicReason, reasonOf, withoutAddresses } from "@/infra/logSafe";
 import { logger, setLogBroadcaster } from "@/infra/logger";
 import { mapChannel } from "@/routes/stalkerV2/shared";
 
@@ -19,6 +19,13 @@ test("addresses are cut down to the host", () => {
   assert.equal(withoutAddresses("no address: a=b"), "no address: a=b");
   assert.equal(hostOf(`ffrt http://tv.example/live/ann/${word}/1.ts`), "tv.example");
   assert.equal(hostLabel("ffrt /media/1.mpg"), "a portal link");
+});
+
+test("a password, token or key says nothing, in JSON, in words or as a field", () => {
+  for (const text of [`Authorization: Bearer ${word}`, `{"password":"${word}","x":1}`, `token=${word}`, `refreshToken: ${word}`, `socks5://ann:${word}@tv.example`, `u=http%3A%2F%2Ftv.example%2F${word}`, `http://ann:a"${word}@tv.example/x`]) {
+    assert.ok(!withoutAddresses(text).includes(word), withoutAddresses(text));
+  }
+  assert.deepEqual(loggable({ smtpPass: word, sid: 5, at: [{ user: word, users: 2 }] }), { smtpPass: "…", sid: "…", at: [{ user: "…", users: 2 }] });
 });
 
 test("reasons: a status or a code, and nothing about the host for an app", () => {

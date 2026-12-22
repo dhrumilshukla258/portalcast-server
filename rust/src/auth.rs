@@ -399,7 +399,7 @@ fn account_where(
 
 /// The second an access token made now counts from (accessToken.ts): never one in which the account's
 /// sign-ins were ended, whose tokens are refused.
-fn made_at(ctx: &Context, ended_s: Option<u64>) -> u64 {
+pub(crate) fn made_at(ctx: &Context, ended_s: Option<u64>) -> u64 {
     let now_s = ctx.now_ms / 1000;
     ended_s.map_or(now_s, |ended| now_s.max(ended + 1))
 }
@@ -572,9 +572,9 @@ pub fn login(
     let mut conn = lock();
     let mut run = || -> rusqlite::Result<Option<String>> {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // Only while that password still is the account's: it may have been replaced meanwhile.
+        // Only while that password still is the account's and it is on: both may have changed meanwhile.
         let changed = tx.execute(
-            "UPDATE users SET lastLogin = ?1, updatedAt = ?1 WHERE id = ?2 AND passwordHash = ?3",
+            "UPDATE users SET lastLogin = ?1, updatedAt = ?1 WHERE id = ?2 AND passwordHash = ?3 AND isActive",
             params![now, user.id, user.password_hash],
         )?;
         if changed == 0 {
@@ -648,7 +648,11 @@ pub fn google(
         .collect();
     let is_admin = email == config.admin_email.to_lowercase() || admin_emails.contains(&email);
 
-    let conn = db.lock().unwrap_or_else(|e| e.into_inner());
+    let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
+    // Nobody switches the account off between here and the session.
+    let conn = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .ok()?;
     let now = sequelize_date(ctx.now_ms);
     let found = account_by_email(&conn, &email).ok()?;
     let mut user = match (found, is_admin) {
@@ -684,7 +688,8 @@ pub fn google(
         let refresh = issue_refresh_token(&conn, ctx, user.id, &client_type)?;
         Ok(signed_in(ctx, &user, refresh, true))
     };
-    Some(match run() {
+    let made = run().and_then(|json| conn.commit().map(|()| json));
+    Some(match made {
         Ok(json) => reply(StatusCode::OK, json),
         Err(e) => {
             crate::front::log(
@@ -816,7 +821,11 @@ pub fn jellyfin_finish(
     };
     let make_admin = jf.is_admin && config.admins;
     let token_enc = crate::crypto::encrypt(&ctx.secret.encryption_key(), &jf.token);
-    let conn = db.lock().unwrap_or_else(|e| e.into_inner());
+    let mut conn = db.lock().unwrap_or_else(|e| e.into_inner());
+    // Nobody switches the account off between here and the session.
+    let conn = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .ok()?;
     let now = sequelize_date(ctx.now_ms);
     let found = account_where(&conn, "jellyfinUserId", &jf.user_id).ok()?;
     let run = || -> rusqlite::Result<Option<Outcome>> {
@@ -860,7 +869,8 @@ pub fn jellyfin_finish(
             signed_in(ctx, &user, refresh, !created),
         )))
     };
-    match run() {
+    let made = run().and_then(|outcome| conn.commit().map(|()| outcome));
+    match made {
         Ok(outcome) => outcome,
         Err(e) => {
             crate::front::log(
@@ -1982,6 +1992,128 @@ mod tests {
                 .collect();
             assert_eq!(Value::Array(events), case["events"], "{name}");
         }
+    }
+
+    /// An admin switches the account off just as its owner signs in: the change is under way when the
+    /// sign-in reads the account, and stored before the sign-in is. No session comes of it.
+    #[test]
+    fn no_sign_in_of_an_account_switched_off_meanwhile() {
+        type SignIn = fn(&std::sync::Mutex<Connection>, &Context) -> Option<Outcome>;
+        const PASSWORD: &str = "Right-horse9";
+        let ways: [(&str, SignIn); 4] = [
+            ("password", |db, ctx| {
+                let config = LoginConfig {
+                    admin_email: "boss@example.org".into(),
+                    admin_emails: Vec::new(),
+                    admin_password: None,
+                    google_client_id: String::new(),
+                };
+                let body = serde_json::json!({ "email": "anna@example.org", "password": PASSWORD });
+                login(db, ctx, &config, &body)
+            }),
+            ("google", |db, ctx| {
+                let config = LoginConfig {
+                    admin_email: "boss@example.org".into(),
+                    admin_emails: Vec::new(),
+                    admin_password: None,
+                    google_client_id: String::new(),
+                };
+                let verify = |_: &str| {
+                    let mut claims = serde_json::Map::new();
+                    claims.insert("email".into(), "anna@example.org".into());
+                    crate::google::Verdict::Valid(claims)
+                };
+                let body = serde_json::json!({ "idToken": "one" });
+                google(db, ctx, &config, &body, &verify)
+            }),
+            ("jellyfin", |db, ctx| {
+                let config = JellyfinConfig {
+                    base: Some("http://jellyfin.invalid".into()),
+                    allow_new: false,
+                    admins: false,
+                };
+                let start = JellyfinStart {
+                    base: "http://jellyfin.invalid".into(),
+                    username: "anna".into(),
+                    password: String::new(),
+                    client_type: "web",
+                };
+                let known = crate::jellyfin::SignIn {
+                    user_id: "jf".into(),
+                    name: "Anna".into(),
+                    is_admin: false,
+                    token: "theirs".into(),
+                };
+                jellyfin_finish(db, ctx, &config, &start, Ok(Some(known)))
+            }),
+            ("pairing", |db, ctx| {
+                let body = serde_json::json!({ "deviceCode": "d" });
+                poll(&mut db.lock().unwrap(), ctx, &body)
+            }),
+        ];
+        let secret = Secret::from_value("a secret of the tests");
+        let hash = crate::password::pbkdf2_sha512(PASSWORD.as_bytes(), b"5a17", 1000);
+        let hash: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+        let folder =
+            crate::db::test_folder().join(format!("pc-switched-off-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, sign_in) in ways {
+            let file = folder.join(format!("{name}.db"));
+            let admin = crate::db::for_tests(&file);
+            admin
+                .execute_batch(include_str!("../schema/schema.sql"))
+                .unwrap();
+            admin.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+            let ctx = Context {
+                secret: &secret,
+                now_ms: crate::time::now_ms(),
+                ip: "127.0.0.1",
+            };
+            let later = sequelize_date(ctx.now_ms + 60_000);
+            admin
+                .execute(
+                    "INSERT INTO users (id, email, name, role, isActive, passwordHash, salt, jellyfinUserId, createdAt, updatedAt) \
+                     VALUES (1, 'anna@example.org', 'Anna', 'user', 1, ?1, '5a17', 'jf', '', '')",
+                    [format!("1000${hash}")],
+                )
+                .unwrap();
+            admin
+                .execute(
+                    "INSERT INTO device_codes (deviceCode, userId, status, expiresAt, createdAt, updatedAt) VALUES ('d', 1, 'authorized', ?1, '', '')",
+                    [later],
+                )
+                .unwrap();
+            let app = crate::db::for_tests(&file);
+            app.busy_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            let app = std::sync::Mutex::new(app);
+
+            admin
+                .execute_batch("BEGIN IMMEDIATE; UPDATE users SET isActive = 0")
+                .unwrap();
+            let outcome = std::thread::scope(|s| {
+                let waiting = s.spawn(|| sign_in(&app, &ctx));
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                admin.execute_batch("COMMIT").unwrap();
+                waiting.join().unwrap()
+            });
+            // None: left to Node, which looks for itself.
+            let status = outcome.map(|o| o.status.as_u16());
+            assert!(
+                matches!(status, None | Some(401 | 403)),
+                "{name}: {status:?}"
+            );
+            let sessions: i64 = admin
+                .query_row("SELECT COUNT(*) FROM refresh_tokens", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(sessions, 0, "{name}");
+
+            // The same account switched on signs in, so it was the switch that kept it out.
+            admin.execute("UPDATE users SET isActive = 1", []).unwrap();
+            let outcome = sign_in(&app, &ctx).expect(name);
+            assert_eq!(outcome.status, StatusCode::OK, "{name}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

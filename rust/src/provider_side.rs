@@ -25,7 +25,7 @@ use crate::security::Security;
 use serde_json::{Value, json};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -96,6 +96,16 @@ pub enum Now {
     Node,
 }
 
+/// The profile that is asked now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AskedProfile {
+    pub id: i64,
+    pub kind: Kind,
+    /// Another one after every switch and every edit, with the same `id` too: what began with one turn has
+    /// nothing to do with the provider of the next.
+    pub turn: u64,
+}
+
 pub struct Side {
     asks: Asks,
     stalker: Stalker,
@@ -109,6 +119,11 @@ pub struct Side {
     database: PathBuf,
     key: [u8; 32],
     now: Mutex<Now>,
+    /// None: nobody is asked, or a switch is under way.
+    asked: Mutex<Option<AskedProfile>>,
+    turns: AtomicU64,
+    /// What Node starts a profile with, as it last said it.
+    defaults: Mutex<Value>,
     /// Held as long as there is a client with an account.
     lock: Mutex<Option<File>>,
     /// The file system can't lock: a second server would not be noticed.
@@ -158,6 +173,9 @@ impl Side {
             database,
             key,
             now: Mutex::new(Now::Nobody),
+            asked: Mutex::default(),
+            turns: AtomicU64::new(0),
+            defaults: Mutex::default(),
             lock: Mutex::default(),
             has_no_locks: AtomicBool::new(false),
             switching: tokio::sync::Mutex::default(),
@@ -166,6 +184,22 @@ impl Side {
 
     pub fn now(&self) -> Now {
         *locked(&self.now)
+    }
+
+    /// The profile that is asked now. None: there is none, or it is being switched.
+    pub fn asked(&self) -> Option<AskedProfile> {
+        *locked(&self.asked)
+    }
+
+    /// `providerDefaults()` (src/config/server.ts).
+    pub fn defaults(&self) -> Value {
+        locked(&self.defaults).clone()
+    }
+
+    /// isIdle: whether nothing was asked for `ms`.
+    pub async fn is_idle(&self, ms: u64) -> bool {
+        let asked = json!({ "op": "idle", "args": { "ms": ms } });
+        self.answer(&asked).await.starts_with("{\"ok\":true")
     }
 
     /// The slot of the profile that is asked now. None: nobody is, or by Node.
@@ -216,9 +250,11 @@ impl Side {
     ) -> Result<Now, String> {
         let _one = self.switching.lock().await;
         if by_hand {
+            *locked(&self.asked) = None;
             self.stalker.hold();
             self.xtream.hold();
         }
+        *locked(&self.defaults) = defaults.clone();
         let me = self.clone();
         let taken = tokio::task::spawn_blocking(move || {
             me.take(by_hand, &Defaults::from_json(defaults), is_direct)
@@ -226,6 +262,7 @@ impl Side {
         let taken = taken.await.unwrap_or(Err("the switch was given up".into()));
         if taken.is_err() && (by_hand || self.now() == Now::Nobody) {
             // Never the old one.
+            *locked(&self.asked) = None;
             self.stalker.start(None);
             self.xtream.start(None);
             self.m3u.start(None);
@@ -258,6 +295,7 @@ impl Side {
         } else {
             self.take_lock()?;
         }
+        let asked = profile.as_ref().map(|profile| (profile.id, profile.kind));
         // Each takes only its own kind, and lets the other go.
         if by_hand {
             no_error(self.stalker.switch(profile.clone()))?;
@@ -269,6 +307,15 @@ impl Side {
             self.m3u.start(profile);
         }
         *locked(&self.now) = now;
+        let mut before = locked(&self.asked);
+        let is_same = before.map(|before| (before.id, before.kind)) == asked;
+        if by_hand || !is_same {
+            *before = asked.map(|(id, kind)| AskedProfile {
+                id,
+                kind,
+                turn: self.turns.fetch_add(1, Ordering::Relaxed),
+            });
+        }
         Ok(now)
     }
 

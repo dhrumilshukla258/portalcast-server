@@ -316,13 +316,29 @@ after(() => {
   for (const one of portals) one.close();
   for (const one of folders) fs.rmSync(one, { recursive: true, force: true });
 });
+/** The end of the server's log, without its many lines alike: polling is one line, with how often. */
+function lastLines() {
+  const shown = [];
+  let before = "", times = 0;
+  for (const line of fs.readFileSync(logFile, "utf8").split("\n")) {
+    const shape = line.replace(/^\[[^\]]*\] /, "").replace(/\d+ ms/g, "ms");
+    if (shape === before) { times++; continue; }
+    if (times) shown.push(`  (${times} more like it)`);
+    shown.push(line);
+    before = shape;
+    times = 0;
+  }
+  if (times) shown.push(`  (${times} more like it)`);
+  return shown.join("\n").slice(-20_000);
+}
+
 /** A test on a new install. One that fails shows its server's log, and leaves nothing to the next. */
 const onNewInstall = (name, body) => test(name, { timeout: 120_000 }, async () => {
   newFolder();
   try {
     await body();
   } catch (error) {
-    console.error(`${name}:\n${fs.readFileSync(logFile, "utf8").slice(-20_000)}`);
+    console.error(`${name}:\n${lastLines()}`);
     throw error;
   } finally {
     server?.child.kill("SIGKILL");

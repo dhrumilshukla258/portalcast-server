@@ -214,4 +214,39 @@ test("a second hide starts the week again, and a title that is stored again has 
   assert.deepEqual(await waiting(), []);
 });
 
+test("a pass that read its list before a title was hidden does not make its row again; one that reads it in a list later does", async () => {
+  // Titles 1 (nobody has progress of it) and 2 are hidden while the pass has its list in hand.
+  await ContentMeta.destroy({ where: {} });
+  const get = xtreamCache.get;
+  let isRead = false;
+  (xtreamCache as any).get = async (key: string) => {
+    const list = await get.call(xtreamCache, key);
+    if (key === "vod_streams_10" && !isRead) {
+      isRead = true;
+      await new Promise((r) => setTimeout(r, 5));
+      for (const id of [1, 2]) await hideTitle(`movie_${id}`, "10");
+    }
+    return list;
+  };
+  try { await enrichMovies(new AskState("before")); } finally { (xtreamCache as any).get = get; }
+  assert.deepEqual((await ContentMeta.findAll({ raw: true })).map((row: any) => row.id), ["movie_3"]);
+  assert.deepEqual(await waiting(), ["movie_2"]);
+  assert.equal(await progressOf("movie_2"), 2);
+
+  // The provider lists them again.
+  await new Promise((r) => setTimeout(r, 5));
+  await xtreamCache.set("vod_streams_10", [1, 2, 3].map((id) => ({ stream_id: id, name: `Film ${id}` })));
+  await enrichMovies(new AskState("later"));
+  assert.equal(await ContentMeta.count(), 3);
+  assert.deepEqual(await waiting(), []);
+  assert.equal(await SystemConfig.findByPk("hidden_at:movie_1"), null);
+});
+
+test("a title a scan hides is not made again from the list the scan has not written yet", async () => {
+  await hideTitle("movie_1", "10", "10");
+  assert.deepEqual(await inList(), [1, 2, 3], "whoever scans takes it out");
+  await enrichMovies(new AskState("meanwhile"));
+  assert.equal(await ContentMeta.findByPk("movie_1"), null);
+});
+
 test("closing", async () => { await sequelize.close(); });

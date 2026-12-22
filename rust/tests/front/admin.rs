@@ -1,0 +1,143 @@
+//! The Admin pages: settings, accounts, jobs, security, the figures.
+
+use super::*;
+
+/// An admin (account 1), somebody who is none (2), and the header for each user or token.
+fn with_accounts(front: &Front) {
+    let conn = rusqlite::Connection::open(front.data.join("database.db")).unwrap();
+    conn.execute_batch(
+        "INSERT INTO users (id, email, name, role, isActive, createdAt, updatedAt) VALUES
+           (1, 'a@example.com', 'A', 'admin', 1, '', ''), (2, 'u@example.com', 'U', 'user', 1, '', '');",
+    )
+    .unwrap();
+}
+
+/// `named`: what the token says of its user, with the comma after it.
+fn as_admin(secret: &str, named: &str) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let exp = now.unwrap().as_secs() + 3600;
+    let token = token(secret, &format!(r#"{{{named}"role":"admin","exp":{exp}}}"#));
+    format!("Authorization: Bearer {token}\r\nContent-Type: application/json\r\n")
+}
+
+/// The status and JSON of an answer made here.
+fn asked_here(front: &Front, request: &str, head: &str, body: &str) -> (u16, serde_json::Value) {
+    let answer = exchange(front.port, &format!("{request} HTTP/1.1\r\n{head}"), body);
+    assert!(!answer.contains("x-from: fake-node"), "{request}: {answer}");
+    (answer[9..12].parse().unwrap(), json_body(&answer))
+}
+
+#[test]
+fn admin_settings_and_accounts_are_answered_here() {
+    let secret = random_text();
+    let front = start_with(&[("JWT_SECRET", secret.as_str())]);
+    stamped(&front);
+    with_accounts(&front);
+    let admin = as_admin(&secret, r#""userId":1,"#);
+    let page = "/api/admin/settings";
+
+    // A saved setting: Node has heard of it when the answer is there, and it counts here at once.
+    let (status, said) = asked_here(
+        &front,
+        &format!("PUT {page}/trustedProxies"),
+        &admin,
+        r#"{"value":"private"}"#,
+    );
+    assert_eq!(status, 200, "{said}");
+    let told = json_body(&exchange(
+        front.port,
+        "GET /test/setting-saved HTTP/1.1\r\n",
+        "",
+    ));
+    assert_eq!(told["key"], "trustedProxies");
+    let (_, bans) = asked_here(&front, "GET /api/admin/security/summary", &admin, "");
+    assert_eq!(bans["autoBan"]["trustedProxiesConfigured"], true);
+    // Both programs' jobs are one list.
+    let (_, jobs) = asked_here(&front, "GET /api/admin/jobs", &admin, "");
+    assert!(
+        jobs["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|job| job["name"] == "sports"),
+        "{jobs}"
+    );
+
+    // The recovery password's token names nobody; one that names something odd is nobody's.
+    let recovery = as_admin(&secret, "");
+    assert_eq!(
+        asked_here(&front, &format!("GET {page}"), &recovery, "").0,
+        200
+    );
+    for odd in [r#""userId":"1","#, r#""userId":null,"#] {
+        let odd = as_admin(&secret, odd);
+        assert_eq!(asked_here(&front, &format!("GET {page}"), &odd, "").0, 403);
+    }
+
+    // Accounts: one that is switched off is refused at once, though the gate has just seen it.
+    let user = as_admin(&secret, r#""userId":2,"#);
+    let profile = format!("GET /api/user/profile HTTP/1.1\r\n{user}");
+    assert!(exchange(front.port, &profile, "").starts_with("HTTP/1.1 200"));
+    let (status, said) = asked_here(
+        &front,
+        "PUT /api/admin/users/2",
+        &admin,
+        r#"{"isActive":false}"#,
+    );
+    assert_eq!(status, 200, "{said}");
+    assert!(exchange(front.port, &profile, "").contains("x-portalcast-access\":\"unauthorized"));
+    // The figures are Node's, and what this does not read.
+    for request in [
+        "GET /api/admin/stats",
+        "GET /api/admin/overview",
+        "PATCH /api/admin/users/2",
+    ] {
+        let answer = exchange(front.port, &format!("{request} HTTP/1.1\r\n{admin}"), "");
+        assert!(answer.contains("x-from: fake-node"), "{request}: {answer}");
+    }
+}
+
+#[test]
+fn admin_areas_can_be_left_to_node() {
+    let secret = random_text();
+    let leave = ("RUST_LEAVE", "settings,users");
+    let front = start_with(&[("JWT_SECRET", secret.as_str()), leave]);
+    stamped(&front);
+    with_accounts(&front);
+    let admin = as_admin(&secret, r#""userId":1,"#);
+    for path in ["settings", "jobs", "users"] {
+        let answer = exchange(
+            front.port,
+            &format!("GET /api/admin/{path} HTTP/1.1\r\n{admin}"),
+            "",
+        );
+        assert!(answer.contains("x-from: fake-node"), "{path}: {answer}");
+    }
+}
+
+#[test]
+fn admins_figures_are_kept_here_when_asked_for() {
+    let secret = random_text();
+    let front = start_with(&[
+        ("JWT_SECRET", secret.as_str()),
+        ("PORTALCAST_PROVIDER", "rust"),
+        ("PORTALCAST_M3U", "rust"),
+        ("PORTALCAST_FIGURES", "rust"),
+    ]);
+    stamped(&front);
+    with_accounts(&front);
+    let admin = as_admin(&secret, r#""userId":1,"#);
+    // What Node streams itself is among those who watch.
+    let said = json_body(&exchange(front.port, "GET /test/figures HTTP/1.1\r\n", ""));
+    assert_eq!(said["side"], "rust");
+    assert_eq!(said["noted"], 204);
+    assert_eq!(said["health"]["iptv"], "offline", "no profile yet: {said}");
+    let (_, streams) = asked_here(&front, "GET /api/admin/streams", &admin, "");
+    assert_eq!(streams["sessions"][0]["label"], "A film", "{streams}");
+    let (_, stats) = asked_here(&front, "GET /api/admin/stats", &admin, "");
+    assert_eq!(stats["activeStreams"], 1);
+    let (status, page) = asked_here(&front, "GET /api/admin/overview", &admin, "");
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["watching"][0]["title"], "A film");
+    assert_eq!(page["needs"]["iptvOffline"], true);
+}

@@ -18,6 +18,7 @@ pub mod testing;
 pub mod tmdb_http;
 pub mod upstream;
 pub mod viewer;
+pub mod watching;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
 use portalcast_base::{

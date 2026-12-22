@@ -1846,9 +1846,10 @@ mod fetch_tests {
             l.message_now()["trending"]["at"] == T0 + 7 * HOUR
         })
         .await;
-        // A file that is not ours gives nothing.
-        std::fs::write(&file, "{ not json").unwrap();
-        let broken = rig("restart3", |l| l.keep = Some(file.clone())).await;
+        // A file that is not ours gives nothing. Not the same file: `again` still writes that one.
+        let other = r.dir.0.join("not-ours.json");
+        std::fs::write(&other, "{ not json").unwrap();
+        let broken = rig("restart3", |l| l.keep = Some(other)).await;
         assert!(!broken.lists.restore());
     }
 }

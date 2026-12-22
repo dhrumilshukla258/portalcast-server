@@ -16,8 +16,8 @@ dependencies; this split was checked against them, and what points the wrong way
 
 | Crate (`rust/crates/…`) | Lines | Modules | Uses |
 |---|---|---|---|
-| `base` | 8,200 | time, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, language_names, js_number, query, title_clean | – |
-| `net` | 9,800 | http_out, upstream, tmdb_http, api, hapi_bytes, outcome, small_facts, home_version, security, route_gate, engine_polling, stream_tokens, stream_events, stream_playlist, stream_relay, viewer | base |
+| `base` | 8,200 | time, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, language_names, js_number, query, log, setting_list, title_clean | – |
+| `net` | 9,800 | http_out, upstream, tmdb_http, api, hapi_bytes, outcome, small_facts, home_version, watching, security, route_gate, engine_polling, stream_tokens, stream_events, stream_playlist, stream_relay, viewer | base |
 | `accounts` | 9,100 | auth, account, accounts_write, mail, google, jellyfin, sign_in_page, viewer_writes, media_info, live_connection | net |
 | `titles` | 12,400 | match_rules, imdb_match, imdb_build, tmdb_meta, title_store, title_people, catalog_build, catalog_build_store, enrich_* | net |
 | `catalog` | 26,100 | the other catalog_*, answer_version, cards, local_art, local_titles, episode_info, season_merge, title_details, person, people_search, similar, progress, discover_*, home, home_facts, home_themes, guide, sports*, online_lists, channel_list | titles, net |
@@ -37,7 +37,8 @@ program itself is found only by a build without tests (`rust-release`, `both`).
 
 | What | To | Why |
 |---|---|---|
-| `front::log` (done; `front` passes it on) | base | 33 modules use it, and nothing else of the front door; it is what ties nearly everything into one knot |
+| `log` with Admin's list of lines (done; `front::log` passes it on) | base | 33 modules use it and nothing else of the front door; it is what ties nearly everything into one knot |
+| the list of settings (admin_settings) | `base::setting_list` (done) | the settings and their page read the same list |
 | `Outcome` with its `Event`, `reply`, `truthy`, `random_uuid`, `public_origin` (auth), `base_url` (jellyfin) | `net::outcome` (done; `auth` and `jellyfin` pass them on) | every area answers with them |
 | `home_version` with `Written` (viewer_writes); `Facts` (small_routes) with `ServerKeys` (subtitle_accounts) | `net::home_version`, `net::small_facts` (done) | the answer stamp holds them |
 | `active_profile` (catalog_groups), `decoded` (catalog_route), `values` (play_link), `js_number` (catalog_page), `number_of` (episode_info), the table of language names | `base::db`, `query`, `js_number`, `language_names` (done) | small helpers that other crates borrow |

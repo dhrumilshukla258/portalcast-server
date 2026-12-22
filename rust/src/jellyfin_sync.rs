@@ -11,7 +11,8 @@
 //! whenever it makes a library anew. So a file is looked for by its Jellyfin id, then by its path there, then
 //! as a file of a folder library whose place ends Jellyfin's path (it is taken over, with its title), then by
 //! its folder's and its own name under the same title. What Jellyfin still names elsewhere in its answer is
-//! never taken away from there.
+//! never taken away from there. **In doubt it is a new title**, never one with somebody else's progress: when
+//! years or TMDB ids differ, when two could be meant, when an episode has another number.
 //!
 //! **What is not in an answer is gone only if the answer was whole.** All of a library is read before
 //! anything is written. A question without an answer, no titles, or no files at all where some were known:
@@ -25,6 +26,10 @@
 //! episodes or files, and one with new ids in another place, and makes new titles for a library with a new id):
 //! - A library that is back on the server is switched on again if it was switched off here for being gone. An
 //!   answer that names no library at all switches none off.
+//! - Before a library is read the server is asked whether it names it: for an id it does not know it may list
+//!   everything it has.
+//! - A folder library's file goes to the path that begins with the least before the file's place, not to the
+//!   first that ends with it. Two episodes in one file each keep their own row.
 //! - A row that is the same is not written, so `probedAt` is when Jellyfin last said something new of a file.
 //! - An item that is named twice counts once.
 
@@ -62,6 +67,7 @@ const PAGE: usize = 200;
 /// More than any library has: a server that never comes to an end is not read for ever.
 const ITEMS_MAX: usize = 1_000_000;
 const PAGE_LIMIT: Duration = Duration::from_secs(60);
+const LIBRARIES: &str = "/Library/VirtualFolders";
 const LIBRARIES_LIMIT: Duration = Duration::from_secs(30);
 const ANSWER_MAX: usize = 64 * 1024 * 1024;
 const LIMITS: Limits = Limits {
@@ -599,14 +605,19 @@ struct KnownFile {
     rel: String,
     /// Its path in Jellyfin; "" of a folder library's.
     remote: String,
+    numbers: Numbers,
 }
+
+/// An episode's season and number; None: a film's file.
+type Numbers = Option<(i64, i64)>;
 
 /// Rows that come from Jellyfin, by what Jellyfin calls them. Files as places in `Known::files`.
 #[derive(Default)]
 struct Shelf {
     titles: HashMap<String, i64>,
     by_rel: HashMap<String, usize>,
-    by_path: HashMap<String, usize>,
+    /// Two episodes may be in one file.
+    by_path: HashMap<String, Vec<usize>>,
 }
 
 #[derive(Default)]
@@ -670,7 +681,7 @@ impl Known {
     ) -> rusqlite::Result<Range<usize>> {
         let first = self.files.len();
         let mut read = c.prepare(&format!(
-            "SELECT id, itemId, relPath, remotePath FROM media_files WHERE {condition} ORDER BY id"
+            "SELECT id, itemId, relPath, remotePath, season, episode FROM media_files WHERE {condition} ORDER BY id"
         ))?;
         let mut rows = read.query([library])?;
         while let Some(r) = rows.next()? {
@@ -679,6 +690,7 @@ impl Known {
                 item: r.get::<_, Option<i64>>(1)?.unwrap_or(0),
                 rel: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                 remote: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                numbers: r.get::<_, Option<i64>>(4)?.zip(r.get(5)?),
             });
         }
         for item in items(c, condition, [library])? {
@@ -695,7 +707,8 @@ impl Known {
             let file = &self.files[at];
             shelf.by_rel.insert(file.rel.clone(), at);
             if !file.remote.is_empty() {
-                shelf.by_path.insert(file.remote.clone(), at);
+                let same = shelf.by_path.entry(file.remote.clone());
+                same.or_default().push(at);
             }
         }
         for item in self.items.values().filter(|i| !had.contains(&i.id)) {
@@ -709,8 +722,29 @@ impl Known {
 
 // ── which row is whose ─────────────────────────────────────────────────────────
 
-/// A title's name and a file's `tail`.
-type Tail<'a> = (&'a str, &'a str);
+/// What a file is known by when its library is in another place: its title's name and year, its `tail`, and
+/// which episode it is.
+type Mark<'a> = (&'a str, Option<&'a str>, &'a str, Numbers);
+
+impl Found<'_> {
+    fn numbers(&self) -> Numbers {
+        self.episode.map(|e| (e.season, e.number))
+    }
+}
+
+/// Whether a known title is certainly another one than this.
+fn is_other(item: &Item, title: &Title) -> bool {
+    let years = item.year.as_ref().zip(title.nfo.year.as_ref());
+    let ids = item.hint.zip(title.nfo.tmdb_id);
+    years.is_some_and(|(a, b)| a != b) || ids.is_some_and(|(a, b)| a != b)
+}
+
+/// Whether the folder in front of a file is the file's own, as `Dune (2021)/` is of `Dune.mkv`.
+fn is_own_folder(front: &str, file: &str) -> bool {
+    let folder = file_name(front.trim_end_matches('/')).to_lowercase();
+    let name = file.rsplit_once('.').map_or(file, |(name, _)| name);
+    folder.starts_with(&name.to_lowercase())
+}
 
 /// What becomes of a title of the answer.
 struct Plan {
@@ -728,12 +762,17 @@ struct Planner<'a> {
     // What the answer names: nothing of this is taken from where it is.
     titles: HashSet<&'a str>,
     files: HashSet<&'a str>,
-    paths: HashSet<&'a str>,
-    /// How many of its files have the same tail.
-    tails: HashMap<Tail<'a>, usize>,
+    /// How many of its files have the same path and are the same episode.
+    paths: HashMap<(&'a str, Numbers), usize>,
+    /// How many of its files have the same mark.
+    marks: HashMap<Mark<'a>, usize>,
+    /// The folder libraries' files it has, by its files' `rel`.
+    in_folders: HashMap<&'a str, usize>,
+    /// Files of its that end like a folder library's, whether they are that one or not.
+    like_folders: HashSet<&'a str>,
     // What came from Jellyfin before, and the answer does not name.
     /// None: several files have it.
-    lost_files: HashMap<Tail<'a>, Option<usize>>,
+    lost_files: HashMap<Mark<'a>, Option<usize>>,
     lost_titles: HashMap<&'a str, Vec<i64>>,
     used_files: HashSet<usize>,
     used_items: HashSet<i64>,
@@ -746,20 +785,30 @@ impl<'a> Planner<'a> {
             is_whole,
             titles: HashSet::new(),
             files: HashSet::new(),
-            paths: HashSet::new(),
-            tails: HashMap::new(),
+            paths: HashMap::new(),
+            marks: HashMap::new(),
+            in_folders: HashMap::new(),
+            like_folders: HashSet::new(),
             lost_files: HashMap::new(),
             lost_titles: HashMap::new(),
             used_files: HashSet::new(),
             used_items: HashSet::new(),
         };
+        let mut names: HashMap<String, Vec<(&'a Title, &'a Found<'a>)>> = HashMap::new();
+        let mut paths: HashSet<&str> = HashSet::new();
         for Given { title, files } in given {
             planner.titles.insert(&title.id);
             for file in files {
                 planner.files.insert(&file.rel);
-                planner.paths.insert(&file.source.path);
-                if let (Some(name), Some(tail)) = (&title.nfo.title, tail(&file.source.path)) {
-                    *planner.tails.entry((name.as_str(), tail)).or_default() += 1;
+                let path = file.source.path.as_str();
+                paths.insert(path);
+                *planner.paths.entry((path, file.numbers())).or_default() += 1;
+                if let Some(mark) = Self::mark(title, file) {
+                    *planner.marks.entry(mark).or_default() += 1;
+                }
+                let name = file_name(path).to_lowercase();
+                if known.folders.contains_key(&name) {
+                    names.entry(name).or_default().push((*title, file));
                 }
             }
         }
@@ -767,11 +816,12 @@ impl<'a> Planner<'a> {
             for at in shelf.by_rel.values() {
                 let file = &known.files[*at];
                 let is_named = planner.files.contains(file.rel.as_str())
-                    || planner.paths.contains(file.remote.as_str());
+                    || paths.contains(file.remote.as_str());
                 if let (Some(item), Some(tail), false) =
                     (known.items.get(&file.item), tail(&file.remote), is_named)
                 {
-                    let lost = planner.lost_files.entry((item.name.as_str(), tail));
+                    let mark = (item.name.as_str(), item.year.as_deref(), tail, file.numbers);
+                    let lost = planner.lost_files.entry(mark);
                     lost.and_modify(|one| *one = None).or_insert(Some(*at));
                 }
             }
@@ -783,46 +833,103 @@ impl<'a> Planner<'a> {
                 }
             }
         }
+        for (name, files) in &names {
+            for at in &known.folders[name] {
+                planner.give(*at, files);
+            }
+        }
         planner
     }
 
-    /// The folder library's file whose place ends Jellyfin's path; of several the longest place.
-    fn in_folders(&self, path: &str) -> Option<usize> {
-        let same_name = self.known.folders.get(&file_name(path).to_lowercase())?;
-        let mut best: Option<(usize, usize)> = None;
-        for at in same_name.iter().filter(|at| !self.used_files.contains(at)) {
-            let place = below(&self.known.files[*at].rel);
-            let front = path.strip_suffix(place.as_str());
-            let is_end = front.is_some_and(|f| f.is_empty() || f.ends_with('/'));
-            if is_end && !place.is_empty() && best.is_none_or(|(length, _)| place.len() > length) {
-                best = Some((place.len(), *at));
-            }
+    fn mark(title: &'a Title, file: &Found<'a>) -> Option<Mark<'a>> {
+        let nfo = &title.nfo;
+        let tail = tail(&file.source.path)?;
+        Some((
+            nfo.title.as_deref()?,
+            nfo.year.as_deref(),
+            tail,
+            file.numbers(),
+        ))
+    }
+
+    /// Gives a folder library's file to the one of `files` it is: whose path has the least in front of the
+    /// file's place. Of several files that end the same path the one with the longest place has it.
+    fn give(&mut self, at: usize, files: &[(&'a Title, &'a Found<'a>)]) {
+        let known = self.known;
+        let file = &known.files[at];
+        let place = below(&file.rel);
+        if place.is_empty() {
+            return;
         }
-        best.map(|(_, at)| at)
+        let fronts = files.iter().filter_map(|(title, found)| {
+            let front = found.source.path.strip_suffix(place.as_str())?;
+            let is_end = front.is_empty() || front.ends_with('/');
+            is_end.then_some((front, *title, *found))
+        });
+        let fronts: Vec<(&str, &'a Title, &'a Found<'a>)> = fronts.collect();
+        self.like_folders
+            .extend(fronts.iter().map(|(_, _, found)| found.rel.as_str()));
+        let least = fronts.iter().map(|(front, ..)| front.len()).min();
+        let mut nearest: Vec<_> = fronts
+            .into_iter()
+            .filter(|(front, ..)| Some(front.len()) == least)
+            .collect();
+        // Several items for one file: the same episode.
+        if nearest.len() > 1 {
+            let is_same =
+                |found: &Found<'_>| found.episode.is_some() && found.numbers() == file.numbers;
+            nearest.retain(|(_, _, found)| is_same(found));
+        }
+        let ([(front, title, found)], Some(item)) = (&nearest[..], known.items.get(&file.item))
+        else {
+            return;
+        };
+        let is_sure = item.year.is_some() && item.year == title.nfo.year;
+        let is_nested = !place.contains('/') && is_own_folder(front, &place);
+        if is_other(item, title) || (is_nested && !is_sure) {
+            return;
+        }
+        let had = self.in_folders.get(found.rel.as_str());
+        if had.is_none_or(|had| place.len() > below(&known.files[*had].rel).len()) {
+            self.in_folders.insert(&found.rel, at);
+        }
     }
 
     /// The row of a file whose library is in another place now, with other ids.
-    fn by_tail(&self, title: &Title, path: &str) -> Option<usize> {
-        let key = (title.nfo.title.as_deref()?, tail(path)?);
-        let is_only = self.is_whole && self.tails.get(&key) == Some(&1);
-        self.lost_files
-            .get(&key)
-            .copied()
-            .flatten()
-            .filter(|_| is_only)
+    fn by_mark(&self, title: &Title, file: &Found<'_>) -> Option<usize> {
+        let mark = Planner::mark(title, file)?;
+        if !self.is_whole || self.marks.get(&mark) != Some(&1) {
+            return None;
+        }
+        let at = self.lost_files.get(&mark).copied().flatten()?;
+        let item = self.known.items.get(&self.known.files[at].item)?;
+        (!is_other(item, title)).then_some(at)
+    }
+
+    /// The row with a file's path, which the answer has under no id of its own; of one with several episodes
+    /// the same episode's.
+    fn by_path(&self, shelf: &Shelf, file: &Found<'_>) -> Option<usize> {
+        let (path, numbers) = (file.source.path.as_str(), file.numbers());
+        if self.paths.get(&(path, numbers)) != Some(&1) {
+            return None;
+        }
+        let rows = shelf.by_path.get(path)?.iter().copied().filter(|at| {
+            let row = &self.known.files[*at];
+            row.numbers == numbers && !self.files.contains(row.rel.as_str())
+        });
+        let rows: Vec<usize> = rows.collect();
+        match rows[..] {
+            [one] => Some(one),
+            _ => None,
+        }
     }
 
     /// The row of a file (see the top).
     fn file(&self, title: &Title, file: &Found<'_>) -> Option<usize> {
         let Known { own, off, .. } = self.known;
-        let path = file.source.path.as_str();
         let is_free = |at: &usize| !self.used_files.contains(at);
         let by_id = |shelf: &Shelf| shelf.by_rel.get(&file.rel).copied().filter(is_free);
-        let by_path = |shelf: &Shelf| {
-            let at = shelf.by_path.get(path).copied().filter(is_free);
-            // Unless the answer has it under its own id too.
-            at.filter(|at| !self.files.contains(self.known.files[*at].rel.as_str()))
-        };
+        let by_path = |shelf: &Shelf| self.by_path(shelf, file).filter(is_free);
         // A title that is here keeps to its own library.
         let is_new = !own.titles.contains_key(&title.id);
         let in_off = || {
@@ -833,8 +940,8 @@ impl<'a> Planner<'a> {
         by_id(own)
             .or_else(|| by_path(own))
             .or_else(in_off)
-            .or_else(|| self.in_folders(path))
-            .or_else(|| self.by_tail(title, path).filter(is_free))
+            .or_else(|| self.in_folders.get(file.rel.as_str()).copied())
+            .or_else(|| self.by_mark(title, file).filter(is_free))
     }
 
     /// Whether a title's row may become another title's.
@@ -845,6 +952,18 @@ impl<'a> Planner<'a> {
 
     fn plan(&mut self, given: &Given<'_>, kind: Kind) -> Plan {
         let (known, title) = (self.known, given.title);
+        // Which path a folder library's file is only the whole answer says.
+        let may_be_folders = |file: &Found<'_>| self.like_folders.contains(file.rel.as_str());
+        let is_unsure = !self.is_whole
+            && !known.own.titles.contains_key(&title.id)
+            && given.files.iter().any(may_be_folders);
+        if is_unsure {
+            return Plan {
+                item: None,
+                is_held: true,
+                files: vec![None; given.files.len()],
+            };
+        }
         let mut files = Vec::with_capacity(given.files.len());
         for file in &given.files {
             let row = self.file(title, file);
@@ -874,6 +993,7 @@ impl<'a> Planner<'a> {
                 // Its files were replaced by others: My List still has it.
                 if let [one] = same[..]
                     && one.year == title.nfo.year
+                    && !is_other(one, title)
                 {
                     item = Some(one.id);
                 }
@@ -1135,7 +1255,7 @@ pub struct JfCtx<'a, M, S> {
 pub async fn ensure_libraries<M: Matcher, S: Server>(
     x: &JfCtx<'_, M, S>,
 ) -> Result<Option<String>, String> {
-    let answer = x.server.get("/Library/VirtualFolders", LIBRARIES_LIMIT);
+    let answer = x.server.get(LIBRARIES, LIBRARIES_LIMIT);
     let answer = answer.await;
     let remote = answer.as_ref().map_err(String::as_str).and_then(|answer| {
         let remote = libraries_of(answer);
@@ -1188,6 +1308,16 @@ fn is_news(told: &Mutex<HashMap<i64, u64>>, library: i64, now: u64) -> bool {
     told.insert(library, day) != Some(day)
 }
 
+/// Whether the server has this library now.
+async fn is_named(server: &impl Server, library: &str) -> Result<(), String> {
+    let answer = server.get(LIBRARIES, LIBRARIES_LIMIT).await?;
+    let all = libraries_of(&answer).ok_or("its answer holds no list")?;
+    let is_there = all.iter().any(|there| there.id == library);
+    is_there
+        .then_some(())
+        .ok_or_else(|| "the server does not name this library".into())
+}
+
 async fn sync_into<M: Matcher, S: Server>(
     x: &JfCtx<'_, M, S>,
     library: &Library,
@@ -1196,6 +1326,7 @@ async fn sync_into<M: Matcher, S: Server>(
 ) -> Result<(), String> {
     let id = library.folders.first().filter(|id| is_id(id));
     let id = id.ok_or("this library has no Jellyfin id")?;
+    is_named(x.server, id).await?;
     let content = Content::read(x.server, id, library.kind).await?;
     let known = x.scan.with_db(|c| Known::read(c, library)).await?;
     crate::front::log(json!({
@@ -1392,14 +1523,31 @@ mod tests {
         }
     }
 
-    /// Jellyfin: the questions Node asked, in its order, with their answers.
+    /// Jellyfin: the questions Node asked, in its order, with their answers. Which libraries there are is asked
+    /// before each one is read, and Node does not: the second has that answer.
     #[derive(Default)]
-    struct Stand(Mutex<VecDeque<Value>>);
+    struct Stand(Mutex<VecDeque<Value>>, Mutex<Value>);
+
+    impl Stand {
+        fn answer(&self, path: &str) -> Value {
+            let mut answers = self.0.lock().unwrap();
+            if path == LIBRARIES && answers.front().is_none_or(|a| a["ask"] != path) {
+                return self.1.lock().unwrap().clone();
+            }
+            let answer = answers.pop_front().unwrap_or_default();
+            assert_eq!(answer["ask"], path, "Node did not ask this now");
+            answer
+        }
+
+        /// Whether every question was asked that there was reason to ask.
+        fn is_done(&self) -> bool {
+            self.0.lock().unwrap().is_empty() || self.1.lock().unwrap().get("json").is_none()
+        }
+    }
 
     impl Server for Stand {
         async fn get(&self, path: &str, _: Duration) -> Result<Value, String> {
-            let answer = self.0.lock().unwrap().pop_front().unwrap_or_default();
-            assert_eq!(answer["ask"], path, "Node did not ask this now");
+            let answer = self.answer(path);
             if let Some(status) = answer["status"].as_u64() {
                 return Err(refused(status.try_into().unwrap(), path));
             }
@@ -1461,7 +1609,7 @@ mod tests {
             home
         }
 
-        async fn scan(&self) -> String {
+        async fn scan(&self, only: Option<i64>) -> String {
             let run = Run {
                 web: &self.tmdb,
                 db: &self.db,
@@ -1484,7 +1632,7 @@ mod tests {
                 scan: &x,
                 server: &self.jellyfin,
             };
-            scan(&x, Some(&jellyfin), None).await.unwrap()
+            scan(&x, Some(&jellyfin), only).await.unwrap()
         }
 
         /// One recorded step.
@@ -1494,13 +1642,19 @@ mod tests {
             *self.tmdb.answers.lock().unwrap() = list_of(&step["asks"]).to_vec();
             self.tmdb.asked.lock().unwrap().clear();
             *self.jellyfin.0.lock().unwrap() = list_of(&step["questions"]).to_vec().into();
+            let mut questions = list_of(&step["questions"]).iter();
+            let libraries = questions.rfind(|q| q["ask"] == LIBRARIES);
+            *self.jellyfin.1.lock().unwrap() = match libraries {
+                Some(answer) => answer.clone(),
+                None => json!({ "json": step["libraries"] }),
+            };
             // The server was used on each of the last days (cleanup.rs `clock_is_trusted`).
             for day in 0..5 {
                 let sql = "INSERT INTO security_events (kind, ip, createdAt) VALUES ('x', 'x', ?1)";
                 let at = sequelize_date(now - day * DAY);
                 self.db.lock().unwrap().execute(sql, [at]).unwrap();
             }
-            self.scan().await
+            self.scan(step["only"].as_i64()).await
         }
 
         fn dump(&self) -> Tables {
@@ -1564,9 +1718,9 @@ mod tests {
             fresh.entry(table.to_string()).or_default();
         }
         for scenario in list_of(&recorded()["scenarios"]) {
-            // The one with folders of its own begins before Jellyfin was connected.
+            // Some begin before Jellyfin was connected.
             let before = &scenario["before"];
-            let is_first = !list_of(&before["libraries"]).is_empty();
+            let is_first = scenario["begins"] == true;
             let (home, mut want) = if is_first {
                 let home = Home::new();
                 fill(&home.db.lock().unwrap(), before);
@@ -1578,12 +1732,23 @@ mod tests {
                 let label = format!("{}, {}", scenario["name"], step["name"]);
                 let had = home.ids();
                 let said = home.take(step).await;
-                assert!(home.jellyfin.0.lock().unwrap().is_empty(), "{label}");
-                if step["loses"] == true {
-                    assert_eq!(home.ids(), had, "{label}: {said}");
+                if step["differs"] == true {
+                    let keeps = list_of(&step["keeps"]);
+                    for keep in keeps {
+                        let all = home.dump();
+                        let row = all["media_files"].iter().find(|f| f["id"] == keep[0]);
+                        for (column, want) in keep[1].as_object().unwrap() {
+                            let got = row.and_then(|row| row.get(column));
+                            assert_eq!(got.unwrap_or(&Value::Null), want, "{label}: {keep}");
+                        }
+                    }
+                    if keeps.is_empty() {
+                        assert_eq!(home.ids(), had, "{label}: {said}");
+                    }
                     kept += 1;
                     continue;
                 }
+                assert!(home.jellyfin.is_done(), "{label}");
                 assert_eq!(said, step["said"], "{label}");
                 let now = step["now"].as_u64().unwrap();
                 let asked = home.tmdb.asked.lock().unwrap().clone().into_iter();
@@ -1603,7 +1768,7 @@ mod tests {
                 same += 1;
             }
         }
-        assert!(same >= 15 && kept >= 7, "{same}, {kept}");
+        assert!(same >= 15 && kept >= 11, "{same}, {kept}");
     }
 
     #[test]
@@ -1973,27 +2138,108 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_folders_file_is_taken_over_by_the_longest_place() {
+    #[tokio::test]
+    async fn a_film_of_another_year_in_another_place_is_new() {
+        let home = Home::after_the_first().await;
+        let step = again(|questions| {
+            renumbered(&mut questions[1]);
+            let film = &mut items_in(&mut questions[1])[1];
+            film["ProductionYear"] = 2005.into();
+            let path = "/srv/films/Glass Orchard (2019)/Glass Orchard (2019).mkv";
+            film["MediaSources"][0]["Path"] = path.into();
+        });
+        let said = home.take(&step).await;
+        assert!(said.contains("Films: 4 titles, 1 new"), "{said}");
+    }
+
+    /// Folder libraries' files, each of a title of its own: (place, year of the title).
+    fn on_disk(files: &[(&str, Option<&str>)]) -> Known {
         let mut known = Known::default();
-        for rel in ["Heat.mkv", "Heat (1995)\\heat.mkv", "Heat (1995)/Heat.mkv"] {
+        for (at, (rel, year)) in files.iter().enumerate() {
+            let id = at as i64;
             let name = file_name(&below(rel)).to_lowercase();
-            let at = known.files.len();
             known.folders.entry(name).or_default().push(at);
             known.files.push(KnownFile {
-                id: 0,
-                item: 0,
-                rel: rel.into(),
+                id,
+                item: id,
+                rel: (*rel).into(),
                 remote: String::new(),
+                numbers: None,
             });
+            let item = Item {
+                id,
+                library: 1,
+                kind: Kind::Movie,
+                root: "/media".into(),
+                rel: (*rel).into(),
+                name: String::new(),
+                year: year.map(str::to_string),
+                hint: None,
+                pin: None,
+                matched: None,
+                matched_at: None,
+                art: None,
+                nfo: None,
+                missing_since: None,
+            };
+            known.items.insert(id, item);
         }
-        let mut planner = Planner::new(&known, &[], true);
-        let path = "/data/Heat (1995)/Heat.mkv";
-        assert_eq!(planner.in_folders(path), Some(2));
-        planner.used_files.insert(2);
-        assert_eq!(planner.in_folders(path), Some(0));
-        assert_eq!(planner.in_folders("/data/NoHeat.mkv"), None);
-        assert_eq!(planner.in_folders(""), None);
+        known
+    }
+
+    /// Which of them each path of a whole or a short answer gets, and whether its title waits.
+    fn taken(known: &Known, is_whole: bool, paths: &[&str]) -> Vec<(Option<usize>, bool)> {
+        let films = paths.iter().enumerate().map(|(i, path)| {
+            let id = format!("{:032x}", i + 1);
+            let film = json!({ "Name": "Heat", "ProductionYear": 1995, "MediaSources": [{ "Id": id, "Path": path }] });
+            Title::read(&film, &id).unwrap()
+        });
+        let content = Content {
+            titles: films.collect(),
+            episodes: Vec::new(),
+            is_whole,
+            short: Vec::new(),
+        };
+        let given = content.given();
+        let mut planner = Planner::new(known, &given, is_whole);
+        let plans = given.iter().map(|g| planner.plan(g, Kind::Movie));
+        plans.map(|plan| (plan.files[0], plan.is_held)).collect()
+    }
+
+    #[test]
+    fn a_folders_file_goes_to_the_path_that_is_its_own_or_to_none() {
+        let year = Some("1995");
+        let (nested, loose) = ("/data/Heat (1995)/Heat.mkv", "/data/Heat.mkv");
+        let get = |files: &[(&str, Option<&str>)], paths: &[&str]| -> Vec<Option<usize>> {
+            let all = taken(&on_disk(files), true, paths).into_iter();
+            all.map(|(at, _)| at).collect()
+        };
+        // Each its own, whichever comes first.
+        let both = [("Heat.mkv", None), ("Heat (1995)\\Heat.mkv", None)];
+        assert_eq!(get(&both, &[nested, loose]), [Some(1), Some(0)]);
+        assert_eq!(get(&both, &[loose, nested]), [Some(0), Some(1)]);
+        assert_eq!(get(&both[..1], &[nested, loose]), [None, Some(0)]);
+        // A film's own folder is no library's, unless the year says it is the same.
+        assert_eq!(get(&both[..1], &[nested]), [None]);
+        assert_eq!(get(&[("Heat.mkv", year)], &[nested]), [Some(0)]);
+        // Another year, two that are as near, two items for one file, another name.
+        assert_eq!(get(&[("Heat.mkv", Some("1986"))], &[loose]), [None]);
+        assert_eq!(
+            get(&[("Heat.mkv", year)], &["/a/Heat.mkv", "/b/Heat.mkv"]),
+            [None, None]
+        );
+        assert_eq!(get(&[("Heat.mkv", year)], &[loose, loose]), [None, None]);
+        assert_eq!(
+            get(&[("Heat.mkv", year)], &["/data/NoHeat.mkv", ""]),
+            [None, None]
+        );
+        // The nearer one may be in the part that did not come.
+        let short = taken(&on_disk(&both), false, &[nested, "/data/Other.mkv"]);
+        assert_eq!(short, [(None, true), (None, false)]);
+    }
+
+    #[test]
+    fn a_tail_is_the_last_folder_and_the_name() {
         assert_eq!(tail("/a/b/c.mkv"), Some("b/c.mkv"));
         assert_eq!(tail("b/c.mkv"), Some("b/c.mkv"));
         assert_eq!(tail("c.mkv"), None);

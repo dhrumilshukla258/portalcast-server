@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 // By what they reach (END_TO_END in scripts/rust-areas.mjs): a change runs only those that reach it.
 #[path = "front/accounts.rs"]
 mod accounts;
+#[path = "front/admin.rs"]
+mod admin;
 #[path = "front/door.rs"]
 mod door;
 #[path = "front/jobs.rs"]

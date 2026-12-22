@@ -31,10 +31,12 @@ export function createJWT(payload: JWTPayload, expiresInSeconds?: number): strin
   return `${head}.${body}.${sig}`;
 }
 
+const BASE64URL = /^[\w-]+$/;
+
 export function verifyJWT(token: string): JWTPayload | false {
   try {
     const parts = token.split('.');
-    if (parts.length !== 3) return false;
+    if (parts.length !== 3 || !parts.every((part) => BASE64URL.test(part))) return false;
     const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${parts[0]}.${parts[1]}`).digest('base64url');
     const sigBuf = Buffer.from(sig);
     const providedBuf = Buffer.from(parts[2]);

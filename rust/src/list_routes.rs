@@ -836,7 +836,7 @@ mod tests {
             (Some("null"), Ok(false), Ok(false)),
             (Some("1.5"), Ok(false), Ok(false)),
             (Some("\"yes\""), Ok(false), Ok(false)),
-            (Some("\"0x1\""), Err(()), Err(())),
+            (Some("\"0x1\""), Err(()), Ok(false)),
             (Some("[1]"), Err(()), Err(())),
             (Some("{}"), Err(()), Err(())),
         ] {

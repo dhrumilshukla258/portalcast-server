@@ -10,6 +10,22 @@ Related: [[skill-stalker-provider]], [[skill-content-lifecycle]], [[skill-conten
 
 ---
 
+## Which side keeps the lists
+
+`PORTALCAST_LISTS` in the container's environment decides at start; `rust` works only with `PORTALCAST_PROVIDER=rust` and `PORTALCAST_M3U=rust` (else the lists stay Node's, log line `lists_kept_by`). It covers `channels`, `genres`, `epg_cache`, `episode_index`, and in `xtream_cache` `vod_streams_*`, `series_list_*`, `series_info_*`, `portal_series_source*`, `vod_cats`, `series_cats`.
+
+| | Unset (default) | `rust` |
+|---|---|---|
+| Daily warm-up, clean-up, series info, comparison | `server.ts` timers, the code below | `rust/src/list_side.rs` in the order of `list_day.rs`; then it asks Node to enrich and to hide what is gone (`src/infra/listCalls.ts`) |
+| The guide | `src/content/epg.ts` | `rust/src/guide_download.rs` |
+| `/api/v2/refresh-*` | Node | `rust/src/list_routes.rs` |
+| Admin's runs by hand, a category nobody opened yet, a watched series, a hidden title, an edited profile | directly | Node asks Rust (`askLists`, `src/content/listsFromRust.ts`) |
+
+- **Never both.** Every writer in Node calls `refuseListWrite`, which throws and logs while Rust has them (`test/ownership.test.ts`).
+- Node's copies in memory are dropped when Rust says what it wrote (`/__front/lists-changed`), before Rust asks for anything that reads them.
+- What Rust does otherwise than the code below, on purpose, stands at the top of each `list_*.rs`.
+- **Back:** unset it and restart; the rows are the same. Rehearsed in `rust/tests/both/lists.test.mjs`.
+
 ## XtreamClient (`src/providers/xtream-client.ts`)
 
 Implements `IProvider`. Connects to any Xtream Codes-compatible portal via its `player_api.php` endpoint (this is the *upstream* portal's API — the server is the client here).

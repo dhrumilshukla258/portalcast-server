@@ -289,7 +289,7 @@ export function createStreamEvents() {
     last = body.seq;
     for (const t of body.touches) {
       if (!STREAM_KINDS.has(t?.type) || !isText(t.ip) || !isText(t.resource)) continue;
-      streamTracker.touch(t.type as StreamKind, t.ip, t.resource, t.user, t.meta);
+      streamTracker.touch(t.type as StreamKind, t.ip, t.resource, t.user, t.meta, true);
     }
     for (const r of body.results) {
       if (!r?.meta || !isText(r.token)) continue;

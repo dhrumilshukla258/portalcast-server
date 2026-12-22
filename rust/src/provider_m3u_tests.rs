@@ -161,21 +161,29 @@ async fn answer(list: &Arc<List>, op: &str, args: &Value) -> Value {
         "token" => Ok(list.token()),
         "expiry" => Ok(list.expiry()),
         "idle" => Ok(plain(
+            list.slot(),
             list.is_idle(args["ms"].as_u64().unwrap()).to_string(),
         )),
-        "file" => Ok(plain(std::fs::read_to_string(&list.file).unwrap())),
+        "file" => Ok(plain(
+            list.slot(),
+            std::fs::read_to_string(&list.file).unwrap(),
+        )),
         "clear" => {
             list.forget();
-            Ok(plain("null".into()))
+            Ok(plain(list.slot(), "null".into()))
         }
         "hour" => {
             list.look_at_age();
-            Ok(plain("null".into()))
+            Ok(plain(list.slot(), "null".into()))
         }
         other => panic!("{other}"),
     };
     match got {
-        Ok(given) => json!({ "ok": &*given.json }),
+        Ok(given) => {
+            // Node takes no answer of another profile's range.
+            assert_eq!(given.slot, list.slot(), "{op}");
+            json!({ "ok": &*given.json })
+        }
         Err(trouble) if trouble.is_down() => json!({ "down": true }),
         Err(trouble) => {
             let is_paused = matches!(trouble, Trouble::Paused { .. });

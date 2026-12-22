@@ -32,6 +32,13 @@ test("sessions carry no stream address, users only the listed fields, a deleted 
   assert.ok(list.length >= 3);
   for (const u of list) for (const k of Object.keys(u)) assert.ok((USER_FIELDS as readonly string[]).includes(k), k);
 
+  // The same fields after making and changing an account.
+  const send = (method: string, url: string, body: unknown) => server.inject({ method, url, headers, payload: JSON.stringify(body) });
+  const made = JSON.parse((await send("POST", "/api/admin/users", { email: "new@example.com", name: "New", password: "ten letters" })).payload);
+  const changed = JSON.parse((await send("PUT", `/api/admin/users/${ben.id}`, { name: "Benjamin" })).payload);
+  assert.deepEqual([made.email, changed.name], ["new@example.com", "Benjamin"]);
+  for (const u of [made, changed]) for (const k of Object.keys(u)) assert.ok((USER_FIELDS as readonly string[]).includes(k), k);
+
   // Deleting an account removes its progress, My List and subtitle choices, and only those.
   for (const u of [anna, ben]) {
     await UserProgress.create({ userId: u.id, profileId: 1, mediaId: "movie_1", progress: 5, completed: false } as any);
@@ -56,4 +63,13 @@ test("the config stamp is a keyed digest, the same for the same config and not t
   assert.notEqual(configStamp(cfg), configStamp({ ...cfg, password: "q" }));
   assert.notEqual(configStamp(cfg), crypto.createHash("md5").update(JSON.stringify(cfg)).digest("hex"));
   assert.equal(configStamp(cfg).length, 64);
+  // Its key signs stamps only: no stamp is a signature a sign-in token could carry.
+  const { verifyJWT } = await import("../src/auth/jwt");
+  const { serverSecret } = await import("../src/infra/serverSecret");
+  assert.notEqual(configStamp(cfg), crypto.createHmac("sha256", serverSecret).update(JSON.stringify(cfg)).digest("hex"));
+  const body = Buffer.from(JSON.stringify({ role: "admin" })).toString("base64url");
+  const text = JSON.stringify({ a: `x.${body}` });
+  const [head] = text.split(".");
+  const sig = crypto.createHmac("sha256", serverSecret).update(`${head}.${body}`).digest("base64url");
+  assert.equal(verifyJWT(`${head}.${body}.${sig}`), false, "only base64url parts are read");
 });

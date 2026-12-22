@@ -63,8 +63,8 @@ const ConfigDefault: Config = {
 
 /** What a profile leaves out has these values (rust/src/provider_profile.rs Defaults), but for the MAC. */
 export function providerDefaults() {
-  const { hostname, port, https, contextPath, stbType, username, password } = ConfigDefault;
-  return { hostname, port, https, contextPath, stbType, username, password };
+  const { hostname, port, https, contextPath, stbType, username, password, groups, playCensored } = ConfigDefault;
+  return { hostname, port, https, contextPath, stbType, username, password, groups, playCensored };
 }
 
 const AppConfigDefault: AppConfig = {

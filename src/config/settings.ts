@@ -17,6 +17,7 @@ import { SystemConfig } from "@/models/SystemConfig";
 import { encryptSecret, decryptSecret } from "@/auth/crypto";
 import { logger } from "@/infra/logger";
 import { Op } from "sequelize";
+import { areProxies } from "@/infra/clientIp";
 
 export type SettingType = "string" | "number" | "boolean" | "list";
 
@@ -187,10 +188,12 @@ function notify(key: string) {
 
 /**
  * Reads every saved setting into memory: once after the database is ready. `only`: one key again,
- * after the front door saved it.
+ * after the front door saved or reset it.
  */
 export async function loadSettings(only?: string): Promise<void> {
   const rows = (await SystemConfig.findAll({ where: { key: only ? ROW_PREFIX + only : { [Op.like]: `${ROW_PREFIX}%` } }, raw: true })) as any[];
+  // Reset there: nothing of it is left to find.
+  if (only) saved.delete(only);
   for (const row of rows) {
     const key = String(row.key).slice(ROW_PREFIX.length);
     const def = BY_KEY.get(key);
@@ -239,6 +242,9 @@ export async function saveSetting(key: string, raw: unknown): Promise<unknown> {
         ? "The Jellyfin address must look like http://192.168.1.10:8096 (the key goes in its own setting)"
         : "Public base URL must look like https://stream.example.com");
     }
+  }
+  if (key === "trustedProxies" && !areProxies(value as string)) {
+    throw new SettingError(`"${def.label}" must be "private" alone, or addresses and IPv4 ranges like 10.0.0.5, 172.18.0.0/16 (none wider than /8)`);
   }
   const stored = def.secret ? { enc: encryptSecret(JSON.stringify(value)) } : { v: value };
   await SystemConfig.upsert({ key: ROW_PREFIX + key, value: stored });

@@ -13,6 +13,8 @@ Related: [[skill-discover]] (`ContentMeta` and tag tables), [[skill-xtream-provi
 
 Takes a title out of what is shown: its `content_meta` row and tags, its entry in the category lists (`vod_streams_*` / `series_list_*`), and the next variant of its group is shown instead. It never touches progress, watched marks or My List, and never a title of another profile. Opening a title is one answer and can be wrong (provider error, stale category, other profile), so a hidden title that is listed again gets its row back and keeps everything viewers had. If someone has progress of it, it is noted in `system_config` under `hidden_titles` (`{ contentId: { category, at } }`).
 
+When it was hidden is kept for a month under `hidden_at:<id>`, whoever has progress of it. An enrichment pass can hold a list for hours: `upsertContent` (`store_listed` in `rust/src/title_store.rs`) gets the time the list was read, and makes no row for a title hidden since. Only a list read later brings it back; passes that refresh existing rows never make one.
+
 Any new "this content is gone" path calls `hideTitle()`. Callers: the title open (`src/routes/stalkerV2/openTitle.ts`) and the sweep.
 
 ## `sweepStaleContent()` and `sweepHiddenProgress()`

@@ -16,6 +16,7 @@ import { inBackground } from "@/services/portalPace";
 import { SystemConfig } from "@/models/SystemConfig";
 import { guideRefreshed, guideRefused, guideWaitOver } from "@/content/guideWait";
 import { isProviderDown } from "@/streaming/providerDown";
+import { askLists, listsByRust } from "@/content/listsFromRust";
 import { EpgCache as StoredGuide } from "@/models/EpgCache";
 
 const CACHE_DURATION_MS = 12 * 60 * 60 * 1000;
@@ -115,8 +116,13 @@ export class GuidePieces {
  * paced, waiting out "too many requests" — on a big portal the first guide takes hours.
  * Channels known to have no guide are asked again only every epgEmptyRecheckHours (below);
  * `full` (Admin's "Refresh guide") asks every channel.
+ * When the front door keeps the lists it downloads the guide, and this only starts it.
  */
-export function fetchAndCacheEpg(options: { full?: boolean } = {}): Promise<EpgRefreshed> {
+export async function fetchAndCacheEpg(options: { full?: boolean } = {}): Promise<EpgRefreshed> {
+  if (listsByRust()) {
+    await askLists("run", { task: "guide", full: !!options.full });
+    return { timestamp: new Date() };
+  }
   return inBackground(() => fetchAndCacheEpgNow(options));
 }
 

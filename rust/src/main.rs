@@ -4,6 +4,12 @@
 
 mod account;
 mod accounts_write;
+mod admin;
+mod admin_desk;
+mod admin_overview;
+mod admin_security;
+mod admin_settings;
+mod admin_users;
 mod answer_version;
 mod auth;
 mod cards;
@@ -47,6 +53,7 @@ mod library_scan;
 mod list_catchup;
 mod list_day;
 mod list_routes;
+mod list_side;
 mod list_source;
 mod list_store;
 mod list_warm;
@@ -62,6 +69,8 @@ mod people_jobs;
 mod people_search;
 mod person;
 mod play_link;
+mod portal_figures;
+mod portal_health;
 mod poster_prefill;
 mod progress;
 mod provider_brake;
@@ -97,9 +106,10 @@ mod viewer_writes;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
 use portalcast_base::{
-    access_log, backup, body, catalog_build_json, channel_order, crypto, db, env_file, home_names,
-    hygiene, integrity, js_json, js_math, left_to_node, local_time, md5, password, private_address,
-    provider_ids, provider_json, schema, sealed_cmd, secret, settings, time, title_clean, web_app,
+    access_log, backup, body, catalog_build_json, channel_order, client_ip, crypto, db, env_file,
+    home_names, hygiene, integrity, js_json, js_math, left_to_node, local_time, log, md5, password,
+    private_address, provider_ids, provider_json, schema, sealed_cmd, secret, setting_list,
+    settings, time, title_clean, web_app,
 };
 use portalcast_media::{
     image_cache, image_relay, jellyfin_relay, live, live_portal, local_files, local_images,
@@ -107,7 +117,7 @@ use portalcast_media::{
 };
 use portalcast_net::{
     api, engine_polling, home_version, http_out, route_gate, security, stream_events, stream_relay,
-    stream_tokens, tmdb_http, upstream, viewer,
+    stream_tokens, tmdb_http, upstream, viewer, watching,
 };
 
 fn main() -> std::process::ExitCode {

@@ -44,7 +44,9 @@ export type SecurityKind =
   | "unknown_api_path"       // probing for routes that do not exist
   | "ip_banned"
   | "ip_unbanned"
-  | "setting_changed";       // an admin saved or reset a setting (never counts toward a ban)
+  | "setting_changed"        // an admin saved or reset a setting (never counts toward a ban)
+  | "account_changed"        // an admin made, changed or deleted an account (rust/src/admin_users.rs)
+  | "sessions_revoked";      // an admin signed somebody out everywhere (rust/src/admin_security.rs)
 
 export interface SecurityEventInput {
   kind: SecurityKind;

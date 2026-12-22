@@ -18,6 +18,7 @@ pub mod js_number;
 pub mod language_names;
 pub mod left_to_node;
 pub mod local_time;
+pub mod log;
 pub mod md5;
 pub mod password;
 pub mod private_address;
@@ -27,6 +28,7 @@ pub mod query;
 pub mod schema;
 pub mod sealed_cmd;
 pub mod secret;
+pub mod setting_list;
 pub mod settings;
 pub mod sniff_image;
 #[cfg(any(test, feature = "testing"))]
@@ -35,7 +37,4 @@ pub mod time;
 pub mod title_clean;
 pub mod web_app;
 
-/// A line of the log, which `docker logs` shows.
-pub fn log(event: serde_json::Value) {
-    eprintln!("{event}");
-}
+pub use log::log;

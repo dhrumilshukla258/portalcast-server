@@ -1,4 +1,4 @@
 {
-  "rust": { "base": 71, "front": 31, "media": 110, "net": 81, "portalcast": 582 },
+  "rust": { "base": 79, "front": 34, "media": 110, "net": 85, "portalcast": 674 },
   "node": { "test": 367 }
 }

@@ -16,7 +16,8 @@
 //!   rest on whatever is there and waits a day.
 //! - The sweep runs in each cycle but the first after the start, as Node's timer does (its start-up run does
 //!   not sweep).
-//! - Node is told which lists changed (`Node::changed`) before it enriches, and again after the sweep.
+//! - Node is told which lists changed (`Node::changed`) after every stage (list_side.rs also does it after every
+//!   category). What it could not be told stays noted, and it is not asked to enrich before it knows.
 
 #![allow(dead_code)] // wired by the lead
 
@@ -30,6 +31,9 @@ use std::future::Future;
 pub const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// When no cycle could begin: how long until the next try.
 pub const RETRY_MS: u64 = 10 * 60 * 1000;
+/// Before the enrichment: how long until Node is told again, and how often. Then the day goes on without it.
+const TELL_AGAIN_MS: u64 = 10_000;
+const TELLS: usize = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -52,6 +56,8 @@ pub enum Step {
 /// The day's record. Kept in memory: after a restart the first cycle is the start-up one again.
 #[derive(Clone, Debug)]
 pub struct Day {
+    /// The timer's period.
+    length: u64,
     /// The timer's origin.
     boot: u64,
     /// When the next cycle may begin.
@@ -67,7 +73,13 @@ pub struct Day {
 impl Day {
     /// The start-up cycle is due at once.
     pub fn new(now: u64) -> Day {
+        Day::of(DAY_MS, now)
+    }
+
+    /// A day of another length.
+    pub fn of(length: u64, now: u64) -> Day {
         Day {
+            length,
             boot: now,
             due: now,
             at: None,
@@ -107,8 +119,8 @@ impl Day {
         self.cycles += 1;
         self.at = None;
         self.warmed = false;
-        let ticks = now.saturating_sub(self.boot) / DAY_MS + 1;
-        self.due = self.boot + ticks * DAY_MS;
+        let ticks = now.saturating_sub(self.boot) / self.length + 1;
+        self.due = self.boot + ticks * self.length;
     }
 }
 
@@ -150,20 +162,34 @@ impl Carry {
         self.keys.dedup();
     }
 
-    async fn tell<N: Node>(&mut self, node: &N) {
-        let (keys, genres) = (std::mem::take(&mut self.keys), self.genres);
-        self.genres = false;
-        if keys.is_empty() && !genres {
-            return;
+    /// Whether Node knows all of it. What it was not told stays.
+    async fn tell<N: Node>(&mut self, node: &N) -> bool {
+        if self.keys.is_empty() && !self.genres {
+            return true;
         }
-        if let Err(why) = node.changed(keys, genres).await {
+        if let Err(why) = node.changed(self.keys.clone(), self.genres).await {
             crate::front::log(json!({ "event": "lists_node_not_told", "why": why }));
+            return false;
         }
+        *self = Carry::default();
+        true
     }
 }
 
 /// Runs a stage. Gives whether it did its work, for `Day::done`.
 pub async fn run<S: ListSource, P: Pace, G: Gone, N: Node>(
+    stage: Stage,
+    x: &Ctx<'_, S, P>,
+    gone: &G,
+    node: &N,
+    carry: &mut Carry,
+) -> bool {
+    let did = work(stage, x, gone, node, carry).await;
+    carry.tell(node).await;
+    did
+}
+
+async fn work<S: ListSource, P: Pace, G: Gone, N: Node>(
     stage: Stage,
     x: &Ctx<'_, S, P>,
     gone: &G,
@@ -189,7 +215,15 @@ pub async fn run<S: ListSource, P: Pace, G: Gone, N: Node>(
             true
         }
         Stage::Enrich => {
-            carry.tell(node).await;
+            // With old lists it would make rows of titles that are gone.
+            let mut tells = 1;
+            while !carry.tell(node).await {
+                if tells == TELLS {
+                    return true;
+                }
+                tells += 1;
+                x.pace.wait(TELL_AGAIN_MS).await;
+            }
             if let Err(why) = node.enrich().await {
                 crate::front::log(json!({ "event": "lists_enrich_not_asked", "why": why }));
             }
@@ -204,8 +238,10 @@ pub async fn run<S: ListSource, P: Pace, G: Gone, N: Node>(
                 changed: swept.changed.clone(),
                 genres: false,
             });
-            carry.tell(node).await;
-            if let Err(why) = node.swept(&swept).await {
+            // It looks at the lists: not before it has the new ones.
+            if carry.tell(node).await
+                && let Err(why) = node.swept(&swept).await
+            {
                 crate::front::log(json!({ "event": "lists_sweep_not_told", "why": why }));
             }
             true
@@ -242,6 +278,56 @@ mod tests {
     }
 
     use Stage::{Clean, Enrich, Films, Info, Series, Sweep};
+
+    /// Node, which does not answer the first `deaf` times it is told.
+    struct Deaf {
+        deaf: std::sync::atomic::AtomicUsize,
+        heard: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Node for Deaf {
+        async fn changed(&self, keys: Vec<String>, genres: bool) -> Result<(), String> {
+            use std::sync::atomic::Ordering;
+            let left = self.deaf.load(Ordering::SeqCst);
+            if left > 0 {
+                self.deaf.store(left - 1, Ordering::SeqCst);
+                return Err("no answer in time".into());
+            }
+            let said = format!("{} {genres}", keys.join(","));
+            self.heard.lock().unwrap().push(said);
+            Ok(())
+        }
+
+        async fn enrich(&self) -> Result<(), String> {
+            self.heard.lock().unwrap().push("enrich".into());
+            Ok(())
+        }
+
+        async fn swept(&self, _swept: &Swept) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn what_node_was_not_told_is_said_again_before_it_enriches() {
+        use crate::list_warm::tests::World;
+        let world = World::new();
+        for (deaf, heard) in [(2, vec!["a,b true", "enrich"]), (TELLS + 2, vec![])] {
+            let node = Deaf {
+                deaf: deaf.into(),
+                heard: std::sync::Mutex::default(),
+            };
+            let mut carry = Carry {
+                keys: vec!["a".into(), "b".into()],
+                genres: true,
+            };
+            let gone = crate::list_catchup::NobodyIsTold;
+            assert!(!carry.tell(&node).await && carry.keys.len() == 2);
+            run(Enrich, &world.ctx(), &gone, &node, &mut carry).await;
+            assert_eq!(*node.heard.lock().unwrap(), heard, "{deaf}");
+            assert!(carry.keys.is_empty() || deaf > TELLS);
+        }
+    }
 
     #[test]
     fn a_day_runs_in_order_and_the_sweep_waits_for_the_timer() {

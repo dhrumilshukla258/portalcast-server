@@ -1,6 +1,6 @@
 # Settings, secrets, data folder and background jobs
 
-Every server setting can be changed in **Admin › Settings**; environment variables act as the fallback. Rust reads the settings it needs with the same rules (`rust/crates/base/src/settings.rs`: same keys, variables and defaults; re-read when Node says one changed, and every 30 s). Node writes them.
+Every server setting can be changed in **Admin › Settings**; environment variables act as the fallback. Rust reads the settings it needs with the same rules (`rust/crates/base/src/settings.rs`: same keys, variables and defaults; re-read when one is saved, and every 30 s) and saves them (`rust/src/admin_settings.rs`); without the front door or with `RUST_LEAVE=settings` Node does.
 
 Related: [[skill-admin-dashboard]], [[skill-auth-system]], [[skill-database]], [[skill-subtitles]]
 
@@ -28,11 +28,11 @@ const token = setting<string>("tmdbToken");
 - Values are cached in memory and read synchronously. Read them where they are used, not into a module-level constant: a constant would freeze the value at startup and the admin page would have no effect.
 - `loadSettings()` runs right after `initDB()` in `server.ts`. Before that, `setting()` returns the environment or default value.
 - `onSettingChange(fn)` notifies on save and reset (used for the log level and the HTTP client timeout).
-- **Adding a setting:** one entry in `DEFS` (key, env var, type, default, group, label, help, `secret`, `apply`, min/max/options). It appears in the admin page with no webui change.
+- **Adding a setting:** one entry in Rust's list (`rust/crates/base/src/setting_list.in`), and while Node lives the same one in `DEFS`; a test compares them. In `DEFS`: (key, env var, type, default, group, label, help, `secret`, `apply`, min/max/options). It appears in the admin page with no webui change.
 
 ## Storage of settings
 
-One `system_config` row per saved setting, key `setting:<key>`: `{ v: value }`, or `{ enc: "<AES-GCM>" }` for secrets. Secrets are never returned in full: `GET /api/admin/settings` shows `••••` plus the last 4 characters. Saving and resetting are written to the security log as `setting_changed` (with the key, never the value; not counted toward bans).
+One `system_config` row per saved setting, key `setting:<key>`: `{ v: value }`, or `{ enc: "<AES-GCM>" }` for secrets. Secrets are never returned in full: `GET /api/admin/settings` shows `••••` plus the last 4 characters, for one under 8 characters the dots alone. Saving and resetting are written to the security log as `setting_changed` (with the key, never the value; not counted toward bans).
 
 Shown read-only in the page because they are needed before the server starts: the data folder, port, TLS files, thread pool size, the server secret's source and whether `ADMIN_PASSWORD` is set.
 

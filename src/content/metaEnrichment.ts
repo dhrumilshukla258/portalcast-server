@@ -9,7 +9,8 @@ import { findTvmazeShow } from "@/content/tvmaze";
 import { deleteProgressForMedia, sealProgressLinks } from "@/content/viewers";
 import { channelOf } from "@/content/titleClean";
 import { Op, Transaction } from "sequelize";
-import { xtreamCache, catchupScan, isNativeSeriesSource } from "@/services/xtreamCache";
+import { xtreamCache, catchupScan, forgetLists, isNativeSeriesSource } from "@/services/xtreamCache";
+import { askLists, listsByRust } from "@/content/listsFromRust";
 import { inBackground } from "@/services/portalPace";
 import { serverManager } from "@/serverManager";
 import { activeSlot } from "@/config/profileSlots";
@@ -290,7 +291,11 @@ async function resolveMeta(
  * admin has pinned another TMDB id on the row: the pin is read again here, inside the write, so a
  * "Fix match" made while TMDB was being asked is not overwritten.
  */
-async function upsertContent(contentId: string, type: ContentType, name: string, resolved: Resolved, categoryId: string, ignorePin = false): Promise<void> {
+/**
+ * `readAt`: when the caller read the list the title is in; a title hidden since is not made again, only one that
+ * is in a list read later. "row": the caller refreshes a row it has read, and one that is gone stays gone.
+ */
+async function upsertContent(contentId: string, type: ContentType, name: string, resolved: Resolved, categoryId: string, readAt: number | "row", ignorePin = false): Promise<void> {
   // One transaction for the whole title (upsert + all 3 tag replacements)
   // instead of 4+ separate autocommitted writes — SQLite only allows one
   // writer at a time even under WAL, so each separate write is its own
@@ -302,6 +307,12 @@ async function upsertContent(contentId: string, type: ContentType, name: string,
     // Custom artwork (content/customArt.ts) survives every refresh: kept aside, put back.
     let before: any = await ContentMeta.findByPk(contentId, { attributes: ["poster", "backdrop", "backdropHd", "logo", "artLocked", "tmdbId", "tmdbIdLocked", "enrichedAt"], transaction });
     if (!ignorePin && before?.tmdbIdLocked && Number(before.tmdbIdLocked) !== Number(resolved.tmdbId ?? 0)) return;
+    if (!before) {
+      if (readAt === "row") return;
+      const gone = await SystemConfig.findByPk(hiddenAtKey(contentId), { transaction });
+      if (gone && Number(gone.value) > readAt) return;
+      if (gone) await gone.destroy({ transaction });
+    }
     isNewRow = !before;
     // A title hidden earlier had its locks and pin kept aside (removeTitle): they come back with the row.
     const kept = before ? null : await readKept(contentId, transaction);
@@ -384,6 +395,7 @@ export async function enrichLocalTitle(opts: {
 }): Promise<number | undefined> {
   const kind = opts.type === "movie" ? "movie" : "tv";
   const cacheKey = `tmdb_local_${opts.contentId}_${opts.tmdbId ?? "search"}`;
+  const readAt = Date.now();
   const existing = (await ContentMeta.findByPk(opts.contentId, { attributes: ["id", "tmdbId"], raw: true })) as any;
   let unasked: string | null = null; // set: the pinned id got no answer
   if (opts.tmdbId) {
@@ -408,7 +420,7 @@ export async function enrichLocalTitle(opts: {
   if (resolved.unanswered && existing && (existing.tmdbId || opts.tmdbId)) {
     throw new Error(`TMDB does not answer; "${opts.name}" is unchanged, try again later`);
   }
-  await upsertContent(opts.contentId, opts.type, opts.name, resolved, LOCAL_CATEGORY);
+  await upsertContent(opts.contentId, opts.type, opts.name, resolved, LOCAL_CATEGORY, readAt);
   return resolved.tmdbId;
 }
 
@@ -497,6 +509,7 @@ export async function enrichMovies(ask: AskState): Promise<void> {
 
   for (const genre of genres) {
     if (!genre.id || genre.id === "*") continue;
+    const listedAt = Date.now();
     const movies = await xtreamCache.get<any[]>(`vod_streams_${genre.id}`);
     if (!movies) continue;
 
@@ -528,7 +541,7 @@ export async function enrichMovies(ask: AskState): Promise<void> {
         );
         // Open and already in the catalog: nothing new to write. A new title is stored from the
         // portal's data without enrichedAt, so it shows in the lists and is asked again next run.
-        if (!(resolved.unanswered && existing)) await upsertContent(contentId, "movie", name, resolved, String(genre.id));
+        if (!(resolved.unanswered && existing)) await upsertContent(contentId, "movie", name, resolved, String(genre.id), listedAt);
       } catch (e: any) {
         logger.error(`[MetaEnrich] movie ${name}: ${e.message}`);
       }
@@ -547,6 +560,7 @@ async function enrichSeries(ask: AskState): Promise<void> {
 
   for (const genre of genres) {
     if (!genre.id || genre.id === "*") continue;
+    const listedAt = Date.now();
     const seriesList = await xtreamCache.get<any[]>(`series_list_${genre.id}`);
     if (!seriesList) continue;
 
@@ -576,7 +590,7 @@ async function enrichSeries(ask: AskState): Promise<void> {
           { directors: s.director, cast: s.cast || s.actors, imdbRating: s.rating_imdb },
           (await pinnedFirst(contentId, "tv", `tmdb_tv_${seriesId}`, existing)) ?? ask,
         );
-        if (!(resolved.unanswered && existing)) await upsertContent(contentId, "series", name, resolved, String(genre.id));
+        if (!(resolved.unanswered && existing)) await upsertContent(contentId, "series", name, resolved, String(genre.id), listedAt);
       } catch (e: any) {
         logger.error(`[MetaEnrich] series ${name}: ${e.message}`);
       }
@@ -773,6 +787,17 @@ function changeHidden(change: (hidden: HiddenTitles) => void): Promise<void> {
   return next;
 }
 
+/** When a title was hidden, whether anyone has progress of it or not: one row per title. A pass that read its list
+ *  before that must not make the title's row again (upsertContent). Gone when the title is back, or after a month. */
+const hiddenAtKey = (contentId: string) => `hidden_at:${contentId}`;
+const HIDDEN_AT_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
+/** A scan takes the titles it hides out of their list only after the last of them: until then the list still has them. */
+const SCAN_WRITES_MS = 10 * 60 * 1000;
+async function noteHiddenAt(contentId: string, at: number): Promise<void> {
+  await SystemConfig.upsert({ key: hiddenAtKey(contentId), value: at });
+  await SystemConfig.destroy({ where: { key: { [Op.like]: hiddenAtKey("%") }, updatedAt: { [Op.lt]: new Date(Date.now() - HIDDEN_AT_KEPT_MS) } } });
+}
+
 /** Ends the hidden note of a title (it is back), when it has one. */
 async function forgetHidden(contentId: string): Promise<void> {
   const hidden = ((await SystemConfig.findByPk(HIDDEN_KEY))?.value ?? {}) as unknown as HiddenTitles;
@@ -793,9 +818,10 @@ const listHas = (contentId: string, list: any[]) => list.some((item) => String(c
  * and everything a viewer had is on it. If it is gone, the sweep below ends its progress.
  *
  * `category`: where it was looked up; the row's own category's list is cleaned too. A title of
- * another profile is never touched.
+ * another profile is never touched. `notFrom`: this category's list is not looked at, for whoever calls takes
+ * the title out of it (the front door's scan, infra/listCalls.ts).
  */
-export async function hideTitle(contentId: string, category?: string): Promise<void> {
+export async function hideTitle(contentId: string, category?: string, notFrom?: string): Promise<void> {
   if (ofOtherProfile(rawIdOf(contentId), activeSlot())) return;
   const ownRow = (await ContentMeta.findByPk(contentId, { attributes: ["portalCategoryId"], raw: true })) as any;
   const own = ownRow?.portalCategoryId;
@@ -804,7 +830,10 @@ export async function hideTitle(contentId: string, category?: string): Promise<v
     // A title that was stored (it was back) starts its week again; one hidden all along keeps its first `at`.
     await changeHidden((hidden) => { if (ownRow || !hidden[contentId]) hidden[contentId] = { category: String(known), at: Date.now() }; });
   }
-  await removeTitle(contentId, category);
+  // Before the row goes, and once more when the lists are without it.
+  await noteHiddenAt(contentId, Date.now() + (notFrom ? SCAN_WRITES_MS : 0));
+  await removeTitle(contentId, category, notFrom);
+  if (!notFrom) await noteHiddenAt(contentId, Date.now());
 }
 
 /** The one place where a title's progress ends without its viewer asking for it (sweepHiddenProgress). */
@@ -817,7 +846,7 @@ async function endProgress(contentId: string): Promise<void> {
   }
 }
 
-async function removeTitle(contentId: string, portalCategoryId?: string): Promise<void> {
+async function removeTitle(contentId: string, portalCategoryId?: string, notFrom?: string): Promise<void> {
   const existing = await ContentMeta.findByPk(contentId);
   if (!existing && !portalCategoryId) return;
 
@@ -831,6 +860,11 @@ async function removeTitle(contentId: string, portalCategoryId?: string): Promis
     await existing.destroy();
   }
 
+  if (notFrom) categories.delete(notFrom);
+  if (listsByRust()) {
+    if (categories.size) forgetLists(await askLists("hide", { id: contentId, categories: [...categories] }));
+    categories.clear();
+  }
   for (const category of categories) {
     const key = listKeyOf(contentId, category);
     const list = await xtreamCache.get<any[]>(key);
@@ -891,6 +925,7 @@ const SWEEP_CATEGORIES_PER_RUN = 5;
 const SWEEP_CURSOR_KEY = "content_sweep_cursor";
 
 export async function sweepStaleContent(): Promise<void> {
+  if (listsByRust()) return; // the front door compares, and says what is gone (infra/listCalls.ts)
   const movieGenres = await readGenres("movie");
   const seriesGenres = await readGenres("series");
   const genreIds = new Set<string>();
@@ -1143,7 +1178,7 @@ export async function fixYearMismatches(): Promise<void | false> {
       );
       if (resolved.unanswered) { open++; if (kept !== undefined) await xtreamCache.set(cacheKey, kept); continue; } // no answer: the title keeps the match and the kept answer
       if (resolved.tmdbId) rematched++; else cleared++;
-      await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
+      await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "", "row");
     } catch (e: any) {
       logger.error(`[MetaEnrich] year fix ${row.name}: ${e.message}`);
     }
@@ -1479,7 +1514,7 @@ async function applyMatch(v: any, kind: "movie" | "tv", meta: TmdbMeta | null, l
   // TMDB could not be asked: the match stays as it was (an error to the admin, not a "none").
   if (resolved.unanswered) throw new Error("TMDB does not answer; the match is unchanged, try again later");
   await withBusyRetry(`[MetaEnrich] fix match ${v.name}`, async () => {
-    await upsertContent(v.id, v.type, v.name, resolved, v.portalCategoryId || "", true);
+    await upsertContent(v.id, v.type, v.name, resolved, v.portalCategoryId || "", "row", true);
     await ContentMeta.update({ tmdbIdLocked: lockId ?? null }, { where: { id: v.id } });
   });
   return resolved.tmdbId ?? null;
@@ -1682,7 +1717,7 @@ export async function imdbCorrectMatches(limit = 2000): Promise<string> {
       await xtreamCache.set(cacheKey, fresh.value);
       const resolved = await resolveMeta(kind, cacheKey, row.name, portalYear ? String(portalYear) : "", [], [], row.poster || null, null, people);
       if (!resolved.tmdbId) continue;
-      await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
+      await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "", "row");
       corrected++;
       logger.info(`[MetaEnrich] IMDb corrected "${row.name}": ${row.imdbId} -> ${m.imdbId} (${why})`);
     } catch (e: any) {
@@ -1731,7 +1766,7 @@ export async function imdbRetryUnmatched(limit = 400): Promise<string> {
       ]);
       const resolved = await resolveMeta(kind, cacheKey, row.name, row.year || "",
         (genres as any[]).map((g) => g.value).filter((v) => v !== UNCATEGORIZED_GENRE), (countries as any[]).map((c) => c.value), row.poster || null, null, people, ask);
-      if (resolved.tmdbId) { matched++; await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || ""); }
+      if (resolved.tmdbId) { matched++; await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "", "row"); }
     } catch (e: any) {
       logger.error(`[MetaEnrich] IMDb retry ${row.name}: ${e.message}`);
     }
@@ -1789,7 +1824,7 @@ export async function retryUnmatched(): Promise<void | false> {
       if (resolved.unanswered) { open++; if (kept !== undefined) await xtreamCache.set(cacheKey, kept); }
       if (resolved.tmdbId) {
         matched++;
-        await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
+        await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "", "row");
       }
     } catch (e: any) {
       logger.error(`[MetaEnrich] retry ${row.name}: ${e.message}`);
@@ -1855,7 +1890,7 @@ async function recleanChannelNames(): Promise<void | false> {
       }
       if (resolved.tmdbId) matched++;
       // Also rewrites trimmedName and groupKey from the new cleaning.
-      await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
+      await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "", "row");
     } catch (e: any) {
       logger.error(`[MetaEnrich] reclean ${row.name}: ${e.message}`);
     }

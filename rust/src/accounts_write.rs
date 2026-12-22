@@ -59,7 +59,8 @@ const NEXT_RESET_MS: u64 = 10 * 60 * 1000;
 const ADMIN_TOKEN_S: u64 = 24 * 60 * 60;
 /// The largest body hapi takes for the set-up (setup.ts maxBytes).
 const MAX_SETUP: usize = 16 * 1024;
-const PREFERENCES: &str = r#"{"preferredContentType":"movie","favorites":[],"recentChannels":[]}"#;
+pub(crate) const PREFERENCES: &str =
+    r#"{"preferredContentType":"movie","favorites":[],"recentChannels":[]}"#;
 
 /// Who may hash a password now, one each: sign-ups wait for each other only, and an address somebody
 /// is signed in from has a turn that strangers cannot take.
@@ -265,7 +266,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// password.ts hashPassword: what `passwordHash` and `salt` hold.
-fn hashed(password: &str, iterations: u32) -> (String, String) {
+pub(crate) fn hashed(password: &str, iterations: u32) -> (String, String) {
     let salt = random_hex::<16>();
     let hash = pbkdf2_sha512(password.as_bytes(), salt.as_bytes(), iterations);
     (format!("{iterations}${}", hex(&hash)), salt)
@@ -440,7 +441,7 @@ fn end_sign_ins(
     )
 }
 
-fn log_ended(user: i64, count: usize, reason: &str) {
+pub(crate) fn log_ended(user: i64, count: usize, reason: &str) {
     if count > 0 {
         crate::front::log(
             serde_json::json!({ "event": "sessions_revoked", "userId": user, "count": count, "reason": reason }),
