@@ -41,13 +41,18 @@ impl Kind {
     }
 }
 
-/// What a page's items need besides the database.
-pub struct PageCtx<'a> {
+/// What an image address needs to be proxied (proxied_image_url).
+pub(crate) struct ImageCtx<'a> {
     /// publicUrl.ts getPublicOrigin for the request.
     pub origin: &'a str,
     pub secret: &'a Secret,
     /// Setting imageCacheGb > 0 (content/imageCache.ts imageCacheEnabled).
     pub image_cache: bool,
+}
+
+/// What a page's items need besides the database.
+pub struct PageCtx<'a> {
+    pub images: ImageCtx<'a>,
     /// Setting seriesFlag.
     pub series_flag: &'a str,
     /// `(await getActiveProfileId()) || 0`.
@@ -276,7 +281,7 @@ const TMDB_SIZES: &[&str] = &[
 ];
 
 /// imageCache.ts cachedTmdbUrl.
-fn cached_tmdb_url(url: &str, ctx: &PageCtx) -> String {
+fn cached_tmdb_url(url: &str, ctx: &ImageCtx) -> String {
     if !ctx.image_cache {
         return url.to_string();
     }
@@ -295,7 +300,7 @@ fn plain_url_part(s: &str) -> bool {
 }
 
 /// portalAssets.ts proxiedImageUrl for a non-empty address.
-fn proxied_image_url(url: &str, ctx: &PageCtx) -> Option<String> {
+pub(crate) fn proxied_image_url(url: &str, ctx: &ImageCtx) -> Option<String> {
     if url.starts_with("local-art:") {
         return None;
     }
@@ -340,12 +345,12 @@ fn proxied_value(raw: Option<&str>, ctx: &PageCtx) -> Option<String> {
     if !truthy(raw) {
         return Some("\"\"".into());
     }
-    Some(json_str(&proxied_image_url(&raw_str(raw?)?, ctx)?))
+    Some(json_str(&proxied_image_url(&raw_str(raw?)?, &ctx.images)?))
 }
 
 fn proxied_cell(cell: &Cell, ctx: &PageCtx) -> Option<String> {
     match cell {
-        Cell::Text(s) if !s.is_empty() => Some(json_str(&proxied_image_url(s, ctx)?)),
+        Cell::Text(s) if !s.is_empty() => Some(json_str(&proxied_image_url(s, &ctx.images)?)),
         _ => None,
     }
 }
@@ -671,7 +676,7 @@ fn without_upstream_fields(item: &mut JsObject, ctx: &PageCtx) -> Option<()> {
     {
         item.set(
             "cover",
-            Some(json_str(&proxied_image_url(&raw_str(cover)?, ctx)?)),
+            Some(json_str(&proxied_image_url(&raw_str(cover)?, &ctx.images)?)),
         );
     }
     if let Some(cmd) = item.get("cmd")
@@ -899,9 +904,11 @@ mod tests {
         for case in all["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let ctx = PageCtx {
-                origin: case["origin"].as_str().unwrap(),
-                secret: &secret,
-                image_cache: case["imageCacheGb"].as_f64().unwrap() > 0.0,
+                images: ImageCtx {
+                    origin: case["origin"].as_str().unwrap(),
+                    secret: &secret,
+                    image_cache: case["imageCacheGb"].as_f64().unwrap() > 0.0,
+                },
                 series_flag: case["seriesFlag"].as_str().unwrap(),
                 profile_id: case["profileId"].as_i64().unwrap(),
                 rules: &rules,

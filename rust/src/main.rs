@@ -34,6 +34,7 @@ mod settings;
 mod sign_in_page;
 mod time;
 mod title_clean;
+mod title_details;
 mod web_app;
 
 fn main() -> std::process::ExitCode {

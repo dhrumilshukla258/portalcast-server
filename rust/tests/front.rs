@@ -1003,6 +1003,35 @@ fn a_tv_gets_its_pairing_code_here() {
     );
     let season = ask("category=*&movieId=101");
     assert!(season.contains("x-from: fake-node"), "{season}");
+    // A title's details come from the database, not from Node.
+    conn.execute_batch(
+        "INSERT INTO content_meta (id, type, tagline, runtime, createdAt, updatedAt) VALUES ('movie_7', 'movie', 'A line', 95, 'c', 'u');",
+    )
+    .unwrap();
+    let details = |query: &str| {
+        exchange(
+            front.port,
+            &format!(
+                "GET /api/v2/discover/details?{query} HTTP/1.1\r\nAuthorization: Bearer {access}\r\n"
+            ),
+            "",
+        )
+    };
+    let found = details("id=movie_7");
+    assert!(!found.contains("x-from: fake-node"), "{found}");
+    assert!(
+        found.contains("cache-control: private, max-age=600, must-revalidate"),
+        "{found}"
+    );
+    let title = json_body(&found);
+    assert_eq!(title["id"], "movie_7", "{found}");
+    assert_eq!(title["tagline"], "A line", "{found}");
+    assert_eq!(title["runtime"], 95, "{found}");
+    let unknown = details("type=series&raw=404");
+    assert!(unknown.starts_with("HTTP/1.1 404"), "{unknown}");
+    assert!(!unknown.contains("x-from: fake-node"), "{unknown}");
+    let bad = details("id=bad");
+    assert!(bad.contains("x-from: fake-node"), "{bad}");
     // With a query, or signed out: Node.
     let odd = exchange(
         front.port,

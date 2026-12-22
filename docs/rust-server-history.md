@@ -444,3 +444,16 @@ Recorded: gen-catalog-search.ts (positions for each query), gen-version-label.ts
 and whole search answers in gen-catalog-route.ts.
 kiln job 1353 (rust-linux: 13.4 s, 87 MB written) passed. The image of b67bfff built and passed its
 smoke test on GitHub, so sqlite3 installs with tar 8 and node-gyp 13.
+
+Search pushed to beta as ba1f47b; image sha256:029249d5… sent to Homelab to deploy.
+
+## Phase 4, step 19: a title's details in Rust (2026-12-22)
+
+GET /api/v2/discover/details (title_details.rs), signed in, `id` or `type` + `raw`. Node reads the
+snapshot with the database as its fallback, with equal answers (its shadow check compares them), so
+Rust reads the database only: the title, its group in stored order, and the people of the first key
+that has any. It shares the catalog route's read-only connection and needs no snapshot file. The
+year-long caching is now one rule for both routes (`pins_at`: the version that makes an answer
+permanent). ImageCtx holds what an image address needs, apart from the page context.
+
+gen-title-details.ts records 20 requests from Node's own route (18 answers, 2 unknown titles).

@@ -765,8 +765,10 @@ const ANSWERED: [&str; 8] = [
     "/api/auth/jellyfin",
 ];
 /// GET routes answered here for a signed-in viewer the gate let through (a live account).
-const ANSWERED_GET: [&str; 6] = [
+const ANSWERED_GET: [&str; 7] = [
     "/api/user/profile",
+    // A title's details (title_details.rs Asked::read).
+    "/api/v2/discover/details",
     // Only the "All" pages (catalog_route.rs Asked::read).
     "/api/v2/movies",
     "/api/v2/series",
@@ -775,7 +777,8 @@ const ANSWERED_GET: [&str; 6] = [
     "/api/v2/groups",
 ];
 /// Routes Node caches (src/infra/httpCaching.ts RULES): seconds an app may keep the answer.
-const CACHED: [(&str, u32); 5] = [
+const CACHED: [(&str, u32); 6] = [
+    ("/api/v2/discover/details", 600),
     ("/api/v2/movies", 60),
     ("/api/v2/series", 60),
     ("/api/v2/movie-groups", 600),
@@ -806,11 +809,15 @@ fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
         } else {
             ANSWERED_OPEN_GET.contains(&path) && authorization.is_none_or(|v| v.to_str().is_ok())
         };
-        // The "All" pages are told apart by their query; every other route takes none.
-        let asks = if matches!(path, "/api/v2/movies" | "/api/v2/series") {
-            crate::catalog_route::Asked::read(path, parts.uri.query()).is_some()
-        } else {
-            parts.uri.query().is_none()
+        // The "All" pages and a title's details are told apart by their query; every other
+        // route takes none.
+        let query = parts.uri.query();
+        let asks = match path {
+            "/api/v2/movies" | "/api/v2/series" => {
+                crate::catalog_route::Asked::read(path, query).is_some()
+            }
+            "/api/v2/discover/details" => crate::title_details::Asked::read(path, query).is_some(),
+            _ => query.is_none(),
         };
         return caller
             && asks
@@ -908,7 +915,20 @@ async fn answer_here(
             Some((asked, origin, made_at.title_words.clone()?))
         }
     };
-    let pinned_at = all_page.as_ref().map(|(asked, ..)| asked.clone());
+    let details = match crate::title_details::Asked::read(&path, parts.uri.query()) {
+        None => None,
+        Some(asked) => {
+            let origin =
+                crate::catalog_route::origin(settings.text("publicBaseUrl"), &parts.headers)?;
+            Some((asked, origin))
+        }
+    };
+    // The version that would make the answer permanent (None when it cannot be).
+    let pinned_at = all_page
+        .as_ref()
+        .and_then(|(asked, ..)| asked.pins_at())
+        .or_else(|| details.as_ref().and_then(|(asked, _)| asked.pins_at()))
+        .map(str::to_string);
     let catalog = state.catalog.clone();
     let open_get = match path.as_str() {
         "/api/auth/google/client-id" => Some(crate::sign_in_page::google_client_id(&settings)),
@@ -957,6 +977,14 @@ async fn answer_here(
                 now_ms,
             };
             return catalog.answer(asked, &ctx);
+        }
+        if let Some((asked, origin)) = &details {
+            let images = crate::catalog_page::ImageCtx {
+                origin,
+                secret: &secret,
+                image_cache: settings.number("imageCacheGb") > 0.0,
+            };
+            return catalog.details(asked, &images);
         }
         if path == "/api/auth/login" {
             // It locks the database itself, and not while the password is checked.
@@ -1041,7 +1069,7 @@ async fn answer_here(
             // For a year only when the version did not move while the answer was made.
             let now = stamp.as_ref().and_then(|s| s.catalog_version.as_deref());
             let keep = if now == made_at.catalog_version.as_deref()
-                && pinned_at.is_some_and(|a| a.pinned(now))
+                && pinned_at.as_deref().is_some_and(|v| Some(v) == now)
             {
                 crate::api::Keep::Year
             } else {

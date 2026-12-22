@@ -191,6 +191,7 @@ true now; update it in place and add the step to the history.
 | Ranked title search over the snapshot's packed index (prefixes, any word order, one typo) | catalog_search.rs |
 | What each item of those pages gets: stored details and signed image addresses, the title group's rating, title key and clean name (with the profile's title words from the answer stamp), video info | catalog_page.rs, title_clean.rs |
 | Those pages' whole answers: the snapshot file kept open (2 s look for a newer one, 8 MB block cache), a read-only connection of its own, the list kept until a list, override or genre changes | catalog_route.rs |
+| A title's details: its fields (another version's where it has none), cast and crew | title_details.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 
 **Routes Rust answers** (front.rs ANSWERED, ANSWERED_GET, ANSWERED_OPEN_GET, CACHED):
@@ -199,6 +200,7 @@ true now; update it in place and add the step to the history.
 - GET /api/user/profile
 - GET /api/auth/: google/client-id, jellyfin/enabled, setup/status
 - GET /api/v2/movie-groups, /api/v2/series-groups, /api/v2/groups (cached 600 s; `?all=true` stays with Node)
+- GET /api/v2/discover/details (cached 600 s; a local-library title's art stays with Node)
 - GET /api/v2/movies, /api/v2/series with `category=*`, browsed or searched, no title (cached 60 s; a year at the current `v`; a search with characters outside ASCII, or with local-library titles present, stays with Node)
 
 **How a route moves:** a generator (rust/tests/cases/gen-*.ts) runs the real Node handler and
@@ -239,7 +241,9 @@ loads the snapshot. The plan:
    groupDataFor), artwork URLs for the caller's origin (enrichArtworkFromTmdbRaw,
    stripUpstreamFields), video info (mediaInfo.ts), version labels on search
    (versionLabel.ts) and local-library matches first (library/catalog.ts localSearch).
-3. Discover's cards, title details and cast pages (cards.ts), people search (peopleSearch.ts),
+3. Title details (done, step 19), then Discover's cards and versions picker, and cast pages (cards.ts). These read a
+   few rows each, so Rust reads the database (Node's own fallback reads, same answers), not the
+   snapshot; the channel logos on cards are Node state and come in the answer stamp, people search (peopleSearch.ts),
    then Discover's ranking and facets (discoverIndex.ts, rebuilt from the snapshot in Rust).
 
    Search follows RFPUnited's rfpu_search (asked 2026-12-14): one file per build, replaced

@@ -12,9 +12,10 @@
 use crate::auth::{Outcome, reply};
 use crate::catalog_all::{AllList, ListChecks, all_list};
 use crate::catalog_file::{CatalogFile, Tiers};
-use crate::catalog_page::{Kind, MediaIds, PageCtx, page_data};
+use crate::catalog_page::{ImageCtx, Kind, MediaIds, PageCtx, page_data};
 use crate::secret::Secret;
 use crate::title_clean::{Edits, RulesCache};
+use crate::title_details;
 use hyper::StatusCode;
 use hyper::header::{self, HeaderMap};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
@@ -89,14 +90,15 @@ impl Asked {
         })
     }
 
-    /// Asked for at the current version: the answer cannot change at this address.
-    pub fn pinned(&self, current: Option<&str>) -> bool {
-        current.is_some() && self.version.as_deref() == current && !self.opens_title
+    /// The version that makes the answer permanent at this address (httpCaching.ts): the one
+    /// asked at, unless the answer opens a title.
+    pub fn pins_at(&self) -> Option<&str> {
+        self.version.as_deref().filter(|_| !self.opens_title)
     }
 }
 
 /// A query value as hapi's URLSearchParams reads it; None unless it is printable ASCII.
-fn decoded(value: &str) -> Option<String> {
+pub(crate) fn decoded(value: &str) -> Option<String> {
     let mut out = String::with_capacity(value.len());
     let mut bytes = value.bytes();
     while let Some(b) = bytes.next() {
@@ -270,16 +272,32 @@ impl Catalog {
             movies,
             series,
         } = &mut *work;
-        if conn.is_none() {
-            *conn = Some(open(&self.database).ok()?);
-        }
         // One read transaction: the list and its items are from the same moment.
-        let tx = conn.as_ref()?.unchecked_transaction().ok()?;
+        let tx = self.connection(conn)?.unchecked_transaction().ok()?;
         let kept = match asked.kind {
             Kind::Movie => movies,
             Kind::Series => series,
         };
         self.page(&tx, (&file, number), kept, asked, ctx)
+    }
+
+    /// The answer to a title's details (title_details.rs): from the database alone, so it
+    /// needs no snapshot file.
+    pub fn details(&self, asked: &title_details::Asked, images: &ImageCtx) -> Option<Outcome> {
+        let mut work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        let tx = self
+            .connection(&mut work.conn)?
+            .unchecked_transaction()
+            .ok()?;
+        title_details::answer(&tx, asked, images)
+    }
+
+    /// The connection of this route's own, opened when first needed.
+    fn connection<'c>(&self, conn: &'c mut Option<Connection>) -> Option<&'c Connection> {
+        if conn.is_none() {
+            *conn = Some(open(&self.database).ok()?);
+        }
+        conn.as_ref()
     }
 
     fn page(
@@ -348,9 +366,11 @@ impl Catalog {
         };
         let rules = self.rules.get(ctx.title_words);
         let page_ctx = PageCtx {
-            origin: ctx.origin,
-            secret: ctx.secret,
-            image_cache: ctx.image_cache,
+            images: ImageCtx {
+                origin: ctx.origin,
+                secret: ctx.secret,
+                image_cache: ctx.image_cache,
+            },
             series_flag: ctx.series_flag,
             profile_id: profile,
             rules: &rules,
@@ -453,7 +473,7 @@ fn newest_file(folder: &Path) -> Option<Seen> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use hyper::header::{HeaderName, HeaderValue};
     use rusqlite::types::Value as Sql;
@@ -501,12 +521,9 @@ mod tests {
     #[test]
     fn a_year_only_at_the_current_version() {
         let at = |q: &str| Asked::read("/api/v2/series", Some(q)).unwrap();
-        assert!(at("category=*&v=a.1").pinned(Some("a.1")));
-        assert!(!at("category=*&v=a.1").pinned(Some("a.2")));
-        assert!(!at("category=*&v=a.1").pinned(None));
-        assert!(!at("category=*").pinned(Some("a.1")));
-        assert!(!at("category=*").pinned(None));
-        assert!(!at("category=*&v=a.1&seasonId=0").pinned(Some("a.1")));
+        assert_eq!(at("category=*&v=a.1").pins_at(), Some("a.1"));
+        assert_eq!(at("category=*").pins_at(), None);
+        assert_eq!(at("category=*&v=a.1&seasonId=0").pins_at(), None);
     }
 
     #[test]
@@ -554,9 +571,17 @@ mod tests {
         conn.execute_batch(include_str!("../schema/schema.sql"))
             .unwrap();
         conn.execute_batch(
-            "CREATE TABLE catalog_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT, key TEXT, at INTEGER); PRAGMA foreign_keys=OFF; BEGIN",
+            "CREATE TABLE catalog_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT, key TEXT, at INTEGER)",
         )
         .unwrap();
+        fill(&conn, tables);
+        path
+    }
+
+    /// Rows of Node's tables, as `{table: [row, ...]}`, put into a database made from the schema.
+    pub(crate) fn fill(conn: &Connection, tables: &Value) {
+        conn.execute_batch("PRAGMA foreign_keys=OFF; BEGIN")
+            .unwrap();
         for (table, rows) in tables.as_object().unwrap() {
             for row in rows.as_array().unwrap() {
                 let row = row.as_object().unwrap();
@@ -573,7 +598,6 @@ mod tests {
             }
         }
         conn.execute_batch("COMMIT").unwrap();
-        path
     }
 
     #[test]
@@ -626,7 +650,11 @@ mod tests {
                 assert_ne!(case["node"], true, "{label}: answered");
                 assert_eq!(outcome.json, case["body"].as_str().unwrap(), "{label}");
                 let year = case["cacheControl"].as_str().unwrap().contains("immutable");
-                assert_eq!(asked.pinned(Some(version)), year, "{label}: for a year");
+                assert_eq!(
+                    asked.pins_at() == Some(version),
+                    year,
+                    "{label}: for a year"
+                );
                 answered += 1;
             }
             catalog.close();
