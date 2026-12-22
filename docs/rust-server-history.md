@@ -847,3 +847,11 @@ to a handshake; the log names the fields of an answer without a token.
 
 A password reset ends the account's other sign-ins. The server keeps the mark of a watched episode whatever
 an app saves later.
+
+The apps' live connection (`/socket.io/`) is Rust's: our own Engine.IO 4 / Socket.IO 5 server over long
+polling, no crate added. Recorded from the real SocketService and socket.io server, one case with the real
+socket.io-client (79 cases, 557 steps). Two security reviews. Stricter than Node: an admin's feeds end with
+that admin, a device's id cannot be taken over from another account elsewhere, limits on sessions, bodies,
+queues and casts, nothing new for a banned address. Found in review: a full device list was queued for
+everyone at each `register`, so one viewer could fill the memory; now one list a second, which takes the place
+of the one before. About 280 bytes for a session (calculated). `RUST_LEAVE=sockets` gives it back to Node.

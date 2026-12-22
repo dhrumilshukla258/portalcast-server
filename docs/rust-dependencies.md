@@ -8,7 +8,7 @@ uses it, with its reason here, and only when it replaces our own code and measur
 The `portalcast` binary (rust/src):
 
 - **tokio:** the async runtime, child process, signals and timers of the front door.
-- **hyper, hyper-util:** the HTTP/1.1 server on the public port and the client to Node, with upgrades for socket.io's WebSocket.
+- **hyper, hyper-util:** the HTTP/1.1 server on the public port and the client to Node, with upgrades for socket.io's WebSocket when `RUST_LEAVE=sockets` leaves it to Node.
 - **http-body-util, bytes:** response bodies streamed from Node without copying.
 - **serde_json:** JSON log lines, the control socket's bodies, saved settings (`{"v": ...}`); the tests read the stand-in's echoes and the shared case files with it.
 - **getrandom:** the per-start token that vouches for the client address sent to Node.

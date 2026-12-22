@@ -4,7 +4,8 @@ import { Server } from "http";
 import { logger, setLogBroadcaster } from "@/infra/logger";
 import { verifyJWT } from "@/auth/jwt";
 import { accountStatus } from "@/auth/accountStatus";
-import { frontDoorPeer } from "@/infra/frontDoor";
+import { behindFrontDoor, frontDoorPeer } from "@/infra/frontDoor";
+import { liveSender } from "@/services/liveSender";
 import type { PortalRequestEvent } from "@/services/RequestMetrics";
 
 interface Device {
@@ -240,4 +241,9 @@ export class SocketService {
   }
 }
 
-export const socketService = new SocketService();
+/**
+ * Who holds the apps' live connection. The front door says so at each start (rust/src/front.rs
+ * start_node): with `rust` no socket.io server is made here, and what this server has to tell the apps
+ * goes there (liveSender.ts). `RUST_LEAVE=sockets`, and installs without the front door: this class.
+ */
+export const socketService = behindFrontDoor && process.env.PORTALCAST_LIVE === "rust" ? liveSender : new SocketService();

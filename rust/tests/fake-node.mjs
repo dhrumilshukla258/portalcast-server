@@ -52,6 +52,17 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
     return;
   }
+  // Something for the apps' live connection (src/services/liveSender.ts), and who holds it.
+  if (req.url === "/test/live") {
+    const news = { room: "signed-in", event: "config_changed", data: { timestamp: 1, hash: "x" } };
+    control("POST", "/live/push", news)
+      .then((pushed) => control("GET", "/live/devices").then((devices) => [pushed, devices]))
+      .then(([pushed, devices]) => {
+        const out = JSON.stringify({ live: process.env.PORTALCAST_LIVE, pushed: pushed.status, devices: devices.text });
+        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+      });
+    return;
+  }
   // The provider (src/providers/rust.ts): who asks it, and what the front door says to that.
   if (req.url === "/test/provider") {
     const profile = { reason: "start", defaults: { hostname: "portal.example.com", port: 80 }, direct: true };

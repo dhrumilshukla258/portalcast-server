@@ -7,7 +7,8 @@
 //! client's address in `x-portalcast-peer`, vouched for by `x-portalcast-front`: a token made
 //! fresh at every start and handed to Node in its environment (src/infra/frontDoor.ts). Those
 //! two headers are removed from what clients send, so nobody can choose their own address.
-//! WebSocket upgrades (socket.io) are passed through as a byte pipe.
+//! WebSocket upgrades are passed through as a byte pipe. The apps' live connection (`/socket.io/`) is
+//! answered here, by polling only (live_connection.rs), unless `RUST_LEAVE` names `sockets`.
 //!
 //! Before forwarding, the request gate (security.rs) decides: bans, request hygiene and rate
 //! limits. A refused request still goes to Node, with the decision in `x-portalcast-gate`, and
@@ -23,6 +24,7 @@ use crate::body::{self, Body, BoxError};
 use crate::catalog_route::Catalog;
 use crate::control::{Control, Listener};
 use crate::discover_route::Discover;
+use crate::live_connection::{Asker, LiveConnection};
 use crate::route_gate::{Accounts, Decision};
 use crate::secret::Secret;
 use crate::security::{Gate, Security};
@@ -124,6 +126,8 @@ struct State {
     /// Tracks inside films, subtitle searches (subtitles.rs); None: left to Node.
     subtitles: Option<Arc<crate::subtitles::Subtitles>>,
     built_in_key: Arc<OnceLock<String>>,
+    /// The apps' live connection (live_connection.rs); None: left to Node.
+    live_connection: Option<Arc<LiveConnection>>,
     /// What the relays report to Node (stream_events.rs).
     events: Arc<crate::stream_events::StreamEvents>,
 }
@@ -223,6 +227,19 @@ async fn serve() -> ExitCode {
             security.clone(),
         )
     });
+    // Without a secret nobody could sign in on it here.
+    let live_connection = (!left_to_node("sockets") && secret.get().is_some()).then(|| {
+        let database = security.clone();
+        Arc::new(LiveConnection::new(
+            secret.clone(),
+            accounts.clone(),
+            Box::new(move || database.db()),
+            security.settings().list("allowedOrigins").to_vec(),
+        ))
+    });
+    if let Some(live) = &live_connection {
+        tokio::spawn(live.clone().keep());
+    }
     let control = Arc::new(Control {
         security: security.clone(),
         token: token_value.clone(),
@@ -237,10 +254,12 @@ async fn serve() -> ExitCode {
         catalog: catalog.clone(),
         built_in_key: built_in_key.clone(),
         provider: provider.clone(),
+        live_connection: live_connection.clone(),
     });
     tokio::spawn(sockets.control.serve(control));
 
-    let mut child = match start_node(&token, &sockets.env, asks) {
+    let is_live_here = live_connection.is_some();
+    let mut child = match start_node(&token, &sockets.env, asks, is_live_here) {
         Ok(child) => child,
         Err(error) => return fail("node_start", &error),
     };
@@ -350,6 +369,7 @@ async fn serve() -> ExitCode {
         links: (!left_to_node("links"))
             .then(|| Arc::new(crate::play_link::PlayLinks::new(crate::db::database_path()))),
         events: events.clone(),
+        live_connection,
     });
     let channels = state.channels.clone();
     tokio::spawn(async move {
@@ -979,7 +999,7 @@ fn decide(request: &Request<Incoming>, security: &Security, peer: IpAddr) -> (Ga
     let Some((path, raw)) = parsed_target(target) else {
         return (Gate::Pass, None);
     };
-    if path.starts_with("/socket.io/") {
+    if path.starts_with(crate::live_connection::PATH) {
         return (Gate::Pass, None);
     }
     let headers = request.headers();
@@ -1064,7 +1084,42 @@ async fn route_access(request: &Request<Incoming>, seen: &Seen, state: &State) -
     Some(decision)
 }
 
+/// Answers a request of the live connection, upgrades to a WebSocket included. None of them has a line in
+/// the access log (live_connection.rs says why).
+async fn live_answer(
+    request: Request<Incoming>,
+    live: &LiveConnection,
+    security: &Security,
+    peer: IpAddr,
+) -> Response<Body> {
+    let (parts, incoming) = request.into_parts();
+    let forwarded = parts
+        .headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok());
+    let client = security.client_ip(&peer.to_string(), forwarded);
+    let from = Asker {
+        peer,
+        client: &client,
+        is_banned: security.is_banned(&client),
+    };
+    let body: Body = incoming
+        .map_err(|e: hyper::Error| -> BoxError { Box::new(e) })
+        .boxed_unsync();
+    live.answer(&parts, body, from).await
+}
+
 async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) -> Response<Body> {
+    if let Some(live) = &state.live_connection {
+        let target = request.uri().path_and_query().map_or("/", |p| p.as_str());
+        let is_live = parsed_target(target)
+            .is_some_and(|(path, _)| path.starts_with(crate::live_connection::PATH));
+        if is_live {
+            // Boxed, so that no other request's future has to have room for this one.
+            return Box::pin(live_answer(request, live, &state.security, peer)).await;
+        }
+    }
     let (gate, seen) = decide(&request, &state.security, peer);
     if gate == Gate::Pass
         && let Some(response) = web_app(&request, state, peer)
@@ -2796,6 +2851,7 @@ fn start_node(
     token: &str,
     env: &[(&'static str, String)],
     asks: crate::provider_side::Asks,
+    is_live_here: bool,
 ) -> Result<Child, String> {
     let mut command = Command::new(node_binary());
     command
@@ -2803,6 +2859,11 @@ fn start_node(
         .env("PORTALCAST_FRONT_TOKEN", token)
         // Always spelled out: Node's .env file adds what is missing, and must not decide this.
         .env("PORTALCAST_PROVIDER", asks.for_node())
+        // Who holds the live connection (src/services/SocketService.ts).
+        .env(
+            "PORTALCAST_LIVE",
+            if is_live_here { "rust" } else { "node" },
+        )
         // The program Node may start for a catalog build (setting catalogBuild = rust).
         .envs(
             std::env::current_exe()

@@ -62,7 +62,7 @@ const fn flag(key: &'static str, default: bool) -> Def {
     }
 }
 
-fn defs() -> [Def; 34] {
+fn defs() -> [Def; 35] {
     [
         Def {
             key: "trustedProxies",
@@ -142,6 +142,14 @@ fn defs() -> [Def; 34] {
         Def {
             key: "adminEmails",
             env: Some("ADMIN_EMAILS"),
+            kind: Kind::List,
+            default: Value::List(Vec::new()),
+            env_wins: false,
+        },
+        // Read once, at start (live_connection.rs).
+        Def {
+            key: "allowedOrigins",
+            env: Some("ALLOWED_ORIGINS"),
             kind: Kind::List,
             default: Value::List(Vec::new()),
             env_wins: false,

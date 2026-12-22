@@ -14,9 +14,9 @@
 //!
 //! Every account is looked at again each minute: one switched off loses all of this, one no longer an
 //! admin's the addresses and the last row. (route_gate.rs `Accounts` keeps an account for a minute, but
-//! forgets it when an admin changes it.) What no account stands behind ends with its token: signing in with
-//! the admin password, and the last row for everyone (the web app asks again with each new token). A viewer
-//! is never signed out because a token ran out.
+//! forgets it when an admin changes it.) What was opened with the admin password's token,
+//! behind which no account stands, ends with that token. Nothing else ends because a token ran out: the web
+//! app does not ask again with the next one.
 //!
 //! **What one app can cause others** is bounded: a change of the devices is told once `GATHER` later, as
 //! one list that takes the place of one not fetched yet; casts are limited in size and number, and dropped
@@ -36,8 +36,6 @@
 //! A request here has no line in the access log: it would hold a session's id, and an admin who follows
 //! the log would be sent a line for each line. A token that is refused does not count towards a ban, since
 //! apps send old ones when they come back.
-
-#![allow(dead_code)] // wired by the lead
 
 use crate::body::{self, Body};
 use crate::engine_polling::{
@@ -70,7 +68,7 @@ const RECHECK: u64 = 60_000;
 /// How long the database may take to say what an account is.
 const ACCOUNT_WITHIN: Duration = Duration::from_secs(5);
 /// Changes of the devices within this time are told together.
-const GATHER: Duration = Duration::from_millis(200);
+const GATHER: Duration = Duration::from_secs(1);
 /// What one app can send others: the size of a cast, and how many in `CASTS_WITHIN`.
 const MAX_CAST: usize = 256 * 1024;
 const MAX_CASTS: u32 = 20;
@@ -611,13 +609,14 @@ impl Hall {
         }
     }
 
-    /// Ends what tokens that have run out opened, where no account goes on standing for it.
+    /// Ends what the admin password's tokens that have run out opened: no account goes on standing for it.
     fn expire(&mut self, now_s: u64) {
-        let is_over = |caller: &Option<Caller>| caller.is_some_and(|c| c.is_over(now_s));
-        let has_password = |seat: &Seat| seat.caller.is_some_and(|caller| caller.user.is_none());
-        let theirs = self.sessions.ids(|seat| {
-            seat.feeds.iter().any(is_over) || has_password(seat) && is_over(&seat.caller)
-        });
+        let is_over = |caller: &Option<Caller>| {
+            caller.is_some_and(|caller| caller.user.is_none() && caller.is_over(now_s))
+        };
+        let theirs = self
+            .sessions
+            .ids(|seat| is_over(&seat.caller) || seat.feeds.iter().any(is_over));
         for id in theirs {
             let Some(seat) = self.sessions.seat(&id) else {
                 continue;
@@ -627,7 +626,7 @@ impl Hall {
                     *feed = None;
                 }
             }
-            if has_password(seat) && is_over(&seat.caller) {
+            if is_over(&seat.caller) {
                 seat.caller = None;
                 self.forget_device(&id);
             }

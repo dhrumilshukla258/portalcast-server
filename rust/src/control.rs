@@ -22,6 +22,9 @@
 //!   POST /provider/ask      {op, args, background}: a question for the provider -> {ok, slot}, {down} or {failed, paused}
 //!   POST /provider/download {id, series, isSeries, cmd} or {path}: a portal's file (provider_downloads.rs) -> its bytes, with `x-portalcast-ending`; 404 {error}, 502 {error}
 //!   (the last three: 404 when Node asks the provider itself)
+//!   POST /live/push         {room, event, data} or a list of them: for the apps' live connection (live_connection.rs) -> 204
+//!   GET  /live/devices      -> {devices, logging, portalMetrics}
+//!   (these two: 404 when Node holds the live connection itself)
 
 use crate::access_log::AccessLog;
 use crate::body::{self, Body};
@@ -61,6 +64,8 @@ pub struct Control {
     pub built_in_key: Arc<std::sync::OnceLock<String>>,
     /// The provider, when it is asked from here.
     pub provider: Option<Arc<crate::provider_side::Side>>,
+    /// The apps' live connection, when it is held here.
+    pub live_connection: Option<Arc<crate::live_connection::LiveConnection>>,
 }
 
 /// Where Node reaches the control socket.
@@ -289,8 +294,29 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 return status(StatusCode::BAD_REQUEST);
             };
             control.accounts.forget(id);
+            if let Some(live) = control.live_connection.clone() {
+                // Node waits for no look at the accounts.
+                tokio::spawn(async move { live.recheck().await });
+            }
             status(StatusCode::NO_CONTENT)
         }
+        (Method::POST, "/live/push") => {
+            let Some(live) = &control.live_connection else {
+                return status(StatusCode::NOT_FOUND);
+            };
+            // Its bytes: what is passed on stays as Node wrote it.
+            let message = Limited::new(request.into_body(), crate::live_connection::MAX_PUSH)
+                .collect()
+                .await;
+            match message {
+                Ok(message) if live.push(&message.to_bytes()) => status(StatusCode::NO_CONTENT),
+                _ => status(StatusCode::BAD_REQUEST),
+            }
+        }
+        (Method::GET, "/live/devices") => match &control.live_connection {
+            Some(live) => json(&live.devices()),
+            None => status(StatusCode::NOT_FOUND),
+        },
         (Method::POST, "/db/backup") => {
             let Some(v) = read_json(request).await else {
                 return status(StatusCode::BAD_REQUEST);

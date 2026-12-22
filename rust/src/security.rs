@@ -450,6 +450,11 @@ impl Security {
         true
     }
 
+    /// For what the gate does not see (live_connection.rs).
+    pub fn is_banned(&self, ip: &str) -> bool {
+        self.is_banned_at(ip, now_ms())
+    }
+
     fn is_banned_at(&self, ip: &str, now: u64) -> bool {
         Self::banned_in(&mut self.state(), &normalize(ip), now)
     }

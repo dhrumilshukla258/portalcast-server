@@ -166,7 +166,8 @@ fn responses_stream_as_node_sends_them() {
 
 #[test]
 fn websocket_upgrades_become_a_byte_pipe() {
-    let front = start();
+    // The live connection left to Node: its upgrades are the only ones there are.
+    let front = start_with(&[("RUST_LEAVE", "sockets")]);
     let mut stream = connect(front.port);
     stream
         .write_all(b"GET /socket.io/?EIO=4&transport=websocket HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
@@ -185,6 +186,110 @@ fn websocket_upgrades_become_a_byte_pipe() {
     let mut echo = [0u8; 4];
     stream.read_exact(&mut echo).unwrap();
     assert_eq!(&echo, b"ping");
+}
+
+const LIVE: &str = "/socket.io/?EIO=4&transport=polling";
+
+/// The body of an answer, which must be a 200.
+fn live_body(answer: &str) -> &str {
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    answer.split_once("\r\n\r\n").expect("a body").1
+}
+
+#[test]
+fn the_live_connection_is_held_here() {
+    // A fresh secret for this run only.
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).unwrap();
+    let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let front = start_with(&[
+        ("JWT_SECRET", secret.as_str()),
+        ("TRUSTED_PROXIES", "private"),
+    ]);
+    let from = |request: &str, address: &str, body: &str| {
+        let head = format!("{request} HTTP/1.1\r\nX-Forwarded-For: {address}\r\n");
+        exchange(front.port, &head, body)
+    };
+    let ask = |request: &str, body: &str| from(request, "203.0.113.9", body);
+
+    // Handshake: no upgrade is offered.
+    let hello = ask(&format!("GET {LIVE}"), "");
+    let hello: serde_json::Value = serde_json::from_str(&live_body(&hello)[1..]).unwrap();
+    assert_eq!(hello["upgrades"], serde_json::json!([]));
+    let session = format!("{LIVE}&sid={}", hello["sid"].as_str().unwrap());
+    let get = || {
+        let answer = ask(&format!("GET {session}"), "");
+        live_body(&answer).to_string()
+    };
+    let post = |body: &str| {
+        let answer = ask(&format!("POST {session}"), body);
+        assert_eq!(live_body(&answer), "ok");
+    };
+    post("40");
+    assert!(get().starts_with("40{\"sid\":\""));
+
+    // Signed in with the admin password's token: what Node pushes arrives.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let payload = format!(r#"{{"role":"admin","exp":{}}}"#, now.as_secs() + 3600);
+    let signed = token(&secret, &payload);
+    post(&format!(
+        "42[\"register\",{{\"id\":\"tv\",\"name\":\"TV\",\"type\":\"receiver\"}}]\u{1e}42[\"join_user_room\",{{\"token\":\"{signed}\"}}]"
+    ));
+    // The peer, as in Node, not the forwarded address.
+    let told = get();
+    assert!(told.contains("\"name\":\"TV\""), "{told}");
+    assert!(told.contains("\"ip\":\"127.0.0.1\""), "{told}");
+    let pushed = json_body(&ask("GET /test/live", ""));
+    assert_eq!(pushed["live"], "rust");
+    assert_eq!(pushed["pushed"], 204);
+    let devices: serde_json::Value =
+        serde_json::from_str(pushed["devices"].as_str().unwrap()).unwrap();
+    assert_eq!(devices["devices"], 1);
+    assert_eq!(
+        get(),
+        "42[\"config_changed\",{\"timestamp\":1,\"hash\":\"x\"}]"
+    );
+
+    // An upgrade is refused here (the stand-in Node would accept it), however its path is written.
+    for path in ["/socket.io/", "/x/../socket.io/"] {
+        let mut stream = connect(front.port);
+        let upgrade = format!(
+            "GET {path}?EIO=4&transport=websocket HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade, close\r\nUpgrade: websocket\r\n\r\n"
+        );
+        stream.write_all(upgrade.as_bytes()).unwrap();
+        let mut answer = [0u8; 12];
+        stream.read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, b"HTTP/1.1 400", "{path}");
+    }
+
+    // A banned address opens nothing new; what it has goes on.
+    ask("GET /test/report?ip=203.0.113.9", "");
+    let refused = ask(&format!("GET {LIVE}"), "");
+    assert!(refused.starts_with("HTTP/1.1 429"), "{refused}");
+    post("3");
+    live_body(&from(&format!("GET {LIVE}"), "198.51.100.4", ""));
+
+    // Nothing of it is in the access log, which would show the session's id.
+    std::thread::sleep(Duration::from_millis(300));
+    let lines = from("GET /api/test/access-log", "198.51.100.4", "");
+    assert!(json_body(&lines).is_array());
+    assert!(!lines.contains("socket.io"), "{lines}");
+}
+
+#[test]
+fn the_live_connection_can_be_left_to_node() {
+    let front = start_with(&[("RUST_LEAVE", "sockets")]);
+    let echo = json_body(&exchange(
+        front.port,
+        &format!("GET {LIVE} HTTP/1.1\r\n"),
+        "",
+    ));
+    assert_eq!(echo["url"], LIVE);
+    let pushed = json_body(&exchange(front.port, "GET /test/live HTTP/1.1\r\n", ""));
+    assert_eq!(pushed["live"], "node");
+    assert_eq!(pushed["pushed"], 404);
 }
 
 #[test]

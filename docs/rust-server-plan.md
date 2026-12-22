@@ -29,7 +29,7 @@ Nobody is logged out and no data is converted:
 - **`xtream_cache` values:** zlib deflate (`services/xtreamCache.ts`).
 - **SQLite:** the same file in WAL mode, used by both servers under the table rule below.
 - **HTTP:** every JSON shape, header (`ETag`, `Cache-Control`, `X-IPTV`), status code and error body clients read.
-- **socket.io:** v4, still Node's; the front door passes the WebSocket through.
+- **socket.io:** v4 for the web app, over long polling only (`rust/src/live_connection.rs`); every web bundle starts with polling, and no upgrade is offered.
 
 ## How the move works: Rust in front, Node behind
 
@@ -46,7 +46,7 @@ client --> Rust (public port) --> areas Rust answers
 
 ### Ways back
 
-- **One area:** `RUST_LEAVE=<area,...>` in the service's environment leaves it to Node at the next start. Areas: `tokens`, `relays`, `playlists`, `live`, `portal-live`, `channels`, `links`, `titles`, `small`, `library`, `subtitles` (what each covers: the table below).
+- **One area:** `RUST_LEAVE=<area,...>` in the service's environment leaves it to Node at the next start. Areas: `tokens`, `relays`, `playlists`, `live`, `portal-live`, `channels`, `links`, `titles`, `small`, `library`, `subtitles`, `sockets` (what each covers: the table below).
 - **No Rust at all:** `command: ["node", "dist/server.js"]` in the compose service.
 - **Previous image:** note the running image's digest before a deploy and put it back in the `image:` line.
 - Rust's database changes are additive (tables, columns, indexes); the previous image runs on them unchanged.
@@ -70,7 +70,7 @@ A `rust/` folder inside this repo: `Cargo.toml` at the root, sources in `rust/sr
 |---|---|---|---|
 | 0 | Front door | Public port, Node child, web app files, health, WebSocket pass-through | done |
 | 1 | Database and settings | Schema, secret, settings, checked backups | done |
-| 2 | Accounts | Sign-in, Google, pairing, refresh tokens, route gate, viewer profile | sign-in and gate done; users, profiles, user management, security events API, email, socket.io still Node |
+| 2 | Accounts | Sign-in, Google, pairing, refresh tokens, route gate, viewer profile | sign-in and gate done; users, profiles, user management, security events API, email still Node |
 | 3 | Streaming | Stream relays, live channels, stream tokens | answered in Rust (table below); stream failures, ffmpeg transcode, `/portal/proxy`, `/api/v2/download` still Node |
 | 4 | What clients read | Catalog and its pages, Discover, Home, people, sports, guide, images, titles, links, My Library | answered in Rust; Node's catalog memory: see Next |
 | 5 | Enrichment and jobs | TMDB, IMDb matching, enrichment, title cleaning, subtitles, Jellyfin source, library scanner, job runner, downloads | subtitles and the library's files done; the rest Node |
@@ -135,6 +135,7 @@ true now; update it in place and add the step to the history.
 | Links to films and episodes (`/api/v2/movie-link`, `/api/v2/download-link`). The provider is asked by the side that asks it (Node: `POST /__front/provider`). My Library's files: Node. `RUST_LEAVE=links` | play_link.rs, sealed_cmd.rs, provider_door.rs (Node: src/infra/providerDoor.ts) |
 | An opened title: a film's files, a show's seasons and episodes, parts and doubles merged, kept 24 h in content_cache (`*-detail-v2:*` rows are Rust's; Node writes one only for a request left to it). `RUST_LEAVE=titles` | title_open.rs, season_merge.rs, episode_info.rs (Node: src/infra/titleCalls.ts removes a title that is gone) |
 | Small routes: portal health, provider key and expiry, reported video sizes, the viewer's own subtitle accounts. `RUST_LEAVE=small` | small_routes.rs, media_info.rs, subtitle_accounts.rs |
+| The live connection (`/socket.io/`): sign-in on it, devices, casting, `config_changed`, `preferences_changed`, the admin's log and portal feeds. Our own polling server, no WebSocket. Node sends what it has to tell (`POST /live/push`) and asks for the device count; it is told who holds the connection in `PORTALCAST_LIVE`. `RUST_LEAVE=sockets` leaves all of it to Node's socket.io | live_connection.rs, engine_polling.rs (Node: src/services/liveSender.ts) |
 | The nightly clean-up: expired rows by age, the image folder by size. Nothing is deleted while the clock cannot be believed, and a table whose rows are all old is kept. Node starts it (`POST /cleanup/*`) | cleanup.rs |
 | My Library's pictures and files, from its folders or from Jellyfin, and the links to them. Only files its tables name, inside its own folders after links are followed. What needs ffmpeg (HLS, ass subtitles, a picture's first scaling): Node. `RUST_LEAVE=library` | local_files.rs, local_images.rs, jellyfin_relay.rs |
 | Clients of Stalker and Xtream providers, wired in and **off** unless `PORTALCAST_PROVIDER=rust`. Then all of a provider's traffic is Rust's, Node's routes, jobs and downloads included: two programs with a session each can lock an account. M3U stays in Node (docs/skill-stalker-provider.md "Which side asks the portal") | provider_side.rs (which client, the switch, the lock), provider_stalker.rs, provider_xtream.rs, provider_downloads.rs, provider_wire.rs, provider_http.rs, provider_brake.rs, provider_pace.rs, provider_profile.rs, provider_ids.rs, provider_json.rs, provider_values.rs, provider_counts.rs (Node: src/providers/rust.ts) |

@@ -22,8 +22,6 @@
 //! A page's waiting GET takes one of the six connections a browser opens to a host over HTTP/1.1 (a
 //! WebSocket took none of them). Over HTTP/2, as behind most proxies, there is no such limit.
 
-#![allow(dead_code)] // wired by the lead
-
 use crate::body::BoxError;
 use bytes::{Bytes, BytesMut};
 use hyper::body::{Frame, SizeHint};

@@ -835,12 +835,14 @@ async fn the_admin_passwords_rights_end_with_its_token() {
     assert_eq!(stage.heard().await.len(), 2);
 
     stage.live.hall().expire(now_s + 3700);
-    assert_eq!(stage.live.devices()["logging"], false);
     assert_eq!(stage.live.devices()["devices"], 0);
     let heard = stage.heard().await;
     assert!(!heard.contains_key("owner"));
-    // Accounts stay signed in, the admin's as an admin.
+    // Accounts stay signed in, the admin's as an admin, who goes on following the log.
     assert!(heard.contains_key("viewer"));
+    assert!(stage.live.push(line));
+    let heard = stage.heard().await;
+    assert_eq!(heard.into_keys().collect::<Vec<_>>(), ["admin"]);
     let admin = stage.id("admin");
     let hall = &mut stage.live.hall();
     assert!(hall.sessions.seat(&admin).unwrap().caller.unwrap().admin);
