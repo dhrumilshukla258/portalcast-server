@@ -31,6 +31,10 @@ export const USER_FIELDS = ["id", "email", "name", "role", "isActive", "avatarUr
 /** An account as the admin page may have it. */
 export const publicUser = (user: User): Record<string, unknown> => Object.fromEntries(USER_FIELDS.map((field) => [field, (user.toJSON() as any)[field]]));
 
+/** The shortest password an admin may give: as long as at sign-up. */
+const MIN_PASSWORD = 8;
+const SHORT_PASSWORD = `Password must be at least ${MIN_PASSWORD} characters`;
+
 export const userManagementRoutes: ServerRoute[] = [
   {
     method: "GET",
@@ -164,11 +168,11 @@ export const userManagementRoutes: ServerRoute[] = [
         }
 
         let passwordFields = {};
-        if (password && password.trim().length >= 6) {
+        if (password && password.trim().length >= MIN_PASSWORD) {
           const { hash, salt } = hashPassword(password);
           passwordFields = { passwordHash: hash, salt };
         } else if (password) {
-          return h.response({ error: "Password must be at least 6 characters" }).code(400);
+          return h.response({ error: SHORT_PASSWORD }).code(400);
         }
 
         const newUser = await User.create({
@@ -235,8 +239,8 @@ export const userManagementRoutes: ServerRoute[] = [
         }
 
         if (password) {
-          if (password.trim().length < 6) {
-            return h.response({ error: "Password must be at least 6 characters" }).code(400);
+          if (password.trim().length < MIN_PASSWORD) {
+            return h.response({ error: SHORT_PASSWORD }).code(400);
           }
           const { hash, salt } = hashPassword(password);
           user.passwordHash = hash;

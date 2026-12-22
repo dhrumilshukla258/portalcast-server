@@ -36,15 +36,15 @@ use serde_json::Value;
 use std::sync::{Mutex, PoisonError};
 
 const DAY_MS: u64 = 24 * 3600 * 1000;
-/// The shortest password an admin may give, in UTF-16 units without the spaces around it.
-const MIN_PASSWORD: usize = 6;
+/// The shortest password an admin may give, as at sign-up, in UTF-16 units without the spaces around it.
+const MIN_PASSWORD: usize = 8;
 /// The kind of the security event of every change here.
 const CHANGED: &str = "account_changed";
 
 const NEEDED: &str = "Email and Name are required";
 const ROLE: &str = "Role must be user or admin";
 const ACTIVE: &str = "isActive must be true or false";
-const SHORT: &str = "Password must be at least 6 characters";
+const SHORT: &str = "Password must be at least 8 characters";
 const LAST: &str = "This is the last active admin. Make somebody else an admin first.";
 
 /// What the server around it knows.

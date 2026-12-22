@@ -4,8 +4,8 @@
 // rust/src/admin_users.rs must do the same. Where it does otherwise on purpose, `differs` says why and `answer`,
 // `after` and `letters` are what Rust must give; `node` keeps what Node answered.
 //
-// An answer about one account is recorded with the allowed fields only, in their order (`shown`); `more` names
-// what Node sent besides. Tokens and hashes are written normalised: none is stored.
+// An answer about one account is recorded with every allowed field: Node leaves out those a new account has not
+// (avatarUrl, lastLogin), Rust says null. Tokens and hashes are written normalised: none is stored.
 // Nothing leaves this process: the network is shut before anything of src/ is loaded. Invented people only.
 // Run: npx tsx rust/tests/cases/gen-admin-users.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
@@ -88,7 +88,7 @@ const ended = (id: number, reason: string) => (_: Tables, node: Tables): Tables 
 const NOT_TEXT = "Node fails at what is not text (500)";
 const ROLE = "Role must be user or admin";
 const ACTIVE = "isActive must be true or false";
-const SHORT = "Password must be at least 6 characters";
+const SHORT = "Password must be at least 8 characters";
 const LAST = "This is the last active admin. Make somebody else an admin first.";
 const NEEDED = "Email and Name are required";
 const made = { email: "new@example.org", name: "New Person", role: "user", isActive: true };
@@ -109,7 +109,7 @@ const CASES: Case[] = [
     ],
   },
   // A new account.
-  { name: "add", ask: "POST /users", body: { ...made, password: "secret" }, users: ALL },
+  { name: "add", ask: "POST /users", body: { ...made, password: "eight888" }, users: ALL },
   { name: "add, no password", ask: "POST /users", body: made, users: ALL },
   { name: "add, an admin, switched off", ask: "POST /users", body: { ...made, role: "admin", isActive: false, password: "  six letters " }, users: ALL },
   { name: "add, only what is needed", ask: "POST /users", body: { email: " New@Example.ORG\t", name: " New " }, users: ALL },
@@ -119,9 +119,9 @@ const CASES: Case[] = [
   { name: "add, address taken", ask: "POST /users", body: { ...made, email: " Person2@example.org" }, users: ALL },
   { name: "add, nothing sent", ask: "POST /users", body: {}, users: ALL },
   { name: "add, no name", ask: "POST /users", body: { ...made, name: "" }, users: ALL },
-  { name: "add, short password", ask: "POST /users", body: { ...made, password: "five5" }, users: ALL },
+  { name: "add, short password", ask: "POST /users", body: { ...made, password: "seven77" }, users: ALL },
   { name: "add, a password of spaces", ask: "POST /users", body: { ...made, password: "        " }, users: ALL },
-  { name: "add, a password of three signs", ask: "POST /users", body: { ...made, password: "😀😀😀" }, users: ALL },
+  { name: "add, a password of four signs", ask: "POST /users", body: { ...made, password: "😀😀😀😀" }, users: ALL },
   { name: "add, a blank name", ask: "POST /users", body: { ...made, name: "  " }, users: ALL, differs: no("Node stores an account without a name", NEEDED) },
   { name: "add, a blank address", ask: "POST /users", body: { ...made, email: " " }, users: ALL, differs: no("Node stores an account without an address", NEEDED) },
   { name: "add, another role", ask: "POST /users", body: { ...made, role: "owner" }, users: ALL, differs: no("Node stores any role", ROLE) },
@@ -145,8 +145,8 @@ const CASES: Case[] = [
   { name: "take the role and switch off", ask: "PUT /users/4", body: { role: "user", isActive: false }, users: ALL, of: [4] },
   { name: "switch another admin off", ask: "PUT /users/4", body: { isActive: false }, users: ALL, of: [4] },
   { name: "a new password", ask: "PUT /users/5", body: { name: "Erik", role: "user", isActive: true, password: "a new one" }, users: ALL, of: [1, 5] },
-  { name: "a short password", ask: "PUT /users/5", body: { name: "Other", password: "five5" }, users: ALL, of: [5] },
-  { name: "a short password and off", ask: "PUT /users/5", body: { isActive: false, password: "five5" }, users: ALL, of: [5], differs: no("Node ends the sign-ins and then refuses", SHORT) },
+  { name: "a short password", ask: "PUT /users/5", body: { name: "Other", password: "seven77" }, users: ALL, of: [5] },
+  { name: "a short password and off", ask: "PUT /users/5", body: { isActive: false, password: "seven77" }, users: ALL, of: [5], differs: no("Node ends the sign-ins and then refuses", SHORT) },
   { name: "their own password", ask: "PUT /users/1", body: { name: "Ann", role: "admin", isActive: true, password: "a new one" }, users: ALL, of: [1, 2] },
   { name: "their own name", ask: "PUT /users/1", body: { name: "Anna", role: "admin", isActive: true }, users: ALL, of: [1] },
   { name: "their own account off", ask: "PUT /users/1", body: { isActive: false }, users: ALL, of: [1] },
@@ -244,7 +244,9 @@ async function main() {
       const { accessToken, refreshToken, ...user } = parsed;
       const shown = (u: Row) => Object.fromEntries(FIELDS.map((f) => [f, u[f] ?? null]));
       // Sequelize gives a column back as it was set or read: a JSON one as an object either way.
-      answer = { status: 200, json: JSON.stringify({ ...shown(user), ...(accessToken ? { accessToken: "<access>", refreshToken: "<refresh>" } : {}) }), more: Object.keys(user).filter((k) => !FIELDS.includes(k)) };
+      answer = { status: 200, json: JSON.stringify({ ...shown(user), ...(accessToken ? { accessToken: "<access>", refreshToken: "<refresh>" } : {}) }) };
+      const more = Object.keys(user).filter((k) => !FIELDS.includes(k));
+      if (more.length) throw new Error(`${c.name}: Node sends ${more}`);
       if (accessToken) answer.tokens = { access: payloadOf(accessToken), refresh: payloadOf(refreshToken) };
     }
     const entry: any = { name: c.name, method, path: `/api/admin${url}`, who, ...(c.body === undefined ? {} : { body: c.body }), before: start, answer, after: node, letters };
@@ -260,6 +262,8 @@ async function main() {
         entry.answer = { status, json: JSON.stringify({ id: u.id, email: u.email, name: u.name, role: u.role, isActive: !!u.isActive, avatarUrl: u.avatarUrl ?? null, preferences: JSON.parse(u.preferences), lastLogin: iso(u.lastLogin), createdAt: iso(u.createdAt), updatedAt: iso(u.updatedAt) }) };
       }
     } else if (res.statusCode >= 500) throw new Error(`${c.name}: ${res.payload}`);
+    const isSame = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    if (c.differs && entry.node.status === entry.answer.status && entry.node.json === entry.answer.json && isSame(entry.after, node)) throw new Error(`${c.name}: no difference any more`);
     // Unchanged rows once.
     if (JSON.stringify(entry.after) === JSON.stringify(start)) delete entry.after;
     out.push(entry);
