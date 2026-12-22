@@ -69,10 +69,11 @@ debug = "line-tables-only"
 split-debuginfo = "packed"
 strip = true
 
-# Checks and tests: no debug information. A failed test still names its line, and there is less to write
-# and link.
+# Checks and tests: no debug information (a failed test still names its line) and no incremental cache,
+# which each check writes anew.
 [profile.dev]
 debug = false
+incremental = false
 
 [profile.dev.package."*"]
 debug = false
