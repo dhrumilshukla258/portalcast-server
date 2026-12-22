@@ -30,6 +30,8 @@ const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z
 
 const NAMES: Record<string, string[]> = {
   "portal.invalid": ["192.168.1.5"],
+  // Node's side asks TMDB through axios (a stand-in here); Rust looks the name up.
+  "image.tmdb.org": ["203.0.113.20"],
   "tv.invalid": ["203.0.113.5"],
   "lists.invalid": ["203.0.113.6"],
   "cdn.invalid": ["203.0.113.10"],
