@@ -458,7 +458,9 @@ async function main() {
     for (const [type, id, name] of s.genres ?? []) await Genre.create({ id: `1_${type}_${id}`, title: name ?? id, type, profileId: 1 } as any);
     const done = s.steps_done ?? (s.only ? [config("meta_fixup_steps", STEPS.filter((name) => !s.only!.includes(name)))] : []);
     for (const row of done) await insert("system_config", row);
-    for (const [t, rows] of Object.entries(s.tables ?? {})) for (const r of rows) await insert(t, r);
+    // Both programs walk the titles as they are stored, and the test stores them as `before` has them: by id.
+    const byId = (rows: Row[]) => [...rows].sort((a, b) => (a.id < b.id ? -1 : 1));
+    for (const [t, rows] of Object.entries(s.tables ?? {})) for (const r of t === "content_meta" ? byId(rows) : rows) await insert(t, r);
     for (const [k, v] of Object.entries(s.cache ?? {})) await xtreamCache.set(k, v);
     await loadTitleMerges();
     let imdb: string | undefined;
