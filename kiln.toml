@@ -19,7 +19,7 @@ needs = ["linux"]
 toolchains = ["node", "sqlite3-napi6"]
 path = ["${toolchain.node}/bin"]
 build = "npm run build"
-test.host = ["npm test", "npx tsc --noEmit"]   # tests first, then the type check; node --test test/*.test.ts (50 files); DB and secret.key in a fresh os.tmpdir() folder
+test.host = ["npm test", "npx tsc --noEmit"]   # only the tests whose code changed (scripts/test-changed.mjs); before a release: --cmd "npm run test:all"
 outputs = ["dist/**"]
 
 # node_modules (with the sqlite3 prebuild in it) stays on the worker between jobs; this
@@ -34,12 +34,6 @@ run = [
 keep = ["node_modules"]
 key = ["package-lock.json"]
 
-[platform.linux.env]
-npm_config_logs_max = "0"
-npm_config_update_notifier = "false"
-npm_config_audit = "false"
-npm_config_fund = "false"
-
 # A new sqlite3 version needs its napi-v6 linux-x64 prebuild vaulted. Ask rumble.
 
 # The Rust server binary (Cargo.toml at the root, sources in rust/src). The warm target folder
@@ -49,10 +43,18 @@ needs = ["linux"]
 toolchains = ["rust", "node"]     # node: rust/tests/front.rs runs a stand-in Node server
 path = ["${toolchain.node}/bin"]
 rustc_cache = true
-build = "cargo build --release --locked"
+build = "cargo build --locked"        # dev profile, shared with cargo test; the shipped binary is rust-release
 test.host = [   # tests first, then lints, then layout
   "cargo test --locked --no-fail-fast",
   "cargo clippy --locked --all-targets --keep-going -- -D warnings",
   "cargo fmt --check",
 ]
+outputs = ["target/debug/portalcast"]
+
+# The shipped binary (fat LTO, 30 s and most of the disk writes): before a release, not on every check.
+[platform.rust-release]
+needs = ["linux"]
+toolchains = ["rust"]
+rustc_cache = true
+build = "cargo build --release --locked"
 outputs = ["target/release/portalcast", "target/release/portalcast.dwp"]

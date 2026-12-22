@@ -7,7 +7,8 @@ run on the NAS and the TV.
 
 ## Before
 
-1. kiln builds `rust-linux` green (Linux binary + Rust tests).
+1. kiln passes `rust-linux --test` (Rust tests, lints), `rust-release` (the shipped Linux binary) and
+   `linux` with `--cmd "npm run test:all"` (every Node test; `npm test` runs only the changed ones).
 2. A copy of the database (`database.db` in the data volume mounted at `/app/data`, consistent:
    `sqlite3 .backup`, or with its `-wal` and the container stopped). Not secret.key.
 3. The running image's digest noted, so going back is one line in the compose file.

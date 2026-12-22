@@ -8,7 +8,8 @@
     "start": "node dist/server.js",
     "migrate": "tsx src/infra/migration.ts",
     "reconcile-groups": "tsx src/content/reconcileDuplicateGroups.ts",
-    "test": "node --import tsx --import ./test/setup.ts --test test/*.test.ts"
+    "test": "node scripts/test-changed.mjs",
+    "test:all": "node scripts/test-changed.mjs --all"
   },
   "author": "",
   "license": "MIT",

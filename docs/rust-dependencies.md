@@ -30,7 +30,7 @@ on kiln (it was seconds with incremental builds); `cargo test` is unaffected.
 
 Checks run on kiln only, never on a dev machine (shared baseline v1.1): commit, then
 `kiln submit portalcast-server rust-linux --test`. kiln.toml lists the steps (kiln runs no
-shell): the release build, `cargo test --locked --no-fail-fast`,
+shell): a dev build (the release build is its own platform, `rust-release`), `cargo test --locked --no-fail-fast`,
 `cargo clippy --locked --all-targets --keep-going -- -D warnings` and `cargo fmt --check`.
 
 Shared cases: where Rust ports a Node rule, a case file generated from the Node code itself sits in

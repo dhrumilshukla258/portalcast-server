@@ -68,3 +68,10 @@ panic = "unwind"
 debug = "line-tables-only"
 split-debuginfo = "packed"
 strip = true
+
+# Checks and tests: line numbers in panics, nothing more (less to write and link).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

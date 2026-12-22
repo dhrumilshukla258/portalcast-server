@@ -390,3 +390,13 @@ paths, and the models are passed as classes), tar 8.1.9 and node-gyp 13.2.0 (sql
 script only; node-gyp 13 is the one built for tar 8). `npm audit`: 0 vulnerabilities.
 Job 778 (after the 15 new packages were approved) failed on `npm_config_offline` in kiln.toml:
 kiln sets it itself for npm inputs. Removed, with the dummy registry address (2026-12-22).
+Job 1322 failed the same way on the next npm setting, so the whole env table is gone.
+
+## Checks: only the changed tests, no release build (2026-12-22)
+
+Owner: build and test under a minute, only the changed code tested, fewer disk writes. Before:
+`linux` about 28 s (npm test 20.9 s, all 55 files; job 756, 200 MB written), `rust-linux` about 44 s
+(release build 32.1 s; job 749, 181 MB written).
+- `npm test` is scripts/test-changed.mjs: a test file runs only if a file it imports, the lockfile
+  or the setup changed since it last passed. `npm run test:all` runs all of them.
+- `rust-linux` makes a dev build, with line tables only; the fat-LTO binary moved to `rust-release`.
