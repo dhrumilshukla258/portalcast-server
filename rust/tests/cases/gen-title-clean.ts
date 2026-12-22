@@ -2,7 +2,8 @@
 // routes/stalkerV2/shared.ts withTitleKey (title_key, clean_name) give for names, with the
 // default word lists and with one portal's changes (content/titleWords.ts). Names: the cases
 // the code's own notes mention, then names put together at random (fixed seed) from the lists'
-// words, channel names, separators and years. rust/crates/base/src/title_clean.rs must give the same.
+// words, channel names, separators and years; and changes and names in other scripts, with the
+// letters Node takes for one another in any case. rust/crates/base/src/title_clean.rs must give the same.
 // Run: npx tsx rust/tests/cases/gen-title-clean.ts
 import fs from "fs";
 import path from "path";
@@ -80,9 +81,61 @@ const EDITS: { label: string; edits: TitleWordEdits | null; count: number }[] = 
   { label: "emptied", edits: { languages: { add: [], remove: spellings }, tags: { add: [], remove: defaults.tags }, channels: { add: [], remove: defaults.channels } }, count: 600 },
 ];
 
+// Changed words in other scripts, as Admin keeps them (titleWords.ts cleanEdits: lowercase, but a channel as typed).
+// "\b" knows ASCII letters only, so many of these words are found only beside one: whatever Node makes of it.
+const FOREIGN: TitleWordEdits = {
+  languages: {
+    add: [
+      { spelling: "türkçe", language: "Türkçe" }, { spelling: "türkçe dublaj", language: "Türkçe" }, { spelling: "i\u0307ngilizce", language: "İngilizce" },
+      { spelling: "altyazılı", language: "Altyazılı" }, { spelling: "русский", language: "Русский" }, { spelling: "рус", language: "Русский" },
+      { spelling: "عربي", language: "العربية" }, { spelling: "ελληνικός", language: "Ελληνικά" }, { spelling: "çek", language: "Çekçe" },
+      { spelling: "xрусx", language: "Русский" }, { spelling: "aßa", language: "Deutsch" },
+    ],
+    remove: ["ben", "español"],
+  },
+  tags: { add: ["dublé", "vоstfr", "altyazı", "xıx", "xi\u0307x", "großx", "дубляж", "مدبلج", "hdماكس", "a\u03c9a", "eåe", "sıfır", "4kа", "日本hd"], remove: ["dual audio", "качество"] },
+  channels: { add: ["İz TV", "Şok Kanal", "ışık tv", "Первый Канал", "ТНТ", "قناة الحياة", "Straße", "TV Ελλάς"], remove: ["star", "перец"] },
+};
+const recased = (w: string) => { const r = rand(); return r < 0.35 ? w.toUpperCase() : r < 0.5 ? w.charAt(0).toUpperCase() + w.slice(1) : r < 0.6 ? w.toLowerCase() : w; };
+const foreignWords = [...FOREIGN.languages!.add!.map((a) => a.spelling), ...FOREIGN.tags!.add!, "xIx", "xİx", "GROẞX", "AẞA", "A\u2126A", "E\u212bE", "SIFIR", "SİFİR", "İNGİLİZCE", "ingilizce", "TÜRKÇE", "ΕΛΛΗΝΙΚΌΣ", "ελληνικόσ"];
+const foreignChannels = [...FOREIGN.channels!.add!, "iz tv", "İZ TV", "i\u0307z tv", "IŞIK TV", "STRASSE", "STRAẞE", "первый  канал"];
+const FOREIGN_TITLES = ["Dağlar", "Işıklı Yol", "İnce", "Дом у Реки", "ГОРОД", "بيت الجبل", "Το Σπίτι", "Größe", "Night", "Raja", "Ben"];
+const foreignNames: { name: string; year: string }[] = [];
+for (const w of [...foreignWords, ...foreignChannels]) {
+  for (const name of [w, `Dağ ${w}`, `Night - ${w}`, `Night (${w})`, `Night a${w}a`, `${w} : Дом`, `${w}: Night HD`, `${w} Night`, `Night ${w} Sub`, `Night (${w} HD)`]) foreignNames.push({ name, year: "" });
+}
+for (let i = 0; i < 600; i++) {
+  let name = rand() < 0.3 ? recased(pick(foreignChannels)) + pick([" : ", "|", ": ", " - ", " "]) : "";
+  const n = 1 + Math.floor(rand() * 4);
+  for (let k = 0; k < n; k++) {
+    const r = rand();
+    name += recased(r < 0.4 ? pick(FOREIGN_TITLES) : r < 0.85 ? pick(foreignWords) : pick(defaults.tags)) + (k < n - 1 || rand() < 0.3 ? pick(SEPS) : "");
+  }
+  foreignNames.push({ name, year: rand() < 0.2 ? "2016" : "" });
+}
+// Names with these two are the caller's to leave to Node (title_clean.rs exact).
+const isRead = ({ name }: { name: string }) => !/[\u017f\u212a]/.test(name);
+EDITS.push({ label: "other scripts", edits: FOREIGN, count: foreignNames.length });
+
+/** The letters beyond ASCII that a pattern with `i` and no `u` takes for one another, asked of Node's own engine. */
+function letters() {
+  const seen = new Set<string>();
+  const same: string[] = [];
+  let all = "";
+  for (let i = 0x80; i < 0x10000; i++) if (i < 0xd800 || i > 0xdfff) all += String.fromCharCode(i);
+  for (const c of all) {
+    if (seen.has(c) || (c.toLowerCase() === c && c.toUpperCase() === c)) continue;
+    const group = all.match(new RegExp(c, "gi"))!.join("");
+    for (const x of group) seen.add(x);
+    if (group.length > 1) same.push(group);
+  }
+  const alone = [..."ıİßẞŉſ\u212a\u212b\u2126ϴᾳᾼﬁعربي日"].filter((c) => all.match(new RegExp(c, "gi"))!.length === 1);
+  return { same, alone };
+}
+
 const sets = EDITS.map(({ label, edits, count }) => {
   setTitleWordEdits(edits);
-  const out = names.slice(0, count).map(({ name, year }) => {
+  const out = (edits === FOREIGN ? foreignNames.filter(isRead) : names.slice(0, count)).map(({ name, year }) => {
     const item = withTitleKey({ name, year });
     return { name, year, stripped: stripReleaseNoise(name), key: item.title_key, clean: item.clean_name };
   });
@@ -90,6 +143,6 @@ const sets = EDITS.map(({ label, edits, count }) => {
 });
 setTitleWordEdits(null);
 
-fs.writeFileSync(path.join(here, "title-clean.json"), JSON.stringify({ sets }, null, 1) + "\n");
+fs.writeFileSync(path.join(here, "title-clean.json"), JSON.stringify({ sets, letters: letters() }, null, 1) + "\n");
 console.log(`title-clean.json: ${sets.map((s) => `${s.label} ${s.names.length}`).join(", ")}`);
 process.exit(0);
