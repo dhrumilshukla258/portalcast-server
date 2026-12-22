@@ -19,7 +19,7 @@ needs = ["linux"]
 toolchains = ["node", "sqlite3-napi6"]
 path = ["${toolchain.node}/bin"]
 build = "npm run build"
-test.host = ["npm test", "npx tsc --noEmit"]   # only the tests whose code changed (scripts/test-changed.mjs); before a release: --cmd "npm run test:all"
+test.host = ["npm test", "npx tsc --noEmit"]   # only the tests whose code changed (scripts/test-changed.mjs); before a release: linux-all
 outputs = ["dist/**"]
 
 # node_modules (with the sqlite3 prebuild in it) stays on the worker between jobs; this
@@ -29,6 +29,22 @@ run = [
   "npm ci --offline --ignore-scripts",
   # sqlite3's install script would download this prebuild; it comes from the vault instead
   # (steps have no shell, so the copy is one node word).
+  "node -e require('fs').cpSync(process.argv[1],'node_modules/sqlite3/build',{recursive:true}) ${toolchain.sqlite3-napi6}/build",
+]
+keep = ["node_modules"]
+key = ["package-lock.json"]
+
+# Every Node test, before a release (linux runs only the changed ones).
+[platform.linux-all]
+needs = ["linux"]
+toolchains = ["node", "sqlite3-napi6"]
+path = ["${toolchain.node}/bin"]
+build = "npm run build"
+test.host = ["npm run test:all", "npx tsc --noEmit"]
+outputs = ["dist/**"]
+[platform.linux-all.install]
+run = [
+  "npm ci --offline --ignore-scripts",
   "node -e require('fs').cpSync(process.argv[1],'node_modules/sqlite3/build',{recursive:true}) ${toolchain.sqlite3-napi6}/build",
 ]
 keep = ["node_modules"]

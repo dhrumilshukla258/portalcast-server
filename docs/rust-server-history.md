@@ -400,3 +400,5 @@ Owner: build and test under a minute, only the changed code tested, fewer disk w
 - `npm test` is scripts/test-changed.mjs: a test file runs only if a file it imports, the lockfile
   or the setup changed since it last passed. `npm run test:all` runs all of them.
 - `rust-linux` makes a dev build, with line tables only; the fat-LTO binary moved to `rust-release`.
+- First run (job 1325, nothing remembered yet): passed, all 55 files, npm test 20.6 s, 234 MB written.
+- `linux-all` runs every Node test: kiln takes `--cmd` only from admins.
