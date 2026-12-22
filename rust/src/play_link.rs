@@ -17,8 +17,10 @@
 //! `cmd` beside `js` gets the link too. Two who ask for the same at the same moment each get a link that
 //! plays; in Node the second one's stood for the first one's link.
 //!
-//! Left to Node (Err, with the reason), before the provider is asked: files of My Library
-//! (`local_link`), `download=1` (no released app sends it), a query hapi reads another way, a seal that
+//! A file of My Library is local_files.rs's (`Asked::local_file`): the provider has no part in it.
+//!
+//! Left to Node (Err, with the reason), before the provider is asked: files of My Library when they are
+//! left to it (`RUST_LEAVE=library`), `download=1` (no released app sends it), a query hapi reads another way, a seal that
 //! is not well formed, an item to be looked up that is not where its row says, an episode whose title
 //! only the stored series knows (no released app leaves it out), and everything while Node does not
 //! take links made here.
@@ -76,6 +78,18 @@ pub struct Play {
     cmd: String,
     item_id: Option<String>,
     item_type: Option<String>,
+    /// Read for a file of My Library only.
+    client: Option<String>,
+}
+
+/// A file of My Library to be played: what local_files.rs makes the link of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalPlay<'a> {
+    /// `LF<number>`.
+    pub id: &'a str,
+    pub title: Option<&'a str>,
+    /// "web" for the web app.
+    pub client: Option<&'a str>,
 }
 
 /// The query of /api/v2/download-link.
@@ -90,7 +104,7 @@ pub struct Download {
 
 /// The values of these names, in their order. Err: hapi reads it another way (a name given twice is a
 /// list), or may.
-fn values<const N: usize>(
+pub(crate) fn values<const N: usize>(
     query: Option<&str>,
     names: [&str; N],
 ) -> Result<[Option<String>; N], Left> {
@@ -142,6 +156,13 @@ impl Asked {
         if !matches!(download.as_deref(), None | Some("" | "0")) {
             return Err("download");
         }
+        let client = match &id {
+            Some(id) if is_local_file(id) => {
+                let [client] = values(query, ["client"])?;
+                client
+            }
+            _ => None,
+        };
         Ok(Asked::Play(Play {
             id: id.unwrap_or_default(),
             series: series.unwrap_or_default(),
@@ -150,7 +171,20 @@ impl Asked {
             cmd: cmd.unwrap_or_default(),
             item_id,
             item_type,
+            client,
         }))
+    }
+
+    /// The file of My Library this asks for: `local_files::Library::play_link` answers it.
+    pub fn local_file(&self) -> Option<LocalPlay<'_>> {
+        match self {
+            Asked::Play(play) if is_local_file(&play.id) => Some(LocalPlay {
+                id: &play.id,
+                title: play.title.as_deref(),
+                client: play.client.as_deref(),
+            }),
+            _ => None,
+        }
     }
 }
 
@@ -158,12 +192,6 @@ impl Asked {
 fn is_local_file(id: &str) -> bool {
     let digits = id.strip_prefix("LF").unwrap_or("");
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// The one place where a link to a file of My Library will be made. Until then Node makes it
-/// (content/library/catalog.ts localPlayLink); the provider has no part in it.
-fn local_link(_play: &Play) -> Result<Response<Body>, Left> {
-    Err("local_file")
 }
 
 fn given(text: Option<String>) -> Option<String> {
@@ -469,7 +497,7 @@ impl PlayLinks {
             }
         };
         if is_local_file(&play.id) {
-            return local_link(&play);
+            return Err("local_file");
         }
         if stamp.iptv == "offline" {
             let status = StatusCode::SERVICE_UNAVAILABLE;

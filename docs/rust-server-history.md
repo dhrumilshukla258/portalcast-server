@@ -744,3 +744,10 @@ TMDB picture is known by a name of 20 to 40 letters and digits, links are never 
 without our own files is left alone (Node too); the clock guard holds back only what could be missed;
 expired sign-ins have 7 days of grace (Node too); a failed rule shows in Admin; a subtitle site never
 sees a login twice.
+
+## My Library's pictures and files (step 38, 2026-12-22)
+
+A request gives an id, never a path. The file is opened after its folder was checked and checked again
+once open, so a link swapped in between does not help. Each library folder has its own few threads: a
+sleeping disk holds up nobody else. On purpose not as Node: a file outside its library is a 404, and
+playlists of Jellyfin lose its key and address. Recorded: 327 requests (gen-local-files.ts).

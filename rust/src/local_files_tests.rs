@@ -1,0 +1,807 @@
+//! local_files.rs, local_images.rs and jellyfin_relay.rs against rust/tests/cases/local-files.json: every
+//! recorded request on the recorded library, with a stand-in Jellyfin; then what a recording cannot show.
+
+use super::*;
+use crate::catalog_route::tests::fill;
+use crate::image_cache::tests::TempFolder;
+use crate::stream_relay::tests::{follow_events, lines_of, words};
+use crate::stream_tokens::Token;
+use crate::upstream::Detour;
+use sha1::{Digest, Sha1};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::net::IpAddr;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+const KEY: &str = "the-word-that-lets-this-server-in";
+const THERE: &str = "jellyfin.invalid";
+const DOWN: &str = "down.invalid";
+
+fn recorded() -> Value {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/local-files.json");
+    serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+}
+
+fn pattern(from: u64, length: u64) -> Vec<u8> {
+    (from..from + length).map(|i| (i % 251) as u8).collect()
+}
+
+fn sha1(bytes: &[u8]) -> String {
+    let hash = Sha1::digest(bytes);
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a page or a file of the recording holds.
+fn bytes_of(made: &Value) -> Vec<u8> {
+    if let Some(text) = made["text"].as_str() {
+        return text.replace("APIWORD", KEY).into();
+    }
+    if let Some(packed) = made["b64"].as_str() {
+        return crate::crypto::base64_decode(packed).unwrap();
+    }
+    pattern(0, made["n"].as_u64().unwrap_or(0))
+}
+
+/// The library's folders and files as the generator made them, and its tables.
+fn build(all: &Value, folder: &Path) {
+    let tree = folder.join("tree");
+    for made in all["files"].as_array().unwrap() {
+        let path = tree.join(made["path"].as_str().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut file = File::create(&path).unwrap();
+        if let Some(size) = made["sparse"].as_u64() {
+            let mark = made["mark"].as_u64().unwrap();
+            file.set_len(size).unwrap();
+            file.seek(SeekFrom::Start(mark)).unwrap();
+            file.write_all(&pattern(0, size - mark)).unwrap();
+        } else {
+            file.write_all(&bytes_of(made)).unwrap();
+        }
+    }
+    #[cfg(unix)]
+    for link in all["links"].as_array().unwrap() {
+        let (path, to) = (link["path"].as_str().unwrap(), link["to"].as_str().unwrap());
+        std::os::unix::fs::symlink(tree.join(to), tree.join(path)).unwrap();
+    }
+    for copy in all["copies"].as_array().unwrap() {
+        let path = folder.join("cache").join(copy["place"].as_str().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes_of(copy)).unwrap();
+    }
+    let place = tree.to_str().unwrap().replace('\\', "/");
+    let mut tables = all["tables"].clone();
+    for rows in tables.as_object_mut().unwrap().values_mut() {
+        for row in rows.as_array_mut().unwrap() {
+            for cell in row.as_object_mut().unwrap().values_mut() {
+                if let Some(text) = cell.as_str().filter(|t| t.contains("$LIB")) {
+                    *cell = text.replace("$LIB", &place).into();
+                }
+            }
+        }
+    }
+    let conn = Connection::open(folder.join("database.db")).unwrap();
+    conn.execute_batch(include_str!("../schema/schema.sql"))
+        .unwrap();
+    fill(&conn, &tables);
+    for login in all["logins"].as_array().unwrap() {
+        let sql = "UPDATE users SET jellyfinTokenEnc = ?2 WHERE id = ?1";
+        let (user, login) = (login[0].as_i64(), login[1].as_str());
+        conn.execute(sql, (user, login)).unwrap();
+    }
+}
+
+/// The stand-in Jellyfin of gen-local-files.ts.
+#[derive(Default)]
+struct Stub {
+    /// By path; a session in one is written SESSION.
+    pages: Mutex<Value>,
+    session: Mutex<String>,
+    asked: Mutex<Vec<(String, BTreeMap<String, String>)>>,
+}
+
+impl Stub {
+    async fn start() -> (Arc<Stub>, u16) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stub: Arc<Stub> = Arc::default();
+        let served = stub.clone();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let stub = served.clone();
+                tokio::spawn(async move { stub.serve(tcp).await });
+            }
+        });
+        (stub, port)
+    }
+
+    async fn serve(&self, mut tcp: TcpStream) -> Option<()> {
+        let mut got = Vec::new();
+        loop {
+            while !got.ends_with(b"\r\n\r\n") {
+                if tcp.read_buf(&mut got).await.ok()? == 0 {
+                    return None;
+                }
+            }
+            let text = String::from_utf8(std::mem::take(&mut got)).ok()?;
+            let mut lines = text.trim_end().split("\r\n");
+            let mut first = lines.next()?.split(' ');
+            let (method, target) = (first.next()?.to_string(), first.next()?);
+            let headers: BTreeMap<String, String> = lines
+                .filter_map(|l| l.split_once(": "))
+                .map(|(k, v)| (k.to_ascii_lowercase(), v.replace(KEY, "APIWORD")))
+                .collect();
+            let session = self.session.lock().unwrap().clone();
+            let target = target.replace(&session, "SESSION");
+            let mut page = self.pages.lock().unwrap()[&target].clone();
+            if page.is_null() {
+                page = json!({ "status": 404, "text": "no such page" });
+            }
+            if let Some(part) = headers.get("range").and_then(|r| page["when"].get(r)) {
+                page = part.clone();
+            }
+            let asked = (format!("{method} {target}"), headers);
+            self.asked.lock().unwrap().push(asked);
+            self.page(&mut tcp, &page, method == "HEAD").await?;
+        }
+    }
+
+    async fn page(&self, tcp: &mut TcpStream, page: &Value, is_head: bool) -> Option<()> {
+        tokio::time::sleep(Duration::from_millis(page["wait"].as_u64().unwrap_or(0))).await;
+        let frame = page["frame"].as_str().unwrap_or("length");
+        if frame == "none" {
+            return None;
+        }
+        let body = bytes_of(page);
+        let status = page["status"].as_u64().unwrap_or(200);
+        let mut head = format!("HTTP/1.1 {status} Recorded\r\n");
+        for header in page["headers"].as_array().into_iter().flatten() {
+            head += &format!("{}: {}\r\n", header[0].as_str()?, header[1].as_str()?);
+        }
+        let more = if frame == "cut" { 100 } else { 0 };
+        if frame == "chunked" {
+            head += "Transfer-Encoding: chunked\r\n";
+        } else if status != 204 {
+            head += &format!("Content-Length: {}\r\n", body.len() + more);
+        }
+        tcp.write_all((head + "\r\n").as_bytes()).await.ok()?;
+        if is_head {
+            return Some(());
+        }
+        if frame == "chunked" {
+            for piece in body.chunks(16384) {
+                let size = format!("{:x}\r\n", piece.len());
+                tcp.write_all(size.as_bytes()).await.ok()?;
+                tcp.write_all(piece).await.ok()?;
+                tcp.write_all(b"\r\n").await.ok()?;
+            }
+            tcp.write_all(b"0\r\n\r\n").await.ok()?;
+        } else {
+            tcp.write_all(&body).await.ok()?;
+        }
+        (frame != "cut").then_some(())
+    }
+}
+
+/// A library whose Jellyfin is the stand-in.
+fn library(folder: &Path, port: u16) -> Arc<Library> {
+    let address = |text: &str| text.parse::<IpAddr>().unwrap();
+    let (up, down) = (address("192.168.1.6"), address("192.168.1.7"));
+    let names = HashMap::from([(THERE.into(), vec![up]), (DOWN.into(), vec![down])]);
+    let detour = Detour {
+        port,
+        dead: vec![down],
+        connected: Arc::default(),
+    };
+    Library::with(
+        folder.join("database.db"),
+        Jellyfin::detoured(names, detour),
+    )
+}
+
+fn config(case: &Value, folder: &Path) -> Config {
+    let set = &case["set"];
+    Config {
+        jellyfin_url: match case["jf"].as_str() {
+            Some("off") => String::new(),
+            Some("down") => format!("http://{DOWN}:8096/"),
+            _ => format!("http://{THERE}:8096/"),
+        },
+        jellyfin_key: KEY.into(),
+        jellyfin_app_url: set["jellyfinAppUrl"].as_str().unwrap_or("").into(),
+        direct_streams: set["jellyfinDirectStreams"].as_bool().unwrap_or(true),
+        browser_fallback: set["browserFallback"].as_bool().unwrap_or(true),
+        custom_art: folder.join("tree/custom"),
+        image_cache: folder.join("cache"),
+    }
+}
+
+fn facts() -> Facts {
+    Facts {
+        direct: true,
+        ..Facts::default()
+    }
+}
+
+fn header_map(of: &Value) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    for (name, value) in of.as_object().into_iter().flatten() {
+        let name = header::HeaderName::from_bytes(name.as_bytes()).unwrap();
+        headers.insert(name, value.as_str().unwrap().parse().unwrap());
+    }
+    headers
+}
+
+/// The recorded token, as Node hands it over.
+fn token_of(case: &Value, tokens: &StreamTokens) -> Token {
+    let id = sha1(case["name"].as_str().unwrap().as_bytes())[..32].to_string();
+    let how = case["how"].as_str();
+    let seen = if how == Some("ended") { 0 } else { now_ms() };
+    let mut entry = json!({
+        "id": id, "resource": case["resource"], "userLabel": "viewer@example.org", "kind": "movie",
+        "label": "The Film", "category": "My Library", "itemType": "movie", "itemId": "L1",
+        "hideable": false, "createdAt": seen, "lastSeen": seen,
+    });
+    if case["meta"]["kind"].is_string() {
+        entry["kind"] = case["meta"]["kind"].clone();
+    }
+    if how == Some("foreign") {
+        entry["firstIp"] = "203.0.113.77".into();
+    }
+    let answer = tokens.put(&json!({ "tokens": [entry], "seen": {} }));
+    assert_eq!(answer.unwrap()["refused"], json!([]));
+    Token::parse(&id).unwrap()
+}
+
+/// The query of a recorded picture, signed as the case says.
+fn picture_query(case: &Value, secret: &Secret) -> String {
+    let address = case["a"].as_str().unwrap();
+    let sign = |address: &str| secret.local_art_signature(address);
+    let signature = match case["s"].as_str() {
+        None => sign(address),
+        Some(text) => match text.strip_prefix("of ") {
+            None => text.to_string(),
+            Some(of) => {
+                let more = if of.ends_with('x') { "x" } else { "" };
+                format!("{}{more}", sign(of.split(' ').next().unwrap()))
+            }
+        },
+    };
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("a", address).append_pair("s", &signature);
+    let query = query.finish();
+    match case["query"].as_str() {
+        Some(more) => format!("{query}&{more}"),
+        None => query,
+    }
+}
+
+/// What the answer must be: Node's, or where `rust` or `posix` says so another one.
+fn wanted(case: &Value, by_name: &HashMap<&str, &Value>) -> (Value, Value) {
+    let named = |name: &Value| (*by_name[name.as_str().unwrap()]).clone();
+    let rust = &case["rust"];
+    let from = if case["posix"].is_string() && !cfg!(windows) {
+        named(&case["posix"])
+    } else if rust["like"].is_string() {
+        named(&rust["like"])
+    } else {
+        case.clone()
+    };
+    let mut answer = from["answer"].clone();
+    if let Some(n) = rust["n"].as_u64() {
+        answer["length"] = n.into();
+        answer["sha1"] = sha1(&pattern(0, n)).into();
+    }
+    if let Some(text) = rust["text"].as_str() {
+        answer["text"] = text.into();
+        answer["headers"]["content-length"] = text
+            .replace("TOKEN", &"0".repeat(32))
+            .len()
+            .to_string()
+            .into();
+    }
+    for (name, value) in rust["headers"].as_object().into_iter().flatten() {
+        answer["headers"][name] = value.clone();
+    }
+    (answer, from["touches"].clone())
+}
+
+/// What Node is to be told about one case, in the end.
+struct Told {
+    name: String,
+    touches: Value,
+    teller: tokio::task::JoinHandle<()>,
+    told: tokio::sync::mpsc::UnboundedReceiver<Value>,
+}
+
+#[tokio::test]
+async fn the_library_is_sent_as_node_sends_it() {
+    let all = recorded();
+    let folder = TempFolder::new("local-files");
+    build(&all, &folder.0);
+    let secret = Secret::from_value(all["sealedWith"].as_str().unwrap());
+    let login = all["login"].as_str().unwrap();
+    let (stub, port) = Stub::start().await;
+    let cases = all["cases"].as_array().unwrap();
+    let by_name: HashMap<&str, &Value> = cases
+        .iter()
+        .map(|c| (c["name"].as_str().unwrap(), c))
+        .collect();
+    let stamp = Stamp {
+        iptv: "online".into(),
+        ..Stamp::default()
+    };
+    let facts = facts();
+    let mut tellers = Vec::new();
+    let (mut answered, mut left) = (0, 0);
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        if cfg!(windows) && name.contains(" link ") {
+            continue; // no links without more rights there
+        }
+        let library = library(&folder.0, port);
+        let config = config(case, &folder.0);
+        let tokens = StreamTokens::default();
+        let events: Arc<StreamEvents> = Arc::default();
+        let access_log: Arc<AccessLog> = Arc::default();
+        let headers = header_map(&case["headers"]);
+        let method: Method = case["method"].as_str().unwrap_or("GET").parse().unwrap();
+        *stub.pages.lock().unwrap() = case["pages"].clone();
+        *stub.session.lock().unwrap() = "no session yet".into();
+        stub.asked.lock().unwrap().clear();
+        let request = api::Asked {
+            method: &method,
+            headers: &headers,
+            secure: false,
+        };
+
+        let mut token = None;
+        let got = if let Some(link) = case["link"].as_str() {
+            let viewer = crate::channel_list::viewer_label(&case["viewer"]).unwrap();
+            let mut with_host = headers.clone();
+            with_host.insert(header::HOST, "tv.example.org".parse().unwrap());
+            let origin = crate::catalog_route::origin("", &with_host).unwrap();
+            let ctx = LinkCtx {
+                request,
+                stamp: Some(&stamp),
+                facts: &facts,
+                config: &config,
+                secret: &secret,
+                tokens: &tokens,
+                links_work: true,
+                viewer: &viewer,
+                user: case["viewer"]["userId"].as_i64().unwrap(),
+                origin: &origin,
+            };
+            match crate::play_link::Asked::read(crate::play_link::PLAY, Some(link)) {
+                Ok(asked) => {
+                    let asked = asked.local_file().expect("a file of the library");
+                    let response = library.play_link(&asked, &ctx).await;
+                    response.map(|response| Answered {
+                        response,
+                        event: None,
+                    })
+                }
+                Err(why) => Err(why),
+            }
+        } else {
+            let query = if case["a"].is_string() {
+                Some(picture_query(case, &secret))
+            } else {
+                let made = token_of(case, &tokens);
+                *stub.session.lock().unwrap() = session_of(&made.hex());
+                token = Some(made.hex());
+                let id = match case["how"].as_str() {
+                    Some("unknown") => "f".repeat(32),
+                    _ => made.hex(),
+                };
+                let more = case["more"].as_str().unwrap_or("");
+                match case["how"].as_str() {
+                    Some("none") => None,
+                    Some("twice") => Some(format!("t={id}&t={id}")),
+                    _ => Some(format!("t={id}{more}")),
+                }
+            };
+            let path = case["path"].as_str().unwrap_or(PICTURE);
+            assert!(is_asked(&method, path), "{name}");
+            let ctx = Ctx {
+                request,
+                path,
+                query: query.as_deref(),
+                peer: "192.168.1.2",
+                ip: "127.0.0.1",
+                agent: None,
+                stamp: Some(&stamp),
+                facts: &facts,
+                config: &config,
+                secret: &secret,
+                tokens: &tokens,
+                events: &events,
+                access_log: &access_log,
+            };
+            library.answer(&ctx).await
+        };
+
+        let got = match (got, case["left"].as_str()) {
+            (Err(why), Some(left_for)) => {
+                assert_eq!(why, left_for, "{name}");
+                left += 1;
+                continue;
+            }
+            (Err(why), None) => panic!("{name}: left to Node, {why}"),
+            (Ok(_), Some(_)) => panic!("{name}: not left to Node"),
+            (Ok(got), None) => got,
+        };
+        let (want, touches) = wanted(case, &by_name);
+        assert_eq!(want["status"], got.response.status().as_u16(), "{name}");
+        let mut headers: BTreeMap<String, String> = got
+            .response
+            .headers()
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string()))
+            .collect();
+        if headers.contains_key("content-encoding") {
+            headers.remove("content-length"); // hapi sends these in chunks
+        }
+        assert_eq!(
+            headers.remove("x-iptv").is_some(),
+            want["stamped"],
+            "{name}"
+        );
+        assert_eq!(headers, words(&want["headers"]), "{name}");
+        let event = got
+            .event
+            .map(|e| json!([{ "kind": e.kind, "path": e.path, "detail": e.detail }]));
+        assert_eq!(event.unwrap_or_default(), case["events"], "{name}");
+
+        let (mut bytes, mut whole) = (Vec::new(), true);
+        let mut body = got.response.into_body();
+        while let Some(frame) = body.frame().await {
+            match frame {
+                Ok(frame) => {
+                    let data = frame.into_data().unwrap();
+                    assert!(data.len() as u64 <= PIECE, "{name}");
+                    bytes.extend_from_slice(&data);
+                }
+                Err(_) => {
+                    whole = false;
+                    break;
+                }
+            }
+        }
+        drop(body);
+        // hyper sends no body for HEAD.
+        if method == Method::HEAD {
+            bytes.clear();
+        }
+        if headers.contains_key("content-encoding") {
+            let mut out = Vec::new();
+            let mut unpack = flate2::read::GzDecoder::new(&*bytes);
+            unpack.read_to_end(&mut out).unwrap();
+            bytes = out;
+        }
+        assert_eq!(whole, want["whole"], "{name}: whole");
+        if let Some(text) = want["text"].as_str() {
+            let mut got = String::from_utf8(bytes).unwrap().replace(login, "LOGIN");
+            let from = got.find("?t=").or_else(|| got.find("&t="));
+            if let Some(from) = from.filter(|_| case["link"].is_string()) {
+                token = got.get(from + 3..from + 35).map(String::from);
+            }
+            if let Some(token) = &token {
+                got = got
+                    .replace(token, "TOKEN")
+                    .replace(&session_of(token), "SESSION");
+            }
+            assert_eq!(got, text, "{name}");
+        } else {
+            assert_eq!(want["length"], bytes.len(), "{name}");
+            assert_eq!(want["sha1"], sha1(&bytes), "{name}");
+        }
+
+        if case["minted"].is_object() {
+            let token = Token::parse(token.as_deref().unwrap()).unwrap();
+            let Found::Entry(entry) = tokens.resolve(&token, "192.168.1.2", now_ms()) else {
+                panic!("{name}: a link nobody can use");
+            };
+            let meta = &entry.meta;
+            let user = match case["viewer"]["email"].as_str() {
+                Some(_) => entry.user.to_string(),
+                None => entry
+                    .user
+                    .replace(&case["viewer"]["userId"].to_string(), "ID"),
+            };
+            let mut made = json!({
+                "resource": &*entry.resource, "userLabel": user,
+                "kind": meta.kind.map(Kind::as_str), "itemType": meta.item_type.map(ItemType::as_str),
+                "category": meta.category.as_deref(), "itemId": meta.item_id.as_deref(), "hideable": meta.hideable,
+            });
+            if let Some(label) = &meta.label {
+                made["label"] = (**label).into();
+            }
+            assert_eq!(made, case["minted"], "{name}");
+        }
+
+        let asked = std::mem::take(&mut *stub.asked.lock().unwrap());
+        let asked: Vec<Value> = asked
+            .into_iter()
+            .map(|(asked, mut headers)| {
+                assert_eq!(headers["accept-encoding"], "identity", "{name}");
+                let known = ["authorization", "x-emby-token", "accept", "range", "host"];
+                headers.retain(|k, _| known.contains(&&**k));
+                for value in headers.values_mut() {
+                    *value = value.replace(login, "LOGIN");
+                }
+                json!({ "asked": asked, "headers": headers })
+            })
+            .collect();
+        let wanted = case["asked"].as_array().cloned().unwrap_or_default();
+        assert_eq!(asked, wanted, "{name}: what Jellyfin was asked");
+
+        let lines = lines_of(&access_log).await;
+        if case["link"].is_null() {
+            let last = lines.last().unwrap();
+            assert!(last.starts_with("192.168.1.2: "), "{name}: {last}");
+        }
+        let lines = lines.join("\n");
+        for secret in [KEY, THERE, DOWN, "Amber Tide", "outside", login] {
+            assert!(!lines.contains(secret), "{name}: {lines}");
+        }
+        let (teller, told) = follow_events(&events);
+        tellers.push(Told {
+            name: name.into(),
+            touches,
+            teller,
+            told,
+        });
+        answered += 1;
+    }
+    // "Now watching" is told every two seconds: all cases wait for it together.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    for mut told in tellers {
+        let name = &told.name;
+        let message = told.told.try_recv().unwrap_or_default();
+        let seen = message["touches"].as_array().into_iter().flatten().map(|t| {
+            json!({
+                "type": t["type"], "ip": t["ip"], "resource": t["resource"], "user": t["user"],
+                "kind": t["meta"]["kind"], "label": t["meta"]["label"], "category": t["meta"]["category"],
+            })
+        });
+        assert_eq!(Value::from_iter(seen), told.touches, "{name}: touches");
+        told.teller.abort();
+    }
+    assert!(
+        answered >= 280 && left == 28,
+        "{answered} answered, {left} left"
+    );
+}
+
+#[test]
+fn a_place_is_below_a_folder_of_its_library() {
+    let base = if cfg!(windows) { "C:/media" } else { "/media" };
+    let folders = [format!("{base}/films"), format!("{base}/more/")];
+    let of = |root: &str, rel: &[&str]| Place::of(&folders, &format!("{base}{root}"), rel);
+    for (root, rel) in [
+        ("/films", &["a.mkv"][..]),
+        ("/films/", &["A (2019)/a.mkv"][..]),
+        ("/films/A", &["b", "c.jpg"][..]),
+        ("/more", &["./a..b/...mkv"][..]),
+    ] {
+        assert!(of(root, rel).is_some(), "{root} {rel:?}");
+    }
+    for (root, rel) in [
+        ("/films", &[][..]),
+        ("/films", &[""][..]),
+        ("/films", &["a", ""][..]),
+        ("/films", &["../more/a.mkv"][..]),
+        ("/films", &["a/../../b.mkv"][..]),
+        ("/films", &["/etc/passwd"][..]),
+        ("/films", &["a", "/etc/passwd"][..]),
+        ("/films", &["a\0.mkv"][..]),
+        ("/films/../secret", &["a.mkv"][..]),
+        ("/films2", &["a.mkv"][..]),
+        ("/film", &["s/a.mkv"][..]),
+        ("", &["films/a.mkv"][..]),
+    ] {
+        assert!(of(root, rel).is_none(), "{root} {rel:?}");
+    }
+    let on = |folders: &[&str], root: &str| {
+        let folders: Vec<String> = folders.iter().map(|f| f.to_string()).collect();
+        Place::of(&folders, root, &["a.mkv"]).is_some()
+    };
+    assert!(!on(&[], base));
+    assert!(!on(&["films"], "films"));
+    assert!(!on(&[""], base));
+    assert!(!on(&["jellyfin"], ROOT));
+    // A database that came from the other kind of system.
+    assert_eq!(on(&["D:\\films"], "D:\\films"), cfg!(windows));
+    assert_eq!(on(&["/films"], "/films"), !cfg!(windows));
+    if cfg!(windows) {
+        for rel in [
+            "C:a.mkv",
+            "C:\\a.mkv",
+            "a.mkv:hidden",
+            "\\\\host\\a",
+            "..\\a",
+        ] {
+            assert!(!is_plain(rel), "{rel}");
+        }
+        assert!(is_plain("A\\a.mkv"));
+    } else {
+        // Names like any other there.
+        assert!(is_plain("Alien: Covenant\\x.mkv"));
+    }
+}
+
+fn place(folder: &Path, rel: &str) -> Place {
+    Place::in_folder(folder, &[rel]).unwrap()
+}
+
+/// A file that is swapped for a link between the check and the opening.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_put_in_its_place_is_not_followed_out() {
+    use std::os::unix::fs::symlink;
+    let folder = TempFolder::new("local-swap");
+    let inside = std::fs::canonicalize(&folder.0).unwrap().join("library");
+    std::fs::create_dir_all(inside.join("a")).unwrap();
+    let secret = inside.with_file_name("secret");
+    std::fs::write(&secret, "x").unwrap();
+    let film = inside.join("a/film.mkv");
+    std::fs::write(&film, "film").unwrap();
+    let here = place(&inside, "a/film.mkv");
+    assert!(matches!(here.open(|| {}), Opened::File(_, 4)));
+    let swapped = here.open(|| {
+        std::fs::remove_file(&film).unwrap();
+        symlink(&secret, &film).unwrap();
+    });
+    assert!(matches!(swapped, Opened::Refused));
+    // As it is from now on.
+    assert!(matches!(here.open(|| {}), Opened::Refused));
+    std::fs::remove_file(&film).unwrap();
+    // A link that stays inside is one of the owner's own.
+    std::fs::write(inside.join("b.mkv"), "other").unwrap();
+    symlink(inside.join("b.mkv"), &film).unwrap();
+    assert!(matches!(here.open(|| {}), Opened::File(_, 5)));
+    // No ordinary file: never opened.
+    assert!(matches!(place(&inside, "a").open(|| {}), Opened::Gone));
+    std::fs::remove_file(&film).unwrap();
+    symlink("/dev/zero", &film).unwrap();
+    assert!(matches!(here.open(|| {}), Opened::Refused));
+}
+
+#[tokio::test]
+async fn a_disk_that_hangs_holds_up_nobody_else() {
+    let hung = Arc::new(Disk::new(Duration::from_millis(80)));
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let wait = Arc::new(Mutex::new(wait));
+    let mut asks = tokio::task::JoinSet::new();
+    let started = Instant::now();
+    for _ in 0..50 {
+        let (hung, wait) = (hung.clone(), wait.clone());
+        asks.spawn(async move {
+            let hangs = move || {
+                let _ = wait.lock().unwrap_or_else(PoisonError::into_inner).recv();
+            };
+            assert!(hung.run(hangs).await.is_none());
+        });
+    }
+    // Meanwhile another disk answers.
+    let other = Disk::new(DISK_WAIT);
+    assert_eq!(other.run(|| 7).await, Some(7));
+    while let Some(asked) = asks.join_next().await {
+        asked.unwrap();
+    }
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(hung.turns.available_permits(), 0, "four threads, no more");
+    // Now that it is known, nobody waits at all.
+    let asked = Instant::now();
+    assert!(hung.run(|| ()).await.is_none());
+    assert!(asked.elapsed() < Duration::from_millis(50));
+    // It comes back: the threads end, and the next one is served at once.
+    drop(release);
+    for _ in 0..500 {
+        if hung.turns.available_permits() == DISK_TURNS {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(hung.run(|| 7).await, Some(7));
+    assert!(!hung.is_stalled());
+}
+
+/// Node's answers to the same are in the recording (`changes`): it leaves the app waiting when the file
+/// got shorter.
+#[tokio::test]
+async fn a_file_that_changes_is_sent_whole_or_broken_off() {
+    const LONG: u64 = 3 * PIECE + 5;
+    let folder = TempFolder::new("local-changes");
+    let library = library(&folder.0, 1);
+    let film = folder.0.join("film.mkv");
+    let begin = async |from: u64, length: u64| {
+        std::fs::write(&film, pattern(0, LONG)).unwrap();
+        let open = library.open(Some(place(&folder.0, "film.mkv")), "").await;
+        let (told, why) = std::sync::mpsc::channel();
+        let told = move |kind| told.send(kind).unwrap();
+        let open = open.unwrap();
+        assert_eq!(open.length, LONG);
+        let mut body = library.send(open, from, length, told).unwrap();
+        let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert_eq!(first.len() as u64, PIECE);
+        (first.to_vec(), body, why)
+    };
+
+    let (mut got, body, _) = begin(3, LONG - 3).await;
+    let mut more = File::options().append(true).open(&film).unwrap();
+    more.write_all(b"more").unwrap();
+    got.extend(body.collect().await.unwrap().to_bytes());
+    assert_eq!(got, pattern(3, LONG - 3), "longer");
+    drop(more);
+
+    let (_, body, why) = begin(0, LONG).await;
+    let shorter = File::options().write(true).open(&film).unwrap();
+    shorter.set_len(PIECE + 1).unwrap();
+    assert!(body.collect().await.is_err(), "shorter");
+    assert_eq!(why.recv().unwrap(), std::io::ErrorKind::UnexpectedEof);
+    drop(shorter);
+
+    if cfg!(unix) {
+        let (mut got, body, _) = begin(0, LONG).await;
+        let other = folder.0.join("other");
+        std::fs::write(&other, vec![7; LONG as usize]).unwrap();
+        std::fs::rename(&other, &film).unwrap();
+        got.extend(body.collect().await.unwrap().to_bytes());
+        assert_eq!(got, pattern(0, LONG), "another in its place");
+    }
+}
+
+#[tokio::test]
+async fn viewers_do_not_mix_and_give_their_places_back() {
+    const LONG: u64 = 2 * PIECE + 9;
+    let folder = TempFolder::new("local-viewers");
+    let library = library(&folder.0, 1);
+    std::fs::write(folder.0.join("film.mkv"), pattern(0, LONG)).unwrap();
+    let mut viewers = tokio::task::JoinSet::new();
+    for i in 0..40u64 {
+        let (library, here) = (library.clone(), place(&folder.0, "film.mkv"));
+        viewers.spawn(async move {
+            let open = library.open(Some(here), "").await.unwrap();
+            let (from, length) = (i * 1000, LONG - i * 5000);
+            let body = library.send(open, from, length, |_| {}).unwrap();
+            if i % 4 == 0 {
+                return; // leaves
+            }
+            let got = body.collect().await.unwrap().to_bytes();
+            assert_eq!(&got[..], &pattern(from, length)[..]);
+        });
+    }
+    while let Some(viewer) = viewers.join_next().await {
+        viewer.unwrap();
+    }
+    assert_eq!(library.files.available_permits(), FILES_MAX);
+}
+
+#[test]
+fn ranges_are_read_as_node_reads_them() {
+    for (range, size, wanted) in [
+        ("", 0, Span::Whole),
+        ("bytes=0-", 0, Span::None),
+        ("bytes=-5", 0, Span::None),
+        ("bytes=0-0", 1, Span::Part(0, 0)),
+        (" bytes=1-2 ", 9, Span::Part(1, 2)),
+        ("bytes=-99", 9, Span::Part(0, 8)),
+        ("bytes=7-99999999999999999999999", 9, Span::Part(7, 8)),
+        ("bytes=99999999999999999999999-", 9, Span::None),
+        ("bytes=1-2-3", 9, Span::None),
+        ("bytes=+1-2", 9, Span::None),
+    ] {
+        assert_eq!(span_of(range, size), wanted, "{range} of {size}");
+    }
+}
+
+/// These settings must be known to settings.rs: one that is not reads as off.
+#[test]
+fn the_settings_are_known() {
+    let config = Config::read(&Settings::defaults(), Path::new("/data/database.db"));
+    assert!(config.direct_streams && config.browser_fallback);
+    assert_eq!(config.custom_art, Path::new("/data/custom-art"));
+}

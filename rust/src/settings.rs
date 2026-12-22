@@ -62,7 +62,7 @@ const fn flag(key: &'static str, default: bool) -> Def {
     }
 }
 
-fn defs() -> [Def; 23] {
+fn defs() -> [Def; 27] {
     [
         Def {
             key: "trustedProxies",
@@ -101,6 +101,10 @@ fn defs() -> [Def; 23] {
         flag("jellyfinAdmins", false),
         number("imageCacheGb", None, 200.0),
         text("imageCacheFolder", None),
+        text("customArtFolder", None),
+        text("jellyfinAppUrl", None),
+        flag("jellyfinDirectStreams", true),
+        flag("browserFallback", true),
         number("apiRetries", Some("API_RETRIES"), 3.0),
         number("apiTimeoutMs", Some("API_TIMEOUT"), 5000.0),
         Def {

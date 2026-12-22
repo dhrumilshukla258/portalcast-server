@@ -115,6 +115,8 @@ struct State {
     titles: Option<Arc<crate::title_open::Titles>>,
     /// The small routes (small_routes.rs); None: left to Node.
     small: Option<Arc<crate::small_routes::Small>>,
+    /// My Library's pictures and files (local_files.rs); None: left to Node.
+    library: Option<Arc<crate::local_files::Library>>,
     /// What the relays report to Node (stream_events.rs).
     events: Arc<crate::stream_events::StreamEvents>,
 }
@@ -301,6 +303,8 @@ async fn serve() -> ExitCode {
         }),
         titles,
         small,
+        library: (!left_to_node("library"))
+            .then(|| crate::local_files::Library::new(crate::db::database_path(), Arc::default())),
         links: (!left_to_node("links"))
             .then(|| Arc::new(crate::play_link::PlayLinks::new(crate::db::database_path()))),
         events: events.clone(),
@@ -1128,6 +1132,22 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             Err(reason) => state.counts.left("images", reason),
         }
     }
+    if let (Some(library), Some(seen)) = (&state.library, &seen)
+        && gate == Gate::Pass
+        && matches!(access, Some(Decision::Open))
+        && crate::local_files::is_asked(&parts.method, parts.uri.path())
+    {
+        let started = std::time::Instant::now();
+        // It writes its own access line, when the file has been sent.
+        match library_answer(&parts, state, library, peer, seen).await {
+            Ok(response) => {
+                let took = started.elapsed().as_millis();
+                state.counts.answered("library", took);
+                return response;
+            }
+            Err(reason) => state.counts.left("library", reason),
+        }
+    }
     let (method, path) = (&parts.method, parts.uri.path());
     let live = state
         .live
@@ -1468,6 +1488,53 @@ async fn relay_answer(
     Ok(answered.response)
 }
 
+/// A picture or a file of My Library (local_files.rs). Err: why it is left to Node.
+async fn library_answer(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    library: &Arc<crate::local_files::Library>,
+    peer: IpAddr,
+    seen: &Seen,
+) -> Result<Response<Body>, &'static str> {
+    let stamp = open_stamp(parts, state)?;
+    let facts = stamp.upstream.clone().ok_or("no_stamp")?;
+    let config = library_config(state);
+    let peer = peer.to_string();
+    let proto = parts
+        .headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    let ctx = crate::local_files::Ctx {
+        request: crate::api::Asked {
+            method: &parts.method,
+            headers: &parts.headers,
+            secure: state.security.secure_request(&peer, proto),
+        },
+        path: parts.uri.path(),
+        query: parts.uri.query(),
+        peer: &peer,
+        ip: &seen.ip,
+        agent: seen.agent.as_deref(),
+        stamp: Some(&stamp),
+        facts: &facts,
+        config: &config,
+        secret: state.secret.get().ok_or("no_secret")?,
+        tokens: &state.tokens,
+        events: &state.events,
+        access_log: &state.access_log,
+    };
+    let answered = library.answer(&ctx).await?;
+    if let Some(event) = answered.event {
+        state.security.record(event);
+    }
+    Ok(answered.response)
+}
+
+fn library_config(state: &State) -> crate::local_files::Config {
+    let settings = state.security.settings();
+    crate::local_files::Config::read(&settings, &crate::db::database_path())
+}
+
 /// A picture, from the cache or fetched (image_relay.rs). Err: why it is left to Node.
 async fn image_answer(
     parts: &hyper::http::request::Parts,
@@ -1672,9 +1739,10 @@ async fn link_answer(
 ) -> Result<Response<Body>, &'static str> {
     let asked = crate::play_link::Asked::read(parts.uri.path(), parts.uri.query())?;
     let id = user.get("userId").and_then(serde_json::Value::as_i64);
-    let id = id.ok_or("odd_value")?.to_string();
+    let id = id.ok_or("odd_value")?;
     let viewer = crate::channel_list::viewer_label(user).ok_or("odd_value")?;
-    let stamp = state.stamps.get().ok_or("no_stamp")?.for_viewer(Some(&id));
+    let stamp = state.stamps.get().ok_or("no_stamp")?;
+    let stamp = stamp.for_viewer(Some(&id.to_string()));
     let secret = state.secret.get().ok_or("no_secret")?;
     let proto = parts
         .headers
@@ -1685,6 +1753,24 @@ async fn link_answer(
         headers: &parts.headers,
         secure: state.security.secure_request(&peer.to_string(), proto),
     };
+    if let (Some(file), Some(library)) = (asked.local_file(), &state.library) {
+        let settings = state.security.settings();
+        let origin = crate::catalog_route::origin(settings.text("publicBaseUrl"), &parts.headers)
+            .ok_or("odd_header")?;
+        let ctx = crate::local_files::LinkCtx {
+            request,
+            stamp: Some(&stamp),
+            facts: stamp.upstream.as_deref().ok_or("no_stamp")?,
+            config: &library_config(state),
+            secret,
+            tokens: &state.tokens,
+            links_work: state.tokens.node_takes_part(),
+            viewer: &viewer,
+            user: id,
+            origin: &origin,
+        };
+        return library.play_link(&file, &ctx).await;
+    }
     let ctx = crate::play_link::Ctx {
         viewer: &viewer,
         secret,
