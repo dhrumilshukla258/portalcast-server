@@ -688,6 +688,8 @@ mod tests {
             });
             site.asked.lock().unwrap().clear();
             heard.lock().unwrap().clear();
+            // A write is told by its time, in ms: not the one of the case before.
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
             let before = (stamps(&conn, "users"), stamps(&conn, "media_info"));
             let ctx = Ctx {
                 user: case["user"].as_i64().unwrap(),
