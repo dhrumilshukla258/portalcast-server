@@ -7,3 +7,10 @@ title open (`enrichedAt` NULL, listed from portal data, asked again next run) an
 Same fix for season episode caches (`_none`). Fix match / one-word re-match now report "TMDB does not answer" instead of
 unmatching. Titles already stored as not found are not retried (owner's decision). Checked by test/tmdb-no-answer.test.ts
 (stand-in TMDB, invented titles); `npx tsc --noEmit` clean. Not run: the other test files, no live data.
+
+2026-12-22, review follow-up: at the 10th miss in a row TMDB is probed (`tmdbReachable`); if it answers, the count restarts, so
+titles it refuses one by one no longer stop a pass. `enrichLocalTitle` throws on no answer when an id is pinned or the row
+exists (no name search under a pinned id, no loss of poster/genres/ratings). Fix-up steps (year fix, retry unmatched, channel
+re-clean) return false when titles stayed open and are not marked done; the IMDb retry cursor stops at the last row asked.
+Tests added in test/tmdb-no-answer.test.ts; imdb-match, fix-match, rematch-stale pass; tsc clean. IMDb-retry cursor not
+covered by a test (needs the IMDb index).

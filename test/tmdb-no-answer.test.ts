@@ -13,10 +13,10 @@ import { Genre } from "../src/models/Genre";
 import { xtreamCache } from "../src/services/xtreamCache";
 import { logger } from "../src/infra/logger";
 import { lookupMovie, lookupByTmdbId, fetchTvSeasonAsked, fetchMovieMeta } from "../src/content/tmdb";
-import { AskState, enrichMovies, enrichLocalTitle, NO_ANSWER_LIMIT } from "../src/content/metaEnrichment";
+import { AskState, enrichMovies, enrichLocalTitle, retryUnmatched, NO_ANSWER_LIMIT } from "../src/content/metaEnrichment";
 
 // What the stand-in does with the next requests.
-let mode: "down" | "401" | "429" | "500" | "ok" | "empty" = "down";
+let mode: "down" | "401" | "429" | "500" | "ok" | "empty" | "refuse" = "down"; // refuse: TMDB answers, but always refuses names with "Refused"
 let asked = 0;
 const detail = (id: number, title: string) => ({
   id, title, release_date: "2001-05-05", genres: [{ id: 18, name: "Drama" }], production_countries: [], original_language: "en",
@@ -29,6 +29,7 @@ async function standIn(url: string) {
   asked++;
   if (mode === "down") throw fail();
   if (mode === "401" || mode === "429" || mode === "500") throw fail(Number(mode));
+  if (mode === "refuse" && /Refused/.test(decodeURIComponent(url))) throw fail(422);
   const d = /\/movie\/(\d+)\?/.exec(url);
   if (d) return { data: detail(+d[1], `Zorblat ${d[1]}`) };
   if (/\/search\/movie/.test(url)) {
@@ -79,16 +80,17 @@ test("found, none and no answer are told apart (timeout, 401, 429, 5xx are no an
   assert.equal((await fetchTvSeasonAsked(1, 1)).state, "unanswered");
 });
 
-test("the pass count: an answer starts it again, 10 in a row end the pass with one log line and no key", () => {
+test("the pass count: an answer starts it again, 10 in a row end the pass with one log line and no key", async () => {
+  mode = "down";
   const lines: string[] = [];
   const w = mock.method(logger, "warn", ((m: string) => { lines.push(String(m)); }) as any);
   const ask = new AskState("test");
-  for (let i = 0; i < NO_ANSWER_LIMIT - 1; i++) ask.missed("TMDB answered 429");
+  for (let i = 0; i < NO_ANSWER_LIMIT - 1; i++) await ask.missed("TMDB answered 429");
   ask.answered();
-  for (let i = 0; i < NO_ANSWER_LIMIT - 1; i++) ask.missed("TMDB answered 429");
+  for (let i = 0; i < NO_ANSWER_LIMIT - 1; i++) await ask.missed("TMDB answered 429");
   assert.equal(ask.stopped, false);
-  ask.missed("TMDB answered 429");
-  ask.missed("TMDB answered 429");
+  await ask.missed("TMDB answered 429");
+  await ask.missed("TMDB answered 429");
   assert.equal(ask.stopped, true);
   assert.equal(lines.length, 1);
   assert.ok(!lines[0].includes("stand-in"));
@@ -103,7 +105,7 @@ test("TMDB away: titles are still listed but stay open; the pass asks 10 times, 
   const list = Array.from({ length: 14 }, (_, i) => ({ stream_id: 100 + i, name: `Zorblat ${i + 1}`, genres_str: "Drama" }));
   await xtreamCache.set("vod_streams_5", list);
   await enrichMovies(new AskState("test pass"));
-  assert.equal(asked, NO_ANSWER_LIMIT, "one request per title, then the pass ended");
+  assert.equal(asked, NO_ANSWER_LIMIT + 1, "one request per title, one probe whether TMDB answers at all, then the pass ended");
   const rows: any[] = await ContentMeta.findAll({ where: {}, raw: true });
   assert.equal(rows.length, 14, "every title has a row: the lists show it");
   assert.ok(rows.every((r) => r.enrichedAt === null), "none counts as enriched");
@@ -112,7 +114,7 @@ test("TMDB away: titles are still listed but stay open; the pass asks 10 times, 
   // Another run while TMDB is still away: titles already listed are not written again, 10 more requests at most.
   asked = 0;
   await enrichMovies(new AskState("test pass 2"));
-  assert.equal(asked, NO_ANSWER_LIMIT);
+  assert.equal(asked, NO_ANSWER_LIMIT + 1);
 });
 
 test("TMDB back: the open titles are asked again and stored; 'none' is stored once and never asked again", async () => {
@@ -139,23 +141,52 @@ test("TMDB back: the open titles are asked again and stored; 'none' is stored on
   assert.equal(asked, 0, "found and none are not asked again");
 });
 
-test("a local title with a pinned TMDB id: no answer leaves it open, the next try stores it", async () => {
+test("a title TMDB always refuses does not stop the pass: when TMDB answers at all, the count starts again", async () => {
+  mode = "refuse";
+  asked = 0;
+  const refused = Array.from({ length: 12 }, (_, i) => ({ stream_id: 300 + i, name: `Refused ${i + 1}`, genres_str: "Drama" }));
+  const fine = Array.from({ length: 3 }, (_, i) => ({ stream_id: 400 + i, name: `Zorblat ${i + 21}`, genres_str: "Drama" }));
+  await xtreamCache.set("vod_streams_5", [...refused, ...fine]);
+  const ask = new AskState("refused pass");
+  await enrichMovies(ask);
+  assert.equal(ask.stopped, false);
+  for (const f of fine) assert.ok(((await ContentMeta.findByPk(`movie_${f.stream_id}`, { raw: true })) as any).enrichedAt, "a later title was asked");
+  for (const r of refused) assert.equal(((await ContentMeta.findByPk(`movie_${r.stream_id}`, { raw: true })) as any).enrichedAt, null, "a refused one stays open");
+});
+
+test("a fix-up step that left titles open reports false (not marked done)", async () => {
+  mode = "down";
+  await ContentMeta.upsert({ id: "movie_800", type: "movie", name: "Zorblat Unmatched 2001", portalCategoryId: "5", year: "", enrichedAt: new Date() } as any);
+  assert.equal(await retryUnmatched(), false);
+  mode = "empty";
+  assert.equal(await retryUnmatched(), undefined);
+});
+
+test("a local title: no answer changes nothing (pinned id or an existing row), a first title without a pin is listed open", async () => {
   mode = "429";
   asked = 0;
   const id = "local_noanswer_1";
   const key = `tmdb_local_${id}_77`;
-  const got = await enrichLocalTitle({ contentId: id, type: "movie", name: "Zorblat Home Movie", year: null, tmdbId: 77 });
-  assert.equal(got, undefined);
-  const open: any = await ContentMeta.findByPk(id, { raw: true });
-  assert.ok(open, "still listed");
-  assert.equal(open.enrichedAt, null);
+  // Pinned, not in the catalog yet: error, no search by name, nothing stored.
+  await assert.rejects(enrichLocalTitle({ contentId: id, type: "movie", name: "Zorblat Home Movie", year: null, tmdbId: 77 }), /does not answer/);
+  assert.equal(asked, 1, "the pinned id only, no name search");
+  assert.equal(await ContentMeta.findByPk(id), null);
   assert.equal(await xtreamCache.get(key), undefined);
   mode = "ok";
   assert.equal(await enrichLocalTitle({ contentId: id, type: "movie", name: "Zorblat Home Movie", year: null, tmdbId: 77 }), 77);
-  const done: any = await ContentMeta.findByPk(id, { raw: true });
-  assert.ok(done.enrichedAt);
+  const before: any = await ContentMeta.findByPk(id, { raw: true });
+  assert.ok(before.enrichedAt && before.poster);
+  // Matched title, TMDB away on a rescan: poster and match stay.
+  mode = "429";
+  await assert.rejects(enrichLocalTitle({ contentId: id, type: "movie", name: "Zorblat Home Movie", year: null }), /does not answer/);
+  await assert.rejects(enrichLocalTitle({ contentId: id, type: "movie", name: "Zorblat Home Movie", year: null, tmdbId: 78 }), /does not answer/);
+  const after: any = await ContentMeta.findByPk(id, { raw: true });
+  assert.equal(after.poster, before.poster);
+  assert.equal(Number(after.tmdbId), 77);
+  // A new title without a pin is stored open, so it is listed.
+  await enrichLocalTitle({ contentId: "local_noanswer_3", type: "movie", name: "Zorblat Fresh", year: null });
+  assert.equal(((await ContentMeta.findByPk("local_noanswer_3", { raw: true })) as any).enrichedAt, null);
   // A pinned id TMDB does not have is none: stored, kept.
-  mode = "ok";
   (axios as any).get = async () => { throw fail(404); };
   assert.equal(await enrichLocalTitle({ contentId: "local_noanswer_2", type: "movie", name: "Quixel Nothing", year: null, tmdbId: 12 }), undefined);
   assert.deepEqual(await xtreamCache.get("tmdb_local_local_noanswer_2_12"), { _not_found: true });

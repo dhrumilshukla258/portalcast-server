@@ -162,8 +162,14 @@ export class AskState {
   stopped = false;
   constructor(private readonly pass: string) {}
   answered(): void { this.misses = 0; }
-  missed(reason: string): void {
+  /**
+   * One more title without an answer. At the limit TMDB is asked whether it answers at all
+   * (/configuration): if it does, the titles were refused one by one (a name it always refuses,
+   * a slow one) and the count starts again; if not, the pass ends.
+   */
+  async missed(reason: string): Promise<void> {
     if (++this.misses < NO_ANSWER_LIMIT || this.stopped) return;
+    if (await tmdbReachable()) { this.misses = 0; return; }
     this.stopped = true;
     logger.warn(`[MetaEnrich] ${this.pass}: ${NO_ANSWER_LIMIT} titles in a row without an answer from TMDB (${reason}); asking no more in this pass, the open titles are tried in the next run`);
   }
@@ -231,7 +237,7 @@ async function resolveMeta(
     const got: TmdbLookup = (await tmdbMetaViaImdb(kind, name, year, people)) ?? (kind === "movie" ? await lookupMovie(name, year) : await lookupTV(name, year));
     if (got.state === "unanswered") {
       // Neither stored nor cached: the title stays open.
-      ask?.missed(got.reason);
+      await ask?.missed(got.reason);
       return withoutTmdb(true);
     }
     ask?.answered();
@@ -358,14 +364,18 @@ export async function enrichLocalTitle(opts: {
     const cached = await xtreamCache.get<any>(cacheKey);
     if (!cached || (!("_not_found" in cached) && !("imdbId" in cached))) {
       const got = await lookupByTmdbId(kind, opts.tmdbId);
-      // No answer: nothing is cached, the title stays open (resolveMeta then finds none either).
-      if (got.state !== "unanswered") {
-        await xtreamCache.set(cacheKey, got.state === "found" ? got.value : { _not_found: true });
-        await sleep(THROTTLE_MS);
-      }
+      // No answer: nothing is changed and nothing cached. Not searched by name: that could keep
+      // another title under the pinned id for good.
+      if (got.state === "unanswered") throw new Error(`TMDB does not answer (${got.reason}); "${opts.name}" is unchanged, try again later`);
+      await xtreamCache.set(cacheKey, got.state === "found" ? got.value : { _not_found: true });
+      await sleep(THROTTLE_MS);
     }
   }
   const resolved = await resolveMeta(kind, cacheKey, opts.name, opts.year || "", [], [], null, null);
+  // A title already in the catalog must not lose its poster, genres and ratings to portal data.
+  if (resolved.unanswered && (opts.tmdbId || (await ContentMeta.findByPk(opts.contentId, { attributes: ["id"] })))) {
+    throw new Error(`TMDB does not answer; "${opts.name}" is unchanged, try again later`);
+  }
   await upsertContent(opts.contentId, opts.type, opts.name, resolved, LOCAL_CATEGORY);
   return resolved.tmdbId;
 }
@@ -919,10 +929,12 @@ async function runFixups(): Promise<void> {
   if (legacy >= 1) done.add("retry-unmatched");
   if (legacy >= 2) done.add("reclean-channels");
   if (legacy >= 3) done.add("regroup-v1");
-  const step = async (name: string, run: () => Promise<void>) => {
+  // A step that returns false was not finished (TMDB gave no answer for some titles): it is not
+  // marked done and runs again next time; the steps after it still run.
+  const step = async (name: string, run: () => Promise<void | false>) => {
     if (done.has(name)) return;
     logger.info(`[MetaEnrich] fix-up step: ${name}`);
-    await run();
+    if ((await run()) === false) { logger.warn(`[MetaEnrich] fix-up step ${name} not finished (TMDB gave no answer for some titles); it runs again next time`); return; }
     done.add(name);
     await SystemConfig.upsert({ key: FIXUP_STEPS_KEY, value: [...done] });
   };
@@ -1005,7 +1017,7 @@ async function runFixups(): Promise<void> {
  * year rule (tmdb.ts pickResult). They get the right entry or, failing that, the portal's own
  * poster, genres and plot, with the wrong cast/description cleared.
  */
-async function fixYearMismatches(): Promise<void> {
+async function fixYearMismatches(): Promise<void | false> {
   const rows = (await ContentMeta.findAll({
     where: { tmdbId: { [Op.ne]: null }, tmdbIdLocked: null }, // not titles an admin matched by hand
     attributes: ["id", "type", "name", "year", "portalCategoryId"],
@@ -1038,7 +1050,7 @@ async function fixYearMismatches(): Promise<void> {
     const py = portalYear(portal.get(r.id));
     return py === null || Math.abs(py - Number(r.year)) > 1;
   });
-  let rematched = 0, cleared = 0;
+  let rematched = 0, cleared = 0, open = 0;
   const ask = new AskState("year fix");
   for (const row of wrong) {
     if (ask.stopped) break;
@@ -1060,7 +1072,7 @@ async function fixYearMismatches(): Promise<void> {
         undefined,
         ask,
       );
-      if (resolved.unanswered) continue; // no answer: the title keeps the match it has
+      if (resolved.unanswered) { open++; continue; } // no answer: the title keeps the match it has
       if (resolved.tmdbId) rematched++; else cleared++;
       await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
     } catch (e: any) {
@@ -1068,6 +1080,7 @@ async function fixYearMismatches(): Promise<void> {
     }
   }
   logger.info(`[MetaEnrich] year mismatches: ${suspect.length} found, ${suspect.length - wrong.length} kept (portal year agrees with TMDB), ${wrong.length} re-checked: ${rematched} matched the right entry, ${cleared} back to portal data`);
+  if (open || ask.stopped) return false;
 }
 
 /**
@@ -1627,8 +1640,10 @@ export async function imdbRetryUnmatched(limit = 400): Promise<string> {
   let found = 0, matched = 0;
   const ask = new AskState("IMDb retry");
   const lists = new Map<string, Map<string, any>>(); // category list -> portal id -> item
+  let reached = after; // the last row looked at: the cursor never passes rows that were not asked
   for (const row of rows) {
     if (ask.stopped) break;
+    reached = String(row.id);
     const it = await portalListItem(lists, row).catch(() => undefined);
     const people: PortalPeople = { directors: it?.director, cast: it?.actors || it?.cast, imdbRating: it?.rating_imdb };
     const m = await matchImdb(row.name, row.type === "series" ? "series" : "movie", parseInt(String(row.year || ""), 10) || 0, people).catch(() => null);
@@ -1650,8 +1665,9 @@ export async function imdbRetryUnmatched(limit = 400): Promise<string> {
       logger.error(`[MetaEnrich] IMDb retry ${row.name}: ${e.message}`);
     }
   }
-  const last = rows.length ? String(rows[rows.length - 1].id) : after;
-  await SystemConfig.upsert({ key: IMDB_CURSOR_KEY, value: { builtAt, after: rows.length < limit ? "￿" : last } });
+  // Stopped: the cursor stays at the last row looked at, the rest is taken next time.
+  const last = ask.stopped ? reached : rows.length ? String(rows[rows.length - 1].id) : after;
+  await SystemConfig.upsert({ key: IMDB_CURSOR_KEY, value: { builtAt, after: !ask.stopped && rows.length < limit ? "￿" : last } });
   if (matched) clearDiscoverCache();
   return rows.length ? `${rows.length} unmatched titles checked, ${found} found on IMDb, ${matched} matched` : "every unmatched title checked against this index";
 }
@@ -1662,14 +1678,14 @@ export async function imdbRetryUnmatched(limit = 400): Promise<string> {
  * the part before a colon. Only rows where that produces a query the old search never
  * sent are retried, at the usual throttle, so this is minutes rather than hours.
  */
-async function retryUnmatched(): Promise<void> {
+export async function retryUnmatched(): Promise<void | false> {
   const rows = (await ContentMeta.findAll({
     where: { tmdbId: null },
     attributes: ["id", "type", "name", "year", "poster", "portalCategoryId"],
     raw: true,
   })) as any[];
   let tried = 0;
-  let matched = 0;
+  let matched = 0, open = 0;
   const ask = new AskState("retry of unmatched titles");
   for (const row of rows) {
     if (ask.stopped) break;
@@ -1697,6 +1713,7 @@ async function retryUnmatched(): Promise<void> {
         ask,
       );
       tried++;
+      if (resolved.unanswered) open++;
       if (resolved.tmdbId) {
         matched++;
         await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
@@ -1707,6 +1724,7 @@ async function retryUnmatched(): Promise<void> {
     if (tried % 200 === 0 && tried > 0) logger.info(`[MetaEnrich] retry: ${tried} tried, ${matched} matched`);
   }
   logger.info(`[MetaEnrich] retry of unmatched titles done: ${tried} tried, ${matched} newly matched (of ${rows.length} unmatched)`);
+  if (open || ask.stopped) return false;
 }
 
 /**
@@ -1714,13 +1732,13 @@ async function retryUnmatched(): Promise<void> {
  * and, for unmatched rows, their group recomputed without it, and are searched on TMDB
  * again by the bare title.
  */
-async function recleanChannelNames(): Promise<void> {
+async function recleanChannelNames(): Promise<void | false> {
   const rows = (await ContentMeta.findAll({
     attributes: ["id", "type", "name", "year", "tmdbId", "poster", "portalCategoryId", "trimmedName"],
     raw: true,
   })) as any[];
   let recleaned = 0;
-  let matched = 0;
+  let matched = 0, open = 0;
   const ask = new AskState("channel names re-cleaned");
   for (const row of rows) {
     const trimmed = displayNameOf(row.type, row.name);
@@ -1754,6 +1772,7 @@ async function recleanChannelNames(): Promise<void> {
         undefined,
         ask,
       );
+      if (resolved.unanswered) open++;
       if (resolved.tmdbId) matched++;
       // Also rewrites trimmedName and groupKey from the new cleaning.
       await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
@@ -1762,6 +1781,7 @@ async function recleanChannelNames(): Promise<void> {
     }
   }
   logger.info(`[MetaEnrich] names re-cleaned: ${recleaned} rows, ${matched} channel titles newly matched on TMDB`);
+  if (open || ask.stopped) return false;
 }
 
 export async function enrichContentMeta(options: { includeBackdropBackfill?: boolean } = {}): Promise<void> {

@@ -409,9 +409,9 @@ function similarity(a: string, b: string): number {
   return 1 - prev[n] / Math.max(m, n);
 }
 
-/** Whether TMDB answers at all (a failed search reads as "no results"). */
+/** Whether TMDB answers at all (any answer counts, also a 404). */
 export async function tmdbReachable(): Promise<boolean> {
-  return (await tmdbGet("/configuration")) !== null;
+  return (await tmdbAsk("/configuration")).state !== "unanswered";
 }
 
 /** The result that best fits the query: name match first, then year, then popularity. */
