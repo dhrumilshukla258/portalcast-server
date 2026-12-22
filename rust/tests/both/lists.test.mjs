@@ -264,6 +264,8 @@ scenarios["the daily comparison: a title goes, and what viewers have of it a wee
   sql((db) => db.prepare("UPDATE system_config SET value = ? WHERE key = 'hidden_titles'").run(JSON.stringify(old)));
   await until("its end", () => !progress().includes("movie_512"), 60_000);
   assert.deepEqual(progress(), ["movie_501"]);
+  // The note goes last: a stop before that, and the next day ends it again.
+  await until("the end of its note", () => !hidden().movie_512);
   assert.deepEqual(hidden(), {});
   assert.deepEqual(idsOf("vod_streams_12"), [501, 502, 503, 504]);
   await stop();

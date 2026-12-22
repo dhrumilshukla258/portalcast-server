@@ -174,7 +174,7 @@ function withTitles({ folder, start: startWith, api, signUp, sql }) {
       const now = JSON.stringify(rows());
       if (now === before) return true;
       before = now;
-      await sleep(900);
+      await sleep(600); // longer than the pause between two titles of a pass
       return false;
     });
   }
@@ -230,10 +230,14 @@ async function threeDays(install, sides) {
   films.refused.add("Amber Tide");
   await start(sides[0], films);
   await setUp(p, films, ["sürüm"]);
+  // Node leaves one that is asked for during another out, and that one may have begun before the lists were there.
+  let askedAt = 0;
   await until("the first titles", async () => {
     if (all("SELECT id FROM content_meta").length === 9) return true;
-    await api("POST", "/api/admin/content-meta/enrich");
-    await sleep(500);
+    if (Date.now() - askedAt > 4000) {
+      askedAt = Date.now();
+      await api("POST", "/api/admin/content-meta/enrich");
+    }
     return false;
   });
   await settled("the first pass", () => isMatched(title("series_601"), 20601));
@@ -269,9 +273,6 @@ async function threeDays(install, sides) {
   await until("the second film of the library", () => isRead("Iron Meadow"));
   await set("jellyfinUrl", server.address);
   await set("jellyfinApiKey", server.key);
-  // Its libraries are read three seconds after the last change.
-  await until("Jellyfin's titles", () => isRead("Harbor Lights") && isRead("Tidewater"));
-  await until("the end of the scan", async () => !(await api("GET", "/api/admin/libraries")).scanning);
   await upload("movie_507");
   await api("POST", "/api/admin/titles/movie_510/match", { tmdbId: 20509 });
   await api("PUT", "/api/admin/title-words/1", { tags: { add: ["sürüm", "yapım"] } });
@@ -279,6 +280,9 @@ async function threeDays(install, sides) {
   p.shelves[13] = p.shelves[13].filter((one) => one.id !== "504");
   await api("GET", opened(504, 13));
   await until("the end of Slate Harbor", () => !title("movie_504") && config("kept_title:movie_504"));
+  // Its libraries are read three seconds after the last change.
+  await until("Jellyfin's titles", () => isRead("Harbor Lights") && isRead("Tidewater"));
+  await until("the end of the scan", async () => !(await api("GET", "/api/admin/libraries")).scanning);
   for (const name of ["provider-dates", "people"]) await ran(name);
   await settled("the second day", () => true);
   await endDay();
@@ -387,12 +391,12 @@ scenarios["the daily comparison hides a title, and it comes back"] = async (inst
   await start("rust", films, { PORTALCAST_TEST_LISTS_DAY_MS: "2000" });
   await until("the comparison", () => !title(id) && config(`kept_title:${id}`));
   assert.ok(config("hidden_titles")[id], "noted: a viewer has something of it");
+  // A page of the portal's is kept for ten minutes, five of these days: a start asks it anew.
+  await stop();
   films.asked = [];
   p.shelves = { ...p.shelves, 13: whole };
-  await until("its return", () => isMatched(title(id), 29000)).catch((error) => {
-    const kept = (key) => all(`SELECT value FROM xtream_cache WHERE key = '${key}'`).map((row) => textOf(row.value).slice(0, 1500));
-    throw new Error(`${error.message}; the list: ${kept("vod_streams_13")}; its row: ${JSON.stringify(title(id))}; asked last: ${p.asked.slice(-6).join(" ")}; it gives: ${JSON.stringify(p.shelves[13].map((one) => one.id))}`);
-  });
+  await start("rust", films);
+  await until("its return", () => isMatched(title(id), 29000));
   assertKept(install, id, 29000);
   assert.ok(!films.asked.some((ask) => ask.startsWith(`/search/movie?query=${encodeURIComponent(name)}&`)), "it is looked up by its pin, not by name");
   await until("the note to go", () => !config("hidden_titles")?.[id]);
