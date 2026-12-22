@@ -19,7 +19,9 @@ needs = ["linux"]
 toolchains = ["node", "sqlite3-napi6"]
 path = ["${toolchain.node}/bin"]
 build = "npm run build"
-test.host = ["npm test", "npx tsc --noEmit"]   # only the tests whose code changed (scripts/test-changed.mjs); before a release: linux-all
+# Types first: they take a second, and wrong ones end the job before the tests. Then only the test files whose code
+# changed (scripts/test-changed.mjs); before a release: linux-all.
+test.host = ["npx tsc --noEmit", "npm test"]
 outputs = ["dist/**"]
 
 # node_modules (with the sqlite3 prebuild in it) stays on the worker between jobs; this
@@ -40,7 +42,7 @@ needs = ["linux"]
 toolchains = ["node", "sqlite3-napi6"]
 path = ["${toolchain.node}/bin"]
 build = "npm run build"
-test.host = ["npm run test:all", "npx tsc --noEmit"]
+test.host = ["npx tsc --noEmit", "npm run test:all"]
 outputs = ["dist/**"]
 [platform.linux-all.install]
 run = [
@@ -98,7 +100,17 @@ toolchains = ["rust", "node"]     # node: rust/tests/front.rs runs a stand-in No
 path = ["${toolchain.node}/bin"]
 rustc_cache = true
 build = "cargo --version"   # nothing alone: a step that fails here would hide what the check finds; it builds the program too
-test.host = ["node scripts/rust-check.mjs"]   # layout, lints and tests, all reported in one round
+test.host = ["node scripts/rust-check.mjs"]   # layout, lints, and the tests whose code changed, all reported in one round
+outputs = ["target/debug/portalcast"]
+
+# The same with every Rust test, before a release. A target folder of its own, so its first run is a cold build.
+[platform.rust-linux-all]
+needs = ["linux"]
+toolchains = ["rust", "node"]
+path = ["${toolchain.node}/bin"]
+rustc_cache = true
+build = "cargo --version"
+test.host = ["node scripts/rust-check.mjs --all"]
 outputs = ["target/debug/portalcast"]
 
 # The shipped binary (fat LTO, 30 s and most of the disk writes): before a release, not on every check.

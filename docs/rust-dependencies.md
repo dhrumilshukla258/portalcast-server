@@ -29,9 +29,19 @@ poisoning). The target CPU stays generic: the image is public. A release build t
 on kiln (it was seconds with incremental builds); `cargo test` is unaffected.
 
 Checks run on kiln only, never on a dev machine (shared baseline v1.1): commit, then
-`kiln submit portalcast-server rust-linux --test`. kiln.toml lists the steps (kiln runs no
-shell): a dev build (the release build is its own platform, `rust-release`), `cargo test --locked --no-fail-fast`,
-`cargo clippy --locked --all-targets --keep-going -- -D warnings` and `cargo fmt --check`.
+`kiln submit portalcast-server rust-linux --test`. The release build is its own platform, `rust-release`.
+`scripts/rust-check.mjs` does the whole round:
+
+1. Layout (`cargo fmt --check`), then lints (Clippy; a warning fails the check). Code that does not compile ends the
+   round here, so its errors appear once and no test is built. A lint alone does not end it.
+2. The tests are built, and those run that reach code or case files changed since they last passed. What an area's tests
+   reach is read from the sources, item by item (`scripts/rust-areas.mjs`): a changed shared function means every area
+   that uses it. `rust/tests/front.rs` runs the program itself, so it runs after any change to what the program does.
+3. What was left out is printed. A round in which no test passed has failed.
+
+Which tests passed with which code is kept in the target folder, per build machine; a new folder means every test.
+`rust-linux-all` runs every test, before a release. `node scripts/rust-areas.mjs <area ...>` prints what a change to an area
+tests (it compiles nothing, so it may run anywhere).
 
 Shared cases: where Rust ports a Node rule, a case file generated from the Node code itself sits in
 `rust/tests/cases/` and the Rust test checks every case (`hygiene.json` from

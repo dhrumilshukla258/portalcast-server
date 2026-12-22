@@ -62,7 +62,7 @@ Expected once at start: `{"event":"secret",...}`, `front_listening`, then Node's
 
 ## Where the code lives
 
-A `rust/` folder inside this repo: `Cargo.toml` at the root, sources in `rust/src`, tests in `rust/tests`. Beta and main, releases and the ghcr image stay as they are; every beta tag ships both halves. When Node is gone, `src/` is deleted and `rust/` becomes the root.
+A `rust/` folder inside this repo: `Cargo.toml` at the root, sources in `rust/src`, tests in `rust/tests`. Beta and main, releases and the ghcr image stay as they are; every beta tag ships both halves. When Node is gone, `src/` is deleted and `rust/` becomes the root. Splitting it into crates, so a change compiles less: `rust-crates-plan.md` (not started).
 
 ## Phases
 

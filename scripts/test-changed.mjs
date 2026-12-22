@@ -53,9 +53,16 @@ try {
 }
 const keys = new Map(files.map((f) => [f, keyOf(f)]));
 const wanted = files.filter((f) => all || FINDS_FILES.test(fs.readFileSync(f, "utf8")) || !passed[f]?.includes(keys.get(f)));
-console.log(`${wanted.length} of ${files.length} test files to run; the others passed with the same code before`);
-if (files.length === 0) process.exit(1);
-if (wanted.length === 0) process.exit(0);
+// Never a round without a test: the one that loads least, when nothing changed.
+if (wanted.length === 0 && files.length > 0) wanted.push(files.reduce((a, b) => (loads(b).size < loads(a).size ? b : a)));
+const name = (f) => path.basename(f, ".test.ts");
+const left = files.filter((f) => !wanted.includes(f));
+console.log(`${wanted.length} of ${files.length} test files to run${left.length ? `: ${wanted.map(name).join(" ")}` : ""}`);
+if (left.length) console.log(`LEFT OUT, passed before with the same code: ${left.map(name).join(" ")}\n(every file: npm run test:all, kiln platform linux-all)`);
+if (files.length === 0) {
+  console.error("no test file found");
+  process.exit(1);
+}
 
 const ok = new Set();
 const failed = new Set();
@@ -68,7 +75,7 @@ const stream = run({
 stream.on("test:pass", (t) => ok.add(relative(t.file)));
 stream.on("test:fail", (t) => failed.add(relative(t.file)));
 stream.on("end", () => {
-  if (ok.size === 0 && failed.size === 0) {
+  if (ok.size === 0) {
     console.error("no test ran");
     process.exitCode = 1;
   }
