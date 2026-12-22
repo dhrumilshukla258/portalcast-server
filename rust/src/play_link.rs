@@ -685,6 +685,14 @@ mod tests {
                 assert_eq!(tokens.counts().tokens, 0, "{name}");
                 continue;
             };
+            if case.get("token").is_none() {
+                // Node left the address as it was; the link made here stands for it.
+                let Found::Entry(entry) = tokens.resolve(&token, "203.0.113.9", 1) else {
+                    panic!("{name}: a link nobody can use");
+                };
+                assert!(case["body"].as_str().unwrap().contains(&*entry.resource));
+                continue;
+            }
             let mut stands_for = case["token"].clone();
             let uses = stands_for.as_object_mut().unwrap().remove("uses").unwrap();
             for used in uses.as_array().unwrap() {

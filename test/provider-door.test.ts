@@ -80,7 +80,7 @@ test("requests that share an answer each get it as it came", async () => {
   for (const got of await Promise.all(both)) assert.equal(got.text, '{"ok":{"js":{"cmd":"http://cdn.invalid/a"}}}');
 });
 
-test("a failure says no more than how it failed", async () => {
+test("a failure tells the front door only its kind, and the log no account and no path", async () => {
   const address = "http://portal.invalid/player_api.php?username=someone&password=hidden";
   const failing = (more: object) => () => { throw Object.assign(new Error(`GET ${address} failed`), { config: { url: address } }, more); };
   for (const [more, text] of [
@@ -96,7 +96,8 @@ test("a failure says no more than how it failed", async () => {
   }
   assert.equal(asked.length, 6);
   assert.equal(logged.length, 6);
-  assert.ok(logged.every((line) => line.includes("movie_link") && !/invalid|someone|hidden/.test(line)), logged.join("\n"));
+  assert.ok(logged.every((line) => line.includes("movie_link") && !/someone|hidden|player_api/.test(line)), logged.join("\n"));
+  assert.match(logged.at(-1)!, /circuit breaker is open/, "the log says why");
 });
 
 test("what is no question is refused, and so is everybody else", async () => {
