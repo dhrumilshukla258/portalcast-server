@@ -44,6 +44,7 @@ mod js_math;
 mod left_to_node;
 mod live;
 mod live_channel;
+mod live_portal;
 mod live_segments;
 mod md5;
 mod password;

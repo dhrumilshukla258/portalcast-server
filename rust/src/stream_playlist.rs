@@ -3,8 +3,7 @@
 //! links on this server for every address in it (streaming/playlistLinks.ts). This is a film's HLS
 //! playlist and its variants, and the second playlist of a live channel (its audio, a nested one).
 //!
-//! The channel's own playlists, /live.m3u8 and /player, stay in Node: they share one table of
-//! segments and one session with the provider (services/LiveStreamService.ts, routes/streaming/live.ts).
+//! The channel's own playlists, /live.m3u8 and /player, are live.rs and live_portal.rs.
 //!
 //! What must stay true:
 //! - A live channel's links are the same from one refresh to the next (players match entries by

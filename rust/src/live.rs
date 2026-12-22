@@ -17,13 +17,16 @@
 //! As Node does, though it looks odd: a segment's error page is kept and sent as a 200 (players skip
 //! one bad segment, and stop at an error), and a playlist's second try is used whatever its status.
 //!
-//! Left to Node: Stalker portals; `allowDirectStreams` (apps are sent to the provider then); what
+//! Stalker portals are live_portal.rs, by `answer_portal`.
+//!
+//! Left to Node: `allowDirectStreams` (apps are sent to the provider then); what
 //! stream_relay.rs leaves; a playlist that reads as JSON other than an object.
 
 use crate::api;
 use crate::body::Body;
 use crate::hapi_bytes::{self, Made, Payload};
 use crate::live_channel::{Bad, Channel, Line, read_segment_key, segment_key};
+use crate::live_portal::{Portal, PortalCalls};
 use crate::live_segments::{Segment, Segments};
 use crate::settings::js_trim;
 use crate::stream_events::refusal;
@@ -45,21 +48,21 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 /// A channel nobody asked for this long is forgotten.
-const KEEP: Duration = Duration::from_secs(600);
+pub(crate) const KEEP: Duration = Duration::from_secs(600);
 /// How long a channel that Node reads better is left to it.
-const LEFT_FOR: Duration = Duration::from_secs(600);
+pub(crate) const LEFT_FOR: Duration = Duration::from_secs(600);
 /// Channels held before the old ones are looked for.
-const MANY: usize = 64;
+pub(crate) const MANY: usize = 64;
 /// A segment larger than this is passed on, not held.
-const MAX_SEGMENT: usize = 64 * 1024 * 1024;
-const PLAYLIST: &str = "application/vnd.apple.mpegurl";
+pub(crate) const MAX_SEGMENT: usize = 64 * 1024 * 1024;
+pub(crate) const PLAYLIST: &str = "application/vnd.apple.mpegurl";
 /// A segment's link always leads to the same bytes.
-const SEGMENT_CACHE: &str = "public, max-age=30";
+pub(crate) const SEGMENT_CACHE: &str = "public, max-age=30";
 
 static URI: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"URI="([^"]+)""#).expect("URI attribute"));
 
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -127,6 +130,7 @@ impl Slot {
 pub struct Live {
     slots: Mutex<HashMap<String, Arc<Slot>>>,
     segments: Arc<Segments>,
+    portal: Portal,
 }
 
 /// Why there is no playlist, or no segment.
@@ -209,7 +213,62 @@ fn asked_for(query: Option<&str>) -> Option<(bool, Option<String>)> {
     Some((play.as_deref() == Some("1"), subpath))
 }
 
+/// What a request's token stands for.
+pub(crate) enum Checked {
+    Entry(Token, Arc<Entry>),
+    /// A token that is over, or another network's: the answer.
+    Refused(Box<Answered>),
+}
+
+/// What both kinds of provider look at first, or why the request is left to Node.
+pub(crate) async fn checked(
+    relays: &Relays,
+    ctx: &Ctx<'_>,
+    direct_streams: bool,
+    started: Instant,
+) -> Result<Checked, &'static str> {
+    if direct_streams {
+        return Err("direct_streams");
+    }
+    relays.takes(ctx)?;
+    let line = RequestLine {
+        method: ctx.request.method,
+        path: ctx.path,
+        query: ctx.query,
+    };
+    let token = line.token().ok_or("token")?;
+    let refused = match ctx.tokens.resolve(&token, ctx.ip, now_ms()) {
+        Found::Entry(entry) => return Ok(Checked::Entry(token, entry)),
+        Found::Unknown => return Err("token"),
+        refused => refused,
+    };
+    let response = if ctx.path == "/live.m3u8" {
+        let json = r#"{"error":"Unauthorized"}"#.to_string();
+        api::answer(&ctx.request, ctx.stamp, StatusCode::UNAUTHORIZED, json)
+    } else {
+        said(ctx, StatusCode::FORBIDDEN, "Invalid or expired token").await?
+    };
+    Ok(Checked::Refused(Box::new(Answered {
+        response: logged(ctx, started, response),
+        event: refusal(&refused, ctx.path, ctx.ip, ctx.agent),
+    })))
+}
+
 impl Live {
+    /// `answer` for a Stalker portal, whose links `node` makes.
+    pub async fn answer_portal<N: PortalCalls>(
+        &self,
+        relays: &Arc<Relays>,
+        ctx: &Ctx<'_>,
+        direct_streams: bool,
+        node: &N,
+    ) -> Result<Answered, &'static str> {
+        let portal = &self.portal;
+        portal
+            .answer(relays, ctx, direct_streams, &self.segments, node)
+            .await
+    }
+
     /// The answer to a request `is_asked` knows, or why it is left to Node. `direct_streams`: the
     /// setting `allowDirectStreams`. `ctx.stamp` is None: these are no /api routes.
     pub async fn answer(
@@ -222,33 +281,11 @@ impl Live {
         if !ctx.direct_links {
             return Err("portal");
         }
-        if direct_streams {
-            return Err("direct_streams");
-        }
-        relays.takes(ctx)?;
         let is_segment = ctx.path != "/live.m3u8";
         let (plays, subpath) = asked_for(ctx.query).ok_or("shape")?;
-        let line = RequestLine {
-            method: ctx.request.method,
-            path: ctx.path,
-            query: ctx.query,
-        };
-        let token = line.token().ok_or("token")?;
-        let entry = match ctx.tokens.resolve(&token, ctx.ip, now_ms()) {
-            Found::Entry(entry) => entry,
-            Found::Unknown => return Err("token"),
-            refused => {
-                let response = if is_segment {
-                    said(ctx, StatusCode::FORBIDDEN, "Invalid or expired token").await?
-                } else {
-                    let json = r#"{"error":"Unauthorized"}"#.to_string();
-                    api::answer(&ctx.request, ctx.stamp, StatusCode::UNAUTHORIZED, json)
-                };
-                return Ok(Answered {
-                    response: logged(ctx, started, response),
-                    event: refusal(&refused, ctx.path, ctx.ip, ctx.agent),
-                });
-            }
+        let (token, entry) = match checked(relays, ctx, direct_streams, started).await? {
+            Checked::Entry(token, entry) => (token, entry),
+            Checked::Refused(answered) => return Ok(*answered),
         };
         let resource = entry.resource.clone();
         let (cmd, segment) = if is_segment {
@@ -602,7 +639,7 @@ fn whole(segment: Segment) -> Made {
 }
 
 /// A short text answer: hapi's type for one is HTML.
-async fn said(
+pub(crate) async fn said(
     ctx: &Ctx<'_>,
     status: StatusCode,
     text: &'static str,

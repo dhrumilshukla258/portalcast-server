@@ -14,15 +14,15 @@ use url::Url;
 const MAX_OFFERED: usize = 500;
 const MAX_LISTS: usize = 50;
 /// JavaScript's Number.MAX_SAFE_INTEGER. Some packagers number by microseconds since 1970.
-const MAX_SEQUENCE: u64 = (1 << 53) - 1;
+pub const MAX_SEQUENCE: u64 = (1 << 53) - 1;
 /// How far behind (or ahead of) a live playlist's newest segment one is still known.
-const KEPT_SEGMENTS: u64 = 100;
+pub const KEPT_SEGMENTS: u64 = 100;
 
 /// The last URI of an audio or subtitle line; JavaScript's `.` ends at more than `\n`.
 static MEDIA: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^#EXT-X-MEDIA:[^\n\r\x{2028}\x{2029}]*URI="([^"]+)""#).expect("media line")
 });
-static SEQUENCE: LazyLock<Regex> =
+pub static SEQUENCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("#EXT-X-MEDIA-SEQUENCE:([0-9]+)").expect("media sequence"));
 
 /// Why a playlist cannot be read.

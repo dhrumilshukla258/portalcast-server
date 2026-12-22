@@ -105,6 +105,8 @@ struct State {
     relays: Option<Arc<crate::stream_relay::Relays>>,
     /// Live channels (live.rs), by way of the relays; None: left to Node.
     live: Option<crate::live::Live>,
+    /// The channels of Stalker portals too (live_portal.rs).
+    live_portal: bool,
     /// The Live TV list (channel_list.rs); None: left to Node.
     channels: Option<Arc<crate::channel_list::Channels>>,
     /// What the relays report to Node (stream_events.rs).
@@ -266,6 +268,7 @@ async fn serve() -> ExitCode {
         tokens: tokens.clone(),
         calls,
         images,
+        live_portal: !left_to_node("portal-live"),
         live: (relays.is_some() && !left_to_node("live")).then(crate::live::Live::default),
         relays,
         channels: (!left_to_node("channels")).then(|| {
@@ -531,6 +534,17 @@ impl NodeCalls {
         tokio::time::timeout(limit, answered)
             .await
             .map_err(|_| "no answer in time".to_string())?
+    }
+}
+
+impl crate::live_portal::PortalCalls for NodeCalls {
+    async fn ask_node(
+        &self,
+        path: &'static str,
+        message: serde_json::Value,
+        limit: Duration,
+    ) -> Result<serde_json::Value, String> {
+        self.ask(path, message, limit).await
     }
 }
 
@@ -1215,7 +1229,7 @@ fn open_stamp(
 async fn relay_answer(
     parts: &hyper::http::request::Parts,
     state: &State,
-    relays: &crate::stream_relay::Relays,
+    relays: &Arc<crate::stream_relay::Relays>,
     live: Option<&crate::live::Live>,
     peer: IpAddr,
     seen: &Seen,
@@ -1255,7 +1269,14 @@ async fn relay_answer(
         None => relays.answer(&ctx).await?,
         Some(live) => {
             let direct = settings.flag("allowDirectStreams");
-            live.answer(relays, &ctx, direct).await?
+            if !is_portal {
+                live.answer(relays, &ctx, direct).await?
+            } else if state.live_portal {
+                live.answer_portal(relays, &ctx, direct, &state.calls)
+                    .await?
+            } else {
+                return Err("portal");
+            }
         }
     };
     if let Some(event) = answered.event {

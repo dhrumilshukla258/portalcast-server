@@ -660,3 +660,15 @@ is fetched again, a failed range is not cached (Node too), and segments on their
 
 The live connection (Socket.IO, still Node) serves signed-in callers only; the apps in use already send
 their token in `join_user_room` (docs/skill-admin-dashboard.md).
+
+Live for Xtream and M3U and the signed-in live connection went to beta as 68beb47 (1595 rust-linux,
+1598 linux).
+
+## Live channels of Stalker portals (step 31, 2026-12-22)
+
+Rust asks Node for a channel's link and does the rest: playlists, the read-ahead of the next segment, a
+new link when one ends. One link and one playlist read serve everyone waiting. Recorded: 47 channels,
+234 requests with a stand-in portal and CDN (gen-live-portal.ts). On purpose not as Node: an unknown
+segment reads the playlist again before a new link is made, a renewed link is used everywhere at once,
+a second refusal is an error and not a playlist, qualities in folders of their own work, and an audio
+track no longer breaks the renewal.
