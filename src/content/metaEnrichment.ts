@@ -360,20 +360,28 @@ export async function enrichLocalTitle(opts: {
 }): Promise<number | undefined> {
   const kind = opts.type === "movie" ? "movie" : "tv";
   const cacheKey = `tmdb_local_${opts.contentId}_${opts.tmdbId ?? "search"}`;
+  const existing = (await ContentMeta.findByPk(opts.contentId, { attributes: ["id", "tmdbId"], raw: true })) as any;
+  let unasked: string | null = null; // set: the pinned id got no answer
   if (opts.tmdbId) {
     const cached = await xtreamCache.get<any>(cacheKey);
     if (!cached || (!("_not_found" in cached) && !("imdbId" in cached))) {
       const got = await lookupByTmdbId(kind, opts.tmdbId);
-      // No answer: nothing is changed and nothing cached. Not searched by name: that could keep
-      // another title under the pinned id for good.
-      if (got.state === "unanswered") throw new Error(`TMDB does not answer (${got.reason}); "${opts.name}" is unchanged, try again later`);
-      await xtreamCache.set(cacheKey, got.state === "found" ? got.value : { _not_found: true });
-      await sleep(THROTTLE_MS);
+      // No answer: nothing is cached and no search by name (that could keep another title under
+      // the pinned id for good). A title already stored is left as it is; a new one is stored open.
+      if (got.state === "unanswered") unasked = got.reason;
+      else {
+        await xtreamCache.set(cacheKey, got.state === "found" ? got.value : { _not_found: true });
+        await sleep(THROTTLE_MS);
+      }
     }
   }
-  const resolved = await resolveMeta(kind, cacheKey, opts.name, opts.year || "", [], [], null, null);
-  // A title already in the catalog must not lose its poster, genres and ratings to portal data.
-  if (resolved.unanswered && (opts.tmdbId || (await ContentMeta.findByPk(opts.contentId, { attributes: ["id"] })))) {
+  if (unasked && existing) throw new Error(`TMDB does not answer (${unasked}); "${opts.name}" is unchanged, try again later`);
+  const noSearch = new AskState("library");
+  noSearch.stopped = !!unasked;
+  const resolved = await resolveMeta(kind, cacheKey, opts.name, opts.year || "", [], [], null, null, undefined, unasked ? noSearch : undefined);
+  // A matched title (or one pinned by the admin) must not lose its poster, genres and ratings to
+  // portal data; an unmatched one has nothing to lose, so without a key it is stored as before.
+  if (resolved.unanswered && existing && (existing.tmdbId || opts.tmdbId)) {
     throw new Error(`TMDB does not answer; "${opts.name}" is unchanged, try again later`);
   }
   await upsertContent(opts.contentId, opts.type, opts.name, resolved, LOCAL_CATEGORY);
@@ -1059,6 +1067,7 @@ async function fixYearMismatches(): Promise<void | false> {
     const cacheKey = kind === "movie" ? `tmdb_movie_${portalId}` : `tmdb_tv_${portalId}`;
     const item = portal.get(row.id);
     try {
+      const kept = await xtreamCache.get<any>(cacheKey);
       await xtreamCache.delete(cacheKey);
       const resolved = await resolveMeta(
         kind,
@@ -1072,7 +1081,7 @@ async function fixYearMismatches(): Promise<void | false> {
         undefined,
         ask,
       );
-      if (resolved.unanswered) { open++; continue; } // no answer: the title keeps the match it has
+      if (resolved.unanswered) { open++; if (kept !== undefined) await xtreamCache.set(cacheKey, kept); continue; } // no answer: the title keeps the match and the kept answer
       if (resolved.tmdbId) rematched++; else cleared++;
       await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
     } catch (e: any) {
@@ -1080,7 +1089,7 @@ async function fixYearMismatches(): Promise<void | false> {
     }
   }
   logger.info(`[MetaEnrich] year mismatches: ${suspect.length} found, ${suspect.length - wrong.length} kept (portal year agrees with TMDB), ${wrong.length} re-checked: ${rematched} matched the right entry, ${cleared} back to portal data`);
-  if (open || ask.stopped) return false;
+  if (ask.stopped) return false; // titles refused one by one do not repeat the step
 }
 
 /**
@@ -1695,6 +1704,8 @@ export async function retryUnmatched(): Promise<void | false> {
     const portalId = String(row.id).replace(/^(movie|series)_/, "");
     const cacheKey = kind === "movie" ? `tmdb_movie_${portalId}` : `tmdb_tv_${portalId}`;
     try {
+      // The kept answer goes only when a new one is there: put back when TMDB gives none.
+      const kept = await xtreamCache.get<any>(cacheKey);
       await xtreamCache.delete(cacheKey);
       const [genres, countries] = await Promise.all([
         ContentGenre.findAll({ where: { contentId: row.id }, attributes: ["value"], raw: true }),
@@ -1713,7 +1724,7 @@ export async function retryUnmatched(): Promise<void | false> {
         ask,
       );
       tried++;
-      if (resolved.unanswered) open++;
+      if (resolved.unanswered) { open++; if (kept !== undefined) await xtreamCache.set(cacheKey, kept); }
       if (resolved.tmdbId) {
         matched++;
         await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
@@ -1724,7 +1735,7 @@ export async function retryUnmatched(): Promise<void | false> {
     if (tried % 200 === 0 && tried > 0) logger.info(`[MetaEnrich] retry: ${tried} tried, ${matched} matched`);
   }
   logger.info(`[MetaEnrich] retry of unmatched titles done: ${tried} tried, ${matched} newly matched (of ${rows.length} unmatched)`);
-  if (open || ask.stopped) return false;
+  if (ask.stopped) return false; // titles refused one by one do not repeat the step
 }
 
 /**
@@ -1758,6 +1769,7 @@ async function recleanChannelNames(): Promise<void | false> {
     const portalId = String(row.id).replace(/^(movie|series)_/, "");
     const cacheKey = kind === "movie" ? `tmdb_movie_${portalId}` : `tmdb_tv_${portalId}`;
     try {
+      const kept = await xtreamCache.get<any>(cacheKey);
       await xtreamCache.delete(cacheKey);
       const [genres, countries] = await Promise.all([
         ContentGenre.findAll({ where: { contentId: row.id }, attributes: ["value"], raw: true }),
@@ -1772,7 +1784,13 @@ async function recleanChannelNames(): Promise<void | false> {
         undefined,
         ask,
       );
-      if (resolved.unanswered) open++;
+      if (resolved.unanswered) {
+        // No answer: only the cleaned name and group change; description, poster and the kept answer stay.
+        open++;
+        if (kept !== undefined) await xtreamCache.set(cacheKey, kept);
+        await ContentMeta.update({ trimmedName: trimmed, groupKey: groupKeyFor(row.type, row.name, row.year, null, row.portalCategoryId) }, { where: { id: row.id } });
+        continue;
+      }
       if (resolved.tmdbId) matched++;
       // Also rewrites trimmedName and groupKey from the new cleaning.
       await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
@@ -1781,7 +1799,7 @@ async function recleanChannelNames(): Promise<void | false> {
     }
   }
   logger.info(`[MetaEnrich] names re-cleaned: ${recleaned} rows, ${matched} channel titles newly matched on TMDB`);
-  if (open || ask.stopped) return false;
+  if (ask.stopped) return false; // titles refused one by one do not repeat the step
 }
 
 export async function enrichContentMeta(options: { includeBackdropBackfill?: boolean } = {}): Promise<void> {

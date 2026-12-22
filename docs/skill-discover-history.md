@@ -14,3 +14,8 @@ exists (no name search under a pinned id, no loss of poster/genres/ratings). Fix
 re-clean) return false when titles stayed open and are not marked done; the IMDb retry cursor stops at the last row asked.
 Tests added in test/tmdb-no-answer.test.ts; imdb-match, fix-match, rematch-stale pass; tsc clean. IMDb-retry cursor not
 covered by a test (needs the IMDb index).
+
+2026-12-22, second review: fix-up steps report "not finished" only when the pass was stopped (a title TMDB always refuses
+no longer repeats the step); retry/re-clean/year fix restore the kept answer and re-clean no longer blanks descriptions on no
+answer. enrichLocalTitle stores a new pinned title open (no name search) instead of throwing; an existing matched/pinned
+title still throws. Tests changed/added in test/tmdb-no-answer.test.ts (incl. no key at all).

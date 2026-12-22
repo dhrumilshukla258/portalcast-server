@@ -154,9 +154,16 @@ test("a title TMDB always refuses does not stop the pass: when TMDB answers at a
   for (const r of refused) assert.equal(((await ContentMeta.findByPk(`movie_${r.stream_id}`, { raw: true })) as any).enrichedAt, null, "a refused one stays open");
 });
 
-test("a fix-up step that left titles open reports false (not marked done)", async () => {
+test("a fix-up step reports false only when the pass was stopped; kept answers stay when there is no new one", async () => {
+  mode = "refuse";
+  await xtreamCache.set("tmdb_movie_800", { _not_found: true });
+  await ContentMeta.upsert({ id: "movie_800", type: "movie", name: "Refused Unmatched 2001", portalCategoryId: "5", year: "", enrichedAt: new Date() } as any);
+  assert.equal(await retryUnmatched(), undefined, "one title refused does not repeat the step");
+  assert.deepEqual(await xtreamCache.get("tmdb_movie_800"), { _not_found: true }, "the kept answer is back");
+  await ContentMeta.destroy({ where: { id: "movie_800" } });
+  // TMDB away for every title: the pass stops, the step is not finished.
   mode = "down";
-  await ContentMeta.upsert({ id: "movie_800", type: "movie", name: "Zorblat Unmatched 2001", portalCategoryId: "5", year: "", enrichedAt: new Date() } as any);
+  for (let i = 0; i < 12; i++) await ContentMeta.upsert({ id: `movie_81${i}`, type: "movie", name: `Zorblat Unmatched ${i} 2001`, portalCategoryId: "5", year: "", enrichedAt: new Date() } as any);
   assert.equal(await retryUnmatched(), false);
   mode = "empty";
   assert.equal(await retryUnmatched(), undefined);
@@ -167,15 +174,15 @@ test("a local title: no answer changes nothing (pinned id or an existing row), a
   asked = 0;
   const id = "local_noanswer_1";
   const key = `tmdb_local_${id}_77`;
-  // Pinned, not in the catalog yet: error, no search by name, nothing stored.
-  await assert.rejects(enrichLocalTitle({ contentId: id, type: "movie", name: "Zorblat Home Movie", year: null, tmdbId: 77 }), /does not answer/);
+  // Pinned, not in the catalog yet: stored open from the basic data (listed), no search by name, nothing cached.
+  assert.equal(await enrichLocalTitle({ contentId: id, type: "movie", name: "Zorblat Home Movie", year: null, tmdbId: 77 }), undefined);
   assert.equal(asked, 1, "the pinned id only, no name search");
-  assert.equal(await ContentMeta.findByPk(id), null);
+  assert.equal(((await ContentMeta.findByPk(id, { raw: true })) as any).enrichedAt, null);
   assert.equal(await xtreamCache.get(key), undefined);
   mode = "ok";
   assert.equal(await enrichLocalTitle({ contentId: id, type: "movie", name: "Zorblat Home Movie", year: null, tmdbId: 77 }), 77);
   const before: any = await ContentMeta.findByPk(id, { raw: true });
-  assert.ok(before.enrichedAt && before.poster);
+  assert.ok(before.enrichedAt && before.poster, "asked again later: stored with TMDB data");
   // Matched title, TMDB away on a rescan: poster and match stay.
   mode = "429";
   await assert.rejects(enrichLocalTitle({ contentId: id, type: "movie", name: "Zorblat Home Movie", year: null }), /does not answer/);
@@ -192,4 +199,15 @@ test("a local title: no answer changes nothing (pinned id or an existing row), a
   assert.deepEqual(await xtreamCache.get("tmdb_local_local_noanswer_2_12"), { _not_found: true });
   assert.ok((await ContentMeta.findByPk("local_noanswer_2", { raw: true }) as any).enrichedAt);
   (axios as any).get = standIn;
+});
+
+test("without a TMDB key a new local title is listed as before (no error)", async () => {
+  await saveSetting("tmdbToken", "");
+  asked = 0;
+  assert.equal(await enrichLocalTitle({ contentId: "local_nokey_1", type: "movie", name: "Zorblat Jelly", year: null }), undefined);
+  assert.equal(await enrichLocalTitle({ contentId: "local_nokey_2", type: "movie", name: "Zorblat Jelly Two", year: null, tmdbId: 5 }), undefined);
+  assert.equal(asked, 0);
+  for (const n of [1, 2]) assert.equal(((await ContentMeta.findByPk(`local_nokey_${n}`, { raw: true })) as any).enrichedAt, null);
+  // Unmatched and stored: a rescan without a key does not fail.
+  assert.equal(await enrichLocalTitle({ contentId: "local_nokey_1", type: "movie", name: "Zorblat Jelly", year: null }), undefined);
 });
