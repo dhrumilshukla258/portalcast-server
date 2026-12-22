@@ -14,6 +14,8 @@ import { streamTokenFromRequest } from "@/services/StreamTokens";
 import { recordFromRequest } from "@/services/SecurityEvents";
 import { streamTracker } from "@/services/StreamTracker";
 import { clientIp } from "@/infra/clientIp";
+import { pathOf, placeOf } from "@/content/library/place";
+import { jellyfinRelayedType, rewrittenPlaylist, partSignature, isPlaylistPart } from "@/content/library/jellyfinParts";
 import { toVtt } from "@/content/subtitleText";
 import { logger } from "@/infra/logger";
 import { Readable } from "stream";
@@ -33,7 +35,6 @@ const MIME: Record<string, string> = {
 };
 const CHUNK = 1024 * 1024;
 
-/** The local file a token names, or null. */
 // A player asks for a file in hundreds of byte ranges a minute: the file row and its size
 // are kept for a few seconds instead of a database read and a NAS check per range.
 const RECENT_MS = 15_000;
@@ -46,6 +47,10 @@ function prune<T extends { at: number }>(m: Map<string, T>): void {
   for (const [k, v] of m) if (now - v.at > RECENT_MS) m.delete(k);
 }
 
+/**
+ * The local file a token names, or null. `abs` is the path to open, with every link followed; "" for a
+ * Jellyfin file, and for one that is gone or not inside its library's folders (content/library/place.ts).
+ */
 export async function fileForToken(resource: string | undefined): Promise<{ file: MediaFile; abs: string } | null> {
   const m = /^local:(\d+)$/.exec(resource ?? "");
   if (!m) return null;
@@ -54,7 +59,9 @@ export async function fileForToken(resource: string | undefined): Promise<{ file
   const file = await MediaFile.findByPk(Number(m[1]));
   if (!file || file.missingSince) return null;
   // A Jellyfin file has no path here: it is relayed from Jellyfin (relayJellyfin below).
-  const value = { file, abs: file.root === JELLYFIN_ROOT ? "" : path.join(file.root, file.relPath) };
+  const value = { file, abs: file.root === JELLYFIN_ROOT ? "" : pathOf(await placeOf(file, [file.relPath], `file ${file.id}`)) };
+  // Not one that is gone: its disk may be starting.
+  if (!value.abs && file.root !== JELLYFIN_ROOT) return value;
   prune(recentFiles);
   recentFiles.set(m[1], { at: Date.now(), value });
   return value;
@@ -114,30 +121,20 @@ async function relayJellyfin(request: any, h: any, jfPath: string, opts: { range
     if (res.status === 416) return h.response().code(416).header("Content-Range", res.headers.get("content-range") ?? "bytes */0");
     return h.response({ error: res.status === 404 ? "Jellyfin no longer has this file" : "Jellyfin could not send this file" }).code(res.status === 404 ? 404 : 502);
   }
+  const type = jellyfinRelayedType(res.headers.get("content-type") || opts.fallbackType);
+  if (!type) {
+    await res.body?.cancel().catch(() => {});
+    return h.response({ error: "Jellyfin could not send this file" }).code(502);
+  }
   const out = h.response(request.method === "head" || !res.body ? undefined : Readable.fromWeb(res.body as any)).code(res.status);
   for (const k of ["content-length", "content-range", "accept-ranges"]) {
     const v = res.headers.get(k);
     if (v) out.header(k, v);
   }
-  out.type(res.headers.get("content-type") || opts.fallbackType || "application/octet-stream");
+  out.type(type);
+  if (/^image\/svg/i.test(type)) out.header("Content-Security-Policy", svgHeaders["Content-Security-Policy"]);
   out.header("Cache-Control", opts.cache ?? "private, no-store").header("Access-Control-Allow-Origin", "*");
   return out;
-}
-
-/** Jellyfin's HLS playlist with every address in it pointing back here (`part?t=&p=`). */
-function rewritePlaylist(text: string, token: string): string {
-  const via = (uri: string) => `part?t=${encodeURIComponent(token)}&p=${encodeURIComponent(uri)}`;
-  return text.split(/\r?\n/).map((line) => {
-    const l = line.trim();
-    if (!l) return line;
-    if (l.startsWith("#")) return line.replace(/URI="([^"]+)"/g, (_m, u: string) => (isSafePart(u) ? `URI="${via(u)}"` : _m));
-    return isSafePart(l) ? via(l) : "#";
-  }).join("\n");
-}
-
-/** A path Jellyfin's playlists use, relative to /Videos/<id>/ ("main.m3u8?...", "hls1/main/0.ts?..."). */
-function isSafePart(p: string): boolean {
-  return /^[A-Za-z0-9._~-][A-Za-z0-9._~\/-]*(\?[A-Za-z0-9._~%=&+:,-]*)?$/.test(p) && !p.includes("..") && !p.includes("//");
 }
 
 const IMAGE_MIME: Record<string, string> = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp" };
@@ -161,9 +158,10 @@ export const localStreamRoutes: ServerRoute[] = [
       } catch {
         return h.response("Jellyfin is not reachable").code(502);
       }
-      if (!res.ok) return h.response("Jellyfin could not prepare this file").code(502);
+      const list = res.ok ? rewrittenPlaylist(await res.text(), String((request.query as any).t), ids) : null;
+      if (list === null) return h.response("Jellyfin could not prepare this file").code(502);
       streamTracker.touch("vod", clientIp(request), `local:${target.file.id}`, entry.userLabel, { kind: "movie", label: entry.label, category: entry.category });
-      return h.response(rewritePlaylist(await res.text(), String((request.query as any).t)))
+      return h.response(list)
         .type("application/vnd.apple.mpegurl").header("Cache-Control", "no-store");
     },
   },
@@ -175,8 +173,10 @@ export const localStreamRoutes: ServerRoute[] = [
       const target = entry ? await fileForToken(entry.resource) : null;
       const ids = target?.file.root === JELLYFIN_ROOT ? jellyfinIdsOf(target.file.relPath) : null;
       if (!entry || !target || !ids) return h.response("Invalid or expired link").code(403);
-      const part = String((request.query as any).p || "");
-      if (!isSafePart(part)) return h.response("Not found").code(404);
+      // Only what a playlist sent from here named for this link.
+      const { p, s } = request.query as { p?: unknown; s?: unknown };
+      const part = typeof p === "string" ? p : "";
+      if (!isPlaylistPart(part, ids) || s !== partSignature(String((request.query as any).t), part)) return h.response("Not found").code(404);
       const jfPath = `/Videos/${ids.itemId}/${part}`;
       if (/\.m3u8(\?|$)/.test(part)) {
         let res: Response;
@@ -185,8 +185,9 @@ export const localStreamRoutes: ServerRoute[] = [
         } catch {
           return h.response("Jellyfin is not reachable").code(502);
         }
-        if (!res.ok) return h.response("Jellyfin could not prepare this file").code(502);
-        return h.response(rewritePlaylist(await res.text(), String((request.query as any).t)))
+        const list = res.ok ? rewrittenPlaylist(await res.text(), String((request.query as any).t), ids, part) : null;
+        if (list === null) return h.response("Jellyfin could not prepare this file").code(502);
+        return h.response(list)
           .type("application/vnd.apple.mpegurl").header("Cache-Control", "no-store");
       }
       streamTracker.touch("vod", clientIp(request), `local:${target.file.id}`, entry.userLabel, { kind: "movie", label: entry.label, category: entry.category });
@@ -203,6 +204,7 @@ export const localStreamRoutes: ServerRoute[] = [
       if (!entry || !target) return h.response("Invalid or expired link").code(403);
       // The first time, the keyframes are read (can take a while on a big file): wait up to
       // 25 s, then ask the player to retry (it does, for a few minutes).
+      if (!target.abs) return h.response("This file cannot be prepared for the browser").code(415);
       const kf = await Promise.race([keyframesFor(target.file, target.abs), new Promise<"wait">((r) => setTimeout(() => r("wait"), 25_000))]);
       if (kf === "wait") return h.response("Preparing").code(503).header("Retry-After", "5");
       if (!kf) return h.response("This file cannot be prepared for the browser").code(415);
@@ -217,6 +219,7 @@ export const localStreamRoutes: ServerRoute[] = [
       const entry = streamTokenFromRequest(request);
       const target = entry ? await fileForToken(entry.resource) : null;
       if (!entry || !target) return h.response("Invalid or expired link").code(403);
+      if (!target.abs) return h.response("This file cannot be prepared for the browser").code(415);
       const kf = await keyframesFor(target.file, target.abs);
       const segs = kf ? segmentsFor(kf, target.file.duration ?? kf[kf.length - 1] + 6) : [];
       const seg = segs[Number((request.query as any).i)];
@@ -265,23 +268,22 @@ export const localStreamRoutes: ServerRoute[] = [
         if (!jfPath) return h.response("Not found").code(404);
         return relayJellyfin(request, h, jfPath, { cache: "public, max-age=31536000, immutable", fallbackType: "image/jpeg" });
       }
-      let file: string | null = null;
+      let file: string | null = null, named = "";
       if (id.startsWith("c")) {
         // Custom artwork chosen in the admin page (content/customArt.ts).
         file = await customArtPath(id.slice(1), kind);
       } else if (id.startsWith("f")) {
         // An episode still beside its video.
-        const mf = await MediaFile.findByPk(Number(id.slice(1)), { attributes: ["id", "root", "thumb"] });
-        if (mf?.thumb) file = path.join(mf.root, mf.thumb);
+        const mf = await MediaFile.findByPk(Number(id.slice(1)), { attributes: ["id", "libraryId", "root", "thumb"] });
+        if (mf?.thumb) { named = mf.thumb; file = pathOf(await placeOf(mf, [mf.thumb], `picture ${a}`)); }
       } else {
-        const item = await LocalItem.findByPk(Number(id), { attributes: ["id", "root", "relPath", "art"] });
+        const item = await LocalItem.findByPk(Number(id), { attributes: ["id", "libraryId", "root", "relPath", "art"] });
         const name = (item?.art as any)?.[kind];
-        if (item && name) file = path.join(item.root, item.relPath, name);
+        if (item && name) { named = String(name); file = pathOf(await placeOf(item, [item.relPath, name], `picture ${a}`)); }
       }
       if (!file) return h.response("Not found").code(404);
-      const name = file;
-      const type = IMAGE_MIME[path.extname(name).toLowerCase()];
-      if (!type || !(await fs.promises.access(file).then(() => true, () => false))) return h.response("Not found").code(404);
+      const type = IMAGE_MIME[path.extname(named || file).toLowerCase()];
+      if (!type) return h.response("Not found").code(404);
       // `w` (342, 780, 1280): a copy scaled to that width (content/library/artSizes.ts), else
       // the original. Not signed: it only picks a smaller copy of what the signature allows.
       if (scaleTo) {
@@ -299,7 +301,8 @@ export const localStreamRoutes: ServerRoute[] = [
       const entry = streamTokenFromRequest(request);
       const target = entry ? await fileForToken(entry.resource) : null;
       if (!entry || !target) {
-        if ((request.query as any)?.t && !request.app?.streamTokenKnown) recordFromRequest(request, "stream_token_invalid");
+        // A link that was made here is no guess, also when its file is gone.
+        if (!entry && (request.query as any)?.t && !request.app?.streamTokenKnown) recordFromRequest(request, "stream_token_invalid");
         return h.response({ error: "Invalid or expired link" }).code(403);
       }
       if (target.file.root === JELLYFIN_ROOT) {
@@ -309,9 +312,9 @@ export const localStreamRoutes: ServerRoute[] = [
         streamTracker.touch("vod", clientIp(request), `local:${target.file.id}`, entry.userLabel, { kind: "movie", label: entry.label, category: entry.category });
         return relayJellyfin(request, h, jfPath, { range: true, fallbackType: MIME["." + (target.file.container || "")] });
       }
-      const size = await fileSize(target.abs);
+      const size = target.abs ? await fileSize(target.abs) : null;
       if (size === null) return h.response({ error: "The file is not reachable (is the disk online?)" }).code(404);
-      const type = MIME[path.extname(target.abs).toLowerCase()] ?? "application/octet-stream";
+      const type = MIME[path.extname(target.file.relPath).toLowerCase()] ?? "application/octet-stream";
       streamTracker.touch("vod", clientIp(request), `local:${target.file.id}`, entry.userLabel, {
         kind: "movie", label: entry.label, category: entry.category,
       });
@@ -363,7 +366,8 @@ export const localStreamRoutes: ServerRoute[] = [
         if (!jfPath) return h.response("No such subtitle").code(404);
         return relayJellyfin(request, h, jfPath, { fallbackType: "text/vtt" });
       }
-      const subPath = path.join(target.file.root, side.relPath);
+      const subPath = pathOf(await placeOf(target.file, [side.relPath], `a subtitle of file ${target.file.id}`));
+      if (!subPath) return h.response("Subtitle not readable").code(404);
       if (side.format === "ass" || side.format === "ssa") {
         // Styled subtitles: FFmpeg turns them into plain WebVTT cues.
         const proc = spawn("ffmpeg", ["-v", "error", "-i", subPath, "-f", "webvtt", "pipe:1"]);

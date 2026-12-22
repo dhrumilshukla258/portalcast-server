@@ -348,19 +348,20 @@ export async function jellyfinAuthenticate(username: string, password: string, d
   return { userId: String(user.Id), name: String(user.Name || username), isAdmin: Boolean(user.Policy?.IsAdministrator), token: String(data.AccessToken) };
 }
 
-/** Whether a user's Jellyfin token still works (signed out in Jellyfin, or the user removed: no). */
-export async function jellyfinTokenWorks(token: string): Promise<boolean> {
+/** Whether a user's Jellyfin token still works (signed out in Jellyfin, or the user removed: no). Null: Jellyfin did not say. */
+export async function jellyfinTokenWorks(token: string): Promise<boolean | null> {
   const cfg = jellyfinConfig();
-  if (!cfg) return false;
+  if (!cfg) return null;
   try {
     const res = await transport(`${cfg.url}/Users/Me`, {
       redirect: "error", signal: AbortSignal.timeout(8_000),
       headers: { Authorization: `MediaBrowser Client="PortalCast", Device="PortalCast", DeviceId="portalcast-check", Version="1", Token="${token}"`, Accept: "application/json" },
     });
     await res.body?.cancel().catch(() => {});
-    return res.ok;
+    if (res.status === 401 || res.status === 403) return false;
+    return res.ok ? true : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

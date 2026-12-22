@@ -246,7 +246,7 @@ impl Library {
 }
 
 /// Equal, in a time that does not tell where they differ.
-fn is_same(a: &str, b: &str) -> bool {
+pub(crate) fn is_same(a: &str, b: &str) -> bool {
     let pairs = a.bytes().zip(b.bytes());
     a.len() == b.len() && pairs.fold(0, |all, (a, b)| all | (a ^ b)) == 0
 }

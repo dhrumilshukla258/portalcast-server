@@ -16,8 +16,9 @@
 //! key is in an answer, a header or a log line (the one exception: jellyfin_relay.rs `direct_link`).
 //!
 //! **A disk that sleeps or hangs** holds up only who asks for its files: each library folder has at most
-//! `DISK_TURNS` threads, and after it did not answer nobody waits for a place there for half a minute.
-//! Such a request is answered here too: in Node it would hold one of the four threads all files share.
+//! `DISK_TURNS` threads, all together `LIBRARY_THREADS`, and nothing waits in the pool itself. One that
+//! starts is waited for. While work on it is overdue, nobody waits for a place there. Such a request is
+//! answered here too: in Node it would hold one of the four threads all files share.
 //!
 //! **Memory.** A file goes out in pieces of `PIECE`, the next one read when the app has taken the one
 //! before. The connection holds one more at most, so a viewer costs about half a megabyte.
@@ -34,8 +35,8 @@ use crate::api::{self, Stamp};
 use crate::body::{Body, BoxError};
 use crate::hapi_bytes::{self, End, Made, Payload};
 use crate::jellyfin_relay::{
-    Ids, Jellyfin, Pass, ROOT, direct_link, first_sound, is_safe_part, needs_converting, no_range,
-    plays_sound, session_of, without_key,
+    Ids, Jellyfin, Link, Pass, ROOT, direct_link, first_sound, may_ask, needs_converting, no_range,
+    plays_sound, session_of,
 };
 use crate::play_link::{LocalPlay, values};
 use crate::secret::Secret;
@@ -59,7 +60,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -71,14 +72,15 @@ pub type Left = &'static str;
 const PIECE: u64 = 256 * 1024;
 /// Files open at once, a paused viewer's too. Node has no limit: past it a request is Node's.
 const FILES_MAX: usize = 512;
-/// Work at once on one library folder.
+/// Threads at work on one library folder, and on all of them together. With the 4 of image_cache.rs that
+/// is 12 of the 32 blocking threads (front.rs): however many disks hang, the others stay free.
 const DISK_TURNS: usize = 4;
-/// Finding and opening a file, or its next piece: a disk may have to start for it.
+const LIBRARY_THREADS: usize = 8;
+/// Finding and opening a file, or its next piece: a disk may have to start for it. As long again for a
+/// place before that.
 const DISK_WAIT: Duration = Duration::from_secs(30);
-/// The wait for a place before a file is opened.
-const TURN_WAIT: Duration = Duration::from_secs(10);
-/// After a disk did not answer: nobody waits for a place this long, or until it answers again.
-const STALLED_FOR: Duration = Duration::from_secs(30);
+/// How long a link waits for the look at its file. That goes on, and has started the disk.
+const LINK_WAIT: Duration = Duration::from_secs(5);
 /// Disks remembered: the folders set in Admin, and a few they were before.
 const DISKS_MAX: usize = 64;
 const SUBTITLE_MAX: u64 = 8 * 1024 * 1024;
@@ -418,102 +420,220 @@ fn is_plain(rel: &str) -> bool {
         })
 }
 
-/// The disks files are read from, one for each folder.
-#[derive(Default)]
-struct Disks(Mutex<HashMap<PathBuf, Arc<Disk>>>);
+/// Places for threads, and since when each is at work.
+struct Turns {
+    free: Arc<Semaphore>,
+    began: Mutex<Vec<Option<Instant>>>,
+}
+
+impl Turns {
+    fn new(places: usize) -> Arc<Turns> {
+        Arc::new(Turns {
+            free: Arc::new(Semaphore::new(places)),
+            began: Mutex::new(vec![None; places]),
+        })
+    }
+
+    fn began(&self) -> MutexGuard<'_, Vec<Option<Instant>>> {
+        self.began.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many threads have waited for a disk longer than it may take.
+    fn hung(&self, wait: Duration) -> usize {
+        let began = self.began();
+        let late = |at: &&Option<Instant>| at.is_some_and(|at| at.elapsed() >= wait);
+        began.iter().filter(late).count()
+    }
+
+    fn is_full_of_hung(&self, wait: Duration) -> bool {
+        self.hung(wait) == self.began().len()
+    }
+
+    fn is_idle(&self) -> bool {
+        self.free.available_permits() == self.began().len()
+    }
+}
+
+/// A thread's place in one of them, given back when its work ends.
+struct Working {
+    turns: Arc<Turns>,
+    at: Option<usize>,
+    _place: OwnedSemaphorePermit,
+}
+
+impl Working {
+    fn new(turns: Arc<Turns>, place: OwnedSemaphorePermit) -> Working {
+        let mut began = turns.began();
+        let at = began.iter().position(Option::is_none);
+        if let Some(at) = at {
+            began[at] = Some(Instant::now());
+        }
+        drop(began);
+        Working {
+            turns,
+            at,
+            _place: place,
+        }
+    }
+}
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        if let Some(at) = self.at {
+            self.turns.began()[at] = None;
+        }
+    }
+}
+
+/// The disks files are read from, one for each folder, and what they may take together.
+struct Disks {
+    all: Arc<Turns>,
+    disks: Mutex<HashMap<PathBuf, Arc<Disk>>>,
+    wait: Duration,
+}
 
 impl Disks {
+    fn new(wait: Duration) -> Disks {
+        Disks {
+            all: Turns::new(LIBRARY_THREADS),
+            disks: Mutex::default(),
+            wait,
+        }
+    }
+
     fn of(&self, folder: &Path) -> Arc<Disk> {
-        let mut disks = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut disks = self.disks.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(disk) = disks.get(folder) {
             return disk.clone();
         }
         if disks.len() >= DISKS_MAX {
             // One at work, or hanging, keeps its places.
-            disks.retain(|_, disk| Arc::strong_count(disk) > 1 || disk.is_busy());
+            disks.retain(|_, disk| Arc::strong_count(disk) > 1 || !disk.own.is_idle());
         }
-        let disk = Arc::new(Disk::new(DISK_WAIT));
+        let disk = Arc::new(Disk {
+            own: Turns::new(DISK_TURNS),
+            all: self.all.clone(),
+            wait: self.wait,
+        });
         disks.insert(folder.to_path_buf(), disk.clone());
         disk
     }
 }
 
 struct Disk {
-    turns: Arc<Semaphore>,
-    /// When it last did not answer; None once it did again.
-    stalled: Mutex<Option<Instant>>,
+    own: Arc<Turns>,
+    all: Arc<Turns>,
     wait: Duration,
 }
 
+/// A place in the folder's own turns and one in all of them.
+type Places = (OwnedSemaphorePermit, OwnedSemaphorePermit);
+
 impl Disk {
-    fn new(wait: Duration) -> Disk {
-        Disk {
-            turns: Arc::new(Semaphore::new(DISK_TURNS)),
-            stalled: Mutex::default(),
-            wait,
-        }
+    /// Whether work there has not come back in time, and is still out.
+    fn is_silent(&self) -> bool {
+        self.own.hung(self.wait) > 0
     }
 
-    fn is_busy(&self) -> bool {
-        self.turns.available_permits() < DISK_TURNS
+    async fn places(&self) -> Option<Places> {
+        let own = self.own.free.clone().acquire_owned().await.ok()?;
+        let all = self.all.free.clone().acquire_owned().await.ok()?;
+        Some((own, all))
     }
 
-    fn is_stalled(&self) -> bool {
-        let stalled = self.stalled.lock().unwrap_or_else(PoisonError::into_inner);
-        stalled.is_some_and(|at| at.elapsed() < STALLED_FOR)
-    }
-
-    fn set_stalled(&self, is_stalled: bool) {
-        if is_stalled && !self.is_stalled() {
-            crate::front::log(json!({ "event": "library_disk_silent" }));
-        }
-        let mut stalled = self.stalled.lock().unwrap_or_else(PoisonError::into_inner);
-        *stalled = is_stalled.then(Instant::now);
-    }
-
-    /// Runs `work` on a blocking thread. None: the disk does not answer, or is known not to and has no
-    /// place free.
+    /// Runs `work` on a blocking thread. None: the disk does not answer. A disk that starts gets its
+    /// time: a place is waited for as long as the work itself may take. Only where work is known to hang,
+    /// or hangs on every thread there is, nobody waits.
     async fn run<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-        let turn = if self.is_stalled() {
-            self.turns.clone().try_acquire_owned().ok()?
+        let is_hopeless = self.is_silent() || self.all.is_full_of_hung(self.wait);
+        let patience = if is_hopeless {
+            Duration::ZERO
         } else {
-            self.turn(TURN_WAIT.min(self.wait)).await?
+            self.wait
         };
-        self.with_turn(turn, work).await
+        self.run_within(patience, work).await
     }
 
-    async fn turn(&self, patience: Duration) -> Option<OwnedSemaphorePermit> {
-        match timeout(patience, self.turns.clone().acquire_owned()).await {
-            Ok(turn) => turn.ok(),
-            Err(_) => {
-                self.set_stalled(true);
-                None
-            }
-        }
-    }
-
-    /// None: the disk does not answer. The thread goes on alone then and keeps its place, so a hung
-    /// mount never holds more than DISK_TURNS.
-    async fn with_turn<T: Send + 'static>(
+    /// The thread goes on alone when it is not waited for any more, and keeps its places.
+    async fn run_within<T: Send + 'static>(
         &self,
-        turn: OwnedSemaphorePermit,
+        patience: Duration,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Option<T> {
-        let ran = tokio::task::spawn_blocking(move || {
-            let _turn = turn;
-            work()
-        });
-        let done = timeout(self.wait, ran).await;
-        self.set_stalled(done.is_err());
+        let places = timeout(patience, self.places()).await.ok()??;
+        let done = timeout(self.wait, self.begin(places, work)).await;
+        if done.is_err() {
+            crate::front::log(json!({ "event": "library_disk_silent" }));
+        }
         done.ok()?.ok()
+    }
+
+    /// Only with places in hand, so that nothing ever waits in the pool all share.
+    fn begin<T: Send + 'static>(
+        &self,
+        (own, all): Places,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> tokio::task::JoinHandle<T> {
+        let (own_turns, all_turns) = (self.own.clone(), self.all.clone());
+        tokio::task::spawn_blocking(move || {
+            let _own = Working::new(own_turns, own);
+            let _all = Working::new(all_turns, all);
+            work()
+        })
+    }
+}
+
+/// An open file of the library. It is closed on a thread of its disk too: closing may wait as well.
+struct Handle {
+    file: Option<File>,
+    disk: Arc<Disk>,
+    /// Its place among the files open at once.
+    place: Option<OwnedSemaphorePermit>,
+}
+
+impl Handle {
+    fn get(&mut self) -> std::io::Result<&mut File> {
+        let closed = || std::io::Error::from(std::io::ErrorKind::NotFound);
+        self.file.as_mut().ok_or_else(closed)
+    }
+
+    /// For work that is on such a thread already.
+    fn close(mut self) {
+        self.file = None;
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        let (Some(file), Ok(runtime)) = (self.file.take(), tokio::runtime::Handle::try_current())
+        else {
+            return;
+        };
+        let (disk, place) = (self.disk.clone(), self.place.take());
+        runtime.spawn(async move {
+            // However long it takes: nobody waits for this.
+            if let Some(places) = disk.places().await {
+                disk.begin(places, move || {
+                    drop(file);
+                    drop(place);
+                });
+            }
+        });
     }
 }
 
 /// A file that may be sent.
 pub(crate) struct OpenFile {
-    disk: Arc<Disk>,
-    file: File,
+    handle: Handle,
     pub length: u64,
+}
+
+/// What became of a file that was looked for.
+enum Looked {
+    File(OpenFile),
+    /// Not there, or its disk does not answer.
+    Gone,
+    Refused,
 }
 
 impl Library {
@@ -525,7 +645,7 @@ impl Library {
         Arc::new(Library {
             database,
             conn: Mutex::default(),
-            disks: Disks::default(),
+            disks: Disks::new(DISK_WAIT),
             files: Arc::new(Semaphore::new(FILES_MAX)),
             jellyfin,
             logins: Mutex::default(),
@@ -559,47 +679,72 @@ impl Library {
     /// Opens a file by the rules. None: it is gone, may not be sent, or its disk does not answer.
     /// `what`: its id, for the log.
     pub(crate) async fn open(&self, place: Option<Place>, what: &str) -> Option<OpenFile> {
+        match self.look(place, what).await {
+            Looked::File(file) => Some(file),
+            Looked::Gone | Looked::Refused => None,
+        }
+    }
+
+    async fn look(&self, place: Option<Place>, what: &str) -> Looked {
         let refused = || {
             crate::front::log(json!({ "event": "library_path_refused", "of": what }));
         };
         let Some(place) = place else {
             refused();
-            return None;
+            return Looked::Refused;
         };
         let disk = self.disks.of(&place.folder);
-        match disk.run(move || place.open(|| {})).await? {
-            Opened::File(file, length) => Some(OpenFile { disk, file, length }),
-            Opened::Gone => None,
-            Opened::Refused => {
-                refused();
-                None
+        let own = disk.clone();
+        let looked = disk.run(move || match place.open(|| {}) {
+            Opened::File(file, length) => {
+                let handle = Handle {
+                    file: Some(file),
+                    disk: own,
+                    place: None,
+                };
+                Looked::File(OpenFile { handle, length })
             }
+            Opened::Gone => Looked::Gone,
+            Opened::Refused => Looked::Refused,
+        });
+        let looked = looked.await.unwrap_or(Looked::Gone);
+        if matches!(looked, Looked::Refused) {
+            refused();
         }
+        looked
+    }
+
+    /// Whether a row may name its file, for a link to it. It is asked again when it is opened;
+    /// the look goes on when the link has gone out, so a sleeping disk is starting by then.
+    async fn is_refused(self: &Arc<Self>, place: Option<Place>, what: String) -> bool {
+        let me = self.clone();
+        let look =
+            tokio::spawn(async move { matches!(me.look(place, &what).await, Looked::Refused) });
+        matches!(timeout(LINK_WAIT, look).await, Ok(Ok(true)))
     }
 
     /// Whether the disk of a folder did not answer a moment ago.
     pub(crate) fn is_silent(&self, folder: &Path) -> bool {
-        self.disks.of(folder).is_stalled()
+        self.disks.of(folder).is_silent()
     }
 
     /// `length` bytes of the file from `from` on, read as they are sent; `broken`: told when they could
     /// not be read to the end.
     pub(crate) fn send(
         &self,
-        file: OpenFile,
+        mut file: OpenFile,
         from: u64,
         length: u64,
         broken: impl FnOnce(std::io::ErrorKind) + Send + 'static,
     ) -> Result<Body, Left> {
         let place = self.files.clone().try_acquire_owned().map_err(|_| "busy")?;
+        file.handle.place = Some(place);
         let body = Pieces {
-            disk: file.disk,
-            file: Some(file.file),
+            handle: Some(file.handle),
             next: None,
             at: from,
             left: length,
             broken: Some(Box::new(broken)),
-            _place: place,
         };
         Ok(body.boxed_unsync())
     }
@@ -658,13 +803,11 @@ impl Library {
             if route == Route::Fallback {
                 return Err("ffmpeg");
             }
-            // As Node: on this one route a link to nothing counts like a guessed one.
-            let event = match route {
-                Route::Stream => refused(&Found::Unknown),
-                _ => None,
-            };
-            let response = no_link(ctx, route).await?;
-            return Ok(Answered { response, event });
+            // A link that was made here is no guess, also when its file is gone.
+            return Ok(Answered {
+                response: no_link(ctx, route).await?,
+                event: None,
+            });
         };
         let ids = Ids::of(&file.rel).filter(|_| file.is_jellyfins());
         let response = match (route, ids) {
@@ -673,7 +816,13 @@ impl Library {
             (Route::Playlist, Some(ids)) => {
                 let token = token.hex();
                 let path = ids.playlist(&session_of(&token));
-                let (response, is_there) = self.jellyfin.playlist(ctx, &path, &token).await?;
+                let link = Link {
+                    ids: &ids,
+                    token: &token,
+                    secret: ctx.secret,
+                };
+                let sent = self.jellyfin.playlist(ctx, &path, "", &link);
+                let (response, is_there) = sent.await?;
                 if is_there {
                     touch(ctx, &entry, &file);
                 }
@@ -727,11 +876,11 @@ impl Library {
             Span::Part(from, to) => (from, to - from + 1),
         };
         let mut headers = HeaderMap::new();
+        // Not the `*` the handlers set: hapi puts the app's origin over it, or nothing when it sent none.
         for (name, value) in [
             (header::CONTENT_TYPE, video_kind(&extension(&file.rel))),
             (header::ACCEPT_RANGES, "bytes"),
             (header::CACHE_CONTROL, PRIVATE),
-            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
         ] {
             headers.insert(name, HeaderValue::from_static(value));
         }
@@ -808,10 +957,12 @@ impl Library {
         if open.length > SUBTITLE_MAX {
             return Err("large");
         }
-        let OpenFile { disk, file, .. } = open;
+        let mut handle = open.handle;
+        let disk = handle.disk.clone();
         let read = disk.run(move || {
             let mut bytes = Vec::new();
-            file.take(SUBTITLE_MAX).read_to_end(&mut bytes)?;
+            handle.get()?.take(SUBTITLE_MAX).read_to_end(&mut bytes)?;
+            handle.close();
             std::io::Result::Ok(to_vtt(&String::from_utf8_lossy(&bytes)))
         });
         let Some(Ok(vtt)) = read.await else {
@@ -822,12 +973,7 @@ impl Library {
             return text_answer(ctx, status, "Unsupported subtitle file").await;
         };
         let mut headers = HeaderMap::new();
-        for (name, value) in [
-            (header::CONTENT_TYPE, "text/vtt"),
-            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
-        ] {
-            headers.insert(name, HeaderValue::from_static(value));
-        }
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/vtt"));
         let made = Made {
             status: StatusCode::OK,
             fixed: false,
@@ -846,14 +992,20 @@ impl Library {
         ids: &Ids<'_>,
         token: &str,
     ) -> Result<Response<Body>, Left> {
-        let [part] = values(ctx.query, ["p"])?;
+        let [part, signature] = values(ctx.query, ["p", "s"])?;
         let part = part.unwrap_or_default();
-        if !is_safe_part(&part) {
+        let signature = signature.unwrap_or_default();
+        if !may_ask(&part, &signature, token, ids, ctx.secret) {
             return text_answer(ctx, StatusCode::NOT_FOUND, "Not found").await;
         }
-        let path = ids.part(&without_key(&part));
+        let path = ids.part(&part);
         if part.ends_with(".m3u8") || part.contains(".m3u8?") {
-            let (response, _) = self.jellyfin.playlist(ctx, &path, token).await?;
+            let link = Link {
+                ids,
+                token,
+                secret: ctx.secret,
+            };
+            let (response, _) = self.jellyfin.playlist(ctx, &path, &part, &link).await?;
             return Ok(response);
         }
         touch(ctx, entry, file);
@@ -898,12 +1050,21 @@ impl Library {
         let id = id.ok_or("odd_id")?;
         let answer =
             |status, json: Value| api::answer(&ctx.request, ctx.stamp, status, json.to_string());
+        let gone = || {
+            let json = json!({ "error": "This file is no longer in the library" });
+            answer(StatusCode::NOT_FOUND, json)
+        };
         let Some(file) = self.read(move |conn| Playable::of(conn, id)).await? else {
-            let gone = json!({ "error": "This file is no longer in the library" });
-            return Ok(answer(StatusCode::NOT_FOUND, gone));
+            return Ok(gone());
         };
         let is_web = asked.client == Some("web");
         let is_jellyfins = file.root == ROOT;
+        if !is_jellyfins {
+            let place = Place::of(&file.folders, &file.root, &[&file.rel]);
+            if self.is_refused(place, format!("file {id}")).await {
+                return Ok(gone());
+            }
+        }
         let ids = Ids::of(&file.rel).filter(|_| is_jellyfins && ctx.config.direct_streams);
         // Before a link is made: this may leave the request to Node.
         let login = match &ids {
@@ -969,7 +1130,11 @@ impl Library {
         let login = match opened.filter(|login| !login.is_empty()) {
             Some(login) => {
                 let works = self.jellyfin.login_works(ctx.config, ctx.facts, &login);
-                works.await?.then_some(login)
+                match works.await? {
+                    Some(works) => works.then_some(login),
+                    // Jellyfin is not there: that says nothing about the login, so it is asked again.
+                    None => return Ok(None),
+                }
             }
             None => None,
         };
@@ -1000,6 +1165,7 @@ struct Playable {
     item: i64,
     root: String,
     rel: String,
+    folders: Vec<String>,
     is_episode: bool,
     container: Option<String>,
     video: Option<String>,
@@ -1010,7 +1176,7 @@ struct Playable {
 
 impl Playable {
     fn of(conn: &Connection, id: i64) -> Result<Option<Playable>, Left> {
-        let sql = "SELECT itemId, root, relPath, episode, missingSince, container, videoCodec, audioTracks, probedAt, probeError FROM media_files WHERE id = ?1";
+        let sql = "SELECT itemId, root, relPath, episode, missingSince, container, videoCodec, audioTracks, probedAt, probeError, libraryId FROM media_files WHERE id = ?1";
         let Some(cells) = cells(conn, sql, id)? else {
             return Ok(None);
         };
@@ -1025,6 +1191,7 @@ impl Playable {
             sounds,
             probed,
             error,
+            library,
         ] = cells;
         if text(missing)?.is_some() {
             return Ok(None);
@@ -1033,6 +1200,7 @@ impl Playable {
             item: number(&item)?.ok_or("odd_value")?,
             root: text(root)?.ok_or("odd_value")?,
             rel: text(rel)?.ok_or("odd_value")?,
+            folders: folders_of(conn, &library)?,
             is_episode: episode != Sql::Null,
             container: text(container)?,
             video: text(video)?,
@@ -1248,34 +1416,38 @@ pub(crate) fn to_vtt(text: &str) -> Option<String> {
     Some(format!("WEBVTT\n\n{}", COMMA.replace_all(&text, "$1.$2")))
 }
 
-type Piece = std::io::Result<(File, Bytes)>;
+/// The file for the next piece (None: this was the last one), and the bytes.
+type Piece = std::io::Result<(Option<Handle>, Bytes)>;
 
 /// A part of a file, read as it is sent, one piece in memory at a time.
 struct Pieces {
-    disk: Arc<Disk>,
-    /// None while a piece is read.
-    file: Option<File>,
+    /// None while a piece is read, and at the end.
+    handle: Option<Handle>,
     next: Option<Pin<Box<dyn Future<Output = Piece> + Send>>>,
     at: u64,
     left: u64,
     broken: Option<Box<dyn FnOnce(std::io::ErrorKind) + Send>>,
-    _place: OwnedSemaphorePermit,
 }
 
-/// Waits for its place even while the disk is known to be slow: the answer has begun.
-async fn read_piece(disk: Arc<Disk>, mut file: File, at: u64, length: u64) -> Piece {
-    let late = || std::io::Error::from(std::io::ErrorKind::TimedOut);
-    let turn = disk.turn(disk.wait).await.ok_or_else(late)?;
-    let read = disk.with_turn(turn, move || {
+/// Waits for its place even where work is overdue: the answer has begun.
+async fn read_piece(mut handle: Handle, at: u64, length: u64, is_last: bool) -> Piece {
+    let disk = handle.disk.clone();
+    let read = disk.run_within(disk.wait, move || {
+        let file = handle.get()?;
         file.seek(SeekFrom::Start(at))?;
         let mut bytes = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
-        (&mut file).take(length).read_to_end(&mut bytes)?;
+        file.take(length).read_to_end(&mut bytes)?;
         if bytes.len() as u64 != length {
             return Err(std::io::ErrorKind::UnexpectedEof.into());
         }
-        Piece::Ok((file, Bytes::from(bytes)))
+        if is_last {
+            handle.close();
+            return Ok((None, Bytes::from(bytes)));
+        }
+        Piece::Ok((Some(handle), Bytes::from(bytes)))
     });
-    read.await.unwrap_or_else(|| Err(late()))
+    let late = || Err(std::io::ErrorKind::TimedOut.into());
+    read.await.unwrap_or_else(late)
 }
 
 impl hyper::body::Body for Pieces {
@@ -1288,10 +1460,11 @@ impl hyper::body::Body for Pieces {
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         let me = self.get_mut();
         if me.next.is_none() {
-            let Some(file) = me.file.take().filter(|_| me.left > 0) else {
+            let Some(handle) = me.handle.take().filter(|_| me.left > 0) else {
                 return Poll::Ready(None);
             };
-            let piece = read_piece(me.disk.clone(), file, me.at, me.left.min(PIECE));
+            let length = me.left.min(PIECE);
+            let piece = read_piece(handle, me.at, length, length == me.left);
             me.next = Some(Box::pin(piece));
         }
         let Some(next) = &mut me.next else {
@@ -1300,10 +1473,10 @@ impl hyper::body::Body for Pieces {
         let read = std::task::ready!(next.as_mut().poll(cx));
         me.next = None;
         Poll::Ready(Some(match read {
-            Ok((file, bytes)) => {
+            Ok((handle, bytes)) => {
                 me.at += bytes.len() as u64;
                 me.left -= bytes.len() as u64;
-                me.file = Some(file);
+                me.handle = handle;
                 Ok(Frame::data(bytes))
             }
             // All that is left is to break the answer off.

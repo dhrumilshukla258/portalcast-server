@@ -292,18 +292,46 @@ fn wanted(case: &Value, by_name: &HashMap<&str, &Value>) -> (Value, Value) {
         answer["length"] = n.into();
         answer["sha1"] = sha1(&pattern(0, n)).into();
     }
-    if let Some(text) = rust["text"].as_str() {
-        answer["text"] = text.into();
-        answer["headers"]["content-length"] = text
-            .replace("TOKEN", &"0".repeat(32))
-            .len()
-            .to_string()
-            .into();
-    }
-    for (name, value) in rust["headers"].as_object().into_iter().flatten() {
-        answer["headers"][name] = value.clone();
-    }
     (answer, from["touches"].clone())
+}
+
+/// The query of a request with a stream token.
+fn token_query(case: &Value, token: &str, secret: &Secret) -> Option<String> {
+    let id = match case["how"].as_str() {
+        Some("none") => return None,
+        Some("twice") => return Some(format!("t={token}&t={token}")),
+        Some("unknown") => "f".repeat(32),
+        _ => token.to_string(),
+    };
+    let mut query = format!("t={id}");
+    if let Some(part) = case["p"].as_str() {
+        let encoded: String = url::form_urlencoded::byte_serialize(part.as_bytes()).collect();
+        query += &format!("&p={encoded}");
+        let of = case["sign"].as_str().unwrap_or(part);
+        if of != "none" {
+            query += &format!("&s={}", secret.jellyfin_part_signature(token, of));
+        }
+    }
+    Some(query + case["more"].as_str().unwrap_or(""))
+}
+
+/// The signatures in a playlist's addresses written SIGN; a wrong one stays.
+fn unsigned(text: &str, token: &str, secret: &Secret) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("&p=") {
+        let part = &rest[at + 3..];
+        let end = part.find("&s=").expect("a signed part");
+        let decoded = crate::catalog_route::decoded(&part[..end]).unwrap();
+        let signed = secret.jellyfin_part_signature(token, &decoded);
+        out += &rest[..at + 3 + end + 3];
+        rest = &part[end + 3..];
+        if let Some(after) = rest.strip_prefix(&*signed) {
+            out += "SIGN";
+            rest = after;
+        }
+    }
+    out + rest
 }
 
 /// What Node is to be told about one case, in the end.
@@ -333,6 +361,16 @@ async fn the_library_is_sent_as_node_sends_it() {
     };
     let facts = facts();
     let mut tellers = Vec::new();
+    // Every mismatch, told together at the end.
+    let mut wrong: Vec<String> = Vec::new();
+    macro_rules! same {
+        ($got:expr, $want:expr, $what:expr) => {{
+            let (got, want) = (json!($got), json!($want));
+            if got != want {
+                wrong.push(format!("{}: got {got}, wanted {want}", $what));
+            }
+        }};
+    }
     let (mut answered, mut left) = (0, 0);
     for case in cases {
         let name = case["name"].as_str().unwrap();
@@ -388,19 +426,11 @@ async fn the_library_is_sent_as_node_sends_it() {
             let query = if case["a"].is_string() {
                 Some(picture_query(case, &secret))
             } else {
-                let made = token_of(case, &tokens);
-                *stub.session.lock().unwrap() = session_of(&made.hex());
-                token = Some(made.hex());
-                let id = match case["how"].as_str() {
-                    Some("unknown") => "f".repeat(32),
-                    _ => made.hex(),
-                };
-                let more = case["more"].as_str().unwrap_or("");
-                match case["how"].as_str() {
-                    Some("none") => None,
-                    Some("twice") => Some(format!("t={id}&t={id}")),
-                    _ => Some(format!("t={id}{more}")),
-                }
+                let made = token_of(case, &tokens).hex();
+                *stub.session.lock().unwrap() = session_of(&made);
+                let query = token_query(case, &made, &secret);
+                token = Some(made);
+                query
             };
             let path = case["path"].as_str().unwrap_or(PICTURE);
             assert!(is_asked(&method, path), "{name}");
@@ -423,17 +453,23 @@ async fn the_library_is_sent_as_node_sends_it() {
         };
 
         let got = match (got, case["left"].as_str()) {
-            (Err(why), Some(left_for)) => {
-                assert_eq!(why, left_for, "{name}");
+            (Err(why), left_for) => {
+                same!(why, left_for, format!("{name}: left to Node"));
                 left += 1;
                 continue;
             }
-            (Err(why), None) => panic!("{name}: left to Node, {why}"),
-            (Ok(_), Some(_)) => panic!("{name}: not left to Node"),
+            (Ok(_), Some(_)) => {
+                wrong.push(format!("{name}: not left to Node"));
+                continue;
+            }
             (Ok(got), None) => got,
         };
         let (want, touches) = wanted(case, &by_name);
-        assert_eq!(want["status"], got.response.status().as_u16(), "{name}");
+        same!(
+            got.response.status().as_u16(),
+            want["status"],
+            format!("{name}: the status")
+        );
         let mut headers: BTreeMap<String, String> = got
             .response
             .headers()
@@ -443,16 +479,20 @@ async fn the_library_is_sent_as_node_sends_it() {
         if headers.contains_key("content-encoding") {
             headers.remove("content-length"); // hapi sends these in chunks
         }
-        assert_eq!(
-            headers.remove("x-iptv").is_some(),
-            want["stamped"],
-            "{name}"
-        );
-        assert_eq!(headers, words(&want["headers"]), "{name}");
+        let stamped = headers.remove("x-iptv").is_some();
+        same!(stamped, want["stamped"], format!("{name}: the stamp"));
+        let wanted_headers = words(&want["headers"]);
+        for key in headers.keys().chain(wanted_headers.keys()) {
+            let (got, want) = (headers.get(key), wanted_headers.get(key));
+            if got != want {
+                wrong.push(format!("{name}: {key}: got {got:?}, wanted {want:?}"));
+            }
+        }
         let event = got
             .event
             .map(|e| json!([{ "kind": e.kind, "path": e.path, "detail": e.detail }]));
-        assert_eq!(event.unwrap_or_default(), case["events"], "{name}");
+        let event = event.unwrap_or_default();
+        same!(event, case["events"], format!("{name}: the event"));
 
         let (mut bytes, mut whole) = (Vec::new(), true);
         let mut body = got.response.into_body();
@@ -480,7 +520,7 @@ async fn the_library_is_sent_as_node_sends_it() {
             unpack.read_to_end(&mut out).unwrap();
             bytes = out;
         }
-        assert_eq!(whole, want["whole"], "{name}: whole");
+        same!(whole, want["whole"], format!("{name}: whole"));
         if let Some(text) = want["text"].as_str() {
             let mut got = String::from_utf8(bytes).unwrap().replace(login, "LOGIN");
             let from = got.find("?t=").or_else(|| got.find("&t="));
@@ -488,14 +528,14 @@ async fn the_library_is_sent_as_node_sends_it() {
                 token = got.get(from + 3..from + 35).map(String::from);
             }
             if let Some(token) = &token {
-                got = got
+                got = unsigned(&got, token, &secret)
                     .replace(token, "TOKEN")
                     .replace(&session_of(token), "SESSION");
             }
-            assert_eq!(got, text, "{name}");
+            same!(got, text, format!("{name}: the text"));
         } else {
-            assert_eq!(want["length"], bytes.len(), "{name}");
-            assert_eq!(want["sha1"], sha1(&bytes), "{name}");
+            same!(bytes.len(), want["length"], format!("{name}: the length"));
+            same!(sha1(&bytes), want["sha1"], format!("{name}: the bytes"));
         }
 
         if case["minted"].is_object() {
@@ -518,7 +558,7 @@ async fn the_library_is_sent_as_node_sends_it() {
             if let Some(label) = &meta.label {
                 made["label"] = (**label).into();
             }
-            assert_eq!(made, case["minted"], "{name}");
+            same!(made, case["minted"], format!("{name}: the token"));
         }
 
         let asked = std::mem::take(&mut *stub.asked.lock().unwrap());
@@ -535,7 +575,7 @@ async fn the_library_is_sent_as_node_sends_it() {
             })
             .collect();
         let wanted = case["asked"].as_array().cloned().unwrap_or_default();
-        assert_eq!(asked, wanted, "{name}: what Jellyfin was asked");
+        same!(asked, wanted, format!("{name}: what Jellyfin was asked"));
 
         let lines = lines_of(&access_log).await;
         if case["link"].is_null() {
@@ -566,9 +606,21 @@ async fn the_library_is_sent_as_node_sends_it() {
                 "kind": t["meta"]["kind"], "label": t["meta"]["label"], "category": t["meta"]["category"],
             })
         });
-        assert_eq!(Value::from_iter(seen), told.touches, "{name}: touches");
+        let seen = Value::from_iter(seen);
+        same!(seen, told.touches, format!("{name}: touches"));
         told.teller.abort();
     }
+    for sign in all["signs"].as_array().unwrap() {
+        let of = |i: usize| sign[i].as_str().unwrap();
+        let signed = secret.jellyfin_part_signature(of(0), of(1));
+        same!(signed, sign[2], "a signature");
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
     assert!(
         answered >= 280 && left == 28,
         "{answered} answered, {left} left"
@@ -669,44 +721,216 @@ fn a_link_put_in_its_place_is_not_followed_out() {
     assert!(matches!(here.open(|| {}), Opened::Refused));
 }
 
-#[tokio::test]
-async fn a_disk_that_hangs_holds_up_nobody_else() {
-    let hung = Arc::new(Disk::new(Duration::from_millis(80)));
-    let (release, wait) = std::sync::mpsc::channel::<()>();
-    let wait = Arc::new(Mutex::new(wait));
-    let mut asks = tokio::task::JoinSet::new();
-    let started = Instant::now();
-    for _ in 0..50 {
-        let (hung, wait) = (hung.clone(), wait.clone());
-        asks.spawn(async move {
-            let hangs = move || {
-                let _ = wait.lock().unwrap_or_else(PoisonError::into_inner).recv();
-            };
-            assert!(hung.run(hangs).await.is_none());
-        });
+/// Holds threads up, as a disk that does not answer does, until it is opened.
+#[derive(Default)]
+struct Gate {
+    is_open: Mutex<bool>,
+    changed: std::sync::Condvar,
+    inside: std::sync::atomic::AtomicUsize,
+}
+
+impl Gate {
+    fn pass(&self) {
+        use std::sync::atomic::Ordering;
+        self.inside.fetch_add(1, Ordering::SeqCst);
+        let is_open = self.is_open.lock().unwrap();
+        drop(
+            self.changed
+                .wait_while(is_open, |is_open| !*is_open)
+                .unwrap(),
+        );
+        self.inside.fetch_sub(1, Ordering::SeqCst);
     }
-    // Meanwhile another disk answers.
-    let other = Disk::new(DISK_WAIT);
-    assert_eq!(other.run(|| 7).await, Some(7));
-    while let Some(asked) = asks.join_next().await {
-        asked.unwrap();
+
+    fn open(&self) {
+        *self.is_open.lock().unwrap() = true;
+        self.changed.notify_all();
     }
-    assert!(started.elapsed() < Duration::from_secs(10));
-    assert_eq!(hung.turns.available_permits(), 0, "four threads, no more");
-    // Now that it is known, nobody waits at all.
-    let asked = Instant::now();
-    assert!(hung.run(|| ()).await.is_none());
-    assert!(asked.elapsed() < Duration::from_millis(50));
-    // It comes back: the threads end, and the next one is served at once.
-    drop(release);
-    for _ in 0..500 {
-        if hung.turns.available_permits() == DISK_TURNS {
-            break;
+
+    fn inside(&self) -> usize {
+        self.inside.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+async fn until(what: &str, is_so: impl Fn() -> bool) {
+    for _ in 0..1000 {
+        if is_so() {
+            return;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
+    panic!("not after 5 s: {what}");
+}
+
+/// With one thread more in the pool than the library may have.
+#[test]
+fn disks_that_hang_leave_the_other_threads_free() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(LIBRARY_THREADS + 1)
+        .enable_all()
+        .build();
+    runtime.unwrap().block_on(all_disks_hang());
+}
+
+async fn all_disks_hang() {
+    let disks = Arc::new(Disks::new(Duration::from_millis(300)));
+    let gate: Arc<Gate> = Arc::default();
+    let mut asks = tokio::task::JoinSet::new();
+    for i in 0..60 {
+        let disk = disks.of(Path::new(&format!("/nas/{}", i % 5)));
+        let gate = gate.clone();
+        asks.spawn(async move { disk.run(move || gate.pass()).await });
+    }
+    while let Some(asked) = asks.join_next().await {
+        assert_eq!(asked.unwrap(), None);
+    }
+    assert_eq!(gate.inside(), LIBRARY_THREADS, "of all folders together");
+    until("it is known", || disks.all.is_full_of_hung(disks.wait)).await;
+    // Work that is no disk's still finds a thread; one more folder is told at once.
+    let other = tokio::task::spawn_blocking(|| 7);
+    assert_eq!(other.await.unwrap(), 7);
+    let asked = Instant::now();
+    let another = disks.of(Path::new("/nas/another"));
+    assert_eq!(another.run(|| 7).await, None);
+    assert!(asked.elapsed() < Duration::from_millis(200));
+    gate.open();
+    until("the threads end", || disks.all.is_idle()).await;
+    assert_eq!(another.run(|| 7).await, Some(7));
+}
+
+#[tokio::test]
+async fn a_folder_that_hangs_leaves_the_others_theirs() {
+    let disks = Disks::new(Duration::from_millis(300));
+    let gate: Arc<Gate> = Arc::default();
+    let (hung, well) = (disks.of(Path::new("/a")), disks.of(Path::new("/b")));
+    let asks = (0..DISK_TURNS).map(|_| {
+        let (hung, gate) = (hung.clone(), gate.clone());
+        tokio::spawn(async move { hung.run(move || gate.pass()).await })
+    });
+    for asked in asks.collect::<Vec<_>>() {
+        assert_eq!(asked.await.unwrap(), None);
+    }
+    until("it is known", || hung.is_silent()).await;
+    let asked = Instant::now();
+    assert_eq!(hung.run(|| 7).await, None);
+    assert_eq!(well.run(|| 7).await, Some(7));
+    assert!(asked.elapsed() < Duration::from_millis(200));
+    gate.open();
+    until("it answers", || hung.own.is_idle()).await;
+    assert!(!hung.is_silent());
     assert_eq!(hung.run(|| 7).await, Some(7));
-    assert!(!hung.is_stalled());
+}
+
+/// Its first files take as long as it starts; whoever waits behind them gets theirs all the same.
+#[tokio::test]
+async fn a_disk_that_starts_is_waited_for() {
+    let disk = Disks::new(Duration::from_millis(1000)).of(Path::new("/a"));
+    let mut asks = tokio::task::JoinSet::new();
+    for _ in 0..DISK_TURNS * 2 {
+        let disk = disk.clone();
+        let starts = || std::thread::sleep(Duration::from_millis(600));
+        asks.spawn(async move { disk.run(starts).await });
+    }
+    while let Some(asked) = asks.join_next().await {
+        assert_eq!(asked.unwrap(), Some(()));
+    }
+}
+
+/// How often this process has the file open.
+#[cfg(target_os = "linux")]
+fn times_open(path: &Path) -> usize {
+    let open = std::fs::read_dir("/proc/self/fd").unwrap();
+    let open = open.filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok());
+    open.filter(|place| place == path).count()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_file_is_closed_by_a_thread_of_its_disk() {
+    let folder = TempFolder::new("local-close");
+    let here = std::fs::canonicalize(&folder.0).unwrap();
+    let film = here.join("film.mkv");
+    std::fs::write(&film, pattern(0, 3 * PIECE)).unwrap();
+    let library = library(&here, 1);
+    let open = library.open(Some(place(&here, "film.mkv")), "").await;
+    let length = 3 * PIECE;
+    let mut left = library.send(open.unwrap(), 0, length, |_| {}).unwrap();
+    left.frame().await.unwrap().unwrap();
+    let unused = library.open(Some(place(&here, "film.mkv")), "").await;
+    let gate: Arc<Gate> = Arc::default();
+    let disk = library.disks.of(&here);
+    let busy = (0..DISK_TURNS).map(|_| {
+        let (disk, gate) = (disk.clone(), gate.clone());
+        tokio::spawn(async move { disk.run(move || gate.pass()).await })
+    });
+    let busy: Vec<_> = busy.collect();
+    until("every place is taken", || gate.inside() == DISK_TURNS).await;
+    // The viewer leaves: nothing here waits for the disk, and the file keeps its place.
+    drop(left);
+    drop(unused);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(times_open(&film), 2);
+    assert_eq!(library.files.available_permits(), FILES_MAX - 1);
+    gate.open();
+    until("closed", || times_open(&film) == 0).await;
+    until("its place", || {
+        library.files.available_permits() == FILES_MAX
+    })
+    .await;
+    for busy in busy {
+        assert_eq!(busy.await.unwrap(), Some(()));
+    }
+}
+
+#[tokio::test]
+async fn a_jellyfin_that_is_away_is_no_bad_login() {
+    let all = recorded();
+    let folder = TempFolder::new("local-login");
+    build(&all, &folder.0);
+    let secret = Secret::from_value(all["sealedWith"].as_str().unwrap());
+    let (stub, port) = Stub::start().await;
+    *stub.session.lock().unwrap() = "no session".into();
+    let (facts, config) = (facts(), config(&Value::Null, &folder.0));
+    let (tokens, headers) = (StreamTokens::default(), HeaderMap::new());
+    let ctx = LinkCtx {
+        request: api::Asked {
+            method: &Method::GET,
+            headers: &headers,
+            secure: false,
+        },
+        stamp: None,
+        facts: &facts,
+        config: &config,
+        secret: &secret,
+        tokens: &tokens,
+        links_work: true,
+        viewer: "viewer@example.org",
+        user: 12,
+        origin: "http://tv.example.org",
+    };
+    let asked = LocalPlay {
+        id: "LF220",
+        title: None,
+        client: None,
+    };
+    let me = |status: u16| json!({ "/Users/Me": { "status": status } });
+    // The last page of each row is not asked for: what was said before it is remembered.
+    for said in [
+        [(503, false), (0, false), (200, true), (401, true)],
+        [(302, false), (500, false), (401, false), (200, false)],
+    ] {
+        let library = library(&folder.0, port);
+        for (status, is_direct) in said {
+            *stub.pages.lock().unwrap() = match status {
+                0 => json!({ "/Users/Me": { "frame": "none" } }),
+                status => me(status),
+            };
+            let response = library.play_link(&asked, &ctx).await.unwrap();
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let text = String::from_utf8(body.to_vec()).unwrap();
+            assert_eq!(text.contains(THERE), is_direct, "after {status}: {text}");
+        }
+    }
 }
 
 /// Node's answers to the same are in the recording (`changes`): it leaves the app waiting when the file
@@ -777,7 +1001,8 @@ async fn viewers_do_not_mix_and_give_their_places_back() {
     while let Some(viewer) = viewers.join_next().await {
         viewer.unwrap();
     }
-    assert_eq!(library.files.available_permits(), FILES_MAX);
+    let is_free = || library.files.available_permits() == FILES_MAX;
+    until("every place is free", is_free).await;
 }
 
 #[test]

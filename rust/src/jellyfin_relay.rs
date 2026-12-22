@@ -10,9 +10,10 @@
 //! - What is asked for is made of ids that are checked, below the item the stream token names.
 //! - The connection to Jellyfin closes when the app leaves, and nothing is collected but playlists.
 //!
-//! Better than Node on purpose (`rust` in the recording): a tag with an address that may not be asked
-//! for is left out, keys are taken out of a playlist's addresses, and what would open as a page of this
-//! server (HTML, or a drawing with scripts) does not.
+//! - An app may ask for a part only when a playlist sent from here named it for the same link: Jellyfin
+//!   converts to whatever an address says, and a viewer must not choose.
+//! - Keys are taken out of a playlist's addresses; a line with another address is left out. What would
+//!   open as a page of this server (HTML, or a drawing with scripts) does not, and JSON is no file.
 //!
 //! Left to Node: a Jellyfin whose TLS or HTTP this cannot speak (remembered for ten minutes), bodies in
 //! a coding, installs with an outbound proxy.
@@ -20,6 +21,7 @@
 use crate::body::Body;
 use crate::hapi_bytes::{self, Made, Payload};
 use crate::local_files::{Config, Ctx, Left, error, text_answer};
+use crate::secret::Secret;
 use crate::sniff_image::SVG_POLICY;
 use crate::upstream::{Ask, Facts, Failed, Got, Limits, Reach, Resolver, Upstream};
 use bytes::Bytes;
@@ -170,17 +172,36 @@ pub(crate) fn direct_link(
     })
 }
 
-/// isSafePart: an address in Jellyfin's playlists, relative to the item's own.
-pub(crate) fn is_safe_part(part: &str) -> bool {
+/// isPlaylistPart: whether this is an address Jellyfin's playlists use, relative to the item's own: the
+/// playlist of the converted file and its segments, a subtitle's playlist and its parts.
+fn is_playlist_part(part: &str, ids: &Ids<'_>) -> bool {
     static PART: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^[A-Za-z0-9._~-][A-Za-z0-9._~/-]*(\?[A-Za-z0-9._~%=&+:,-]*)?$")
-            .expect("part pattern")
+        Regex::new(
+            r"^(?:main\.m3u8|hls1/main/-?[0-9]{1,9}\.(?:ts|mp4)|([0-9A-Fa-f-]{32,36})/Subtitles/[0-9]{1,3}/(?:subtitles\.m3u8|[Ss]tream\.vtt))(?:\?[A-Za-z0-9._~%=&+:,-]*)?$",
+        )
+        .expect("part pattern")
     });
-    PART.is_match(part) && !part.contains("..") && !part.contains("//")
+    let plain = |id: &str| id.replace('-', "").to_ascii_lowercase();
+    PART.captures(part).is_some_and(|found| {
+        let source = found.get(1).map(|id| plain(id.as_str()));
+        !part.contains("..") && source.is_none_or(|id| id == plain(ids.source))
+    })
+}
+
+/// Whether an app may ask for this part: one a playlist sent from here named, for the same link.
+pub(crate) fn may_ask(
+    part: &str,
+    signature: &str,
+    token: &str,
+    ids: &Ids<'_>,
+    secret: &Secret,
+) -> bool {
+    let signed = secret.jellyfin_part_signature(token, part);
+    is_playlist_part(part, ids) && crate::local_images::is_same(&signed, signature)
 }
 
 /// The part without a key in its query: this server sends its own in a header.
-pub(crate) fn without_key(part: &str) -> String {
+fn without_key(part: &str) -> String {
     let Some((path, query)) = part.split_once('?') else {
         return part.to_string();
     };
@@ -212,11 +233,45 @@ fn encoded(text: &str) -> String {
     })
 }
 
-/// rewritePlaylist: every address leads back here (`part?t=&p=`).
-fn rewritten(text: &str, token: &str, server: &Server) -> String {
+/// rewrittenPlaylist: every address leads back here (`part?t=&p=&s=`), signed for this link: Jellyfin
+/// converts to whatever an address says, so an app gets only those Jellyfin named itself. None: it is
+/// no playlist. `from`: the part it was asked for as, which its addresses are relative to.
+fn rewritten(text: &str, from: &str, link: &Link<'_>, server: &Server) -> Option<String> {
     static URI: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"URI="([^"]+)""#).expect("address pattern"));
-    let via = |uri: &str| format!("part?t={token}&p={}", encoded(&without_key(uri)));
+        LazyLock::new(|| Regex::new(r#"URI="([^"]*)""#).expect("address pattern"));
+    if !crate::settings::js_trim(text).starts_with("#EXTM3U") {
+        return None;
+    }
+    let from = from.split('?').next().unwrap_or("");
+    let folder = from.rfind('/').map_or("", |at| &from[..=at]);
+    let via = |uri: &str| {
+        let part = without_key(&format!("{folder}{uri}"));
+        if !is_playlist_part(&part, link.ids) || server.is_in(&part) {
+            return None;
+        }
+        let token = link.token;
+        let signature = link.secret.jellyfin_part_signature(token, &part);
+        Some(format!("part?t={token}&p={}&s={signature}", encoded(&part)))
+    };
+    let tag_of = |line: &str| {
+        if server.is_in(&URI.replace_all(line, "")) {
+            return None;
+        }
+        let mut tag = String::new();
+        let mut at = 0;
+        for found in URI.captures_iter(line) {
+            let (whole, uri) = (found.get(0)?, found.get(1)?.as_str());
+            tag.push_str(&line[at..whole.start()]);
+            let address = if uri.is_empty() {
+                String::new()
+            } else {
+                via(uri)?
+            };
+            let _ = write!(tag, "URI=\"{address}\"");
+            at = whole.end();
+        }
+        Some(tag + &line[at..])
+    };
     let mut out = String::with_capacity(text.len() * 2);
     let mut lines = text.split('\n').peekable();
     while let Some(line) = lines.next() {
@@ -226,28 +281,27 @@ fn rewritten(text: &str, token: &str, server: &Server) -> String {
             _ => line,
         };
         let trimmed = crate::settings::js_trim(line);
-        if trimmed.is_empty() {
-            out.push_str(line);
+        let sent = if trimmed.is_empty() {
+            Some(line.to_string())
         } else if trimmed.starts_with('#') {
-            let is_safe = URI.captures_iter(line).all(|c| is_safe_part(&c[1]));
-            let tag = URI.replace_all(line, |c: &regex::Captures<'_>| {
-                format!("URI=\"{}\"", via(&c[1]))
-            });
-            out.push_str(if is_safe && !server.is_in(&tag) {
-                &tag
-            } else {
-                "#"
-            });
+            tag_of(line)
         } else {
-            let part = Some(trimmed).filter(|p| is_safe_part(p)).map(via);
-            let part = part.filter(|p| !server.is_in(p));
-            out.push_str(part.as_deref().unwrap_or("#"));
-        }
+            via(trimmed)
+        };
+        out.push_str(sent.as_deref().unwrap_or("#"));
         if !is_last {
             out.push('\n');
         }
     }
-    out
+    Some(out)
+}
+
+/// The link a playlist belongs to.
+pub(crate) struct Link<'a> {
+    pub ids: &'a Ids<'a>,
+    /// The app's stream token.
+    pub token: &'a str,
+    pub secret: &'a Secret,
 }
 
 /// Why there is no answer of Jellyfin's.
@@ -443,6 +497,9 @@ impl Jellyfin {
         let kind = kind.unwrap_or(pass.kind);
         match page_kind(kind) {
             Page::No => {}
+            Page::Message => {
+                return failed(StatusCode::BAD_GATEWAY, "Jellyfin could not send this file");
+            }
             Page::Drawing => {
                 let policy = HeaderValue::from_static(SVG_POLICY);
                 headers.insert(header::CONTENT_SECURITY_POLICY, policy);
@@ -459,10 +516,6 @@ impl Jellyfin {
             headers.insert(header::CONTENT_TYPE, kind);
         }
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(pass.cache));
-        headers.insert(
-            header::ACCESS_CONTROL_ALLOW_ORIGIN,
-            HeaderValue::from_static("*"),
-        );
         let made = Made {
             status: got.status,
             fixed: true,
@@ -476,13 +529,14 @@ impl Jellyfin {
         hapi_bytes::send(&ctx.request, ctx.stamp, made).await
     }
 
-    /// One of Jellyfin's playlists, with its addresses leading back here; `token`: the app's. Then
-    /// whether there is one.
+    /// One of Jellyfin's playlists, with its addresses leading back here, and whether there is one.
+    /// `part`: what it was asked for as ("" for the first).
     pub(crate) async fn playlist(
         &self,
         ctx: &Ctx<'_>,
         path: &str,
-        token: &str,
+        part: &str,
+        link: &Link<'_>,
     ) -> Result<(Response<Body>, bool), Left> {
         let server = Server::of(ctx.config);
         let read = async {
@@ -501,9 +555,10 @@ impl Jellyfin {
         let read = tokio::time::timeout(PLAYLIST_LIMIT, read).await;
         let read = read.unwrap_or_else(|_| Err(Lost::Unreachable("timed out: a playlist".into())));
         let failed = |message| text_answer(ctx, StatusCode::BAD_GATEWAY, message);
+        const NONE: &str = "Jellyfin could not prepare this file";
         let bytes = match read {
             Ok(Some(bytes)) => bytes,
-            Ok(None) => return Ok((failed("Jellyfin could not prepare this file").await?, false)),
+            Ok(None) => return Ok((failed(NONE).await?, false)),
             Err(Lost::Node(why)) => return Err(why),
             Err(Lost::Unreachable(why)) => {
                 ctx.access_log
@@ -514,6 +569,9 @@ impl Jellyfin {
         let text = String::from_utf8_lossy(&bytes);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let server = server.ok_or("odd_value")?;
+        let Some(text) = rewritten(text, part, link, &server) else {
+            return Ok((failed(NONE).await?, false));
+        };
         let mut headers = HeaderMap::new();
         headers.insert(
             header::CONTENT_TYPE,
@@ -524,36 +582,39 @@ impl Jellyfin {
             status: StatusCode::OK,
             fixed: false,
             headers,
-            payload: Payload::Bytes(rewritten(text, token, &server).into()),
+            payload: Payload::Bytes(text.into()),
         };
         let response = hapi_bytes::send(&ctx.request, ctx.stamp, made).await?;
         Ok((response, true))
     }
 
-    /// jellyfinTokenWorks: whether a viewer's own login is still good.
+    /// jellyfinTokenWorks: whether a viewer's own login is still good. Ok(None): Jellyfin did not say.
     pub(crate) async fn login_works(
         &self,
         config: &Config,
         facts: &Facts,
         login: &str,
-    ) -> Result<bool, Left> {
+    ) -> Result<Option<bool>, Left> {
         let Some(server) = Server::of(config) else {
-            return Ok(false);
+            return Ok(None);
         };
         let device = format!(
             r#"MediaBrowser Client="PortalCast", Device="PortalCast Server", DeviceId="portalcast-check", Version="1", Token="{login}""#
         );
         let Ok(mut device) = HeaderValue::from_str(&device) else {
-            return Ok(false);
+            return Ok(None);
         };
         device.set_sensitive(true);
         let mut headers = HeaderMap::new();
         headers.insert(header::AUTHORIZATION, device);
         let asked = self.open(Some(&server), facts, Method::GET, "/Users/Me", headers);
         match tokio::time::timeout(LOGIN_LIMIT, asked).await {
-            Ok(Ok(got)) => Ok(got.status.is_success()),
+            Ok(Ok(got)) => Ok(match got.status {
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Some(false),
+                status => status.is_success().then_some(true),
+            }),
             Ok(Err(Lost::Node(why))) => Err(why),
-            Ok(Err(Lost::Unreachable(_))) | Err(_) => Ok(false),
+            Ok(Err(Lost::Unreachable(_))) | Err(_) => Ok(None),
         }
     }
 }
@@ -578,16 +639,19 @@ enum Page {
     Yes,
     /// SVG: shown, with nothing in it allowed to run.
     Drawing,
+    /// JSON: something about a file, not one.
+    Message,
 }
 
-/// Whether a browser would open this type as a page.
+/// jellyfinRelayedType: whether a browser would open this type as a page, or it is no file.
 fn page_kind(kind: &str) -> Page {
     let name = kind.split(';').next().unwrap_or("").trim();
     let name = name.to_ascii_lowercase();
     match &*name {
         "image/svg+xml" => Page::Drawing,
-        "text/html" | "text/xml" | "application/xml" => Page::Yes,
-        name if name.ends_with("+xml") => Page::Yes,
+        name if name.contains("json") => Page::Message,
+        "text/html" => Page::Yes,
+        name if name.ends_with("/xml") || name.ends_with("+xml") => Page::Yes,
         _ => Page::No,
     }
 }
@@ -645,49 +709,107 @@ mod tests {
         }
     }
 
+    const ITEM: &str = "0123456789abcdefABCDEF0123456789";
+    const SOURCE: &str = "11111111-2222-3333-4444-5555555555aB";
+
     #[test]
     fn nothing_of_the_server_stays_in_a_playlist() {
-        let of = |text: &str| rewritten(text, "T", &server());
-        assert_eq!(of("#X\r\na.ts\r\n"), "#X\npart?t=T&p=a.ts\n");
-        assert_eq!(of("a.ts?API_key=the-word"), "part?t=T&p=a.ts");
-        assert_eq!(of("a.ts?%61pi_key=the-word&x=1"), "part?t=T&p=a.ts%3Fx%3D1");
+        let ids = Ids {
+            item: ITEM,
+            source: SOURCE,
+        };
+        let secret = Secret::from_value("a secret of this test");
+        let link = Link {
+            ids: &ids,
+            token: "T",
+            secret: &secret,
+        };
+        let from = |part: &str, text: &str| {
+            let text = format!("#EXTM3U\n{text}");
+            let text = rewritten(&text, part, &link, &server()).unwrap();
+            text.strip_prefix("#EXTM3U\n").unwrap().to_string()
+        };
+        let of = |text: &str| from("", text);
+        let sign = |part: &str| secret.jellyfin_part_signature("T", part);
+        let main = format!("part?t=T&p=main.m3u8&s={}", sign("main.m3u8"));
+        assert_eq!(of("#X\r\nmain.m3u8\r\n"), format!("#X\n{main}\n"));
+        assert_eq!(of("main.m3u8?API_key=the-word"), main);
+        assert_eq!(of("main.m3u8?%61pi_key=the-word"), main);
         assert_eq!(of("#EXT-X-MEDIA:X=1"), "#EXT-X-MEDIA:X=1");
+        assert_eq!(of("#X:URI=\"\",A=1"), "#X:URI=\"\",A=1");
+        assert_eq!(
+            of("#X:URI=\"main.m3u8\",A=1"),
+            format!("#X:URI=\"{main}\",A=1")
+        );
         for line in [
             "http://media.invalid:8096/jf/a.ts",
-            "/jf/a.ts",
+            "/jf/main.m3u8",
             "#X URI=\"http://media.invalid/a\"",
             "#X URI=\"/jf/a.ts\"",
             "#from MEDIA.invalid:8096",
-            "a.ts?x=the-word",
+            "main.m3u8?x=the-word",
             "#the-word",
+            "stream.mp4?VideoCodec=h264",
         ] {
             assert_eq!(of(line), "#", "{line}");
+        }
+        // A subtitle's parts lie beside its playlist.
+        let part = format!("{SOURCE}/Subtitles/3/stream.vtt?a=1");
+        let there = format!("{SOURCE}/Subtitles/3/subtitles.m3u8?x=1/2");
+        let sent = from(&there, "stream.vtt?a=1");
+        assert_eq!(
+            sent,
+            format!("part?t=T&p={}&s={}", encoded(&part), sign(&part))
+        );
+        for text in ["", "{\"a\":1}", "<html>"] {
+            assert!(rewritten(text, "", &link, &server()).is_none(), "{text}");
         }
     }
 
     #[test]
-    fn a_part_stays_below_its_item() {
-        for part in ["a.ts", "hls1/main/-1.mp4?a=%20,b:c", "-x", "~a/b"] {
-            assert!(is_safe_part(part), "{part}");
+    fn a_part_is_one_a_playlist_named() {
+        let ids = Ids {
+            item: ITEM,
+            source: SOURCE,
+        };
+        let secret = Secret::from_value("a secret of this test");
+        let plain = SOURCE.replace('-', "");
+        for part in [
+            "main.m3u8",
+            "main.m3u8?a=%20,b:c",
+            "hls1/main/-1.mp4",
+            "hls1/main/12.ts?runtimeTicks=0",
+            &format!("{SOURCE}/Subtitles/12/subtitles.m3u8"),
+            &format!("{plain}/Subtitles/1/Stream.vtt?a=1"),
+        ] {
+            assert!(is_playlist_part(part, &ids), "{part}");
+            let signed = secret.jellyfin_part_signature("T", part);
+            assert!(may_ask(part, &signed, "T", &ids, &secret));
+            assert!(!may_ask(part, &signed, "other", &ids, &secret));
+            assert!(!may_ask(&format!("{part}0"), &signed, "T", &ids, &secret));
+            assert!(!may_ask(part, "", "T", &ids, &secret));
         }
         for part in [
             "",
-            "/a",
+            "/main.m3u8",
             "a//b",
-            "../a",
-            "a/../b",
-            "a?b=../c",
-            "a b",
-            "a#b",
-            "a\\b",
-            "%2e%2e/a",
-            "http://a/b",
-            "?a=1",
-            "a.ts\n",
-            "é",
-            "a?b?c",
+            "../main.m3u8",
+            "main.m3u8?b=../c",
+            "main.m3u8#b",
+            "main.m3u8\n",
+            "main.m3u8?a?b",
+            "stream",
+            "stream.mp4?VideoCodec=h264",
+            "master.m3u8",
+            "live.m3u8",
+            "hls1/other/1.ts",
+            "hls1/main/x.ts",
+            "hls1/main/1.mkv",
+            "hls/main/stream.m3u8",
+            &format!("{ITEM}/Subtitles/1/subtitles.m3u8"),
+            &format!("{SOURCE}/Attachments/1"),
         ] {
-            assert!(!is_safe_part(part), "{part}");
+            assert!(!is_playlist_part(part, &ids), "{part}");
         }
     }
 
@@ -716,5 +838,9 @@ mod tests {
         }
         assert!(matches!(page_kind("image/svg+xml"), Page::Drawing));
         assert!(matches!(page_kind("video/mp2t"), Page::No));
+        assert!(matches!(
+            page_kind("application/problem+json"),
+            Page::Message
+        ));
     }
 }

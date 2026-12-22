@@ -129,6 +129,11 @@ impl Secret {
         self.signature(b"local-art", a)
     }
 
+    /// jellyfinParts.ts partSignature: an address of one of Jellyfin's playlists, for one stream token.
+    pub fn jellyfin_part_signature(&self, token: &str, part: &str) -> String {
+        self.signature(b"jellyfin-part", &format!("{token}\n{part}"))
+    }
+
     fn signature(&self, purpose: &[u8], text: &str) -> String {
         let mut derive = Hmac::<Sha256>::new_from_slice(self.value.as_bytes())
             .expect("HMAC takes any key length");

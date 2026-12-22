@@ -11,6 +11,7 @@
 import { onDiscoverCacheClear } from "@/services/discoverCache";
 import { needsBrowserFallback } from "@/content/library/remux";
 import { JELLYFIN_ROOT, needsJellyfinTranscode, jellyfinIdsOf, jellyfinDirectLink, jellyfinTokenWorks } from "@/content/library/jellyfin";
+import { placeOf } from "@/content/library/place";
 import { User } from "@/models/User";
 import { decryptSecret } from "@/auth/crypto";
 import { setting } from "@/config/settings";
@@ -225,6 +226,8 @@ export async function localFileAsTitle(fileId: string) {
   return { ...all, total_items: data.length, total_loaded: data.length, data };
 }
 
+const PLACE_WAIT_MS = 5000;
+
 // Whether a user's Jellyfin token still works, checked at most every 10 minutes.
 const tokenChecks = new Map<number, { at: number; token: string | null }>();
 
@@ -236,7 +239,9 @@ async function viewerJellyfinToken(userId: number): Promise<string | null> {
   let token: string | null = null;
   if (u?.jellyfinTokenEnc) {
     try { token = decryptSecret(u.jellyfinTokenEnc); } catch { token = null; }
-    if (token && !(await jellyfinTokenWorks(token))) token = null;
+    const works = token ? await jellyfinTokenWorks(token) : false;
+    if (works === null) return null; // Jellyfin is not there: it says nothing about the login, so ask again next time
+    if (!works) token = null;
   }
   tokenChecks.set(userId, { at: Date.now(), token });
   if (tokenChecks.size > 1000) tokenChecks.delete(tokenChecks.keys().next().value as number);
@@ -247,6 +252,14 @@ export async function localPlayLink(fileId: string, userLabel: string, title?: s
   const id = Number(String(fileId).slice(2));
   const file = await MediaFile.findByPk(id);
   if (!file || file.missingSince) return null;
+  if (file.root !== JELLYFIN_ROOT) {
+    // No link to a file outside its library. This also starts a sleeping disk; the link does not wait for it.
+    const placed = placeOf(file, [file.relPath], `file ${file.id}`).catch(() => "gone" as const);
+    let late: NodeJS.Timeout | undefined;
+    const waited = await Promise.race([placed, new Promise<"late">((done) => { late = setTimeout(() => done("late"), PLACE_WAIT_MS); })]);
+    clearTimeout(late);
+    if (waited === "refused") return null;
+  }
   const episode = file.episode != null;
   const token = mintStreamToken(`local:${file.id}`, userLabel, undefined, {
     kind: episode ? "series" : "movie",

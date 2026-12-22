@@ -751,3 +751,12 @@ A request gives an id, never a path. The file is opened after its folder was che
 once open, so a link swapped in between does not help. Each library folder has its own few threads: a
 sleeping disk holds up nobody else. On purpose not as Node: a file outside its library is a 404, and
 playlists of Jellyfin lose its key and address. Recorded: 327 requests (gen-local-files.ts).
+
+Steps 36 and 37 passed but for later files' tests (kiln 1718 rust-linux, 1715 linux).
+
+My Library's files, after an independent review: at most 8 threads for all library disks together, a
+request waits for a disk that is waking (30 s), files are closed off the async threads, a link to a file
+that has gone counts toward no ban, Jellyfin's parts are signed and only of the shapes its playlists use,
+and only a refused login is remembered as one. Node checks folders and links the same way now
+(src/content/library/place.ts), so a request left to it cannot get around the rule. Recorded again: 349
+requests.

@@ -15,6 +15,7 @@ import { ContentMeta } from "@/models/ContentMeta";
 import { dataDir } from "@/infra/paths";
 import { setting } from "@/config/settings";
 import { artMarker } from "@/content/library/art";
+import { pathOf, placeIn } from "@/content/library/place";
 import { sniffRasterImage } from "@/infra/sniffImage";
 import { fetchMetaByTmdbId } from "@/content/tmdb";
 import { clearDiscoverCache } from "@/services/discoverCache";
@@ -28,8 +29,10 @@ export function customArtFolder(): string {
   return configured ? path.resolve(configured) : path.join(dataDir, "custom-art");
 }
 
+const ownFolder = (contentId: string) => contentId.replace(/[^\w-]/g, "");
+
 export function customFile(contentId: string, name: string): string {
-  return path.join(customArtFolder(), contentId.replace(/[^\w-]/g, ""), name);
+  return path.join(customArtFolder(), ownFolder(contentId), name);
 }
 
 /** The lock of a row, whatever shape the JSON column came back in. */
@@ -119,6 +122,6 @@ export async function customArtPath(contentId: string, kind: string): Promise<st
   const entry = (lockOf(row) as any)[kind];
   if (!entry) return null;
   if (String(entry).startsWith("@")) return customArtPath(String(entry).slice(1), kind);
-  const file = customFile(contentId, String(entry));
-  return (await fs.promises.access(file).then(() => true, () => false)) ? file : null;
+  if (typeof entry !== "string") return null;
+  return pathOf(await placeIn(customArtFolder(), [ownFolder(contentId), entry])) || null;
 }
