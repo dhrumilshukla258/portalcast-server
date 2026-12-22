@@ -286,7 +286,8 @@ impl JsObject {
     }
 
     /// Whether the key is present (undefined counts, as `"key" in item`).
-    pub fn has(&self, key: &str) -> bool {
+    #[cfg(test)]
+    fn has(&self, key: &str) -> bool {
         self.members.iter().any(|(_, k, _)| k == key)
     }
 
