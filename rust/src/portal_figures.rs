@@ -358,7 +358,7 @@ impl Figures {
         let s = self.state();
         let by_count = |kinds: &[(String, u64)]| {
             let mut sorted = kinds.to_vec();
-            sorted.sort_by(|a, b| b.1.cmp(&a.1));
+            sorted.sort_by_key(|kind| std::cmp::Reverse(kind.1));
             Value::Object(sorted.into_iter().map(|(k, n)| (k, n.into())).collect())
         };
         json!({
@@ -437,7 +437,7 @@ impl Figures {
         }
         s.rolled_at = now;
         let mut kinds = std::mem::take(&mut s.kinds);
-        kinds.sort_by(|a, b| b.1.cmp(&a.1));
+        kinds.sort_by_key(|kind| std::cmp::Reverse(kind.1));
         let total: u64 = kinds.iter().map(|k| k.1).sum();
         let mut events = Vec::new();
         if total > 0 {

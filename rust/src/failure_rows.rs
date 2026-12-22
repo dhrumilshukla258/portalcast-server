@@ -22,7 +22,7 @@ use tokio::sync::mpsc;
 const WAITING_MAX: usize = 1000;
 
 enum Told {
-    Failed(Failure),
+    Failed(Box<Failure>),
     Played(Success),
 }
 
@@ -101,7 +101,7 @@ impl Rows {
         } else {
             // Asked now: later the provider may be back.
             result["away"] = (self.is_away)().into();
-            Failure::from_json(&result).map(Told::Failed)
+            Failure::from_json(&result).map(|failure| Told::Failed(Box::new(failure)))
         };
         if let Some(told) = told
             && self.send.try_send(told).is_err()

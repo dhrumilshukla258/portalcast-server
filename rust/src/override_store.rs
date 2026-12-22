@@ -104,7 +104,7 @@ pub fn place_of(v: &Sql) -> Option<Option<i64>> {
     }
 }
 
-/// A row of `genre_overrides`, every column as stored.
+/// A row of `genre_overrides`, its columns as stored (`holds` is read apart, for all categories at once).
 #[derive(Clone, Debug)]
 pub struct GenreRow {
     pub key: String,
@@ -113,11 +113,9 @@ pub struct GenreRow {
     pub sort_order: Sql,
     pub is_virtual: Sql,
     pub virtual_title: Sql,
-    pub holds: Sql,
 }
 
-const GENRE_COLUMNS: &str =
-    "genre_key, display_name, hidden, sort_order, virtual, virtual_title, holds";
+const GENRE_COLUMNS: &str = "genre_key, display_name, hidden, sort_order, virtual, virtual_title";
 
 fn genre_row(r: &Row) -> rusqlite::Result<GenreRow> {
     Ok(GenreRow {
@@ -127,7 +125,6 @@ fn genre_row(r: &Row) -> rusqlite::Result<GenreRow> {
         sort_order: r.get(3)?,
         is_virtual: r.get(4)?,
         virtual_title: r.get(5)?,
-        holds: r.get(6)?,
     })
 }
 

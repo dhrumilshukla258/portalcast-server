@@ -1518,7 +1518,8 @@ mod tests {
             mono: &|| 1_000,
         };
         let profile = case["profile"].as_i64();
-        let end = refresh(&db, &replay, clocks, profile, false, &knobs(case), &waits);
+        let knobs = knobs(case);
+        let end = refresh(&db, &replay, clocks, profile, false, &knobs, &waits);
         assert!(runtime.block_on(end).unwrap_err().contains("switched"));
         assert_eq!(after_of(&db), before);
         assert!(waits.over(profile, 0), "an edited profile has no wait");

@@ -469,7 +469,10 @@ mod tests {
         asked: Mutex<Vec<Value>>,
     }
 
-    impl Sites for Arc<Site> {
+    /// The stand-in as the accounts hold it (`Arc` is another crate's).
+    struct Shared(Arc<Site>);
+
+    impl Sites for Shared {
         async fn ask(&self, ask: SiteAsk) -> Said {
             let mut told = json!({ "method": ask.method.as_str(), "url": ask.url });
             for (name, value) in &ask.headers {
@@ -483,8 +486,8 @@ mod tests {
             if let Some(body) = ask.body {
                 told["body"] = body.into();
             }
-            self.asked.lock().unwrap().push(told);
-            let says = self.says.lock().unwrap().take();
+            self.0.asked.lock().unwrap().push(told);
+            let says = self.0.says.lock().unwrap().take();
             says.unwrap_or(Said::NotSent)
         }
     }
@@ -581,7 +584,7 @@ mod tests {
         fill(&conn, &sealed(&data["tables"], &key));
 
         let site = Arc::new(Site::default());
-        let small = Arc::new(Small::with(database, site.clone()));
+        let small = Arc::new(Small::with(database, Shared(site.clone())));
         let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
         let hears = heard.clone();
         tokio::spawn(tell_node(small.changes.clone(), move |message| {
@@ -756,7 +759,7 @@ mod tests {
         )
         .unwrap();
         let site = Arc::new(Site::default());
-        let small = Small::with(database, site.clone());
+        let small = Small::with(database, Shared(site.clone()));
         let own = "own-key-".repeat(3);
         let login = json!({ "username": "nils", "password": "pass word", "apiKey": own });
         let key = json!({ "apiKey": own });
