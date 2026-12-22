@@ -1,4 +1,5 @@
 import NodeCache from "node-cache";
+import { profileKey } from "@/config/profileSlots";
 
 // Shared live-TV segment cache used by both provider paths (src/routes/live.ts
 // for Stalker/generic, src/services/LiveStreamService.ts for Xtream). Keyed by
@@ -9,6 +10,8 @@ import NodeCache from "node-cache";
 // viewer of the same channel requesting the same sequence number — this cache
 // is what makes that sharing actually happen, instead of every viewer paying
 // their own independent origin round-trip for identical bytes.
+//
+// The active profile is in the key too (profileKey, here only): two portals may use the same commands.
 //
 // Unlike the old per-file delete-on-read design this replaces, reads here
 // never remove the entry — eviction is left entirely to the TTL/maxKeys sweep
@@ -31,16 +34,17 @@ const KEPT_SEGMENTS = 100;
 
 /**
  * Drops the segments a live playlist left behind: `first` and `newest` are the numbers it lists
- * now, all of which stay. Far higher numbers are from before the provider started again.
+ * now, all of which stay. Far higher numbers are from before the provider started again. `ahead`: how
+ * many above the newest stay (0: it is known to have started again from below).
  */
-export function pruneSegments(segments: Map<number, string>, first: number, newest: number): void {
+export function pruneSegments(segments: Map<number, string>, first: number, newest: number, ahead = KEPT_SEGMENTS): void {
   if (newest < first) return;
-  const low = Math.min(first, newest - KEPT_SEGMENTS), high = newest + KEPT_SEGMENTS;
+  const low = Math.min(first, newest - KEPT_SEGMENTS), high = newest + ahead;
   for (const seq of segments.keys()) if (seq < low || seq > high) segments.delete(seq);
 }
 
 export function hasSegment(key: string): boolean {
-  return cache.has(key);
+  return cache.has(profileKey(key));
 }
 
 // Kicks off (or reuses an already in-flight) fetch for `key`, storing the
@@ -49,7 +53,8 @@ export function hasSegment(key: string): boolean {
 // triggering duplicate origin requests. Used both for read-ahead prefetch and
 // to backfill the cache from a cold-miss direct fetch, so a segment fetched
 // for the first viewer becomes available to the next one behind them.
-export function primeSegment(key: string, fetcher: () => Promise<CachedSegment | undefined>): void {
+export function primeSegment(name: string, fetcher: () => Promise<CachedSegment | undefined>): void {
+  const key = profileKey(name);
   if (cache.has(key)) return;
   // On failure, evict this key immediately instead of letting the resolved-
   // to-undefined promise sit cached for the full TTL — otherwise one
@@ -73,7 +78,7 @@ export function primeSegment(key: string, fetcher: () => Promise<CachedSegment |
 }
 
 export async function readSegment(key: string): Promise<CachedSegment | undefined> {
-  const pending = cache.get<Promise<CachedSegment | undefined>>(key);
+  const pending = cache.get<Promise<CachedSegment | undefined>>(profileKey(key));
   if (!pending) return undefined;
   return pending.catch(() => undefined);
 }

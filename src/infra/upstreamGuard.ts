@@ -16,6 +16,7 @@ import https from "https";
 import net from "net";
 import type { Duplex } from "stream";
 import { initialConfig } from "@/config/server";
+import { activeSlot } from "@/config/profileSlots";
 import { onSettingChange, setting } from "@/config/settings";
 import { logger } from "@/infra/logger";
 import { isHomeAddress, isNotPublicAddress } from "@/infra/privateAddress";
@@ -63,6 +64,8 @@ export function upstreamFacts() {
     provider: placeOf(providerAddress()),
     guide: placeOf(guide),
     direct: directOutbound(),
+    // The active profile: what is kept of its channels is not another's (rust/src/live_portal.rs).
+    slot: activeSlot(),
   };
 }
 

@@ -7,24 +7,30 @@
 //! - **A play link is made once for one need.** Making one may end the one before, and portals count
 //!   them. One call at a time per channel, on a task of its own: a viewer who leaves meanwhile finds
 //!   the link when coming back. Who was refused with a link takes the newer one, if there is one by
-//!   then, before asking for another.
+//!   then, before asking for another. After a link that did not help, the next one waits (`PAUSE`).
 //! - **What one request asks for, all who wait for it get**, a failure too (`Shared`), and a playlist
 //!   answers everybody for `FRESH`.
 //! - **When the viewer leaves, the connections close.** Only that request reads the playlists; the
 //!   segment read ahead for the viewer ends with the answer it was read beside (`Ahead`).
+//! - **Only what begins as a playlist is one.** Error pages and notes come with status 200 too, and a
+//!   link may lead to the stream itself, which has no end.
+//! - **What is known of a channel is the active profile's** (`Facts::slot`): two portals may use the same
+//!   commands. The tokens hold the command alone.
 //! - **Either half can go on where the other was.** A segment's token is the channel's command and
 //!   the segment's number, as Node makes it; whoever does not know the channel makes a link and looks.
-//! - A segment's name is read from where the channel's playlist is now, as in Node: after a new link
-//!   the old names lead there too. Redirects do not count for that, only for the addresses in tags.
+//! - A segment's name is read from where its playlist is now, as in Node: after a new link the old
+//!   names lead there too. Redirects do not count for that, only for the addresses in tags.
 //!
 //! Better than Node on purpose (`rust` in live-portal.json says where): a number that is not known
 //! reads the playlist again before a link is made; the last quality is looked at, which is the one
-//! that plays; a quality may lie in a folder of its own; a `#` line is no playlist; an error page is
-//! never given out as the channel's playlist.
+//! that plays; a quality may lie in a folder of its own; an audio track is found by the channel's
+//! link of the moment (its token's `variant` is the address the master listed; Node, when it gets
+//! one, passes that address on); a new link also after a second failed connection; a part of a
+//! segment that is kept is cut out of it.
 //!
-//! Left to Node: `allowDirectStreams`, a time that is no plain number, no answer from Node to a call,
-//! and for ten minutes a channel whose playlist cannot be read here (TLS, a coding, an account in the
-//! address). That last one costs a second link.
+//! Left to Node: `allowDirectStreams`, a time that is no plain number, a call that Node says is not
+//! for it (409), and a channel that cannot be read here (TLS, a coding, an account in the address),
+//! until nobody asked for it in ten minutes. That last one costs a second link.
 
 use crate::api;
 use crate::body::{Body, BoxError};
@@ -38,10 +44,10 @@ use crate::live_channel::{
 use crate::live_segments::{Segment, Segments};
 use crate::settings::js_trim;
 use crate::stream_playlist::{AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, links, read, rewrite_tag};
-use crate::stream_relay::{Answered, Ctx, Relays, Use, host_of, logged};
+use crate::stream_relay::{Answered, Ctx, Relays, Use, host_of, is_packed, logged};
 use crate::stream_tokens::{Entry, ItemType, Own, StreamTokens, Token, network_of};
 use crate::time::now_ms;
-use crate::upstream::Facts;
+use crate::upstream::{self, Facts};
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::body::{Frame, SizeHint};
@@ -58,13 +64,20 @@ use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use url::Url;
 
-/// Node tries ten times to get a link.
-const LINK_LIMIT: Duration = Duration::from_secs(120);
+/// How long the task that asks Node for a link waits: Node tries ten times, and each may be slow. The
+/// link of a late answer is still used.
+const LINK_LIMIT: Duration = Duration::from_secs(600);
+/// How long a request waits for it. After that it fails: were it left to Node, that would make another.
+const LINK_WAIT: Duration = Duration::from_secs(120);
+/// Before the next link for a playlist that the last one did not bring back; twice as long each time,
+/// up to `MAX_PAUSE`.
+const PAUSE: Duration = Duration::from_secs(3);
+const MAX_PAUSE: Duration = Duration::from_secs(30);
 /// A link nobody has used yet is good this long.
 const UNUSED: Duration = Duration::from_secs(30);
 /// A playlist answers everybody this long: less than any player waits before it asks again.
 const FRESH: Duration = Duration::from_secs(1);
-/// live.ts: the first look at a channel, its playlists after that, and a segment.
+/// live.ts: the first look at a channel, its playlists after that, both to the end; and a segment.
 const FIRST_LIMIT: Duration = Duration::from_secs(5);
 const PLAYLIST_LIMIT: Duration = Duration::from_secs(15);
 const SEGMENT_LIMIT: Duration = Duration::from_secs(25);
@@ -76,6 +89,10 @@ const FIRST_AGENT: &str = "VLC/3.0.18";
 const CODINGS: &str = "gzip, deflate";
 /// How much of a segment is given to the connection at once.
 const SLICE: usize = 64 * 1024;
+/// What a playlist begins with.
+const MARK: &str = "#EXTM3U";
+/// The list the channel itself plays; others have the name of an audio track.
+const MAIN: &str = "";
 
 /// Calls to Node (src/infra/liveCalls.ts).
 pub trait PortalCalls: Clone + Send + Sync + 'static {
@@ -89,26 +106,44 @@ pub trait PortalCalls: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<Value, String>> + Send;
 }
 
-/// Node did not say.
+/// Why Node gave no link, nor said that there is none.
 #[derive(Clone, Copy)]
-struct NoAnswer;
+enum NoAnswer {
+    /// The provider is no portal any more: its live route knows what to do.
+    Changed,
+    /// Not in time, or not at all.
+    Silent,
+}
+
+impl From<NoAnswer> for Wrong {
+    fn from(why: NoAnswer) -> Self {
+        match why {
+            NoAnswer::Changed => Wrong::Node("provider_changed"),
+            NoAnswer::Silent => Wrong::failed("no answer about a link"),
+        }
+    }
+}
 
 /// A new play link; `times`: for a past programme. None: the portal gives none.
 async fn ask_link<N: PortalCalls>(
     node: &N,
     cmd: &str,
     times: Option<(u64, u64)>,
+    limit: Duration,
 ) -> Result<Option<String>, NoAnswer> {
     let mut message = json!({ "cmd": cmd });
     if let Some((start, end)) = times {
         message["start"] = start.into();
         message["end"] = end.into();
     }
-    let answer = node.ask_node("/__front/channel-link", message, LINK_LIMIT);
-    match answer.await.map_err(|_| NoAnswer)?.get("url") {
-        Some(Value::String(url)) => Ok(Some(url.clone())),
-        Some(Value::Null) => Ok(None),
-        _ => Err(NoAnswer),
+    match node.ask_node("/__front/channel-link", message, limit).await {
+        Ok(answer) => match answer.get("url") {
+            Some(Value::String(url)) => Ok(Some(url.clone())),
+            Some(Value::Null) => Ok(None),
+            _ => Err(NoAnswer::Silent),
+        },
+        Err(error) if error.starts_with("409") => Err(NoAnswer::Changed),
+        Err(_) => Err(NoAnswer::Silent),
     }
 }
 
@@ -226,68 +261,76 @@ fn beside(at: &Url, name: &str) -> Result<Url, Wrong> {
     usable(folder.and_then(|folder| folder.join(js_trim(name)).ok()))
 }
 
-/// What an answer's text is to axios, which reads it as JSON when it can.
-enum Data {
-    Text(String),
-    /// Nothing in JavaScript's eyes: null, false, 0.
-    Nothing,
-    /// JSON that is no text: Node fails on it.
-    Odd,
+/// Whether what came so far is the beginning of a playlist, or may become one.
+fn may_be_playlist(bytes: &[u8]) -> bool {
+    let rest = bytes.strip_prefix("\u{feff}".as_bytes()).unwrap_or(bytes);
+    let rest = rest.trim_ascii_start();
+    let mark = MARK.as_bytes();
+    bytes.len() < 3 || rest.starts_with(mark) || mark.starts_with(rest)
 }
 
-impl Data {
-    fn of(text: String) -> Data {
-        let start = text.trim_start_matches([' ', '\t', '\n', '\r']);
-        let may_be = start.starts_with(|c: char| c.is_ascii_digit() || "{[\"-tfn".contains(c));
-        if !may_be {
-            return Data::Text(text);
-        }
-        match serde_json::from_str::<Value>(&text) {
-            Err(_) => Data::Text(text),
-            Ok(Value::String(text)) => Data::Text(text),
-            Ok(Value::Null | Value::Bool(false)) => Data::Nothing,
-            Ok(Value::Number(n)) if n.as_f64() == Some(0.0) => Data::Nothing,
-            Ok(_) => Data::Odd,
+fn playlist_of(bytes: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    js_trim(text).starts_with(MARK).then(|| text.to_string())
+}
+
+/// Why an answer could not be read.
+enum Unread {
+    Cut,
+    Node(&'static str),
+}
+
+/// The playlist an answer holds. None: it holds something else, which is let go as soon as that shows.
+async fn read_playlist(got: upstream::Got) -> Result<Option<String>, Unread> {
+    if is_packed(&got.headers) {
+        return match read(got, MAX_PLAYLIST).await {
+            Read::Whole(bytes) => Ok(playlist_of(&bytes)),
+            Read::Large => Ok(None),
+            Read::Cut => Err(Unread::Cut),
+            Read::Node(why) => Err(Unread::Node(why)),
+        };
+    }
+    let (mut body, mut bytes) = (got.body, Vec::new());
+    while let Some(frame) = body.frame().await {
+        let Ok(data) = frame.map_err(|_| Unread::Cut)?.into_data() else {
+            continue;
+        };
+        bytes.extend_from_slice(&data);
+        if bytes.len() > MAX_PLAYLIST || !may_be_playlist(&bytes) {
+            return Ok(None);
         }
     }
+    Ok(playlist_of(&bytes))
 }
 
+/// An answer to a request for a playlist.
 struct Got {
     status: StatusCode,
-    data: Data,
-    /// After redirects.
-    from: Url,
+    /// None: none came, whatever the status says.
+    playlist: Option<Text>,
 }
 
-impl Got {
-    /// Node's `status is 2xx && data`.
-    fn has_data(&self) -> bool {
-        let is_empty = match &self.data {
-            Data::Text(text) => text.is_empty(),
-            Data::Nothing => true,
-            Data::Odd => false,
-        };
-        self.status.is_success() && !is_empty
-    }
+/// Why there is no answer.
+enum Miss {
+    /// The connection failed, or took too long: a second time in a row, a new link may help.
+    Lost(String),
+    Wrong(Wrong),
+}
 
-    fn text(self) -> Result<Text, Wrong> {
-        match self.data {
-            Data::Text(text) => Ok(Text {
-                text,
-                from: self.from,
-            }),
-            _ => Err(Wrong::failed("no playlist, but JSON")),
+impl From<Miss> for Wrong {
+    fn from(miss: Miss) -> Self {
+        match miss {
+            Miss::Lost(reason) => Wrong::failed(reason),
+            Miss::Wrong(wrong) => wrong,
         }
-    }
-
-    fn failed(&self) -> Wrong {
-        Wrong::failed(format!("HTTP {}", self.status.as_u16()))
     }
 }
 
 /// A playlist, and where it was read.
 struct Text {
     text: String,
+    /// After redirects.
     from: Url,
 }
 
@@ -319,47 +362,44 @@ impl Text {
         let mut lines = self.text.split('\n').map(js_trim);
         lines.rfind(|line| !line.starts_with('#') && is_variant_line(line))
     }
+
+    /// The playlists its tags name: audio and subtitle tracks.
+    fn nested(&self) -> Vec<Url> {
+        let mut found = Vec::new();
+        for line in self.text.split('\n').filter(|line| line.starts_with('#')) {
+            rewrite_tag(line, &self.from, &mut |address, kind| {
+                if kind == Kind::Playlist {
+                    found.extend(Url::parse(address));
+                }
+                String::new()
+            });
+        }
+        found
+    }
+}
+
+fn path_of(name: &str) -> &str {
+    name.split('?').next().unwrap_or("")
 }
 
 /// A playlist, and when it came.
 type Seen = Option<(Arc<Text>, Instant)>;
 
-/// What is known of a channel (live.ts CacheRecord).
-struct Record {
-    link: Link,
-    /// The link was not read yet, so `variant` is still the name behind the one before.
-    is_new: bool,
-    /// The name of the playlist that plays, beside the link's address.
-    variant: String,
-    /// The segments' names, beside that playlist.
+/// One of the channel's playlists: each numbers its segments itself.
+#[derive(Default)]
+struct List {
+    /// The segments' names, beside the playlist.
     segments: HashMap<u64, String>,
-    used: Instant,
-    /// The link's own playlist, and the one that plays, as they came last.
-    master: Seen,
+    /// The first number it listed last.
+    first: u64,
+    /// As it came last.
     media: Seen,
 }
 
-impl Record {
-    fn address(&self) -> Result<Url, Wrong> {
-        beside(&self.link.address()?, &self.variant)
-    }
-
-    fn moves_to(&mut self, link: Link) {
-        self.link = link;
-        self.is_new = true;
-        self.master = None;
-        self.media = None;
-    }
-
-    fn plays(&mut self, variant: &str) {
-        if self.variant != variant {
-            self.variant = variant.to_string();
-            self.media = None;
-        }
-    }
-
+impl List {
     /// Keeps the segments listed now, and drops those far away from them (segmentCache.ts
-    /// pruneSegments): far higher ones are from before the provider started again.
+    /// pruneSegments). When the provider started again from below, all it listed before: a list that is
+    /// only a little behind the last one is another server of the CDN's.
     fn keep(&mut self, lines: &[Line<'_>]) {
         let listed: Vec<(u64, &str)> = lines
             .iter()
@@ -368,12 +408,139 @@ impl Record {
         let (Some((first, _)), Some((newest, _))) = (listed.first(), listed.last()) else {
             return;
         };
-        let low = *first.min(&newest.saturating_sub(KEPT_SEGMENTS));
+        let (first, newest) = (*first, *newest);
+        let is_behind = self.segments.keys().any(|seq| *seq > newest);
+        let is_other = listed.iter().any(|(seq, name)| {
+            let known = self.segments.get(seq);
+            known.is_some_and(|known| path_of(known) != path_of(name))
+        });
+        if newest < self.first || (is_behind && is_other) {
+            self.segments.clear();
+        }
+        self.first = first;
+        let low = first.min(newest.saturating_sub(KEPT_SEGMENTS));
         let high = newest + KEPT_SEGMENTS;
         self.segments.retain(|seq, _| (low..=high).contains(seq));
         let new = listed.iter().map(|(seq, line)| (*seq, (*line).to_string()));
         self.segments.extend(new);
     }
+}
+
+/// What is known of a channel (live.ts CacheRecord).
+struct Record {
+    link: Link,
+    /// The link was not read yet, so `variant` and `nested` are still from the one before.
+    is_new: bool,
+    /// The name of the playlist that plays, beside the link's address.
+    variant: String,
+    /// The audio and subtitle tracks.
+    nested: Vec<Url>,
+    /// By `list_of`; MAIN is the one that plays.
+    lists: HashMap<String, List>,
+    used: Instant,
+    /// The link's own playlist.
+    master: Seen,
+}
+
+impl Record {
+    fn new(link: Link, master: Text) -> Record {
+        let now = Instant::now();
+        let mut record = Record {
+            link,
+            is_new: false,
+            variant: String::new(),
+            nested: Vec::new(),
+            lists: HashMap::new(),
+            used: now,
+            master: None,
+        };
+        record.reads(Arc::new(master));
+        record
+    }
+
+    /// Where a track is now: the address the master lists, else the same path or file name.
+    fn track(&self, name: &str) -> Option<&Url> {
+        let url = Url::parse(name).ok();
+        let path = url.as_ref().map_or(name, Url::path);
+        let file = |path: &str| path.rsplit('/').next().unwrap_or("").to_string();
+        let mut all = self.nested.iter();
+        all.clone()
+            .find(|u| u.as_str() == name)
+            .or_else(|| all.clone().find(|u| u.path() == path))
+            .or_else(|| all.find(|u| !file(path).is_empty() && file(u.path()) == file(path)))
+    }
+
+    /// What the segments of a track are kept under: its path, which stays when a new link gives its
+    /// address another query; the whole address where only the query tells two of them apart.
+    fn list_of(&self, name: &str) -> String {
+        let Some(track) = self.track(name) else {
+            return name.to_string();
+        };
+        let same = self.nested.iter().filter(|u| u.path() == track.path());
+        let name = if same.count() == 1 {
+            track.path()
+        } else {
+            track.as_str()
+        };
+        name.to_string()
+    }
+
+    fn address(&self, list: &str) -> Result<Url, Wrong> {
+        if list == MAIN {
+            return beside(&self.link.address()?, &self.variant);
+        }
+        let track = self.track(list).cloned();
+        track.ok_or_else(|| Wrong::missing("No valid subpath found"))
+    }
+
+    fn moves_to(&mut self, link: Link) {
+        self.link = link;
+        self.is_new = true;
+        self.master = None;
+        for list in self.lists.values_mut() {
+            list.media = None;
+        }
+    }
+
+    /// The link's own playlist came.
+    fn reads(&mut self, master: Arc<Text>) {
+        self.is_new = false;
+        self.nested = master.nested();
+        if let Some(variant) = master.variant()
+            && self.variant != variant
+        {
+            self.variant = variant.to_string();
+            self.list(MAIN).media = None;
+        }
+        self.master = Some((master, Instant::now()));
+    }
+
+    fn list(&mut self, list: &str) -> &mut List {
+        self.lists.entry(list.to_string()).or_default()
+    }
+}
+
+/// How it went with a playlist lately.
+#[derive(Default)]
+struct Tries {
+    /// Connections that failed in a row.
+    lost: u32,
+    /// Links made since the playlist last worked, and when the next one may be.
+    links: u32,
+    until: Option<Instant>,
+    /// What is answered until then.
+    wrong: Option<Wrong>,
+}
+
+/// A channel that is Node's, for now.
+#[derive(Clone, Copy)]
+struct Left {
+    /// The last request passed on to it.
+    since: Instant,
+    /// One answer that is not HTTP may be an accident.
+    is_sure: bool,
+    /// Its segments cannot be read here, not only its playlists.
+    by_segment: bool,
 }
 
 #[derive(Default)]
@@ -383,13 +550,16 @@ struct Held {
     /// The last one, until something was read with it.
     unused: Option<(Link, Instant)>,
     record: Option<Record>,
-    /// Since when the channel is Node's, and whether that is sure: one answer that is not HTTP may be an
-    /// accident.
-    left: Option<(Instant, bool)>,
+    left: Option<Left>,
+    /// By list.
+    tries: HashMap<String, Tries>,
 }
 
 /// None: still being made. Else whether there is one, for all who wait.
 type LinkMade = Option<Result<bool, NoAnswer>>;
+
+/// A playlist being read.
+type Reading = Shared<Result<Arc<Text>, Wrong>>;
 
 /// One channel.
 #[derive(Default)]
@@ -398,8 +568,9 @@ struct Slot {
     /// The link being made. Locked before `held`, never after.
     making: Mutex<Option<watch::Receiver<LinkMade>>>,
     look: Shared<Result<(), Wrong>>,
-    master: Shared<Result<Arc<Text>, Wrong>>,
-    media: Shared<Result<Arc<Text>, Wrong>>,
+    renewal: Shared<Result<(), Wrong>>,
+    master: Reading,
+    media: Mutex<HashMap<String, Arc<Reading>>>,
 }
 
 impl Slot {
@@ -420,40 +591,80 @@ impl Slot {
     }
 
     /// The name of a segment.
-    fn name_of(&self, seq: u64) -> Option<String> {
-        self.with(|r| r.segments.get(&seq).cloned()).flatten()
-    }
-
-    /// Where a segment of that name is now.
-    fn place_of(&self, name: &str) -> Option<Url> {
-        self.with(|r| beside(&r.address().ok()?, name).ok())
+    fn name_of(&self, list: &str, seq: u64) -> Option<String> {
+        self.with(|r| r.lists.get(list)?.segments.get(&seq).cloned())
             .flatten()
     }
 
-    fn is_left(&self) -> bool {
+    /// Where a segment of that name is now.
+    fn place_of(&self, list: &str, name: &str) -> Option<Url> {
+        self.with(|r| beside(&r.address(list).ok()?, name).ok())
+            .flatten()
+    }
+
+    fn reading(&self, list: &str) -> Arc<Reading> {
+        let mut media = locked(&self.media);
+        media.entry(list.to_string()).or_default().clone()
+    }
+
+    fn left(&self) -> Option<Left> {
         let left = locked(&self.held).left;
-        left.is_some_and(|(since, is_sure)| is_sure && since.elapsed() < LEFT_FOR)
+        left.filter(|left| left.is_sure && left.since.elapsed() < LEFT_FOR)
     }
 
     /// Whether the channel is Node's from now on, for this reason.
-    fn leave(&self, why: &str) -> bool {
+    fn leave(&self, why: &str, by_segment: bool) -> bool {
         if why == "busy" {
             return false;
         }
         let mut held = locked(&self.held);
-        let is_second = held
-            .left
-            .is_some_and(|(since, _)| since.elapsed() < LEFT_FOR);
-        let is_sure = why != "http" || is_second;
-        held.left = Some((Instant::now(), is_sure));
-        is_sure
+        let before = held.left.filter(|left| left.since.elapsed() < LEFT_FOR);
+        let is_second = before.is_some_and(|left| left.by_segment == by_segment);
+        let left = Left {
+            since: Instant::now(),
+            is_sure: why != "http" || is_second,
+            by_segment: by_segment || before.is_some_and(|left| left.by_segment),
+        };
+        held.left = Some(left);
+        left.is_sure
     }
 
-    fn reads_well(&self) {
+    /// A request was passed on: Node has the channel's link, for as long as it is watched there.
+    fn stays_left(&self) {
+        if let Some(left) = &mut locked(&self.held).left {
+            left.since = Instant::now();
+        }
+    }
+
+    fn reads_well(&self, by_segment: bool) {
         let mut held = locked(&self.held);
-        if held.left.is_some_and(|(_, is_sure)| !is_sure) {
+        let is_over = |left: Left| !left.is_sure && left.by_segment == by_segment;
+        if held.left.is_some_and(is_over) {
             held.left = None;
         }
+    }
+
+    /// The playlist can be watched.
+    fn works(&self, list: &str) {
+        locked(&self.held).tries.remove(list);
+    }
+
+    fn fails(&self, list: &str, wrong: &Wrong) {
+        let mut held = locked(&self.held);
+        let tries = held.tries.entry(list.to_string()).or_default();
+        tries.wrong = Some(wrong.clone());
+    }
+
+    /// Counts a connection that failed, or one that did not. Whether it was the second failure in a row.
+    fn connected(&self, list: &str, is_lost: bool) -> bool {
+        let mut held = locked(&self.held);
+        let tries = held.tries.entry(list.to_string()).or_default();
+        tries.lost = if is_lost { tries.lost + 1 } else { 0 };
+        let is_second = tries.lost == 2;
+        if is_second {
+            tries.lost = 0;
+        }
+        is_second
     }
 
     fn keep_link(&self, url: String) {
@@ -464,6 +675,24 @@ impl Slot {
             number: held.links,
         };
         held.unused = Some((link, Instant::now()));
+    }
+
+    /// Before the next link for this list, unless it works by then.
+    fn rests(&self, list: &str, pause: Duration) {
+        let mut held = locked(&self.held);
+        let tries = held.tries.entry(list.to_string()).or_default();
+        let pause = pause.saturating_mul(1 << tries.links.min(10));
+        tries.links += 1;
+        tries.until = Some(Instant::now() + pause.min(MAX_PAUSE));
+    }
+
+    /// Why no link may be made for this list now.
+    fn resting(&self, list: &str) -> Option<Wrong> {
+        let held = locked(&self.held);
+        let tries = held.tries.get(list)?;
+        tries.until.filter(|until| Instant::now() < *until)?;
+        let wrong = tries.wrong.clone();
+        Some(wrong.unwrap_or_else(|| Wrong::failed("a new link did not help")))
     }
 
     /// A link that is there already. `refused`: the number of the one that no longer works. None: for
@@ -484,12 +713,14 @@ impl Slot {
         (record.link.number > refused).then(|| record.link.clone())
     }
 
-    /// A link that works: one that is there, else a new one. None: the portal gives none.
+    /// A link that works, for `list`: one that is there, else a new one. None: the portal gives none.
     async fn link<N: PortalCalls>(
         self: &Arc<Self>,
         node: &N,
         cmd: &str,
+        list: &str,
         refused: Option<u64>,
+        pause: Duration,
     ) -> Result<Option<Link>, Wrong> {
         let mut answer = {
             let mut making = locked(&self.making);
@@ -497,33 +728,42 @@ impl Slot {
                 return Ok(Some(link));
             }
             // One whose task is gone will never say.
-            let under_way = making.clone().filter(|made| made.has_changed().is_ok());
-            under_way.unwrap_or_else(|| {
-                let (say, answer) = watch::channel(None);
-                *making = Some(answer.clone());
-                let (slot, node, cmd) = (self.clone(), node.clone(), cmd.to_string());
-                // On its own: the link is made whether or not the viewer stays.
-                tokio::spawn(async move {
-                    let got = ask_link(&node, &cmd, None).await;
-                    let mut making = locked(&slot.making);
-                    let made = got.map(|url| url.map(|url| slot.keep_link(url)).is_some());
-                    *making = None;
-                    let _ = say.send(Some(made));
-                });
-                answer
-            })
+            match making.clone().filter(|made| made.has_changed().is_ok()) {
+                Some(under_way) => under_way,
+                None => {
+                    if let Some(wrong) = self.resting(list) {
+                        return Err(wrong);
+                    }
+                    let (say, answer) = watch::channel(None);
+                    *making = Some(answer.clone());
+                    let (slot, node) = (self.clone(), node.clone());
+                    let (cmd, list) = (cmd.to_string(), list.to_string());
+                    // On its own: the link is made whether or not the viewer stays.
+                    tokio::spawn(async move {
+                        let got = ask_link(&node, &cmd, None, LINK_LIMIT).await;
+                        let mut making = locked(&slot.making);
+                        let made = got.map(|url| url.map(|url| slot.keep_link(url)).is_some());
+                        slot.rests(&list, pause);
+                        *making = None;
+                        let _ = say.send(Some(made));
+                    });
+                    answer
+                }
+            }
         };
-        let made: LinkMade = match answer.wait_for(Option::is_some).await {
-            Ok(made) => *made,
-            Err(_) => None,
-        };
+        let made: LinkMade =
+            match tokio::time::timeout(LINK_WAIT, answer.wait_for(Option::is_some)).await {
+                Ok(Ok(made)) => *made,
+                Ok(Err(_)) | Err(_) => None,
+            };
         match made {
             Some(Ok(true)) => match self.ready(refused) {
                 Some(link) => Ok(Some(link)),
                 None => Err(Wrong::failed("the link is gone")),
             },
             Some(Ok(false)) => Ok(None),
-            Some(Err(NoAnswer)) | None => Err(Wrong::Node("channel_link")),
+            Some(Err(why)) => Err(why.into()),
+            None => Err(NoAnswer::Silent.into()),
         }
     }
 }
@@ -593,6 +833,14 @@ fn with_ahead(response: Response<Body>, is_head: bool, ahead: Option<Ahead>) -> 
             ahead.stays();
         }
     })
+}
+
+/// Why there is no segment.
+enum Unsent {
+    /// Left to Node.
+    Node(&'static str),
+    /// For the log.
+    Failed(String),
 }
 
 /// A segment as it goes out, a slice at a time, so that a viewer who leaves in the middle is noticed.
@@ -748,8 +996,8 @@ impl Asked {
 /// What a segment's token stands for.
 #[derive(Debug, PartialEq)]
 enum Named<'a> {
-    /// The channel, and the segment's number.
-    Segment(&'a str, u64),
+    /// The channel, the segment's number, and the list it is in.
+    Segment(&'a str, u64, &'a str),
     /// Not a segment: Node's answer.
     Not(&'static str),
     /// JavaScript may read a number in it.
@@ -757,14 +1005,14 @@ enum Named<'a> {
 }
 
 fn read_name(resource: &str) -> Named<'_> {
-    let mut parts = resource.split("<_>");
-    let (Some(cmd), Some(seq), None) = (parts.next(), parts.next(), parts.next()) else {
+    let mut parts = resource.splitn(3, "<_>");
+    let (Some(cmd), Some(seq)) = (parts.next(), parts.next()) else {
         return Named::Not("Invalid resource ID format");
     };
     let is_plain = !seq.is_empty() && seq.bytes().all(|b| b.is_ascii_digit());
     let number = is_plain.then(|| seq.parse::<u64>().ok()).flatten();
     match number.filter(|n| *n <= MAX_SEQUENCE) {
-        Some(number) => Named::Segment(cmd, number),
+        Some(number) => Named::Segment(cmd, number, parts.next().unwrap_or(MAIN)),
         None if js_trim(seq).is_empty() || seq.contains(|c: char| c.is_ascii_digit()) => {
             Named::Unsure
         }
@@ -789,6 +1037,7 @@ pub(crate) struct Portal {
     slots: Mutex<HashMap<String, Arc<Slot>>>,
     watched: Arc<Watched>,
     fresh: Duration,
+    pause: Duration,
 }
 
 impl Default for Portal {
@@ -797,6 +1046,7 @@ impl Default for Portal {
             slots: Mutex::default(),
             watched: Arc::default(),
             fresh: FRESH,
+            pause: PAUSE,
         }
     }
 }
@@ -811,8 +1061,21 @@ struct Play<'a, N> {
     entry: Arc<Entry>,
     /// The channel's command.
     cmd: &'a str,
+    /// What the names of the shared segments begin with: the profile and its portal.
+    scope: String,
     slot: Arc<Slot>,
     fresh: Duration,
+    pause: Duration,
+}
+
+/// One of a channel's playlists, as it is asked for.
+enum Asks<'a> {
+    /// The link's own.
+    Master,
+    /// The one that plays.
+    Main,
+    /// A track, by the address it had when its link was made.
+    Track(&'a str),
 }
 
 impl Portal {
@@ -836,7 +1099,7 @@ impl Portal {
             (&*resource, None)
         } else {
             match read_name(&resource) {
-                Named::Segment(cmd, seq) => (cmd, Some(seq)),
+                Named::Segment(cmd, seq, list) => (cmd, Some((seq, list))),
                 Named::Unsure => return Err("segment"),
                 Named::Not(text) => {
                     let response = said(ctx, StatusCode::BAD_REQUEST, text).await?;
@@ -848,6 +1111,8 @@ impl Portal {
             }
         };
         let asked = Asked::read(ctx.query)?;
+        let profile = ctx.facts.slot.ok_or("no_profile")?;
+        let scope = format!("{profile} {} ", ctx.facts.base);
         let play = Play {
             relays,
             ctx,
@@ -856,24 +1121,36 @@ impl Portal {
             token,
             entry,
             cmd,
-            slot: self.slot(cmd),
+            slot: self.slot(&format!("{scope}{cmd}")),
+            scope,
             fresh: self.fresh,
+            pause: self.pause,
         };
-        // A segment known here is still given: Node would make a link for it.
-        let is_here = segment.is_some_and(|seq| play.slot.name_of(seq).is_some());
-        if play.slot.is_left() && !is_here {
-            return Err("odd_channel");
+        if let Some(left) = play.slot.left() {
+            // A segment known here is still given: Node would make a link for it.
+            let is_here = |(seq, list)| play.slot.name_of(list, seq).is_some();
+            if left.by_segment || !segment.is_some_and(is_here) {
+                play.slot.stays_left();
+                return Err("odd_channel");
+            }
         }
         ctx.events.touch("live", ctx.peer, cmd, &play.entry);
-        let response = if let Some(seq) = segment {
-            play.segment(seq).await?
+        let response = if let Some((seq, list)) = segment {
+            play.segment(list, seq).await?
         } else {
             if let Some(id) = asked.id.filter(|id| id.len() <= 64) {
                 self.watched.is_now(node, id);
             }
             match asked.times {
                 Some(times) => play.catch_up(times).await?,
-                None => play.playlist(asked.plays).await?,
+                None => {
+                    let asks = match &play.entry.own.variant {
+                        Some(track) => Asks::Track(track),
+                        None if asked.plays => Asks::Main,
+                        None => Asks::Master,
+                    };
+                    play.playlist(asks).await?
+                }
             }
         };
         Ok(Answered {
@@ -882,16 +1159,16 @@ impl Portal {
         })
     }
 
-    fn slot(&self, cmd: &str) -> Arc<Slot> {
+    fn slot(&self, channel: &str) -> Arc<Slot> {
         let mut slots = locked(&self.slots);
-        if let Some(slot) = slots.get(cmd) {
+        if let Some(slot) = slots.get(channel) {
             return slot.clone();
         }
         if slots.len() >= MANY {
-            slots.retain(|_, s| Arc::strong_count(s) > 1 || s.is_known() || s.is_left());
+            slots.retain(|_, s| Arc::strong_count(s) > 1 || s.is_known() || s.left().is_some());
         }
         let slot: Arc<Slot> = Arc::default();
-        slots.insert(cmd.to_string(), slot.clone());
+        slots.insert(channel.to_string(), slot.clone());
         slot
     }
 }
@@ -901,64 +1178,63 @@ impl<N: PortalCalls> Play<'_, N> {
         self.ctx.access_log.line(line);
     }
 
-    async fn link(&self, refused: Option<u64>) -> Result<Option<Link>, Wrong> {
-        self.slot.link(self.node, self.cmd, refused).await
+    async fn link(&self, list: &str, refused: Option<u64>) -> Result<Option<Link>, Wrong> {
+        let (slot, pause) = (&self.slot, self.pause);
+        slot.link(self.node, self.cmd, list, refused, pause).await
     }
 
-    /// A playlist, whatever its status. No answer is an error, and is not asked for again.
-    async fn get(&self, url: &Url, agent: &'static str, limit: Duration) -> Result<Got, Wrong> {
+    /// The answer at `url`, to its end within `limit`. None is not asked for again.
+    async fn get(&self, url: &Url, agent: &'static str, limit: Duration) -> Result<Got, Miss> {
         let mut headers = HeaderMap::new();
         headers.insert(header::ACCEPT, HeaderValue::from_static(TEXT));
         headers.insert(header::USER_AGENT, HeaderValue::from_static(agent));
         headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(CODINGS));
         let (relays, ctx) = (self.relays, self.ctx);
-        let asked = relays.follow(ctx, Method::GET, url, &headers, limit);
-        let (got, from) = match tokio::time::timeout(limit, asked).await {
-            Ok(Ok(found)) => found,
-            Ok(Err(lost)) => {
-                return Err(match lost.for_node() {
-                    Some(why) => self.odd(why),
-                    None => Wrong::failed(lost.to_string()),
-                });
-            }
-            Err(_) => return Err(Wrong::failed("timed out")),
-        };
-        let status = got.status;
-        let bytes = match read(got, MAX_PLAYLIST).await {
-            Read::Whole(bytes) => bytes,
-            Read::Cut => return Err(Wrong::failed("the playlist was cut off")),
+        let answered = async {
+            let asked = relays.follow(ctx, Method::GET, url, &headers, limit);
+            let (got, from) = asked.await.map_err(|lost| match lost.for_node() {
+                Some(why) => self.odd(why),
+                None => Miss::Lost(lost.to_string()),
+            })?;
+            let status = got.status;
             // An error is known by its status alone.
-            Read::Large | Read::Node(_) if !status.is_success() => Vec::new(),
-            Read::Large => return Err(Wrong::failed("larger than any playlist")),
-            Read::Node(why) => return Err(self.odd(why)),
+            let text = if status.is_success() {
+                read_playlist(got).await.map_err(|unread| match unread {
+                    Unread::Cut => Miss::Lost("the playlist was cut off".into()),
+                    Unread::Node(why) => self.odd(why),
+                })?
+            } else {
+                None
+            };
+            let playlist = text.map(|text| Text { text, from });
+            Ok::<Got, Miss>(Got { status, playlist })
         };
-        self.slot.reads_well();
-        let text = String::from_utf8_lossy(&bytes);
-        let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
-        Ok(Got {
-            status,
-            data: Data::of(text),
-            from,
-        })
-    }
-
-    /// The link's own playlist, for a channel that is known.
-    async fn get_master(&self, link: &Link, limit: Duration) -> Result<Got, Wrong> {
-        let got = match link.address() {
-            Ok(address) => self.get(&address, AXIOS, limit).await,
-            Err(wrong) => Err(wrong),
+        let got = match tokio::time::timeout(limit, answered).await {
+            Ok(got) => got?,
+            Err(_) => return Err(Miss::Lost("timed out".into())),
         };
-        // Whatever it answered: the next time a new link is made for a playlist that is refused.
-        self.slot.with(|r| r.is_new = false);
-        got
+        self.slot.reads_well(false);
+        Ok(got)
     }
 
     /// What Node reads better. Not at once where it may be an accident: Node would make a link.
-    fn odd(&self, why: &'static str) -> Wrong {
-        if self.slot.leave(why) {
-            Wrong::Node(why)
+    fn odd(&self, why: &'static str) -> Miss {
+        if self.slot.leave(why, false) {
+            Miss::Wrong(Wrong::Node(why))
         } else {
-            Wrong::failed(why)
+            Miss::Wrong(Wrong::failed(why))
+        }
+    }
+
+    /// A playlist of a channel that is known. None: the link is no longer good for it.
+    async fn try_get(&self, list: &str, address: &Url) -> Result<Option<Text>, Wrong> {
+        match self.get(address, AXIOS, PLAYLIST_LIMIT).await {
+            Ok(got) => {
+                self.slot.connected(list, false);
+                Ok(got.playlist)
+            }
+            Err(Miss::Lost(_)) if self.slot.connected(list, true) => Ok(None),
+            Err(miss) => Err(miss.into()),
         }
     }
 
@@ -974,6 +1250,9 @@ impl<N: PortalCalls> Play<'_, N> {
             let looked = self.first_look().await;
             // The link worked or it did not: either way it is no longer an unused one.
             locked(&self.slot.held).unused = None;
+            if let Err(wrong) = &looked {
+                self.slot.fails(MAIN, wrong);
+            }
             looked
         });
         looked.await
@@ -985,45 +1264,88 @@ impl<N: PortalCalls> Play<'_, N> {
             let reason = format!("HTTP {}", got.status.as_u16());
             Wrong::refused(got.status, "Upstream Error".into(), Some(reason))
         };
-        let link = self.link(None).await?.ok_or_else(|| Wrong::Answer {
+        let link = self.link(MAIN, None).await?.ok_or_else(|| Wrong::Answer {
             status: 404,
             error: NONE.into(),
             reason: Some(NONE.into()),
         })?;
-        let address = link.address()?;
-        let master = self.get(&address, FIRST_AGENT, FIRST_LIMIT).await?;
+        let master = self.get(&link.address()?, FIRST_AGENT, FIRST_LIMIT).await?;
         if !master.status.is_success() {
             return Err(refused(&master));
         }
-        let master = master.text()?;
-        let variant = master.variant().map(String::from);
-        let variant = variant.ok_or_else(|| Wrong::failed("No Sub-playlist found in Master"))?;
-        let media = beside(&address, &variant)?;
-        let media = self.get(&media, FIRST_AGENT, SLOW_LIMIT).await?;
+        let master = master.playlist;
+        let master = master.ok_or_else(|| Wrong::failed("the link leads to no playlist"))?;
+        if master.variant().is_none() {
+            return Err(Wrong::failed("No Sub-playlist found in Master"));
+        }
+        let mut record = Record::new(link, master);
+        let media = self
+            .get(&record.address(MAIN)?, FIRST_AGENT, SLOW_LIMIT)
+            .await?;
         if !media.status.is_success() {
             return Err(refused(&media));
         }
-        let media = media.text()?;
-        let now = Instant::now();
-        let mut record = Record {
-            link,
-            is_new: false,
-            variant,
-            segments: HashMap::new(),
-            used: now,
-            master: None,
-            media: None,
-        };
-        record.keep(&media.lines()?);
-        record.master = Some((Arc::new(master), now));
-        record.media = Some((Arc::new(media), now));
+        // One that is no playlist (yet) is asked for again, by a new link, when it is played.
+        let works = media.playlist.is_some();
+        if let Some(media) = media.playlist {
+            let list = record.list(MAIN);
+            list.keep(&media.lines()?);
+            list.media = Some((Arc::new(media), Instant::now()));
+        }
         locked(&self.slot.held).record = Some(record);
+        if works {
+            self.slot.works(MAIN);
+        }
         Ok(())
     }
 
     fn if_fresh(&self, seen: &Seen) -> Option<Arc<Text>> {
         let seen = seen.as_ref().filter(|(_, at)| at.elapsed() < self.fresh);
         seen.map(|(text, _)| text.clone())
+    }
+
+    /// What the channel's new link lists, once for all who wait for it.
+    async fn read_new_link(&self) -> Result<(), Wrong> {
+        let slot = &self.slot;
+        let read = slot.renewal.get(async {
+            let (link, is_new) = slot.known(|r| (r.link.clone(), r.is_new))?;
+            if !is_new {
+                return Ok(());
+            }
+            let got = match link.address() {
+                Ok(address) => self
+                    .get(&address, AXIOS, SLOW_LIMIT)
+                    .await
+                    .map_err(Wrong::from),
+                Err(wrong) => Err(wrong),
+            };
+            // Whatever it answered: who is refused again needs another link.
+            slot.with(|r| {
+                if r.link.number == link.number {
+                    r.is_new = false;
+                }
+            });
+            let got = got?;
+            let Some(master) = got.playlist else {
+                if got.status.is_success() {
+                    return Err(Wrong::failed("the new link leads to no playlist"));
+                }
+                let error = format!("Upstream Error {}", got.status.as_u16());
+                return Err(Wrong::refused(got.status, error, None));
+            };
+            let has_variant = master.variant().is_some();
+            slot.known(|r| {
+                if r.link.number == link.number {
+                    r.reads(Arc::new(master));
+                }
+            })?;
+            if has_variant {
+                Ok(())
+            } else {
+                Err(Wrong::missing("No valid subpath found"))
+            }
+        });
+        read.await
     }
 
     /// The link's own playlist.
@@ -1034,97 +1356,126 @@ impl<N: PortalCalls> Play<'_, N> {
             return Ok(text);
         }
         let link = slot.known(|r| r.link.clone())?;
-        let mut got = self.get_master(&link, PLAYLIST_LIMIT).await?;
-        if matches!(got.status.as_u16(), 301 | 302 | 403) {
-            let new = self.link(Some(link.number)).await?;
-            let host = host_label(new.as_ref().map_or("", |link| &link.url));
-            self.say(format!("Refreshed the master playlist link ({host})"));
-            if let Some(new) = new {
-                got = self.get_master(&new, SLOW_LIMIT).await?;
+        let text = match self.try_get(MAIN, &link.address()?).await? {
+            Some(text) => {
+                let text = Arc::new(text);
+                let lines = text.lines()?;
+                slot.known(|r| {
+                    // Not over what a newer link gave meanwhile.
+                    if r.link.number == link.number {
+                        r.reads(text.clone());
+                        r.list(MAIN).keep(&lines);
+                    }
+                })?;
+                text.clone()
             }
-        }
-        if !got.has_data() {
-            return Err(got.failed());
-        }
-        let text = Arc::new(got.text()?);
-        let lines = text.lines()?;
-        slot.known(|r| {
-            if let Some(variant) = text.variant() {
-                r.plays(variant);
+            None => {
+                let new = self.link(MAIN, Some(link.number)).await?;
+                let host = host_label(new.as_ref().map_or("", |link| &link.url));
+                self.say(format!("Refreshed the master playlist link ({host})"));
+                if new.is_none() {
+                    return Err(Wrong::failed("the portal gives no link"));
+                }
+                if let Err(Wrong::Node(why)) = self.read_new_link().await {
+                    return Err(Wrong::Node(why));
+                }
+                let text = slot.known(|r| r.master.as_ref().map(|(text, _)| text.clone()))?;
+                text.ok_or_else(|| Wrong::failed("the new link leads to no playlist"))?
             }
-            r.keep(&lines);
-            r.master = Some((text.clone(), Instant::now()));
-            r.used = Instant::now();
-        })?;
-        Ok(text.clone())
+        };
+        slot.known(|r| r.used = Instant::now())?;
+        Ok(text)
     }
 
-    /// The playlist that plays.
-    async fn read_media(&self) -> Result<Arc<Text>, Wrong> {
+    /// The playlist that plays, or a track.
+    async fn read_media(&self, list: &str) -> Result<Arc<Text>, Wrong> {
         let slot = &self.slot;
         self.look().await?;
-        if let Some(text) = slot.known(|r| self.if_fresh(&r.media))? {
+        if let Some(text) = slot.known(|r| self.if_fresh(&r.list(list).media))? {
             return Ok(text);
         }
-        let mut got = None;
-        // Behind a link that was not read yet it has another name.
-        if !slot.known(|r| r.is_new)? {
-            let (address, number) = slot.known(|r| (r.address(), r.link.number))?;
-            let first = self.get(&address?, AXIOS, PLAYLIST_LIMIT).await?;
-            if first.has_data() {
-                got = Some(first);
-            } else if self.link(Some(number)).await?.is_none() {
-                return Err(Wrong::missing("Stream Not Found"));
+        let place = || slot.known(|r| r.address(list).map(|at| (at, r.link.number)));
+        let mut read = None;
+        if slot.known(|r| r.is_new)? {
+            // Behind a link that was not read yet it has another name.
+            self.read_new_link().await?;
+        } else {
+            let (address, number) = place()??;
+            read = self.try_get(list, &address).await?.map(|t| (t, number));
+            if read.is_none() {
+                if self.link(list, Some(number)).await?.is_none() {
+                    return Err(Wrong::missing("Stream Not Found"));
+                }
+                self.read_new_link().await?;
             }
         }
-        let got = match got {
-            Some(got) => got,
-            None => self.media_by_new_link().await?,
+        let (text, number) = match read {
+            Some(read) => read,
+            None => {
+                let (address, number) = place()??;
+                let got = self.get(&address, AXIOS, PLAYLIST_LIMIT).await?;
+                let status = got.status.as_u16();
+                let none = || Wrong::failed(format!("no playlist by the new link (HTTP {status})"));
+                (got.playlist.ok_or_else(none)?, number)
+            }
         };
-        let text = Arc::new(got.text()?);
+        let text = Arc::new(text);
         let lines = text.lines()?;
         slot.known(|r| {
-            r.keep(&lines);
-            r.media = Some((text.clone(), Instant::now()));
             r.used = Instant::now();
+            // Not over what a newer link gave meanwhile.
+            if r.link.number == number {
+                let list = r.list(list);
+                list.keep(&lines);
+                list.media = Some((text.clone(), Instant::now()));
+            }
         })?;
+        slot.works(list);
         Ok(text.clone())
-    }
-
-    /// The playlist that plays, by what the channel's present link lists.
-    async fn media_by_new_link(&self) -> Result<Got, Wrong> {
-        let slot = &self.slot;
-        let link = slot.known(|r| r.link.clone())?;
-        let master = self.get_master(&link, SLOW_LIMIT).await?;
-        if !master.has_data() {
-            let error = format!("Upstream Error {}", master.status.as_u16());
-            return Err(Wrong::refused(master.status, error, None));
-        }
-        let master = master.text()?;
-        let variant = master.variant();
-        let variant = variant.ok_or_else(|| Wrong::missing("No valid subpath found"))?;
-        slot.known(|r| r.plays(variant))?;
-        let address = slot.known(|r| r.address())??;
-        let got = self.get(&address, AXIOS, PLAYLIST_LIMIT).await?;
-        if got.has_data() {
-            Ok(got)
-        } else {
-            Err(got.failed())
-        }
     }
 
     /// `read_media` for all who ask now.
-    async fn media(&self) -> Result<Arc<Text>, Wrong> {
-        self.slot.media.get(self.read_media()).await
+    async fn media(&self, list: &str) -> Result<Arc<Text>, Wrong> {
+        let reading = self.slot.reading(list);
+        let read = reading.get(async {
+            let read = self.read_media(list).await;
+            if let Err(wrong) = &read {
+                self.slot.fails(list, wrong);
+            }
+            read
+        });
+        read.await
     }
 
-    async fn playlist(&self, plays: bool) -> Result<Response<Body>, &'static str> {
-        let read = if plays {
-            self.media().await
-        } else {
-            self.slot.master.get(self.read_master()).await
+    async fn master(&self) -> Result<Arc<Text>, Wrong> {
+        let read = self.slot.master.get(async {
+            let read = self.read_master().await;
+            if let Err(wrong) = &read {
+                self.slot.fails(MAIN, wrong);
+            }
+            read
+        });
+        read.await
+    }
+
+    /// The playlist asked for, with this viewer's links.
+    async fn read(&self, asks: &Asks<'_>) -> Result<String, Wrong> {
+        let (text, list) = match asks {
+            Asks::Master => (self.master().await?, None),
+            Asks::Main => (self.media(MAIN).await?, Some(MAIN.to_string())),
+            Asks::Track(address) => {
+                self.look().await?;
+                let list = self.slot.known(|r| r.list_of(address))?;
+                (self.media(&list).await?, Some(list))
+            }
         };
-        match read.and_then(|text| self.with_links(&text, plays)) {
+        self.with_links(&text, list.as_deref())
+    }
+
+    async fn playlist(&self, asks: Asks<'_>) -> Result<Response<Body>, &'static str> {
+        // A track says nothing about whether the channel plays.
+        let counts = !matches!(asks, Asks::Track(_));
+        match self.read(&asks).await {
             Ok(text) => {
                 let mut headers = HeaderMap::new();
                 headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(PLAYLIST));
@@ -1135,7 +1486,9 @@ impl<N: PortalCalls> Play<'_, N> {
                     payload: Payload::Bytes(text.into()),
                 };
                 let response = hapi_bytes::send(&self.ctx.request, self.ctx.stamp, made).await?;
-                self.count(StatusCode::OK, "");
+                if counts {
+                    self.count(StatusCode::OK, "");
+                }
                 Ok(response)
             }
             Err(Wrong::Node(why)) => Err(why),
@@ -1148,42 +1501,55 @@ impl<N: PortalCalls> Play<'_, N> {
                     let host = host_label(self.cmd);
                     self.say(format!("[live] {host} failed: {reason}"));
                 }
-                self.error(status, &error)
+                self.error(status, &error, counts)
             }
         }
     }
 
-    /// The playlist with this viewer's links: the same ones again for the same segments.
-    fn with_links(&self, text: &Text, is_media: bool) -> Result<String, Wrong> {
+    /// The playlist with this viewer's links: the same ones again for the same segments. `list`: the
+    /// one it is; None: the link's own.
+    fn with_links(&self, text: &Text, list: Option<&str>) -> Result<String, Wrong> {
         let (ctx, tokens) = (self.ctx, self.ctx.tokens);
         let meta = tokens.child(&self.token, &self.entry);
-        let own = Own {
-            network: network_of(ctx.ip),
-            ..Own::default()
-        };
-        let token_for = |resource: &str| {
+        let token_for = |resource: &str, track: Option<&str>| {
+            let own = Own {
+                variant: track.map(Arc::from),
+                network: network_of(ctx.ip),
+                ..Own::default()
+            };
             let user = &*self.entry.user;
-            let token = tokens.mint_or_reuse(resource, user, None, &meta, own.clone(), now_ms());
+            let token = tokens.mint_or_reuse(resource, user, None, &meta, own, now_ms());
             token.hex()
+        };
+        let play = |track: Option<&str>| {
+            let token = token_for(self.cmd, track);
+            format!("/live.m3u8?t={token}&play=1&proxy=1")
         };
         let mut link = links(tokens, &self.entry, meta.clone(), ctx.ip, true);
         let mut out = Vec::new();
         for (line, seq) in text.lines()? {
             out.push(if let Some(seq) = seq {
-                let key = segment_key(self.cmd, seq, "");
-                format!("/player/{}.ts", token_for(&key))
+                let key = segment_key(self.cmd, seq, list.unwrap_or(MAIN));
+                format!("/player/{}.ts", token_for(&key, None))
             } else if js_trim(line).is_empty() {
                 line.to_string()
             } else if line.starts_with('#') {
-                rewrite_tag(line, &text.from, &mut link).into_owned()
-            } else if is_media {
+                let mut in_tag = |address: &str, kind: Kind| {
+                    if list.is_none() && kind == Kind::Playlist {
+                        play(Some(address))
+                    } else {
+                        link(address, kind)
+                    }
+                };
+                rewrite_tag(line, &text.from, &mut in_tag).into_owned()
+            } else if list.is_some() {
                 let address = text
                     .from
                     .join(js_trim(line))
                     .map_err(|_| Wrong::address())?;
                 link(address.as_str(), Kind::Playlist)
             } else {
-                format!("/live.m3u8?t={}&play=1&proxy=1", token_for(self.cmd))
+                play(None)
             });
         }
         Ok(out.join("\n"))
@@ -1200,9 +1566,16 @@ impl<N: PortalCalls> Play<'_, N> {
         }
     }
 
-    fn error(&self, status: u16, error: &str) -> Result<Response<Body>, &'static str> {
+    fn error(
+        &self,
+        status: u16,
+        error: &str,
+        counts: bool,
+    ) -> Result<Response<Body>, &'static str> {
         let status = StatusCode::from_u16(status).map_err(|_| "status")?;
-        self.count(status, error);
+        if counts {
+            self.count(status, error);
+        }
         let json = format!("{{\"error\":\"{error}\"}}");
         let ctx = self.ctx;
         Ok(api::answer(&ctx.request, ctx.stamp, status, json))
@@ -1210,9 +1583,14 @@ impl<N: PortalCalls> Play<'_, N> {
 
     /// A past programme: its link, relayed by /api/proxy.
     async fn catch_up(&self, times: (u64, u64)) -> Result<Response<Body>, &'static str> {
-        let link = ask_link(self.node, self.cmd, Some(times)).await;
-        let Some(url) = link.map_err(|NoAnswer| "channel_link")? else {
-            return self.error(400, "Unable to fetch catchup stream");
+        let url = match ask_link(self.node, self.cmd, Some(times), LINK_WAIT).await {
+            Ok(Some(url)) => url,
+            Ok(None) => return self.error(400, "Unable to fetch catchup stream", true),
+            Err(NoAnswer::Changed) => return Err("provider_changed"),
+            Err(NoAnswer::Silent) => {
+                self.say("Catchup stream error: no answer about a link".into());
+                return self.error(500, "Catchup stream fetch failed", true);
+            }
         };
         let (ctx, tokens) = (self.ctx, self.ctx.tokens);
         let meta = tokens.child(&self.token, &self.entry);
@@ -1238,9 +1616,9 @@ impl<N: PortalCalls> Play<'_, N> {
 
     /// The name of a segment that is not known: started again, a channel of the other half's, or one
     /// from long ago.
-    async fn find_segment(&self, seq: u64) -> Result<Option<String>, &'static str> {
+    async fn find_segment(&self, list: &str, seq: u64) -> Result<Option<String>, &'static str> {
         let looked = if self.slot.is_known() {
-            self.media().await.map(|_| ())
+            self.media(list).await.map(|_| ())
         } else {
             self.look().await
         };
@@ -1254,18 +1632,19 @@ impl<N: PortalCalls> Play<'_, N> {
                 ));
             }
         }
-        Ok(self.slot.name_of(seq))
+        Ok(self.slot.name_of(list, seq))
     }
 
-    async fn segment(&self, seq: u64) -> Result<Response<Body>, &'static str> {
+    async fn segment(&self, list: &str, seq: u64) -> Result<Response<Body>, &'static str> {
         let (ctx, slot) = (self.ctx, &self.slot);
-        let name = match slot.name_of(seq) {
+        let name = match slot.name_of(list, seq) {
             Some(name) => Some(name),
-            None => self.find_segment(seq).await?,
+            None => self.find_segment(list, seq).await?,
         };
         let Some(name) = name else {
             let ends = slot.with(|r| {
-                let (from, to) = (r.segments.keys().min()?, r.segments.keys().max()?);
+                let known = &r.lists.get(list)?.segments;
+                let (from, to) = (known.keys().min()?, known.keys().max()?);
                 Some((*from, *to))
             });
             let (from, to) = ends.flatten().unwrap_or_default();
@@ -1274,21 +1653,23 @@ impl<N: PortalCalls> Play<'_, N> {
             ));
             return said(ctx, StatusCode::NOT_FOUND, "Segment not found").await;
         };
-        let next = slot.name_of(seq + 1).and_then(|next| slot.place_of(&next));
-        let ahead = next.map(|address| self.read_ahead(seq + 1, address));
-        let Some(address) = slot.place_of(&name) else {
+        let next = slot.name_of(list, seq + 1);
+        let next = next.and_then(|next| slot.place_of(list, &next));
+        let ahead = next.map(|address| self.read_ahead(self.key(list, seq + 1), address));
+        let Some(address) = slot.place_of(list, &name) else {
             self.say("[Player] Error fetching segment: no address".into());
             let json = r#"{"error":"Internal Server Error","details":"Unexpected error"}"#;
             let status = StatusCode::INTERNAL_SERVER_ERROR;
             return Ok(api::answer(&ctx.request, ctx.stamp, status, json.into()));
         };
-        let response = match self.segment_from(seq, &address).await {
+        let response = match self.segment_from(&self.key(list, seq), &address).await {
             Ok(made) => {
                 let response = hapi_bytes::send(&ctx.request, ctx.stamp, made).await?;
                 ctx.events.succeeded(&self.token, &self.entry, now_ms());
                 response
             }
-            Err(reason) => {
+            Err(Unsent::Node(why)) => return Err(why),
+            Err(Unsent::Failed(reason)) => {
                 self.say(format!("[Player] Error fetching segment: {reason}"));
                 let text = "[Player] Error fetching segment: Unexpected error";
                 let mut response = said(ctx, StatusCode::BAD_GATEWAY, text).await?;
@@ -1303,29 +1684,43 @@ impl<N: PortalCalls> Play<'_, N> {
         Ok(with_ahead(response, is_head, ahead))
     }
 
-    fn read_ahead(&self, seq: u64, address: Url) -> Ahead {
+    /// A segment's name among the shared ones.
+    fn key(&self, list: &str, seq: u64) -> String {
+        format!("{}{}", self.scope, segment_key(self.cmd, seq, list))
+    }
+
+    fn read_ahead(&self, key: String, address: Url) -> Ahead {
         let next = ReadAhead {
             relays: self.relays.clone(),
             segments: self.segments.clone(),
             facts: self.ctx.facts.clone(),
             home_network: self.ctx.home_network,
-            key: segment_key(self.cmd, seq, ""),
+            key,
             address,
         };
         Ahead(Some(tokio::spawn(next.run()).abort_handle()))
     }
 
-    /// The whole segment from the shared ones; else, and for a part of one, what the CDN answers as it
-    /// arrives. Err: for the log.
-    async fn segment_from(&self, seq: u64, address: &Url) -> Result<Made, String> {
-        let (relays, ctx) = (self.relays, self.ctx);
+    /// A segment, or a part of one, that Node may be able to pass on.
+    fn odd_segment(&self, why: &'static str) -> Unsent {
+        if self.slot.leave(why, true) {
+            Unsent::Node(why)
+        } else {
+            Unsent::Failed(why.into())
+        }
+    }
+
+    /// The segment from the shared ones, which a part is cut out of when it is there; else what the CDN
+    /// answers as it arrives.
+    async fn segment_from(&self, key: &str, address: &Url) -> Result<Made, Unsent> {
+        let (relays, ctx, segments) = (self.relays, self.ctx, self.segments);
         let cache = HeaderValue::from_static(SEGMENT_CACHE);
         let range = ctx.request.headers.get(header::RANGE);
-        if range.is_none_or(HeaderValue::is_empty) {
-            let key = segment_key(self.cmd, seq, "");
-            let fetch = || fetch_segment(relays, ctx, address, self.segments);
-            let segment = self.segments.get(&key, address.path(), fetch).await;
-            if let Some(segment) = segment {
+        let is_whole = range.is_none_or(HeaderValue::is_empty);
+        if is_whole || segments.has(key, address.path()) {
+            let fetch = || fetch_segment(relays, ctx, address, segments);
+            if let Some(segment) = segments.get(key, address.path(), fetch).await {
+                self.slot.reads_well(true);
                 let mut headers = HeaderMap::new();
                 headers.insert(header::CONTENT_LENGTH, segment.bytes.len().into());
                 headers.insert(header::CONTENT_TYPE, segment.content_type);
@@ -1351,18 +1746,23 @@ impl<N: PortalCalls> Play<'_, N> {
         let got = match tokio::time::timeout(SEGMENT_LIMIT, asked).await {
             Ok(Ok((got, _))) => got,
             Ok(Err(lost)) => {
+                if let Some(why) = lost.for_node() {
+                    return Err(self.odd_segment(why));
+                }
                 self.say(format!("[Player] HTTP stream error: {lost}"));
-                return Err("Stream connection failed".into());
+                return Err(Unsent::Failed("Stream connection failed".into()));
             }
-            Err(_) => return Err("Stream request timeout".into()),
+            Err(_) => return Err(Unsent::Failed("Stream request timeout".into())),
         };
         let status = got.status;
         if !matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
             let status = status.as_u16();
-            return Err(format!("Failed to fetch segment: Upstream {status}"));
+            let reason = format!("Failed to fetch segment: Upstream {status}");
+            return Err(Unsent::Failed(reason));
         }
         let made = relays.pass_on(address, Use::Segment, got, None);
-        let mut made = made.map_err(String::from)?;
+        let mut made = made.map_err(|why| self.odd_segment(why))?;
+        self.slot.reads_well(true);
         for name in [
             header::ACCESS_CONTROL_ALLOW_METHODS,
             header::ACCESS_CONTROL_ALLOW_HEADERS,
@@ -1378,822 +1778,5 @@ impl<N: PortalCalls> Play<'_, N> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::access_log::AccessLog;
-    use crate::stream_events::StreamEvents;
-    use crate::stream_relay::tests::{Setup, follow_events, lines_of, log_of, set_up, sha1, words};
-    use crate::stream_tokens::{Found, Part};
-    use hyper::header::HeaderName;
-    use regex::Regex;
-    use std::collections::BTreeMap;
-    use std::sync::LazyLock;
-
-    static LINK: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(\?t=|/player/)([0-9a-f]{32})").unwrap());
-
-    fn recorded() -> Value {
-        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("rust/tests/cases/live-portal.json");
-        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
-    }
-
-    /// Node, whose portal gives these links.
-    #[derive(Clone, Default)]
-    struct Node(Arc<Portals>);
-
-    #[derive(Default)]
-    struct Portals {
-        /// For each command, one after the other; the last one again and again.
-        links: Mutex<Value>,
-        slow: Duration,
-        /// What was asked for, and the channels told.
-        linked: Mutex<Vec<Value>>,
-        active: Mutex<Vec<String>>,
-    }
-
-    impl PortalCalls for Node {
-        async fn ask_node(
-            &self,
-            path: &'static str,
-            message: Value,
-            _: Duration,
-        ) -> Result<Value, String> {
-            let me = &self.0;
-            if path == "/__front/active-channel" {
-                let id = message["id"].as_str().unwrap().to_string();
-                locked(&me.active).push(id);
-                tokio::time::sleep(me.slow).await;
-                return Ok(json!({ "ok": true }));
-            }
-            assert_eq!(path, "/__front/channel-link");
-            locked(&me.linked).push(message.clone());
-            tokio::time::sleep(me.slow).await;
-            let mut links = locked(&me.links);
-            let waiting = links[message["cmd"].as_str().unwrap()].as_array_mut();
-            let waiting = waiting.ok_or("404 Not Found")?;
-            let url = if waiting.len() > 1 {
-                waiting.remove(0)
-            } else {
-                waiting[0].clone()
-            };
-            Ok(json!({ "url": url }))
-        }
-    }
-
-    fn node(links: Value, slow: u64) -> Node {
-        Node(Arc::new(Portals {
-            links: Mutex::new(links),
-            slow: Duration::from_millis(slow),
-            ..Portals::default()
-        }))
-    }
-
-    /// The scenario's own tokens, as Node hands them over, by name.
-    fn made(head: &Value, tokens: &StreamTokens) -> HashMap<String, String> {
-        let mut ids = HashMap::new();
-        for (at, (name, about)) in head["tokens"].as_object().unwrap().iter().enumerate() {
-            let id = format!("{:032x}", at + 1);
-            let mut entry = head["meta"].clone();
-            let resource = about["resource"].as_str().or(head["cmd"].as_str());
-            let user = about["user"].as_str().or(head["user"].as_str());
-            let seen = if about["how"] == "ended" { 0 } else { now_ms() };
-            entry["id"] = id.clone().into();
-            entry["resource"] = resource.unwrap().into();
-            entry["userLabel"] = user.unwrap().into();
-            entry["createdAt"] = seen.into();
-            entry["lastSeen"] = seen.into();
-            if about["how"] == "foreign" {
-                entry["firstIp"] = "203.0.113.77".into();
-            }
-            let given = json!({ "tokens": [entry], "seen": {} });
-            assert_eq!(tokens.put(&given).unwrap()["refused"], json!([]));
-            ids.insert(name.clone(), id);
-        }
-        ids
-    }
-
-    /// The text with its links numbered, and what the new ones stand for.
-    fn numbered(
-        text: &str,
-        links: &mut Vec<String>,
-        tokens: &StreamTokens,
-        ip: &str,
-    ) -> (String, Vec<Value>) {
-        let mut new = Vec::new();
-        let text = LINK.replace_all(text, |found: &regex::Captures<'_>| {
-            let id = &found[2];
-            let known = links.iter().position(|l| l == id);
-            let at = known.unwrap_or_else(|| {
-                let token = Token::parse(id).unwrap();
-                let Found::Entry(entry) = tokens.resolve(&token, ip, now_ms()) else {
-                    panic!("a link to nothing");
-                };
-                new.push(json!({
-                    "resource": &*entry.resource, "userLabel": &*entry.user,
-                    "label": entry.meta.label.as_deref(), "itemId": entry.meta.item_id.as_deref(),
-                    "part": entry.own.part.map(Part::as_str), "brief": entry.own.brief,
-                    "stable": entry.stable, "network": entry.own.network.as_deref(),
-                }));
-                links.push(id.to_string());
-                links.len() - 1
-            });
-            format!("{}LINK{at}", &found[1])
-        });
-        (text.into_owned(), new)
-    }
-
-    /// The same as Node wrote it: what is not there is null, or false.
-    fn wanted_link(link: &Value) -> Value {
-        let mut link = link.clone();
-        for name in ["part", "network"] {
-            let value = link[name].take();
-            link[name] = value;
-        }
-        for name in ["brief", "stable"] {
-            link[name] = (link[name] == true).into();
-        }
-        link
-    }
-
-    /// What one viewer asks with, but for the address.
-    struct Viewer {
-        setup: Setup,
-        relays: Arc<Relays>,
-        portal: Portal,
-        segments: Arc<Segments>,
-        tokens: StreamTokens,
-        events: Arc<StreamEvents>,
-        access_log: Arc<AccessLog>,
-        method: Method,
-        headers: HeaderMap,
-        ip: String,
-    }
-
-    impl Viewer {
-        async fn new(all: &Value, head: &Value, fresh: Duration) -> Viewer {
-            let mut setup = set_up(all, head).await;
-            // The setup's own is not used again.
-            let unused = Relays::new(Arc::default(), true);
-            let relays = Arc::new(std::mem::replace(&mut setup.relays, unused));
-            Viewer {
-                setup,
-                relays,
-                portal: Portal {
-                    fresh,
-                    ..Portal::default()
-                },
-                segments: Arc::default(),
-                tokens: StreamTokens::default(),
-                events: Arc::default(),
-                access_log: Arc::default(),
-                method: Method::GET,
-                headers: HeaderMap::new(),
-                ip: "127.0.0.1".into(),
-            }
-        }
-
-        async fn ask(&self, node: &Node, url: &str) -> Result<Answered, &'static str> {
-            let (path, query) = match url.split_once('?') {
-                Some((path, query)) => (path, Some(query)),
-                None => (url, None),
-            };
-            let ctx = Ctx {
-                request: api::Asked {
-                    method: &self.method,
-                    headers: &self.headers,
-                    secure: false,
-                },
-                path,
-                query,
-                peer: "127.0.0.1",
-                ip: &self.ip,
-                agent: None,
-                stamp: None,
-                facts: &self.setup.facts,
-                direct_links: false,
-                home_network: true,
-                retries: 3,
-                timeout: Duration::from_secs(5),
-                tokens: &self.tokens,
-                events: &self.events,
-                access_log: &self.access_log,
-            };
-            let (relays, segments) = (&self.relays, &self.segments);
-            self.portal
-                .answer(relays, &ctx, false, segments, node)
-                .await
-        }
-
-        /// A new viewer's link to the channel.
-        fn link(&self, cmd: &str) -> String {
-            let (meta, own) = (Arc::default(), Own::default());
-            let token = self.tokens.mint(cmd, "v", None, &meta, own, now_ms());
-            format!("/live.m3u8?t={}", token.hex())
-        }
-
-        fn pages(&self, pages: Value) {
-            *self.setup.provider.pages.lock().unwrap() = pages;
-        }
-
-        /// What the CDN was asked for since the last call, in order of the alphabet.
-        fn asked(&self) -> Vec<String> {
-            let asked = std::mem::take(&mut *self.setup.provider.asked.lock().unwrap());
-            let mut asked: Vec<String> = asked.into_iter().map(|(asked, _)| asked).collect();
-            asked.sort();
-            asked
-        }
-    }
-
-    async fn text_of(answered: Result<Answered, &'static str>) -> (u16, String) {
-        let response = answered
-            .unwrap_or_else(|why| panic!("left to Node: {why}"))
-            .response;
-        let status = response.status().as_u16();
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        (status, String::from_utf8_lossy(&bytes).into_owned())
-    }
-
-    /// The links in a playlist, as they are asked for.
-    fn links_in(text: &str) -> Vec<String> {
-        let lines = text.lines().filter(|line| line.starts_with('/'));
-        lines.map(String::from).collect()
-    }
-
-    async fn until(what: &str, is_so: impl Fn() -> bool) {
-        for _ in 0..1000 {
-            if is_so() {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        panic!("never: {what}");
-    }
-
-    /// Every channel's requests in turn: what was asked of the portal and the CDN, the status, headers
-    /// and bytes, the links (the same ones again where Node gives the same again), what is counted,
-    /// the channel told, and the log. Where Rust does better on purpose, `rust` says what it does.
-    #[tokio::test]
-    async fn channels_are_answered_as_node_answers_them() {
-        let all = recorded();
-        let (mut answered, mut left) = (0, 0);
-        for scenario in all["scenarios"].as_array().unwrap() {
-            let head = &scenario["head"];
-            let mut viewer = Viewer::new(&all, head, Duration::ZERO).await;
-            let ids = made(head, &viewer.tokens);
-            let node = Node::default();
-            let mut links: Vec<String> = Vec::new();
-            let (teller, mut told) = follow_events(&viewer.events);
-            let mut pages = head["pages"].clone();
-            for (at, step) in scenario["steps"].as_array().unwrap().iter().enumerate() {
-                let name = format!("{}: {}", head["name"], step["name"]);
-                for (key, page) in step["pages"].as_object().into_iter().flatten() {
-                    pages[key] = page.clone();
-                }
-                viewer.pages(pages.clone());
-                viewer.asked();
-                *locked(&node.0.links) = step["next"].clone();
-                locked(&node.0.linked).clear();
-                locked(&node.0.active).clear();
-                viewer.access_log = Arc::default();
-                viewer.method = step["method"].as_str().unwrap_or("GET").parse().unwrap();
-                viewer.ip = step["ip"].as_str().unwrap_or("127.0.0.1").into();
-                viewer.headers = HeaderMap::new();
-                for (key, value) in step["headers"].as_object().into_iter().flatten() {
-                    let key = HeaderName::from_bytes(key.as_bytes()).unwrap();
-                    let value = value.as_str().unwrap().parse().unwrap();
-                    viewer.headers.insert(key, value);
-                }
-                let mut url = step["url"].as_str().unwrap().to_string();
-                for (name, id) in &ids {
-                    url = url.replace(&format!("{{{name}}}"), id);
-                }
-                // The longest numbers first: LINK1 is the start of LINK13.
-                for (at, link) in links.iter().enumerate().rev() {
-                    url = url.replace(&format!("LINK{at}"), link);
-                }
-
-                let got = viewer.ask(&node, &url).await;
-                if step["left"] == true {
-                    assert!(got.is_err(), "{name}: not left to Node");
-                    let lines = lines_of(&viewer.access_log).await;
-                    assert!(lines.is_empty(), "{name}: logged");
-                    left += 1;
-                    continue;
-                }
-                let got = got.unwrap_or_else(|why| panic!("{name}: left to Node, {why}"));
-                let (want, rust) = (&step["answer"], &step["rust"]);
-                let is_other = rust["status"].is_u64();
-                let status = u64::from(got.response.status().as_u16());
-                let wanted = if is_other { rust } else { want };
-                assert_eq!(status, wanted["status"], "{name}");
-                let mut headers: BTreeMap<String, String> = got
-                    .response
-                    .headers()
-                    .iter()
-                    .map(|(k, v)| (k.to_string(), v.to_str().unwrap().to_string()))
-                    .collect();
-                if let Some(to) = headers.get_mut("location") {
-                    let (text, new) = numbered(to, &mut links, &viewer.tokens, &viewer.ip);
-                    *to = text;
-                    let wanted = step["made"].as_array().into_iter().flatten();
-                    let wanted: Vec<Value> = wanted.map(wanted_link).collect();
-                    assert_eq!(new, wanted, "{name}: links");
-                }
-                let mut wanted = words(&want["headers"]);
-                wanted.remove("server"); // the CDN's (stream_relay.rs KEPT)
-                if status == 502 && viewer.headers.contains_key(header::RANGE) {
-                    wanted.insert("cache-control".into(), "no-store".into());
-                }
-                if !is_other {
-                    assert_eq!(headers, wanted, "{name}");
-                }
-                let event = got.event.map(|e| {
-                    let path = e.path.map(|p| {
-                        let ids = ids.values().chain(&links);
-                        ids.fold(p, |path, id| path.replace(&**id, "TOKEN"))
-                    });
-                    json!([{ "kind": e.kind, "path": path, "detail": e.detail }])
-                });
-                assert_eq!(event.unwrap_or_default(), step["events"], "{name}");
-
-                let (mut bytes, mut whole) = (Vec::new(), true);
-                let mut body = got.response.into_body();
-                while let Some(frame) = body.frame().await {
-                    let Ok(frame) = frame else {
-                        whole = false;
-                        break;
-                    };
-                    bytes.extend_from_slice(&frame.into_data().unwrap());
-                }
-                drop(body);
-                // hyper sends no body for HEAD.
-                if viewer.method == Method::HEAD {
-                    bytes.clear();
-                }
-                assert_eq!(whole, want["whole"], "{name}: whole");
-                if is_other {
-                    let text = String::from_utf8(bytes).unwrap();
-                    assert_eq!(text, rust["text"], "{name}");
-                } else if let Some(text) = want["text"].as_str() {
-                    let got = String::from_utf8(bytes).unwrap();
-                    assert_eq!(got.len() as u64, want["length"], "{name}");
-                    let (got, new) = numbered(&got, &mut links, &viewer.tokens, &viewer.ip);
-                    assert_eq!(got, text, "{name}");
-                    if status != 302 {
-                        let wanted = step["made"].as_array().into_iter().flatten();
-                        let wanted: Vec<Value> = wanted.map(wanted_link).collect();
-                        assert_eq!(new, wanted, "{name}: links");
-                    }
-                } else {
-                    assert_eq!(bytes.len() as u64, want["length"], "{name}");
-                    assert_eq!(sha1(&bytes), want["sha1"], "{name}");
-                }
-
-                // The next segment is read ahead, so it may be on its way still.
-                let of_node = step["asked"].as_array().unwrap();
-                let wanted: Vec<(String, Option<BTreeMap<String, String>>)> =
-                    if let Some(asked) = rust["asked"].as_array() {
-                        let asked = asked.iter().map(|a| a.as_str().unwrap().to_string());
-                        let mut asked: Vec<String> = asked.collect();
-                        asked.sort();
-                        assert!(asked.len() <= of_node.len(), "{name}: more than Node");
-                        asked.into_iter().map(|a| (a, None)).collect()
-                    } else {
-                        of_node
-                            .iter()
-                            .map(|a| {
-                                let sent = a["headers"].as_u64().unwrap() as usize;
-                                let asked = a["asked"].as_str().unwrap().to_string();
-                                (asked, Some(words(&all["sent"][sent])))
-                            })
-                            .collect()
-                    };
-                let provider = &viewer.setup.provider;
-                let count = || provider.asked.lock().unwrap().len();
-                until(&format!("{name}: all is asked"), || count() >= wanted.len()).await;
-                tokio::time::sleep(Duration::from_millis(3)).await;
-                let mut asked: Vec<(String, Option<BTreeMap<String, String>>)> =
-                    std::mem::take(&mut *provider.asked.lock().unwrap())
-                        .into_iter()
-                        .map(|(asked, mut headers)| {
-                            headers.remove("host");
-                            headers.remove("connection");
-                            (asked, Some(headers))
-                        })
-                        .collect();
-                // What was asked twice is told apart by its headers: first as a whole, then passed on.
-                asked.sort_by(|a, b| a.0.cmp(&b.0));
-                let mut wanted = wanted;
-                for ((_, got), (_, want)) in asked.iter_mut().zip(&mut wanted) {
-                    match (got, want) {
-                        // The codings are this side's own.
-                        (Some(got), Some(want)) => {
-                            assert!(got.remove("accept-encoding").is_some(), "{name}");
-                            want.remove("accept-encoding");
-                        }
-                        (got, None) => *got = None,
-                        (None, Some(_)) => unreachable!(),
-                    }
-                }
-                // A kept connection that ends without an answer is tried again on a new one.
-                let mut all_pages = pages.as_object().unwrap().values();
-                if all_pages.any(|page| page["frame"] == "none") {
-                    asked.dedup();
-                    wanted.dedup();
-                }
-                assert_eq!(asked, wanted, "{name}: what was asked");
-                let linked = std::mem::take(&mut *locked(&node.0.linked));
-                if let Some(count) = rust["linked"].as_u64() {
-                    assert_eq!(linked.len() as u64, count, "{name}: links made");
-                } else {
-                    let linked: Vec<Value> = linked
-                        .into_iter()
-                        .map(|mut asked| {
-                            for time in ["start", "end"] {
-                                if let Some(at) = asked[time].as_u64() {
-                                    asked[time] = at.to_string().into();
-                                }
-                            }
-                            asked
-                        })
-                        .map(|asked| {
-                            let given = asked.as_object().unwrap().iter();
-                            let given = given.filter(|(_, v)| !v.is_null());
-                            given.map(|(k, v)| (k.clone(), v.clone())).collect()
-                        })
-                        .collect();
-                    assert_eq!(Value::Array(linked), step["linked"], "{name}: links made");
-                }
-                let active = || json!(*locked(&node.0.active));
-                let is_told = || active() == step["active"];
-                until(&format!("{name}: the channel is told"), is_told).await;
-
-                // Results are told at once, "Now watching" every 2 s.
-                let ok = if rust["ok"].is_boolean() {
-                    &rust["ok"]
-                } else {
-                    &step["counted"]["ok"]
-                };
-                let is_seen = step["touches"].as_array().is_some_and(|t| !t.is_empty());
-                let is_told = !ok.is_null() || (at == 0 && is_seen);
-                let wait = Duration::from_secs(if is_told { 10 } else { 0 });
-                let mut result = Value::Null;
-                while let Ok(Some(message)) = tokio::time::timeout(wait, told.recv()).await {
-                    if at == 0 {
-                        assert_eq!(touches_of(&message), step["touches"], "{name}: touches");
-                    }
-                    result = message["results"][0].clone();
-                    if at == 0 || !result.is_null() {
-                        break;
-                    }
-                }
-                assert_eq!(result["ok"], *ok, "{name}: counted");
-                if !rust["ok"].is_boolean() {
-                    for what in ["status", "error"] {
-                        assert_eq!(result[what], step["counted"][what], "{name}: counted");
-                    }
-                }
-
-                let lines = lines_of(&viewer.access_log).await;
-                let secret = lines
-                    .iter()
-                    .any(|l| l.contains("token=") || l.contains("mac="));
-                assert!(!secret, "{name}: {lines:?}");
-                let short = |lines: Vec<String>| -> Vec<String> {
-                    let any = Regex::new("/player/[0-9A-Za-z]+").unwrap();
-                    let lines = log_of(&lines).into_iter();
-                    let lines = lines.map(|l| any.replace(&l, "/player/TOKEN").into_owned());
-                    // The reasons are each side's own words.
-                    lines
-                        .map(|l| match l.split_once(": ") {
-                            Some((what, _)) if l.starts_with("[Player]") => what.to_string(),
-                            Some((what, _)) if l.starts_with("Failed to refresh") => {
-                                what.to_string()
-                            }
-                            _ => match l.split_once(" {") {
-                                Some((what, _)) => what.to_string(),
-                                None => l,
-                            },
-                        })
-                        .collect()
-                };
-                if rust.is_null() {
-                    let wanted = step["log"].as_array().unwrap().iter();
-                    let wanted = wanted.map(|l| l.as_str().unwrap().into()).collect();
-                    let wanted = short(wanted);
-                    assert_eq!(short(lines), wanted, "{name}: the log");
-                }
-                answered += 1;
-            }
-            teller.abort();
-        }
-        assert!(answered >= 200, "{answered} answered");
-        assert_eq!(left, 6, "left to Node");
-    }
-
-    fn touches_of(message: &Value) -> Value {
-        let touches = message["touches"].as_array().unwrap().iter();
-        touches
-            .map(|t| {
-                let meta = &t["meta"];
-                json!({
-                    "type": t["type"], "ip": t["ip"], "resource": t["resource"], "user": t["user"],
-                    "kind": meta["kind"], "label": meta["label"], "category": meta["category"],
-                })
-            })
-            .collect()
-    }
-
-    const CMD: &str = "ffrt http://localhost/ch/71_";
-
-    /// A channel of one quality behind `n` links.
-    fn channel(n: u64) -> Value {
-        let mut pages = json!({
-            "cdn.invalid/a/s1.ts": { "n": 1000 }, "cdn.invalid/a/s2.ts": { "n": 1000 },
-        });
-        for n in 1..=n {
-            let text = format!("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8?t={n}\n");
-            pages[format!("cdn.invalid/a/m.m3u8?t={n}")] = json!({ "text": text });
-            let text = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:4,\ns1.ts\n#EXTINF:4,\ns2.ts\n";
-            pages[format!("cdn.invalid/a/v.m3u8?t={n}")] = json!({ "text": text });
-        }
-        pages
-    }
-
-    fn links_to(n: u64) -> Value {
-        let links = (1..=n).map(|n| format!("http://cdn.invalid/a/m.m3u8?t={n}"));
-        json!({ CMD: links.collect::<Vec<_>>() })
-    }
-
-    async fn a_viewer(fresh: Duration) -> Viewer {
-        let all = recorded();
-        Viewer::new(&all, &all["scenarios"][0]["head"], fresh).await
-    }
-
-    /// Two open a channel, look at its playlists and refresh them at the same time: each thing is
-    /// asked for once. Node asked for the first look, and then for each viewer.
-    #[tokio::test]
-    async fn who_watches_together_asks_once() {
-        let viewer = a_viewer(FRESH).await;
-        viewer.pages(channel(1));
-        let node = node(links_to(1), 20);
-        let (a, b) = (viewer.link(CMD), viewer.link(CMD));
-        let (a, b) = tokio::join!(viewer.ask(&node, &a), viewer.ask(&node, &b));
-        let (a, b) = (text_of(a).await, text_of(b).await);
-        assert_eq!((a.0, b.0), (200, 200));
-        assert_eq!(locked(&node.0.linked).len(), 1);
-        let opened = [
-            "GET cdn.invalid/a/m.m3u8?t=1",
-            "GET cdn.invalid/a/v.m3u8?t=1",
-        ];
-        assert_eq!(viewer.asked(), opened);
-        // The same viewer in Node's eyes: the same link.
-        assert_eq!(a, b);
-        let play = &links_in(&a.1)[0];
-        let (one, two) = tokio::join!(viewer.ask(&node, play), viewer.ask(&node, play));
-        assert_eq!(text_of(one).await, text_of(two).await);
-        assert!(viewer.asked().is_empty(), "it was read a moment ago");
-        tokio::time::sleep(FRESH).await;
-        let (one, two) = tokio::join!(viewer.ask(&node, play), viewer.ask(&node, play));
-        assert_eq!(text_of(one).await, text_of(two).await);
-        assert_eq!(viewer.asked(), opened[1..]);
-        assert_eq!(locked(&node.0.linked).len(), 1);
-    }
-
-    #[tokio::test]
-    async fn who_waits_for_a_portal_shares_its_failure() {
-        let viewer = a_viewer(Duration::ZERO).await;
-        let node = node(json!({ CMD: [null] }), 20);
-        let link = viewer.link(CMD);
-        let ask = || viewer.ask(&node, &link);
-        let (a, b, c) = tokio::join!(ask(), ask(), ask());
-        for got in [a, b, c] {
-            let wanted = (404, r#"{"error":"Stream Not Found"}"#.to_string());
-            assert_eq!(text_of(got).await, wanted);
-        }
-        assert_eq!(locked(&node.0.linked).len(), 1);
-        // No answer from Node: its route tries for itself.
-        *locked(&node.0.links) = Value::Null;
-        let (a, b) = tokio::join!(ask(), ask());
-        assert_eq!(
-            (a.err(), b.err()),
-            (Some("channel_link"), Some("channel_link"))
-        );
-        assert_eq!(locked(&node.0.linked).len(), 2);
-    }
-
-    /// A viewer who zaps on while the link is made, and comes back.
-    #[tokio::test]
-    async fn a_link_made_for_one_who_left_is_used() {
-        let viewer = a_viewer(Duration::ZERO).await;
-        viewer.pages(channel(2));
-        let node = node(links_to(2), 300);
-        let link = viewer.link(CMD);
-        let left = Duration::from_millis(150);
-        assert!(
-            tokio::time::timeout(left, viewer.ask(&node, &link))
-                .await
-                .is_err()
-        );
-        assert!(viewer.asked().is_empty());
-        assert_eq!(text_of(viewer.ask(&node, &link).await).await.0, 200);
-        assert_eq!(locked(&node.0.linked).len(), 1);
-        // The same when the link ran out.
-        let refused = json!({ "status": 403, "text": "no" });
-        let mut pages = channel(2);
-        pages["cdn.invalid/a/m.m3u8?t=1"] = refused.clone();
-        pages["cdn.invalid/a/v.m3u8?t=1"] = refused;
-        viewer.pages(pages);
-        let play = format!("{link}&play=1");
-        assert!(
-            tokio::time::timeout(left, viewer.ask(&node, &play))
-                .await
-                .is_err()
-        );
-        until("the link is made", || {
-            locked(&viewer.portal.slot(CMD).held).unused.is_some()
-        })
-        .await;
-        viewer.asked();
-        assert_eq!(text_of(viewer.ask(&node, &play).await).await.0, 200);
-        assert_eq!(locked(&node.0.linked).len(), 2);
-    }
-
-    /// Two find out at the same time that the link ran out, one by the channel, one by its playlist.
-    #[tokio::test]
-    async fn one_new_link_for_both_playlists() {
-        let viewer = a_viewer(Duration::ZERO).await;
-        viewer.pages(channel(1));
-        let node = node(links_to(3), 20);
-        let link = viewer.link(CMD);
-        assert_eq!(text_of(viewer.ask(&node, &link).await).await.0, 200);
-        let refused = json!({ "status": 403, "text": "no" });
-        let mut pages = channel(3);
-        pages["cdn.invalid/a/m.m3u8?t=1"] = refused.clone();
-        pages["cdn.invalid/a/v.m3u8?t=1"] = refused;
-        viewer.pages(pages);
-        let play = format!("{link}&play=1");
-        let (a, b) = tokio::join!(viewer.ask(&node, &link), viewer.ask(&node, &play));
-        assert_eq!((text_of(a).await.0, text_of(b).await.0), (200, 200));
-        assert_eq!(locked(&node.0.linked).len(), 2);
-    }
-
-    /// What Node fails on: a quality in its own folder, and an audio track beside it when the link ran
-    /// out.
-    #[tokio::test]
-    async fn a_quality_in_a_folder_of_its_own() {
-        let viewer = a_viewer(Duration::ZERO).await;
-        let master = |n: u32| {
-            let text = format!(
-                "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI=\"a.m3u8?t={n}\"\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhd/v.m3u8?t={n}\n"
-            );
-            json!({ "text": text })
-        };
-        let media = json!({ "text": "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:4,\ns1.ts\n" });
-        let mut pages = json!({
-            "cdn.invalid/a/m.m3u8?t=1": master(1), "cdn.invalid/a/m.m3u8?t=2": master(2),
-            "cdn.invalid/a/hd/v.m3u8?t=1": media, "cdn.invalid/a/hd/v.m3u8?t=2": media,
-            "cdn.invalid/a/hd/s1.ts": { "n": 100 },
-        });
-        viewer.pages(pages.clone());
-        let node = node(links_to(2), 0);
-        let play = format!("{}&play=1", viewer.link(CMD));
-        let (status, text) = text_of(viewer.ask(&node, &play).await).await;
-        assert_eq!(status, 200);
-        let segment = &links_in(&text)[0];
-        assert_eq!(text_of(viewer.ask(&node, segment).await).await.0, 200);
-        pages["cdn.invalid/a/hd/v.m3u8?t=1"] = json!({ "status": 403 });
-        viewer.pages(pages);
-        viewer.asked();
-        assert_eq!(text_of(viewer.ask(&node, &play).await).await, (200, text));
-        let asked = [
-            "GET cdn.invalid/a/hd/v.m3u8?t=1",
-            "GET cdn.invalid/a/hd/v.m3u8?t=2",
-            "GET cdn.invalid/a/m.m3u8?t=2",
-        ];
-        assert_eq!(viewer.asked(), asked);
-        assert_eq!(locked(&node.0.linked).len(), 2);
-    }
-
-    /// A channel that cannot be read here is Node's, its known segments and the others are not.
-    #[tokio::test]
-    async fn one_channel_does_not_move_the_others() {
-        let viewer = a_viewer(Duration::ZERO).await;
-        let mut pages = channel(1);
-        viewer.pages(pages.clone());
-        let mut links = links_to(1);
-        links["other"] = json!(["http://cdn.invalid/a/m.m3u8?t=1"]);
-        let node = node(links, 0);
-        let play = format!("{}&play=1", viewer.link(CMD));
-        let (_, text) = text_of(viewer.ask(&node, &play).await).await;
-        let brotli = json!({ "headers": [["Content-Encoding", "br"]], "text": "x" });
-        pages["cdn.invalid/a/v.m3u8?t=1"] = brotli;
-        viewer.pages(pages);
-        assert_eq!(viewer.ask(&node, &play).await.err(), Some("encoding"));
-        assert_eq!(viewer.ask(&node, &play).await.err(), Some("odd_channel"));
-        let segment = &links_in(&text)[0];
-        assert_eq!(text_of(viewer.ask(&node, segment).await).await.0, 200);
-        viewer.pages(channel(1));
-        let other = viewer.link("other");
-        assert_eq!(text_of(viewer.ask(&node, &other).await).await.0, 200);
-        assert_eq!(locked(&node.0.linked).len(), 2);
-    }
-
-    #[tokio::test]
-    async fn only_the_last_channel_is_told() {
-        let (watched, node) = (Arc::<Watched>::default(), node(Value::Null, 30));
-        for id in ["1", "2", "3"] {
-            watched.is_now(&node, id.into());
-            tokio::task::yield_now().await;
-        }
-        let told = || locked(&node.0.active).clone();
-        until("the last one is told", || {
-            told().last().is_some_and(|id| id == "3")
-        })
-        .await;
-        assert_eq!(told(), ["1", "3"]);
-        until("it is over", || !locked(&watched.0).is_under_way).await;
-        watched.is_now(&node, "4".into());
-        until("the next is told", || told().len() == 3).await;
-    }
-
-    /// What is read ahead goes on when the segment was sent, and ends when the viewer leaves before.
-    #[tokio::test]
-    async fn a_viewer_who_leaves_ends_what_is_read_ahead() {
-        const SIZE: usize = 5 * SLICE + 7;
-        for (frames, is_head, goes_on) in [
-            (0, false, false),
-            (2, false, false),
-            (6, false, true),
-            (0, true, true),
-        ] {
-            let task = tokio::spawn(std::future::pending::<()>());
-            let body = Slices(Bytes::from(vec![7; SIZE])).boxed_unsync();
-            let mut response = Response::new(body);
-            let length = HeaderValue::from(SIZE);
-            response
-                .headers_mut()
-                .insert(header::CONTENT_LENGTH, length);
-            let ahead = Ahead(Some(task.abort_handle()));
-            let mut body = with_ahead(response, is_head, Some(ahead)).into_body();
-            let mut size = 0;
-            for _ in 0..frames {
-                let frame = body.frame().await.unwrap().unwrap();
-                size += frame.into_data().unwrap().len();
-            }
-            assert_eq!(size == SIZE, frames == 6);
-            drop(body);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-            assert_eq!(!task.is_finished(), goes_on, "{frames} {is_head}");
-            task.abort();
-        }
-    }
-
-    #[test]
-    fn what_is_asked_is_read_as_node_reads_it() {
-        let read = |query: &str| Asked::read(Some(query));
-        let asked = |plays, id: Option<&str>, times| {
-            let id = id.map(String::from);
-            Ok(Asked { plays, id, times })
-        };
-        assert_eq!(Asked::read(None), asked(false, None, None));
-        assert_eq!(read("t=a&id=7&play=1"), asked(true, Some("7"), None));
-        assert_eq!(read("id=&play=01&end_time=5"), asked(false, None, None));
-        let times = Some((5, 60));
-        assert_eq!(read("start_time=5&end_time=60"), asked(false, None, times));
-        for odd in ["0", "-1", "1e3", "x", "1.5", "1234567890123456"] {
-            let query = format!("start_time={odd}&end_time=60");
-            assert_eq!(read(&query), Err("times"), "{odd}");
-        }
-        assert_eq!(read("id=1&id=1"), Err("shape"));
-    }
-
-    #[test]
-    fn a_token_names_a_segment() {
-        let not = "Invalid resource ID format";
-        for (resource, named) in [
-            ("a<_>7", Named::Segment("a", 7)),
-            ("a<_>9007199254740991", Named::Segment("a", MAX_SEQUENCE)),
-            ("a<_>9007199254740992", Named::Unsure),
-            ("a<_>", Named::Unsure),
-            ("a<_>x", Named::Not("Invalid sequence ID")),
-            ("a", Named::Not(not)),
-            ("a<_>7<_>list", Named::Not(not)),
-        ] {
-            assert_eq!(read_name(resource), named, "{resource}");
-        }
-    }
-
-    #[test]
-    fn the_log_gets_a_host_only() {
-        for (address, label) in [
-            ("ffrt http://tv.invalid:8080/a/b?token=1", "tv.invalid:8080"),
-            ("HTTPS://TV.invalid/x", "tv.invalid"),
-            ("/ch/71_", "a portal link"),
-            ("", "a portal link"),
-        ] {
-            assert_eq!(host_label(address), label);
-        }
-    }
-}
+#[path = "live_portal_tests.rs"]
+mod tests;

@@ -1,12 +1,14 @@
 import { stalkerApi } from "../providers/stalker";
 
 import { logger } from "../infra/logger";
+import { profileKey } from "../config/profileSlots";
 import { hostLabel, reasonOf } from "../infra/logSafe";
 
 const pendingCmds = new Map<string, Promise<string | null>>();
 
 export async function cmdPlayerV2(cmd: string, startTime?: number, endTime?: number): Promise<string | null> {
-  const cacheKey = startTime && endTime ? `${cmd}_${startTime}_${endTime}` : cmd;
+  // Per profile: another portal may use the same command.
+  const cacheKey = profileKey(startTime && endTime ? `${cmd}_${startTime}_${endTime}` : cmd);
   if (pendingCmds.has(cacheKey)) {
     logger.info(`[cmdPlayerV2] Deduping a request for ${hostLabel(cmd)}...`);
     return pendingCmds.get(cacheKey)!;

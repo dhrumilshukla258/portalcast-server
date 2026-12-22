@@ -20,7 +20,7 @@ import { mintOrReuseStreamToken, streamTokenFromRequest, resolveStreamTokenFor, 
 import { recordFailure, recordSuccess } from "@/services/StreamFailures";
 import { pruneSegments, segmentKey, primeSegment, readSegment, type CachedSegment } from "@/services/segmentCache";
 import { portalId } from "@/providers/profileIds";
-import { activeSlot } from "@/config/profileSlots";
+import { activeSlot, profileKey } from "@/config/profileSlots";
 
 const sequenceRegex = /#EXT-X-MEDIA-SEQUENCE:(\d+)/;
 
@@ -43,15 +43,33 @@ function linksFor(userLabel: string, meta?: StreamTokenMeta, ip?: string) {
 /** The address a playlist was read from, after redirects. */
 const readFrom = (res: AxiosResponse, asked: string): string => res.request?.res?.responseUrl || res.config?.url || asked;
 
+/** An answer that is a playlist: error pages and max-connection notes come with status 200 too. */
+const isPlaylist = (res: AxiosResponse): boolean =>
+  res.status >= 200 && res.status < 300 && typeof res.data === "string" && /^\s*#EXTM3U/.test(res.data);
+
 interface CacheRecord {
   baseUrl: string;
   segments: Map<number, string>;
+  /** The lowest number the playlist listed last. */
+  first?: number;
   subpath?: string;
   masterUrl?: string;
 }
 
 // Records are shared, not copied on every read (`useClones`): a request changes one in place.
-const cache = new NodeCache({ stdTTL: 600, checkperiod: 60, useClones: false });
+// Per profile: two portals may use the same commands.
+const records = new NodeCache({ stdTTL: 600, checkperiod: 60, useClones: false });
+const cache = {
+  get: (cmd: string) => records.get<CacheRecord>(profileKey(cmd)),
+  set: (cmd: string, record: CacheRecord) => records.set(profileKey(cmd), record),
+};
+
+/** Drops the segments left behind; all above the newest too when the provider started again from below. */
+function prune(record: CacheRecord, first: number, newest: number): void {
+  if (newest < first) return;
+  pruneSegments(record.segments, first, newest, newest < (record.first ?? 0) ? 0 : undefined);
+  record.first = first;
+}
 
 // ── Segment read-ahead + shared cache ───────────────────────────────────────
 // When a segment is served, the next one is prefetched in the background so the
@@ -80,8 +98,9 @@ function prefetchNextSegment(cmd: string, nextSeq: number, record: CacheRecord):
 const pendingCommands = new Map<string, Promise<void>>();
 
 async function populateCache(cmd: string): Promise<void> {
-  if (pendingCommands.has(cmd)) {
-    await pendingCommands.get(cmd);
+  const pending = profileKey(cmd);
+  if (pendingCommands.has(pending)) {
+    await pendingCommands.get(pending);
     return;
   }
 
@@ -94,6 +113,7 @@ async function populateCache(cmd: string): Promise<void> {
       headers: { "User-Agent": "VLC/3.0.18" },
       timeout: 5000
     });
+    if (!isPlaylist(masterRes)) throw new Error("The link leads to no playlist");
 
     const baseUrl = masterUrl.substring(0, masterUrl.lastIndexOf("/") + 1);
     const lines = masterRes.data.split("\n");
@@ -112,11 +132,14 @@ async function populateCache(cmd: string): Promise<void> {
 
     const finalBaseUrl = subUrl.substring(0, subUrl.lastIndexOf("/") + 1);
 
-    const seqMatch = mediaRes.data.match(sequenceRegex);
-    let currentSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
+    // One that is no playlist (yet) is asked for again, by a new link, when it is played.
+    const mediaText: string = isPlaylist(mediaRes) ? mediaRes.data : "";
+    const seqMatch = mediaText.match(sequenceRegex);
+    const firstSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
+    let currentSeq = firstSeq;
 
     const segments = new Map<number, string>();
-    mediaRes.data.split("\n").forEach((line: string) => {
+    mediaText.split("\n").forEach((line: string) => {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith("#")) return;
 
@@ -127,14 +150,14 @@ async function populateCache(cmd: string): Promise<void> {
     logger.info(
       `Successfully cached ${segments.size} segments. Start Seq: ${seqMatch ? seqMatch[1] : 0}`,
     );
-    cache.set(cmd, { baseUrl: finalBaseUrl, segments, subpath, masterUrl } as CacheRecord);
+    cache.set(cmd, { baseUrl: finalBaseUrl, segments, first: firstSeq, subpath, masterUrl });
   };
 
   const promise = initCache().finally(() => {
-    pendingCommands.delete(cmd);
+    pendingCommands.delete(pending);
   });
 
-  pendingCommands.set(cmd, promise);
+  pendingCommands.set(pending, promise);
   await promise;
 }
 
@@ -151,7 +174,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
     const fetchPlaylist = async (url: string, isSubpath: boolean = false) => {
       const res = await axios.get(url, { ...relayAgents, validateStatus: () => true, timeout: 15_000 });
 
-      if (!isSubpath && [301, 302, 403].includes(res.status)) {
+      if (!isSubpath && !isPlaylist(res)) {
         const newMasterUrl = await cmdPlayerV2(cmd);
         logger.info(`Refreshed the master playlist link (${hostLabel(newMasterUrl)})`);
 
@@ -165,10 +188,12 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
             record.masterUrl = newMasterUrl;
             cache.set(cmd, record as CacheRecord);
           }
-          return await axios.get(newMasterUrl, { ...relayAgents, validateStatus: () => true });
+          const again = await axios.get(newMasterUrl, { ...relayAgents, validateStatus: () => true });
+          if (!isPlaylist(again)) throw new Error("The new link leads to no playlist");
+          return again;
         }
       }
-      if (res.status < 200 || res.status >= 300 || !res.data) {
+      if (!isPlaylist(res)) {
         return h
           .response({ error: `Upstream Error ${res.status}` })
           .code(res.status);
@@ -196,11 +221,8 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
           validateStatus: () => true,
         });
 
-        if (
-          refreshedRes.status < 200 ||
-          refreshedRes.status >= 300 ||
-          !refreshedRes.data
-        ) {
+        if (!isPlaylist(refreshedRes)) {
+          if (refreshedRes.status >= 200 && refreshedRes.status < 300) throw new Error("The new link leads to no playlist");
           return h
             .response({ error: `Upstream Error ${refreshedRes.status}` })
             .code(refreshedRes.status);
@@ -208,9 +230,10 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
 
         const subpath: string | undefined = (refreshedRes as AxiosResponse).data
           .split("\n")
-          .find((line: string) => line.match(".m3u8"));
+          .find((line: string) => !line.startsWith("#") && line.match(".m3u8"));
         if (!subpath) return h.response({ error: "No valid subpath found" }).code(404);
         record.baseUrl = newBaseUrl;
+        record.masterUrl = newMasterUrl;
         record.subpath = subpath;
 
         const subUrl = new URL(subpath, newBaseUrl).href;
@@ -236,7 +259,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
 
         return generateSignedUrl(resourceId, userLabel, meta, ip);
       });
-      pruneSegments(record.segments, firstSeq, currentSeq - 1);
+      prune(record, firstSeq, currentSeq - 1);
 
       cache.set(cmd, record as CacheRecord);
 
@@ -276,7 +299,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
 
         return generateSignedUrl(resourceId, userLabel, meta, ip);
       });
-      pruneSegments(record.segments, firstSeq, currentSeq - 1);
+      prune(record, firstSeq, currentSeq - 1);
 
       cache.set(cmd, record as CacheRecord);
       return h
@@ -421,6 +444,9 @@ async function serveLivePlaylist(request: any, h: any, entry: NonNullable<Return
       return h.response({ error: "Catchup stream fetch failed" }).code(500);
     }
   }
+
+  // The front door's link for an audio track beside the channel (rust/src/live_portal.rs): the address it had.
+  if (entry.variant) return h.redirect(relayLink(entry.variant, "playlist", { userLabel, meta, live: true, ip: clientIp(request) })).code(302);
 
   const useProxy = forceProxy || (initialConfig.proxy && proxyParam !== "0");
   if (useProxy) return handleProxy(cmd, play, h, userLabel, meta, clientIp(request));

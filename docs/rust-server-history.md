@@ -689,3 +689,10 @@ title in memory and looks at the tables' change numbers before each use. Recorde
 7 left to Node (gen-local-titles.ts), all titles invented. Measured on a PC with 5,000 titles: 47 ms to
 check after any database write, 65-84 ms to read again; 366 titles: 0.4 and 1.4 ms. Left to Node: a TMDB
 season not stored yet, a file whose audio language names a region.
+
+Stalker live, after an independent review: a link that ends with any refusal is renewed, only text that
+starts with #EXTM3U is a playlist, links and segments belong to one profile, a slow portal gives a 500
+instead of a second link, late answers from an old link are dropped, separate audio follows the renewed
+link, ranges are cut from held segments, and a dead channel is asked for after 3 to 30 s, not at every
+poll. Node got the same for the renewal, the playlist check, the profile and the restart. Recorded again:
+49 channels, 245 requests. My Library passed (kiln 1635: 263 of 264, the last one this replay).

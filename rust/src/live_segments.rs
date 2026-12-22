@@ -118,6 +118,13 @@ impl Segments {
         Room::take(&self.fetching, units(FIRST_ROOM), self.room_wait).await
     }
 
+    /// Whether this segment is kept, or on its way.
+    pub fn has(&self, key: &str, path: &str) -> bool {
+        let slots = self.slots();
+        let slot = slots.get(key);
+        slot.is_some_and(|s| s.since.elapsed() < KEEP && s.path == path)
+    }
+
     /// The segment called `key`, whose address has this path, kept or from `fetch`. None: it could not
     /// be fetched.
     pub async fn get<F>(

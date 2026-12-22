@@ -132,10 +132,13 @@ pub struct Facts {
     pub guide: Option<Place>,
     /// False when Node reaches the internet in a way this does not follow.
     pub direct: bool,
+    /// The active profile (config/profileSlots.ts), for what is kept of its channels. None: an older
+    /// Node does not say.
+    pub slot: Option<u64>,
 }
 
 impl Facts {
-    /// `{base, provider: {host, port} | null, guide: {host, port} | null, direct}`.
+    /// `{base, provider: {host, port} | null, guide: {host, port} | null, direct, slot?}`.
     pub fn from_json(value: &Value) -> Option<Facts> {
         let place = |key: &str| match value.get(key) {
             None | Some(Value::Null) => Some(None),
@@ -149,6 +152,7 @@ impl Facts {
             provider: place("provider")?,
             guide: place("guide")?,
             direct: value.get("direct")?.as_bool()?,
+            slot: value.get("slot").and_then(Value::as_u64),
         })
     }
 

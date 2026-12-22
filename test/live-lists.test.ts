@@ -4,7 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { initialConfig } from "@/config/server";
 import { liveStreamService } from "@/services/LiveStreamService";
-import { pruneSegments } from "@/services/segmentCache";
+import { setActiveSlot } from "@/config/profileSlots";
+import { primeSegment, pruneSegments, readSegment } from "@/services/segmentCache";
 import { mintOrReuseStreamToken, resolveStreamToken, resolveStreamTokenFor } from "@/services/StreamTokens";
 import { serverManager } from "@/serverManager";
 import { httpClient } from "@/streaming/httpClient";
@@ -85,6 +86,24 @@ test("segments far behind the newest are dropped, those still listed are not", a
   const some = new Map([[1, "a"], [2, "b"]]);
   pruneSegments(some, 9, 8);
   assert.equal(some.size, 2, "a playlist without segments drops nothing");
+  // Started again a little lower: nothing above the newest stays.
+  const again = new Map([[40, "a"], [41, "b"], [50, "c"]]);
+  pruneSegments(again, 40, 41, 0);
+  assert.deepEqual([...again.keys()], [40, 41]);
+});
+
+test("two profiles whose portals use the same commands share no segment", async () => {
+  const give = (text: string) => async () => ({ data: Buffer.from(text), contentType: "video/mp2t" });
+  try {
+    primeSegment("same<_>1", give("first"));
+    setActiveSlot(1);
+    assert.equal(await readSegment("same<_>1"), undefined);
+    primeSegment("same<_>1", give("second"));
+    assert.equal(String((await readSegment("same<_>1"))?.data), "second");
+  } finally {
+    setActiveSlot(0);
+  }
+  assert.equal(String((await readSegment("same<_>1"))?.data), "first");
 });
 
 test("a live playlist's parts end after half an hour, other links after six; neither counts as invalid", () => {

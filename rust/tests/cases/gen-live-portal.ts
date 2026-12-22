@@ -59,8 +59,9 @@ interface Step {
   /** What the portal answers for a command from here on, one link after the other (the last one again and again; null: none, ten times). */
   links?: Record<string, (string | null)[]>;
   left?: boolean; identity?: boolean;
-  /** Where Rust does better, by hand: what it asks the CDN and the portal instead, and what it answers. */
-  rust?: { why: string; asked?: string[]; linked?: number; status?: number; text?: string; ok?: boolean };
+  /** Where Rust does better, by hand: what it asks the CDN and the portal instead, and what it answers.
+   *  `nested`: the first link of the answer is the channel's own, for its playlist at this address. */
+  rust?: { why: string; asked?: string[]; linked?: number; status?: number; text?: string; ok?: boolean; nested?: string };
 }
 interface Made { resource?: string; user?: string; how?: "foreign" | "ended"; more?: Record<string, unknown> }
 interface Scenario { name: string; cmd?: string; links?: Record<string, (string | null)[]>; tokens?: Record<string, Made>; pages: Record<string, Page>; steps: Step[] }
@@ -124,10 +125,11 @@ const scenarios: Scenario[] = [
     name: "an evening", pages: channel(1),
     steps: [
       ...openIt, S("the channel again: the same links", live()), S("its playlist again", play(0)),
+      S("a part, honoured", "/player/LINK1.ts", { headers: { range: "bytes=0-4", "user-agent": "P", accept: "*/*" }, pages: { [`${D()}seg100.ts`]: { headers: H(TS), n: 1100, when: { "bytes=0-4": { status: 206, headers: H(TS, ["Content-Range", "bytes 0-4/1100"], ["Server", "nginx"], ["ETag", '"s"'], ["Accept-Ranges", "bytes"]), n: 5 } } } } }),
       S("a segment, and the next ahead", "/player/LINK1.ts", { headers: { "user-agent": "Player/1", accept: "video/*", referer: "https://play.example.org/", cookie: "a=b" } }), S("the next is there", "/player/LINK2.ts"), S("the first, shared", "/player/LINK1.ts"), S("without .ts", "/player/LINK3"),
       S("a refresh", play(0), { pages: { [V(1)]: media(102, 4) } }), S("a new segment", "/player/LINK5.ts"), S("the last one", "/player/LINK6.ts"), S("one no longer listed", "/player/LINK1.ts"),
-      S("a part, not honoured", "/player/LINK2.ts", { headers: { range: "bytes=10-19" } }), S("a part, honoured", "/player/LINK3.ts", { headers: { range: "bytes=0-4", "user-agent": "P", accept: "*/*" }, pages: { [`${D()}seg102.ts`]: { when: { "bytes=0-4": { status: 206, headers: H(TS, ["Content-Range", "bytes 0-4/1102"], ["Server", "nginx"], ["ETag", '"s"'], ["Accept-Ranges", "bytes"]), n: 5 } } } } }),
-      S("a part past the end", "/player/LINK2.ts", { headers: { range: "bytes=9000-" } }),
+      S("a part of one that is here", "/player/LINK2.ts", { headers: { range: "bytes=10-19" }, rust: { why: "it is cut out of the segment kept", asked: [] } }),
+      S("a part past the end", "/player/LINK2.ts", { headers: { range: "bytes=9000-" }, rust: { why: "the segment is here", asked: [] } }),
       S("HEAD", live(), { method: "HEAD" }), S("HEAD of the playlist", play(0), { method: "HEAD" }), S("HEAD of a segment", "/player/LINK5.ts", { method: "HEAD" }), S("a TV", live(), { headers: { "user-agent": "Mozilla/5.0 (SMART-TV; Tizen 5.0)" } }), S("proxy=0", "/live.m3u8?t={c}&proxy=0"),
       S("another site, gzip", play(0), { headers: { origin: "https://app.example.org", ...GZ } }), S("play without the link", live("&play=1")), S("play=2", live("&play=2")), S("play twice", live("&play=1&play=1"), { left: true }),
     ],
@@ -138,24 +140,21 @@ const scenarios: Scenario[] = [
       ...openIt, S("a segment", "/player/LINK1.ts"), S("a jump ahead", play(0), { pages: { [V(1)]: media(5050, 3), ...segs(D(), 5050, 6) } }), S("one of before, still known", "/player/LINK2.ts"),
       S("a far jump", play(0), { pages: { [V(1)]: media(6000, 3), ...segs(D(), 6000, 6) } }), S("its segment", "/player/LINK8.ts"),
       S("one long gone", "/player/LINK3.ts", { rust: { why: "the playlist is read again, without a new link", asked: [`GET ${V(1)}`], linked: 0 } }),
-      S("from 1 again", play(0), { pages: { [V(1)]: media(1, 3), ...segs(D(), 1, 6) } }), S("its first segment", "/player/LINK11.ts"), S("the next", "/player/LINK12.ts"), S("a refresh", play(0), { pages: { [V(1)]: media(2, 3) } }),
-      S("one of before it started again", "/player/LINK9.ts", { rust: { why: "the playlist is read again, without a new link", asked: [`GET ${V(1)}`], linked: 0 } }),
-      S("numbers of 16 digits", play(0), { pages: { [V(1)]: media(1734890000123456, 2), ...segs(D(), 1734890000123456, 4) } }), S("a segment of those", "/player/LINK15.ts"),
-      S("no number at all", play(0), { pages: { [V(1)]: list("#EXTM3U\n#EXTINF:4,\nx0.ts\n"), [`${D()}x0.ts`]: { headers: H(TS), n: 70 } } }), S("the first of those", "/player/LINK17.ts"),
+      S("started again a little lower", play(0), { pages: { [V(1)]: media(5950, 3), ...segs(D(), 5950, 6) } }), S("one of before, above it", "/player/LINK9.ts", { rust: { why: "the playlist is read again, without a new link", asked: [`GET ${V(1)}`], linked: 0 } }),
+      S("from 1 again", play(0), { pages: { [V(1)]: media(1, 3), ...segs(D(), 1, 6) } }), S("its first segment", "/player/LINK14.ts"), S("the next", "/player/LINK15.ts"), S("a refresh", play(0), { pages: { [V(1)]: media(2, 3) } }),
+      S("one of before it started again", "/player/LINK12.ts", { rust: { why: "the playlist is read again, without a new link", asked: [`GET ${V(1)}`], linked: 0 } }),
+      S("numbers of 16 digits", play(0), { pages: { [V(1)]: media(1734890000123456, 2), ...segs(D(), 1734890000123456, 4) } }), S("a segment of those", "/player/LINK18.ts"),
+      S("no number at all", play(0), { pages: { [V(1)]: list("#EXTM3U\n#EXTINF:4,\nx0.ts\n"), [`${D()}x0.ts`]: { headers: H(TS), n: 70 } } }), S("the first of those", "/player/LINK20.ts"),
     ],
   },
   {
-    name: "the link ran out", links: { [P]: [L(1), L(2), L(3), L(4), L(5), L(6), L(7)] }, pages: { ...channel(1), ...channel(2, 101), ...channel(3, 102), ...channel(4, 103), ...channel(5, 104), ...channel(6, 105), ...channel(7, 106) },
+    name: "the link ran out", links: { [P]: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => L(n)) }, pages: Object.assign({}, ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => channel(n, 99 + n))),
     steps: [
-      ...openIt, S("403: a new link", play(0), { pages: { [V(1)]: NO, [M(1)]: NO } }), S("a segment", "/player/LINK5.ts"), S("the playlist by the new link", play(0)),
-      S("the channel by the new link", live(), { rust: { why: "Node still holds the first link here, and makes a third", asked: [`GET ${M(2)}`], linked: 0 }, links: { [P]: [L(3)] } }),
-      S("404: a new link", play(0), { pages: { [V(2)]: { status: 404, text: "gone" }, [V(3)]: { status: 404, text: "gone" } }, links: { [P]: [L(4)] }, rust: { why: "it is still at the second link", asked: [`GET ${V(2)}`, `GET ${M(4)}`, `GET ${V(4)}`] } }),
-      S("500: a new link", play(0), { pages: { [V(4)]: { status: 500, text: "x" } }, links: { [P]: [L(5)] } }),
-      S("empty: a new link", play(0), { pages: { [V(5)]: list("") }, links: { [P]: [L(6)] } }),
-      S("302 without a place: a new link", play(0), { pages: { [V(6)]: { status: 302, text: "" } }, links: { [P]: [L(7)] } }),
-      S("a segment by that link", "/player/LINK8.ts"),
-      S("cut off: no new link", play(0), { pages: { [V(7)]: { frame: "none" } } }),
-      S("a page instead: as it is", play(0), { pages: { [V(7)]: { headers: H(["Content-Type", "text/html"]), text: "<html>\nbusy\n</html>" } } }),
+      ...openIt, S("403: a new link", play(0), { pages: { [V(1)]: NO, [M(1)]: NO } }), S("a segment", "/player/LINK5.ts"), S("the playlist by the new link", play(0)), S("the channel by the new link", live()),
+      S("404: a new link", play(0), { pages: { [V(2)]: { status: 404, text: "gone" } } }), S("500: a new link", play(0), { pages: { [V(3)]: { status: 500, text: "x" } } }), S("empty: a new link", play(0), { pages: { [V(4)]: list("") } }),
+      S("302 without a place: a new link", play(0), { pages: { [V(5)]: { status: 302, text: "" } } }), S("a page instead: a new link", play(0), { pages: { [V(6)]: { headers: H(["Content-Type", "text/html"]), text: "<html>\nbusy\n</html>" } } }),
+      S("a note instead: a new link", play(0), { pages: { [V(7)]: { headers: H(["Content-Type", "application/json"]), text: '{"error":"max connections"}' } } }),
+      S("a segment by that link", "/player/LINK9.ts"), S("cut off: no new link", play(0), { pages: { [V(8)]: { frame: "none" } } }),
     ],
   },
   {
@@ -170,17 +169,18 @@ const scenarios: Scenario[] = [
     ],
   },
   {
-    name: "the channel's own address is refused", links: { [P]: [L(1), L(2)] }, pages: { ...channel(1), ...channel(2), ...channel(3), ...channel(4) },
+    name: "the channel's own address is refused", links: { [P]: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => L(n)) }, pages: Object.assign({}, ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => channel(n))),
     steps: [
-      ...openIt, S("403: a new link", live(), { pages: { [M(1)]: NO, [V(1)]: NO } }), S("the playlist by it", play(0)), S("302 without a place", live(), { pages: { [M(2)]: { status: 302, text: "" } }, links: { [P]: [L(3)] } }), S("301 without a place", live(), { pages: { [M(3)]: { status: 301, text: "" } }, links: { [P]: [L(4)] } }),
-      S("the playlist by that one", play(0)), S("404", live(), { pages: { [M(4)]: { status: 404, text: "gone" } } }), S("503", live(), { pages: { [M(4)]: { status: 503, text: "x" } } }), S("empty", live(), { pages: { [M(4)]: list("") } }), S("cut off", live(), { pages: { [M(4)]: { frame: "none" } } }),
-      S("403, and the portal gives none", live(), { pages: { [M(4)]: NO }, links: { [P]: [null] } }),
-      S("403, and again with a new link", live(), { pages: { [M(5)]: { status: 403, text: "no" } }, links: { [P]: [L(5)] }, rust: { why: "an error page is not given out as a playlist, nor taken for the channel's segments", status: 500, text: '{"error":"Failed to generate URL"}', ok: false } }),
+      ...openIt, S("403: a new link", live(), { pages: { [M(1)]: NO, [V(1)]: NO } }), S("the playlist by it", play(0)), S("302 without a place", live(), { pages: { [M(2)]: { status: 302, text: "" } } }), S("301 without a place", live(), { pages: { [M(3)]: { status: 301, text: "" } } }),
+      S("the playlist by that one", play(0)), S("404", live(), { pages: { [M(4)]: { status: 404, text: "gone" } } }), S("503", live(), { pages: { [M(5)]: { status: 503, text: "x" } } }), S("401", live(), { pages: { [M(6)]: { status: 401, text: "x" } } }), S("empty", live(), { pages: { [M(7)]: list("") } }),
+      S("a page", live(), { pages: { [M(8)]: { headers: H(["Content-Type", "text/html"]), text: "<html>\nbusy\n</html>" } } }), S("the playlist after all that", play(0)), S("cut off", live(), { pages: { [M(9)]: { frame: "none" } } }),
+      S("403, and the portal gives none", live(), { pages: { [M(9)]: NO }, links: { [P]: [null] } }),
+      S("403, and again with a new link", live(), { pages: { [M(10)]: { status: 403, text: "no" } }, links: { [P]: [L(10)] } }), S("a page by the new link", live(), { pages: { [M(10)]: { text: "busy" } } }),
     ],
   },
   first("the portal gives no link", {}, [null]), first("404", { [M(1)]: { status: 404, text: "gone" } }), first("403", { [M(1)]: NO }), first("500", { [M(1)]: { status: 500, text: "x" } }), first("429", { [M(1)]: { status: 429, text: "slow" } }),
   first("no playlist in it", { [M(1)]: media(1, 2) }), first("a JSON object", { [M(1)]: { headers: H(["Content-Type", "application/json"]), text: '{"error":"max connections"}' } }), first("a JSON number", { [M(1)]: { text: "7" } }), first("cut off", { [M(1)]: { frame: "none" } }), first("302 without a place", { [M(1)]: { status: 302, text: "" } }),
-  first("its playlist: 404", { [M(1)]: master(1) }), first("its playlist: 403", { [M(1)]: master(1), [V(1)]: NO }), first("its playlist: 500", { [M(1)]: master(1), [V(1)]: { status: 500, text: "x" } }), first("its playlist: nothing", { [M(1)]: master(1), [V(1)]: list("") }),
+  first("its playlist: 404", { [M(1)]: master(1) }), first("its playlist: 403", { [M(1)]: master(1), [V(1)]: NO }), first("its playlist: 500", { [M(1)]: master(1), [V(1)]: { status: 500, text: "x" } }), first("its playlist: nothing", { [M(1)]: master(1), [V(1)]: list("") }), first("its playlist: a page", { [M(1)]: master(1), [V(1)]: { text: "<html>\nbusy\n</html>" } }), first("a stream, no playlist", { [M(1)]: { headers: H(TS), n: 5000 } }),
   first("no http address", {}, ["rtmp://cdn.invalid/71"]), first("a command, not an address", channel(1), [`ffmpeg ${L(1)}`]), first("this machine", {}, ["http://127.0.0.1:3000/index.m3u8"]), first("nobody there", {}, ["http://dead.invalid/index.m3u8"]),
   first("packed", { ...channel(1), [M(1)]: { headers: H(HLS, ["Content-Encoding", "gzip"]), b64: zlib.gzipSync(master(1).text!).toString("base64") } }), first("in chunks, with a mark", { ...channel(1), [M(1)]: list(`﻿${master(1).text}`, { frame: "chunked" }) }),
   {
@@ -211,7 +211,7 @@ const scenarios: Scenario[] = [
   },
   {
     name: "an audio playlist and two qualities", links: { [P]: [L(1)] }, pages: { [M(1)]: list(AUDIO), [`${D()}hd.m3u8?token=1`]: media(7, 3, "hd"), [`${D()}sd.m3u8?token=1`]: media(7, 3, "sd"), ...segs(D(), 7, 5, "hd"), ...segs(D(), 7, 5, "sd") },
-    steps: [S("the channel", live(), { rust: { why: "the last quality is the one that plays, so it is the one looked at", asked: [`GET ${M(1)}`, `GET ${M(1)}`, `GET ${D()}sd.m3u8?token=1`] } }), S("its playlist: the last quality", play(2)), S("a segment", "/player/LINK3.ts"), S("the channel again", live()), S("again", play(2))],
+    steps: [S("the channel", live(), { rust: { why: "the last quality is the one that plays, so it is the one looked at; the audio is found by the channel's link of the moment", nested: "http://cdn.invalid/live/71/audio/en.m3u8?token=1", asked: [`GET ${M(1)}`, `GET ${M(1)}`, `GET ${D()}sd.m3u8?token=1`] } }), S("its playlist: the last quality", play(2)), S("a segment", "/player/LINK3.ts"), S("the channel again", live(), { rust: { why: "the audio as before", nested: "http://cdn.invalid/live/71/audio/en.m3u8?token=1" } }), S("again", play(2))],
   },
   {
     name: "keys, parts and nested playlists", links: { [P]: [L(1)] }, pages: { [M(1)]: master(1), [V(1)]: list(PARTS), "cdn.invalid/abs/a.ts?x=1": { headers: H(TS), n: 500 }, "cdn2.invalid/b.ts": { headers: H(TS), n: 600 } },
@@ -220,7 +220,7 @@ const scenarios: Scenario[] = [
   {
     name: "after a restart", links: { [P]: [L(1)] }, pages: channel(1),
     tokens: { s: { resource: `${P}<_>101` }, x: { resource: `${P}<_>99` }, n: { resource: P }, w: { resource: `${P}<_>x` }, l: { resource: `${P}<_>101<_>hd.m3u8` } },
-    steps: [S("a segment, nothing known", "/player/{s}.ts"), S("the playlist", live("&play=1")), S("one that is over", "/player/{x}.ts", { rust: { why: "the playlist is read again, without a new link", asked: [`GET ${V(1)}`], linked: 0 } }), S("a link to no segment", "/player/{n}.ts"), S("one without a number", "/player/{w}.ts"), S("another provider's", "/player/{l}.ts")],
+    steps: [S("a segment, nothing known", "/player/{s}.ts"), S("the playlist", live("&play=1")), S("one that is over", "/player/{x}.ts", { rust: { why: "the playlist is read again, without a new link", asked: [`GET ${V(1)}`], linked: 0 } }), S("a link to no segment", "/player/{n}.ts"), S("one without a number", "/player/{w}.ts"), S("another provider's", "/player/{l}.ts", { rust: { why: "it names a playlist of the channel's, which is not there", asked: [], status: 404, text: "Segment not found" } })],
   },
   { name: "after a restart, the portal away", links: { [P]: [null] }, tokens: { s: { resource: `${P}<_>101` } }, pages: {}, steps: [S("no link", "/player/{s}.ts"), S("the CDN away", "/player/{s}.ts", { links: { [P]: [L(1)] }, pages: { [M(1)]: { frame: "none" } } }), S("the channel refused", "/player/{s}.ts", { pages: { [M(1)]: NO } })] },
   {
