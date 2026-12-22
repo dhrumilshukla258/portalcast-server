@@ -75,9 +75,9 @@ const CONNECTIONS: usize = 8;
 
 /// ffmpeg's names for the containers films come in, and for the text an AVI holds as a file of its own:
 /// avidec.c gives that to srt or ass, which read nothing but it.
-const FORMATS: &str = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass";
+pub(crate) const FORMATS: &str = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass";
 /// What a program gets of this server's environment.
-const ENVIRONMENT: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "SystemRoot"];
+pub(crate) const ENVIRONMENT: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "SystemRoot"];
 
 /// For films read here, not by the app. A connection is kept only for the read that comes at once: a
 /// provider counts it.
