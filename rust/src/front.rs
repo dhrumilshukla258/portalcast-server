@@ -278,6 +278,13 @@ async fn serve() -> ExitCode {
         node: node.clone(),
         keeper: keeper.clone(),
     });
+    // Name lookups of their own: logos on dead hosts must not hold up a stream.
+    let relays = (!left_to_node("relays")).then(|| {
+        Arc::new(crate::stream_relay::Relays::new(
+            Arc::default(),
+            !left_to_node("playlists"),
+        ))
+    });
     let failures = whole.filter(|_| security.db().is_some() && !left_to_node("failures"));
     let failures = failures.map(|provider| {
         let database = crate::db::database_path();
@@ -286,7 +293,10 @@ async fn serve() -> ExitCode {
         crate::admin_desk::FailuresHere {
             provider: provider.clone(),
             stamps: stamps.clone(),
-            upstream: Arc::default(),
+            // A stream is tried the way it is played.
+            upstream: relays
+                .as_ref()
+                .map_or_else(|| images.upstream(), |relays| relays.upstream()),
         }
     });
     let writes_failures = failures.is_some();
@@ -396,13 +406,6 @@ async fn serve() -> ExitCode {
         };
         tokio::spawn(crate::stream_events::tell_node(events.clone(), call));
     }
-    // Name lookups of their own: logos on dead hosts must not hold up a stream.
-    let relays = (!left_to_node("relays")).then(|| {
-        Arc::new(crate::stream_relay::Relays::new(
-            Arc::default(),
-            !left_to_node("playlists"),
-        ))
-    });
     tell_outbound(
         calls.clone(),
         images.clone(),

@@ -347,6 +347,11 @@ impl Relays {
         }
     }
 
+    /// Its connections, for others who ask for a stream.
+    pub fn upstream(&self) -> Arc<Upstream> {
+        self.upstream.clone()
+    }
+
     /// For Node's `POST /__front/outbound`: `{counts: {<kind>: n}, portalAnsweredAt: ms | null, live:
     /// [{ok, status: n | null, n}]}` since the last call; None when nothing happened.
     pub fn outbound(&self) -> Option<serde_json::Value> {

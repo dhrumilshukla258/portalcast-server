@@ -1113,7 +1113,7 @@ pub async fn test<S: ListSource>(x: &TestCtx<'_, S>, id: i64) -> Result<Said, Re
         }
         Question::Ask(op, args) => (op, args),
     };
-    let mut address = None;
+    let address;
     let probe = match x.lists.ask(op, args).await {
         Reply::Ok(given) => {
             let link: Value = serde_json::from_str(&given.json).unwrap_or(Value::Null);
@@ -1338,11 +1338,7 @@ mod tests {
         let mut statement = c
             .prepare(&format!("SELECT * FROM `{table}` ORDER BY rowid"))
             .unwrap();
-        let names: Vec<String> = statement
-            .column_names()
-            .iter()
-            .map(|n| n.to_string())
-            .collect();
+        let names: Vec<String> = statement.column_names().map(String::from).collect();
         let rows = statement
             .query_map([], |r| {
                 let mut row = serde_json::Map::new();

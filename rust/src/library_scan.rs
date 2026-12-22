@@ -1530,6 +1530,8 @@ impl<W: Web> Matcher for ByTmdb<'_, W> {
         t: &LocalTitle<'_>,
         imdb: Option<&str>,
     ) -> Result<Option<i64>, String> {
+        // Before anything is asked: a title hidden meanwhile stays hidden.
+        let read_at = self.0.web.now_ms();
         let mut tmdb_id = t.tmdb_id;
         if let Some(imdb) = imdb.filter(|id| is_imdb_id(id)) {
             let list = match t.kind {
@@ -1540,7 +1542,7 @@ impl<W: Web> Matcher for ByTmdb<'_, W> {
             let found = match self.0.web.tmdb(&path).await {
                 Said::Json(answer) if answer[list].is_array() => answer[list][0]["id"].as_i64(),
                 Said::Missing => None,
-                Said::Json(_) | Said::NoAnswer => return self.list_open(t),
+                Said::Json(_) | Said::NoAnswer => return self.list_open(t, read_at),
             };
             tmdb_id = found.filter(|id| *id != 0);
         }
@@ -1558,7 +1560,7 @@ impl<W: Web> Matcher for ByTmdb<'_, W> {
 
 impl<W: Web> ByTmdb<'_, W> {
     /// Nobody could say which title it is: a new one is in the lists all the same.
-    fn list_open(&self, t: &LocalTitle<'_>) -> Result<Option<i64>, String> {
+    fn list_open(&self, t: &LocalTitle<'_>, read_at: u64) -> Result<Option<i64>, String> {
         let year = t.year.unwrap_or("");
         let found = tmdb_meta::resolve(None, year, &[], &[], None, None);
         let title = Title {
@@ -1568,7 +1570,7 @@ impl<W: Web> ByTmdb<'_, W> {
             category: LOCAL_CATEGORY,
             found: &found,
         };
-        match self.0.store_open(&title) {
+        match self.0.store_open(&title, read_at) {
             Ok(true) => Ok(None),
             Ok(false) => Err(enrich_run::Trouble::NoAnswer.to_string()),
             Err(e) => Err(e.to_string()),

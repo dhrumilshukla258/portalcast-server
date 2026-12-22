@@ -1398,7 +1398,7 @@ mod tests {
     #[tokio::test]
     async fn every_request_is_answered_and_stored_as_node_does() {
         let data = recorded();
-        let (stub, port) = crate::subtitles::tests::Stub::start().await;
+        let (stub, port) = portalcast_net::testing::sites::Stub::start().await;
         let mut stricter = Vec::new();
         let mut same = 0;
         for scenario in data["scenarios"].as_array().unwrap() {

@@ -308,6 +308,11 @@ impl Images {
         Self::with(upstream, limit, crate::upstream::environment_is_direct())
     }
 
+    /// Its connections, for a stream that nobody else's client is there for.
+    pub fn upstream(&self) -> Arc<Upstream> {
+        self.upstream.clone()
+    }
+
     fn with(upstream: Arc<Upstream>, limit: usize, direct: bool) -> Arc<Self> {
         Arc::new(Images {
             cache: ImageCache::new(limit),
