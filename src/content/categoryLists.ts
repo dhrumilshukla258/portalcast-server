@@ -14,12 +14,18 @@
 
 import { overridesGeneration } from "@/content/overrides";
 import { xtreamCacheKeyVersion } from "@/services/xtreamCache";
+import { onHoldSweep } from "@/content/discoverHold";
 
 const MAX_ENTRIES = 24;
 const TTL_MS = 10 * 60 * 1000;
 
 interface Entry { fp: string; at: number; list: any[] }
 const memo = new Map<string, Entry>();
+
+// Held on demand (content/discoverHold.ts): an entry past its time goes then, not when next asked for.
+onHoldSweep((now) => { for (const [slot, e] of memo) if (now - e.at > TTL_MS) memo.delete(slot); });
+/** How many lists are held (tests). */
+export const heldCategoryLists = (): number => memo.size;
 
 const fingerprint = (listKey: string) => `${overridesGeneration()}|${xtreamCacheKeyVersion(listKey)}`;
 

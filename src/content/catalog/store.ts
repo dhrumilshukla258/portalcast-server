@@ -19,7 +19,7 @@ import { sequelize } from "@/db";
 import { dataDir, databasePath } from "@/infra/paths";
 import { logger } from "@/infra/logger";
 import { setting, onSettingChange } from "@/config/settings";
-import { behindFrontDoor, frontDoorTls } from "@/infra/frontDoor";
+import { behindFrontDoor, frontDoorCall, frontDoorTls } from "@/infra/frontDoor";
 import { readGenres } from "@/infra/storage";
 import { buildSnapshot, type ColumnSpec } from "./builder";
 import { CatalogSnapshot } from "./snapshot";
@@ -391,8 +391,9 @@ async function rebuildInChild(reason: string, genres: { movie: string[]; series:
 }
 
 const ROUTINE_REASONS = new Set(["changes", "stale file"]);
-/** A request waits for the snapshot while a routine build runs: that build is stopped, once (the next one runs through). */
-function stopRoutineBuildForRead(): void {
+/** A request waits for the snapshot (or for Discover's index, under the same lock) while a routine build runs:
+ *  that build is stopped, once (the next one runs through). */
+export function stopRoutineBuildForRead(): void {
   if (!building || !ROUTINE_REASONS.has(buildReason) || !processBuildRunning() || stoppedOnce) return;
   stoppedOnce = true;
   stoppedForRead = true;
@@ -511,6 +512,40 @@ async function poll(): Promise<void> {
   if (now - pendingSince >= QUIET_MS && now - lastBuildAt >= MIN_REBUILD_MS) await rebuildCatalogSnapshot("changes");
 }
 
+/** GET /catalog/held: the newest snapshot file the front door tried to open, and whether it could. */
+export interface HeldByFront { file: string; bytes: number; modifiedMs: number; ok: boolean; error?: string }
+const HELD_CHECK_MS = 30_000;
+/** A build made because Rust refused a file; no second one until Rust has opened a file. */
+let rebuiltForFront = false;
+let stillRefused = "";
+
+/**
+ * Rust checks the file's data when it opens it; held on demand this server reads only the header,
+ * so a damaged file would leave the catalog's requests here unnoticed. A refused file is built
+ * again, once: when Rust refuses that one too, the next build is an ordinary one (after changes).
+ */
+export async function checkHeldByFront(ask: () => Promise<HeldByFront | null> = () => frontDoorCall("GET", "/catalog/held")): Promise<void> {
+  if (building || !kept) return;
+  let said: HeldByFront | null;
+  try { said = await ask(); } catch { return; } // asked again at the next look
+  if (!said || building || !kept || said.file !== path.basename(kept.file)) return;
+  if (said.ok === true) { rebuiltForFront = false; stillRefused = ""; return; }
+  if (said.ok !== false) return;
+  // The file as it is now, not one it replaced under the same name (a rebuild of the same version).
+  const file = kept.file;
+  const now = await import("fs").then((fs) => fs.promises.stat(file)).catch(() => null);
+  if (!now || building || now.size !== said.bytes || Math.abs(now.mtimeMs - said.modifiedMs) > 2) return;
+  if (rebuiltForFront) {
+    const which = `${said.file}:${said.modifiedMs}`;
+    if (stillRefused !== which) logger.warn(`[catalog] the front door cannot open the rebuilt ${said.file} either (${said.error ?? "no reason given"}); it stays until the catalog changes`);
+    stillRefused = which;
+    return;
+  }
+  rebuiltForFront = true;
+  logger.warn(`[catalog] the front door cannot open ${said.file} (${said.error ?? "no reason given"}); building it again`);
+  await rebuildCatalogSnapshot("file unusable");
+}
+
 /** Called once after start. Off: removes the change log and its triggers. */
 export async function startCatalogSnapshot(): Promise<void> {
   const on = !!setting<boolean>("catalogSnapshot");
@@ -530,6 +565,7 @@ export async function startCatalogSnapshot(): Promise<void> {
   if (held && held.version < (await latestChange(sequelize))) void rebuildCatalogSnapshot("stale file");
   pollTimer = setInterval(() => void poll(), POLL_MS);
   pollTimer.unref?.();
+  if (behindFrontDoor && !frontDoorTls) setInterval(() => void checkHeldByFront(), HELD_CHECK_MS).unref?.();
 }
 
 async function loadOrBuild(): Promise<void> {

@@ -9,6 +9,7 @@ import { initialConfig, seriesFlag } from "@/config/server";
 import { serverManager } from "@/serverManager";
 import { readGenres, upsertGenre, deleteGenre } from "@/infra/storage";
 import { activeSlot, profileKey } from "@/config/profileSlots";
+import { discoverOnDemand, onHoldSweep } from "@/content/discoverHold";
 
 const TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -48,6 +49,12 @@ export async function decodeCacheValue(v: string | Buffer | null | undefined): P
 // 3,000 entries could be 3,000 tiny rows or a few huge series lists. Least recently used goes first.
 const MEM_TTL_MS = 30 * 60 * 1000;
 const MEM_MAX_CHARS = 32 * 1024 * 1024; // ~32-64 MB (non-Latin text takes 2 bytes a character)
+// Behind the front door, which reads the lists itself (content/discoverHold.ts), a quarter of it. A
+// single list may then take half: a large category is several million characters.
+const MEM_MAX_CHARS_ON_DEMAND = 8 * 1024 * 1024;
+const memLimits = () => (discoverOnDemand()
+  ? { total: MEM_MAX_CHARS_ON_DEMAND, one: MEM_MAX_CHARS_ON_DEMAND / 2 }
+  : { total: MEM_MAX_CHARS, one: MEM_MAX_CHARS / 4 });
 let memChars = 0;
 const memRaw = new Map<string, { value: string; expiresAt: Date; cachedAt: number }>();
 
@@ -67,10 +74,15 @@ function memGet(key: string): { value: string; expiresAt: Date } | undefined {
 
 function memSet(key: string, value: string, expiresAt: Date): void {
   memDelete(key);
-  if (value.length > MEM_MAX_CHARS / 4) return; // one giant list never empties the whole tier
+  const limit = memLimits();
+  if (value.length > limit.one) return; // one giant list never empties the whole tier
   memRaw.set(key, { value, expiresAt, cachedAt: Date.now() });
   memChars += value.length;
-  while (memChars > MEM_MAX_CHARS) {
+  memTrim(limit.total);
+}
+
+function memTrim(max: number): void {
+  while (memChars > max) {
     const oldestKey = memRaw.keys().next().value;
     if (oldestKey === undefined) break;
     memDelete(oldestKey);
@@ -83,6 +95,14 @@ function memDelete(key: string): void {
   memChars -= entry.value.length;
   memRaw.delete(key);
 }
+
+// Held on demand: an entry past its time goes then, not when its key is next asked for.
+onHoldSweep((now) => {
+  for (const [key, e] of memRaw) if (e.cachedAt + MEM_TTL_MS < now) memDelete(key);
+  memTrim(memLimits().total);
+});
+/** Characters of list text held (tests). */
+export const xtreamMemChars = (): number => memChars;
 
 // ── Write-behind queue for fire-and-forget per-item rows ─────────────────────
 // A catalog warm stores two small rows per movie (vod_info_*, vod_cmd_*) and two per episode

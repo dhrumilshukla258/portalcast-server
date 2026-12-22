@@ -21,6 +21,8 @@
 // Invalidation: clearDiscoverCache() (enrichment runs, content-manager edits, duplicate
 // reconciliation) drops the index and schedules a background rebuild; a request arriving
 // before it finishes joins the same build (single-flight). Built at startup too.
+// Held on demand (content/discoverHold.ts) a clear only drops it: the next request that needs it
+// builds it, never joining a build that began before the clear, and it goes after 10 idle minutes.
 // Facet counts count each (title, value) once: the live tag tables hold some duplicate
 // rows, which the old GROUP BY counted twice. Hidden
 // titles are applied at query time from the override generation, so hiding/unhiding a
@@ -33,7 +35,9 @@ import { getActiveProfileId } from "@/routes/stalkerV2/shared";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "@/db";
 import { logger } from "@/infra/logger";
-import { holdOnDemand, withHeavyLock } from "@/content/catalog/store";
+import { holdOnDemand, knownCatalogChange, stopRoutineBuildForRead, withHeavyLock } from "@/content/catalog/store";
+import { discoverOnDemand, onHoldSweep, HOLD_IDLE_MS } from "@/content/discoverHold";
+import { onSettingChange } from "@/config/settings";
 
 export type TagKind = "genre" | "country" | "theme" | "network";
 type TypeKey = "all" | "movie" | "series";
@@ -71,25 +75,71 @@ export interface DiscoverIndex {
 
 let current: DiscoverIndex | null = null;
 let building: Promise<DiscoverIndex> | null = null;
+let buildingGen = 0; // the generation `building` reads
+let lastUsed = 0;
 let generation = 0; // bumped on invalidate so a build started before it is not kept
 
 let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Drop the index and rebuild it shortly after (debounced), so no request waits on it. */
+const dropListeners: (() => void)[] = [];
+/** Runs `fn` when the index is let go while holding on demand (what was made from it goes too). */
+export function onDiscoverDrop(fn: () => void): void { dropListeners.push(fn); }
+function drop(): void {
+  current = null;
+  for (const fn of dropListeners) fn();
+}
+
+/** Drop the index and, unless held on demand, rebuild it shortly after (debounced), so no request waits on it. */
 export function invalidateDiscoverIndex(): void {
   generation++;
   current = null;
   if (rebuildTimer) clearTimeout(rebuildTimer);
+  rebuildTimer = null;
+  if (discoverOnDemand()) { drop(); return; }
   rebuildTimer = setTimeout(() => {
     rebuildTimer = null;
+    if (discoverOnDemand()) return; // switched since
     getDiscoverIndex().catch((e) => logger.error(`[discoverIndex] rebuild failed: ${e?.message ?? e}`));
   }, 2000);
   rebuildTimer.unref?.();
 }
 
-/** The index if it is built, without waiting for a build. */
-export function peekDiscoverIndex(): DiscoverIndex | null {
-  return current;
+// Held on demand: let go after HOLD_IDLE_MS without a use.
+onHoldSweep((now) => {
+  if (building || now - lastUsed < HOLD_IDLE_MS) return;
+  if (current) logger.info(`[discoverIndex] not used for ${HOLD_IDLE_MS / 60_000} minutes; dropped from memory`);
+  drop();
+});
+// Switched to "always": built now, as at start. To "onDemand": the sweep lets it go.
+onSettingChange((key) => { if (key === "discoverHold") primeDiscoverIndex(); });
+
+/** Whether the index is held (tests). */
+export const discoverIndexHeld = (): boolean => current !== null;
+
+let counted: { key: string; counts: Promise<Map<string, number>> } | null = null;
+/**
+ * DiscoverIndex.categoryCounts, for Admin, without building the index for it: the held index's,
+ * else one GROUP BY, kept until the catalog changes.
+ */
+export async function titlesPerCategory(): Promise<Map<string, number>> {
+  if (current) return current.categoryCounts;
+  const change = knownCatalogChange(); // null: nothing logs changes, so nothing is kept
+  const key = `${generation}.${change}`;
+  if (change !== null && counted?.key === key) return counted.counts;
+  const counts = countTitles();
+  if (change !== null) {
+    const entry = { key, counts };
+    counted = entry;
+    counts.catch(() => { if (counted === entry) counted = null; });
+  }
+  return counts;
+}
+async function countTitles(): Promise<Map<string, number>> {
+  const rows = await sequelize.query<{ type: string; portalCategoryId: string; n: number }>(
+    "SELECT type, portalCategoryId, COUNT(*) AS n FROM content_meta WHERE groupKey IS NOT NULL AND portalCategoryId IS NOT NULL AND portalCategoryId NOT IN ('', 'local') GROUP BY type, portalCategoryId",
+    { type: QueryTypes.SELECT },
+  );
+  return new Map(rows.map((r) => [`${r.type}:${r.portalCategoryId}`, Number(r.n)]));
 }
 
 /** Each type's copies in a provider category ("movie:10" counts), for Admin. */
@@ -108,24 +158,44 @@ export function categoryListedUnder(type: "movie" | "series", holds?: "movie" | 
   return holds === type;
 }
 
-/** Build at startup in the background (server.ts). */
+/** Build at startup in the background (server.ts); nothing when held on demand. */
 export function primeDiscoverIndex(): void {
+  if (discoverOnDemand()) return;
   getDiscoverIndex().catch((e) => logger.error(`[discoverIndex] startup build failed: ${e?.message ?? e}`));
 }
 
 export async function getDiscoverIndex(): Promise<DiscoverIndex> {
+  lastUsed = Date.now();
   if (current) return current;
-  if (building) return building;
-  const gen = generation;
-  // Held on demand, one big thing at a time (catalog/store.ts). Not otherwise: a request that
-  // needs the index would then wait for a routine catalog build, which it does not today.
-  building = (holdOnDemand() ? withHeavyLock(buildIndex) : buildIndex())
+  const onDemand = discoverOnDemand();
+  // On demand, a request after a clear does not take a build that began before it: it waits for
+  // that one to end and builds again. (Kept always, it joins, and the rebuild follows by itself.)
+  const older = onDemand && building && buildingGen !== generation ? building : null;
+  if (building && !older) return building;
+  let gen = generation;
+  buildingGen = gen;
+  const build = async (): Promise<DiscoverIndex> => {
+    if (current) return current;
+    gen = generation; // a clear while this waited: what is read now is after it
+    buildingGen = gen;
+    return buildIndex();
+  };
+  // The catalog held on demand: one big thing at a time (catalog/store.ts). Not otherwise: a
+  // request that needs the index would then wait for a routine catalog build.
+  const start = (): Promise<DiscoverIndex> => {
+    if (!holdOnDemand()) return build();
+    if (onDemand) stopRoutineBuildForRead(); // nobody built it ahead: a viewer is waiting
+    return withHeavyLock(build);
+  };
+  const p: Promise<DiscoverIndex> = (older ? older.then(start, start) : start())
     .then((idx) => {
       if (gen === generation) current = idx;
+      lastUsed = Date.now();
       return idx;
     })
-    .finally(() => { building = null; });
-  return building;
+    .finally(() => { if (building === p) building = null; });
+  building = p;
+  return p;
 }
 
 /** The IMDb rating filter's choices: "at least 9", "at least 8", ... */

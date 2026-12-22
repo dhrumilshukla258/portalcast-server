@@ -5,7 +5,7 @@ import { ContentOverride } from "@/models/ContentOverride";
 import { readGenres, readChannels } from "@/infra/storage";
 import { xtreamCache } from "@/services/xtreamCache";
 import { genreKey, contentKey, overridesProfile, loadGenreOverrides, loadVirtualGenres, categoryHolds, isCategoryHolds } from "@/content/overrides";
-import { peekDiscoverIndex, categoryListedUnder, categoryTypeCounts } from "@/content/discoverIndex";
+import { titlesPerCategory, categoryListedUnder, categoryTypeCounts } from "@/content/discoverIndex";
 import { GenreType } from "@/models/Genre";
 import { requireAdmin, forbidden, getItemCount } from "./shared";
 export const genreRoutes: ServerRoute[] = [
@@ -27,28 +27,28 @@ export const genreRoutes: ServerRoute[] = [
       // it), and its titles of each type, to help decide.
       const vod = genreType === "movie" || genreType === "series";
       const holds = vod ? await categoryHolds(pid) : new Map();
-      const counts = peekDiscoverIndex()?.categoryCounts;
+      const counts = vod ? await titlesPerCategory() : undefined;
 
-      const result = await Promise.all(
-        genres.map(async (g) => {
-          const id = String(g.id);
-          const ov = ovMap.get(genreKey(genreType, id));
-          const count = await getItemCount(genreType, id);
-          return {
-            id,
-            title: g.title,
-            display_name: ov?.display_name ?? null,
-            hidden: ov?.hidden ?? false,
-            sort_order: (ov as any)?.sort_order ?? null,
-            count,
-            ...(vod && id !== "*" ? {
-              holds: holds.get(id) ?? null,
-              titles: categoryTypeCounts(counts, id),
-              listed: categoryListedUnder(genreType as "movie" | "series", holds.get(id)),
-            } : {}),
-          };
-        }),
-      );
+      // One list after another: read all at once, every category's items are in memory together.
+      const itemCounts: number[] = [];
+      for (const g of genres) itemCounts.push(await getItemCount(genreType, String(g.id)));
+      const result = genres.map((g, i) => {
+        const id = String(g.id);
+        const ov = ovMap.get(genreKey(genreType, id));
+        return {
+          id,
+          title: g.title,
+          display_name: ov?.display_name ?? null,
+          hidden: ov?.hidden ?? false,
+          sort_order: (ov as any)?.sort_order ?? null,
+          count: itemCounts[i],
+          ...(vod && id !== "*" ? {
+            holds: holds.get(id) ?? null,
+            titles: categoryTypeCounts(counts, id),
+            listed: categoryListedUnder(genreType as "movie" | "series", holds.get(id)),
+          } : {}),
+        };
+      });
 
       // Also include virtual categories for this type
       const virtualResult = await Promise.all(

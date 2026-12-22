@@ -24,6 +24,7 @@
 //   requests; a rebuild costs one pass over the titles.
 
 import { logger } from "@/infra/logger";
+import { HOLD_IDLE_MS, onHoldSweep } from "@/content/discoverHold";
 
 export interface Searchable {
   name?: string;
@@ -189,8 +190,12 @@ export class SearchIndex<T extends Searchable> {
 // Routes re-read the catalog from the DB cache per request (new objects each time), so
 // indexes are keyed by a cheap fingerprint of the snapshot: size + a rolling hash of ids.
 // O(n) integer work per request instead of O(n·L) string lowercasing + matching.
-const indexCache = new Map<string, { fp: string; index: SearchIndex<any> }>();
+const indexCache = new Map<string, { fp: string; index: SearchIndex<any>; usedAt: number }>();
 const MAX_INDEXES = 64;
+// Held on demand (content/discoverHold.ts): an index nobody searched for a while goes, with its items.
+onHoldSweep((now) => { for (const [key, e] of indexCache) if (now - e.usedAt >= HOLD_IDLE_MS) indexCache.delete(key); });
+/** How many indexes are held (tests). */
+export const heldSearchIndexes = (): number => indexCache.size;
 
 function fingerprint(items: Searchable[]): string {
   let h = 2166136261 >>> 0;
@@ -230,6 +235,7 @@ export function warmSearchIndex(key: string, items: Searchable[]): void {
 export function searchCatalog<T extends Searchable>(key: string, items: T[], query: string): T[] {
   if (!query || !query.trim()) return items;
   let entry = indexCache.get(key);
+  if (entry) entry.usedAt = Date.now();
   // Callers holding a long-lived snapshot (content/catalogUnion.ts) pass the same array every
   // time: identity proves it is the indexed snapshot, so skip the O(n) fingerprint.
   const fp = entry && entry.index.items === items ? entry.fp : fingerprint(items);
@@ -238,7 +244,7 @@ export function searchCatalog<T extends Searchable>(key: string, items: T[], que
     return (entry.index as SearchIndex<T>).search(query);
   }
   if (!entry || entry.fp !== fp) {
-    entry = { fp, index: new SearchIndex(items) };
+    entry = { fp, index: new SearchIndex(items), usedAt: Date.now() };
     indexCache.delete(key);
     indexCache.set(key, entry);
     if (indexCache.size > MAX_INDEXES) indexCache.delete(indexCache.keys().next().value as string);

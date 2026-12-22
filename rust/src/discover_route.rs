@@ -343,6 +343,8 @@ pub struct Ctx<'a> {
     /// The online lists Home uses, as Node last sent them.
     pub online: Option<Arc<Online>>,
     pub now_ms: u64,
+    /// Set when Home needs online lists Node has not sent: the countries to ask it for.
+    pub wanted: std::cell::RefCell<Option<Vec<String>>>,
 }
 
 /// What an index was made from: the latest change to what it reads, the active profile, the
@@ -533,12 +535,16 @@ impl Discover {
         };
         let conn = catalog.open().ok()?;
         let tx = conn.unchecked_transaction().ok()?;
-        let rows = Arc::new(
-            crate::home::build(
-                &tx, &index, &facts, online, ctx.user, profile, kind, ctx.now_ms,
-            )
-            .or_else(|| why("online_expired"))?,
-        );
+        let made = crate::home::make(
+            &tx, &index, &facts, online, ctx.user, profile, kind, ctx.now_ms,
+        )?;
+        let rows = match made {
+            crate::home::Made::Rows(rows) => Arc::new(rows),
+            crate::home::Made::Wanted(countries) => {
+                ctx.wanted.replace(Some(countries));
+                return why("online_expired");
+            }
+        };
         if homes.len() >= MAX_HOMES {
             homes.clear();
         }

@@ -1106,7 +1106,26 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 return response;
             }
         };
-        if let Some(response) = answer_here(&parts, &bytes, seen, state, peer, signed_in_as).await {
+        let wanted = Wanted::default();
+        let answer = || answer_here(&parts, &bytes, seen, state, peer, signed_in_as, &wanted);
+        let mut answered = answer().await;
+        let countries = wanted.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let (None, Some(countries)) = (&answered, countries) {
+            // Node fetches the lists Home misses; then once more.
+            let message = serde_json::json!({ "countries": countries });
+            let limit = Duration::from_secs(10);
+            let sent = state
+                .calls
+                .ask("/__front/home-wanted", message, limit)
+                .await;
+            if sent.is_ok_and(|a| a["ok"] == true) {
+                answered = answer().await;
+            }
+            if answered.is_none() {
+                state.counts.left("home", "online_expired");
+            }
+        }
+        if let Some(response) = answered {
             state.access_log.line(format!(
                 "{peer}: {} {}{} --> {} ({} ms)",
                 parts.method,
@@ -1680,6 +1699,9 @@ fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
         && state.security.db().is_some()
 }
 
+/// The countries whose online lists Home misses (home.rs Made::Wanted).
+type Wanted = Arc<std::sync::Mutex<Option<Vec<String>>>>;
+
 /// The answer of a route answered here, or None to leave the request to Node (a body hapi
 /// would read differently: not a JSON object, prototype keys).
 async fn answer_here(
@@ -1689,6 +1711,7 @@ async fn answer_here(
     state: &State,
     peer: IpAddr,
     signed_in_as: Option<i64>,
+    wanted: &Wanted,
 ) -> Option<Response<Body>> {
     let text = std::str::from_utf8(bytes).ok()?;
     if text.contains("__proto__") || text.contains("constructor") || text.contains("prototype") {
@@ -1802,6 +1825,7 @@ async fn answer_here(
     };
     let current = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let is_current = current.clone();
+    let wants = wanted.clone();
     let (outcome, reason) = tokio::task::spawn_blocking(move || {
         crate::left_to_node::watched(|| {
             let ctx = crate::auth::Context {
@@ -1827,8 +1851,13 @@ async fn answer_here(
                     home_version: home_version.as_deref(),
                     online,
                     now_ms,
+                    wanted: std::cell::RefCell::default(),
                 };
-                let (outcome, current) = discover.answer(&catalog, asked, &ctx)?;
+                let made = discover.answer(&catalog, asked, &ctx);
+                if made.is_none() {
+                    *wants.lock().unwrap_or_else(|e| e.into_inner()) = ctx.wanted.take();
+                }
+                let (outcome, current) = made?;
                 is_current.store(current, std::sync::atomic::Ordering::Relaxed);
                 return Some(outcome);
             }
@@ -1901,7 +1930,10 @@ async fn answer_here(
     .await
     .ok()?;
     let Some(outcome) = outcome else {
-        if let Some(route) = crate::left_to_node::route(parts.uri.path(), parts.uri.query()) {
+        let asks_node = wanted.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        if !asks_node
+            && let Some(route) = crate::left_to_node::route(parts.uri.path(), parts.uri.query())
+        {
             state.counts.left(route, reason);
         }
         return None;

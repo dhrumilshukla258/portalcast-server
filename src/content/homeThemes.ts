@@ -41,6 +41,11 @@ export interface TitleFacts {
 
 let factsCache: { key: string; value: Promise<TitleFacts> } | null = null;
 
+/** Lets the facts go (Discover's index they belong to went: content/home.ts). */
+export function dropTitleFacts(): void { factsCache = null; }
+/** Whether facts are held (tests). */
+export const titleFactsHeld = (): boolean => factsCache !== null;
+
 function yearOf(r: any): number {
   const fromDate = /^(\d{4})/.exec(String(r.premiered ?? ""));
   const y = fromDate ? Number(fromDate[1]) : parseInt(String(r.year ?? ""), 10);
@@ -193,9 +198,13 @@ export async function refreshTrending(): Promise<boolean> {
 /** How long a fetch of trending is current. */
 export const TRENDING_TTL_MS = TRENDING_TTL;
 
+let trendingSentAt: number | null = null;
+/** The front door has this fetch of trending now (infra/homeOnline.ts; see homeCharts.ts chartsSent). */
+export function trendingSent(at: number): void { trendingSentAt = at; }
+
 /** Changes when trending was fetched again: Home rows built before are stale. */
 export function trendingStamp(): number {
-  return trending?.at ?? 0;
+  return trendingSentAt ?? trending?.at ?? 0;
 }
 
 // ── rows ───────────────────────────────────────────────────────────────────────────

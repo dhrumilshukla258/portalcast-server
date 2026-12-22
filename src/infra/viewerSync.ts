@@ -14,6 +14,7 @@
 // x-portalcast-call, which no client knows; without it the path is not found.
 
 import { sportsWanted } from "@/infra/sportsOnline";
+import { homeWanted } from "@/infra/homeOnline";
 import type { Server } from "@hapi/hapi";
 import { behindFrontDoor, isFrontToken } from "@/infra/frontDoor";
 import { addFrontCounts } from "@/content/viewers";
@@ -47,6 +48,17 @@ export function registerViewerSync(server: Server): void {
       }
       await sportsWanted((request.payload as any)?.slugs);
       return { ok: true };
+    },
+  });
+  // The countries of a Home the front door is making, when a list it needs is missing (infra/homeOnline.ts).
+  server.route({
+    method: "POST",
+    path: "/__front/home-wanted",
+    handler: async (request, h) => {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      return { ok: await homeWanted((request.payload as any)?.countries) };
     },
   });
   server.route({

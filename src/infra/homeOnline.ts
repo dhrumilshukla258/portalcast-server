@@ -5,9 +5,12 @@
 // compares small stamps (the fetch times), never the 100 KB message.
 //
 // Fetching: a Home build in Node starts the first fetch of a source (Rust leaves a request to Node
-// when a source is missing or past its TTL). Once a source is loaded, Rust answers Home without
-// Node, so `createRefresher` fetches it again at 90 % of its TTL, so it never expires. Only with
-// the front door, a TMDB key and a viewer active in the last 7 days. A country nobody asked for in 7
+// when a source is missing or past its TTL). Held on demand (content/discoverHold.ts) Rust asks
+// for it instead (`homeWanted`), so no Home is built here: the fetches start, and Rust makes the
+// Home this server would, with what is there; Home's version moves once Rust has the rest.
+// Once a source is loaded, Rust answers Home without Node, so `createRefresher` fetches it again
+// at 90 % of its TTL, so it never expires. Only with the front door, a TMDB key and a viewer
+// active in the last 7 days. A country nobody asked for in 7
 // days is dropped (the next viewer who needs it makes Rust leave one Home to Node, which fetches
 // it). A failed fetch is tried again after 15 min, doubling up to 6 h; one fetch per source at a
 // time. Outbound traffic this adds: see docs (about 77 TMDB calls per country-day, one 32 MB Netflix
@@ -17,9 +20,10 @@ import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 import { Op } from "sequelize";
 import { setting } from "@/config/settings";
-import { TRENDING_TTL_MS, refreshTrending, trendingState } from "@/content/homeThemes";
+import { discoverOnDemand } from "@/content/discoverHold";
+import { TRENDING_TTL_MS, onlineTrending, refreshTrending, trendingSent, trendingState } from "@/content/homeThemes";
 import {
-  NETFLIX_TTL_MS, TMDB_TTL_MS, chartFallbackCountry, chartsState, countriesAsked, dropCountry,
+  NETFLIX_TTL_MS, TMDB_TTL_MS, chartFallbackCountry, chartsFor, chartsLiveStamp, chartsSent, chartsState, countriesAsked, dropCountry,
   refreshCountry, refreshNetflix, refreshOnAir, type ChartList,
 } from "@/content/homeCharts";
 import { User } from "@/models/User";
@@ -57,7 +61,7 @@ export const wireChart = (c: ChartList): WireChart => ({
 
 /** The message now. */
 export function currentHomeOnline(): HomeOnline {
-  const charts = chartsState();
+  const charts = chartsState(discoverOnDemand());
   const trending = trendingState();
   const lists: Record<string, WireChart> = {};
   for (const [country, c] of Object.entries(charts.netflix.lists)) lists[country] = wireChart(c);
@@ -75,9 +79,9 @@ export function currentHomeOnline(): HomeOnline {
 
 /** What changes the message, small: the fetch times and the two scalars. */
 export function homeOnlineStamp(): string {
-  const charts = chartsState();
+  const charts = chartsState(discoverOnDemand());
   const countries = Object.entries(charts.countries).map(([c, e]) => `${c}=${e.at}`).join(",");
-  return `${new Date().getTimezoneOffset()}|${chartFallbackCountry()}|${trendingState()?.at ?? 0}|${charts.netflix.at}|${charts.onAir.at}|${countries}`;
+  return `${new Date().getTimezoneOffset()}|${chartFallbackCountry()}|${trendingState()?.at ?? 0}|${charts.netflix.at}|${charts.onAir.at}|${countries}|${chartsLiveStamp()}`;
 }
 
 let sent = "";
@@ -89,8 +93,12 @@ async function sendIfChanged(): Promise<void> {
   try {
     const stamp = homeOnlineStamp();
     if (stamp === sent) return;
+    // Read together with the message: Home's version follows these once Rust has them.
+    const charts = chartsLiveStamp(), trendingAt = trendingState()?.at ?? 0;
     await frontDoorCall("POST", "/home/online", currentHomeOnline(), 15_000);
     sent = stamp;
+    chartsSent(charts);
+    trendingSent(trendingAt);
   } catch (err: any) {
     // Sent again on the next tick; meanwhile the front door keeps the last one (Home stays with Node
     // for a source it has not got).
@@ -99,6 +107,29 @@ async function sendIfChanged(): Promise<void> {
   } finally {
     busy = false;
   }
+}
+
+/** How long a Home in Rust waits for TMDB's trending (a Home build here waits for it too). */
+const WANTED_WAIT_MS = 8_000;
+
+/**
+ * `/__front/home-wanted {countries}`: Rust is making a Home for a viewer of these countries and a
+ * list is missing or past its TTL. Starts the fetches a Home build here would start, waits for
+ * trending alone, and sends what is held. True: Rust can make the Home now. False: held always,
+ * so the request comes here as before.
+ */
+export async function homeWanted(countries: unknown): Promise<boolean> {
+  if (!discoverOnDemand()) return false;
+  const wanted = (Array.isArray(countries) ? countries : []).filter((c): c is string => typeof c === "string" && c.length > 0 && c.length <= 40).slice(0, 4);
+  chartsFor(wanted);
+  let limit: NodeJS.Timeout | undefined;
+  const late = new Promise<void>((r) => { limit = setTimeout(r, WANTED_WAIT_MS); });
+  await Promise.race([onlineTrending().catch(() => null), late]);
+  clearTimeout(limit);
+  // A send that was already running may hold older lists: wait for it, then send what is now.
+  while (busy) await new Promise((r) => setTimeout(r, 20));
+  await sendIfChanged();
+  return trendingState() !== null && sent !== "";
 }
 
 /** Behind the front door: send the lists now and whenever they change. */

@@ -212,6 +212,16 @@ impl Online {
         (now_ms - at < TMDB_TTL_MS).then_some(lists.as_slice())
     }
 
+    /// Every list a Home for these countries uses is here and current.
+    pub fn covers(&self, countries: &[String], now_ms: f64) -> bool {
+        self.trending(now_ms).is_some()
+            && self.netflix(now_ms).is_some()
+            && self.on_air(now_ms).is_some()
+            && countries
+                .iter()
+                .all(|c| self.country_lists(c, now_ms).is_some())
+    }
+
     /// "New episodes this week": Some(None) when there is no list; None as above.
     pub fn on_air(&self, now_ms: f64) -> Option<Option<&ChartList>> {
         let (at, list) = self.on_air.as_ref()?;

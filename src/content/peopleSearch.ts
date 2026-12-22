@@ -44,6 +44,7 @@ import { unpackPhoto, readGenders, readRoleCounts } from "@/content/people";
 import { setting } from "@/config/settings";
 import { catalogSnapshot, catalogReady, onCatalogSwap, loadCatalog, catalogHoldsPeople, withHeavyLock } from "@/content/catalog/store";
 import type { CatalogSnapshot } from "@/content/catalog/snapshot";
+import { discoverOnDemand } from "@/content/discoverHold";
 
 const KIND_CAST = 1, KIND_DIRECTOR = 2, KIND_CREATOR = 4, KIND_WRITER = 8;
 const MIN_FUZZY_LEN = 4;
@@ -645,21 +646,33 @@ export function peopleIndexReady(): boolean { return activeIndex() !== null; }
 // ── People tab ────────────────────────────────────────────────────────────────
 // Per person id, one or two bytes each (~2.5 MB in all): gender (people.gender: 1 female,
 // 2 male) and how many titles they directed, created and wrote. Read from the tables on first
-// use, after each gender fill run (content/peopleGender.ts) and when the index changes.
+// use, after each gender fill run (content/peopleGender.ts) and when the index changes. Held on
+// demand (content/discoverHold.ts) a fill run only marks them old: the next People tab asked of
+// this server reads them, which behind the front door is rare.
 interface PeopleExtras {
   genders: Uint8Array;
   directed: Uint16Array;
   created: Uint16Array;
   wrote: Uint16Array;
   version: number;
+  /** The gendersGen these were read at. */
+  gen: number;
 }
-let extras: PeopleExtras = { genders: new Uint8Array(0), directed: new Uint16Array(0), created: new Uint16Array(0), wrote: new Uint16Array(0), version: 0 };
+let gendersGen = 0;
+let extras: PeopleExtras = { genders: new Uint8Array(0), directed: new Uint16Array(0), created: new Uint16Array(0), wrote: new Uint16Array(0), version: 0, gen: 0 };
 let extrasOf: PeopleIndex | null = null;
 let extrasLoading: Promise<void> | null = null;
 
-/** Re-reads genders and role counts (exported as loadGenders for the gender fill). */
+/** Genders were stored (the gender fill): read again now, or when next asked (held on demand). */
+export async function gendersChanged(): Promise<void> {
+  gendersGen++;
+  if (!discoverOnDemand()) await loadGenders();
+}
+
+/** Re-reads genders and role counts. */
 export function loadGenders(): Promise<void> {
   extrasLoading ??= (async () => {
+    const gen = gendersGen;
     try {
       const [g, roles] = await Promise.all([readGenders(), readRoleCounts()]);
       let max = 0;
@@ -669,7 +682,7 @@ export function loadGenders(): Promise<void> {
       for (const r of g) genders[r.id] = r.gender;
       const cap = (n: number) => Math.min(n, 65535);
       for (const r of roles) { directed[r.id] = cap(r.directed); created[r.id] = cap(r.created); wrote[r.id] = cap(r.wrote); }
-      extras = { genders, directed, created, wrote, version: extras.version + 1 };
+      extras = { genders, directed, created, wrote, version: extras.version + 1, gen };
     } catch (e: any) {
       logger.warn(`[people] reading genders and roles failed: ${e?.message ?? e}`);
     } finally {
@@ -700,6 +713,8 @@ export async function browsePeople(role: PeopleRole, offset: number, limit: numb
   if (!idx) return null;
   // A new index can hold new people: their roles and genders are read again.
   if (extras.version === 0 || extrasOf !== idx) { extrasOf = idx; await loadGenders(); }
+  // Marked old by a fill run (twice: a read that was already running may have begun before it).
+  for (let i = 0; i < 2 && extras.gen !== gendersGen; i++) await loadGenders();
   const list = idx.browseList(role, extras, kind);
   const counts = {} as Record<PeopleRole, number>;
   for (const r of PEOPLE_ROLES) counts[r] = idx.browseList(r, extras, kind).length;

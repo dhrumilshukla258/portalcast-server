@@ -29,13 +29,15 @@
 import { hiddenFor, notInterestedGen } from "@/content/notInterested";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "@/db";
-import { getDiscoverIndex, type DiscoverIndex } from "@/content/discoverIndex";
+import { getDiscoverIndex, onDiscoverDrop, type DiscoverIndex } from "@/content/discoverIndex";
+import { discoverOnDemand } from "@/content/discoverHold";
+import { onSettingChange } from "@/config/settings";
 import { getHiddenContentKeySet } from "@/content/overrides";
 import { titleKeyOf } from "@/content/people";
 import { logger } from "@/infra/logger";
 import { titleWithGroup, titlePeople, personTitles } from "@/content/catalog/cards";
 import { allViewerRows, recentProgress, isWatched, progressType, contentIdsOf, viewerGenerationOf, viewerGenerationParts, type ProgressRow } from "@/content/viewers";
-import { titleFacts, onlineTrending, trendingStamp, justAdded, newEpisodes, trendingRanks, dailyThemes, dayNumber, nameKey, shuffled } from "@/content/homeThemes";
+import { titleFacts, dropTitleFacts, onlineTrending, trendingStamp, justAdded, newEpisodes, trendingRanks, dailyThemes, dayNumber, nameKey, shuffled } from "@/content/homeThemes";
 import { onProviderDatesChanged } from "@/content/providerDates";
 import { chartsFor, chartsStamp, viewerCountries, type ChartList } from "@/content/homeCharts";
 
@@ -83,6 +85,12 @@ function groupOf(id: string, idx: DiscoverIndex): Promise<{ row: any; members: a
   }
   return found;
 }
+
+// Held on demand: the facts and looked-up titles go with the index they were made for.
+onDiscoverDrop(() => {
+  dropTitleFacts();
+  groupMemo = { key: "", map: new Map() };
+});
 
 /** The viewer's watched titles (newest first), each as its representative card. */
 async function watchedTitles(rows: ProgressRow[], idx: DiscoverIndex): Promise<Watched[]> {
@@ -433,12 +441,16 @@ export function markHomeStale(): void {
 onProviderDatesChanged(markHomeStale);
 
 /** The title facts (content/homeThemes.ts) built in the background after start-up (server.ts),
- *  so the first Home open after a restart does not wait seconds for them. Local reads only. */
+ *  so the first Home open after a restart does not wait seconds for them. Local reads only.
+ *  Nothing when held on demand (content/discoverHold.ts): Rust has its own. */
 export function primeHomeFacts(): void {
+  if (discoverOnDemand()) return;
   getDiscoverIndex()
     .then((idx) => titleFacts(idx, catalogGen))
     .catch((e) => logger.warn(`[home] title facts warm-up failed (built on the first open): ${e?.message ?? e}`));
 }
+
+onSettingChange((key) => { if (key === "discoverHold") primeHomeFacts(); });
 
 /**
  * Everything a viewer's Home depends on: their history and what others watched, the catalog,

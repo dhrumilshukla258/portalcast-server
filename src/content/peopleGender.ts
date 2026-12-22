@@ -16,7 +16,7 @@
 import { logger } from "@/infra/logger";
 import { fetchCreditGenders } from "@/content/tmdb";
 import { titlesNeedingGender, storeTitleGenders, genderCounts } from "@/content/people";
-import { loadGenders } from "@/content/peopleSearch";
+import { gendersChanged } from "@/content/peopleSearch";
 import { setting } from "@/config/settings";
 
 const RUN_MS = 5 * 60 * 1000;
@@ -49,7 +49,7 @@ export async function fillPeopleGenders(): Promise<string> {
   }
   const left = await genderCounts();
   // The People tab's Actors / Actresses read genders from memory: refresh it.
-  if (titles > 0) await loadGenders();
+  if (titles > 0) await gendersChanged();
   const summary = `${titles} titles, ${known} genders stored; ${left.known} people with a gender, ${left.unknown} not asked yet`;
   if (titles > 0) logger.info(`[people] gender fill: ${summary} (${Math.round((Date.now() - t0) / 1000)} s)`);
   return summary;

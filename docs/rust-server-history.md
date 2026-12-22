@@ -672,3 +672,9 @@ new link when one ends. One link and one playlist read serve everyone waiting. R
 segment reads the playlist again before a new link is made, a renewed link is used everywhere at once,
 a second refusal is an error and not a playlist, qualities in folders of their own work, and an audio
 track no longer breaks the renewal.
+
+## Node lets go of the Discover index and Home facts (step 32, 2026-12-22)
+
+Setting `discoverHold`, default onDemand behind the front door (docs/skill-catalog-snapshot.md). Portal
+text kept in Node: 8 M characters instead of 32 M. The Home version moves only after Rust has the new
+lists. Measured 2026-12-14 on a copy: index and build leftovers 112 MB; measure live before and after.

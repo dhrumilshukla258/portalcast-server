@@ -12,7 +12,9 @@
 //!
 //! Left to Node (None):
 //!   - a source of the online lists missing or past its TTL (trending 6 h, Netflix 24 h, TMDB
-//!     lists and on-air 12 h, a viewer's country not fetched yet): Node answers and fetches it;
+//!     lists and on-air 12 h, a viewer's country not fetched yet): Node answers and fetches it.
+//!     `make` names the countries instead (`Made::Wanted`), for Node to fetch the lists without
+//!     building a Home (`POST /__front/home-wanted`, infra/homeOnline.ts);
 //!   - a stored value of an unexpected type, a progress row with a meta or time this does not
 //!     read as Node does (viewer.rs), a user_progress time not in Sequelize's form;
 //!   - a language row whose name is not in the table, a default chart country with letters
@@ -387,8 +389,16 @@ fn order(
     out.into_iter().flatten().collect()
 }
 
-/// content/home.ts `buildHomeRows`. `kind`: "movie" or "series", anything else is all. None:
-/// left to Node (see the top of this file).
+/// What `make` gives.
+#[derive(Debug, PartialEq)]
+pub enum Made {
+    Rows(HomeRows),
+    /// A list is missing or past its TTL: the viewer's countries, to ask Node for.
+    Wanted(Vec<String>),
+}
+
+/// `make` for a caller that asks Node for nothing: a missing list is None too.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     conn: &Connection,
@@ -400,6 +410,25 @@ pub fn build(
     kind: Option<&str>,
     now_ms: u64,
 ) -> Option<HomeRows> {
+    match make(conn, idx, facts, online, user, profile, kind, now_ms)? {
+        Made::Rows(rows) => Some(rows),
+        Made::Wanted(_) => None,
+    }
+}
+
+/// content/home.ts `buildHomeRows`. `kind`: "movie" or "series", anything else is all. None:
+/// left to Node (see the top of this file).
+#[allow(clippy::too_many_arguments)]
+pub fn make(
+    conn: &Connection,
+    idx: &DiscoverIndex,
+    facts: &Facts,
+    online: &Online,
+    user: i64,
+    profile: i64,
+    kind: Option<&str>,
+    now_ms: u64,
+) -> Option<Made> {
     if facts.len() != idx.len() {
         return None;
     }
@@ -512,8 +541,6 @@ pub fn build(
         }
     }
 
-    // Online data, used by Top picks below and by the chart rows after.
-    let trending: Option<&Trending> = online.trending(now)?;
     // Charts keep watched titles (a chart); hidden and Not interested ones go.
     let chart_ok = |r: u32| type_ok(r) && !hidden.contains(id_of(r)) && !mine.contains(id_of(r));
     let lang_weights: Vec<(String, f64)> = lang_w
@@ -523,6 +550,11 @@ pub fn build(
         .map(|(&l, &w)| (idx.lang_name(l).to_string(), w))
         .collect();
     let countries = viewer_countries(&online.chart_country, &lang_weights)?;
+    // Online data, used by Top picks below and by the chart rows after.
+    if !online.covers(&countries, now) {
+        return Some(Made::Wanted(countries));
+    }
+    let trending: Option<&Trending> = online.trending(now)?;
     let country_charts: Vec<ChartList> = charts_for(online, &countries, now_ms)?;
     // Charts that list titles by name (Netflix's Top 10) are matched in one scan.
     let asked: Vec<(Kind, &str)> = country_charts
@@ -846,7 +878,7 @@ pub fn build(
         }
     }
 
-    Some(HomeRows {
+    Some(Made::Rows(HomeRows {
         rows: order(
             want_kind.is_none(),
             episodes_row,
@@ -857,7 +889,7 @@ pub fn build(
             theme_rows,
         ),
         genre_order,
-    })
+    }))
 }
 
 // ── the answer ──────────────────────────────────────────────────────────────────────────
@@ -1037,7 +1069,7 @@ mod tests {
             assert_eq!(idx.id_at(r), id);
         }
         let facts = Facts::build(&conn, &idx).expect("facts");
-        let (mut answered, mut left) = (0, 0);
+        let (mut answered, mut left, mut wanted) = (0, 0, 0);
         for phase in data["phases"].as_array().unwrap() {
             let mut message = data["onlines"][phase["online"].as_u64().unwrap() as usize].clone();
             // A source taken out of the message: not fetched yet.
@@ -1068,6 +1100,22 @@ mod tests {
                     None | Some(Value::Null) => {
                         assert_eq!(got, None, "{label}");
                         left += 1;
+                        // A missing list: the countries to ask Node for.
+                        let made = make(
+                            &conn,
+                            &idx,
+                            &facts,
+                            &online,
+                            user,
+                            profile,
+                            case["type"].as_str(),
+                            now,
+                        );
+                        if let Some(Made::Wanted(countries)) = made {
+                            assert!(matches!(countries.len(), 1 | 2), "{label}");
+                            assert!(!online.covers(&countries, now as f64), "{label}");
+                            wanted += 1;
+                        }
                     }
                     Some(rows) => {
                         let got = got.unwrap_or_else(|| panic!("{label}: left to Node"));
@@ -1110,6 +1158,7 @@ mod tests {
         }
         assert!(answered >= 40, "{answered} answered");
         assert!(left >= 6, "{left} left to Node");
+        assert_eq!(wanted, left, "each names the viewer's countries");
     }
 
     #[test]

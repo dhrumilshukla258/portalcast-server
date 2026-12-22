@@ -112,3 +112,12 @@ The answer version and the rebuild poll go by the newest usable copy, the file's
 - `test/catalog.test.ts`: a small database with the edge cases (texts across chunk ends with 128-byte chunks, empty vs NULL text, leading BOM, multi-byte text, numbers that do or do not fit 32 bits, orphan tags and credits, sparse person details, list entries of every shape including `null` and arrays, compressed cache values), the file round trip, and a damaged file being refused.
 - On a copy of the live data (bench script, not in the repo): every copy and column, every tag in order, credits of 5,000 random titles, every person, every list entry and 296k single fields compared with the database: 0 differences; a reloaded file is identical section by section.
 - `test/catalog-process.test.ts`, `test/catalog-hold.test.ts`, `test/catalog-hold-late.test.ts`: the child's file equals the worker's, a killed child leaves nothing, loading on demand and dropping, broken files, switching both ways.
+
+## What Node builds behind the front door (`discoverHold`)
+
+Rust answers Discover, Home, people and searches, so by default (`onDemand`) Node builds its own Discover
+index, Home facts, category lists and search indexes only for a request Rust leaves to it, and lets go of
+them after 10 idle minutes (src/content/discoverHold.ts). `always` keeps them ready as before. It counts
+only behind the front door with `catalogSnapshot` on. Admin's titles per category come from one count kept
+until the catalog changes. When Home in Rust misses an online list it asks for it
+(`POST /__front/home-wanted {countries}`) and answers once Node has sent it.

@@ -87,6 +87,7 @@ import { logger } from "./infra/logger";
 import { authCheck } from "./auth/jwt";
 import { registerRouteGate } from "./auth/routeGate";
 import { primeDiscoverIndex } from "./content/discoverIndex";
+import { startHoldSweep } from "./content/discoverHold";
 import { moveGenreOverridesToProfile } from "./content/overrides";
 import { refreshSports, warmSports, cleanLeagueChoice } from "./content/sports";
 import { sportsRoutes } from "./routes/sports";
@@ -430,7 +431,9 @@ const init = async () => {
   // Category overrides written before they were per profile become the active profile's (once).
   moveGenreOverridesToProfile().catch((e) => logger.warn(`[overrides] per-profile move failed (retried at the next start): ${e?.message ?? e}`));
   // In-memory Discover index (facets/browse): build now instead of on the first request.
+  // Behind the front door nothing is built ahead, and what is built goes when idle (discoverHold.ts).
   primeDiscoverIndex();
+  startHoldSweep();
   // Watch progress in memory (content/viewers.ts): loaded now, so no request waits for it.
   viewersReady().catch((e) => logger.warn(`[viewers] load failed (retried on the next request): ${e?.message ?? e}`));
   // The "All" catalogs and their search indexes (content/catalogUnion.ts warms the index as
