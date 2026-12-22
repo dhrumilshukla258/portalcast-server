@@ -71,7 +71,8 @@ strip = true
 
 # Checks and tests: line numbers in panics, nothing more (less to write and link).
 [profile.dev]
-debug = "line-tables-only"
+# None: a failed test still names its line, and each check writes much less to the build disk.
+debug = false
 
 [profile.dev.package."*"]
 debug = false
