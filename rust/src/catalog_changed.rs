@@ -154,7 +154,7 @@ impl Changed {
                 None | Some("null") => Some(String::new()),
                 raw => js_string(raw),
             };
-            let name = optional("name").filter(|s| s.is_ascii());
+            let name = optional("name");
             let year = optional("year");
             let (Some(name), Some(year)) = (name, year) else {
                 out.searchable = false;
@@ -567,7 +567,7 @@ mod tests {
             hits,
             vec![(b"spider".to_vec(), 0), (b"spiderman".to_vec(), 0)]
         );
-        assert_eq!(list.with_prefix(b"man2").count(), 0);
+        assert_eq!(list.with_prefix(b"man2").count(), 1);
         assert_eq!(list.with_prefix(b"manx").count(), 0);
         assert!(list.bytes() > text.len());
     }
@@ -575,7 +575,7 @@ mod tests {
     #[test]
     fn what_cannot_be_searched_is_still_browsable() {
         let list = Changed::parse(
-            r#"[{"stream_id":1,"name":"Amélie"},{"stream_id":2,"name":"X"}]"#,
+            r#"[{"stream_id":1,"name":{"a":1}},{"stream_id":2,"name":"X"}]"#,
             false,
         )
         .unwrap();

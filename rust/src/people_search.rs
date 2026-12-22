@@ -59,9 +59,9 @@ pub struct Found {
     pub featured: Option<(i64, String)>,
 }
 
-/// None leaves the request to Node (non-ASCII query, unreadable sections).
+/// None leaves the request to Node (unreadable sections).
 pub fn search(cat: &CatalogFile, query: &str, limit: usize) -> Option<Found> {
-    if !query.is_ascii() || limit == 0 {
+    if limit == 0 {
         return None;
     }
     let ix = Index::new(cat).ok()?;

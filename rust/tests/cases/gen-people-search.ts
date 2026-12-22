@@ -132,7 +132,7 @@ async function main() {
 
   // Queries.
   const qs: { query: string; node?: boolean }[] = [];
-  const add2 = (query: string, node = false) => qs.push(node ? { query, node } : { query });
+  const add2 = (query: string, _was = false) => qs.push({ query });
   const typo = (w: string, kind: number) => {
     const i = Math.floor(w.length / 2);
     if (kind === 0) return w.slice(0, i) + w.slice(i + 1);

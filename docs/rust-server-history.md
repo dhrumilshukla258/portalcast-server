@@ -516,3 +516,11 @@ independent review before the first run found 11 faults, 3 of them with the defa
 30 s later after a restart, endless rebuilds when the folder cannot be written, waiting on a retry);
 all fixed, with tests. To be switched on for the owner's server only when the `routes` counts show
 Rust leaves little to Node.
+
+kiln job 1423 (rust-linux, steps 20-22): 135 passed, 5 failed: three recordings expected Node where
+changed lists are now answered here, one wrong expectation, one float read back a bit off. Two
+finds from it: js_json.rs checked the whole rest of the text for every character of a string (the
+square of its length: over 60 s for a 5,000-item list, now one character at a time), and one accented
+title in a changed list sent its searches to Node. So search now folds letters as normalizeText does
+(search_fold.in, 2,055 characters recorded from Node, 2,524 names compared): queries with accents,
+for titles and people, are answered here too.

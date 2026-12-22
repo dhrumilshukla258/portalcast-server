@@ -6,7 +6,7 @@
 //! genre changes. rust/tests/cases/catalog-route.json is recorded from Node's own routes.
 //!
 //! Left to Node (None): any other query (a title's seasons or files, another category),
-//! a search with characters outside ASCII or while there are local-library titles, an answer Node kept in content_cache for the same query, and whatever
+//! a search while there are local-library titles, an answer Node kept in content_cache for the same query, and whatever
 //! catalog_all.rs and catalog_page.rs leave to it.
 
 use crate::auth::{Outcome, reply};
@@ -111,12 +111,13 @@ impl Asked {
     }
 }
 
-/// A query value as hapi's URLSearchParams reads it; None unless it is printable ASCII.
+/// A query value as hapi's URLSearchParams reads it; None for control characters, and for bytes
+/// that are not UTF-8 (JavaScript would put U+FFFD in their place).
 pub(crate) fn decoded(value: &str) -> Option<String> {
-    let mut out = String::with_capacity(value.len());
+    let mut out = Vec::with_capacity(value.len());
     let mut bytes = value.bytes();
     while let Some(b) = bytes.next() {
-        let b = match b {
+        out.push(match b {
             b'+' => b' ',
             b'%' => {
                 let digits = [bytes.next()?, bytes.next()?];
@@ -125,14 +126,13 @@ pub(crate) fn decoded(value: &str) -> Option<String> {
                 }
                 u8::from_str_radix(std::str::from_utf8(&digits).ok()?, 16).ok()?
             }
-            b => b,
-        };
-        if !(b' '..=b'~').contains(&b) {
-            return None;
-        }
-        out.push(char::from(b));
+            b if b.is_ascii() => b,
+            _ => return None,
+        });
     }
-    Some(out)
+    let text = String::from_utf8(out).ok()?;
+    let odd = |c: char| c.is_control() || c == '\u{feff}';
+    (!text.contains(odd)).then_some(text)
 }
 
 /// publicUrl.ts getPublicOrigin: the configured address, else the one the request came to. None
@@ -580,6 +580,10 @@ pub(crate) mod tests {
             search("category=*&search=fast+%26%20furious").as_deref(),
             Some("fast & furious")
         );
+        assert_eq!(
+            search("category=*&search=caf%C3%A9").as_deref(),
+            Some("café")
+        );
         for q in [
             "category=0",
             "category=vcat_1",
@@ -589,7 +593,7 @@ pub(crate) mod tests {
             "category=*&page=01",
             "category=*&page=x",
             "category=*&page=",
-            "category=*&search=caf%C3%A9",
+            "category=*&search=caf%E9",
             "category=*&search=a%0Ab",
             "category=*&search=50%",
             "category=*&movieId=5",
@@ -756,7 +760,7 @@ pub(crate) mod tests {
             let _ = std::fs::remove_dir_all(&folder);
         }
         assert!(
-            answered >= 24 && left >= 5,
+            answered >= 24 && left >= 4,
             "{answered} answered, {left} left"
         );
     }

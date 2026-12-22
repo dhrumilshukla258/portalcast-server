@@ -48,7 +48,7 @@ const PLAIN: Ask[] = [
   { url: "/api/v2/movies?category=*&page=1&search=hidden" },
   { url: "/api/v2/movies?category=*&page=1&search=film&page=1", node: true },
   { url: "/api/v2/series?category=*&page=1&search=show%20103" },
-  { url: "/api/v2/movies?category=*&search=caf%C3%A9", node: true },
+  { url: "/api/v2/movies?category=*&search=caf%C3%A9" },
   { url: "/api/v2/movies?category=10&page=1" },
   { url: "/api/v2/movies?category=10&page=2&v=VERSION" },
   { url: "/api/v2/movies?category=11&sort=added" },
@@ -146,7 +146,7 @@ async function main() {
   if (probe.payload !== '{"kept":"1"}') throw new Error(`the kept answer was not used: ${probe.payload.slice(0, 80)}`);
 
   await xtreamCache.set("vod_streams_11", [movie(90, "New one")]);
-  await record("list changed", [{ url: "/api/v2/movies?category=*&page=3", node: true }, { url: "/api/v2/series?category=*" }]);
+  await record("list changed", [{ url: "/api/v2/movies?category=*&page=2" }, { url: "/api/v2/movies?category=11" }, { url: "/api/v2/movies?category=*&search=new" }, { url: "/api/v2/series?category=*" }]);
 
   // A local-library title: its matches come first in Node's searches.
   await run("INSERT INTO local_items (libraryId, kind, root, relPath, name, year, createdAt, updatedAt) VALUES (1, 'movie', '/m', 'Film.mkv', 'Film at home', '2020', ?, ?)", [AT, AT]);

@@ -249,7 +249,12 @@ impl Asked {
             "/api/v2/discover/variants" => What::Variants(text("id")?),
             "/api/v2/search/people" => {
                 let mut query = given.get("q").cloned().unwrap_or_default();
-                query.truncate(100);
+                // `slice(0, 100)`, in UTF-16 units.
+                if query.is_ascii() {
+                    query.truncate(100);
+                } else if query.encode_utf16().count() > 100 {
+                    return None;
+                }
                 let limit = match given.get("limit") {
                     None => 30,
                     Some(l) => match whole(l)? {

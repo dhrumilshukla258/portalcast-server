@@ -963,12 +963,8 @@ mod tests {
             nums("year")
         );
         assert_eq!(
-            facts
-                .rating
-                .iter()
-                .map(|&y| f64::from(y))
-                .collect::<Vec<_>>(),
-            nums("rating")
+            facts.rating.clone(),
+            nums("rating").iter().map(|&y| y as f32).collect::<Vec<_>>()
         );
         assert_eq!(
             facts

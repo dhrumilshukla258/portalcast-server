@@ -212,7 +212,7 @@ true now; update it in place and add the step to the history.
 - GET /api/user/: progress, list, list/ids, hidden/cards, watched; PUT and DELETE /api/user/list/{id}
 - GET /api/v2/movies, /api/v2/series with one provider category, no search
 - GET /api/v2/discover/details (cached 600 s; a local-library title's art stays with Node)
-- GET /api/v2/movies, /api/v2/series with `category=*`, browsed or searched, no title (cached 60 s; a year at the current `v`; a search with characters outside ASCII, or with local-library titles present, stays with Node)
+- GET /api/v2/movies, /api/v2/series with `category=*`, browsed or searched, no title (cached 60 s; a year at the current `v`; a search while local-library titles are present stays with Node)
 
 **How a route moves:** a generator (rust/tests/cases/gen-*.ts) runs the real Node handler and
 records the answers; the Rust port must give the same bytes, and leaves to Node every input it

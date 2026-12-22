@@ -5,7 +5,7 @@
 //! visible title has the word as a prefix), and the order is the score (integer 2*s), then
 //! position. rust/tests/cases/catalog-search.json is recorded from Node.
 //!
-//! Left to Node (None): a query with a non-ASCII character (Node folds accents), a blank query
+//! Left to Node (None): a blank query
 //! or one with no letters or digits (Node lists everything), more positions than the sort key
 //! holds, a view with a changed list whose titles are not ASCII (Node's NFKD fold), and any read
 //! error. Items of lists written since the snapshot (catalog_changed.rs) are Node's "extra"
@@ -30,28 +30,33 @@ const POST_BLOCK: usize = 1 << 16;
 /// Node's sort key is `-2s * 2^20 + position`: past 2^20 positions its order differs.
 const MAX_POSITIONS: usize = 1 << 20;
 
-/// searchIndex.ts normalizeText for an ASCII text.
+/// What a character beyond ASCII becomes in normalizeText (accents off, full-width forms,
+/// ligatures), recorded from Node (gen-search-fold.ts); one not listed only breaks a word.
+const FOLD: &[(u32, &str)] = include!("search_fold.in");
+
+/// searchIndex.ts normalizeText.
 pub(crate) fn normalize(s: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(s.len());
     let mut gap = false;
-    for c in s.to_ascii_lowercase().chars() {
+    let mut add = |c: char| match c {
+        'a'..='z' | '0'..='9' => {
+            if gap && !out.is_empty() {
+                out.push(' ');
+            }
+            gap = false;
+            out.push(c);
+        }
+        _ => gap = true,
+    };
+    for c in s.chars() {
         match c {
             '\'' | '`' => {}
-            '&' => {
-                if !out.is_empty() {
-                    out.push(' ');
-                }
-                out.push_str("and");
-                gap = true;
-            }
-            c if c.is_ascii_alphanumeric() => {
-                if gap && !out.is_empty() {
-                    out.push(' ');
-                }
-                gap = false;
-                out.push(c);
-            }
-            _ => gap = true,
+            '&' => " and ".chars().for_each(&mut add),
+            c if c.is_ascii() => add(c.to_ascii_lowercase()),
+            c => match FOLD.binary_search_by_key(&u32::from(c), |e| e.0) {
+                Ok(i) => FOLD[i].1.chars().for_each(&mut add),
+                Err(_) => add(' '),
+            },
         }
     }
     out
@@ -362,7 +367,7 @@ impl SearchView {
         extras: &ExtraSet,
         query: &str,
     ) -> Result<Vec<u32>, String> {
-        if !query.is_ascii() || query.trim().is_empty() || !extras.searchable() {
+        if !extras.searchable() {
             return Err("left to Node".into());
         }
         let n = raw.len();
@@ -483,6 +488,15 @@ mod tests {
         assert_eq!(normalize("a&b"), "a and b");
         assert_eq!(normalize("&"), "and");
         assert_eq!(normalize("!!!"), "");
+        let text = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/search-fold.json"),
+        )
+        .unwrap();
+        let names: Vec<(String, String)> = serde_json::from_str(&text).unwrap();
+        assert!(names.len() > 2000);
+        for (name, want) in names {
+            assert_eq!(normalize(&name), want, "{name:?}");
+        }
         assert!(is_year("1917") && is_year("2012") && !is_year("1817") && !is_year("20120"));
     }
 

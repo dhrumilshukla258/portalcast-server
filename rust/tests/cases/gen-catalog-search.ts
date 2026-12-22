@@ -3,7 +3,7 @@
 // (src/content/catalog/views.ts AllView.searchPositions) over a catalog of about 400 movie titles in
 // 3 categories (one of them hidden) and one series category: the raw position -> snapshot entry
 // table of each "*" view, and for each query the raw positions in Node's order. Queries Rust leaves
-// to Node (non-ASCII, blank, nothing to match on) carry `node: true`. Further views have lists
+// to Node (nothing to match on) carry `node: true`. Further views have lists
 // written after the snapshot was built (Node's "extra" entries, a negative raw ref: item -1 - ref of
 // the changed lists in order, recorded as `changed` list texts; a list the snapshot lacks among
 // them); one has a changed title that is not ASCII (`nonAscii`: Rust leaves every query to Node).
@@ -12,6 +12,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { normalizeText } from "../../../src/content/searchIndex";
 
 process.env.SQLITE_DB_PATH = fs.mkdtempSync(path.join(os.tmpdir(), "pc-gen-catalog-search-"));
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
@@ -82,7 +83,8 @@ const typo = (w: string, kind: number) => {
 
 function queries(type: "movie" | "series", more: any[] = []): { query: string; node?: boolean }[] {
   const out: { query: string; node?: boolean }[] = [];
-  const add = (query: string, node = false) => out.push(node ? { query, node } : { query });
+  // Left to Node: nothing to match on.
+  const add = (query: string, _was = false) => { const node = !normalizeText(query); out.push(node ? { query, node } : { query }); };
   const list = (LISTS[type === "movie" ? "vod_streams_10" : "series_list_20"] as any[]).concat(type === "movie" ? (LISTS.vod_streams_11 as any[]) : [], more);
   // From sampled titles: whole title, first word, 3-letter prefix, joined first two words, a typo each way.
   const pickRand = rng(7);
@@ -206,7 +208,7 @@ async function main() {
     { name: "one movie list changed", type: "movie", lists: { vod_streams_11: changedMovies().vod_streams_11 }, order: ["vod_streams_11"] },
     { name: "a list the snapshot lacks", type: "movie", lists: { vod_streams_13: changedMovies().vod_streams_13 }, order: ["vod_streams_13"] },
     { name: "series list changed", type: "series", lists: changedSeries(), order: ["series_list_20"] },
-    { name: "a changed title that is not ASCII", type: "movie", lists: changedNonAscii(), order: ["vod_streams_11"], nonAscii: true },
+    { name: "a changed title that is not ASCII", type: "movie", lists: changedNonAscii(), order: ["vod_streams_11"] },
   ];
   for (const sc of scenarios) {
     await writeLists(sc.lists);

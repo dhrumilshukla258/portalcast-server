@@ -118,8 +118,16 @@ impl Reader<'_> {
         let mut raw = String::from("\"");
         let mut text = String::new();
         loop {
-            let rest = std::str::from_utf8(&self.bytes[self.at..]).ok()?;
-            let c = rest.chars().next()?;
+            // One character: checking the whole rest each time would take the square of its length.
+            let first = *self.bytes.get(self.at)?;
+            let len = match first {
+                0..=0x7f => 1,
+                0xc0..=0xdf => 2,
+                0xe0..=0xef => 3,
+                _ => 4,
+            };
+            let one = self.bytes.get(self.at..self.at + len)?;
+            let c = std::str::from_utf8(one).ok()?.chars().next()?;
             self.at += c.len_utf8();
             match c {
                 '"' => break,
