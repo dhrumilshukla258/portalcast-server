@@ -1040,3 +1040,7 @@ was tried again every 30 s, 1.9 GB each: every 6 hours now; and its week counts 
 each week never reached. The answer stamp may be 2 MB (was 64 KB, less than the title words Admin takes). An empty answer about a
 series no longer replaces its stored episodes in Node, nor takes its category out of the list, as in Rust (`test/series-info-kept.test.ts`).
 Checked: types and rustfmt. The tests were not run and the Rust side was not compiled yet when this was written.
+
+2026-12-22: On an install without categories or channels Rust sends the app to the refresh itself (302), as Node does; until now that
+was left to Node, and without Node it was a 501. `/api/v2/groups?all=true` is answered too. Without Node, what comes from the catalog's
+copy waits for the first one, 20 s at most. Recorded: `refusals.json` (`moves`), `channel-groups.json` (`all`). Not compiled or run yet.

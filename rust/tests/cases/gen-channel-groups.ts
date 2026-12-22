@@ -75,7 +75,10 @@ async function main() {
     initialConfig.groups = (s.shown ?? []) as any;
     const res = await server.inject({ method: "GET", url: PATH });
     const answer = { status: res.statusCode, body: res.payload, ...(res.headers.location ? { location: String(res.headers.location) } : {}) };
-    cases.push({ ...s, shown: s.shown ?? [], at: AT, answer });
+    // Every group as stored, for Admin.
+    const whole = await server.inject({ method: "GET", url: `${PATH}?all=true` });
+    const all = { status: whole.statusCode, body: whole.payload, ...(whole.headers.location ? { location: String(whole.headers.location) } : {}) };
+    cases.push({ ...s, shown: s.shown ?? [], at: AT, answer, all });
   }
   fs.writeFileSync(path.join(here, "channel-groups.json"), JSON.stringify({ cases }, null, 1) + "\n");
   console.log(`${cases.length} cases`);

@@ -423,6 +423,14 @@ impl Discover {
         made
     }
 
+    /// Whether the catalog as it is now can be answered from: its file is open, and the index is of this profile.
+    pub fn is_ready(&self, catalog: &Catalog, words: Option<&Edits>) -> bool {
+        let profile = catalog.read(|conn, file| file.and(active_profile(conn)?));
+        let held = self.index.read().unwrap_or_else(PoisonError::into_inner);
+        held.as_ref()
+            .is_some_and(|i| i.from.profile == profile && i.from.words.as_ref() == words)
+    }
+
     pub fn close(&self) {
         *self.index.write().unwrap_or_else(PoisonError::into_inner) = None;
         *self.people.write().unwrap_or_else(PoisonError::into_inner) = None;

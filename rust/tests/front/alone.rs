@@ -64,7 +64,6 @@ fn stop(front: &mut Front) -> bool {
 fn every_area_answers(front: &Front, head: &str) {
     for path in [
         "/api/user/profile",
-        "/api/v2/groups",
         "/api/v2/provider-key",
         "/api/v2/health/iptv",
         "/api/profiles",
@@ -82,6 +81,56 @@ fn every_area_answers(front: &Front, head: &str) {
     ] {
         let (status, said) = asked(front, &format!("GET {path}"), head);
         assert_eq!(status, 200, "{path}: {said}");
+    }
+}
+
+/// What the web app asks after the first sign-in: Home and what is behind it, Movies, Series, Live TV, Sports. There is
+/// no provider yet.
+fn what_the_apps_ask_first(front: &Front, head: &str) {
+    for path in [
+        "/api/v2/home",
+        "/api/v2/home?type=movie",
+        "/api/v2/discover/facets",
+        "/api/v2/discover/browse?type=movie&page=1",
+        "/api/v2/discover/recommendations",
+        "/api/v2/people",
+        "/api/v2/movies?category=*&page=1",
+        "/api/v2/series?category=*&page=1",
+        "/api/v2/epg/window?hours=6",
+        "/api/v2/sports?days=2",
+        "/api/v2/sports/leagues",
+        "/api/user/progress",
+        "/api/user/list",
+        "/api/user/list/ids",
+        "/api/user/hidden",
+        "/api/user/hidden/cards",
+        "/api/user/watched",
+        "/api/admin/setup-guide",
+    ] {
+        let (status, said) = asked(front, &format!("GET {path}"), head);
+        assert_eq!(status, 200, "{path}: {said}");
+    }
+    // No categories and no channels: the app is sent to the refresh, which has nobody to ask.
+    for (path, kind) in [
+        ("groups", "groups"),
+        ("groups?all=true", "groups"),
+        ("channels", "channels"),
+        ("movie-groups", "movie-groups"),
+        ("series-groups", "series-groups"),
+    ] {
+        let answer = exchange(
+            front.port,
+            &format!("GET /api/v2/{path} HTTP/1.1\r\n{head}"),
+            "",
+        );
+        assert!(answer.starts_with("HTTP/1.1 302"), "{path}: {answer}");
+        let place = format!("/api/v2/refresh-{kind}");
+        assert!(
+            answer.contains(&format!("location: {place}\r\n")),
+            "{answer}"
+        );
+        let (status, said) = asked(front, &format!("GET {place}"), head);
+        assert_eq!((status, &said["success"]), (500, &json!(false)), "{place}");
     }
 }
 
@@ -129,21 +178,7 @@ fn a_new_install_runs_without_node_and_starts_again() {
     assert_eq!(health["provider"], "stalker", "{health}");
     assert!(health["uptimeSeconds"].is_u64(), "{health}");
     // The catalog's copy is made without a setting for it: soon these answer.
-    for path in [
-        "/api/v2/home",
-        "/api/v2/discover/facets",
-        "/api/v2/movies?category=*",
-    ] {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            let (status, said) = asked(&front, &format!("GET {path}"), &head);
-            if status == 200 {
-                break;
-            }
-            assert!(Instant::now() < deadline, "{path}: {status} {said}");
-            std::thread::sleep(Duration::from_millis(200));
-        }
-    }
+    what_the_apps_ask_first(&front, &head);
     // What nobody answers yet says so, at once.
     let (status, said) = asked(&front, "GET /api/v2/debug/epg", &head);
     assert_eq!(status, 501, "{said}");

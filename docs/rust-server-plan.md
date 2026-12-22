@@ -165,7 +165,7 @@ true now; update it in place and add the step to the history.
 - /api/profiles, /api/config, POST /api/clear-cache, where Rust keeps the lists (admin.rs ROUTES)
 - OPTIONS under /api/ (a browser that asks first); without Node also a stream link nobody made, and /api/health
 - GET /api/auth/: google/client-id, jellyfin/enabled, setup/status
-- GET /api/v2/movie-groups, /api/v2/series-groups, /api/v2/groups (cached 600 s; `?all=true` stays with Node)
+- GET /api/v2/movie-groups, /api/v2/series-groups, /api/v2/groups (cached 600 s; none yet: 302 to the refresh)
 - GET /api/v2/discover/: facets, browse, rows, similar, variants, recommendations; /api/v2/people, /people/{id}, /search/people
 - PUT and DELETE /api/user/progress, /watched, /hidden; GET /api/user/hidden; PUT /api/user/preferences; POST /api/user/clear-history (Node: sports leagues lists)
 - GET /api/v2/sports, /api/v2/sports/leagues

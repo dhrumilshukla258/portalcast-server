@@ -5,8 +5,8 @@
 //! active profile (genres), with the admin's overrides (Admin › Content manager: renamed,
 //! hidden, ordered, own categories, what a category holds) and "My Library" first when the
 //! local library has that kind. Node's memos of these tables are all cleared by any write, so
-//! reading the tables gives what Node gives. Left to Node (None): no categories yet (Node
-//! redirects to the refresh), and values Node would write another way (numbers that are not
+//! reading the tables gives what Node gives. No categories yet: the app is sent to the refresh (`moved`), which only an
+//! admin may ask for. Left to Node (None): values Node would write another way (numbers that are not
 //! whole or past 2^53, text JavaScript would cut elsewhere).
 
 use crate::auth::{Outcome, reply};
@@ -89,7 +89,11 @@ struct Override {
 /// The list for `kind` ("movie" or "series"); `is_portal`: the provider is a Stalker portal.
 pub fn groups(conn: &Connection, kind: &str, is_portal: bool) -> Option<Outcome> {
     let profile = active_profile(conn)?;
-    let list = categories(conn, kind, profile, None)?;
+    let genres = genres_of(conn, kind, profile)?;
+    if genres.is_empty() {
+        return Some(moved(&format!("/api/v2/refresh-{kind}-groups")));
+    }
+    let list = categories(conn, kind, profile, genres, None)?;
 
     let local: i64 = conn
         .query_row(
@@ -154,25 +158,49 @@ pub fn groups(conn: &Connection, kind: &str, is_portal: bool) -> Option<Outcome>
 }
 
 /// GET /api/v2/groups (channels.ts): the Live TV groups, a bare list. `shown`: the active
-/// profile's config `groups` (config/server.ts initialConfig, sent in the answer stamp).
-pub fn channel_groups(conn: &Connection, shown: &[Value]) -> Option<Outcome> {
+/// profile's config `groups` (config/server.ts initialConfig, sent in the answer stamp). None (`?all=true`, for
+/// Admin): every group as the provider has it.
+pub fn channel_groups(conn: &Connection, shown: Option<&[Value]>) -> Option<Outcome> {
     let profile = active_profile(conn)?;
-    let list = categories(conn, "channel", profile, Some(shown))?;
+    let genres = genres_of(conn, "channel", profile)?;
+    if genres.is_empty() {
+        return Some(moved("/api/v2/refresh-groups"));
+    }
+    let list = match shown {
+        Some(shown) => categories(conn, "channel", profile, genres, Some(shown))?,
+        None => genres
+            .into_iter()
+            .map(|(id, row)| {
+                let text = as_stored(&id, &row)?;
+                Some((id, text))
+            })
+            .collect::<Option<_>>()?,
+    };
     let data: Vec<String> = list.into_iter().map(|(_, text)| text).collect();
     Some(reply(StatusCode::OK, format!("[{}]", data.join(","))))
 }
 
-/// readGenres(kind, profile) through applyGenreOverrides: (id, the category as JSON) in Node's
-/// order. `shown`: only the channel groups the config lists, all when it lists none
-/// (channels.ts). None: leave it to Node, also when there are no categories yet (Node
-/// redirects to the refresh).
-fn categories(
+/// A 302: `json` is the place to go (front.rs).
+fn moved(place: &str) -> Outcome {
+    reply(StatusCode::FOUND, place.into())
+}
+
+/// A category without any override.
+fn as_stored(id: &str, row: &[Sql]) -> Option<String> {
+    let mut fields = Vec::with_capacity(GENRE_COLUMNS.len());
+    for (i, column) in GENRE_COLUMNS.iter().enumerate() {
+        let value = if i == 0 { id.into() } else { json(&row[i])? };
+        fields.push((*column, Some(value)));
+    }
+    Some(crate::api::object(&fields))
+}
+
+/// readGenres(kind, profile): (id, the row), in the order Node reads them. None: leave it to Node.
+fn genres_of(
     conn: &Connection,
     kind: &str,
     profile: Option<i64>,
-    shown: Option<&[Value]>,
-) -> Option<Vec<(String, String)>> {
-    // The categories, in the order Node reads them.
+) -> Option<Vec<(String, Vec<Sql>)>> {
     let columns = GENRE_COLUMNS.map(|c| format!("`{c}`")).join(", ");
     let sql = match profile {
         Some(_) => format!(
@@ -193,15 +221,23 @@ fn categories(
     .ok()?
     .collect::<Result<_, _>>()
     .ok()?;
-    if rows.is_empty() {
-        return None;
-    }
     let mut genres: Vec<(String, Vec<Sql>)> = Vec::with_capacity(rows.len());
     for row in rows {
         let Sql::Text(id) = &row[0] else { return None };
         genres.push((strip_id(id, kind).to_string(), row));
     }
+    Some(genres)
+}
 
+/// `genres` through applyGenreOverrides: (id, the category as JSON) in Node's order. `shown`: only the channel groups
+/// the config lists, all when it lists none (channels.ts). None: leave it to Node.
+fn categories(
+    conn: &Connection,
+    kind: &str,
+    profile: Option<i64>,
+    mut genres: Vec<(String, Vec<Sql>)>,
+    shown: Option<&[Value]>,
+) -> Option<Vec<(String, String)>> {
     // channels.ts: only the groups the config lists, by the provider's title (as includes()).
     if let Some(shown) = shown.filter(|s| !s.is_empty()) {
         let mut kept = Vec::with_capacity(genres.len());
@@ -450,10 +486,10 @@ mod tests {
                             want["status"].as_u64().unwrap(),
                             "{name} {kind}"
                         );
-                        assert_eq!(got.json, want["body"].as_str().unwrap(), "{name} {kind}");
+                        assert_eq!(got.json, said(want), "{name} {kind}");
                     }
                     None => assert!(
-                        want["status"] == 302 || ["big number", "fraction"].contains(&name),
+                        ["big number", "fraction"].contains(&name),
                         "{name} {kind}: left to Node"
                     ),
                 }
@@ -468,23 +504,24 @@ mod tests {
         for case in cases("channel-groups.json") {
             let name = case["name"].as_str().unwrap();
             let conn = tables_of(&case);
-            let want = &case["answer"];
-            match channel_groups(&conn, case["shown"].as_array().unwrap()) {
-                Some(got) => {
-                    answered += 1;
-                    assert_eq!(
-                        u64::from(got.status.as_u16()),
-                        want["status"].as_u64().unwrap(),
-                        "{name}"
-                    );
-                    assert_eq!(got.json, want["body"].as_str().unwrap(), "{name}");
-                }
-                None => assert!(
-                    want["status"] == 302 || ["big number", "fraction"].contains(&name),
-                    "{name}: left to Node"
-                ),
+            let shown = case["shown"].as_array().unwrap();
+            for (shown, want) in [(Some(&shown[..]), &case["answer"]), (None, &case["all"])] {
+                let Some(got) = channel_groups(&conn, shown) else {
+                    let is_odd = ["big number", "fraction"].contains(&name);
+                    assert!(is_odd, "{name}: left to Node");
+                    continue;
+                };
+                answered += 1;
+                assert_eq!(want["status"], got.status.as_u16(), "{name}");
+                assert_eq!(got.json, said(want), "{name}");
             }
         }
-        assert!(answered >= 15, "only {answered} answered");
+        assert!(answered >= 32, "only {answered} answered");
+    }
+
+    /// The body, or the place the app is sent to.
+    fn said(want: &Value) -> &str {
+        let place = want["location"].as_str();
+        place.or(want["body"].as_str()).unwrap()
     }
 }

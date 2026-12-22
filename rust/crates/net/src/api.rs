@@ -305,6 +305,18 @@ pub fn answer(
     response
 }
 
+/// hapi's `h.redirect(place)`.
+pub fn moved(asked: &Asked, stamp: Option<&Stamp>, place: &str) -> Response<Body> {
+    let mut response = answer(asked, stamp, StatusCode::FOUND, String::new());
+    let headers = response.headers_mut();
+    let kind = HeaderValue::from_static("text/html; charset=utf-8");
+    headers.insert(header::CONTENT_TYPE, kind);
+    if let Ok(place) = HeaderValue::from_str(place) {
+        headers.insert(header::LOCATION, place);
+    }
+    response
+}
+
 /// What a browser may send from another page without more ado (hapi's `cors.headers`, and `origin`).
 const MAY_SEND: [&str; 5] = [
     "accept",
@@ -607,6 +619,33 @@ mod tests {
                 }
             }
             assert_eq!(got_headers, want_headers, "{case}");
+        }
+    }
+
+    #[test]
+    fn an_app_is_sent_on_as_by_hapi() {
+        let file = portalcast_base::testing::cases().join("refusals.json");
+        let data = std::fs::read_to_string(file).unwrap();
+        let data: serde_json::Value = serde_json::from_str(&data).unwrap();
+        let mut headers = HeaderMap::new();
+        let origin = HeaderValue::from_static("https://app.example.org");
+        headers.insert(header::ORIGIN, origin);
+        let asked = Asked {
+            method: &Method::GET,
+            headers: &headers,
+            secure: false,
+        };
+        let moves = data["moves"].as_array().unwrap();
+        assert_eq!(moves.len(), 5);
+        for case in moves {
+            let want = case["answer"]["headers"].as_object().unwrap();
+            let got = moved(&asked, None, want["location"].as_str().unwrap());
+            assert_eq!(got.status(), StatusCode::FOUND);
+            for (name, value) in want.iter().filter(|(name, _)| *name != "connection") {
+                let got = got.headers().get(name).map(|v| v.to_str().unwrap());
+                assert_eq!(got, value.as_str(), "{}: {name}", case["url"]);
+            }
+            assert_eq!(got.headers().len() + 1, want.len(), "{}", case["url"]);
         }
     }
 

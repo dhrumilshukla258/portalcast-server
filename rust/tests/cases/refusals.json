@@ -421,6 +421,113 @@
    }
   }
  ],
+ "moves": [
+  {
+   "url": "/api/v2/channels",
+   "answer": {
+    "status": 302,
+    "body": "",
+    "headers": {
+     "location": "/api/v2/refresh-channels",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "url": "/api/v2/groups",
+   "answer": {
+    "status": 302,
+    "body": "",
+    "headers": {
+     "location": "/api/v2/refresh-groups",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "url": "/api/v2/groups?all=true",
+   "answer": {
+    "status": 302,
+    "body": "",
+    "headers": {
+     "location": "/api/v2/refresh-groups",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "url": "/api/v2/movie-groups",
+   "answer": {
+    "status": 302,
+    "body": "",
+    "headers": {
+     "location": "/api/v2/refresh-movie-groups",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "url": "/api/v2/series-groups",
+   "answer": {
+    "status": 302,
+    "body": "",
+    "headers": {
+     "location": "/api/v2/refresh-series-groups",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  }
+ ],
  "links": [
   {
    "route": "/api/proxy",

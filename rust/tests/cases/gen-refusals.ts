@@ -1,6 +1,7 @@
 // Writes rust/tests/cases/refusals.json: what Node's server answers without looking anything up, for the Rust front
 // door (rust/src/front.rs, rust/crates/net/src/api.rs preflight):
 //   - `preflights`: hapi's answers to OPTIONS, with the server's CORS settings, security headers and answer stamp;
+//   - `moves`: an install without channels or categories, where the app is sent to the refresh (here with an origin);
 //   - `links`: each route that is opened with a stream link (`t`, or /player/{link}.ts), by one that is none, that nobody
 //     made, or that is given twice. `events`: what goes into the security log.
 // `rust`: where Rust answers differently on purpose, and why.
@@ -56,7 +57,7 @@ const { registerHttpCaching } = await import("../../../src/infra/httpCaching");
 const server = Hapi.server({ routes: serverConfig.routes });
 registerHttpCaching(server);
 for (const method of ["GET", "POST", "PUT", "DELETE"]) server.route({ method, path: `/api/test/${method.toLowerCase()}`, handler: () => ({}) });
-for (const [file, name] of [["streaming/proxy", ""], ["streaming/live", "liveRoutes"], ["streaming/portalProxy", ""], ["streaming/mediaInfo", ""], ["streaming/subtitles", "subtitleRoutes"], ["stalkerV2/downloads", "downloadRoutes"], ["library/stream", "localStreamRoutes"]]) {
+for (const [file, name] of [["streaming/proxy", ""], ["streaming/live", "liveRoutes"], ["streaming/portalProxy", ""], ["streaming/mediaInfo", ""], ["streaming/subtitles", "subtitleRoutes"], ["stalkerV2/downloads", "downloadRoutes"], ["stalkerV2/channels", "channelRoutes"], ["stalkerV2/movies", "movieRoutes"], ["stalkerV2/series", "seriesRoutes"], ["library/stream", "localStreamRoutes"]]) {
   const all: any = await import(`../../../src/routes/${file}.ts`);
   const routes = name ? all[name] : Object.values(all).filter((v: any) => Array.isArray(v) && v[0]?.handler).flat();
   for (const route of routes) if (!server.match(route.method, route.path)) server.route(route);
@@ -70,6 +71,10 @@ const answer = (res: any) => ({
 });
 const preflights = [];
 for (const c of PREFLIGHTS) preflights.push({ ...c, answer: answer(await server.inject({ method: "OPTIONS", url: c.path, headers: c.headers })) });
+const moves = [];
+for (const url of ["/api/v2/channels", "/api/v2/groups", "/api/v2/groups?all=true", "/api/v2/movie-groups", "/api/v2/series-groups"]) {
+  moves.push({ url, answer: answer(await server.inject({ method: "GET", url, headers: { origin: ORIGIN } })) });
+}
 const links: any[] = [];
 for (const route of LINKS) {
   for (const [how, query] of Object.entries(HOW)) {
@@ -83,7 +88,7 @@ for (const route of LINKS) {
 await new Promise((r) => setTimeout(r, 2500));
 const [rows] = await sequelize.query("SELECT kind, userAgent FROM security_events ORDER BY id");
 for (const row of rows as any[]) links[Number(row.userAgent.slice(4))].events.push(row.kind);
-fs.writeFileSync(path.join(here, "refusals.json"), JSON.stringify({ preflights, links }, null, 1) + "\n");
+fs.writeFileSync(path.join(here, "refusals.json"), JSON.stringify({ preflights, moves, links }, null, 1) + "\n");
 console.log(`${preflights.length} preflights, ${links.length} links`);
 }
 main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });

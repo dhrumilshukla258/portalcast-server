@@ -62,6 +62,9 @@ const NODE_STOP_TIMEOUT_THEN: Duration = Duration::from_secs(1);
 /// line says it is still waiting.
 const NODE_WAIT_LOG: Duration = Duration::from_secs(30);
 
+/// How long a request waits for the catalog's first copy, where there is no Node.
+const CATALOG_WAIT: Duration = Duration::from_secs(20);
+
 /// How often the front door looks for a newer catalog snapshot file.
 const CATALOG_LOOK: Duration = Duration::from_secs(2);
 
@@ -1809,17 +1812,12 @@ async fn lists_answer(
         secure: state.security.secure_request(&peer.to_string(), proto),
     };
     let status = StatusCode::from_u16(said.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    let (place, body) = if status.is_redirection() {
-        (HeaderValue::from_str(&said.body).ok(), String::new())
-    } else {
-        (None, said.body)
-    };
     let stamp = state.stamps.get();
-    let mut response = crate::api::answer(&asked, stamp.as_ref(), status, body);
-    if let Some(place) = place {
-        response.headers_mut().insert(header::LOCATION, place);
-    }
-    Some(response)
+    Some(if status.is_redirection() {
+        crate::api::moved(&asked, stamp.as_ref(), &said.body)
+    } else {
+        crate::api::answer(&asked, stamp.as_ref(), status, said.body)
+    })
 }
 
 /// Who asks an Admin route. The recovery password's token is an admin's that names no user; one that names
@@ -2445,6 +2443,9 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 return response;
             }
         };
+        if state.calls.alone.is_some() && is_of_catalog(&parts) {
+            wait_for_catalog(state).await;
+        }
         let wanted = Wanted::default();
         let answer = || answer_here(&parts, &bytes, seen, state, peer, signed_in_as, &wanted);
         let mut answered = answer().await;
@@ -3277,7 +3278,14 @@ async fn channels_answer(
             headers: &headers,
             secure,
         };
-        channels.answer(&request, Some(&stamp), &ctx, &tokens)
+        match channels.answer(&request, Some(&stamp), &ctx, &tokens) {
+            // An install without channels, as channels.ts: to the refresh.
+            Err("no_channels") => {
+                let place = "/api/v2/refresh-channels";
+                Ok(crate::api::moved(&request, Some(&stamp), place))
+            }
+            made => made,
+        }
     })
     .await
     .map_err(|_| "failed")?
@@ -3601,6 +3609,36 @@ fn groups_version<'a>(path: &str, query: Option<&'a str>) -> Option<&'a str> {
     .filter(is_plain)
 }
 
+/// Whether the answer comes from the catalog's packed copy.
+fn is_of_catalog(parts: &hyper::http::request::Parts) -> bool {
+    let (path, query) = (parts.uri.path(), parts.uri.query());
+    discover_asked(parts).is_some()
+        || crate::catalog_route::Asked::read(path, query).is_some()
+        || crate::title_details::Asked::read(path, query).is_some()
+}
+
+/// Without Node nobody else answers while the copy is made: after the first start, or for another profile.
+async fn wait_for_catalog(state: &State) {
+    let is_ready = || {
+        let words = state.stamps.get().and_then(|stamp| stamp.title_words);
+        let (catalog, discover) = (state.catalog.clone(), state.discover.clone());
+        tokio::task::spawn_blocking(move || {
+            words.is_some_and(|words| discover.is_ready(&catalog, words.as_ref()))
+        })
+    };
+    let wait = async {
+        while !is_ready().await.unwrap_or(true) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    let _ = tokio::time::timeout(CATALOG_WAIT, wait).await;
+}
+
+/// Every Live TV group, as Admin asks for them.
+fn is_every_group(path: &str, query: Option<&str>) -> bool {
+    path == "/api/v2/groups" && query == Some("all=true")
+}
+
 fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
     if discover_asked(parts).is_some() {
         let h = &parts.headers;
@@ -3632,7 +3670,11 @@ fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
                 crate::catalog_route::Asked::read(path, query).is_some()
             }
             "/api/v2/discover/details" => crate::title_details::Asked::read(path, query).is_some(),
-            _ => query.is_none() || groups_version(path, query).is_some(),
+            _ => {
+                query.is_none()
+                    || groups_version(path, query).is_some()
+                    || is_every_group(path, query)
+            }
         };
         return caller
             && asks
@@ -3726,6 +3768,7 @@ async fn answer_here(
     let made_at = state.stamps.get()?;
     let is_portal = made_at.is_portal;
     let channel_groups = made_at.channel_groups.clone();
+    let is_every_group = is_every_group(&path, parts.uri.query());
     let all_page = match crate::catalog_route::Asked::read(&path, parts.uri.query()) {
         None => None,
         Some(asked) => {
@@ -3932,7 +3975,9 @@ async fn answer_here(
             } {
                 crate::catalog_groups::groups(&conn, kind, is_portal?)
             } else if path == "/api/v2/groups" {
-                crate::catalog_groups::channel_groups(&conn, channel_groups.as_deref()?)
+                let shown = channel_groups.as_deref()?;
+                let shown = (!is_every_group).then_some(shown);
+                crate::catalog_groups::channel_groups(&conn, shown)
             } else if path == "/api/auth/setup/status" {
                 crate::sign_in_page::setup_status(&conn, admin_password_set)
             } else if path == "/api/user/profile" {
@@ -4021,6 +4066,10 @@ async fn answer_here(
             outcome.json,
             year,
         ));
+    }
+    // An install without categories: to the refresh.
+    if outcome.status.is_redirection() {
+        return Some(crate::api::moved(&asked, stamp.as_ref(), &outcome.json));
     }
     Some(match max_age {
         Some(max_age) if outcome.status == StatusCode::OK => {

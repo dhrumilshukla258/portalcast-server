@@ -357,6 +357,10 @@ fn a_step_that_stops_half_way_is_done_by_the_next_start() {
     .enumerate()
     {
         let world = World::new(&format!("stopped-{i}"), case);
+        // This version has no `people` yet, and a trigger needs its table: made as the start would make it.
+        let mut schema = include_str!("../schema/schema.sql").lines();
+        let people = schema.find(|line| line.starts_with("CREATE TABLE `people`"));
+        world.run(people.unwrap());
         world.run(&format!(
             "CREATE TRIGGER stop BEFORE {event} WHEN {when} BEGIN SELECT RAISE(ABORT, 'stopped here'); END"
         ));
