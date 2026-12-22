@@ -17,7 +17,7 @@ use crate::provider_json::quoted;
 use crate::provider_pace::{Knobs, KnobsNow, SystemClock, Way, locked};
 use crate::provider_profile::{Defaults, Kept, Kind, Profile};
 use crate::provider_stalker::{Given, LinkAsk, ListAsk, Stalker, param_of};
-use crate::provider_wire::{HttpWire, Param, Power, Trouble};
+use crate::provider_wire::{HttpWire, Power, Trouble};
 use crate::provider_xtream::{Expiry, TitleAsk, Xtream};
 use crate::security::Security;
 use serde_json::{Value, json};
