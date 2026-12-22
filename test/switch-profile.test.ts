@@ -3,11 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 test("one profile is active after a switch, also to the one that already is", async () => {
-  await import("@/db/index");
+  const { sequelize } = await import("@/db/index");
   const { ConfigProfile } = await import("@/models/ConfigProfile");
-  const { Token } = await import("@/models/Token");
-  const { SystemConfig } = await import("@/models/SystemConfig");
-  for (const model of [ConfigProfile, Token, SystemConfig] as any[]) await model.sync();
+  await sequelize.sync();
   const { switchProfile } = await import("@/config/server");
   const config = { hostname: "tv.example", port: 80, contextPath: "", mac: "", providerType: "xtream" };
   const one = await ConfigProfile.create({ name: "One", config, isActive: true, isEnabled: true } as any);
