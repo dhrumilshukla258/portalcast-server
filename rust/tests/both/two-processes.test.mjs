@@ -6,6 +6,8 @@
 //   - after a switch the old portal hears nothing more;
 //   - killed in the middle of a sign-in, it does not sign in at the next start but when the wait is over;
 //   - it stops within eight seconds, even while a portal lets it wait for a sign-in.
+// Then the way there and back, Node -> Rust -> Node on one data folder, with a portal that gives no token as
+// long as its old session lives: whoever takes over goes on with the session there is.
 //
 // Run: node --test rust/tests/both/two-processes.test.mjs   (after `cargo build` and `npm run build`)
 // PORTALCAST_BINARY: another program than the one cargo built.
@@ -38,7 +40,9 @@ async function until(what, get, ms = 20_000) {
 
 // ---- the portals -------------------------------------------------------------------------------
 async function portal(name) {
-  const me = { name, asked: [], wrong: [], token: null, hangs: false, hasForgotten: false };
+  // `givesOne`: a handshake brings no token while there is a session, as at some real portals.
+  // `refuses`: so many questions are answered as if the session were not known.
+  const me = { name, asked: [], wrong: [], token: null, hangs: false, hasForgotten: false, givesOne: false, refuses: 0 };
   const at = (action) => me.asked.filter((ask) => ask.action === action).length;
   const film = { id: "501", name: `Film of ${name}`, cmd: "/media/501.mpg", category_id: "12", screenshot_uri: "", year: "2020", added: "2026-01-01 00:00:00" };
   const channel = { id: "71", name: `Channel of ${name}`, number: "1", cmd: "ffrt http://localhost/ch/71", logo: "", tv_genre_id: "1", censored: 0 };
@@ -74,12 +78,17 @@ async function portal(name) {
     }
     if (me.hangs) return; // it took the question, and says nothing
     if (action === "handshake") {
+      if (me.givesOne && me.token) return send(JSON.stringify({ js: {} }));
       me.token = `${name}-${at("handshake")}`;
       return send(JSON.stringify({ js: { token: me.token, random: "r" } }));
     }
     // A second session would show here: this one knows the last token only.
     if (token !== me.token) {
       if (!me.hasForgotten) me.wrong.push(`${action} with "${token}"`);
+      return send("Authorization failed.", "text/html");
+    }
+    if (me.refuses > 0 && action !== "get_profile") {
+      me.refuses--;
       return send("Authorization failed.", "text/html");
     }
     if (!answers[action]) me.wrong.push(`${action} is not known here`);
@@ -95,14 +104,21 @@ async function portal(name) {
 }
 
 // ---- the server --------------------------------------------------------------------------------
-const folder = fs.mkdtempSync(path.join(fs.existsSync("/dev/shm") ? "/dev/shm" : os.tmpdir(), "pc-both-"));
-fs.mkdirSync(path.join(folder, "public"));
-fs.writeFileSync(path.join(folder, "public/index.html"), "<!doctype html>");
-fs.mkdirSync(path.join(folder, "data"));
-const waysOut = path.join(folder, "ways-out.txt");
-fs.writeFileSync(waysOut, "");
-const logFile = path.join(folder, "server.log");
+const folders = [];
+let folder, waysOut, logFile;
 let server = null;
+/** A new install. */
+function newFolder() {
+  folder = fs.mkdtempSync(path.join(fs.existsSync("/dev/shm") ? "/dev/shm" : os.tmpdir(), "pc-both-"));
+  folders.push(folder);
+  fs.mkdirSync(path.join(folder, "public"));
+  fs.writeFileSync(path.join(folder, "public/index.html"), "<!doctype html>");
+  fs.mkdirSync(path.join(folder, "data"));
+  waysOut = path.join(folder, "ways-out.txt");
+  fs.writeFileSync(waysOut, "");
+  logFile = path.join(folder, "server.log");
+  access = "";
+}
 
 async function freePort() {
   const probe = net.createServer();
@@ -112,12 +128,13 @@ async function freePort() {
   return port;
 }
 
-async function start() {
+/** `asks`: which side asks the provider. */
+async function start(asks = "rust") {
   const port = await freePort();
   const env = {
     PATH: process.env.PATH, HOME: folder, TMPDIR: folder,
     PORT: String(port), SQLITE_DB_PATH: path.join(folder, "data"), PORTALCAST_PUBLIC: path.join(folder, "public"),
-    PORTALCAST_NODE: process.execPath, PORTALCAST_NODE_ENTRY: NODE_ENTRY, PORTALCAST_PROVIDER: "rust",
+    PORTALCAST_NODE: process.execPath, PORTALCAST_NODE_ENTRY: NODE_ENTRY, PORTALCAST_PROVIDER: asks,
     NODE_OPTIONS: `--require ${path.join(import.meta.dirname, "ways-out.cjs")}`, PC_TEST_WAYS_OUT: waysOut,
     PORTAL_BACKGROUND_GAP_MS: "0", EPG_FETCH_BATCH_DELAY_MS: "0",
   };
@@ -186,6 +203,29 @@ async function api(method, where, body) {
  *  and Node does that for a film whose row is not made yet. */
 const playLink = (film) => `/api/v2/movie-link?id=${film}&series=0&title=A+film&category=Films&itemId=${film}&itemType=movie`;
 
+/** The first account, and these portals' profiles. Gives the profiles' ids. */
+async function setUp(...portals) {
+  const account = { name: "Ann", email: "ann@example.invalid", password: crypto.randomBytes(12).toString("hex") };
+  access = (await api("POST", "/api/auth/setup", account)).accessToken;
+  const ids = [];
+  for (const p of portals) ids.push((await api("POST", "/api/profiles", { name: p.name, config: p.config })).id);
+  return ids;
+}
+
+/** A film, and a channel up to a segment. */
+async function plays(film, from) {
+  const { js } = await api("GET", playLink(film));
+  assert.equal(await api("GET", js.cmd), `the film of ${from.name}`);
+  const [channel] = await api("GET", "/api/v2/channels");
+  const qualities = String(await api("GET", channel.cmd));
+  const quality = qualities.split("\n").find((line) => line.startsWith("/live.m3u8"));
+  assert.ok(quality, `a quality in ${qualities}`);
+  const list = await api("GET", quality.trim());
+  const segment = String(list).split("\n").find((line) => line.includes("/player/"));
+  assert.ok(segment, `a segment in ${list}`);
+  assert.match(await api("GET", segment.trim()), /^segment [abc]$/);
+}
+
 /** Every channel, the films, a film, the channel, the guide, a file kept: what a viewer does. */
 async function viewerDoesAll(from) {
   await api("GET", "/api/v2/groups");
@@ -200,16 +240,7 @@ async function viewerDoesAll(from) {
   // Each profile's ids are in a range of their own.
   const film = String(films[0].id);
 
-  const { js } = await api("GET", playLink(film));
-  assert.equal(await api("GET", js.cmd), `the film of ${from.name}`);
-
-  const qualities = String(await api("GET", channel.cmd));
-  const quality = qualities.split("\n").find((line) => line.startsWith("/live.m3u8"));
-  assert.ok(quality, `a quality in ${qualities}`);
-  const list = await api("GET", quality.trim());
-  const segment = String(list).split("\n").find((line) => line.includes("/player/"));
-  assert.ok(segment, `a segment in ${list}`);
-  assert.match(await api("GET", segment.trim()), /^segment [abc]$/);
+  await plays(film, from);
 
   const { url } = await api("GET", `/api/v2/download-link?id=${film}&series=0&title=Kept`);
   const file = await fetch(new URL(url, server.base));
@@ -236,14 +267,24 @@ function rustPlayed() {
 
 const portals = [];
 after(() => {
-  server?.child.kill("SIGKILL");
   for (const one of portals) one.close();
-  if (process.exitCode || failed) console.error(fs.readFileSync(logFile, "utf8").slice(-20_000));
-  fs.rmSync(folder, { recursive: true, force: true });
+  for (const one of folders) fs.rmSync(one, { recursive: true, force: true });
 });
-let failed = true;
+/** A test on a new install. One that fails shows its server's log, and leaves nothing to the next. */
+const onNewInstall = (name, body) => test(name, { timeout: 120_000 }, async () => {
+  newFolder();
+  try {
+    await body();
+  } catch (error) {
+    console.error(`${name}:\n${fs.readFileSync(logFile, "utf8").slice(-20_000)}`);
+    throw error;
+  } finally {
+    server?.child.kill("SIGKILL");
+    server = null;
+  }
+});
 
-test("one side asks the portal, over everything a server does", { timeout: 120_000 }, async () => {
+onNewInstall("one side asks the portal, over everything a server does", async () => {
   const [one, two] = [await portal("one"), await portal("two")];
   portals.push(one, two);
   const nodeStaysAway = () => {
@@ -257,10 +298,7 @@ test("one side asks the portal, over everything a server does", { timeout: 120_0
   };
 
   await start();
-  const account = { name: "Ann", email: "ann@example.invalid", password: crypto.randomBytes(12).toString("hex") };
-  access = (await api("POST", "/api/auth/setup", account)).accessToken;
-  const ids = [];
-  for (const p of portals) ids.push((await api("POST", "/api/profiles", { name: p.name, config: p.config })).id);
+  const ids = await setUp(one, two);
 
   await api("POST", `/api/profiles/${ids[0]}/activate`);
   await viewerDoesAll(one);
@@ -321,5 +359,61 @@ test("one side asks the portal, over everything a server does", { timeout: 120_0
   assert.ok(took < 8000, `${took} ms`);
   nodeStaysAway();
   rustPlayed();
-  failed = false;
 });
+
+// ---- there and back ----------------------------------------------------------------------------
+/** Changes the data folder of a server that is stopped. */
+function change(sql) {
+  const db = new DatabaseSync(path.join(folder, "data/database.db"));
+  db.exec(sql);
+  db.close();
+}
+const storedToken = () => {
+  const db = new DatabaseSync(path.join(folder, "data/database.db"));
+  const rows = db.prepare("SELECT token FROM tokens").all();
+  db.close();
+  return rows.map((row) => row.token);
+};
+
+/**
+ * Node signs in once; then Rust, then Node again go on. `before`: what happens before each of the two takes
+ * over. `signIns`: the handshakes that may follow the first, with whether they bring a new token.
+ */
+const handover = (what, { before = () => {}, signIns = 0, isNew = false }) =>
+  onNewInstall(`there and back: ${what}`, async () => {
+    const p = await portal("one");
+    portals.push(p);
+    await start("node");
+    const [id] = await setUp(p);
+    await api("POST", `/api/profiles/${id}/activate`);
+    const film = await viewerDoesAll(p);
+    assert.equal(p.count("handshake"), 1);
+    const first = p.token;
+    p.givesOne = true;
+    for (const side of ["rust", "node"]) {
+      await stop();
+      assert.deepEqual(storedToken(), [p.token], `before ${side}: the token is there for it`);
+      before(p, side);
+      fs.writeFileSync(waysOut, "");
+      await start(side);
+      await plays(film, p);
+      await plays(film, p);
+      assert.equal(p.count("handshake"), 1 + signIns, `${side}: handshakes`);
+      if (side === "rust") {
+        const ways = fs.readFileSync(waysOut, "utf8").split("\n");
+        assert.ok(!ways.some((way) => way.endsWith(`:${p.port}`)), "Node opened a connection to the portal");
+      }
+    }
+    assert.equal(p.token !== first, isNew);
+    assert.deepEqual(p.wrong, []);
+    await stop();
+    p.close();
+  });
+
+handover("the session goes on", {});
+handover("nothing is noted beside the token", { before: () => change("DELETE FROM system_config WHERE key = 'stalker_session'") });
+handover("the note is of another secret", { before: () => change(`UPDATE system_config SET value = '{"enc":"damaged"}' WHERE key = 'stalker_session'`) });
+// Refused once, though the session lives: a handshake is tried, brings nothing, and the session goes on.
+handover("a question is refused at the switch", { before: (p, side) => { if (side === "rust") p.refuses = 1; }, signIns: 1 });
+// The portal has forgotten the session: one new one.
+handover("the session is over at the switch", { before: (p, side) => { if (side === "rust") Object.assign(p, { token: null, hasForgotten: true }); }, signIns: 1, isNew: true });
