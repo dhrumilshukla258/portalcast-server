@@ -10,12 +10,18 @@
 //!    `title_key` / `clean_name` (title_clean.rs);
 //! 3. for movies, content/mediaInfo.ts withVideoInfo: the measured video quality.
 //!
-//! The database is read as Node reads it, per page. Left to Node (None): a local-library item,
-//! a stream link pointing upstream (Node seals it), local artwork, an image address with
-//! characters the two URL parsers may read differently, stored values of a type Node would turn
-//! into something else (text in a number column), and media_info ids not stored in normal form.
+//! Step 2 alone is `enriched`, for lists that are not a "*" page (My Library's, a title's files).
+//! A title of My Library among the items (local_titles.rs) keeps its own art and gets its files'
+//! version label.
+//!
+//! The database is read as Node reads it, per page. Left to Node (None): a stream link pointing
+//! upstream (Node seals it), an image address with characters the two URL parsers may read
+//! differently, stored values of a type Node would turn into something else (text in a number
+//! column), and media_info ids not stored in normal form.
 
 use crate::js_json::{JsObject, falsy};
+use crate::local_art::{art_url, is_marker, with_art_urls};
+use crate::local_titles;
 use crate::secret::{Secret, b64url};
 use crate::settings::js_trim;
 use crate::title_clean::Rules;
@@ -61,6 +67,18 @@ pub struct PageCtx<'a> {
     pub media_ids: &'a MediaIds,
     /// On search results: the kind's category titles by id, for `version_label`.
     pub categories: Option<&'a HashMap<String, String>>,
+}
+
+/// Whose stored details a list's items get (shared.ts enrichArtworkFromTmdb `ownerId`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Title and Nobody: for a title's files (the title routes, not here yet)
+pub(crate) enum Owner<'a> {
+    /// Each item its own (`undefined`): catalog lists.
+    Own,
+    /// All of them this title's (a movie's files); "" and "0" count as Own.
+    Title(&'a str),
+    /// None (`null`): an episode's files.
+    Nobody,
 }
 
 /// Whether every media_info id is stored as mediaInfo.ts normalizeId writes it (Node's lookup
@@ -153,6 +171,15 @@ impl Cell {
         Some(self.number()?.is_some_and(|n| n > 0.0))
     }
 
+    /// `value || undefined`, as JSON.
+    pub(crate) fn or_undefined(&self) -> Option<Option<String>> {
+        Some(if self.truthy() {
+            Some(self.json()?)
+        } else {
+            None
+        })
+    }
+
     /// JSON.stringify of the value.
     pub(crate) fn json(&self) -> Option<String> {
         match self {
@@ -165,7 +192,7 @@ impl Cell {
 }
 
 /// JavaScript's text for a number, where it has no exponent (else None).
-fn js_number(f: f64) -> Option<String> {
+pub(crate) fn js_number(f: f64) -> Option<String> {
     if f == 0.0 {
         return Some("0".into());
     }
@@ -190,7 +217,7 @@ pub(crate) fn json_str(s: &str) -> String {
 }
 
 /// The text of a JSON string value; None for anything else.
-fn raw_str(raw: &str) -> Option<String> {
+pub(crate) fn raw_str(raw: &str) -> Option<String> {
     raw.starts_with('"')
         .then(|| serde_json::from_str::<String>(raw).ok())
         .flatten()
@@ -281,7 +308,7 @@ const TMDB_SIZES: &[&str] = &[
 ];
 
 /// imageCache.ts cachedTmdbUrl.
-fn cached_tmdb_url(url: &str, ctx: &ImageCtx) -> String {
+pub(crate) fn cached_tmdb_url(url: &str, ctx: &ImageCtx) -> String {
     if !ctx.image_cache {
         return url.to_string();
     }
@@ -301,8 +328,8 @@ fn plain_url_part(s: &str) -> bool {
 
 /// portalAssets.ts proxiedImageUrl for a non-empty address.
 pub(crate) fn proxied_image_url(url: &str, ctx: &ImageCtx) -> Option<String> {
-    if url.starts_with("local-art:") {
-        return None;
+    if is_marker(url) {
+        return Some(art_url(url, ctx));
     }
     if !url.starts_with("http") {
         return Some(url.to_string());
@@ -437,7 +464,7 @@ fn read_meta(conn: &Connection, ids: &[String]) -> Option<HashMap<String, Meta>>
     Some(out)
 }
 
-/// shared.ts enrichArtworkFromTmdbRaw for one item (no owner id).
+/// shared.ts enrichArtworkFromTmdbRaw for one item that is not local.
 fn with_stored_details(item: &mut JsObject, meta: Option<&Meta>, ctx: &PageCtx) -> Option<()> {
     let existing_backdrop = item
         .get("backdrop_path")
@@ -625,9 +652,6 @@ fn with_group_data(item: &mut JsObject, g: &GroupData) -> Option<()> {
     } else {
         None
     };
-    let or_undefined = |c: &Cell| -> Option<Option<String>> {
-        Some(if c.truthy() { Some(c.json()?) } else { None })
-    };
     let blank = |raw: Option<&str>| {
         raw.is_none_or(|r| {
             matches!(
@@ -645,9 +669,9 @@ fn with_group_data(item: &mut JsObject, g: &GroupData) -> Option<()> {
             own.map(String::from)
         })
     };
-    let imdb_id = or_undefined(&g.imdb_id)?;
-    let rt = or_undefined(&g.rt_rating)?;
-    let metascore = or_undefined(&g.metascore)?;
+    let imdb_id = g.imdb_id.or_undefined()?;
+    let rt = g.rt_rating.or_undefined()?;
+    let metascore = g.metascore.or_undefined()?;
     let description = fill(item.get("description"), &g.overview)?;
     let actors = fill(item.get("actors"), &g.cast)?;
     let director = fill(item.get("director"), &g.director)?;
@@ -755,9 +779,12 @@ pub(crate) fn with_video_info(
     Some(())
 }
 
-/// versionLabel.ts withVersionLabels for one provider item; None for a local-library one.
+/// versionLabel.ts withVersionLabels for one item. None for a provider's item already measured
+/// (a list never holds one).
 fn version_label(
+    conn: &Connection,
     item: &JsObject,
+    kind: Kind,
     categories: &HashMap<String, String>,
     rules: &Rules,
 ) -> Option<String> {
@@ -765,8 +792,12 @@ fn version_label(
         .into_iter()
         .fold(None, coalesce);
     let id = js_string_of(Some(id.unwrap_or("\"\"")))?;
-    // Local ("L<digits>"), or already measured: neither comes from a provider's list.
-    if id.starts_with('L') || item.get("video").is_some() {
+    let flag = item.get("is_local");
+    if (flag.is_some() && js_string_of(flag)? == "1") || local_titles::is_title_id(&id) {
+        let label = local_titles::version_label(conn, &format!("{}{id}", kind.prefix()))?;
+        return Some(label.unwrap_or_else(|| "Local".into()));
+    }
+    if item.get("video").is_some() {
         return None;
     }
     let name = coalesce(coalesce(None, item.get("name")), item.get("title"));
@@ -775,63 +806,78 @@ fn version_label(
     rules.version_label(&name, category.map(String::as_str), None)
 }
 
-/// The page's `data`: each catalog item (JSON as the list holds it) as Node sends it.
-pub fn page_data(
+/// `item.id ?? item.stream_id ?? item.series_id` when it is truthy, as text.
+fn stored_id(item: &JsObject) -> Option<Option<String>> {
+    let id = [item.get("id"), item.get("stream_id"), item.get("series_id")]
+        .into_iter()
+        .fold(None, coalesce)
+        .filter(|raw| truthy(Some(*raw)));
+    match id {
+        None => Some(None),
+        Some(raw) => js_string_of(Some(raw)).map(Some),
+    }
+}
+
+/// shared.ts enrichArtworkFromTmdb: the items with stored details and pictures, their title
+/// group's rating, without the upstream's fields, with `title_key` and `clean_name`.
+pub(crate) fn enriched(
     conn: &Connection,
     kind: Kind,
-    items: &[String],
+    mut items: Vec<JsObject>,
+    owner: Owner,
     ctx: &PageCtx,
-) -> Option<Vec<String>> {
-    let mut items: Vec<JsObject> = items
-        .iter()
-        .map(|t| JsObject::from_js(t))
-        .collect::<Option<_>>()?;
-    for item in &mut items {
-        route_changes(item, kind, ctx.series_flag)?;
-    }
-    if items.iter().any(|it| truthy(it.get("is_local"))) {
-        return None;
-    }
-    if let Some(categories) = ctx.categories {
-        for item in &mut items {
-            let label = version_label(item, categories, ctx.rules)?;
-            item.set("version_label", Some(serde_json::to_string(&label).ok()?));
+) -> Option<Vec<JsObject>> {
+    let prefix = kind.prefix();
+    let title = match owner {
+        Owner::Title(id) if !id.is_empty() && id != "0" => Some(format!("{prefix}{id}")),
+        _ => None,
+    };
+    // Whose content_meta row each item gets (Some(None): nobody's); None: a local item, or one
+    // without an id, which stays as it is.
+    let mut rows_of: Vec<Option<Option<String>>> = Vec::with_capacity(items.len());
+    for item in &items {
+        if truthy(item.get("is_local")) {
+            rows_of.push(None);
+            continue;
         }
+        let own = stored_id(item)?;
+        rows_of.push(own.map(|id| {
+            if owner == Owner::Nobody {
+                return None;
+            }
+            Some(title.clone().unwrap_or_else(|| format!("{prefix}{id}")))
+        }));
     }
-    // Stored details: each item's own content id ("movie_<id>").
-    let ids: Vec<Option<String>> = items
-        .iter()
-        .map(|it| {
-            let id = raw_str(it.get("id")?)?;
-            (!id.is_empty()).then(|| format!("{}{id}", kind.prefix()))
-        })
-        .collect();
-    let wanted: Vec<String> = ids.iter().flatten().cloned().collect();
+    let wanted: Vec<String> = rows_of.iter().flatten().flatten().cloned().collect();
     let meta = read_meta(conn, &wanted)?;
-    for (item, id) in items.iter_mut().zip(&ids) {
-        if let Some(id) = id {
-            with_stored_details(item, meta.get(id), ctx)?;
+    for (item, row) in items.iter_mut().zip(&rows_of) {
+        if truthy(item.get("is_local")) {
+            with_art_urls(item, &ctx.images)?;
+        } else if let Some(id) = row {
+            let meta = id.as_ref().and_then(|id| meta.get(id));
+            with_stored_details(item, meta, ctx)?;
         }
     }
     // The title group's rating and details (contentIdOf: stream_id / series_id first).
-    let own_field = match kind {
-        Kind::Movie => "stream_id",
-        Kind::Series => "series_id",
-    };
-    let owners: Vec<Option<String>> = items
-        .iter()
-        .map(|it| match coalesce(it.get(own_field), it.get("id")) {
-            None | Some("null") | Some("\"\"") => Some(None),
-            Some(raw) => Some(Some(format!(
-                "{}{}",
-                kind.prefix(),
-                js_string_of(Some(raw))?
-            ))),
-        })
-        .collect::<Option<_>>()?;
-    let wanted: Vec<String> = owners.iter().flatten().cloned().collect();
-    let groups = group_data(conn, &wanted)?;
-    if !groups.is_empty() {
+    if owner != Owner::Nobody {
+        let own_field = match kind {
+            Kind::Movie => "stream_id",
+            Kind::Series => "series_id",
+        };
+        let owners: Vec<Option<String>> = items
+            .iter()
+            .map(|it| {
+                if title.is_some() {
+                    return Some(title.clone());
+                }
+                match coalesce(it.get(own_field), it.get("id")) {
+                    None | Some("null") | Some("\"\"") => Some(None),
+                    Some(raw) => Some(Some(format!("{prefix}{}", js_string_of(Some(raw))?))),
+                }
+            })
+            .collect::<Option<_>>()?;
+        let wanted: Vec<String> = owners.iter().flatten().cloned().collect();
+        let groups = group_data(conn, &wanted)?;
         for (item, owner) in items.iter_mut().zip(&owners) {
             if let Some(g) = owner.as_ref().and_then(|o| groups.get(o)) {
                 with_group_data(item, g)?;
@@ -841,6 +887,26 @@ pub fn page_data(
     for item in &mut items {
         without_upstream_fields(item, ctx)?;
     }
+    Some(items)
+}
+
+/// The page's `data`: each item of the "*" list, or of a category's, as Node sends it.
+pub fn page_data(
+    conn: &Connection,
+    kind: Kind,
+    mut items: Vec<JsObject>,
+    ctx: &PageCtx,
+) -> Option<Vec<String>> {
+    for item in &mut items {
+        route_changes(item, kind, ctx.series_flag)?;
+    }
+    if let Some(categories) = ctx.categories {
+        for item in &mut items {
+            let label = version_label(conn, item, kind, categories, ctx.rules)?;
+            item.set("version_label", Some(json_str(&label)));
+        }
+    }
+    let mut items = enriched(conn, kind, items, Owner::Own, ctx)?;
     if kind == Kind::Movie {
         with_video_info(conn, &mut items, ctx)?;
     }
@@ -924,13 +990,21 @@ mod tests {
             } else {
                 Kind::Movie
             };
-            let items: Vec<String> = case["items"]
+            let items: Vec<JsObject> = case["items"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|v| v.as_str().unwrap().to_string())
+                .map(|v| JsObject::from_js(v.as_str().unwrap()).unwrap())
                 .collect();
-            let got = page_data(&conn, kind, &items, &ctx);
+            // A title's files are not a page: only shared.ts enrichArtworkFromTmdb.
+            let got = match &case["owner"] {
+                Value::Null => page_data(&conn, kind, items, &ctx),
+                owner => {
+                    let owner = owner.as_str().map_or(Owner::Nobody, Owner::Title);
+                    enriched(&conn, kind, items, owner, &ctx)
+                        .map(|items| items.iter().map(JsObject::to_json).collect())
+                }
+            };
             match case["data"].as_array() {
                 None => assert_eq!(got, None, "{name}: left to Node"),
                 Some(want) => {
@@ -943,7 +1017,7 @@ mod tests {
                 }
             }
         }
-        assert!(answered >= 7, "only {answered} cases answered");
+        assert!(answered >= 13, "only {answered} cases answered");
     }
 
     #[test]

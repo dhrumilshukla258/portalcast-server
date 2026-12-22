@@ -46,6 +46,8 @@ mod live;
 mod live_channel;
 mod live_portal;
 mod live_segments;
+mod local_art;
+mod local_titles;
 mod md5;
 mod password;
 mod people_search;

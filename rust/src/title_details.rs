@@ -4,7 +4,7 @@
 //! rust/tests/cases/title-details.json is recorded from Node's own route.
 //!
 //! Left to Node (None): a request with other query keys or a repeated one, an id that is not
-//! one (Node's 400), a stored value of an unexpected type, and a local title's art.
+//! one (Node's 400), and a stored value of an unexpected type.
 
 use crate::auth::{Outcome, reply};
 use crate::catalog_page::{ImageCtx, proxied_image_url};

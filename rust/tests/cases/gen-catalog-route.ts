@@ -23,7 +23,7 @@ const LISTS: Record<string, unknown[]> = {
   vod_streams_12: [movie(60, "Hidden one")],
   series_list_20: Array.from({ length: 16 }, (_, i) => show(i + 101, `Show ${i + 101}`)),
 };
-const TABLES = ["config_profiles", "genres", "genre_overrides", "content_overrides", "content_cache", "catalog_changes", "xtream_cache", "content_meta", "media_info", "local_items"];
+const TABLES = ["config_profiles", "genres", "genre_overrides", "content_overrides", "content_cache", "catalog_changes", "xtream_cache", "content_meta", "media_info", "local_items", "media_files"];
 
 interface Ask { url: string; headers?: Record<string, string>; publicBaseUrl?: string; node?: boolean }
 const PLAIN: Ask[] = [
@@ -54,6 +54,7 @@ const PLAIN: Ask[] = [
   { url: "/api/v2/movies?category=11&sort=added" },
   { url: "/api/v2/series?category=20&page=2" },
   { url: "/api/v2/movies?category=10&search=film", node: true },
+  { url: "/api/v2/movies?category=vcat_1", node: true },
 ];
 
 async function main() {
@@ -150,7 +151,8 @@ async function main() {
 
   // A local-library title: its matches come first in Node's searches.
   await run("INSERT INTO local_items (libraryId, kind, root, relPath, name, year, createdAt, updatedAt) VALUES (1, 'movie', '/m', 'Film.mkv', 'Film at home', '2020', ?, ?)", [AT, AT]);
-  await record("local titles", [{ url: "/api/v2/movies?category=*&search=film", node: true }, { url: "/api/v2/series?category=*&search=show" }]);
+  await run("INSERT INTO media_files (itemId, libraryId, height, createdAt, updatedAt) VALUES (1, 1, 1080, ?, ?)", [AT, AT]);
+  await record("local titles", [{ url: "/api/v2/movies?category=*&search=film" }, { url: "/api/v2/series?category=*&search=show" }]);
 
   fs.writeFileSync(path.join(here, "catalog-route.json"), JSON.stringify({ secret: SECRET, file, catalogVersion, nowMs, states }) + "\n");
   console.log(`${file}: ${fs.statSync(path.join(dir, file)).size} bytes; ${states.length} states; catalog-route.json: ${fs.statSync(path.join(here, "catalog-route.json")).size} bytes`);

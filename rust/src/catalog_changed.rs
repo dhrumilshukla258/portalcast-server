@@ -422,7 +422,7 @@ pub(crate) fn find_list(cat: &CatalogFile, series: bool, id: &str) -> Option<Opt
 }
 
 /// The cache entry's text; Some(None) when there is no list in it.
-fn cached_text(conn: &Connection, key: &str) -> Option<Option<String>> {
+pub(crate) fn cached_text(conn: &Connection, key: &str) -> Option<Option<String>> {
     let value: Option<Sql> = conn
         .query_row(
             "SELECT value FROM xtream_cache WHERE key = ?1",

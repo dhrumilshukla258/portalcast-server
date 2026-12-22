@@ -17,9 +17,9 @@ use crate::catalog_file::{CatalogFile, Section};
 use std::collections::HashSet;
 
 /// searchIndex.ts STOP_WORDS.
-const STOP_WORDS: [&str; 5] = ["the", "a", "an", "of", "and"];
+pub(crate) const STOP_WORDS: [&str; 5] = ["the", "a", "an", "of", "and"];
 /// searchIndex.ts MIN_FUZZY_LEN: shortest word that gets the one-edit pass.
-const MIN_FUZZY_LEN: usize = 4;
+pub(crate) const MIN_FUZZY_LEN: usize = 4;
 /// searchIndex.ts ALPHABET.
 const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
 /// views.ts BONUS, by relation of the title to the query (0 none, 1 contains, 2 starts with,
@@ -63,7 +63,7 @@ pub(crate) fn normalize(s: &str) -> String {
 }
 
 /// views.ts: /^(19|20)\d\d$/.
-fn is_year(w: &str) -> bool {
+pub(crate) fn is_year(w: &str) -> bool {
     w.len() == 4
         && w.bytes().all(|b| b.is_ascii_digit())
         && (w.starts_with("19") || w.starts_with("20"))

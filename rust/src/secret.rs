@@ -121,12 +121,21 @@ impl Secret {
     /// portalAssets.ts imageProxySignature: HMAC-SHA256 of `u` keyed by
     /// HMAC-SHA256(secret, "image-proxy"), base64url, its first 22 characters.
     pub fn image_proxy_signature(&self, u: &str) -> String {
+        self.signature(b"image-proxy", u)
+    }
+
+    /// art.ts: the same for My Library's pictures, keyed by "local-art".
+    pub fn local_art_signature(&self, a: &str) -> String {
+        self.signature(b"local-art", a)
+    }
+
+    fn signature(&self, purpose: &[u8], text: &str) -> String {
         let mut derive = Hmac::<Sha256>::new_from_slice(self.value.as_bytes())
             .expect("HMAC takes any key length");
-        derive.update(b"image-proxy");
+        derive.update(purpose);
         let key = derive.finalize().into_bytes();
         let mut mac = Hmac::<Sha256>::new_from_slice(&key).expect("HMAC takes any key length");
-        mac.update(u.as_bytes());
+        mac.update(text.as_bytes());
         let mut signature = b64url(&mac.finalize().into_bytes());
         signature.truncate(22);
         signature

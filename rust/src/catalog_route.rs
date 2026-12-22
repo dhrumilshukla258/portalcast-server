@@ -1,19 +1,22 @@
 //! GET /api/v2/movies and /api/v2/series with `category=*` ("All Movies" / "All Series",
-//! browsed or searched): the whole answer, as Node's routes/stalkerV2/movies.ts and series.ts give it.
+//! browsed or searched), one of the provider's categories, and My Library's titles
+//! (local_titles.rs): the whole answer, as Node's routes/stalkerV2/movies.ts and series.ts give it.
 //! The list is catalog_all.rs, each item catalog_page.rs; this holds what they share between
 //! requests: the newest snapshot file Node saved, a connection of its own (a page never waits
 //! for, nor holds up, the gate's), and the browse list, kept until a list, an override or a
 //! genre changes. rust/tests/cases/catalog-route.json is recorded from Node's own routes.
 //!
-//! Left to Node (None): any other query (a title's seasons or files, another category),
-//! a search while there are local-library titles, an answer Node kept in content_cache for the same query, and whatever
-//! catalog_all.rs and catalog_page.rs leave to it.
+//! Left to Node (None): any other query (a provider title's seasons or files, a virtual
+//! category), an answer Node kept in content_cache for the same query, and whatever
+//! catalog_all.rs, catalog_page.rs and local_titles.rs leave to it.
 
 use crate::auth::{Outcome, reply};
 use crate::catalog_all::{AllList, ListChecks, all_list};
 use crate::catalog_file::{CatalogFile, Tiers};
-use crate::catalog_page::{ImageCtx, Kind, MediaIds, PageCtx, page_data};
+use crate::catalog_page::{ImageCtx, Kind, MediaIds, Owner, PageCtx, enriched, page_data};
+use crate::js_json::JsObject;
 use crate::left_to_node::why;
+use crate::local_titles::{self, Ask, Library};
 use crate::secret::Secret;
 use crate::title_clean::{Edits, RulesCache};
 use crate::title_details;
@@ -33,7 +36,7 @@ const CACHE_BYTES: usize = 8 << 20;
 /// A longer search goes to Node.
 const MAX_SEARCH: usize = 200;
 
-/// What a request for a page of the "*" list asks.
+/// What a request for a page of a list, or for a title of My Library, asks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
     kind: Kind,
@@ -48,10 +51,12 @@ pub struct Asked {
     version: Option<String>,
     /// httpCaching.ts opensTitle: such an answer is not kept for a year.
     opens_title: bool,
+    /// What My Library is asked for, when only it answers.
+    local: Option<Ask>,
 }
 
 impl Asked {
-    /// The request, when it is one for a page of the "*" list that this reads as hapi does.
+    /// The request, when it is one answered here that this reads as hapi does.
     pub fn read(path: &str, query: Option<&str>) -> Option<Asked> {
         let (kind, name) = match path {
             "/api/v2/movies" => (Kind::Movie, "movies"),
@@ -64,21 +69,14 @@ impl Asked {
             let value = decoded(value)?;
             let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'*');
             let ok = match key {
-                // A provider category's id; "0" is a redirect, "vcat_" one of our own.
-                "category" => {
-                    value == "*"
-                        || (!value.is_empty()
-                            && value.bytes().all(|b| b.is_ascii_digit())
-                            && value.bytes().any(|b| b != b'0'))
-                }
                 "page" => {
                     (1..=6).contains(&value.len())
                         && value.bytes().all(|b| b.is_ascii_digit())
                         && !value.starts_with('0')
                 }
                 "search" => value.len() <= MAX_SEARCH,
-                "movieId" | "seasonId" | "episodeId" => value == "0",
-                "sort" | "pageAtaTime" | "v" => value.bytes().all(plain),
+                "category" | "movieId" | "seasonId" | "episodeId" | "sort" | "pageAtaTime"
+                | "v" | "seasonNumber" => value.bytes().all(plain),
                 _ => false,
             };
             // A repeated name is a list to hapi.
@@ -86,21 +84,52 @@ impl Asked {
                 return None;
             }
         }
-        let category = given.get("category")?.clone();
-        // A search inside one category is another list in Node (filterBySearch).
-        if category != "*" && given.get("search").is_some_and(|s| !s.is_empty()) {
+        let page = given.get("page").map_or(Some(1), |p| p.parse().ok())?;
+        let search = given.get("search").filter(|s| !s.is_empty()).cloned();
+        let version = given.get("v").cloned();
+        let titles = ["movieId", "seasonId", "episodeId"];
+        let local = Ask::read(kind, &given)?;
+        if local.is_some() {
+            return Some(Asked {
+                kind,
+                category: local_titles::CATEGORY.into(),
+                page,
+                search,
+                cache_key: String::new(), // Node keeps none of these answers
+                version,
+                opens_title: given.get("movieId").is_some_and(|m| m != "0")
+                    || titles[1..].iter().any(|k| given.contains_key(k)),
+                local,
+            });
+        }
+        if titles
+            .iter()
+            .any(|k| given.get(k).is_some_and(|v| v != "0"))
+            || given.contains_key("seasonNumber")
+        {
             return None;
         }
-        let page = given.get("page").map_or(Some(1), |p| p.parse().ok())?;
+        // A provider category's id; "0" is a redirect, "vcat_" one of our own.
+        let category = given.get("category").cloned()?;
+        let provider =
+            category.bytes().all(|b| b.is_ascii_digit()) && category.bytes().any(|b| b != b'0');
+        if category != "*" && !provider {
+            return None;
+        }
+        // A search inside one category is another list in Node (filterBySearch).
+        if category != "*" && search.is_some() {
+            return None;
+        }
         let json = serde_json::to_string(&given).ok()?;
         Some(Asked {
             kind,
             category,
             page,
             cache_key: format!("{name}_{}", crate::md5::hex(json.as_bytes())),
-            search: given.get("search").filter(|s| !s.is_empty()).cloned(),
-            version: given.get("v").cloned(),
+            search,
+            version,
             opens_title: given.contains_key("seasonId") || given.contains_key("episodeId"),
+            local: None,
         })
     }
 
@@ -206,12 +235,14 @@ struct Work {
     conn: Option<Connection>,
     movies: KeptList,
     series: KeptList,
+    library: Library,
 }
 
 pub struct Catalog {
     database: PathBuf,
     folder: PathBuf,
-    seen: Mutex<Option<Seen>>,
+    /// The newest file tried, and why it could not be opened.
+    seen: Mutex<Option<(Seen, Option<String>)>>,
     held: RwLock<Option<Held>>,
     /// Files opened so far.
     opened: std::sync::atomic::AtomicU64,
@@ -253,16 +284,17 @@ impl Catalog {
             return Ok(None);
         };
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        if seen.as_ref() == Some(&newest) {
+        if seen.as_ref().is_some_and(|(file, _)| *file == newest) {
             return Ok(None);
         }
         // A file that cannot be used is not tried again until it changes.
-        *seen = Some(newest.clone());
+        let told = seen.insert((newest.clone(), None));
         let tiers = Tiers {
             resident: Vec::new(),
             cache_bytes: CACHE_BYTES,
         };
-        let file = CatalogFile::open(&newest.0, &tiers)?;
+        let file = CatalogFile::open(&newest.0, &tiers)
+            .inspect_err(|error| told.1 = Some(error.clone()))?;
         let version = file.version;
         let number = self
             .opened
@@ -274,7 +306,32 @@ impl Catalog {
         Ok(Some(version))
     }
 
+    /// `GET /catalog/held` for Node (catalog/store.ts checkHeldByFront): the newest file tried and
+    /// whether it could be opened; null when none was.
+    pub fn held(&self) -> serde_json::Value {
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(((path, modified, bytes), error)) = seen.as_ref() else {
+            return serde_json::Value::Null;
+        };
+        let modified_ms = modified
+            .and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .and_then(|since| u64::try_from(since.as_millis()).ok());
+        let mut told = serde_json::json!({
+            "file": path.file_name().and_then(|name| name.to_str()),
+            "bytes": bytes,
+            "modifiedMs": modified_ms,
+            "ok": error.is_none(),
+        });
+        if let Some(error) = error {
+            told["error"] = error.as_str().into();
+        }
+        told
+    }
+
     pub fn answer(&self, asked: &Asked, ctx: &Ctx) -> Option<Outcome> {
+        if let Some(ask) = &asked.local {
+            return self.local(asked, ask, ctx);
+        }
         let (file, number) = {
             let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
             let Some(held) = held.as_ref() else {
@@ -287,6 +344,7 @@ impl Catalog {
             conn,
             movies,
             series,
+            library,
         } = &mut *work;
         // One read transaction: the list and its items are from the same moment.
         let tx = self.connection(conn)?.unchecked_transaction().ok()?;
@@ -294,7 +352,49 @@ impl Catalog {
             Kind::Movie => movies,
             Kind::Series => series,
         };
-        self.page(&tx, (&file, number), kept, asked, ctx)
+        self.page(&tx, (&file, number), kept, library, asked, ctx)
+    }
+
+    /// My Library's own answers: from the database alone, so they need no snapshot file.
+    fn local(&self, asked: &Asked, ask: &Ask, ctx: &Ctx) -> Option<Outcome> {
+        let mut work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        let Work { conn, library, .. } = &mut *work;
+        let tx = self.connection(conn)?.unchecked_transaction().ok()?;
+        let rules = self.rules.get(ctx.title_words);
+        let page_ctx = self.page_ctx(ctx, 0, &rules, None);
+        let (page, total, items) = if *ask == Ask::Page {
+            let search = asked.search.as_deref();
+            let (total, items) = library.page(&tx, asked.kind, asked.page, search)?;
+            let items = enriched(&tx, asked.kind, items, Owner::Own, &page_ctx)?;
+            (asked.page, total, items)
+        } else {
+            let (total, items) = local_titles::title(&tx, ask, asked.page, &page_ctx.images)?;
+            (local_titles::page_of(&tx, ask, asked.page)?, total, items)
+        };
+        let data: Vec<String> = items.iter().map(JsObject::to_json).collect();
+        // Never the portal's: catalog.ts says isPortal false.
+        Some(envelope(page, total, &data, false))
+    }
+
+    fn page_ctx<'a>(
+        &'a self,
+        ctx: &Ctx<'a>,
+        profile: i64,
+        rules: &'a crate::title_clean::Rules,
+        categories: Option<&'a HashMap<String, String>>,
+    ) -> PageCtx<'a> {
+        PageCtx {
+            images: ImageCtx {
+                origin: ctx.origin,
+                secret: ctx.secret,
+                image_cache: ctx.image_cache,
+            },
+            series_flag: ctx.series_flag,
+            profile_id: profile,
+            rules,
+            media_ids: &self.media_ids,
+            categories,
+        }
     }
 
     /// The answer to a title's details (title_details.rs): from the database alone, so it
@@ -351,6 +451,7 @@ impl Catalog {
         conn: &Connection,
         (file, number): (&CatalogFile, u64),
         kept: &mut KeptList,
+        library: &mut Library,
         asked: &Asked,
         ctx: &Ctx,
     ) -> Option<Outcome> {
@@ -365,17 +466,9 @@ impl Catalog {
             Kind::Movie => "movie",
             Kind::Series => "series",
         };
-        // Node lists local-library matches first; a search never reads content_cache.
-        let stays = match asked.search {
-            Some(_) => has_local_titles(conn, kind)?,
-            None => kept_by_node(conn, &asked.cache_key, profile, ctx.now_ms)?,
-        };
-        if stays {
-            return why(if asked.search.is_some() {
-                "local_titles"
-            } else {
-                "kept_answer"
-            });
+        // A search never reads content_cache.
+        if asked.search.is_none() && kept_by_node(conn, &asked.cache_key, profile, ctx.now_ms)? {
+            return why("kept_answer");
         }
         let offset = (asked.page - 1) * PER_PAGE;
         if asked.category != "*" {
@@ -389,8 +482,8 @@ impl Catalog {
                 ctx.now_ms,
             )
             .or_else(|| why("list_changed"))?;
-            let items = list.page(file, offset, PER_PAGE)?;
-            return self.enveloped(conn, asked, ctx, profile, (list.len(), &items, None));
+            let items = objects(list.page(file, offset, PER_PAGE)?)?;
+            return self.enveloped(conn, asked, ctx, profile, (list.len(), items, None));
         }
         let change: i64 = conn
             .prepare_cached(
@@ -415,17 +508,29 @@ impl Catalog {
             }
         };
         let (total, items, categories) = match &asked.search {
-            None => (list.len(), list.page(file, offset, PER_PAGE)?, None),
+            None => (
+                list.len(),
+                objects(list.page(file, offset, PER_PAGE)?)?,
+                None,
+            ),
             Some(query) => {
                 let found = list.search(file, query)?;
-                let items = found
+                // My Library's matches come first and count in the total (catalog/all.ts concat).
+                let own = library
+                    .matches(conn, asked.kind, query)
+                    .or_else(|| why("local_titles"))?;
+                let shown = &own[offset.min(own.len())..(offset + PER_PAGE).min(own.len())];
+                let mut items =
+                    local_titles::items(conn, asked.kind, shown).or_else(|| why("local_titles"))?;
+                let rest = found
                     .iter()
-                    .skip(offset)
-                    .take(PER_PAGE)
+                    .skip(offset.saturating_sub(own.len()))
+                    .take(PER_PAGE - shown.len())
                     .map(|&p| list.item(file, p))
                     .collect::<Option<Vec<_>>>()?;
+                items.extend(objects(rest)?);
                 (
-                    found.len(),
+                    own.len() + found.len(),
                     items,
                     Some(category_titles(conn, kind, profile)?),
                 )
@@ -436,7 +541,7 @@ impl Catalog {
             asked,
             ctx,
             profile,
-            (total, &items, categories.as_ref()),
+            (total, items, categories.as_ref()),
         )
     }
 
@@ -448,34 +553,30 @@ impl Catalog {
         asked: &Asked,
         ctx: &Ctx,
         profile: i64,
-        (total, items, categories): (usize, &[String], Option<&HashMap<String, String>>),
+        (total, items, categories): (usize, Vec<JsObject>, Option<&HashMap<String, String>>),
     ) -> Option<Outcome> {
         let rules = self.rules.get(ctx.title_words);
-        let page_ctx = PageCtx {
-            images: ImageCtx {
-                origin: ctx.origin,
-                secret: ctx.secret,
-                image_cache: ctx.image_cache,
-            },
-            series_flag: ctx.series_flag,
-            profile_id: profile,
-            rules: &rules,
-            media_ids: &self.media_ids,
-            categories,
-        };
+        let page_ctx = self.page_ctx(ctx, profile, &rules, categories);
         let data = page_data(conn, asked.kind, items, &page_ctx)?;
-        Some(reply(
-            StatusCode::OK,
-            format!(
-                r#"{{"success":true,"page":{},"pageAtaTime":1,"total_items":{},"actual_length":{PER_PAGE},"total_loaded":{},"data":[{}],"errors":false,"isPortal":{}}}"#,
-                asked.page,
-                total,
-                data.len(),
-                data.join(","),
-                ctx.is_portal,
-            ),
-        ))
+        Some(envelope(asked.page, total, &data, ctx.is_portal))
     }
+}
+
+/// The answer both routes give around a page's items.
+fn envelope(page: usize, total: usize, data: &[String], is_portal: bool) -> Outcome {
+    reply(
+        StatusCode::OK,
+        format!(
+            r#"{{"success":true,"page":{page},"pageAtaTime":1,"total_items":{total},"actual_length":{PER_PAGE},"total_loaded":{},"data":[{}],"errors":false,"isPortal":{is_portal}}}"#,
+            data.len(),
+            data.join(","),
+        ),
+    )
+}
+
+/// List items as the catalog holds them (JSON text), to be changed.
+fn objects(items: Vec<String>) -> Option<Vec<JsObject>> {
+    items.iter().map(|text| JsObject::from_js(text)).collect()
 }
 
 /// A read-only connection with a small page cache and no memory map: a page reads a few rows.
@@ -487,16 +588,6 @@ fn open(path: &Path) -> rusqlite::Result<Connection> {
     conn.busy_timeout(Duration::from_secs(5))?;
     conn.execute_batch("PRAGMA cache_size=-4096; PRAGMA mmap_size=0;")?;
     Ok(conn)
-}
-
-/// Whether the local library has titles of this kind (library/catalog.ts localMovieList).
-fn has_local_titles(conn: &Connection, kind: &str) -> Option<bool> {
-    conn.prepare_cached(
-        "SELECT EXISTS (SELECT 1 FROM local_items WHERE kind = ?1 AND missingSince IS NULL)",
-    )
-    .ok()?
-    .query_row([kind], |r| r.get(0))
-    .ok()
 }
 
 /// versionLabel.ts categoryNames for one kind: the profile's category titles by id.
@@ -597,6 +688,11 @@ pub(crate) mod tests {
             "category=*&search=a%0Ab",
             "category=*&search=50%",
             "category=*&movieId=5",
+            "category=*&movieId=",
+            "category=*&seasonNumber=1",
+            "category=local&movieId=5",
+            "category=*&movieId=L05",
+            "category=*&movieId=Lx",
             "category=*&page=1&page=2",
             "category=*&other=1",
             "category=*&",
@@ -616,6 +712,9 @@ pub(crate) mod tests {
         assert_eq!(at("category=*&v=a.1").pins_at(), Some("a.1"));
         assert_eq!(at("category=*").pins_at(), None);
         assert_eq!(at("category=*&v=a.1&seasonId=0").pins_at(), None);
+        assert_eq!(at("category=local&v=a.1&movieId=0").pins_at(), Some("a.1"));
+        assert_eq!(at("category=local&v=a.1&movieId=").pins_at(), None);
+        assert_eq!(at("v=a.1&movieId=L5").pins_at(), None);
     }
 
     #[test]
@@ -653,7 +752,7 @@ pub(crate) mod tests {
     }
 
     /// A database file as Node had it, with the snapshot Node built beside it.
-    fn install(dir: &Path, snapshot: &Path, tables: &Value) -> PathBuf {
+    pub(crate) fn install(dir: &Path, snapshot: &Path, tables: &Value) -> PathBuf {
         let _ = std::fs::remove_dir_all(dir);
         std::fs::create_dir_all(dir.join("catalog")).unwrap();
         let name = snapshot.file_name().unwrap();

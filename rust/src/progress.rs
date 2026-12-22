@@ -7,7 +7,7 @@
 //! Left to Node (None): a stored value of an unexpected type or date form, a meta JavaScript
 //! and this parser could read differently (a lone surrogate, a number too large or small to
 //! write the same way), a meta that is neither an object nor a plain value where the code
-//! would spread or compare it, local-library art, and a request with a query.
+//! would spread or compare it, and a request with a query.
 
 use crate::auth::{Outcome, reply};
 use crate::catalog_page::{ImageCtx, proxied_image_url};
@@ -903,7 +903,7 @@ mod tests {
             assert_eq!(got.json, case["body"].as_str().unwrap(), "{label}");
             answered += 1;
         }
-        assert!(answered >= 8, "{answered} answered");
-        assert!(left >= 4, "{left} left to Node");
+        assert!(answered >= 10, "{answered} answered");
+        assert!(left >= 2, "{left} left to Node");
     }
 }

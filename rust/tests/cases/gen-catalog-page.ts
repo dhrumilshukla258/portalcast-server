@@ -77,7 +77,7 @@ const SERIES = [
   series(103, "Colors Marathi Show Three", { backdrop_path: ["http://portal.invalid/b.jpg"], is_series: 0 }),
 ];
 
-type Scenario = { name: string; kind: "movie" | "series"; items: any[]; imageCacheGb?: number; profileId?: number; origin?: string; seriesFlag?: string; node?: boolean };
+type Scenario = { name: string; kind: "movie" | "series"; items: any[]; imageCacheGb?: number; profileId?: number; origin?: string; seriesFlag?: string; node?: boolean; owner?: string | null };
 const scenarios: Scenario[] = [
   { name: "movies", kind: "movie", items: MOVIES },
   { name: "movies, image cache off", kind: "movie", items: MOVIES, imageCacheGb: 0 },
@@ -87,7 +87,13 @@ const scenarios: Scenario[] = [
   { name: "series, own flag", kind: "series", items: SERIES, seriesFlag: "kind_series" },
   { name: "empty page", kind: "movie", items: [] },
   { name: "upstream stream link", kind: "movie", items: [movie(1, "A"), movie(20, "B", { cmd: "http://portal.invalid/play/20.ts" })], node: true },
-  { name: "local title", kind: "movie", items: [movie(1, "A"), { ...movie(21, "Local"), is_local: 1 }], node: true },
+  { name: "local title", kind: "movie", items: [movie(1, "A"), { ...movie(21, "Local"), is_local: 1 }] },
+  // Whose details the items get (enrichArtworkFromTmdb ownerId): not a page, no route changes.
+  { name: "a title's files", kind: "movie", items: MOVIES, owner: "1" },
+  { name: "a title's files, a title without details", kind: "movie", items: MOVIES.slice(0, 4), owner: "987654" },
+  { name: "an episode's files", kind: "movie", items: MOVIES, owner: null },
+  { name: "owner 0 is each item's own", kind: "movie", items: MOVIES, owner: "0" },
+  { name: "a series' items by one title", kind: "series", items: SERIES, owner: "102" },
 ];
 
 async function main() {
@@ -114,7 +120,9 @@ async function main() {
     const profileId = s.profileId ?? 1;
     let data: any[] | null = null;
     if (!s.node) {
-      if (s.kind === "movie") {
+      if (s.owner !== undefined) {
+        data = await enrichArtworkFromTmdb(s.items, s.kind, origin, s.owner);
+      } else if (s.kind === "movie") {
         // movies.ts, category "*": the route's own changes, then the page's.
         const pageData = s.items.map((m: any) => ({ ...m, id: String(m.stream_id), screenshot_uri: m.screenshot_uri || m.stream_icon || "" }));
         data = await withVideoInfo(await enrichArtworkFromTmdb(pageData, "movie", origin), profileId, "movie", (m: any) => m.stream_id ?? m.id);
@@ -134,6 +142,7 @@ async function main() {
     }
     cases.push({
       name: s.name, kind: s.kind, origin, profileId, imageCacheGb: s.imageCacheGb ?? 200, seriesFlag: s.seriesFlag ?? "is_series",
+      ...(s.owner !== undefined ? { owner: s.owner ?? false } : {}),
       items: s.items.map((i) => JSON.stringify(i)),
       data: data ? data.map((i) => JSON.stringify(i)) : null,
     });

@@ -181,6 +181,7 @@ async fn serve() -> ExitCode {
     let online = Arc::new(crate::home_facts::OnlineSlot::default());
     let sports: Arc<crate::sports::Sports> = Arc::default();
     let tokens: Arc<crate::stream_tokens::StreamTokens> = Arc::default();
+    let catalog = Arc::new(Catalog::new(crate::db::database_path()));
     let control = Arc::new(Control {
         security: security.clone(),
         token: token_value.clone(),
@@ -192,6 +193,7 @@ async fn serve() -> ExitCode {
         online: online.clone(),
         sports: sports.clone(),
         tokens: tokens.clone(),
+        catalog: catalog.clone(),
     });
     tokio::spawn(sockets.control.serve(control));
     // The schema before Node starts (schema.rs); then the gate reads the saved settings.
@@ -258,7 +260,7 @@ async fn serve() -> ExitCode {
         accounts,
         stamps,
         google: crate::google::GoogleKeys::default(),
-        catalog: Arc::new(Catalog::new(crate::db::database_path())),
+        catalog,
         discover: Arc::new(Discover::default()),
         online,
         counts: counts.clone(),

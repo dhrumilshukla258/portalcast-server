@@ -69,7 +69,7 @@ const VIEWERS: Record<number, P[]> = {
   7: [{ media: "x", progress: 1, completed: 0, age: 1, meta: { screenshot_uri: "local-art:12:poster:3" } }],
 };
 // Users whose answer Rust leaves to Node.
-const LEFT = new Set([4, 5, 6, 7]);
+const LEFT = new Set([5, 6]);
 
 interface Title { id: string; group: string | null; hd?: string | null; sd?: string | null }
 const TITLES: Title[] = [

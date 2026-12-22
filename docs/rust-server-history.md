@@ -678,3 +678,14 @@ track no longer breaks the renewal.
 Setting `discoverHold`, default onDemand behind the front door (docs/skill-catalog-snapshot.md). Portal
 text kept in Node: 8 M characters instead of 32 M. The Home version moves only after Rust has the new
 lists. Measured 2026-12-14 on a copy: index and build leftovers 112 MB; measure live before and after.
+
+Step 32 passed (kiln 1624 linux, 1622 rust-linux but for a live replay case). Rust tells Node which
+catalog file it could not open (`GET /catalog/held`); Node builds it again once.
+
+## My Library in the catalog answers (step 33, 2026-12-22)
+
+Titles from My Library no longer send searches and pages to Node: local_titles.rs keeps about 40 bytes a
+title in memory and looks at the tables' change numbers before each use. Recorded: 160 whole answers and
+7 left to Node (gen-local-titles.ts), all titles invented. Measured on a PC with 5,000 titles: 47 ms to
+check after any database write, 65-84 ms to read again; 366 titles: 0.4 and 1.4 ms. Left to Node: a TMDB
+season not stored yet, a file whose audio language names a region.

@@ -7,7 +7,7 @@
 //! logo: the logos are Node's state, which reaches Rust in the answer stamp (`channelLogos`,
 //! content/channels.ts channelStampState).
 //!
-//! Left to Node (None): a local-library picture, a local-library version, a name with a
+//! Left to Node (None): a name with a
 //! character this engine's case folding reads differently (`title_clean::exact`), stored
 //! values of a type Node would turn into something else (text in a number column), and the
 //! cases catalog_page.rs leaves to Node (images, media_info ids).
@@ -16,6 +16,7 @@ use crate::catalog_page::{
     Cell, ImageCtx, MediaIds, PageCtx, json_str, proxied_image_url, to_fixed1, with_video_info,
 };
 use crate::js_json::JsObject;
+use crate::local_titles;
 use crate::settings::js_trim;
 use crate::title_clean::{self, Rules, compile};
 use regex::Regex;
@@ -75,6 +76,11 @@ impl Row {
             _ => None,
         }
     }
+}
+
+/// A title of My Library (`portalCategoryId === LOCAL_CATEGORY`).
+fn is_local(row: &Row) -> bool {
+    row.text(CATEGORY) == Some(local_titles::CATEGORY)
 }
 
 fn in_list(n: usize) -> String {
@@ -149,15 +155,6 @@ fn image(cell: &Cell, ctx: &CardCtx) -> Option<Option<String>> {
     }
 }
 
-/// `value || undefined`, as JSON.
-fn or_undefined(cell: &Cell) -> Option<Option<String>> {
-    Some(if cell.truthy() {
-        Some(cell.json()?)
-    } else {
-        None
-    })
-}
-
 /// A stored text that may be NULL, as "".
 fn text_or_empty(cell: &Cell) -> Option<&str> {
     match cell {
@@ -223,27 +220,27 @@ fn card(
     o.set("year", Some(c(YEAR).json()?));
     o.set("genres_str", Some(tags(genres)));
     o.set("country", Some(tags(countries)));
-    o.set("category", or_undefined(c(CATEGORY))?);
-    o.set("actors", or_undefined(c(CAST))?);
-    o.set("director", or_undefined(c(DIRECTOR))?);
-    o.set("description", or_undefined(c(OVERVIEW))?);
+    o.set("category", c(CATEGORY).or_undefined()?);
+    o.set("actors", c(CAST).or_undefined()?);
+    o.set("director", c(DIRECTOR).or_undefined()?);
+    o.set("description", c(OVERVIEW).or_undefined()?);
     if let Some((value, source)) = best {
         o.set("rating_best", Some(json_str(&value)));
         o.set("rating_source", Some(json_str(source)));
     }
-    o.set("imdb_id", or_undefined(c(IMDB_ID))?);
-    o.set("rt_rating", or_undefined(c(RT_RATING))?);
-    o.set("metascore", or_undefined(c(METASCORE))?);
-    if matches!(c(CATEGORY), Cell::Text(s) if s == "local") {
+    o.set("imdb_id", c(IMDB_ID).or_undefined()?);
+    o.set("rt_rating", c(RT_RATING).or_undefined()?);
+    o.set("metascore", c(METASCORE).or_undefined()?);
+    if is_local(row) {
         o.set("is_local", Some("1".into()));
     }
-    o.set("tagline", or_undefined(c(TAGLINE))?);
-    o.set("rating_mpaa", or_undefined(c(AGE))?);
-    o.set("runtime", or_undefined(c(RUNTIME))?);
-    o.set("studios", or_undefined(c(STUDIOS))?);
-    o.set("collection", or_undefined(c(COLLECTION))?);
-    o.set("writers", or_undefined(c(WRITERS))?);
-    o.set("premiered", or_undefined(c(PREMIERED))?);
+    o.set("tagline", c(TAGLINE).or_undefined()?);
+    o.set("rating_mpaa", c(AGE).or_undefined()?);
+    o.set("runtime", c(RUNTIME).or_undefined()?);
+    o.set("studios", c(STUDIOS).or_undefined()?);
+    o.set("collection", c(COLLECTION).or_undefined()?);
+    o.set("writers", c(WRITERS).or_undefined()?);
+    o.set("premiered", c(PREMIERED).or_undefined()?);
     o.set("logo_path", logo.as_deref().map(json_str));
     Some(o)
 }
@@ -542,29 +539,20 @@ pub fn variants(
                 _ => return None,
             },
         ));
-        language.push(
-            if matches!(&row.0[CATEGORY], Cell::Text(s) if s == "local") {
-                "local".to_string()
-            } else {
-                let category = series_names.get(&category_key(row)?).cloned().flatten();
-                if category.as_deref().is_some_and(|c| !title_clean::exact(c)) {
-                    return None;
-                }
-                ctx.rules.audio_language_of(name, category.as_deref())
-            },
-        );
+        language.push(if is_local(row) {
+            local_titles::CATEGORY.to_string()
+        } else {
+            let category = series_names.get(&category_key(row)?).cloned().flatten();
+            if category.as_deref().is_some_and(|c| !title_clean::exact(c)) {
+                return None;
+            }
+            ctx.rules.audio_language_of(name, category.as_deref())
+        });
     }
     let kept: Vec<&Row> = one_per_language(ctx.rules, &table, &language)
         .into_iter()
         .map(|i| &all[i])
         .collect();
-    // Local-library versions need their files' labels, which only Node has.
-    if kept
-        .iter()
-        .any(|r| matches!(&r.0[CATEGORY], Cell::Text(s) if s == "local"))
-    {
-        return None;
-    }
     let mut objects = cards_of_rows(conn, &kept, ctx)?;
     for (row, o) in kept.iter().zip(&mut objects) {
         let video = o.get("video").map(String::from);
@@ -577,15 +565,19 @@ pub fn variants(
                 .map(String::from),
             None => None,
         };
-        let names = if row.text(TYPE) == Some("series") {
-            &series_names
+        // My Library's say "Local" and their files' languages: the title has no tags.
+        let label = if is_local(row) {
+            local_titles::version_label(conn, row.text(ID)?)?.unwrap_or_else(|| "Local".into())
         } else {
-            &movie_names
-        };
-        let category = names.get(&category_key(row)?).cloned().flatten();
-        let label =
+            let names = if row.text(TYPE) == Some("series") {
+                &series_names
+            } else {
+                &movie_names
+            };
+            let category = names.get(&category_key(row)?).cloned().flatten();
             ctx.rules
-                .version_label(row.text(NAME)?, category.as_deref(), measured.as_deref())?;
+                .version_label(row.text(NAME)?, category.as_deref(), measured.as_deref())?
+        };
         o.remove("video");
         o.set("variantLabel", Some(json_str(&label)));
         if let Some(v) = video {
@@ -735,7 +727,7 @@ mod tests {
                 }
             }
         }
-        assert!(answered >= 4, "only {answered} card cases answered");
+        assert!(answered >= 10, "only {answered} card cases answered");
         assert!(titles >= 100, "only {titles} cards compared");
     }
 
@@ -783,7 +775,7 @@ mod tests {
                 }
             }
         }
-        assert!(answered >= 12, "only {answered} version cases answered");
+        assert!(answered >= 18, "only {answered} version cases answered");
         assert!(empty >= 3, "only {empty} empty answers");
     }
 

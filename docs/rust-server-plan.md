@@ -207,6 +207,7 @@ true now; update it in place and add the step to the history.
 | Live channels of Xtream and M3U providers (`/live.m3u8`, `/player`): each segment fetched once for everyone watching. `allowDirectStreams`: Node. `RUST_LEAVE=live` leaves all to Node | live.rs, live_channel.rs, live_segments.rs |
 | Live channels of Stalker portals; the portal's session and its links stay in Node (`POST /__front/channel-link`, `/__front/active-channel`), one link per channel for everyone waiting. `RUST_LEAVE=portal-live` | live_portal.rs (Node: src/infra/liveCalls.ts) |
 | The Live TV list with its links; kept per viewer and network for 4 hours, remade when the channel tables change. `RUST_LEAVE=channels` leaves it to Node | channel_list.rs, channel_order.rs (name order as localeCompare, table made by gen-channel-order.ts) |
+| My Library in movies, series, searches (its matches first), seasons, episodes, versions, and its signed picture addresses everywhere. The pictures and files themselves: Node | local_titles.rs, local_art.rs |
 | Counting: per route, how often Rust answered and how fast, and why it left the rest to Node; one `routes` log line an hour | left_to_node.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 

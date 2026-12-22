@@ -282,8 +282,8 @@ async function main() {
   await cardsCase("no titles", []);
   await cardsCase("a movie measured, a series with the same number not", ["series_1", "movie_1"]);
   await cardsCase("a local title with a TMDB picture", ["movie_27", "movie_1"]);
-  await cardsCase("local picture", ["movie_1", "movie_90"], { node: true });
-  await cardsCase("local logo", ["movie_93"], { node: true });
+  await cardsCase("local picture", ["movie_1", "movie_90"]);
+  await cardsCase("local logo", ["movie_93"]);
   await cardsCase("a name Rust cannot fold", ["movie_91"], { node: true });
   await cardsCase("a title without a name", ["movie_1", "movie_92"], { node: true });
 
@@ -312,7 +312,7 @@ async function main() {
   await variantsCase("every version hidden", "movie_310");
   await variantsCase("another address, image cache off", "movie_100", { imageCacheGb: 0, headers: OTHER });
   await variantsCase("the portal's word lists changed", "movie_100", { edits: EDITS });
-  await variantsCase("a local version", "movie_401", { node: true });
+  await variantsCase("a local version", "movie_401");
   await variantsCase("a name Rust cannot fold", "movie_411", { node: true });
   if (!variants.some((c: any) => c.want === "{\"variants\":[]}")) throw new Error("no empty answer recorded");
 
