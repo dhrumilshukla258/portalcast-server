@@ -1,9 +1,9 @@
 # Plan: the Rust server in crates
 
-Not started. Goal: a change compiles and tests only its own part. Today all of `rust/src` is one crate, so every change
-compiles 108,000 lines, tests included. Not a goal: other behaviour, a faster server, a crate for others to use.
+Steps 0 and 1 are written (the workspace, `base`), not measured yet. Goal: a change compiles and tests only its own part. While all of it was one crate, every change
+compiled 108,000 lines, tests included. Not a goal: other behaviour, a faster server, a crate for others to use.
 
-## Today, measured (2026-12-22, kiln job 2146, warm target folder)
+## Before the split, measured (2026-12-22, kiln job 2146, warm target folder)
 
 Layout 1 s, Clippy 19 s, compile 33 s, unit tests 33 s (618), end-to-end tests 13 s: about 100 s. Over 27 earlier jobs on the
 same machine the compile time followed the size of the code: about 0.3 s for each 1,000 lines; Clippy about 0.18 s.
@@ -28,19 +28,22 @@ dependencies; this split was checked against them, and what points the wrong way
 `accounts`, `titles`, `provider` and `media` do not know each other. What joins two of them stays in the program. `catalog` is
 the largest; Home, guide and sports can leave it later if its numbers ask for it.
 
-A small crate `testing` (for tests only) holds what tests of several areas share, and where `rust/tests/cases` lies.
+What tests of several areas share, and where `rust/tests/cases` lies, is `portalcast_base::testing`. It exists only with the
+feature `testing`, which each crate asks for in its `[dev-dependencies]`. Test-only functions that other crates' tests need are
+marked `#[cfg(any(test, feature = "testing"))]`. The daily check builds with that feature on, so a use of such a function in the
+program itself is found only by a build without tests (`rust-release`, `both`).
 
 ## What has to move
 
 | What | To | Why |
 |---|---|---|
-| `front::log` | base | 33 modules use it, and nothing else of the front door; it is what ties nearly everything into one knot |
+| `front::log` (done; `front` passes it on) | base | 33 modules use it, and nothing else of the front door; it is what ties nearly everything into one knot |
 | `Outcome` with its `Event`, `reply`, `truthy`, `random_uuid`, `public_origin` (auth), `base_url` (jellyfin) | net | every area answers with them |
 | `HomeParts`, `HomeCounters`, `Counts` (home_version), `Facts` (small_routes) with `ServerKeys` (subtitle_accounts) | net, beside `api::Stamp` | the stamp holds them |
 | `active_profile`, `strip_id` (catalog_groups), `decoded` (catalog_route), `js_number`, `Kind` (catalog_page), `normalize` with its table (catalog_search), `number_of` (episode_info), `of_other_profile` (season_merge) | base | small helpers that other crates borrow |
 | `LocalPlay`, `values` with its limit (play_link) | media | the library's files use them |
 | `PortalCalls` (live_portal) | stays in media | its other user, title_open, is in the program |
-| help inside `catalog_route::tests`, `subtitles::tests`, `image_cache::tests` | testing | other areas' tests use it |
+| help inside `catalog_route::tests`, `subtitles::tests`, `image_cache::tests` | `base::testing` (`fill` and `difference` are there) | other areas' tests use it |
 | the one test of local_files that reads a play link and a catalog address | the program's tests | it joins three areas |
 
 ## What a change costs afterwards
@@ -68,10 +71,9 @@ The end-to-end tests are then the largest part of a small change's round. Next s
 
 Each step is one commit, moves files with `git mv`, changes no behaviour, and is not mixed with other work.
 
-0. **Tools.** Root `Cargo.toml` also becomes the workspace (`members = ["rust/crates/*"]`, versions and lints shared through
-   `[workspace.dependencies]` and `[workspace.lints]`). `rust-check.mjs` runs `--workspace` and lists every crate's tests;
-   `rust-areas.mjs` reads every crate's folder. Note time and size of `rust-release`.
-1. **`base`**, `front::log` first.
+0. **Tools** (done). The root `Cargo.toml` is the workspace too; versions and lints stand there once. `rust-check.mjs` checks and
+   tests every crate, `rust-areas.mjs` reads every crate.
+1. **`base`** (done).
 2. **`net`**, with the small types above.
 3. **`media`**, then **`accounts`**: nobody writes new files there now.
 4. **`provider`**, once `list_*` and `guide_download` are merged and used.
@@ -82,7 +84,7 @@ Measure after step 1 and after step 3. Stop there if a change in `media` does no
 **Work in progress is not disturbed**, because a moved module keeps its name: the crate it left has
 `pub(crate) use portalcast_base::{time, settings};` in its root, so `crate::time::now_ms()` still compiles everywhere,
 also in branches not merged yet. Only the moved file changes: `pub(crate)` becomes `pub`, and its cases are found through
-`testing`. A file with unmerged work is not moved; its lane is asked first.
+`testing::cases()`. A file with unmerged work is not moved; its lane is asked first.
 
 **New pieces start in the right place:** once a crate exists, a new module goes to `rust/crates/<crate>/src/` with its `mod`
 line in that crate's `lib.rs`. Before that it goes to `rust/src` as now, uses nothing of `front` but `log`, and only what its

@@ -98,7 +98,7 @@ impl Secret {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub fn from_value(value: &str) -> Secret {
         Secret {
             value: value.into(),
@@ -268,7 +268,7 @@ mod tests {
     /// Every case in rust/tests/cases/jwt.json (recipes and jwt.ts's answers, gen-jwt.ts).
     #[test]
     fn tokens_read_as_node_reads_them() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = crate::testing::cases();
         let cases: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("jwt.json")).unwrap()).unwrap();
         let secret = Secret::from_value(cases["secret"].as_str().unwrap());

@@ -1,5 +1,5 @@
 // rust/schema/schema.sql must be the schema Node's initDB settles on: the Rust server sets up
-// databases from it (rust/src/schema.rs). A model or initDB change without running
+// databases from it (rust/crates/base/src/schema.rs). A model or initDB change without running
 // rust/schema/gen-schema.ts again fails here.
 import { test } from "node:test";
 import assert from "node:assert/strict";

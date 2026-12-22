@@ -483,7 +483,7 @@ fn translate(js: &str, ignore_case: bool) -> String {
 }
 
 /// A pattern written as JavaScript pattern text, in this engine's syntax (see `translate`).
-pub(crate) fn compile(js: &str, ignore_case: bool) -> Regex {
+pub fn compile(js: &str, ignore_case: bool) -> Regex {
     Regex::new(&translate(js, ignore_case)).expect("title cleaning pattern")
 }
 
@@ -826,7 +826,7 @@ impl Rules {
     }
 
     /// titleClean.ts extractQualityTags: the distinct tags in `name`, as written, in order.
-    pub(crate) fn quality_tags(&self, name: &str) -> Vec<String> {
+    pub fn quality_tags(&self, name: &str) -> Vec<String> {
         let mut seen: HashSet<String> = HashSet::new();
         let mut tags = Vec::new();
         for m in self.quality_re.find_iter(name) {
@@ -1053,6 +1053,7 @@ fn split_pattern(aliases: &[(String, String)]) -> String {
 }
 
 /// Rules per set of changes, kept for the last one seen (the stamp rarely changes).
+#[derive(Default)]
 pub struct RulesCache(std::sync::Mutex<Option<(Option<Edits>, std::sync::Arc<Rules>)>>);
 
 impl RulesCache {
@@ -1081,11 +1082,8 @@ mod tests {
     use super::*;
 
     fn cases() -> Value {
-        let text = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/rust/tests/cases/title-clean.json"
-        ))
-        .expect("recorded cases (npx tsx rust/tests/cases/gen-title-clean.ts)");
+        let text = std::fs::read_to_string(crate::testing::cases().join("title-clean.json"))
+            .expect("recorded cases (npx tsx rust/tests/cases/gen-title-clean.ts)");
         serde_json::from_str(&text).expect("cases JSON")
     }
 
@@ -1126,11 +1124,8 @@ mod tests {
 
     #[test]
     fn version_labels_are_made_as_node_makes_them() {
-        let text = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/rust/tests/cases/version-label.json"
-        ))
-        .expect("recorded cases (npx tsx rust/tests/cases/gen-version-label.ts)");
+        let text = std::fs::read_to_string(crate::testing::cases().join("version-label.json"))
+            .expect("recorded cases (npx tsx rust/tests/cases/gen-version-label.ts)");
         let all: Value = serde_json::from_str(&text).expect("cases JSON");
         let mut answered = 0;
         for set in all["sets"].as_array().expect("sets") {
@@ -1164,11 +1159,8 @@ mod tests {
 
     #[test]
     fn channels_and_languages_are_found_as_node_finds_them() {
-        let text = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/rust/tests/cases/cards.json"
-        ))
-        .expect("recorded cases (npx tsx rust/tests/cases/gen-cards.ts)");
+        let text = std::fs::read_to_string(crate::testing::cases().join("cards.json"))
+            .expect("recorded cases (npx tsx rust/tests/cases/gen-cards.ts)");
         let all: Value = serde_json::from_str(&text).expect("cases JSON");
         let (mut checked, mut left) = (0, 0);
         for set in all["helpers"].as_array().expect("helpers") {

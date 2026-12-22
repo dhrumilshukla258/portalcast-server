@@ -101,7 +101,7 @@ mod tests {
     /// Values Node encrypted (gen-crypto.ts) open here; ours open again.
     #[test]
     fn node_and_rust_read_each_others_secrets() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = crate::testing::cases();
         let data: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("crypto.json")).unwrap())
                 .unwrap();

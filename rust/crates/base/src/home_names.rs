@@ -2,7 +2,7 @@
 //! homeThemes.ts `languageName` gives it (the code itself when there is no name). Do not edit by hand.
 
 /// Every two-letter lower-case code, sorted.
-pub(crate) const LANGUAGE_NAMES: &[(&str, &str)] = &[
+pub const LANGUAGE_NAMES: &[(&str, &str)] = &[
     ("aa", "Afar"),
     ("ab", "Abkhazian"),
     ("ac", "ac"),

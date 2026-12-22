@@ -1,7 +1,7 @@
 // Nightly database backup: a consistent copy made with SQLite's VACUUM INTO (safe while the
 // server keeps writing; WAL readers do not block writers), kept for the last N days.
 //
-// Behind the Rust front door the copy is made there (rust/src/backup.rs), and checked with
+// Behind the Rust front door the copy is made there (rust/crates/base/src/backup.rs), and checked with
 // SQLite's quick_check before it replaces today's file or lets the oldest go.
 //
 // The key file (secret.key) is deliberately not copied: a backup that sits next to its key

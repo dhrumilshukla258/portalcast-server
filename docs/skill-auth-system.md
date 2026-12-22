@@ -11,12 +11,12 @@ Read before touching `src/routes/account/auth.ts`, `src/auth/*`, `src/services/R
 
 ## Settings
 
-All are in `src/config/settings.ts` (Rust reads the same list, `rust/src/settings.rs`): `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS`, `SMTP_HOST/PORT/USER/PASS/FROM`, `ADMIN_LOGIN_RATE_LIMIT_MAX`, `ADMIN_LOGIN_RATE_LIMIT_WINDOW_MS`. Env only: `ADMIN_EMAIL` (primary admin), `ADMIN_PASSWORD` (admin password, no default), `JWT_SECRET` (optional; when unset a key is generated once into the data folder, `src/infra/serverSecret.ts` / `rust/src/secret.rs`, see [[skill-settings]]).
+All are in `src/config/settings.ts` (Rust reads the same list, `rust/crates/base/src/settings.rs`): `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS`, `SMTP_HOST/PORT/USER/PASS/FROM`, `ADMIN_LOGIN_RATE_LIMIT_MAX`, `ADMIN_LOGIN_RATE_LIMIT_WINDOW_MS`. Env only: `ADMIN_EMAIL` (primary admin), `ADMIN_PASSWORD` (admin password, no default), `JWT_SECRET` (optional; when unset a key is generated once into the data folder, `src/infra/serverSecret.ts` / `rust/crates/base/src/secret.rs`, see [[skill-settings]]).
 
 ## Login
 
 - Google (`POST /api/auth/google`, body `idToken` + `clientType` `"web"` or `"tv"`): token verified with `google-auth-library`. An admin email is created or promoted and skips approval. A new non-admin user is created `isActive: false`, an approval mail goes out, answer `403`. An inactive user gets `403`. An active user gets tokens.
-- Email/password (`POST /api/auth/login`): an admin email with the `ADMIN_PASSWORD` (compared with `secureCompare`) makes or restores the admin account; any email does while no admin is configured. Otherwise the account's own password. It is checked before anything else is said about the account, and every check costs the same (`verifyPasswordEvenly`, `rust/src/password.rs` `verify_evenly`): only the right password gets the "disabled" answer. A user with no `passwordHash` signs in with Google or Jellyfin; here they get the general `401`.
+- Email/password (`POST /api/auth/login`): an admin email with the `ADMIN_PASSWORD` (compared with `secureCompare`) makes or restores the admin account; any email does while no admin is configured. Otherwise the account's own password. It is checked before anything else is said about the account, and every check costs the same (`verifyPasswordEvenly`, `rust/crates/base/src/password.rs` `verify_evenly`): only the right password gets the "disabled" answer. A user with no `passwordHash` signs in with Google or Jellyfin; here they get the general `401`.
 - Signup (`POST /api/auth/signup`): user created `isActive: false`, approval mail; an address that already has an account gets the same answer and nothing changes. An admin activates via `PUT /api/admin/users/{id}`; activation sends `sendUserApprovedEmail`.
 - Every successful login sets `user.lastLogin`.
 - Jellyfin sign-in: `POST /api/auth/jellyfin`, switched by the `jellyfinSignIn` setting.
@@ -41,7 +41,7 @@ The web side of this (`Verify.tsx`, `Login.tsx`) is in the webui repo's auth ski
 
 `admin`: all of `/api/admin/*`, active at once. `user`: `/api/user/*`, needs admin activation. Guards stop an admin disabling, downgrading or deleting their own account.
 
-## Passwords (`src/auth/password.ts`, `rust/src/password.rs`)
+## Passwords (`src/auth/password.ts`, `rust/crates/base/src/password.rs`)
 
 PBKDF2-HMAC-SHA512. The hash string is `"{iterations}${hex}"`; new hashes use 210000 (`PBKDF2_ITERATIONS`). A hash with no `$` is legacy: 1000 iterations. There is no rehash on login: an old hash stays until the user resets the password.
 
@@ -60,7 +60,7 @@ A reset link (`forgot-password`) works once, for an hour; only the SHA-256 of it
 
 Credential-guessing endpoints share one bucket per `path:ip` (an IPv6 address counts as its /64 network): `POST` to `/api/auth/` `admin`, `login`, `signup`, `setup`, `google`, `jellyfin`, `refresh`, `forgot-password`, `reset-password`, `device/code`, `device/authorize` (list `THROTTLED_AUTH` in `rust/src/security.rs`, mirrored in `src/server.ts`). Default 5 per 300000 ms, `429` past it; `refresh` gets 12 times the count. First refusal in a window records a `login_throttled` event. The routes that hash a password (login, signup, reset-password, setup) take turns, answered by Rust or by Node (`accounts_write.rs` `Turns`): one at a time for anyone, one more for an address somebody is signed in from, one for sign-ups. A request that waits 3 s for its turn gets `503`, one with a query `400`. The admin password needs no turn. A wrong admin password records `login_failed`, as a wrong account password does. A new guess-prone endpoint is not limited until added to both lists. Separate from the stream limiter (`RATE_LIMIT_MAX`, see [[features]] Rate Limiting).
 
-Behind a reverse proxy the key uses the client address the gate works out (`rust/src/client_ip.rs`, trusted proxies setting), so deploy config must set `TRUSTED_PROXIES` or all users share one bucket.
+Behind a reverse proxy the key uses the client address the gate works out (`rust/crates/base/src/client_ip.rs`, trusted proxies setting), so deploy config must set `TRUSTED_PROXIES` or all users share one bucket.
 
 ## Provider key for non-admin clients
 
@@ -68,4 +68,4 @@ Behind a reverse proxy the key uses the client address the gate works out (`rust
 
 ## Key files
 
-`src/routes/account/auth.ts`, `src/routes/account/setup.ts`, `src/auth/jwt.ts`, `src/auth/password.ts`, `src/auth/email.ts` (`sendAdminApprovalRequest`, `sendUserApprovedEmail`), `src/services/RefreshTokens.ts`, `src/models/User.ts`, `src/models/DeviceCode.ts`, `rust/src/auth.rs`, `rust/src/accounts_write.rs`, `rust/src/mail.rs`, `rust/src/password.rs`, `rust/src/security.rs`.
+`src/routes/account/auth.ts`, `src/routes/account/setup.ts`, `src/auth/jwt.ts`, `src/auth/password.ts`, `src/auth/email.ts` (`sendAdminApprovalRequest`, `sendUserApprovedEmail`), `src/services/RefreshTokens.ts`, `src/models/User.ts`, `src/models/DeviceCode.ts`, `rust/src/auth.rs`, `rust/src/accounts_write.rs`, `rust/src/mail.rs`, `rust/crates/base/src/password.rs`, `rust/src/security.rs`.

@@ -16,7 +16,7 @@
 use rusqlite::Connection;
 use std::collections::HashSet;
 
-const SCHEMA: &str = include_str!("../schema/schema.sql");
+const SCHEMA: &str = include_str!("../../../schema/schema.sql");
 
 /// Indexes Node drops (src/db/index.ts: duplicates of the idx_* ones, or not worth their writes).
 const RETIRED_INDEXES: [&str; 9] = [

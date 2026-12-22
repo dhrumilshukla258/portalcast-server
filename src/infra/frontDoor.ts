@@ -123,7 +123,7 @@ const controlTarget = () =>
 
 /**
  * Follows the front door's access log: one line per request it answered itself (the web app's
- * files, rust/src/web_app.rs), in the form this server's own request log uses. Reconnects
+ * files, rust/crates/base/src/web_app.rs), in the form this server's own request log uses. Reconnects
  * after a second whenever the stream ends.
  */
 export function followFrontDoorLog(log: (line: string) => void): void {

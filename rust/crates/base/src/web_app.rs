@@ -333,6 +333,7 @@ fn split_comma(s: &str) -> impl Iterator<Item = &str> {
 
 impl WebApp {
     /// The web app in `PORTALCAST_PUBLIC`, else `public/` in the working folder, as Node.
+    #[expect(clippy::new_without_default, reason = "it reads the environment")]
     pub fn new() -> Self {
         let root = std::env::var_os("PORTALCAST_PUBLIC")
             .map(PathBuf::from)
@@ -527,7 +528,7 @@ mod tests {
     #[test]
     fn answers_match_node() {
         use std::io::Read;
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = crate::testing::cases();
         let cases: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("web-app.json")).unwrap())
                 .unwrap();

@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn answers_match_node() {
         let cases: Vec<serde_json::Value> =
-            serde_json::from_str(include_str!("../tests/cases/hygiene.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/cases/hygiene.json")).unwrap();
         for case in cases {
             let url = case["url"].as_str().unwrap();
             let agent = case["agent"].as_str();

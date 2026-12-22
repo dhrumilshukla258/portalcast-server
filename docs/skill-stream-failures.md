@@ -53,7 +53,7 @@ Node hooks: `proxy.ts` (`handleProxyStream` status, `/api/proxy` playlist non-2x
 
 ## `StreamFailure` model (`stream_failures`)
 
-`id, profileId, itemType, itemId, title, category, failureCount, attemptTokens (JSON), lastStatus, lastError, upstreamHost, resolveParams (JSON, never returned), hideable, firstFailedAt, lastFailedAt, autoHidden, autoHiddenAt, dismissed`, unique on `(profileId, itemType, itemId)`. Rust creates the schema before Node starts (`rust/src/schema.rs`); a new column goes there and in the model ([[skill-database]]).
+`id, profileId, itemType, itemId, title, category, failureCount, attemptTokens (JSON), lastStatus, lastError, upstreamHost, resolveParams (JSON, never returned), hideable, firstFailedAt, lastFailedAt, autoHidden, autoHiddenAt, dismissed`, unique on `(profileId, itemType, itemId)`. Rust creates the schema before Node starts (`rust/crates/base/src/schema.rs`); a new column goes there and in the model ([[skill-database]]).
 
 - `upstreamHost` is the **host only** — never store/return the full URL (can carry credentials). `lastError` passes through `sanitizeError()` (URLs replaced with `<url>`, 300 chars).
 - `ContentOverride` is not profile-scoped (pre-existing), so an auto-hide applies to that item key on every profile.

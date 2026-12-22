@@ -2,7 +2,7 @@
 // for a name, a category name and a measured label, with the default word lists and with one
 // portal's changes (content/titleWords.ts). Names: hand-written ones for the label's cases, then
 // names put together at random (fixed seed) from the lists' words, separators and tags. Each case
-// is [name, category, measured, label] (null: not given). rust/src/title_clean.rs must give the same.
+// is [name, category, measured, label] (null: not given). rust/crates/base/src/title_clean.rs must give the same.
 // Run: npx tsx rust/tests/cases/gen-version-label.ts
 import fs from "fs";
 import path from "path";

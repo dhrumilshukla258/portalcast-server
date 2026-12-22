@@ -1,6 +1,6 @@
 # Database Schema — Skill Reference
 
-SQLite via Sequelize-TypeScript. DB path resolved by `src/infra/paths.ts` (`databasePath`, re-exported by `src/db/index.ts`). All models are registered in `initDB()`'s model list. Behind the Rust front door Rust creates and updates the schema before Node starts (`rust/src/schema.rs`, from `rust/schema/schema.sql`, which `gen-schema.ts` records from Node's own result); Node's `initDB()` then finds nothing to do. A schema change therefore needs both: the Node step and a regenerated `schema.sql`.
+SQLite via Sequelize-TypeScript. DB path resolved by `src/infra/paths.ts` (`databasePath`, re-exported by `src/db/index.ts`). All models are registered in `initDB()`'s model list. Behind the Rust front door Rust creates and updates the schema before Node starts (`rust/crates/base/src/schema.rs`, from `rust/schema/schema.sql`, which `gen-schema.ts` records from Node's own result); Node's `initDB()` then finds nothing to do. A schema change therefore needs both: the Node step and a regenerated `schema.sql`.
 
 Related: [[skill-discover]], [[skill-user-system]], [[skill-profiles-epg]], [[skill-content-lifecycle]] (scheduled cleanup + content pruning)
 
@@ -139,7 +139,7 @@ Content removed by the provider (pruning `ContentMeta`, tags and `UserProgress`)
 
 - `src/db/index.ts` — Sequelize setup, model registration, `initDB()`, migrations
 - `src/db/storageMigrations.ts` — one-time storage steps ([[skill-storage]])
-- `rust/src/schema.rs`, `rust/schema/schema.sql` — the schema Rust sets up before Node starts
+- `rust/crates/base/src/schema.rs`, `rust/schema/schema.sql` — the schema Rust sets up before Node starts
 - `src/server.ts` — `runDbCleanup()` (scheduled purges, see above)
 - `src/models/` — All model files
 - `SQLITE_DB_PATH` env var — override DB location (useful for Docker volumes)

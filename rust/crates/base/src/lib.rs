@@ -1,7 +1,36 @@
 //! What every part of the server stands on: no routes, no requests to others.
 
+pub mod access_log;
+pub mod backup;
+pub mod body;
+pub mod catalog_build_json;
+pub mod channel_order;
+pub mod client_ip;
+pub mod crypto;
+pub mod db;
+pub mod env_file;
+pub mod home_names;
+pub mod hygiene;
+pub mod integrity;
+pub mod js_json;
+pub mod js_math;
+pub mod left_to_node;
+pub mod local_time;
+pub mod md5;
+pub mod password;
+pub mod private_address;
+pub mod provider_ids;
+pub mod provider_json;
+pub mod schema;
+pub mod sealed_cmd;
+pub mod secret;
+pub mod settings;
+pub mod sniff_image;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub mod time;
+pub mod title_clean;
+pub mod web_app;
 
 /// A line of the log, which `docker logs` shows.
 pub fn log(event: serde_json::Value) {

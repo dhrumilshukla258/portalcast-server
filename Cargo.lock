@@ -565,8 +565,21 @@ dependencies = [
 name = "portalcast-base"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "flate2",
+ "getrandom 0.4.3",
+ "hmac",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "regex",
+ "ring",
  "rusqlite",
  "serde_json",
+ "sha1",
+ "sha2",
+ "tokio",
+ "url",
 ]
 
 [[package]]

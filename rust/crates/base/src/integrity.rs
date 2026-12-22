@@ -180,7 +180,7 @@ pub fn run(
         repaired,
     };
     if issues > 0 {
-        crate::front::log(json!({ "event": "integrity", "summary": summary }));
+        crate::log(json!({ "event": "integrity", "summary": summary }));
     }
     Ok((summary, report))
 }
@@ -188,10 +188,10 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog_route::tests::fill;
+    use crate::testing::fill;
 
     fn recorded() -> Value {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/jobs.json");
+        let path = crate::testing::cases().join("jobs.json");
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
@@ -209,7 +209,7 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             let file = dir.join("database.db");
             let conn = crate::db::for_tests(&file);
-            conn.execute_batch(include_str!("../schema/schema.sql"))
+            conn.execute_batch(include_str!("../../../schema/schema.sql"))
                 .unwrap();
             // The cases with repeats come from a database the unique indexes were missing in.
             conn.execute_batch(
@@ -256,7 +256,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("database.db");
         let conn = crate::db::for_tests(&file);
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         conn.execute_batch("PRAGMA foreign_keys=OFF; INSERT INTO content_genres (contentId, value) VALUES ('gone', 'Drama');")
             .unwrap();

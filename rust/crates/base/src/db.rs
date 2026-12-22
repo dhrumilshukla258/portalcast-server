@@ -39,7 +39,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
 }
 
 /// A test's database: it need not survive a crash, so no write waits for the disk.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub fn for_tests(path: impl AsRef<Path>) -> Connection {
     let conn = Connection::open(path).unwrap();
     conn.execute_batch("PRAGMA synchronous=OFF").unwrap();
@@ -48,7 +48,7 @@ pub fn for_tests(path: impl AsRef<Path>) -> Connection {
 
 /// Where tests make their folders: in memory where the system has such a place, so that hundreds of
 /// small databases reach no disk.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub fn test_folder() -> PathBuf {
     let memory = PathBuf::from("/dev/shm");
     if memory.is_dir() {

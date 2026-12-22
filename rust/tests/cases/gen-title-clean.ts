@@ -2,7 +2,7 @@
 // routes/stalkerV2/shared.ts withTitleKey (title_key, clean_name) give for names, with the
 // default word lists and with one portal's changes (content/titleWords.ts). Names: the cases
 // the code's own notes mention, then names put together at random (fixed seed) from the lists'
-// words, channel names, separators and years. rust/src/title_clean.rs must give the same.
+// words, channel names, separators and years. rust/crates/base/src/title_clean.rs must give the same.
 // Run: npx tsx rust/tests/cases/gen-title-clean.ts
 import fs from "fs";
 import path from "path";

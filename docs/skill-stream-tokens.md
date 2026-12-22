@@ -88,7 +88,7 @@ No exceptions remain — every stream-adjacent route requires a per-request toke
 
 **Where a relay may connect** (`src/infra/upstreamGuard.ts`): the provider's own host anywhere; any other host when it is public, or on the home network while Admin › Settings › "Allow streams from the home network" is on (the default) or the provider is at home itself; this machine never. With `HTTP_PROXY`/`HTTPS_PROXY` set, the proxy makes the connections and this check only sees the proxy. ffprobe and ffmpeg (`/api/media/*`) get the address left after redirects (`src/streaming/finalAddress.ts`), but open a playlist's entries themselves, unchecked.
 
-## Sealed upstream links (`src/infra/sealedCmd.ts`, Rust: `rust/src/sealed_cmd.rs`)
+## Sealed upstream links (`src/infra/sealedCmd.ts`, Rust: `rust/crates/base/src/sealed_cmd.rs`)
 
 A portal's `create_link` answer is a full upstream (CDN) URL, playable by whoever holds it. Clients sometimes need to hand such a value back (`cmd` on a movie/episode item → `movie-link`/`download-link`), so it is **sealed**: AES-GCM with the server key, prefix `sealed:`, opaque and tamper-proof.
 

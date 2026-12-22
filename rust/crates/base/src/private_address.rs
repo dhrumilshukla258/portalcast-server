@@ -110,8 +110,7 @@ mod tests {
 
     #[test]
     fn every_spelling_is_judged_as_node_judges_it() {
-        let file =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/images.json");
+        let file = crate::testing::cases().join("images.json");
         let all: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
         let cases = all["addresses"].as_array().unwrap();

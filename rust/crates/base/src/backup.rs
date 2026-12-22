@@ -136,7 +136,7 @@ fn copy(database: &Path, folder: &Path, keep: Option<usize>, day: &str) -> Resul
     for name in daily.iter().skip(keep.unwrap_or(usize::MAX)) {
         match std::fs::remove_file(folder.join(name)) {
             Ok(()) => removed += 1,
-            Err(e) => crate::front::log(
+            Err(e) => crate::log(
                 serde_json::json!({ "event": "backup_remove_failed", "file": name, "error": e.to_string() }),
             ),
         }
@@ -260,7 +260,7 @@ mod tests {
         let db = dir.join("database.db");
         let conn = Connection::open(&db).unwrap();
         assert_eq!(saved_keep(&db), None, "no table");
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         assert_eq!(saved_keep(&db), Some(None));
         for (saved, want) in [

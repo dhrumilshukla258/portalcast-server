@@ -1,6 +1,6 @@
 // The web app's page and files, and the security headers on every answer.
 //
-// Behind the Rust front door, rust/src/web_app.rs answers the same GET and HEAD requests
+// Behind the Rust front door, rust/crates/base/src/web_app.rs answers the same GET and HEAD requests
 // itself; rust/tests/cases/web-app.json (made from this file by gen-web-app.ts) holds the
 // answers both must give. Change one, change both, and run the generator again.
 

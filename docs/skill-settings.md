@@ -1,6 +1,6 @@
 # Settings, secrets, data folder and background jobs
 
-Every server setting can be changed in **Admin › Settings**; environment variables act as the fallback. Rust reads the settings it needs with the same rules (`rust/src/settings.rs`: same keys, variables and defaults; re-read when Node says one changed, and every 30 s). Node writes them.
+Every server setting can be changed in **Admin › Settings**; environment variables act as the fallback. Rust reads the settings it needs with the same rules (`rust/crates/base/src/settings.rs`: same keys, variables and defaults; re-read when Node says one changed, and every 30 s). Node writes them.
 
 Related: [[skill-admin-dashboard]], [[skill-auth-system]], [[skill-database]], [[skill-subtitles]]
 
@@ -14,8 +14,8 @@ Related: [[skill-admin-dashboard]], [[skill-auth-system]], [[skill-database]], [
 | `src/infra/serverSecret.ts` | The server secret: `JWT_SECRET`, else a generated `secret.key` |
 | `src/infra/paths.ts` | The data folder: database, key file, uploads, backups |
 | `src/services/jobs.ts` | The background job runner; the nightly jobs run in Rust behind the front door (`rust/src/jobs.rs`, Node's side `src/services/jobsRust.ts`) |
-| `src/services/backup.ts` | The database backup where Node runs the nightly jobs; the copy is made and checked by `rust/src/backup.rs` |
-| `rust/src/settings.rs` | The settings Rust reads |
+| `src/services/backup.ts` | The database backup where Node runs the nightly jobs; the copy is made and checked by `rust/crates/base/src/backup.rs` |
+| `rust/crates/base/src/settings.rs` | The settings Rust reads |
 
 ## Reading a setting
 
@@ -66,11 +66,11 @@ The IPTV profile's password, user name, MAC, device ids and serial are stored as
 
 - Jobs run one at a time, Rust's and Node's together: one queue, held by Rust (`rust/src/jobs.rs` says how a turn is taken and given back).
 - Rust runs backup, integrity check, image folder, poster pre-fill and page answers, at the server's local hour (`TZ`). Without the front door, with `RUST_LEAVE=jobs`, when the saved settings cannot be read at the start, or with a time zone Rust cannot read, Node runs them (`registerJob` in `server.ts`).
-- Only Node reads a `.env` file. Where such a file alone sets `TZ` (jobs and online lists) or the TMDB key, the chart country or an outbound proxy (online lists), that area stays with Node (`rust/src/env_file.rs`; log lines `jobs_left_to_node`, `online_left_to_node`).
+- Only Node reads a `.env` file. Where such a file alone sets `TZ` (jobs and online lists) or the TMDB key, the chart country or an outbound proxy (online lists), that area stays with Node (`rust/crates/base/src/env_file.rs`; log lines `jobs_left_to_node`, `online_left_to_node`).
 - Nothing waits for viewers: jobs are built to run alongside them.
 - Admin › Settings lists each job with its schedule, last result or error, and a **Run now** button.
 - Jobs are registered in `server.ts` (`registerJob(...)`: library scan, imports and lookups; the list in Admin › Settings is the source). The older timers in `server.ts` (EPG refresh, catalog warm-up, enrichment) still run on their own and move here as they are touched.
 
 ## Backups
 
-Nightly at 04:00, by `rust/src/backup.rs` (without the front door `src/services/backup.ts` makes the copy the same way). A nightly run is skipped when a daily copy is less than six hours old, so an update never makes two in one night; "Run now" always makes one. The copy is `portalcast-YYYY-MM-DD.db` written as above with `VACUUM INTO` (a consistent copy while the server keeps writing), checked with `quick_check`, and only a sound copy replaces today's file and lets the oldest go. It keeps the newest `backupKeep` (default 7; 0 = off). Folder: the `backupFolder` setting, default `<data folder>/backups`. Restore: stop the server, replace `database.db` with a backup, start it.
+Nightly at 04:00, by `rust/crates/base/src/backup.rs` (without the front door `src/services/backup.ts` makes the copy the same way). A nightly run is skipped when a daily copy is less than six hours old, so an update never makes two in one night; "Run now" always makes one. The copy is `portalcast-YYYY-MM-DD.db` written as above with `VACUUM INTO` (a consistent copy while the server keeps writing), checked with `quick_check`, and only a sound copy replaces today's file and lets the oldest go. It keeps the newest `backupKeep` (default 7; 0 = off). Folder: the `backupFolder` setting, default `<data folder>/backups`. Restore: stop the server, replace `database.db` with a backup, start it.

@@ -1,6 +1,6 @@
 # Storage layout
 
-How title data is stored. The one-time storage steps are in `src/db/storageMigrations.ts`; Rust's schema step (`rust/src/schema.rs`) creates the same tables before Node starts.
+How title data is stored. The one-time storage steps are in `src/db/storageMigrations.ts`; Rust's schema step (`rust/crates/base/src/schema.rs`) creates the same tables before Node starts.
 
 ## Tables
 

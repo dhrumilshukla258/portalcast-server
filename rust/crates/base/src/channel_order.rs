@@ -169,7 +169,7 @@ mod tests {
     #[test]
     fn names_sort_as_node_sorts_them() {
         let data: Value =
-            serde_json::from_str(include_str!("../tests/cases/channel-order.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/cases/channel-order.json")).unwrap();
         let mut before: Option<(&str, Box<[u8]>)> = None;
         let sorted = data["sorted"].as_array().unwrap();
         for entry in sorted {

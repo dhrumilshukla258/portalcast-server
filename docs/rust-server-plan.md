@@ -23,7 +23,7 @@ not change much the time one request takes. Small NAS and Pi installs gain most.
 
 Nobody is logged out and no data is converted:
 
-- **Passwords:** PBKDF2-SHA512, 64-byte key, hex salt, stored iteration count (`auth/password.ts`, `rust/src/password.rs`).
+- **Passwords:** PBKDF2-SHA512, 64-byte key, hex salt, stored iteration count (`auth/password.ts`, `rust/crates/base/src/password.rs`).
 - **Tokens:** HS256 JWT keyed by `JWT_SECRET` or the data folder's `secret.key` (`auth/jwt.ts`, `infra/serverSecret.ts`). Refresh tokens and device codes are rows in the same DB.
 - **Provider credentials:** AES-256-GCM (`auth/crypto.ts`).
 - **`xtream_cache` values:** zlib deflate (`services/xtreamCache.ts`).
@@ -62,7 +62,7 @@ Expected once at start: `{"event":"secret",...}`, `front_listening`, then Node's
 
 ## Where the code lives
 
-A `rust/` folder inside this repo: `Cargo.toml` at the root, sources in `rust/src`, tests in `rust/tests`. Beta and main, releases and the ghcr image stay as they are; every beta tag ships both halves. When Node is gone, `src/` is deleted and `rust/` becomes the root. Splitting it into crates, so a change compiles less: `rust-crates-plan.md` (not started).
+A `rust/` folder inside this repo: `Cargo.toml` at the root, the program in `rust/src`, its parts as crates in `rust/crates`, tests in `rust/tests`. Beta and main, releases and the ghcr image stay as they are; every beta tag ships both halves. When Node is gone, `src/` is deleted and `rust/` becomes the root. Splitting it into crates, so a change compiles less, is under way: `rust-crates-plan.md`.
 
 ## Phases
 

@@ -303,7 +303,7 @@ impl Zone {
     }
 
     /// A zone from its changes: `before` holds until the first, then each `(at, offset)`. For tests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub fn from_changes(before: i64, changes: &[(i64, i64)]) -> Zone {
         let mut kinds = vec![before];
         let mut which = Vec::new();
@@ -795,10 +795,7 @@ mod tests {
     /// zone is rebuilt from the changes ICU has for it, so this checks the arithmetic, not a zone file.
     #[test]
     fn next_due_times_equal_nodes() {
-        let text = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/jobs.json"),
-        )
-        .unwrap();
+        let text = std::fs::read_to_string(crate::testing::cases().join("jobs.json")).unwrap();
         let recorded: Value = serde_json::from_str(&text).unwrap();
         let mut answered = 0;
         for zone in recorded["zones"].as_array().unwrap() {

@@ -5,7 +5,7 @@ Versions are in `Cargo.lock`; this file says why each crate is here. The toolcha
 uses it, with its reason here, and only when it replaces our own code and measurably wins.
 `cargo audit` runs when crates change and at least weekly (`setup-rust.sh` installs it).
 
-The `portalcast` binary (rust/src):
+The `portalcast` binary (rust/src) and its crates (rust/crates); versions stand once, in the root `Cargo.toml`:
 
 - **tokio:** the async runtime, child process, signals and timers of the front door.
 - **hyper, hyper-util:** the HTTP/1.1 server on the public port and the client to Node, with upgrades for socket.io's WebSocket when `RUST_LEAVE=sockets` leaves it to Node.

@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/jobs.json: what Node's own code gives for the jobs Rust has taken over
-// (rust/src/local_time.rs, jobs.rs, integrity.rs, poster_prefill.rs):
+// (rust/crates/base/src/local_time.rs, jobs.rs, integrity.rs, poster_prefill.rs):
 //  - zones: the next due time of a daily job (src/services/jobs.ts registerJob / nextDueFor, through the
 //    process's TZ) for 13 zones, around both clock changes of 2025-2028, in half-hour and 45-minute zones,
 //    and for a wrong zone name (UTC). Each zone is given as the changes ICU has for it (seconds, offset),

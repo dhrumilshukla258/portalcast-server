@@ -1,4 +1,4 @@
-// Writes rust/src/channel_order.txt, the table rust/src/channel_order.rs orders channel names with
+// Writes rust/crates/base/src/channel_order.txt, the table rust/crates/base/src/channel_order.rs orders channel names with
 // as `a.localeCompare(b)` does (ICU's root collation, which English uses), and
 // rust/tests/cases/channel-order.json, names in Node's order for its test.
 //
@@ -264,7 +264,7 @@ for (let i = 0, end = HAN[0]; i < han.length;) {
   end = han[i] + n;
   i += n;
 }
-fs.writeFileSync(path.join(here, "../../src/channel_order.txt"), `${n36(HAN_FROM)}\n${runs.join(" ")}\n${lines.join("\n")}\n`);
+fs.writeFileSync(path.join(here, "../../crates/base/src/channel_order.txt"), `${n36(HAN_FROM)}\n${runs.join(" ")}\n${lines.join("\n")}\n`);
 
 // Names in Node's order, each with whether it equals the one before; and texts that are left to Node.
 const names = new Set([
