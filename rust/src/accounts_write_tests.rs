@@ -300,7 +300,8 @@ fn two_first_set_ups_give_one_admin() {
     let db = open();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM users"), 1);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM refresh_tokens"), 1);
-    assert_eq!(count(&db, "SELECT COUNT(*) FROM system_config"), 1);
+    // The admin's address, and that the set-up is over.
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM system_config"), 2);
     drop(db);
     let _ = std::fs::remove_dir_all(&folder);
 }

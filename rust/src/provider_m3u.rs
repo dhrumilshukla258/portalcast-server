@@ -78,6 +78,16 @@ impl NoFile {
             _ => Failure::Away,
         }
     }
+
+    /// For the log: a reason or a number, never an address.
+    fn text(self) -> String {
+        match self {
+            NoFile::Broken(broken) => format!("{broken:?}"),
+            NoFile::Status(status) => format!("status {status}"),
+            NoFile::Unread(why) => why.to_string(),
+            NoFile::Unwanted => "another profile".to_string(),
+        }
+    }
 }
 
 /// Reads a text as it comes.
@@ -1017,7 +1027,7 @@ fn plain(json: String) -> Given {
 
 fn log_failure(event: &str, why: NoFile, wait: Option<u64>) {
     crate::front::log(json!({
-        "event": event, "why": format!("{why:?}"), "next_try_in_ms": wait,
+        "event": event, "why": why.text(), "next_try_in_ms": wait,
     }));
 }
 

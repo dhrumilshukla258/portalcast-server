@@ -620,7 +620,7 @@
        "role": "user"
       },
       "jti": "undefined",
-      "expiresIn": 3601
+      "expiresIn": 3600
      },
      "refreshToken": {
       "signed": true,
@@ -639,7 +639,7 @@
        "fam": "new"
       },
       "jti": "string",
-      "expiresIn": 15552001
+      "expiresIn": 15552000
      },
      "user": {
       "keys": [
@@ -1860,7 +1860,7 @@
        "role": "user"
       },
       "jti": "undefined",
-      "expiresIn": 3601
+      "expiresIn": 3600
      },
      "refreshToken": {
       "signed": true,
@@ -1879,7 +1879,7 @@
        "fam": "new"
       },
       "jti": "string",
-      "expiresIn": 2592001
+      "expiresIn": 2592000
      },
      "user": {
       "keys": [

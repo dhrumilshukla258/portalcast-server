@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/jwt.json: how each test token is built and the answer
-// src/auth/jwt.ts gives it, which rust/src/secret.rs must give too. No token is stored (they
+// src/auth/jwt.ts verifyBearer gives it, which rust/src/secret.rs must give too. No token is stored (they
 // would read as leaked secrets): the Rust test builds each one from its recipe, and signing is
 // checked against the SHA-256 of the token createJWT made.
 // Run: npx tsx rust/tests/cases/gen-jwt.ts
@@ -31,7 +31,7 @@ function build(r: Recipe): string {
 }
 
 async function main() {
-  const { createJWT, verifyJWT } = await import("../../../src/auth/jwt");
+  const { createJWT, verifyBearer } = await import("../../../src/auth/jwt");
   const user = JSON.stringify({ userId: 7, email: "viewer@example.com", role: "user", exp: NOW + 3600 });
   const recipes: Recipe[] = [
     { body: user, header: "Bearer {t}" },
@@ -59,7 +59,7 @@ async function main() {
   const cases = recipes.map((r) => {
     const authorization = r.header === null ? null : r.header.replace("{t}", build(r));
     let answer: unknown = false;
-    if (authorization && authorization.startsWith("Bearer ")) answer = verifyJWT(authorization.split(" ")[1]);
+    if (authorization && authorization.startsWith("Bearer ")) answer = verifyBearer(authorization);
     return { ...r, answer };
   });
   const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");

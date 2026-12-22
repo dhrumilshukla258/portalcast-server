@@ -94,7 +94,11 @@ async function main() {
       );
     }
     const nowS = Math.floor(Date.now() / 1000);
+    // The clock stands while it answers: a second that ends meanwhile would be recorded.
+    const clock = Date.now;
+    Date.now = () => nowS * 1000;
     const res = await server.inject({ method: "POST", url: "/api/auth/login", payload: JSON.stringify(s.body), headers: { "content-type": "application/json", "user-agent": `case-${i}` } });
+    Date.now = clock;
     const users = await q("SELECT id, email, name, role, isActive, preferences, passwordHash, salt, avatarUrl, lastLogin, createdAt, updatedAt FROM users ORDER BY id");
     const tokens = await q("SELECT userId, family, clientType, expiresAt, lastUsedAt, revokedAt, revokedReason, ip, createdAt, updatedAt FROM refresh_tokens ORDER BY rowid");
     cases.push({ s, i, status: res.statusCode, body: JSON.parse(res.payload), users, tokens, nowS, at, hashes });

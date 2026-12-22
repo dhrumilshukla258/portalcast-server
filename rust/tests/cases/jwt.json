@@ -16,12 +16,7 @@
   {
    "body": "{\"userId\":1,\"type\":\"refresh\",\"clientType\":\"tv\",\"exp\":1767459000}",
    "header": "Bearer {t}",
-   "answer": {
-    "userId": 1,
-    "type": "refresh",
-    "clientType": "tv",
-    "exp": 1767459000
-   }
+   "answer": false
   },
   {
    "body": "{\"role\":\"admin\",\"exp\":1764953400}",
