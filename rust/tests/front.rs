@@ -21,8 +21,14 @@ impl Drop for Front {
     }
 }
 
-/// A free port below those the system hands out for outgoing connections (32768 and up on Linux).
-/// Waiting for a server on one of those can connect to itself, which looks like a server that is up.
+/// Whether a server listens there. While nobody does, Linux can give the waiting connection the very
+/// port it asks for: it is then connected to itself.
+fn is_up(port: u16) -> bool {
+    TcpStream::connect(("127.0.0.1", port))
+        .is_ok_and(|stream| stream.local_addr().ok() != stream.peer_addr().ok())
+}
+
+/// A free port, another for each server of this run.
 fn free_port() -> u16 {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     (0..10_000)
@@ -67,7 +73,7 @@ fn start_with(env: &[(&str, &str)]) -> Front {
         .expect("start the front door");
     let front = Front { child, port, data };
     let deadline = Instant::now() + Duration::from_secs(60);
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+    while !is_up(port) {
         assert!(
             Instant::now() < deadline,
             "the front door did not listen within 60 s"
