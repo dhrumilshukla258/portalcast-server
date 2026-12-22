@@ -826,7 +826,7 @@ impl Rules {
     }
 
     /// titleClean.ts extractQualityTags: the distinct tags in `name`, as written, in order.
-    fn quality_tags(&self, name: &str) -> Vec<String> {
+    pub(crate) fn quality_tags(&self, name: &str) -> Vec<String> {
         let mut seen: HashSet<String> = HashSet::new();
         let mut tags = Vec::new();
         for m in self.quality_re.find_iter(name) {

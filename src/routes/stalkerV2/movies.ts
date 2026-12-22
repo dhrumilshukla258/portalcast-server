@@ -42,6 +42,7 @@ import { mintDownloadToken, DownloadPayload } from "@/services/downloadTokens";
 import crypto from "crypto";
 import { getEpgCache, fetchAndCacheEpg } from "@/content/epg";
 import { getPublicOrigin } from "@/infra/publicUrl";
+import { keptByFrontDoor } from "@/infra/titleCalls";
 import { channelLogoPath, proxiedLogoPath } from "@/providers/portalAssets";
 import { fetchMovieMeta, fetchTVMeta } from "@/content/tmdb";
 import { pruneContentMeta } from "@/content/metaEnrichment";
@@ -456,7 +457,7 @@ export const movieRoutes: ServerRoute[] = [
         // Never cache an empty page: right after a profile switch or restart the per-category
         // warm hasn't run yet, and caching that empty "All" page hid the whole catalog from
         // every client for CACHE_DURATION_MS (found 2026-10-18).
-        if (!search && res?.js && firstPageData.length > 0) {
+        if (!search && res?.js && firstPageData.length > 0 && !(await keptByFrontDoor(profileId, detailKey))) {
           await ContentCache.upsert(
             detailKey
               ? { profileId, cacheKey: detailKey, response: { origin: getPublicOrigin(request), response: responsePayload }, expiresAt: new Date(Date.now() + DETAIL_CACHE_MS) }

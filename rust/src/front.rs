@@ -111,6 +111,8 @@ struct State {
     channels: Option<Arc<crate::channel_list::Channels>>,
     /// Links to films and episodes (play_link.rs); None: left to Node.
     links: Option<Arc<crate::play_link::PlayLinks>>,
+    /// An opened title: its files, seasons, episodes (title_open.rs); None: left to Node.
+    titles: Option<Arc<crate::title_open::Titles>>,
     /// What the relays report to Node (stream_events.rs).
     events: Arc<crate::stream_events::StreamEvents>,
 }
@@ -252,6 +254,8 @@ async fn serve() -> ExitCode {
         ))
     });
     tell_outbound(calls.clone(), images.clone(), relays.clone());
+    let titles = (!left_to_node("titles"))
+        .then(|| crate::title_open::Titles::new(crate::db::database_path(), catalog.clone()));
     let state = Arc::new(State {
         upstream,
         token: token_value,
@@ -280,6 +284,7 @@ async fn serve() -> ExitCode {
                 crate::db::database_path(),
             ))
         }),
+        titles,
         links: (!left_to_node("links"))
             .then(|| Arc::new(crate::play_link::PlayLinks::new(crate::db::database_path()))),
         events: events.clone(),
@@ -1138,12 +1143,48 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         }
         state.counts.left("guide", "odd_value");
     }
+    let mut title_left = false;
+    if let (Some(titles), Some(Decision::Allowed { .. })) = (&state.titles, &access)
+        && gate == Gate::Pass
+        && let Some(asked) = title_asked(&parts)
+    {
+        let route = crate::left_to_node::route(parts.uri.path(), parts.uri.query());
+        let route = route.unwrap_or("titles");
+        let started = std::time::Instant::now();
+        match title_answer(&parts, state, titles, peer, signed_in_as, &asked).await {
+            Ok(response) => {
+                let took = started.elapsed().as_millis();
+                state.access_log.line(format!(
+                    "{peer}: {} {}{} --> {} ({took} ms)",
+                    parts.method,
+                    parts.uri.path(),
+                    logged_query(parts.uri.query()),
+                    response.status().as_u16(),
+                ));
+                state.counts.answered(route, took);
+                return response;
+            }
+            Err(reason) => {
+                state.counts.left(route, reason);
+                title_left = true;
+                // With what Node cannot know of it: the season's number.
+                let told = titles.for_node(&asked, parts.uri.query().unwrap_or(""));
+                if let Some(uri) =
+                    told.and_then(|query| format!("{}?{query}", parts.uri.path()).parse().ok())
+                {
+                    parts.uri = uri;
+                }
+            }
+        }
+    }
     let route = Some(())
         .filter(|()| parts.method == hyper::Method::GET || discover_asked(&parts).is_some())
         .and_then(|()| crate::left_to_node::route(parts.uri.path(), parts.uri.query()));
     let here = answers_here(&parts, state);
     // Asked by a viewer the gate let through, in a form this does not read.
-    if let (false, Some(route), Some(Decision::Allowed { .. })) = (here, route, &access) {
+    if let (false, false, Some(route), Some(Decision::Allowed { .. })) =
+        (here, title_left, route, &access)
+    {
         state.counts.left(route, "shape");
     }
     if let (true, Some(seen)) = (gate_ok, &seen)
@@ -1484,6 +1525,73 @@ async fn sports_answer(
             .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
     }
     Some(response)
+}
+
+/// An opened title's request, when it is not one of My Library's (catalog_route.rs reads those).
+fn title_asked(parts: &hyper::http::request::Parts) -> Option<crate::title_open::Asked> {
+    let (path, query) = (parts.uri.path(), parts.uri.query());
+    if parts.method != hyper::Method::GET
+        // hapi cuts ranges itself.
+        || parts.headers.contains_key(header::RANGE)
+        || crate::catalog_route::Asked::read(path, query).is_some()
+    {
+        return None;
+    }
+    crate::title_open::Asked::read(path, query)
+}
+
+/// A title's files, seasons or episodes (title_open.rs). Err: why it is left to Node.
+async fn title_answer(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    titles: &Arc<crate::title_open::Titles>,
+    peer: IpAddr,
+    user: Option<i64>,
+    asked: &crate::title_open::Asked,
+) -> Result<Response<Body>, &'static str> {
+    let stamp = state.stamps.get().ok_or("no_stamp")?;
+    let settings = state.security.settings();
+    let origin = crate::catalog_route::origin(settings.text("publicBaseUrl"), &parts.headers)
+        .ok_or("odd_header")?;
+    let ctx = crate::title_open::Ctx {
+        origin,
+        secret: state.secret.get().ok_or("no_secret")?.clone(),
+        image_cache: settings.number("imageCacheGb") > 0.0,
+        title_words: stamp.title_words.clone().ok_or("no_stamp")?,
+        is_portal: stamp.is_portal.ok_or("no_stamp")?,
+    };
+    let door = Arc::new(crate::provider_door::Door(state.calls.clone()));
+    let outcome = titles
+        .answer(asked.clone(), ctx, door, state.calls.clone())
+        .await?;
+    // Read after the answer: it carries the versions as they are now.
+    let user = user.map(|id| id.to_string());
+    let stamp = state.stamps.get().map(|s| s.for_viewer(user.as_deref()));
+    let proto = parts
+        .headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    let request = crate::api::Asked {
+        method: &parts.method,
+        headers: &parts.headers,
+        secure: state.security.secure_request(&peer.to_string(), proto),
+    };
+    if outcome.status != StatusCode::OK {
+        return Ok(crate::api::answer(
+            &request,
+            stamp.as_ref(),
+            outcome.status,
+            outcome.json,
+        ));
+    }
+    let seconds = CACHED.iter().find(|(path, _)| *path == parts.uri.path());
+    let keep = crate::api::Keep::Seconds(seconds.map_or(60, |(_, n)| *n));
+    Ok(crate::api::cached(
+        &request,
+        stamp.as_ref(),
+        outcome.json,
+        keep,
+    ))
 }
 
 /// The link to a film or an episode (play_link.rs). Err: why it is left to Node.

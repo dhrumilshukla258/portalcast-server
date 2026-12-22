@@ -275,7 +275,7 @@ pub(crate) fn normalize_id(id: &str) -> Option<String> {
 }
 
 /// mediaInfo.ts qualityLabel.
-fn quality_label(width: f64, height: f64) -> &'static str {
+pub(crate) fn quality_label(width: f64, height: f64) -> &'static str {
     let h = height.max((width * 9.0 / 16.0 + 0.5).floor());
     match h {
         h if h >= 2000.0 => "2160p",

@@ -17,22 +17,21 @@
 //! `season_missing`), a language tag with a region ("pt-BR"), an episode file without an episode
 //! number, and stored values of a type or form Node would read another way.
 
-use crate::catalog_changed::cached_text;
-use crate::catalog_page::{Cell, ImageCtx, Kind, js_number, json_str, proxied_image_url, raw_str};
+use crate::catalog_page::{Cell, ImageCtx, Kind, json_str};
 use crate::catalog_search::{MIN_FUZZY_LEN, STOP_WORDS, is_year, normalize};
+use crate::episode_info::{
+    Season, apply_tmdb_episodes, plain_episode_names, stored_season, tmdb_id_of,
+};
 use crate::home_names;
 use crate::js_json::{JsObject, falsy, restringify};
 use crate::left_to_node::why;
 use crate::local_art::{marker, with_art_urls};
 use crate::settings::js_trim;
 use crate::time::parse_sequelize_date;
-use crate::title_clean::{compile, exact};
-use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::LazyLock;
 
 /// metaEnrichment.ts LOCAL_CATEGORY.
 pub(crate) const CATEGORY: &str = "local";
@@ -1245,137 +1244,6 @@ pub(crate) fn version_label(conn: &Connection, content_id: &str) -> Option<Optio
     Some(Some(label))
 }
 
-// ── episode names and TMDB's season (src/content/tmdbEpisodes.ts) ──────────────
-
-/// Pattern text from tmdbEpisodes.ts, all without case.
-fn pattern(js: &str) -> Regex {
-    compile(js, true)
-}
-
-static SXXEYY: LazyLock<Regex> = LazyLock::new(|| pattern(r"\bS\d{1,2}\s*E(\d{1,4})\b"));
-static LEADING_EPISODE: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"^\s*(?:episode|ep\.?|e)\s*(\d{1,4})\s*(?:[.:\-–—)]\s*)?"));
-static LEADING_NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s*(\d{1,4})\s*[.:\-–—)]\s+"));
-static SPACES: LazyLock<Regex> = LazyLock::new(|| pattern(r"\s+"));
-static LEADING_MARKS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[\-–—:.\s]+"));
-static ONLY_NUMBERS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[\d\s.\-–—:/]+$"));
-static GENERIC_EPISODE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:ep\.?|episode)\s*\d+$"));
-static SEASON_ONLY: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"^(?:season|s)\s*:?\s*\d{1,3}(?:\s*(?:[\-–—]|to)\s*(?:\d{1,3}|current))?$")
-});
-static SHOW_AND_SEASON: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
-        r"^.+?\s*[:\-–—|]\s*(?:season|s)\s*:?\s*\d{1,3}(?:\s*(?:[\-–—]|to)\s*(?:\d{1,3}|current))?$",
-    )
-});
-
-fn name_of(item: &JsObject) -> Option<String> {
-    let raw = [item.get("name"), item.get("title")]
-        .into_iter()
-        .flatten()
-        .find(|raw| !falsy(raw));
-    match raw {
-        None => Some(String::new()),
-        // The patterns' case folding differs from JavaScript's on two characters.
-        Some(raw) => raw_str(raw).filter(|name| exact(name)),
-    }
-}
-
-/// tmdbEpisodes.ts episodeNumberOf; 0 for none.
-fn episode_number_of(item: &JsObject, name: &str) -> Option<i64> {
-    for re in [&SXXEYY, &LEADING_EPISODE, &LEADING_NUMBER] {
-        if let Some(found) = re.captures(name) {
-            return found.get(1)?.as_str().parse().ok();
-        }
-    }
-    let number = item.get("episode_num").and_then(|n| n.parse().ok());
-    Some(number.filter(|n| *n > 0).unwrap_or(0))
-}
-
-fn stripped_title(name: &str) -> String {
-    let name = SXXEYY.replacen(name, 1, " ");
-    let name = LEADING_EPISODE.replacen(&name, 1, "");
-    let name = LEADING_NUMBER.replacen(&name, 1, "");
-    let name = SPACES.replace_all(&name, " ");
-    LEADING_MARKS.replacen(js_trim(&name), 1, "").into_owned()
-}
-
-fn is_placeholder(stripped: &str) -> bool {
-    stripped.is_empty()
-        || ONLY_NUMBERS.is_match(stripped)
-        || GENERIC_EPISODE.is_match(stripped)
-        || SEASON_ONLY.is_match(stripped)
-        || SHOW_AND_SEASON.is_match(stripped)
-}
-
-/// repeatedTitlesOf: titles on three or more episodes, in lower case.
-fn repeated_titles(items: &[JsObject]) -> Option<HashSet<String>> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for item in items {
-        let title = stripped_title(&name_of(item)?).to_lowercase();
-        if !title.is_empty() {
-            *counts.entry(title).or_default() += 1;
-        }
-    }
-    counts.retain(|_, n| *n >= 3);
-    Some(counts.into_keys().collect())
-}
-
-/// `out.name = name; if (item.title) out.title = out.name`.
-fn rename(item: &mut JsObject, name: &str) {
-    item.set("name", Some(json_str(name)));
-    if item.get("title").is_some_and(|t| !falsy(t)) {
-        item.set("title", Some(json_str(name)));
-    }
-}
-
-/// plainEpisodeNames: a show and season stamped on every episode becomes "Episode N".
-fn plain_episode_names(items: &mut [JsObject]) -> Option<()> {
-    let repeated = repeated_titles(items)?;
-    for item in items {
-        let name = name_of(item)?;
-        let n = episode_number_of(item, &name)?;
-        let stripped = stripped_title(&name);
-        if n != 0
-            && !stripped.is_empty()
-            && (SEASON_ONLY.is_match(&stripped)
-                || SHOW_AND_SEASON.is_match(&stripped)
-                || repeated.contains(&stripped.to_lowercase()))
-        {
-            rename(item, &format!("Episode {n}"));
-        }
-    }
-    Some(())
-}
-
-/// tmdbIdForSeries: the show's own TMDB id, else that of a version in its group.
-fn tmdb_id_of(conn: &Connection, series: &str) -> Option<Option<i64>> {
-    let own: Option<(Option<i64>, Option<String>)> = conn
-        .prepare_cached("SELECT tmdbId, groupKey FROM content_meta WHERE id = ?1")
-        .ok()?
-        .query_row([format!("series_{series}")], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional()
-        .ok()?;
-    let Some((tmdb, group)) = own else {
-        return Some(None);
-    };
-    if let Some(id) = tmdb.filter(|id| *id != 0) {
-        return Some(Some(id));
-    }
-    let Some(group) = group.filter(|g| !g.is_empty()) else {
-        return Some(None);
-    };
-    let other: Option<i64> = conn
-        .prepare_cached(
-            "SELECT tmdbId FROM content_meta WHERE groupKey = ?1 AND tmdbId IS NOT NULL LIMIT 1",
-        )
-        .ok()?
-        .query_row([group], |r| r.get(0))
-        .optional()
-        .ok()?;
-    Some(other.filter(|id| *id != 0))
-}
-
 /// tmdbEpisodes.ts withTmdbEpisodes for a season whose number is known.
 fn with_tmdb_episodes(
     conn: &Connection,
@@ -1394,74 +1262,10 @@ fn with_tmdb_episodes(
     let Some(tmdb) = tmdb_id_of(conn, series)? else {
         return Some(items);
     };
-    let Some(stored) = cached_text(conn, &format!("tmdb_tv_season_{tmdb}_{season}"))? else {
-        return why("season_missing");
-    };
-    let episodes = match serde_json::from_str(&stored) {
-        Ok(Value::Array(list)) => list,
-        Ok(Value::Object(_)) => return Some(items), // TMDB has none
-        _ => return why("season_missing"),
-    };
-    // A number given twice: the later one counts.
-    let mut by_number: HashMap<i64, &Value> = HashMap::new();
-    for e in &episodes {
-        by_number.insert(e.get("number")?.as_i64()?, e);
-    }
-    let repeated = repeated_titles(&items)?;
-    for item in &mut items {
-        let name = name_of(item)?;
-        let n = episode_number_of(item, &name)?;
-        let Some(e) = by_number.get(&n).filter(|_| n != 0) else {
-            continue;
-        };
-        let text = |key: &str| -> Option<Option<&str>> {
-            match e.get(key) {
-                None | Some(Value::Null) => Some(None),
-                Some(Value::String(s)) => Some(Some(s.as_str()).filter(|s| !s.is_empty())),
-                Some(_) => None,
-            }
-        };
-        if let Some(still) = text("still")?
-            && item.get("local_still").is_none()
-        {
-            let url = proxied_image_url(still, images)?;
-            item.set("screenshot_uri", Some(json_str(&url)));
-        }
-        let own = match item.get("description") {
-            None => String::new(),
-            Some(raw) => raw_str(raw)?,
-        };
-        if let Some(overview) = text("overview")?
-            && js_trim(&own).is_empty()
-        {
-            item.set("description", Some(json_str(overview)));
-        }
-        if let Some(tmdb_name) = text("name")? {
-            let stripped = stripped_title(&name);
-            if is_placeholder(&stripped) || repeated.contains(&stripped.to_lowercase()) {
-                let tmdb_name = js_trim(tmdb_name);
-                if !exact(tmdb_name) {
-                    return None;
-                }
-                let name = if GENERIC_EPISODE.is_match(tmdb_name) {
-                    format!("Episode {n}")
-                } else {
-                    format!("Episode {n}. {tmdb_name}")
-                };
-                rename(item, &name);
-            }
-        }
-        // `!(Number(item.time) > 0)`: a file's time is its minutes, or there is none.
-        let timed = item.get("time").is_some_and(|t| t != "\"0\"");
-        if !timed && let Some(runtime) = e.get("runtime").filter(|r| truthy(Some(*r))) {
-            let runtime = js_number(runtime.as_f64()?)?;
-            item.set("time", Some(json_str(&runtime)));
-        }
-        if let Some(aired) = text("airDate")?
-            && item.get("air_date").is_none()
-        {
-            item.set("air_date", Some(json_str(aired)));
-        }
+    match stored_season(conn, tmdb, season)? {
+        Season::Episodes(episodes) => apply_tmdb_episodes(&mut items, &episodes, images)?,
+        Season::None => {}
+        Season::Missing => return why("season_missing"),
     }
     Some(items)
 }

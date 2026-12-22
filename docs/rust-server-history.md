@@ -703,3 +703,15 @@ play_link.rs makes them; provider_door.rs is the one way Rust asks the provider,
 opening of titles will use it too. The generator asked Node's route and the door from the same start and
 compared what the stand-in portal was asked: the same requests in the same order. Recorded: 184
 requests, 30 left to Node (gen-play-link.ts).
+
+Stalker live, My Library and the Node memory step went to beta as 5da9756 (1652 rust-linux, 1649 linux).
+Play links, after an independent review: Node decides when the provider is too slow, and the log says why
+a link failed.
+
+## Opening a title (step 35, 2026-12-22)
+
+The rows Node kept for 24 h stay valid both ways. A title is removed only when the provider answered with
+a list that does not hold it (Node also removed it on an answer without a list, or on page 2). Recorded:
+246 whole answers over three kinds of provider (gen-title-open.ts); the replay fails when Rust asks the
+provider anything Node did not. Left to Node: a show whose name counts more seasons than the provider
+lists (`season_count`, about 1% of shows on a copy).
