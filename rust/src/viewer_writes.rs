@@ -40,6 +40,8 @@ const TURN: Duration = Duration::from_secs(5);
 const NODE_KNOWS: Duration = Duration::from_millis(300);
 /// viewers.ts MONTH_MS: the window "Popular on this server" counts.
 const MONTH_MS: i64 = 30 * 86_400_000;
+/// viewers.ts MAX_ALSO_WATCHED.
+const MAX_ALSO_WATCHED: usize = 2000;
 /// notInterested.ts MAX_HIDDEN.
 const MAX_HIDDEN: usize = 1000;
 /// user.ts ALLOWED_PREF_KEYS, in its order: new keys are stored in it.
@@ -322,6 +324,53 @@ fn row_of(conn: &Connection, who: &Who, media: &str) -> Option<Option<ProgressRo
     }
 }
 
+/// The texts of a list; none for anything else.
+fn texts(list: Option<&Value>) -> Vec<String> {
+    let list = list.and_then(Value::as_array).into_iter().flatten();
+    list.filter_map(|v| v.as_str().map(String::from)).collect()
+}
+
+/// viewers.ts keepMarks: a "watched" mark outlives a save from an app that does not know of it. A
+/// row that was completed, or said `watched`, says so while it is in progress again, and the
+/// episodes a show's row names in `alsoWatched` stay. Only removing the row takes them away.
+fn keep_marks(before: &ProgressRow, completed: bool, meta: String) -> Option<String> {
+    if !meta.starts_with('{') {
+        return Some(meta);
+    }
+    let in_progress = ProgressRow {
+        completed: false,
+        ..before.clone()
+    };
+    // Asked only to leave a stored text to Node that JavaScript may read differently.
+    in_progress.is_watched()?;
+    let had: Option<Value> = before
+        .meta
+        .as_deref()
+        .and_then(|m| serde_json::from_str(m).ok());
+    let had = |key: &str| had.as_ref().and_then(|m| m.get(key));
+    let watched = !completed && (before.completed || had("watched") == Some(&Value::Bool(true)));
+    let mut also = texts(had("alsoWatched"));
+    if !watched && also.is_empty() {
+        return Some(meta);
+    }
+    let mut fields = JsObject::from_js(&meta)?;
+    if watched {
+        fields.set("watched", Some("true".into()));
+    }
+    if !also.is_empty() {
+        let new: Option<Value> = match fields.get("alsoWatched") {
+            Some(list) => Some(serde_json::from_str(list).ok()?),
+            None => None,
+        };
+        also.extend(texts(new.as_ref()));
+        let mut seen = HashSet::new();
+        also.retain(|id| seen.insert(id.clone()));
+        also.truncate(MAX_ALSO_WATCHED);
+        fields.set("alsoWatched", Some(serde_json::to_string(&also).ok()?));
+    }
+    Some(fields.to_json())
+}
+
 /// viewers.ts saveProgress. `createdAt` stays that of the first save.
 fn save_row(
     conn: &Connection,
@@ -333,6 +382,10 @@ fn save_row(
     written: &mut Written,
 ) -> Option<()> {
     let before = row_of(conn, who, media)?;
+    let meta = match (&before, meta) {
+        (Some(before), Some(meta)) => Some(keep_marks(before, completed, meta)?),
+        (_, meta) => meta,
+    };
     let after = ProgressRow {
         media_id: media.to_string(),
         progress: Some(progress),

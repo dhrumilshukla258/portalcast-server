@@ -17,6 +17,7 @@
 // Rows are kept as Sequelize gives them (toJSON(): completed a boolean, dates as Date, meta as
 // the column returns it), so the routes answer exactly as before.
 
+import { Transaction } from "sequelize";
 import { UserProgress } from "@/models/UserProgress";
 import { logger } from "@/infra/logger";
 import { sealCmd, isUpstreamLink } from "@/infra/sealedCmd";
@@ -69,8 +70,8 @@ const clone = (r: ProgressRow): ProgressRow => ({
 });
 
 /** Table rows as the store holds them. */
-const stored = async (where?: Record<string, unknown>): Promise<ProgressRow[]> =>
-  (await UserProgress.findAll(where ? { where } : {})).map((r) => r.toJSON() as ProgressRow);
+const stored = async (where?: Record<string, unknown>, transaction?: Transaction): Promise<ProgressRow[]> =>
+  (await UserProgress.findAll({ ...(where ? { where } : {}), transaction })).map((r) => r.toJSON() as ProgressRow);
 
 let loadsStarted = 0;
 let loadShown = 0;
@@ -206,15 +207,36 @@ function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+const MAX_ALSO_WATCHED = 2000;
+const texts = (list: unknown): string[] => (Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []);
+
+/**
+ * A "watched" mark outlives a save from an app that does not know of it: a row that was completed,
+ * or said `watched`, says so while it is in progress again, and the episodes a show's row names in
+ * `alsoWatched` stay. Only removing the row takes them away. (Rust: viewer_writes.rs keep_marks.)
+ */
+function keepMarks(before: ProgressRow | undefined, completed: boolean, meta: any): any {
+  if (!before || !meta || typeof meta !== "object" || Array.isArray(meta)) return meta;
+  const had = metaOf(before);
+  const kept = { ...meta };
+  if (!completed && (before.completed || had?.watched === true)) kept.watched = true;
+  const also = texts(had?.alsoWatched);
+  if (also.length) kept.alsoWatched = [...new Set([...also, ...texts(meta.alsoWatched)])].slice(0, MAX_ALSO_WATCHED);
+  return kept;
+}
+
 /** Saves a position (the PUT /api/user/progress write), then puts the stored row in memory. */
 export async function saveProgress(userId: number | undefined, profileId: number | undefined, mediaId: string, progress: number, completed: boolean, meta: any): Promise<void> {
   if (!behindFrontDoor) await viewersReady();
   const key = viewerKey(userId, profileId);
   const where = { userId: userId!, profileId: profileId!, mediaId };
   await serial(`${key}|${mediaId}`, async () => {
-    const before = behindFrontDoor ? (await stored(where))[0] : viewers.get(key)?.get(mediaId);
-    await UserProgress.upsert({ ...where, progress, completed, meta });
-    const [after] = await stored(where);
+    // One transaction, begun as a writer: Rust may write the same row between the read and the write.
+    const [before, after] = await UserProgress.sequelize!.transaction({ type: Transaction.TYPES.IMMEDIATE }, async (transaction) => {
+      const [was] = await stored(where, transaction);
+      await UserProgress.upsert({ ...where, progress, completed, meta: keepMarks(was, completed, meta) }, { transaction });
+      return [was, (await stored(where, transaction))[0]];
+    });
     if (!behindFrontDoor) {
       let v = viewers.get(key);
       if (!v) viewers.set(key, (v = new Map()));
