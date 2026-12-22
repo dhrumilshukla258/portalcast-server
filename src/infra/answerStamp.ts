@@ -8,6 +8,7 @@ import { iptvHealth } from "@/services/portalHealth";
 import { catalogAnswerVersion, homeAnswerParts, homeAnswerVersion, homeStampParts, type HomeStampParts } from "@/infra/answerVersion";
 import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
+import { upstreamFacts } from "@/infra/upstreamGuard";
 import { initialConfig, isPortal } from "@/config/server";
 import { channelStampState, refreshChannelLogos } from "@/content/channels";
 import { currentTitleWordEdits, type TitleWordEdits } from "@/content/titleClean";
@@ -31,6 +32,8 @@ export interface AnswerStamp {
   liveChannels: string[];
   /** This side's part of the Home versions, for the front door to add its own to (infra/answerVersion.ts). */
   homeParts: HomeStampParts | null;
+  /** Where images are fetched from (infra/upstreamGuard.ts). */
+  upstream: ReturnType<typeof upstreamFacts>;
 }
 
 /** The stamp now, as httpCaching.ts computes it. */
@@ -38,7 +41,7 @@ export async function currentAnswerStamp(): Promise<AnswerStamp> {
   const catalogVersion = await catalogAnswerVersion().catch(() => null);
   const homeVersion = catalogVersion ? await homeAnswerVersion(catalogVersion, undefined).catch(() => null) : null;
   const viewers = catalogVersion && homeVersion ? await homeAnswerParts(catalogVersion).catch(() => null) : null;
-  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal(), channelGroups: initialConfig.groups ?? [], titleWords: currentTitleWordEdits(), ...channelStampState(), homeParts: await homeStampParts().catch(() => null) };
+  return { iptv: iptvHealth().iptv, catalogVersion, homeVersion, viewers, isPortal: isPortal(), channelGroups: initialConfig.groups ?? [], titleWords: currentTitleWordEdits(), ...channelStampState(), homeParts: await homeStampParts().catch(() => null), upstream: upstreamFacts() };
 }
 
 let sent = "";

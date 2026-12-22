@@ -595,3 +595,16 @@ token until Rust has confirmed it. A failed message is sent again, and an older 
 first message) leaves everything in Node. Recorded: 115 ordered steps and 4 ban cases
 (gen-stream-tokens.ts), run once with the tokens in Node and once owned elsewhere, same results.
 Measured in Node: 570 bytes per channel token (50,000 = 28.5 MB); Rust is estimated at 13-26 MB.
+
+Stream links: kiln 1524 (linux) and 1525 (rust-linux) passed after 1523 failed on a test that could
+take its own waiting connection for a server (ports now below the outgoing range). An independent review
+found five points, fixed before beta: links read by the kept-subtitle report, refused requests counting
+as a use, the header limit with long addresses, oversized reports, and links reused across networks.
+
+## Pictures in Rust (step 27, 2026-12-22)
+
+The image routes are answered from the shared cache folder or fetched over connections whose address is
+checked when connecting (upstream.rs). Node sends the provider's host, never a path or an account
+(`upstream` in the answer stamp), and gets the counts back every 10 s (`/__front/outbound`). Limits:
+64 MB of images in memory, 24 downloads of up to 1 MB at once plus 2 large ones, 64 connections.
+Recorded: 226 requests through Node's routes, 148 address spellings, 288 host decisions (gen-images.ts).

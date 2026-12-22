@@ -51,6 +51,28 @@ export function providerAddress(): URL | null {
   }
 }
 
+const placeOf = (url: URL | null) => url && { host: hostKey(url.hostname), port: Number(url.port || (url.protocol === "https:" ? 443 : 80)) };
+
+/** What the front door fetches images by (rust/src/upstream.rs Facts): never a path or an account. */
+export function upstreamFacts() {
+  let guide: URL | null = null;
+  try { if (initialConfig.providerType === "m3u" && initialConfig.xmltvUrl) guide = new URL(initialConfig.xmltvUrl); } catch { /* none */ }
+  return {
+    // The port stays even when it is the usual one: names in the image cache are made from this text.
+    base: `${initialConfig.https ? "https" : "http"}://${initialConfig.hostname}:${initialConfig.port}`,
+    provider: placeOf(providerAddress()),
+    guide: placeOf(guide),
+    direct: directOutbound(),
+  };
+}
+
+/** Whether this server connects straight out with the usual certificates; else Node fetches the images. */
+function directOutbound(): boolean {
+  const set = (name: string) => Boolean(process.env[name]);
+  return !["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].some((n) => set(n) || set(n.toLowerCase()))
+    && !set("NODE_USE_ENV_PROXY") && !set("NODE_EXTRA_CA_CERTS") && process.env.NODE_TLS_REJECT_UNAUTHORIZED !== "0";
+}
+
 /** A host name as compared: lower case, no brackets, no trailing dot. */
 export const hostKey = (host: string) => host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
 

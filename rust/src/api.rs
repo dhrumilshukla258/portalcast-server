@@ -45,6 +45,9 @@ pub struct Stamp {
     pub home_parts: Option<crate::home_version::HomeParts>,
     /// The channels isLiveChannel says are live now; None from a Node that does not send it.
     pub live_channels: Option<Vec<String>>,
+    /// The provider's address as images are fetched from it (upstream.rs); None from a Node that
+    /// does not send it: images stay with Node.
+    pub upstream: Option<std::sync::Arc<crate::upstream::Facts>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -96,6 +99,10 @@ impl Stamp {
                         .map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
                         .collect()
                 }),
+            upstream: value
+                .get("upstream")
+                .and_then(crate::upstream::Facts::from_json)
+                .map(std::sync::Arc::new),
             home_parts: value
                 .get("homeParts")
                 .and_then(crate::home_version::HomeParts::from_json),
@@ -140,6 +147,31 @@ impl Stamps {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()?;
+        self.count_own(&mut stamp);
+        Some(stamp)
+    }
+
+    /// `get` with only what every answer carries and `upstream`: images are asked for by the
+    /// hundred, and the rest (logos, channels, title words) is large.
+    pub fn envelope(&self) -> Option<Stamp> {
+        let held = self.stamp.read().unwrap_or_else(|e| e.into_inner());
+        let from = held.as_ref()?;
+        let mut stamp = Stamp {
+            iptv: from.iptv.clone(),
+            catalog_version: from.catalog_version.clone(),
+            home_version: from.home_version.clone(),
+            viewers: from.viewers.clone(),
+            home_parts: from.home_parts.clone(),
+            upstream: from.upstream.clone(),
+            ..Stamp::default()
+        };
+        drop(held);
+        self.count_own(&mut stamp);
+        Some(stamp)
+    }
+
+    /// The Home versions with this side's writes.
+    fn count_own(&self, stamp: &mut Stamp) {
         if let (Some(catalog), Some(_), Some(parts)) = (
             &stamp.catalog_version,
             &stamp.home_version,
@@ -149,7 +181,6 @@ impl Stamps {
             stamp.home_version = Some(everyone);
             stamp.viewers = viewers;
         }
-        Some(stamp)
     }
 }
 

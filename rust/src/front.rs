@@ -99,6 +99,8 @@ struct State {
     /// The links streams are played through (stream_tokens.rs).
     tokens: Arc<crate::stream_tokens::StreamTokens>,
     calls: NodeCalls,
+    /// Posters, logos and other pictures (image_relay.rs).
+    images: Arc<crate::image_relay::Images>,
 }
 
 /// Where Node and the control socket listen.
@@ -128,7 +130,7 @@ pub fn run() -> ExitCode {
         .min(4);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
-        .max_blocking_threads(8)
+        .max_blocking_threads(32)
         .enable_all()
         .build();
     match runtime {
@@ -215,6 +217,8 @@ async fn serve() -> ExitCode {
     tell_node(calls.clone(), &stamps);
     let writer =
         crate::viewer_writes::Writer::new(crate::db::database_path(), stamps.counters.clone());
+    let images = crate::image_relay::Images::new(Arc::default(), IMAGES_IN_MEMORY);
+    tell_outbound(calls.clone(), images.clone());
     let state = Arc::new(State {
         upstream,
         token: token_value,
@@ -234,6 +238,7 @@ async fn serve() -> ExitCode {
         sports,
         tokens: tokens.clone(),
         calls,
+        images,
     });
     tokio::spawn(async move {
         loop {
@@ -468,6 +473,23 @@ impl crate::sports::Wanted for NodeCalls {
         let calls = self.clone();
         tokio::spawn(async move { calls.wanted(&slugs).await });
     }
+}
+
+/// The images kept in memory and being sent, together.
+const IMAGES_IN_MEMORY: usize = 64 * 1024 * 1024;
+
+/// What the images asked of the provider and TMDB, for Node's counts and its portal check
+/// (services/outboundTraffic.ts).
+fn tell_outbound(calls: NodeCalls, images: Arc<crate::image_relay::Images>) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            if let Some(message) = images.outbound() {
+                let limit = Duration::from_secs(5);
+                let _ = calls.call("/__front/outbound", message, limit).await;
+            }
+        }
+    });
 }
 
 /// Tells Node what was written here for viewers, until it answers (home_version.rs).
@@ -884,6 +906,26 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         }
         state.counts.left("sports", "odd_value");
     }
+    let image = crate::image_relay::Asked::read(&parts.method, parts.uri.path(), parts.uri.query())
+        .filter(|_| gate == Gate::Pass && matches!(access, Some(Decision::Open)));
+    if let (Some(asked), Some(seen)) = (image, &seen) {
+        let started = std::time::Instant::now();
+        match image_answer(&parts, state, peer, seen, &asked).await {
+            Ok(response) => {
+                let took = started.elapsed().as_millis();
+                state.access_log.line(format!(
+                    "{peer}: {} {}{} --> {} ({took} ms)",
+                    parts.method,
+                    parts.uri.path(),
+                    logged_query(parts.uri.query()),
+                    response.status().as_u16(),
+                ));
+                state.counts.answered("images", took);
+                return response;
+            }
+            Err(reason) => state.counts.left("images", reason),
+        }
+    }
     let guide = crate::guide::Asked::read(&parts.method, parts.uri.path(), parts.uri.query())
         .filter(|_| matches!(access, Some(Decision::Allowed { .. })));
     if let (Some(asked), Some(user)) = (guide, signed_in_as) {
@@ -1024,6 +1066,58 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         parts.headers.remove(&HOME_VERSION);
     }
     Response::from_parts(parts, incoming.map_err(BoxError::from).boxed_unsync())
+}
+
+/// A picture, from the cache or fetched (image_relay.rs). Err: why it is left to Node.
+async fn image_answer(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    peer: IpAddr,
+    seen: &Seen,
+    asked: &crate::image_relay::Asked,
+) -> Result<Response<Body>, &'static str> {
+    let stamp = state.stamps.envelope().ok_or("no_stamp")?;
+    let facts = stamp.upstream.clone().ok_or("no_stamp")?;
+    let secret = state.secret.get().ok_or("no_secret")?;
+    // Pictures are open to everyone; a signed-in caller's answer carries their Home version.
+    let user = parts
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|a| secret.check_bearer(Some(a), crate::time::now_ms() / 1000))
+        .and_then(|user| user.get("userId")?.as_i64());
+    let stamp = stamp.for_viewer(user.map(|id| id.to_string()).as_deref());
+    let settings = state.security.settings();
+    let database = crate::db::database_path();
+    let proto = parts
+        .headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    let ctx = crate::image_relay::Ctx {
+        request: crate::api::Asked {
+            method: &parts.method,
+            headers: &parts.headers,
+            secure: state.security.secure_request(&peer.to_string(), proto),
+        },
+        stamp: Some(&stamp),
+        facts,
+        secret,
+        cache_on: settings.number("imageCacheGb") > 0.0,
+        folder: settings.text("imageCacheFolder"),
+        database: &database,
+    };
+    let answered = state.images.answer(asked, &ctx).await?;
+    if let Some((kind, detail)) = answered.event {
+        state.security.record(crate::security::Event {
+            kind: kind.into(),
+            ip: seen.ip.clone(),
+            user_id: None,
+            path: Some(seen.path.clone()),
+            detail: Some(detail.into()),
+            user_agent: seen.agent.clone(),
+        });
+    }
+    Ok(answered.response)
 }
 
 /// What a Sports request asks.

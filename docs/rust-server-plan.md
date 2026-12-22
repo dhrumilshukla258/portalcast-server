@@ -202,6 +202,7 @@ true now; update it in place and add the step to the history.
 | The TV guide: read once when it changes, packed (21-24 MB estimated for 550k programmes), windows of the current hour kept compressed | guide.rs |
 | Sports: games matched to channels over the guide, the leagues list; Node fetches the league files and sends them (`POST /sports/leagues`) | sports.rs, sports_match.rs, sports_leagues.rs (Node: src/infra/sportsOnline.ts) |
 | Stream links: who holds them. Node still makes them and serves the streams; each goes to Rust at once (`POST /tokens/put`), Rust resolves it and tells Node in `x-portalcast-stream`. `RUST_LEAVE=tokens` keeps them in Node | stream_tokens.rs, stream_events.rs (reports, used once the relays move) (Node: src/infra/streamTokenOwner.ts) |
+| Pictures: TMDB images, portal images and the signed image proxy, with the disk cache shared with Node (Node evicts). Installs with an outbound proxy or own certificates: Node | image_relay.rs, image_cache.rs, sniff_image.rs, upstream.rs (checked connections, also for the later video relays), private_address.rs (Node: src/infra/upstreamGuard.ts upstreamFacts) |
 | Counting: per route, how often Rust answered and how fast, and why it left the rest to Node; one `routes` log line an hour | left_to_node.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 

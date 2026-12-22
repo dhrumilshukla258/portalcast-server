@@ -56,6 +56,15 @@ export function noteOutboundResult(url: string, answered: boolean): void {
   else portalLastFailure = Date.now();
 }
 
+/** What the front door asked upstream itself: counts per kind, and when the portal last answered it. */
+export function addFrontOutbound(message: any): void {
+  for (const [kind, n] of Object.entries(message?.counts ?? {})) {
+    if (Number.isSafeInteger(n) && (n as number) > 0) counts.set(kind, (counts.get(kind) ?? 0) + (n as number));
+  }
+  const at = message?.portalAnsweredAt;
+  if (Number.isSafeInteger(at)) portalLastAnswer = Math.max(portalLastAnswer, Math.min(at, Date.now()));
+}
+
 export function portalContact(): { lastAnswer: number; lastFailure: number } {
   return { lastAnswer: portalLastAnswer, lastFailure: portalLastFailure };
 }

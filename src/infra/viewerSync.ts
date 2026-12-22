@@ -18,6 +18,7 @@ import type { Server } from "@hapi/hapi";
 import { behindFrontDoor, isFrontToken } from "@/infra/frontDoor";
 import { addFrontCounts } from "@/content/viewers";
 import { addFrontHidden } from "@/content/notInterested";
+import { addFrontOutbound } from "@/services/outboundTraffic";
 import { User } from "@/models/User";
 import { socketService } from "@/services/SocketService";
 
@@ -25,6 +26,17 @@ const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as nu
 
 export function registerViewerSync(server: Server): void {
   if (!behindFrontDoor) return;
+  server.route({
+    method: "POST",
+    path: "/__front/outbound",
+    handler: (request, h) => {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      addFrontOutbound(request.payload);
+      return { ok: true };
+    },
+  });
   // The leagues the front door is answering Sports for (infra/sportsOnline.ts).
   server.route({
     method: "POST",

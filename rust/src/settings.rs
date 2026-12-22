@@ -100,6 +100,14 @@ fn defs() -> [Def; 18] {
         },
         flag("jellyfinAdmins", false),
         number("imageCacheGb", None, 200.0),
+        text("imageCacheFolder", None),
+        Def {
+            key: "homeNetworkStreams",
+            env: Some("HOME_NETWORK_STREAMS"),
+            kind: Kind::Bool,
+            default: Value::Bool(true),
+            env_wins: false,
+        },
         Def {
             key: "seriesFlag",
             env: Some("SERIES_FLAG"),
