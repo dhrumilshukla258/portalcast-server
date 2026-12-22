@@ -442,3 +442,5 @@ characters, and searches while the local library has titles of that kind (Node l
 
 Recorded: gen-catalog-search.ts (positions for each query), gen-version-label.ts (2,400 labels),
 and whole search answers in gen-catalog-route.ts.
+kiln job 1353 (rust-linux: 13.4 s, 87 MB written) passed. The image of b67bfff built and passed its
+smoke test on GitHub, so sqlite3 installs with tar 8 and node-gyp 13.

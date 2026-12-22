@@ -172,7 +172,7 @@ thousands of viewers. Requests never compute similarity:
   - Each phase's beta on the NAS and TV, as today.
 
 
-## Where it stands (2026-12-14)
+## Where it stands (2026-12-22)
 
 How each step was done and checked: `rust-server-history.md`. This section only says what is
 true now; update it in place and add the step to the history.
