@@ -694,7 +694,7 @@ impl Search {
         None
     }
 
-    async fn from_open_subtitles(&self, file: u64, with: &With) -> Fetched {
+    async fn open_subtitles_file(&self, file: u64, with: &With) -> Fetched {
         let Some(key) = with.key.as_deref() else {
             return Fetched::NoLink;
         };
@@ -782,7 +782,7 @@ impl Search {
     }
 
     /// downloadSubdlText.
-    async fn from_subdl(&self, path: &str, key: Option<&str>) -> Fetched {
+    async fn subdl_file(&self, path: &str, key: Option<&str>) -> Fetched {
         let Some(key) = key else {
             return Fetched::Nothing;
         };
@@ -866,7 +866,7 @@ impl Search {
     }
 
     /// downloadGestdownText.
-    async fn from_gestdown(&self, id: &str) -> Fetched {
+    async fn gestdown_file(&self, id: &str) -> Fetched {
         let url = format!("{GESTDOWN}/subtitles/download/{id}");
         let ask = SiteAsk {
             limit: DOWNLOAD_LIMIT,
@@ -982,7 +982,7 @@ impl Search {
     }
 
     /// jellyfinSubtitleText.
-    async fn from_jellyfin(&self, id: &str, config: &Config) -> Fetched {
+    async fn jellyfin_file(&self, id: &str, config: &Config) -> Fetched {
         let path = format!("/Providers/Subtitles/Subtitles/{}", component(id));
         let text = self.jellyfin_text(config, &path, JELLYFIN_FILE_LIMIT, FILE_MAX);
         let text = text.await;
@@ -992,10 +992,10 @@ impl Search {
     /// A subtitle's file from where its id says it is.
     pub async fn download(&self, id: Id<'_>, with: &With) -> Fetched {
         match id {
-            Id::OpenSubtitles(file) => self.from_open_subtitles(file, with).await,
-            Id::Subdl(path) => self.from_subdl(path, with.key.as_deref()).await,
-            Id::Gestdown(id) => self.from_gestdown(id).await,
-            Id::Jellyfin(id) => self.from_jellyfin(id, &with.config).await,
+            Id::OpenSubtitles(file) => self.open_subtitles_file(file, with).await,
+            Id::Subdl(path) => self.subdl_file(path, with.key.as_deref()).await,
+            Id::Gestdown(id) => self.gestdown_file(id).await,
+            Id::Jellyfin(id) => self.jellyfin_file(id, &with.config).await,
         }
     }
 }

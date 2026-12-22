@@ -394,7 +394,7 @@ impl Served {
 
     async fn read(&self, range: Option<HeaderValue>) -> Option<Sent> {
         match &self.source {
-            Source::Provider(remote) => self.from_provider(remote, range).await,
+            Source::Provider(remote) => self.read_provider(remote, range).await,
             Source::Library {
                 library,
                 place,
@@ -432,7 +432,7 @@ impl Served {
         is_there.then_some(body)
     }
 
-    async fn from_provider(&self, remote: &Remote, range: Option<HeaderValue>) -> Option<Sent> {
+    async fn read_provider(&self, remote: &Remote, range: Option<HeaderValue>) -> Option<Sent> {
         let from = locked(&self.end).clone();
         let from = from.unwrap_or_else(|| remote.url.clone());
         let (got, end) = match self.provider.follow(remote, from, range.as_ref()).await {
