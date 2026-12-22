@@ -751,6 +751,13 @@ impl Keeper {
         self.inside().counted.version()
     }
 
+    /// The usable file: where Node reads it too.
+    pub fn file(&self) -> Option<String> {
+        let inside = self.inside();
+        let kept = inside.kept.as_ref();
+        kept.map(|kept| kept.path.to_string_lossy().into_owned())
+    }
+
     /// Looks every 5 s and does what is due, for good.
     pub async fn run(self) {
         let mode = if self.is_live() { "live" } else { "shadow" };

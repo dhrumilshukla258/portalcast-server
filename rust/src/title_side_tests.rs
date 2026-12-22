@@ -1,0 +1,288 @@
+//! Who runs when, what Node asks and is told, and the end. The work itself is tested where it is; both programs
+//! together in rust/tests/both/titles.test.mjs. No question leads out: there is no TMDB key, and the provider's
+//! wire is off here.
+
+use super::*;
+use crate::settings::Settings;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+type Told = Arc<Mutex<Vec<(String, Value)>>>;
+
+struct World {
+    folder: PathBuf,
+    titles: Arc<TitleSide>,
+    told: Told,
+    /// Node does not answer as long as this is above 0.
+    deaf: Arc<AtomicUsize>,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn stamp() -> crate::api::Stamp {
+    let stamp = json!({
+        "iptv": "online", "titleWords": null, "contextPath": "stalker_portal", "channelLogos": {}, "liveChannels": [],
+    });
+    crate::api::Stamp::from_json(&stamp).unwrap()
+}
+
+impl World {
+    async fn new(has_version: bool) -> World {
+        let name = format!("pc-title-side-{}", crate::auth::random_uuid());
+        let folder = crate::db::test_folder().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let database = folder.join("database.db");
+        let c = crate::db::for_tests(&database);
+        c.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+        c.execute_batch(include_str!("../schema/schema.sql"))
+            .unwrap();
+        c.execute_batch(
+            "INSERT INTO config_profiles (id, name, config, isActive, isEnabled, createdAt, updatedAt) VALUES
+                 (1, 'one', '{\"providerType\":\"xtream\",\"hostname\":\"tv.invalid\",\"port\":8080,\"username\":\"ann\",\"password\":\"word\"}', 1, 1, '', '');
+             INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES ('profile_id_slots', '{\"1\":0}', '', '');
+             INSERT INTO content_meta (id, type, name, groupKey, portalCategoryId, isRepresentative, createdAt, updatedAt) VALUES
+                 ('movie_5', 'movie', 'Glass Orchard', 'movie:glass orchard:', '10', 1, '', '');
+             INSERT INTO user_progress (userId, profileId, mediaId, progress, createdAt, updatedAt) VALUES (1, 1, 'movie_5', 0.5, '', '');
+             INSERT INTO media_files (id, size, createdAt, updatedAt) VALUES (3, 1000, '', '');",
+        )
+        .unwrap();
+        if has_version {
+            let on = "INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES ('setting:catalogSnapshot', '{\"v\":true}', '', '')";
+            c.execute(on, []).unwrap();
+        }
+        let settings = Settings::load(&c, None).unwrap();
+        let security = Arc::new(Security::new(settings));
+        let asks = Asks {
+            accounts: true,
+            playlists: true,
+        };
+        let side = Side::new(database.clone(), [7; 32], security.clone(), asks);
+        side.switch(false, json!({}), true).await.unwrap();
+        let stamps: Arc<crate::api::Stamps> = Arc::default();
+        stamps.set(stamp());
+        let (told, deaf) = (Told::default(), Arc::<AtomicUsize>::default());
+        let (notes, is_deaf) = (told.clone(), deaf.clone());
+        let node: Call = Arc::new(move |path, message| {
+            let hears = is_deaf.load(Ordering::SeqCst) == 0;
+            if hears {
+                locked(&notes).push((path.to_string(), message));
+            } else {
+                is_deaf.fetch_sub(1, Ordering::SeqCst);
+            }
+            Box::pin(async move {
+                let heard = hears.then(|| json!({ "ok": true }));
+                heard.ok_or_else(|| "no answer in time".to_string())
+            })
+        });
+        let titles = TitleSide::new(Given {
+            catalog: Arc::new(Catalog::new(database.clone())),
+            database,
+            security,
+            secret: Secret::from_value(&crate::auth::random_uuid()),
+            stamps,
+            side,
+            node,
+            is_streaming: Arc::new(|| false),
+        });
+        World {
+            folder,
+            titles: titles.unwrap(),
+            told,
+            deaf,
+        }
+    }
+
+    fn conn(&self) -> Connection {
+        crate::db::for_tests(self.folder.join("database.db"))
+    }
+
+    fn count(&self, sql: &str) -> i64 {
+        self.conn().query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    async fn ask(&self, path: &str, message: Value) -> Result<Value, String> {
+        let said = self.titles.answer(path, &message).await.unwrap()?;
+        let said: Value = serde_json::from_str(&said).unwrap();
+        Ok(said["ok"].clone())
+    }
+
+    fn told(&self) -> Vec<Value> {
+        let told = std::mem::take(&mut *locked(&self.told));
+        told.into_iter().map(|(_, message)| message).collect()
+    }
+}
+
+#[tokio::test]
+async fn a_title_that_is_gone_keeps_what_viewers_have() {
+    let world = World::new(false).await;
+    let message = json!({ "id": "movie_5", "category": "10", "slot": 1 });
+    assert_eq!(world.ask("/titles/hide", message).await, Ok(json!(false)));
+    let gone = "SELECT COUNT(*) FROM content_meta";
+    assert_eq!(world.count(gone), 1, "another profile's");
+    let node = world.titles.for_lists();
+    let message = json!({ "id": "movie_5", "category": "10", "slot": 0 });
+    let said = node("/__front/list-gone", message).await;
+    assert_eq!(said, Ok(json!({ "ok": true })));
+    assert_eq!(world.count(gone), 0);
+    assert_eq!(world.count("SELECT COUNT(*) FROM user_progress"), 1);
+    let noted = "SELECT COUNT(*) FROM system_config WHERE key = 'hidden_titles'";
+    assert_eq!(world.count(noted), 1);
+    // Not Node's to answer; what is not about titles is.
+    assert!(world.told().is_empty());
+    node("/__front/lists-changed", json!({})).await.unwrap();
+    assert_eq!(world.told(), [json!({})]);
+}
+
+#[tokio::test]
+async fn nodes_questions() {
+    let world = World::new(false).await;
+    let of = |season: &str| format!("{SEASONS}{season}");
+    let season = json!({ "key": of("7_2"), "value": { "_none": true } });
+    assert_eq!(world.ask("/titles/season", season).await, Ok(json!(true)));
+    for bad in [
+        json!({ "key": "vod_streams_1", "value": [] }),
+        json!({ "key": of("7_x"), "value": [] }),
+        json!({ "key": of("7_2") }),
+    ] {
+        assert!(world.ask("/titles/season", bad).await.is_err());
+    }
+    let frames = |size: i64| json!({ "file": 3, "size": size, "times": [0, 4.5] });
+    assert_eq!(
+        world.ask("/titles/keyframes", frames(999)).await,
+        Ok(json!(false)),
+        "another file"
+    );
+    assert_eq!(
+        world.ask("/titles/keyframes", frames(1000)).await,
+        Ok(json!(true))
+    );
+    let stored = "SELECT COUNT(*) FROM media_files WHERE keyframes = '[0,4.5]'";
+    assert_eq!(world.count(stored), 1);
+    assert_eq!(
+        world.ask("/titles/person", json!({ "id": 9 })).await,
+        Ok(Value::Null)
+    );
+    list_store::write(&world.conn(), "vod_streams_1", "[]", now_ms()).unwrap();
+    let all = json!({ "prefix": "" });
+    assert_eq!(world.ask("/titles/clear", all).await, Ok(json!(1)));
+    assert_eq!(world.count("SELECT COUNT(*) FROM xtream_cache"), 1);
+    assert!(
+        world
+            .titles
+            .answer("/titles/other", &json!({}))
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn node_hears_of_the_version_until_it_has_heard() {
+    let world = World::new(true).await;
+    let keeper = world.titles.keeper().unwrap();
+    keeper.look().await;
+    world.deaf.store(1, Ordering::SeqCst);
+    world.titles.changed().await;
+    assert!(world.told().is_empty());
+    world.titles.tell().await.unwrap();
+    let told = world.told();
+    assert_eq!(
+        (told.len(), &told[0]["titles"], &told[0]["count"]),
+        (1, &json!(true), &json!(2))
+    );
+    assert_eq!(told[0]["kept"], json!(true));
+    // Nothing new is not said.
+    world.titles.tell().await.unwrap();
+    assert!(world.told().is_empty());
+    // What Node saw: only the version is news.
+    let note = json!({ "what": "override" });
+    assert_eq!(world.ask("/titles/note", note).await, Ok(json!(true)));
+    assert!(world.told().iter().all(|told| told["titles"] == false));
+}
+
+#[tokio::test]
+async fn without_the_setting_there_is_no_version() {
+    let world = World::new(false).await;
+    assert!(!world.titles.has_keeper());
+    world.titles.changed().await;
+    let told = world.told();
+    assert_eq!(
+        (&told[0]["kept"], &told[0]["version"]),
+        (&json!(false), &Value::Null)
+    );
+}
+
+#[tokio::test]
+async fn one_pass_at_a_time_and_the_matching_after_it() {
+    let world = World::new(false).await;
+    let turn = world.titles.turn.lock().await;
+    let said = world.titles.imdb_or_later("imdb-verify").await.unwrap();
+    assert!(said.unwrap().starts_with("follows"));
+    world.titles.want_pass(false);
+    world.titles.want_pass(true);
+    {
+        let wanted = locked(&world.titles.wanted);
+        assert!(wanted.is_on && wanted.pass && wanted.backdrops);
+        assert!(wanted.imdb.contains("imdb-verify"));
+    }
+    drop(turn);
+    let waits = async {
+        while locked(&world.titles.wanted).is_on {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), waits)
+        .await
+        .unwrap();
+    let steps = "SELECT COUNT(*) FROM system_config WHERE key = 'meta_fixup_steps'";
+    assert_eq!(world.count(steps), 1);
+    assert!(world.told().iter().any(|told| told["titles"] == true));
+}
+
+#[tokio::test]
+async fn the_end_waits_for_nothing() {
+    let world = World::new(false).await;
+    let titles = world.titles.clone();
+    let work = tokio::spawn(async move {
+        titles
+            .apart(|_| Box::pin(std::future::pending::<()>()))
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::time::timeout(LAST_WORK, world.titles.stop())
+        .await
+        .unwrap();
+    assert_eq!(work.await.unwrap(), None);
+    // Nothing begins any more.
+    assert_eq!(
+        world
+            .titles
+            .apart(|_| Box::pin(std::future::pending::<()>()))
+            .await,
+        None
+    );
+}
+
+#[tokio::test]
+async fn logos_take_the_place_of_nodes_in_the_stamp() {
+    let world = World::new(false).await;
+    let insert = "INSERT INTO channels (id, name, logo, profileId, createdAt, updatedAt) VALUES ('1_7', 'ZEE5 HD', 'z.png', 1, '', '')";
+    world.conn().execute(insert, []).unwrap();
+    world.titles.read_logos().await;
+    let stamp = world.titles.given.stamps.get().unwrap();
+    assert_eq!(stamp.live_channels, Some(vec!["Zee5".to_string()]));
+    let logo = &stamp.channel_logos.unwrap()["Zee5"];
+    assert_eq!(logo, "/stalker_portal/misc/logos/320/z.png");
+}
+
+#[test]
+fn it_is_on_only_when_nothing_is_left_without_a_writer() {
+    // The value itself is not set here.
+    let asks = Asks {
+        accounts: true,
+        playlists: true,
+    };
+    assert_eq!(is_wanted(asks, |_| true), Ok(false));
+}

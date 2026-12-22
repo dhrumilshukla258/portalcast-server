@@ -109,6 +109,7 @@ mod stream_failures;
 mod title_details;
 mod title_open;
 mod title_people;
+mod title_side;
 mod title_store;
 mod tmdb_meta;
 mod viewer_writes;

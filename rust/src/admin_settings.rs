@@ -1424,6 +1424,7 @@ pub(crate) mod tests {
             repair: Box::new(|_| Err("none".into())),
             imdb: Box::new(|_| Err("none".into())),
             imdb_here: false,
+            titles: None,
         };
         Jobs::with_zone(env, Zone::utc())
     }

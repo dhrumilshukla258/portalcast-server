@@ -105,6 +105,9 @@ export function viewersReady(): Promise<void> {
   return loaded;
 }
 
+/** The front door changed rows (it ended what a hidden title had, or sealed links). */
+export const reloadViewers = (): Promise<void> => reload();
+
 /** Reloads everything from the table (after a bulk change). */
 async function reload(changedViewers?: { userId: number; profileId: number }[]): Promise<void> {
   if (!behindFrontDoor) await viewersReady();

@@ -1,3 +1,4 @@
+import { noteVersion } from "@/content/titlesFromRust";
 import { Op } from "sequelize";
 import { GenreOverride } from "@/models/GenreOverride";
 import { ContentOverride } from "@/models/ContentOverride";
@@ -22,7 +23,7 @@ const OVERRIDE_HOOKS = [
 function attachHooks(): void {
   if (hooksAttached) return;
   hooksAttached = true;
-  const bump = () => { overridesGen++; };
+  const bump = () => { overridesGen++; void noteVersion("override"); };
   for (const model of [ContentOverride, GenreOverride] as any[]) {
     for (const hook of OVERRIDE_HOOKS) model.addHook(hook, `overridesGen_${hook}`, bump);
   }

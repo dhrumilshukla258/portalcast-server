@@ -1,4 +1,5 @@
 import { inBackground } from "@/services/portalPace";
+import { isTitleKey, refuseTitleWrite } from "@/content/titlesFromRust";
 import { rememberEpisode } from "@/content/episodeIndex";
 import zlib from "zlib";
 import { promisify } from "util";
@@ -178,6 +179,17 @@ async function categoryFromRust(series: boolean, categoryId: string): Promise<an
   return list;
 }
 
+/** An error for a key that is the front door's to write. */
+function refuseWrite(key: string): void {
+  if (isListKey(key)) refuseListWrite(key);
+  if (isTitleKey(key)) refuseTitleWrite(key);
+}
+
+/** The front door wrote keys of titles: their copies here go. */
+export function forgetTitleKeys(): void {
+  for (const key of [...memRaw.keys()]) if (isTitleKey(key)) { memDelete(key); bumpVersion(key); }
+}
+
 export const xtreamCache = {
   async get<T>(key: string): Promise<T | undefined> {
     const hit = memGet(key);
@@ -259,14 +271,14 @@ export const xtreamCache = {
 
   /** Fire-and-forget set, batched with other deferred writes (see pendingWrites above). */
   setDeferred(key: string, value: any): void {
-    if (isListKey(key)) refuseListWrite(key);
+    refuseWrite(key);
     pendingWrites.set(key, { value: JSON.stringify(value), expiresAt: new Date(Date.now() + TTL_MS) });
     bumpVersion(key);
     scheduleFlush();
   },
 
   async set(key: string, value: any): Promise<void> {
-    if (isListKey(key)) refuseListWrite(key);
+    refuseWrite(key);
     const hadPending = pendingWrites.delete(key);
     const expiresAt = new Date(Date.now() + TTL_MS);
     const raw = JSON.stringify(value);
@@ -280,7 +292,7 @@ export const xtreamCache = {
   },
 
   async delete(key: string): Promise<void> {
-    if (isListKey(key)) refuseListWrite(key);
+    refuseWrite(key);
     pendingWrites.delete(key);
     memDelete(key);
     await XtreamCache.destroy({ where: { key } });

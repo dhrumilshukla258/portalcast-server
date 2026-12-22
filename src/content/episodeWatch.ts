@@ -10,6 +10,7 @@
 // The first look at a series only records how many episodes it has (or uses the portal's
 // dates): a series is never called new just because this server had not looked before.
 
+import { refuseTitleWrite } from "@/content/titlesFromRust";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "@/db";
 import { SystemConfig } from "@/models/SystemConfig";
@@ -86,6 +87,7 @@ export function checkWatchedSeries(): Promise<string> {
 }
 
 async function checkWatchedSeriesNow(): Promise<string> {
+  refuseTitleWrite("new episodes");
   await viewersReady();
   const now = Date.now();
   // The series history rows of the last 30 days, each with its possible series ids.

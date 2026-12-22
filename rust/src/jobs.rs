@@ -76,7 +76,7 @@ impl Def {
 }
 
 /// In the order server.ts registers them (which is the order Admin shows).
-const DEFS: [Def; 6] = [
+const DEFS: [Def; 13] = [
     Def {
         name: "backup",
         label: "Back up the database",
@@ -114,6 +114,60 @@ const DEFS: [Def; 6] = [
         hour: 0,
         every_ms: Some(7 * 24 * 3_600_000),
     },
+    // The titles' (title_side.rs `job`), when they are kept here; else Node's (`TITLE_JOBS`).
+    Def {
+        name: "library-scan",
+        label: "Scan local libraries",
+        hour: 3,
+        every_ms: None,
+    },
+    Def {
+        name: "people",
+        label: "Remove unused cast lists",
+        hour: 5,
+        every_ms: None,
+    },
+    Def {
+        name: "people-gender",
+        label: "Fill in people's gender from TMDB (Cast tab)",
+        hour: 0,
+        every_ms: Some(10 * 60_000),
+    },
+    Def {
+        name: "provider-dates",
+        label: "Read the provider's dates (Just added, New episodes)",
+        hour: 0,
+        every_ms: Some(6 * 3_600_000),
+    },
+    Def {
+        name: "new-episodes",
+        label: "Check the series viewers follow for new episodes",
+        hour: 0,
+        every_ms: Some(6 * 3_600_000),
+    },
+    Def {
+        name: "imdb-unmatched",
+        label: "Try titles TMDB never matched against IMDb",
+        hour: 0,
+        every_ms: Some(6 * 3_600_000),
+    },
+    Def {
+        name: "imdb-verify",
+        label: "Correct matches the portal's own people or year contradict (IMDb)",
+        hour: 0,
+        every_ms: Some(6 * 3_600_000),
+    },
+];
+
+/// The jobs that are Node's as long as it keeps the titles.
+const TITLE_JOBS: [&str; 7] = [
+    "library-scan",
+    "people",
+    "people-gender",
+    "provider-dates",
+    "new-episodes",
+    "imdb-unmatched",
+    "imdb-verify",
 ];
 
 #[derive(Clone, Default)]
@@ -158,6 +212,8 @@ pub struct Core {
     line: VecDeque<Entry>,
     holder: Option<Holder>,
     integrity: Option<Report>,
+    /// The titles' jobs run here.
+    has_titles: bool,
 }
 
 impl Core {
@@ -176,11 +232,25 @@ impl Core {
             line: VecDeque::new(),
             holder: None,
             integrity: None,
+            has_titles: false,
         }
     }
 
-    fn index(name: &str) -> Option<usize> {
-        DEFS.iter().position(|d| d.name == name)
+    /// With the titles' jobs.
+    fn with_titles(self) -> Core {
+        Core {
+            has_titles: true,
+            ..self
+        }
+    }
+
+    fn is_here(&self, i: usize) -> bool {
+        self.has_titles || !TITLE_JOBS.contains(&DEFS[i].name)
+    }
+
+    fn index(&self, name: &str) -> Option<usize> {
+        let i = DEFS.iter().position(|d| d.name == name)?;
+        self.is_here(i).then_some(i)
     }
 
     /// jobs.ts enqueue: false when it is running or already waiting.
@@ -196,7 +266,7 @@ impl Core {
 
     /// "Run now". None: no such job.
     pub fn run_now(&mut self, name: &str) -> Option<bool> {
-        let i = Self::index(name)?;
+        let i = self.index(name)?;
         let started = self.enqueue(i);
         self.state[i].by_hand |= started;
         Some(started)
@@ -286,7 +356,7 @@ impl Core {
     pub fn next(&mut self, now: i64, mono: u64) -> Next {
         self.expire(mono);
         for i in 0..DEFS.len() {
-            if self.state[i].next_due <= now {
+            if self.is_here(i) && self.state[i].next_due <= now {
                 self.enqueue(i);
             }
         }
@@ -310,7 +380,8 @@ impl Core {
             self.holder = Some(Holder::Rust(i));
             return Next::Run(i);
         }
-        let soonest = self.state.iter().map(|s| s.next_due).min().unwrap_or(now);
+        let here = (0..DEFS.len()).filter(|i| self.is_here(*i));
+        let soonest = here.map(|i| self.state[i].next_due).min().unwrap_or(now);
         let wait = u64::try_from(soonest.saturating_sub(now)).unwrap_or(0);
         Next::Sleep(Duration::from_millis(wait.max(1)).min(SLEEP_MOST))
     }
@@ -336,9 +407,9 @@ impl Core {
     /// jobs.ts listJobs, for Rust's jobs.
     pub fn list(&self) -> Vec<Value> {
         let iso = |ms: i64| crate::time::iso(u64::try_from(ms).unwrap_or(0));
-        DEFS.iter()
-            .zip(&self.state)
-            .map(|(d, s)| {
+        let all = DEFS.iter().zip(&self.state).enumerate();
+        all.filter(|(i, _)| self.is_here(*i))
+            .map(|(_, (d, s))| {
                 json!({
                     "name": d.name,
                     "label": d.label,
@@ -378,6 +449,8 @@ pub struct Plan {
 
 type Fetch = Box<dyn Fn(&str) -> crate::poster_prefill::Fetched + Send + Sync>;
 type Repairer = Box<dyn Fn(Repair) -> Result<Repaired, String> + Send + Sync>;
+/// Runs a job of `TITLE_JOBS` to its end; what it did.
+pub type TitleJobs = Box<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
 
 pub struct Env {
     pub database: PathBuf,
@@ -390,6 +463,8 @@ pub struct Env {
     pub imdb: Box<dyn Fn(i64) -> Result<String, String> + Send + Sync>,
     /// False with `RUST_LEAVE=imdb`: the job is Node's again and is not listed here.
     pub imdb_here: bool,
+    /// The titles' jobs. None: they are Node's.
+    pub titles: Option<TitleJobs>,
 }
 
 pub struct Jobs {
@@ -430,8 +505,14 @@ impl Jobs {
 
     pub fn with_zone(env: Env, zone: Zone) -> Arc<Jobs> {
         let now = crate::time::now_ms() as i64;
+        let core = Core::new(zone, now);
+        let core = if env.titles.is_some() {
+            core.with_titles()
+        } else {
+            core
+        };
         Arc::new(Jobs {
-            core: Mutex::new(Core::new(zone, now)),
+            core: Mutex::new(core),
             wake: Condvar::new(),
             changed: tokio::sync::Notify::new(),
             env,
@@ -554,9 +635,18 @@ impl Jobs {
                     return Ok("IMDb matching is off".into());
                 }
                 let year = self.core().zone.fields(now as i64).year;
-                (self.env.imdb)(year)
+                let built = (self.env.imdb)(year)?;
+                // A new index: both matching jobs run after this one, not up to 6 h later.
+                let mut core = self.core();
+                for name in ["imdb-unmatched", "imdb-verify"] {
+                    core.run_now(name);
+                }
+                Ok(built)
             }
-            _ => Err("no such job".into()),
+            name => match &self.env.titles {
+                Some(run) => run(name),
+                None => Err("no such job".into()),
+            },
         }
     }
 
@@ -865,6 +955,7 @@ mod tests {
             repair: Box::new(|_| Err("none".into())),
             imdb: Box::new(|_| Err("none".into())),
             imdb_here: false,
+            titles: None,
         };
         let jobs = Jobs::with_zone(env, Zone::utc());
         assert!(jobs.job("backup", false).unwrap().contains("checked"));
@@ -892,6 +983,7 @@ mod tests {
             repair: Box::new(|_| Err("none".into())),
             imdb: Box::new(|_| Err("none".into())),
             imdb_here: false,
+            titles: None,
         };
         let jobs = Jobs::with_zone(env, Zone::utc());
         let ask = |m: &str, p: &str, b: Value| jobs.answer_now(m, p, &b);
@@ -969,6 +1061,7 @@ mod tests {
             repair: Box::new(|_| Err("none".into())),
             imdb: Box::new(|_| Err("none".into())),
             imdb_here: false,
+            titles: None,
         };
         let jobs = Jobs::with_zone(env, Zone::utc());
         let first = 101;
