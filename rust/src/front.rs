@@ -2645,6 +2645,19 @@ async fn hash_turn(
 /// How long the body of a request that will hash a password may take: it has no turn before it is here.
 const HASHED_BODY_WITHIN: Duration = Duration::from_secs(10);
 
+/// Why a body could not be read, as a type of its own: `Limited` turns a boxed error into another box, and
+/// the compiler then cannot tell that the step may change threads.
+#[derive(Debug)]
+struct Unread(BoxError);
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for Unread {}
+
 /// A request that makes Node hash a password, on the thread it does everything on: it needs a turn like
 /// those answered here. Its whole body comes first, so that nobody holds a turn by sending slowly. Err: the
 /// answer to it. No app sends a query to these routes.
@@ -2659,6 +2672,7 @@ async fn turn_in_node(
     if parts.uri.query().is_some() {
         return Err(refuse(StatusCode::BAD_REQUEST, "Bad Request"));
     }
+    let body = body.map_err(Unread);
     let whole = http_body_util::Limited::new(body, MAX_ANSWERED_BODY).collect();
     let bytes = match tokio::time::timeout(HASHED_BODY_WITHIN, whole).await {
         Ok(Ok(whole)) => whole.to_bytes(),
