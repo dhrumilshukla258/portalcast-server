@@ -457,3 +457,24 @@ year-long caching is now one rule for both routes (`pins_at`: the version that m
 permanent). ImageCtx holds what an image address needs, apart from the page context.
 
 gen-title-details.ts records 20 requests from Node's own route (18 answers, 2 unknown titles).
+kiln job 1363 (rust-linux: 14.6 s) passed. ba1f47b went live 04:45 (Homelab): front 5.9 MB, Node
+709 MB, container 628 MB (553 before; anon 546, file cache 671, no earlier split to compare).
+
+## Phase 4, step 20: Discover, cast pages, people and the viewer's lists (2026-12-22)
+
+Written by five subagents at once over fixed interfaces and separate files, wired in
+discover_route.rs by the lead; each piece has its own recorded cases from Node's real functions
+(gen-cards, gen-discover-index, gen-person, gen-people-search, gen-people-browse, gen-similar,
+gen-viewer, gen-viewer-more, gen-progress, gen-catalog-category).
+- They read the database, not the snapshot, except people search and single categories.
+- The Discover index is rebuilt in the background at most every 60 s when only titles changed
+  (enrichment writes all the time), at once for another profile or other title words.
+- Names sort as JavaScript's localeCompare only for printable ASCII; others go to Node.
+- Math.log2 and Rust's log2 differ in the last bit for some weights (5755 the first found), which
+  could swap near-tied people: js_math.rs has V8's formula, checked equal in Node for 1..2,000,000.
+- Local-library art, a person TMDB must be asked about, and any unusual stored value go to Node.
+- Node's stamp gained channelLogos and liveChannels, renewed every 10 min now that nothing in
+  Node asks for a logo.
+
+First check (job 1386): compiled at once, 112 of 117 tests passed; a regex feature was missing and
+four recordings were mislabelled or refused by the schema. Second (job 1401): 117 of 119.

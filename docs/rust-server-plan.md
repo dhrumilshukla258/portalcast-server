@@ -192,6 +192,10 @@ true now; update it in place and add the step to the history.
 | What each item of those pages gets: stored details and signed image addresses, the title group's rating, title key and clean name (with the profile's title words from the answer stamp), video info | catalog_page.rs, title_clean.rs |
 | Those pages' whole answers: the snapshot file kept open (2 s look for a newer one, 8 MB block cache), a read-only connection of its own, the list kept until a list, override or genre changes | catalog_route.rs |
 | A title's details: its fields (another version's where it has none), cast and crew | title_details.rs |
+| Discover: its index (about 4 MB, rebuilt in the background when titles, tags or genres change; the old one answers meanwhile, never kept for a year), cards and versions, "More like this", "Because you watched" | discover_index.rs, cards.rs, similar.rs, viewer.rs; routes in discover_route.rs |
+| Cast pages, people search and the People tab (its columns held, 8-12 MB estimated) | person.rs, people_search.rs |
+| A viewer's Continue Watching, My List, Watched, Not interested | progress.rs, viewer.rs |
+| One provider category browsed, from the snapshot, while its list is fresh | catalog_category.rs |
 | hapi's answer envelope, and Node's GET caching (ETag, max-age, 304) | api.rs |
 
 **Routes Rust answers** (front.rs ANSWERED, ANSWERED_GET, ANSWERED_OPEN_GET, CACHED):
@@ -200,6 +204,9 @@ true now; update it in place and add the step to the history.
 - GET /api/user/profile
 - GET /api/auth/: google/client-id, jellyfin/enabled, setup/status
 - GET /api/v2/movie-groups, /api/v2/series-groups, /api/v2/groups (cached 600 s; `?all=true` stays with Node)
+- GET /api/v2/discover/: facets, browse, rows, similar, variants, recommendations; /api/v2/people, /people/{id}, /search/people
+- GET /api/user/: progress, list, list/ids, hidden/cards, watched; PUT and DELETE /api/user/list/{id}
+- GET /api/v2/movies, /api/v2/series with one provider category, no search
 - GET /api/v2/discover/details (cached 600 s; a local-library title's art stays with Node)
 - GET /api/v2/movies, /api/v2/series with `category=*`, browsed or searched, no title (cached 60 s; a year at the current `v`; a search with characters outside ASCII, or with local-library titles present, stays with Node)
 
@@ -241,9 +248,10 @@ loads the snapshot. The plan:
    groupDataFor), artwork URLs for the caller's origin (enrichArtworkFromTmdbRaw,
    stripUpstreamFields), video info (mediaInfo.ts), version labels on search
    (versionLabel.ts) and local-library matches first (library/catalog.ts localSearch).
-3. Title details (done, step 19), then Discover's cards and versions picker, and cast pages (cards.ts). These read a
-   few rows each, so Rust reads the database (Node's own fallback reads, same answers), not the
-   snapshot; the channel logos on cards are Node state and come in the answer stamp, people search (peopleSearch.ts),
+3. Title details (step 19), then Discover, cast pages, people search and the viewer's lists (step
+   20): done. These read a few rows each from the database (Node's own fallback reads, same
+   answers), over the Discover index; the channel logos on cards are Node state and come in the
+   answer stamp. Next: Home, then Node stops loading the snapshot.
    then Discover's ranking and facets (discoverIndex.ts, rebuilt from the snapshot in Rust).
 
    Search follows RFPUnited's rfpu_search (asked 2026-12-14): one file per build, replaced

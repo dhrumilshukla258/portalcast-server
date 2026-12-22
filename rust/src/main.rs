@@ -28,6 +28,7 @@ mod http_out;
 mod hygiene;
 mod jellyfin;
 mod js_json;
+mod js_math;
 mod md5;
 mod password;
 mod people_search;

@@ -408,7 +408,7 @@ impl<'a> Index<'a> {
                 } else if vs == 2 && q.len() >= 3 {
                     s += 100.0;
                 }
-                s += (1.0 + f64::from(weight)).log2() * 40.0;
+                s += crate::js_math::log2(1.0 + f64::from(weight)) * 40.0;
                 s -= name.len() as f64 * 0.5;
                 let strong = vs == 0
                     || vs == 1
@@ -1124,13 +1124,13 @@ mod tests {
             assert!(browse(&cat, &extras, "all", "books", 0, 8, None).is_none());
         }
 
-        // f64::log2 gives the bits Math.log2 did, for weights up to 100000.
+        // js_math::log2 gives the bits Math.log2 did, for weights up to 100000.
         let log2 = data["log2"].as_array().unwrap();
         assert!(log2.len() >= 1000);
         for e in log2 {
             let x = e[0].as_u64().unwrap() as f64;
             let want = u64::from_str_radix(e[1].as_str().unwrap(), 16).unwrap();
-            assert_eq!(x.log2().to_bits(), want, "log2({x})");
+            assert_eq!(crate::js_math::log2(x).to_bits(), want, "log2({x})");
         }
     }
 }
