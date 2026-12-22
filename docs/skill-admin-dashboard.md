@@ -58,7 +58,7 @@ In-memory only (bounded ring buffer + rolling bucket window — doesn't survive 
 
 ### Live Socket.IO feeds — server logs & portal metrics (`src/services/SocketService.ts`)
 
-Two admin-only live streams, same pattern for both: client emits a `start_*` event carrying the admin JWT (checked via `isAdminToken()`, since socket connections themselves are otherwise unauthenticated — device pairing/casting needs to keep working without a token), joins a room, and receives push events until it emits the matching `stop_*` event or disconnects.
+Two admin-only live streams, same pattern for both: client emits a `start_*` event carrying the admin JWT (checked by `identify()` in SocketService.ts: a live account that is an admin now, or the admin password's token). See "Who may use the live connection" below.
 
 - **Server logs** — `start_logging`/`stop_logging` → room `"logging"` → `server_log` events (`{ level, message, timestamp }`). Fed by `src/infra/logger.ts`, which wraps every `logger.info/warn/error/debug/fatal` call and also broadcasts it over the socket via `socketService.broadcastLog()` (set through `setLogBroadcaster()` to avoid a circular import between the logger and the socket service). This is the "logs" tab in the Admin Dashboard — there is no REST endpoint for it, it's socket-only.
 - **Portal metrics live feed** — `start_portal_metrics`/`stop_portal_metrics` → room `"portal-metrics"` → `portal_request` events, emitted by `requestMetrics.record()` on every tracked portal call. Pairs with the `GET /api/admin/portal-metrics` snapshot above (snapshot for initial paint, socket room for everything after).
@@ -81,6 +81,10 @@ Admin-only list/test/unhide/dismiss over the `StreamFailure` table — backs the
 Part of the Discover feature ([[skill-discover]]), surfaced here because it's a manual-trigger-only admin action. `enrich` fire-and-forget triggers a full TMDB catalog backfill (`enrichContentMeta()` — hours-long at the throttled rate, hence manual-only, never automatic). `status` returns `{ total, byType, bySource }` counts from `ContentMeta` so the dashboard can show enrichment progress without polling the (potentially hours-long) enrich call itself.
 
 ---
+
+## Who may use the live connection
+
+Every socket starts as a stranger: it is told nothing (device lists, counts, `config_changed`) and does nothing (cast, register). `join_user_room {token}` signs it in, which every web app version sends right after connecting; a `register` that came before waits for it. Accounts are looked at again every minute, so one that is switched off or loses its admin role loses what it had. Only admins get devices' addresses. Test: test/socket-sign-in.test.ts.
 
 ## `socketService.getActiveDeviceCount()` (`src/services/SocketService.ts`)
 

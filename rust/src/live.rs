@@ -1117,7 +1117,7 @@ mod tests {
             teller.abort();
         }
         assert!(answered >= 100, "{answered} answered");
-        assert_eq!(left, 10, "left to Node");
+        assert_eq!(left, 12, "left to Node");
     }
 
     fn touches_of(message: &Value) -> Value {

@@ -657,3 +657,6 @@ Live, after an independent review (kiln 1585 and 1586 had passed): what one chan
 sends the provider's other channels to Node, a failure is shared by everyone who waited for it, "Now
 watching" keeps the channel's name, segments number up to 2^53-1, a reused number with another address
 is fetched again, a failed range is not cached (Node too), and segments on their way hold 128 MB at most.
+
+The live connection (Socket.IO, still Node) serves signed-in callers only; the apps in use already send
+their token in `join_user_room` (docs/skill-admin-dashboard.md).

@@ -3,6 +3,7 @@ import { Server as SocketIOServer, Socket } from "socket.io";
 import { Server } from "http";
 import { logger, setLogBroadcaster } from "@/infra/logger";
 import { verifyJWT } from "@/auth/jwt";
+import { accountStatus } from "@/auth/accountStatus";
 import { frontDoorPeer } from "@/infra/frontDoor";
 import type { PortalRequestEvent } from "@/services/RequestMetrics";
 
@@ -14,9 +15,31 @@ interface Device {
   ip: string;
 }
 
-class SocketService {
+interface Caller {
+  /** null: signed in with the admin password. */
+  userId: number | null;
+  admin: boolean;
+}
+
+const SIGNED_IN = "signed-in";
+const ADMINS = "admins";
+const ADMIN_FEEDS = ["logging", "portal-metrics"];
+const RECHECK_MS = 60_000;
+
+const withoutAddress = ({ ip: _ip, ...device }: Device) => device;
+
+/** What an app says of itself; null when it is not of that form. */
+function readDevice(data: any, socketId: string, ip: string): Device | null {
+  const { id, name, type } = data ?? {};
+  if (typeof id !== "string" || !id || typeof name !== "string") return null;
+  return { id: id.slice(0, 100), socketId, name: name.slice(0, 200), type: type === "receiver" ? "receiver" : "controller", ip };
+}
+
+export class SocketService {
   private io: SocketIOServer | null = null;
   private devices: Map<string, Device> = new Map();
+  /** Socket id -> who signed in on it. */
+  private callers: Map<string, Caller> = new Map();
 
   public init(httpServer: Server) {
     this.io = new SocketIOServer(httpServer, {
@@ -33,130 +56,138 @@ class SocketService {
       this.broadcastLog(level, message, timestamp);
     });
 
-    this.io.on("connection", (socket: Socket) => {
-      logger.info(`[Socket] New connection: ${socket.id}`);
-      // Behind the Rust front door the handshake comes from loopback; it names the real client.
-      const peer = frontDoorPeer(socket.request) ?? socket.handshake.address;
-
-      socket.on(
-        "register",
-        (data: {
-          id: string;
-          name: string;
-          type: "receiver" | "controller";
-        }) => {
-          for (const [sId, dev] of this.devices.entries()) {
-            if (dev.id === data.id) {
-              this.devices.delete(sId);
-            }
-          }
-
-          const device: Device = {
-            id: data.id,
-            socketId: socket.id,
-            name: data.name,
-            type: data.type,
-            ip: peer,
-          };
-
-          this.devices.set(socket.id, device);
-          this.broadcastReceivers();
-          this.broadcastActiveUserCount();
-        },
-      );
-
-      socket.on("get_receivers", () => {
-        socket.emit("receivers_list", this.getReceivers());
-      });
-
-      socket.on(
-        "cast_command",
-        (data: { targetDeviceId: string; command: string; payload: any }) => {
-          const targetSocketId = this.findSocketIdByDeviceId(
-            data.targetDeviceId,
-          );
-          if (targetSocketId) {
-            logger.info(
-              `[Socket] Forwarding command '${data.command}' to ${data.targetDeviceId}`,
-            );
-            this.io?.to(targetSocketId).emit("receive_cast_command", {
-              command: data.command,
-              payload: data.payload,
-              from: this.devices.get(socket.id)?.name || "Unknown Controller",
-            });
-          } else {
-            logger.warn(
-              `[Socket] Target device ${data.targetDeviceId} not found`,
-            );
-          }
-        },
-      );
-
-      socket.on("get_active_devices", () => {
-        socket.emit("active_devices_list", Array.from(this.devices.values()));
-      });
-
-      socket.on("disconnect", () => {
-        const device = this.devices.get(socket.id);
-        if (device) {
-          logger.info(`[Socket] Device disconnected: ${device.name}`);
-          this.devices.delete(socket.id);
-          if (device.type === "receiver") {
-            this.broadcastReceivers();
-          }
-          this.broadcastActiveUserCount();
-        }
-      });
-
-      // Live server logs and portal-request events are admin-only — anyone who can
-      // open a socket connection (device pairing/casting doesn't require auth) could
-      // otherwise subscribe to either just by knowing the event name. Require the
-      // same admin JWT the REST admin endpoints already check, passed in the event
-      // payload rather than gating the whole connection (regular receiver/controller
-      // casting has no admin token and must keep working unauthenticated).
-      socket.on("start_logging", (payload?: { token?: string }) => {
-        if (!this.isAdminToken(payload?.token)) return;
-        socket.join("logging");
-      });
-
-      socket.on("stop_logging", () => {
-        socket.leave("logging");
-      });
-
-      socket.on("start_portal_metrics", (payload?: { token?: string }) => {
-        if (!this.isAdminToken(payload?.token)) return;
-        socket.join("portal-metrics");
-      });
-
-      socket.on("stop_portal_metrics", () => {
-        socket.leave("portal-metrics");
-      });
-
-      // Lets a logged-in user's other open tabs/devices receive a
-      // preferences_changed push (see broadcastPreferencesChanged) instead of
-      // only picking up changes on their next focus/visibility refetch.
-      // Token passed in the event payload rather than the connection
-      // handshake to match the start_logging/start_portal_metrics pattern
-      // above — this socket has no auth gate at connect time.
-      socket.on("join_user_room", (payload?: { token?: string }) => {
-        const userId = this.getUserIdFromToken(payload?.token);
-        if (userId) socket.join(`user:${userId}`);
-      });
-    });
+    this.io.on("connection", (socket: Socket) => this.onConnection(socket));
+    setInterval(() => void this.recheck(), RECHECK_MS).unref?.();
 
     logger.info("[Socket] Service initialized");
   }
 
-  private isAdminToken(token: string | undefined): boolean {
-    if (!token) return false;
-    const payload = verifyJWT(token);
-    return !!payload && payload.role === "admin";
+  /**
+   * Nothing here is told or done for a caller who has not signed in. The apps connect first and send
+   * their token in `join_user_room` right after; what they registered before it waits for it.
+   */
+  public onConnection(socket: Socket) {
+    logger.info(`[Socket] New connection: ${socket.id}`);
+    // Behind the Rust front door the handshake comes from loopback; it names the real client.
+    const peer = frontDoorPeer(socket.request) ?? socket.handshake.address;
+    let waiting: Device | null = null;
+    const signedIn = () => this.callers.has(socket.id);
+
+    socket.on("register", (data: unknown) => {
+      const device = readDevice(data, socket.id, peer);
+      if (!device) return;
+      if (signedIn()) this.register(device);
+      else waiting = device;
+    });
+
+    socket.on("get_receivers", () => {
+      socket.emit("receivers_list", signedIn() ? this.shownTo(socket.id, this.getReceivers()) : []);
+    });
+
+    socket.on("get_active_devices", () => {
+      socket.emit("active_devices_list", signedIn() ? this.shownTo(socket.id, Array.from(this.devices.values())) : []);
+    });
+
+    socket.on("cast_command", (data: { targetDeviceId: string; command: string; payload: any } | undefined) => {
+      if (!signedIn() || !data) return;
+      const targetSocketId = this.findSocketIdByDeviceId(data.targetDeviceId);
+      if (!targetSocketId) {
+        logger.warn("[Socket] Cast: target device not found");
+        return;
+      }
+      logger.info("[Socket] Forwarding a cast command");
+      this.io?.to(targetSocketId).emit("receive_cast_command", {
+        command: data.command,
+        payload: data.payload,
+        from: this.devices.get(socket.id)?.name || "Unknown Controller",
+      });
+    });
+
+    // The token comes in the event, not in the handshake: that is what the apps in use send. Besides
+    // the caller's own room (preferences_changed) it opens everything above.
+    socket.on("join_user_room", async (payload?: { token?: string }) => {
+      const caller = await this.identify(payload?.token);
+      if (!caller || socket.connected === false) return;
+      const before = this.callers.get(socket.id);
+      if (before?.userId && before.userId !== caller.userId) socket.leave(`user:${before.userId}`);
+      this.callers.set(socket.id, caller);
+      socket.join(SIGNED_IN);
+      if (caller.admin) socket.join(ADMINS);
+      else socket.leave(ADMINS);
+      if (caller.userId) socket.join(`user:${caller.userId}`);
+      if (waiting) {
+        const device = waiting;
+        waiting = null;
+        this.register(device);
+      } else if (!before) {
+        this.tellDevices();
+      }
+    });
+
+    // Server logs and portal requests: admins only, with the token in the event.
+    const adminRoom = (start: string, stop: string, room: string) => {
+      socket.on(start, async (payload?: { token?: string }) => {
+        if ((await this.identify(payload?.token))?.admin) socket.join(room);
+      });
+      socket.on(stop, () => socket.leave(room));
+    };
+    adminRoom("start_logging", "stop_logging", "logging");
+    adminRoom("start_portal_metrics", "stop_portal_metrics", "portal-metrics");
+
+    socket.on("disconnect", () => {
+      this.callers.delete(socket.id);
+      this.forgetDevice(socket.id);
+    });
   }
 
-  private getUserIdFromToken(token: string | undefined): number | null {
-    if (!token) return null;
-    const payload = verifyJWT(token);
-    return payload && payload.userId ? payload.userId : null;
+  private register(device: Device) {
+    for (const [socketId, known] of this.devices) if (known.id === device.id) this.devices.delete(socketId);
+    this.devices.set(device.socketId, device);
+    this.tellDevices();
+  }
+
+  private forgetDevice(socketId: string) {
+    const device = this.devices.get(socketId);
+    if (!device) return;
+    logger.info(`[Socket] Device disconnected: ${device.name}`);
+    this.devices.delete(socketId);
+    this.tellDevices();
+  }
+
+  /** Who a token stands for now: null for none, one that ended, or an account that was switched off. */
+  private async identify(token: unknown): Promise<Caller | null> {
+    const payload = typeof token === "string" && token ? verifyJWT(token) : false;
+    // A refresh token (it has a `type`) only gets a new session.
+    if (!payload || payload.type) return null;
+    // The admin password's token names no account (routes/providerConfig.ts).
+    if (!payload.userId) return payload.role === "admin" ? { userId: null, admin: true } : null;
+    const account = await accountStatus(payload.userId).catch(() => null);
+    return account?.isActive ? { userId: payload.userId, admin: account.role === "admin" } : null;
+  }
+
+  /** Connections stay open for days: an account switched off or no longer an admin's loses what it had. */
+  public async recheck() {
+    for (const [socketId, caller] of [...this.callers]) {
+      if (!caller.userId) continue;
+      const account = await accountStatus(caller.userId).catch(() => undefined);
+      if (account === undefined) continue; // the database did not answer
+      const admin = account?.role === "admin";
+      const sockets = this.io?.in(socketId);
+      if (!account?.isActive) {
+        this.callers.delete(socketId);
+        this.forgetDevice(socketId);
+        sockets?.socketsLeave([SIGNED_IN, ADMINS, `user:${caller.userId}`, ...ADMIN_FEEDS]);
+      } else if (admin !== caller.admin) {
+        caller.admin = admin;
+        if (admin) sockets?.socketsJoin(ADMINS);
+        else sockets?.socketsLeave([ADMINS, ...ADMIN_FEEDS]);
+      }
+    }
+  }
+
+  /** Addresses are for admins (the sessions list). */
+  private shownTo(socketId: string, devices: Device[]) {
+    return this.callers.get(socketId)?.admin ? devices : devices.map(withoutAddress);
   }
 
   private getReceivers(): Device[] {
@@ -172,16 +203,16 @@ class SocketService {
     return undefined;
   }
 
-  private broadcastReceivers() {
-    const receivers = this.getReceivers();
-    this.io?.emit("receivers_updated", receivers);
-  }
-
-  private broadcastActiveUserCount() {
-    const count = this.devices.size;
-    const list = Array.from(this.devices.values());
-    this.io?.emit("active_user_count", count);
-    this.io?.emit("active_devices_updated", list);
+  /** The devices, to everyone signed in. */
+  private tellDevices() {
+    const all = Array.from(this.devices.values());
+    const tell = (room: { emit(event: string, data: unknown): unknown } | undefined, shown: (d: Device) => unknown) => {
+      room?.emit("receivers_updated", this.getReceivers().map(shown));
+      room?.emit("active_devices_updated", all.map(shown));
+    };
+    tell(this.io?.to(ADMINS), (d) => d);
+    tell(this.io?.to(SIGNED_IN).except(ADMINS), withoutAddress);
+    this.io?.to(SIGNED_IN).emit("active_user_count", all.length);
   }
 
   public broadcastLog(level: string, message: string, timestamp: string) {
@@ -189,7 +220,7 @@ class SocketService {
   }
 
   public broadcastConfigChange(hash: string) {
-    this.io?.emit("config_changed", { timestamp: Date.now(), hash });
+    this.io?.to(SIGNED_IN).emit("config_changed", { timestamp: Date.now(), hash });
   }
 
   // Pushed to a user's own other sessions (see join_user_room above) whenever
