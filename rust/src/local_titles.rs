@@ -1662,6 +1662,7 @@ mod tests {
             }
             let asked = discover_route::Asked::read(&Method::GET, path, query)?;
             let ctx = discover_route::Ctx {
+                wanted: std::cell::RefCell::default(),
                 images,
                 title_words: None,
                 logos: &HashMap::new(),
