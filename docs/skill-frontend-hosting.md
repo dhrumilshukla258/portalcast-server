@@ -46,7 +46,7 @@ Rust answers the page and files (`rust/crates/base/src/web_app.rs`, GET and HEAD
 
 ## Auth gate and the frontend
 
-The route gate (`src/auth/routeGate.ts`, decided in Rust by `rust/src/route_gate.rs` and passed on as `x-portalcast-access`) requires a Bearer JWT on `/api/*` and `/v2/*`, except `isOpenPath`: static pages, `/api/auth/*`, `/api/health`, `/api/images/*`, `/api/proxy*`, `/api/local/*`, `/api/media/*`, `/api/v2/download*`, `/live.m3u8`, `/player/*`, `/portal/proxy`. The stream routes are secured by an opaque token instead ([[skill-stream-tokens]]). The SPA itself is never gated, only its API calls.
+The route gate (`src/auth/routeGate.ts`, decided in Rust by `rust/crates/net/src/route_gate.rs` and passed on as `x-portalcast-access`) requires a Bearer JWT on `/api/*` and `/v2/*`, except `isOpenPath`: static pages, `/api/auth/*`, `/api/health`, `/api/images/*`, `/api/proxy*`, `/api/local/*`, `/api/media/*`, `/api/v2/download*`, `/live.m3u8`, `/player/*`, `/portal/proxy`. The stream routes are secured by an opaque token instead ([[skill-stream-tokens]]). The SPA itself is never gated, only its API calls.
 
 ---
 
@@ -92,5 +92,5 @@ A deployed instance runs whatever was in `public/` before your fix: if a bug rep
 
 - `public/index.html`, `public/assets/*` — built frontend (artifacts from this repo's view)
 - `src/infra/webApp.ts`, `rust/crates/base/src/web_app.rs` — page, files, caching, CSP and security headers
-- `src/auth/routeGate.ts`, `rust/src/route_gate.rs` — which routes are open
+- `src/auth/routeGate.ts`, `rust/crates/net/src/route_gate.rs` — which routes are open
 - `Dockerfile` — ships `public/` as part of the image

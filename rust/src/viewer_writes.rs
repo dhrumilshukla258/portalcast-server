@@ -14,6 +14,7 @@
 
 use crate::auth::{Outcome, reply};
 use crate::home_version::HomeCounters;
+pub use crate::home_version::Written;
 use crate::js_json::{JsObject, falsy, restringify};
 use crate::left_to_node::{watched, why};
 use crate::secret::Secret;
@@ -140,23 +141,6 @@ impl Asked {
     pub fn no_store(&self) -> bool {
         matches!(self, Asked::Hidden)
     }
-}
-
-/// What a request did: its answer and what it moves in the Home version (home_version.rs),
-/// counted as viewers.ts counts it.
-#[derive(Debug)]
-pub struct Written {
-    pub outcome: Outcome,
-    pub user: i64,
-    pub profile: i64,
-    /// Changes to this viewer's rows.
-    pub own: i64,
-    /// Those that change what others see in "Popular on this server".
-    pub watched: i64,
-    /// Changes to "Not interested".
-    pub hidden: i64,
-    /// The preferences were saved: the viewer's other open tabs are told.
-    pub preferences: bool,
 }
 
 // ── JSON as JavaScript holds it ─────────────────────────────────────────────────

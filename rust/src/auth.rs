@@ -25,6 +25,7 @@ use crate::route_gate::{ACCESS_S, ended_second, is_over, js_truthy};
 use crate::secret::Secret;
 use crate::time::{parse_sequelize_date, sequelize_date};
 use hyper::StatusCode;
+pub use portalcast_net::outcome::{Event, Outcome, public_origin, random_uuid, reply, truthy};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -37,58 +38,11 @@ pub struct Context<'a> {
     pub ip: &'a str,
 }
 
-/// A security event to record: kind, detail, user.
-pub type Event = (&'static str, Option<String>, Option<i64>);
-
-#[derive(Debug)]
-pub struct Outcome {
-    pub status: StatusCode,
-    pub json: String,
-    pub event: Option<Event>,
-}
-
-pub fn reply(status: StatusCode, json: String) -> Outcome {
-    Outcome {
-        status,
-        json,
-        event: None,
-    }
-}
-
 pub(crate) fn token_hash(token: &str) -> String {
     Sha256::digest(token.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
-}
-
-/// crypto.randomUUID(): a version 4 UUID.
-pub fn random_uuid() -> String {
-    let mut b = [0u8; 16];
-    // The OS random source does not fail in practice; a zero UUID would only collide in a family name.
-    let _ = getrandom::fill(&mut b);
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &h[0..8],
-        &h[8..12],
-        &h[12..16],
-        &h[16..20],
-        &h[20..32]
-    )
-}
-
-/// `!!value` for a JSON value.
-pub fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
 }
 
 /// A user column as Sequelize hands it to JSON (a SQLite value).
@@ -985,25 +939,6 @@ pub fn authorize(
             ("message", Some("Device successfully authorized!".into())),
         ]),
     ))
-}
-
-/// publicUrl.ts getPublicOrigin when PUBLIC_BASE_URL / Admin › Settings gives the address:
-/// its scheme and host (port only when not the default). None when unset, not a URL, or not
-/// http(s): then Node works the address out from the request, so it answers.
-pub fn public_origin(configured: &str) -> Option<String> {
-    if configured.is_empty() {
-        return None;
-    }
-    let url = url::Url::parse(configured).ok()?;
-    let scheme = url.scheme();
-    if scheme != "http" && scheme != "https" {
-        return None;
-    }
-    let host = url.host_str()?;
-    Some(match url.port() {
-        Some(port) => format!("{scheme}://{host}:{port}"),
-        None => format!("{scheme}://{host}"),
-    })
 }
 
 /// auth.ts generateUserCode: six readable characters, a dash after the third.

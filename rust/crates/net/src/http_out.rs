@@ -21,7 +21,7 @@ pub fn tls_config() -> Option<Arc<rustls::ClientConfig>> {
                 let _ = roots.add(cert);
             }
             if roots.is_empty() {
-                crate::front::log(serde_json::json!({ "event": "tls_no_root_certificates" }));
+                crate::log(serde_json::json!({ "event": "tls_no_root_certificates" }));
                 return None;
             }
             // ring, as Coplan's server: rustls 0.23.48 deprecates it for lacking post-quantum key

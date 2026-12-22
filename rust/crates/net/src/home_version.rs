@@ -13,13 +13,30 @@
 //! Node is ever restarted alone, Rust must send it everything again.
 
 use crate::api::Viewers;
-use crate::viewer_writes::Written;
+use crate::outcome::Outcome;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::{Notify, watch};
+
+/// What a request did: its answer and what it moves in the Home version,
+/// counted as viewers.ts counts it.
+#[derive(Debug)]
+pub struct Written {
+    pub outcome: Outcome,
+    pub user: i64,
+    pub profile: i64,
+    /// Changes to this viewer's rows.
+    pub own: i64,
+    /// Those that change what others see in "Popular on this server".
+    pub watched: i64,
+    /// Changes to "Not interested".
+    pub hidden: i64,
+    /// The preferences were saved: the viewer's other open tabs are told.
+    pub preferences: bool,
+}
 
 /// How long Node may take to answer one message, and the rest after a failure.
 const CALL_LIMIT: Duration = Duration::from_secs(5);
@@ -232,14 +249,14 @@ where
             Ok(()) => {
                 counters.told.send_replace(ticket);
                 if failing {
-                    crate::front::log(serde_json::json!({ "event": "viewer_changes_told" }));
+                    crate::log(serde_json::json!({ "event": "viewer_changes_told" }));
                 }
                 failing = false;
             }
             Err(error) => {
                 counters.put_back(untold);
                 if !failing {
-                    crate::front::log(
+                    crate::log(
                         serde_json::json!({ "event": "viewer_changes_not_told", "error": error }),
                     );
                 }
@@ -256,7 +273,7 @@ mod tests {
 
     fn wrote(user: i64, own: i64, watched: i64, hidden: i64, preferences: bool) -> Written {
         Written {
-            outcome: crate::auth::reply(hyper::StatusCode::OK, String::new()),
+            outcome: crate::outcome::reply(hyper::StatusCode::OK, String::new()),
             user,
             profile: 2,
             own,

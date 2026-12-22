@@ -283,7 +283,7 @@ const init = async () => {
     const p = request.path;
 
     // Behind the Rust front door its gate has already decided (bans, hygiene, rate limits) and
-    // recorded what it refused (rust/src/security.rs): answer as before, check nothing again.
+    // recorded what it refused (rust/crates/net/src/security.rs): answer as before, check nothing again.
     if (behindFrontDoor) {
       const gate = frontDoorGate(request);
       if (gate === "suspicious") return h.response({ error: "Bad Request" }).code(400).takeover();

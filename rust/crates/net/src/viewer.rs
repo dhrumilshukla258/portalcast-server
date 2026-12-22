@@ -140,7 +140,7 @@ impl ProgressRow {
 }
 
 /// Sequelize's `2026-12-22 10:00:00.000 +00:00`, in milliseconds since the epoch.
-pub(crate) fn sequelize_ms(text: &str) -> Option<i64> {
+pub fn sequelize_ms(text: &str) -> Option<i64> {
     let b = text.as_bytes();
     let digits = |from: usize, to: usize| -> Option<i64> {
         let part = b.get(from..to)?;
@@ -199,7 +199,7 @@ pub(crate) fn sequelize_ms(text: &str) -> Option<i64> {
 
 /// One user_progress row read from the columns (mediaId, progress, completed, meta, updatedAt)
 /// starting at `first`.
-pub(crate) fn progress_row(row: &rusqlite::Row<'_>, first: usize) -> Option<ProgressRow> {
+pub fn progress_row(row: &rusqlite::Row<'_>, first: usize) -> Option<ProgressRow> {
     let ValueRef::Text(id) = row.get_ref(first).ok()? else {
         return None;
     };
@@ -232,7 +232,7 @@ pub(crate) fn progress_row(row: &rusqlite::Row<'_>, first: usize) -> Option<Prog
 }
 
 /// Sequelize's text for a time in ms since the epoch (`2026-12-22 10:00:00.000 +00:00`).
-pub(crate) fn sequelize_text(ms: i64) -> String {
+pub fn sequelize_text(ms: i64) -> String {
     let days = ms.div_euclid(86_400_000);
     let rest = ms.rem_euclid(86_400_000);
     let z = days + 719_468;
@@ -632,7 +632,7 @@ pub enum Added {
 }
 
 /// myList.ts CONTENT_ID: `^(movie|series)_[\w.-]{1,120}$`.
-pub(crate) fn is_content_id(id: &str) -> bool {
+pub fn is_content_id(id: &str) -> bool {
     let Some(rest) = id
         .strip_prefix("movie_")
         .or_else(|| id.strip_prefix("series_"))
@@ -708,7 +708,7 @@ pub fn remove_from_list(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog_route::tests::fill;
+    use portalcast_base::testing::fill;
 
     fn strings(v: &Value) -> Vec<String> {
         v.as_array()
@@ -732,11 +732,11 @@ mod tests {
 
     #[test]
     fn answers_match_nodes_functions() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let text = std::fs::read_to_string(dir.join("viewer.json")).unwrap();
         let data: Value = serde_json::from_str(&text).unwrap();
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         fill(&conn, &data["tables"]);
         let (mut rows_checked, mut lists, mut hidden, mut watched) = (0, 0, 0, 0);
@@ -804,11 +804,11 @@ mod tests {
 
     #[test]
     fn recommendation_inputs_match_node() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let text = std::fs::read_to_string(dir.join("viewer-more.json")).unwrap();
         let data: Value = serde_json::from_str(&text).unwrap();
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         fill(&conn, &data["tables"]);
         let (mut answered, mut left, mut ranked) = (0, 0, 0);
@@ -886,11 +886,11 @@ mod tests {
 
     #[test]
     fn my_list_writes_match_node() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let text = std::fs::read_to_string(dir.join("viewer-more.json")).unwrap();
         let data: Value = serde_json::from_str(&text).unwrap();
         let mut conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         let (user, profile, count) = (
             data["full"]["user"].as_i64().unwrap(),

@@ -6,7 +6,7 @@ Related: [[skill-discover]] (`ContentMeta` and tag tables), [[skill-xtream-provi
 
 ## Two mechanisms
 
-1. **Old rows.** `runDbCleanup()` (`src/server.ts`, daily and at start) asks the Rust clean-up (`rust/src/cleanup.rs`, `POST /cleanup/daily`) to remove expired rows by age: guide rows, pairing codes, refresh tokens, broken-stream rows, and expired page answers (`POST /cleanup/pages`). Node does the same by the same ages only when the front door is not there. Nothing is deleted while the clock cannot be believed. Security events are purged by `rust/src/security.rs`.
+1. **Old rows.** `runDbCleanup()` (`src/server.ts`, daily and at start) asks the Rust clean-up (`rust/src/cleanup.rs`, `POST /cleanup/daily`) to remove expired rows by age: guide rows, pairing codes, refresh tokens, broken-stream rows, and expired page answers (`POST /cleanup/pages`). Node does the same by the same ages only when the front door is not there. Nothing is deleted while the clock cannot be believed. Security events are purged by `rust/crates/net/src/security.rs`.
 2. **A title the provider dropped.** There is no provider event for it, so the server notices: `hideTitle()` and `sweepStaleContent()` in `src/content/metaEnrichment.ts`.
 
 ## `hideTitle(contentId, category?)`

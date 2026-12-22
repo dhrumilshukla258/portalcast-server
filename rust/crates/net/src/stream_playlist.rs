@@ -34,19 +34,19 @@ use std::time::Duration;
 use url::Url;
 
 /// A long film's playlist is a few hundred KB.
-pub(crate) const MAX_PLAYLIST: usize = 8 * 1024 * 1024;
+pub const MAX_PLAYLIST: usize = 8 * 1024 * 1024;
 /// For the playlist's headers, and for a body that sends nothing.
-pub(crate) const PLAYLIST_LIMIT: Duration = Duration::from_secs(15);
+pub const PLAYLIST_LIMIT: Duration = Duration::from_secs(15);
 /// What axios sends for text, and the name it goes by where Node sets none.
-pub(crate) const TEXT: &str = "application/json, text/plain, */*";
-pub(crate) const AXIOS: &str = "axios/1.20.0";
+pub const TEXT: &str = "application/json, text/plain, */*";
+pub const AXIOS: &str = "axios/1.20.0";
 
 static URI: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"URI="([^"]+)""#).expect("URI attribute"));
 
 /// What an address in a playlist is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Playlist,
     Key,
     File,
@@ -78,7 +78,7 @@ fn tag_kind(tag: &str, uri: &str) -> Kind {
 
 /// playlistLinks.ts rewriteTag: each `URI="..."` in a tag that is an http address as a link (a data: or
 /// DRM address is the player's own).
-pub(crate) fn rewrite_tag<'a>(
+pub fn rewrite_tag<'a>(
     tag: &'a str,
     base: &Url,
     link: &mut impl FnMut(&str, Kind) -> String,
@@ -124,7 +124,7 @@ fn rewrite(text: &str, base: &Url, mut link: impl FnMut(&str, Kind) -> String) -
 }
 
 /// Why the provider's answer cannot be used.
-pub(crate) enum Trouble {
+pub enum Trouble {
     /// Left to Node.
     Node(&'static str),
     Lost(Lost),
@@ -143,7 +143,7 @@ impl Trouble {
 }
 
 /// httpClient.ts: asks, and asks again after a wait.
-pub(crate) async fn ask(
+pub async fn ask(
     relays: &Relays,
     ctx: &Ctx<'_>,
     url: &Url,
@@ -189,7 +189,7 @@ fn random() -> f64 {
 }
 
 /// The end of reading a body.
-pub(crate) enum Read {
+pub enum Read {
     Whole(Vec<u8>),
     Cut,
     /// More than the most that was asked for.
@@ -199,7 +199,7 @@ pub(crate) enum Read {
 
 /// The body, unpacked unless it is an error page, which nobody reads.
 /// At most `most` bytes, packed or not.
-pub(crate) async fn read(got: Got, most: usize) -> Read {
+pub async fn read(got: Got, most: usize) -> Read {
     let packed = got.status.is_success() && is_packed(&got.headers);
     let coding = got.headers.get(header::CONTENT_ENCODING).cloned();
     let mut bytes = Vec::new();
@@ -246,10 +246,7 @@ pub(crate) async fn read(got: Got, most: usize) -> Read {
 }
 
 /// The answer to /api/proxy for this address.
-pub(crate) async fn answer(
-    relays: &Relays,
-    play: &Play<'_>,
-) -> Result<Response<Body>, &'static str> {
+pub async fn answer(relays: &Relays, play: &Play<'_>) -> Result<Response<Body>, &'static str> {
     let ctx = play.ctx;
     let mut lines = vec![play.arrow()];
     let mut headers = HeaderMap::new();
@@ -374,7 +371,7 @@ fn linker(play: &Play<'_>) -> impl FnMut(&str, Kind) -> String {
 }
 
 /// playlistLinks.ts relayLink for the addresses in a playlist of this viewer's.
-pub(crate) fn links(
+pub fn links(
     tokens: &StreamTokens,
     entry: &Entry,
     meta: Arc<Meta>,

@@ -1,6 +1,6 @@
 // Access tokens, and which of them ended with their account's sign-ins (a new password, a sign-in revoked by an
 // admin). An access token lives an hour and is kept nowhere; `users.signInsEndedAt` says from when on older
-// ones count no more. rust/src/route_gate.rs is_over and auth.rs made_at do the same.
+// ones count no more. rust/crates/net/src/route_gate.rs is_over and auth.rs made_at do the same.
 import { createJWT, type JWTPayload } from "@/auth/jwt";
 import type { User } from "@/models/User";
 

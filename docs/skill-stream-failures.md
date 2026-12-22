@@ -12,7 +12,7 @@ Some titles stay listed while their CDN file is gone: `movie-link` succeeds and 
 
 Live channels fail too (`500 {"error":"Failed to generate URL"}` from `/live.m3u8`) but intermittently (portal connection limits), so live is never auto-hidden.
 
-Who reports: with the Rust front door, Rust serves most relays and reports each stream that played or failed to Node (`POST /__front/stream-events`, `rust/src/stream_events.rs`, applied in `src/infra/streamTokenOwner.ts`); the recording, thresholds, admin view and auto-hide stay in Node (`StreamFailures.ts`). Streams Node still serves call `recordFailure`/`recordSuccess` themselves (hooks below).
+Who reports: with the Rust front door, Rust serves most relays and reports each stream that played or failed to Node (`POST /__front/stream-events`, `rust/crates/net/src/stream_events.rs`, applied in `src/infra/streamTokenOwner.ts`); the recording, thresholds, admin view and auto-hide stay in Node (`StreamFailures.ts`). Streams Node still serves call `recordFailure`/`recordSuccess` themselves (hooks below).
 
 ---
 
@@ -85,5 +85,5 @@ Send `itemId` (the list item's `id` — for movies the card id used as `movieId`
 - `src/models/StreamFailure.ts`
 - `src/routes/streaming/streamFailures.ts` — admin API
 - `src/services/StreamTokens.ts` — `StreamTokenMeta`, `inheritTokenMeta`, `attemptId`
-- `src/routes/streaming/proxy.ts`, `src/routes/streaming/live.ts`, `src/infra/streamTokenOwner.ts`, `rust/src/stream_events.rs` — hooks
+- `src/routes/streaming/proxy.ts`, `src/routes/streaming/live.ts`, `src/infra/streamTokenOwner.ts`, `rust/crates/net/src/stream_events.rs` — hooks
 - `src/routes/stalkerV2/movies.ts` (movie-link), `shared.ts` (mapChannel), `channels.ts` (channel-link) — producers

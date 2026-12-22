@@ -1,6 +1,6 @@
 # Plan: the Rust server in crates
 
-Steps 0 and 1 are written (the workspace, `base`), not measured yet. Goal: a change compiles and tests only its own part. While all of it was one crate, every change
+Steps 0 to 2 are written: the workspace, `base` and `net`. Goal: a change compiles and tests only its own part. While all of it was one crate, every change
 compiled 108,000 lines, tests included. Not a goal: other behaviour, a faster server, a crate for others to use.
 
 ## Before the split, measured (2026-12-22, kiln job 2146, warm target folder)
@@ -17,8 +17,8 @@ dependencies; this split was checked against them, and what points the wrong way
 | Crate (`rust/crates/…`) | Lines | Modules | Uses |
 |---|---|---|---|
 | `base` | 8,200 | time, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, title_clean | – |
-| `net` | 9,800 | http_out, upstream, tmdb_http, api, hapi_bytes, security, route_gate, engine_polling, stream_tokens, stream_events, stream_playlist, stream_relay, viewer | base |
-| `accounts` | 9,100 | auth, account, accounts_write, mail, google, jellyfin, sign_in_page, home_version, viewer_writes, media_info, live_connection | net |
+| `net` | 9,800 | http_out, upstream, tmdb_http, api, hapi_bytes, outcome, small_facts, home_version, security, route_gate, engine_polling, stream_tokens, stream_events, stream_playlist, stream_relay, viewer | base |
+| `accounts` | 9,100 | auth, account, accounts_write, mail, google, jellyfin, sign_in_page, viewer_writes, media_info, live_connection | net |
 | `titles` | 12,400 | match_rules, imdb_match, imdb_build, tmdb_meta, title_store, title_people, catalog_build, catalog_build_store, enrich_* | net |
 | `catalog` | 26,100 | the other catalog_*, answer_version, cards, local_art, local_titles, episode_info, season_merge, title_details, person, people_search, similar, progress, discover_*, home, home_facts, home_themes, guide, sports*, online_lists, channel_list | titles, net |
 | `provider` | 18,000 | the other provider_*, list_*, guide_download | net |
@@ -28,7 +28,7 @@ dependencies; this split was checked against them, and what points the wrong way
 `accounts`, `titles`, `provider` and `media` do not know each other. What joins two of them stays in the program. `catalog` is
 the largest; Home, guide and sports can leave it later if its numbers ask for it.
 
-What tests of several areas share, and where `rust/tests/cases` lies, is `portalcast_base::testing`. It exists only with the
+What tests of several areas share, and where `rust/tests/cases` lies, is `portalcast_base::testing`; stand-ins for providers and sites are `portalcast_net::testing`. They exist only with the
 feature `testing`, which each crate asks for in its `[dev-dependencies]`. Test-only functions that other crates' tests need are
 marked `#[cfg(any(test, feature = "testing"))]`. The daily check builds with that feature on, so a use of such a function in the
 program itself is found only by a build without tests (`rust-release`, `both`).
@@ -38,12 +38,12 @@ program itself is found only by a build without tests (`rust-release`, `both`).
 | What | To | Why |
 |---|---|---|
 | `front::log` (done; `front` passes it on) | base | 33 modules use it, and nothing else of the front door; it is what ties nearly everything into one knot |
-| `Outcome` with its `Event`, `reply`, `truthy`, `random_uuid`, `public_origin` (auth), `base_url` (jellyfin) | net | every area answers with them |
-| `HomeParts`, `HomeCounters`, `Counts` (home_version), `Facts` (small_routes) with `ServerKeys` (subtitle_accounts) | net, beside `api::Stamp` | the stamp holds them |
+| `Outcome` with its `Event`, `reply`, `truthy`, `random_uuid`, `public_origin` (auth), `base_url` (jellyfin) | `net::outcome` (done; `auth` and `jellyfin` pass them on) | every area answers with them |
+| `home_version` with `Written` (viewer_writes); `Facts` (small_routes) with `ServerKeys` (subtitle_accounts) | `net::home_version`, `net::small_facts` (done) | the answer stamp holds them |
 | `active_profile`, `strip_id` (catalog_groups), `decoded` (catalog_route), `js_number`, `Kind` (catalog_page), `normalize` with its table (catalog_search), `number_of` (episode_info), `of_other_profile` (season_merge) | base | small helpers that other crates borrow |
 | `LocalPlay`, `values` with its limit (play_link) | media | the library's files use them |
 | `PortalCalls` (live_portal) | stays in media | its other user, title_open, is in the program |
-| help inside `catalog_route::tests`, `subtitles::tests`, `image_cache::tests` | `base::testing` (`fill` and `difference` are there) | other areas' tests use it |
+| help inside `catalog_route::tests`, `subtitles::tests`, `image_cache::tests` | `base::testing`, `net::testing` (done but for `TempFolder`) | other areas' tests use it |
 | the one test of local_files that reads a play link and a catalog address | the program's tests | it joins three areas |
 
 ## What a change costs afterwards
@@ -74,7 +74,7 @@ Each step is one commit, moves files with `git mv`, changes no behaviour, and is
 0. **Tools** (done). The root `Cargo.toml` is the workspace too; versions and lints stand there once. `rust-check.mjs` checks and
    tests every crate, `rust-areas.mjs` reads every crate.
 1. **`base`** (done).
-2. **`net`**, with the small types above.
+2. **`net`** (done), with the small types above.
 3. **`media`**, then **`accounts`**: nobody writes new files there now.
 4. **`provider`**, once `list_*` and `guide_download` are merged and used.
 5. **`titles`**, once the title store and the IMDb build are; then **`catalog`** after the catalog keeper.

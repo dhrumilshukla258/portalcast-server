@@ -1,4 +1,4 @@
-// Node's side of the stream tokens the Rust front door owns (rust/src/stream_tokens.rs says who
+// Node's side of the stream tokens the Rust front door owns (rust/crates/net/src/stream_tokens.rs says who
 // holds what, and why), and of what Rust reports about the streams it serves itself.
 //
 // To Rust, over its control socket:
@@ -277,7 +277,7 @@ const STREAM_KINDS: ReadonlySet<unknown> = new Set(["proxy", "live", "vod"]);
 const isText = (v: unknown): v is string => typeof v === "string";
 
 /**
- * What Rust reports of the streams it serves (rust/src/stream_events.rs). A batch sent again after
+ * What Rust reports of the streams it serves (rust/crates/net/src/stream_events.rs). A batch sent again after
  * a lost answer has the same number and is not applied twice; both halves start together, so
  * the numbers do too.
  */

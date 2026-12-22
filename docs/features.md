@@ -92,7 +92,7 @@ Every variable below except the server-start ones (`PORT`, `TLS_*`, `SQLITE_DB_P
 | `RATE_LIMIT_MAX` | `120` | Max requests per window per IP for public stream endpoints |
 | `RATE_LIMIT_WINDOW_MS` | `60000` | Sliding window size (ms) for rate limiting |
 
-Two independent per-IP buckets (`RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS` apply to each): **live** (`/live.m3u8`, `/player/*`) and **vod** (`/api/media/*`), so a retry loop on one cannot 429 the other. Over the limit: `429`. A stricter limiter covers the credential-guessing auth endpoints (`ADMIN_LOGIN_RATE_LIMIT_MAX` / `_WINDOW_MS`, default 5 per 5 min): list and details in [[skill-auth-system]]. The limiters run in the Rust request gate (`rust/src/security.rs`), with Node's `onRequest` in `src/server.ts` as the same rules for the way back.
+Two independent per-IP buckets (`RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS` apply to each): **live** (`/live.m3u8`, `/player/*`) and **vod** (`/api/media/*`), so a retry loop on one cannot 429 the other. Over the limit: `429`. A stricter limiter covers the credential-guessing auth endpoints (`ADMIN_LOGIN_RATE_LIMIT_MAX` / `_WINDOW_MS`, default 5 per 5 min): list and details in [[skill-auth-system]]. The limiters run in the Rust request gate (`rust/crates/net/src/security.rs`), with Node's `onRequest` in `src/server.ts` as the same rules for the way back.
 
 ### Circuit Breaker
 
@@ -297,7 +297,7 @@ Login (email/password, Google, Jellyfin, admin, TV device code), tokens, roles a
 
 ### Route gate (who may reach what)
 
-Decided in the Rust gate (`rust/src/route_gate.rs`; Node's `src/server.ts` onPreHandler is the same rule for the way back). Every `/api/` and `/v2/` path needs `Authorization: Bearer <token>` except:
+Decided in the Rust gate (`rust/crates/net/src/route_gate.rs`; Node's `src/server.ts` onPreHandler is the same rule for the way back). Every `/api/` and `/v2/` path needs `Authorization: Bearer <token>` except:
 - `/api/auth/`, `/api/health`, `/api/images/`
 - stream and file routes: `/api/proxy`, `/api/local/`, `/api/media/`, `/api/v2/download`, `/live.m3u8`, `/player/`, `/portal/proxy` (these carry their own stream token)
 

@@ -871,9 +871,9 @@ mod tests {
     use super::*;
     use crate::access_log::AccessLog;
     use crate::stream_events::StreamEvents;
-    use crate::stream_relay::tests::{follow_events, lines_of, log_of, set_up, sha1, words};
     use crate::stream_tokens::{Part, StreamTokens};
     use portalcast_base::testing::side_by_side;
+    use portalcast_net::testing::{follow_events, lines_of, log_of, set_up, sha1, words};
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
 
@@ -1188,7 +1188,7 @@ mod tests {
     /// Asks for each channel once, all at the same time: the statuses, or why it is Node's.
     async fn asked_at_once(
         live: &Live,
-        setup: &crate::stream_relay::tests::Setup,
+        setup: &portalcast_net::testing::Setup,
         channels: &[&str],
     ) -> Vec<Result<u16, &'static str>> {
         let (tokens, events) = (StreamTokens::default(), StreamEvents::default());

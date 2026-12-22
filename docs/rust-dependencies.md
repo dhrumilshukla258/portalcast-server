@@ -18,7 +18,7 @@ The `portalcast` binary (rust/src) and its crates (rust/crates); versions stand 
 - **sha1:** the web app files' ETags, the content's SHA-1 as inert makes them.
 - **httpdate:** Last-Modified and If-Modified-Since dates.
 - **hmac + sha2** (the versions Coplan's server uses): HS256 login tokens, as src/auth/jwt.ts signs them.
-- **rustls, tokio-rustls, rustls-native-certs** (the ring backend and versions Coplan's server uses, with the system's CA certificates): HTTPS out (rust/src/http_out.rs): Google's public sign-in keys and the owner's Jellyfin. rustls 0.23.48 deprecates its ring backend for lacking post-quantum key exchange, which protects secrecy; those keys are public, so certificate and signature checks are what count, and aws-lc would add a C/CMake build.
+- **rustls, tokio-rustls, rustls-native-certs** (the ring backend and versions Coplan's server uses, with the system's CA certificates): HTTPS out (rust/crates/net/src/http_out.rs): Google's public sign-in keys and the owner's Jellyfin. rustls 0.23.48 deprecates its ring backend for lacking post-quantum key exchange, which protects secrecy; those keys are public, so certificate and signature checks are what count, and aws-lc would add a C/CMake build.
 - **ring:** RS256 signature checks on Google ID tokens (google-auth-library's verifyIdToken), and AES-256-GCM for stored secrets as auth/crypto.ts writes them.
 - **regex** (no default features: std, perf, Unicode case and classes): request hygiene's patterns, the same as requestHygiene.ts.
 

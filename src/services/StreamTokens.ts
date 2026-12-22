@@ -12,7 +12,7 @@ import type { Request } from "@hapi/hapi";
 // category) so the admin "active streams" view can show what's actually
 // being watched instead of a raw resource key.
 //
-// Behind the Rust front door the tokens are Rust's (rust/src/stream_tokens.rs, where the rules
+// Behind the Rust front door the tokens are Rust's (rust/crates/net/src/stream_tokens.rs, where the rules
 // between the two are written down). Minting stays here and stays synchronous: the entry is kept in
 // `tokens` and handed over at once (infra/streamTokenOwner.ts), and let go a minute after Rust has
 // answered for it. A request's token is resolved by Rust before the request gets here; what Rust

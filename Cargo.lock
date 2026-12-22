@@ -547,11 +547,11 @@ dependencies = [
  "hyper",
  "hyper-util",
  "portalcast-base",
+ "portalcast-net",
  "regex",
  "ring",
  "rusqlite",
  "rustls",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "sha1",
@@ -579,6 +579,30 @@ dependencies = [
  "sha1",
  "sha2",
  "tokio",
+ "url",
+]
+
+[[package]]
+name = "portalcast-net"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "getrandom 0.4.3",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "portalcast-base",
+ "regex",
+ "rusqlite",
+ "rustls",
+ "rustls-native-certs",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "tokio",
+ "tokio-rustls",
  "url",
 ]
 

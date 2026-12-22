@@ -71,7 +71,7 @@ export async function homeAnswerParts(catalogVersion: string): Promise<{ head: s
   return { head: `${catalogVersion}.${p.head}`, own: p.own, tail: p.tail };
 }
 
-/** The Home version's parts for the Rust front door's answer stamp (rust/src/home_version.rs
+/** The Home version's parts for the Rust front door's answer stamp (rust/crates/net/src/home_version.rs
  *  HomeParts), with this server's half of the counters only: Rust adds its own half and writes
  *  the version homeAnswerVersion gives. Present also while there is no catalog version: it tells
  *  Rust that this server can be told about Rust's writes (infra/viewerSync.ts). */

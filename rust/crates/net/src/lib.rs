@@ -1,0 +1,26 @@
+//! The network, and what every answer is made with: requests to others, streams, the gate, the answer stamp.
+
+pub mod api;
+pub mod engine_polling;
+pub mod hapi_bytes;
+pub mod home_version;
+pub mod http_out;
+pub mod outcome;
+pub mod route_gate;
+pub mod security;
+pub mod small_facts;
+pub mod stream_events;
+pub mod stream_playlist;
+pub mod stream_relay;
+pub mod stream_tokens;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+pub mod tmdb_http;
+pub mod upstream;
+pub mod viewer;
+
+// The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
+use portalcast_base::{
+    access_log, body, client_ip, crypto, hygiene, log, private_address, secret, settings, time,
+    title_clean, web_app,
+};

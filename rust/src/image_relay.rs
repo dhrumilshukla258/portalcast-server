@@ -1027,7 +1027,7 @@ mod tests {
     use super::*;
     use crate::image_cache::tests::TempFolder;
     use crate::upstream::Detour;
-    use crate::upstream::tests::{names, recorded};
+    use portalcast_net::testing::{names, recorded_images as recorded};
     use sha1::{Digest, Sha1};
     use std::collections::BTreeMap;
     use std::time::SystemTime;

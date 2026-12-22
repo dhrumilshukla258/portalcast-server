@@ -8,7 +8,7 @@ Related: [[skill-stream-tokens]], [[skill-content-manager]], [[skill-auth-system
 
 ## Who answers
 
-The Admin API handlers are Node's. Rust gates every `/api/admin/*` path (admin role needed, `rust/src/route_gate.rs`) and does the request gate, bans and `security_events` recording (`rust/src/security.rs`) before Node sees the request. Source: `docs/rust-server-plan.md` "Where it stands".
+The Admin API handlers are Node's. Rust gates every `/api/admin/*` path (admin role needed, `rust/crates/net/src/route_gate.rs`) and does the request gate, bans and `security_events` recording (`rust/crates/net/src/security.rs`) before Node sees the request. Source: `docs/rust-server-plan.md` "Where it stands".
 
 `/contentmanager` (the standalone page, [[skill-content-manager]]) is a second UI on the same genre/item endpoints as the panel's Content tab. Keep its routes.
 

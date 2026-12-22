@@ -24,12 +24,11 @@ use crate::left_to_node::watched;
 use crate::media_info;
 use crate::provider_door::{Answer, Op, ProviderDoor};
 use crate::secret::Secret;
-use crate::subtitle_accounts::{
-    self as accounts, Account, Internet, Said, ServerKeys, Sites, Step,
-};
+use crate::subtitle_accounts::{self as accounts, Account, Internet, Said, Sites, Step};
 use bytes::Bytes;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, StatusCode};
+pub use portalcast_net::small_facts::Facts;
 use rusqlite::{Connection, TransactionBehavior};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -50,37 +49,6 @@ const TURN: Duration = Duration::from_secs(5);
 const NODE_KNOWS: Duration = Duration::from_millis(300);
 const CALL_LIMIT: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_secs(1);
-
-/// What Node knows and these routes answer with: `small` in the answer stamp (answerStamp.ts).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Facts {
-    /// The active provider's key for the apps' own settings: a hash, never the address.
-    pub provider_key: String,
-    /// Since when the portal is what the stamp's `iptv` says, and when it was last looked at.
-    pub since: String,
-    pub checked_at: Option<String>,
-    pub server_keys: ServerKeys,
-}
-
-impl Facts {
-    /// `{provider, since, checkedAt: text | null, openSubtitles: bool, subdl: bool}`.
-    pub fn from_json(value: &Value) -> Option<Facts> {
-        let text = |name: &str| value.get(name)?.as_str().map(String::from);
-        let flag = |name: &str| value.get(name)?.as_bool();
-        Some(Facts {
-            provider_key: text("provider")?,
-            since: text("since")?,
-            checked_at: match value.get("checkedAt")? {
-                Value::Null => None,
-                at => Some(at.as_str()?.into()),
-            },
-            server_keys: ServerKeys {
-                open_subtitles: flag("openSubtitles")?,
-                subdl: flag("subdl")?,
-            },
-        })
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Asked {

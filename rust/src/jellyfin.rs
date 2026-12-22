@@ -3,30 +3,13 @@
 //! reads the answer): /Users/AuthenticateByName with the username and password, which are
 //! passed on once and never stored.
 
+pub use portalcast_net::outcome::base_url;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 const LIMIT: Duration = Duration::from_secs(15);
 const MAX_ANSWER: usize = 4 * 1024 * 1024;
-
-/// jellyfinConfig: the server's address (trimmed, no trailing slash) when it and the API key
-/// are set and the address starts like http(s)://host.
-pub fn base_url(url: &str, api_key: &str) -> Option<String> {
-    let url = crate::settings::js_trim(url).trim_end_matches('/');
-    if url.is_empty() || crate::settings::js_trim(api_key).is_empty() {
-        return None;
-    }
-    let lower = url.to_ascii_lowercase();
-    let rest = lower
-        .strip_prefix("http://")
-        .or_else(|| lower.strip_prefix("https://"))?;
-    let host_starts = rest
-        .chars()
-        .next()
-        .is_some_and(|c| c != '/' && !c.is_whitespace());
-    host_starts.then(|| url.to_string())
-}
 
 /// What Jellyfin said about a username and password.
 #[derive(Debug, Clone, PartialEq)]

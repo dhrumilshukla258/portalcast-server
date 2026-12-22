@@ -3,10 +3,10 @@
 use super::*;
 use crate::access_log::AccessLog;
 use crate::stream_events::StreamEvents;
-use crate::stream_relay::tests::{Setup, follow_events, lines_of, log_of, set_up, sha1, words};
 use crate::stream_tokens::{Found, Part};
 use hyper::header::HeaderName;
 use portalcast_base::testing::side_by_side;
+use portalcast_net::testing::{Setup, follow_events, lines_of, log_of, set_up, sha1, words};
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;

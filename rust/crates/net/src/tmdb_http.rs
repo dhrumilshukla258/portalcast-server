@@ -29,12 +29,12 @@ const GET_LIMIT: Duration = Duration::from_secs(5);
 /// A TMDB page is about 40 KB; the most one is let to be.
 const PAGE_MAX: usize = 4 * 1024 * 1024;
 /// axios's default `maxRedirects`.
-pub(crate) const REDIRECTS: usize = 5;
+pub const REDIRECTS: usize = 5;
 /// Node's client, for the sites that look at it.
-pub(crate) const AGENT: &str = crate::stream_playlist::AXIOS;
+pub const AGENT: &str = crate::stream_playlist::AXIOS;
 
 /// For the sites of the online lists: no connection is kept for later, a few at once to a host.
-pub(crate) const LIMITS: Limits = Limits {
+pub const LIMITS: Limits = Limits {
     per_host: 4,
     idle_per_host: 0,
     first_byte: Duration::from_secs(60),
@@ -66,7 +66,7 @@ pub struct Odd(pub &'static str);
 // ── the shared GET ──────────────────────────────────────────────────────────────
 
 /// encodeURIComponent.
-pub(crate) fn component(text: &str) -> String {
+pub fn component(text: &str) -> String {
     use std::fmt::Write;
     text.bytes().fold(String::new(), |mut out, b| {
         if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
@@ -81,7 +81,7 @@ pub(crate) fn component(text: &str) -> String {
 /// One GET, redirects followed (`redirects` of them), the answer's body still to be read. The
 /// `authorization` header goes no further than the site it was given to. Err: why there is no
 /// answer, with no address or key in it.
-pub(crate) async fn open(
+pub async fn open(
     upstream: &Arc<Upstream>,
     url: &str,
     headers: &[(&'static str, &str)],
@@ -125,7 +125,7 @@ pub(crate) async fn open(
 }
 
 /// The whole body, at most `most` bytes (packed or not), gzip opened. Err: why not.
-pub(crate) async fn whole(got: Got, most: usize) -> Result<Vec<u8>, &'static str> {
+pub async fn whole(got: Got, most: usize) -> Result<Vec<u8>, &'static str> {
     let coding = got.headers.get(header::CONTENT_ENCODING);
     let coding = coding.map(|c| c.as_bytes().to_ascii_lowercase());
     let bytes: Bytes = Limited::new(got.body, most)
@@ -437,22 +437,20 @@ fn ids_into(results: &[Value], out: &mut Vec<u32>) -> Result<(), Odd> {
 /// A failed request is told once, with its path (no key is in it) and why.
 fn fail(path: &str, why: &str) -> Option<Value> {
     let what = path.split('?').next().unwrap_or("");
-    crate::front::log(
-        serde_json::json!({ "event": "tmdb_request_failed", "path": what, "error": why }),
-    );
+    crate::log(serde_json::json!({ "event": "tmdb_request_failed", "path": what, "error": why }));
     None
 }
 
 /// Tests: a client whose names are `sites` (all at one public address) and whose every connection
 /// ends at the stand-in on `port`.
-#[cfg(test)]
-pub(crate) fn stand_in(port: u16, sites: &[&str]) -> Arc<Upstream> {
+#[cfg(any(test, feature = "testing"))]
+pub fn stand_in(port: u16, sites: &[&str]) -> Arc<Upstream> {
     stand_in_with(port, sites, LIMITS)
 }
 
 /// The same with other limits.
-#[cfg(test)]
-pub(crate) fn stand_in_with(port: u16, sites: &[&str], limits: Limits) -> Arc<Upstream> {
+#[cfg(any(test, feature = "testing"))]
+pub fn stand_in_with(port: u16, sites: &[&str], limits: Limits) -> Arc<Upstream> {
     use std::collections::HashMap;
     use std::net::IpAddr;
     let address: IpAddr = "203.0.113.30".parse().unwrap();
@@ -471,7 +469,7 @@ pub(crate) fn stand_in_with(port: u16, sites: &[&str], limits: Limits) -> Arc<Up
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::subtitles::tests::Stub;
+    use crate::testing::sites::Stub;
     use serde_json::json;
 
     const SITE: &str = "api.themoviedb.org";

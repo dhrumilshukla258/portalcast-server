@@ -9,7 +9,7 @@
 // reads the same pages. A page's body is `b64` and then `zeros` zero bytes.
 //
 // Also recorded: privateAddress.ts for every spelling its tests use and more (`addresses`), and
-// upstreamGuard.ts allowedAddresses for several providers (`hosts`), both for rust/src/upstream.rs
+// upstreamGuard.ts allowedAddresses for several providers (`hosts`), both for rust/crates/net/src/upstream.rs
 // and private_address.rs. `left: true` marks a request Rust leaves to Node. A right signature is
 // recorded as `SIGNED` (the secret is new in every run).
 // Run: npx tsx rust/tests/cases/gen-images.ts

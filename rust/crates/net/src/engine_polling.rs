@@ -235,7 +235,7 @@ impl Parcel {
         Parcel::new(VecDeque::from([Bytes::from_static(packet.as_bytes())]))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub fn text(self) -> String {
         let mut text = Vec::new();
         while let Some(piece) = self.0.load().next() {
@@ -513,7 +513,7 @@ impl<S> Sessions<S> {
     }
 
     /// What is queued, for a test that looks without asking.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub fn taken(&mut self, id: &Id) -> Option<String> {
         let session = self.all.get_mut(id)?;
         let is_empty = session.queue.is_empty();
@@ -958,7 +958,7 @@ fn number_end(bytes: &[u8], at: usize) -> Option<usize> {
 }
 
 /// What the map of sessions holds for one, without what is queued.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub const fn size_of_one<S>() -> usize {
     size_of::<(Id, Session<S>)>()
 }

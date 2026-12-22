@@ -1,4 +1,4 @@
-// How the Rust front door tells this server what it wrote for a viewer (rust/src/home_version.rs):
+// How the Rust front door tells this server what it wrote for a viewer (rust/crates/net/src/home_version.rs):
 //
 //   POST /__front/viewer-changed
 //   {generation, watched, hidden, own: {"userId:profileId": n}, preferences: [userId]}

@@ -100,7 +100,7 @@ export function clientIp(request: Request): string {
   return remote;
 }
 
-/** The address a sign-in bucket is for: whoever has one IPv6 address has the whole /64 around it (rust/src/security.rs). */
+/** The address a sign-in bucket is for: whoever has one IPv6 address has the whole /64 around it (rust/crates/net/src/security.rs). */
 export function bucketAddress(ip: string): string {
   if (!net.isIPv6(ip)) return ip;
   const [head, tail] = ip.split("%")[0].split("::");

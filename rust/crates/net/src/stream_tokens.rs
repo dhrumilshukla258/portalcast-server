@@ -897,7 +897,7 @@ mod tests {
     use crate::settings::Settings;
     use crate::stream_events::refusal;
 
-    const CASES: &str = include_str!("../tests/cases/stream-tokens.json");
+    const CASES: &str = include_str!("../../../tests/cases/stream-tokens.json");
 
     fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
         v.get(key).and_then(Value::as_str)

@@ -53,7 +53,7 @@ pub struct Stamp {
     pub context_path: Option<String>,
     /// What the small routes answer from (small_routes.rs); None from a Node that does not send it:
     /// they stay with Node.
-    pub small: Option<crate::small_routes::Facts>,
+    pub small: Option<crate::small_facts::Facts>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -108,7 +108,7 @@ impl Stamp {
             context_path: text("contextPath"),
             small: value
                 .get("small")
-                .and_then(crate::small_routes::Facts::from_json),
+                .and_then(crate::small_facts::Facts::from_json),
             upstream: value
                 .get("upstream")
                 .and_then(crate::upstream::Facts::from_json)
@@ -463,7 +463,7 @@ mod tests {
     /// Every case in rust/tests/cases/api-envelope.json (hapi's own answers, gen-api-envelope.ts).
     #[test]
     fn envelopes_match_hapi() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let data: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("api-envelope.json")).unwrap())
                 .unwrap();
@@ -518,7 +518,7 @@ mod tests {
 
     /// Every case of a recording from hapi, against what `make` answers.
     fn replay(file: &str, make: impl Fn(&Asked, &Stamp, &serde_json::Value) -> Response<Body>) {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let data: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
         let stamp = Stamp {

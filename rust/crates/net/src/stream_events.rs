@@ -40,8 +40,8 @@ const ERROR_MAX: usize = 300;
 
 /// For the live replays: a channel counts anew when the clock enters the next ten minutes, which must
 /// not happen in the middle of a sequence. Waits those few seconds out.
-#[cfg(test)]
-pub(crate) async fn away_from_a_new_count() {
+#[cfg(any(test, feature = "testing"))]
+pub async fn away_from_a_new_count() {
     let left = LIVE_ATTEMPT_BUCKET_MS - crate::time::now_ms() % LIVE_ATTEMPT_BUCKET_MS;
     if left < 8000 {
         tokio::time::sleep(std::time::Duration::from_millis(left + 1)).await;
@@ -327,7 +327,7 @@ where
                     }
                     Err(error) if is_refused(&error) => {
                         if !refused {
-                            crate::front::log(
+                            crate::log(
                                 serde_json::json!({ "event": "stream_events_refused", "error": error }),
                             );
                         }
@@ -336,7 +336,7 @@ where
                     }
                     Err(error) => {
                         if !failing {
-                            crate::front::log(
+                            crate::log(
                                 serde_json::json!({ "event": "stream_events_not_told", "error": error }),
                             );
                         }
@@ -346,7 +346,7 @@ where
                 }
             }
             if failing {
-                crate::front::log(serde_json::json!({
+                crate::log(serde_json::json!({
                     "event": "stream_events_told", "dropped": events.take_dropped(),
                 }));
             }

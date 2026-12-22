@@ -20,6 +20,7 @@ use crate::upstream::{self, Failed, Limits, Reach, Upstream};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::header::{HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, StatusCode};
+pub use portalcast_net::small_facts::ServerKeys;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
@@ -37,13 +38,6 @@ const AGENT: &str = "PortalCast v1";
 const NO_KEY: &str = "No OpenSubtitles API key: add your own key (free at opensubtitles.com/consumers) or ask the admin to set one";
 
 const LOGIN_FAILED: &str = "OpenSubtitles login failed — check username/password";
-
-/// Whether the server has keys of its own (content/subtitleKeys.ts serverSubtitleKeys).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ServerKeys {
-    pub open_subtitles: bool,
-    pub subdl: bool,
-}
 
 /// One request to a subtitle site.
 pub struct SiteAsk {

@@ -240,7 +240,7 @@ impl Resolver {
     }
 
     /// Every address of a host. A name without one is not asked for again for a while.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     async fn addresses_of(&self, host: &str) -> Found {
         self.find(host, true).await
     }
@@ -350,7 +350,7 @@ impl Resolver {
         if !found.iter().any(|a| is_not_public(*a)) {
             seen.insert(host.to_string());
         } else if seen.remove(host) {
-            crate::front::log(serde_json::json!({
+            crate::log(serde_json::json!({
                 "event": "provider_moved_private",
                 "host": host,
                 "note": "expected after a network change at home; otherwise check the provider or your name server",
@@ -462,12 +462,12 @@ pub struct Upstream {
     sweeping: AtomicBool,
     /// Tests: every connection, whatever address was checked, goes to the stub on this port, as
     /// plain HTTP, and its checked address is noted.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     detour: Option<Detour>,
 }
 
-#[cfg(test)]
-pub(crate) struct Detour {
+#[cfg(any(test, feature = "testing"))]
+pub struct Detour {
     pub port: u16,
     /// Addresses where nobody answers.
     pub dead: Vec<IpAddr>,
@@ -508,14 +508,14 @@ impl Upstream {
             limits,
             hosts: Mutex::default(),
             sweeping: AtomicBool::new(false),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testing"))]
             detour: None,
         })
     }
 
     /// A client whose names are `names` and whose connections all end at a stub.
-    #[cfg(test)]
-    pub(crate) fn detoured(
+    #[cfg(any(test, feature = "testing"))]
+    pub fn detoured(
         names: HashMap<String, Vec<IpAddr>>,
         limits: Limits,
         detour: Detour,
@@ -698,7 +698,7 @@ impl Upstream {
 
     async fn connect(&self, addresses: &[IpAddr], key: &Key) -> Result<Connection, Failed> {
         let (https, host, port) = key;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         if let Some(detour) = &self.detour {
             let peer = addresses[0];
             locked(&detour.connected).push(peer);
@@ -974,31 +974,13 @@ impl hyper::body::Body for Reading {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
+    use crate::testing::{names, recorded_images as recorded};
     use http_body_util::{BodyExt, Full};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-
-    /// rust/tests/cases/images.json, recorded by gen-images.ts.
-    pub(crate) fn recorded() -> Value {
-        let file =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/images.json");
-        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
-    }
-
-    /// The recording's names and their addresses.
-    pub(crate) fn names(all: &Value) -> HashMap<String, Vec<IpAddr>> {
-        let names = all["names"].as_object().unwrap().iter();
-        names
-            .map(|(name, list)| {
-                let list = list.as_array().unwrap().iter();
-                let list = list.map(|a| a.as_str().unwrap().parse().unwrap());
-                (name.clone(), list.collect())
-            })
-            .collect()
-    }
 
     /// upstreamGuard.ts allowedAddresses, for every provider and host recorded.
     #[tokio::test]

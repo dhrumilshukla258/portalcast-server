@@ -4,10 +4,10 @@
 use super::*;
 use crate::catalog_route::tests::fill;
 use crate::image_cache::tests::TempFolder;
-use crate::stream_relay::tests::{follow_events, lines_of, words};
 use crate::stream_tokens::Token;
 use crate::upstream::Detour;
 use portalcast_base::testing::side_by_side;
+use portalcast_net::testing::{follow_events, lines_of, words};
 use sha1::{Digest, Sha1};
 use std::collections::BTreeMap;
 use std::io::Write;

@@ -7,7 +7,7 @@ Read before touching `src/routes/account/auth.ts`, `src/auth/*`, `src/services/R
 - Rust (`rust/src/auth.rs`, front door): `POST /api/auth/login`, `refresh`, `logout`, `google`, `jellyfin`, `device/code`, `device/poll`, `device/authorize`; `GET /api/auth/google/client-id`, `jellyfin/enabled`, `setup/status`. Anything it cannot answer exactly as Node does goes to Node. `RUST_LEAVE` can leave areas to Node.
 - Rust (`rust/src/accounts_write.rs`, whose header lists the columns it writes): `POST /api/auth/signup`, `forgot-password`, `reset-password`, `setup`, and the legacy `admin`. `RUST_LEAVE=accounts` leaves them, and the mails below, to Node (`src/routes/account/auth.ts`, `setup.ts`, `src/routes/providerConfig.ts`). Recorded by `rust/tests/cases/gen-accounts.ts`: change both sides together.
 - Node: every input Rust leaves, and the first Google or Jellyfin sign-in of somebody new.
-- The request gate (client address, bans, rate limits, `security_events`) is Rust (`rust/src/security.rs`); Node's `onRequest` in `src/server.ts` holds the same rules for the case Rust is left out.
+- The request gate (client address, bans, rate limits, `security_events`) is Rust (`rust/crates/net/src/security.rs`); Node's `onRequest` in `src/server.ts` holds the same rules for the case Rust is left out.
 
 ## Settings
 
@@ -58,7 +58,7 @@ A reset link (`forgot-password`) works once, for an hour; only the SHA-256 of it
 
 ## Rate limits
 
-Credential-guessing endpoints share one bucket per `path:ip` (an IPv6 address counts as its /64 network): `POST` to `/api/auth/` `admin`, `login`, `signup`, `setup`, `google`, `jellyfin`, `refresh`, `forgot-password`, `reset-password`, `device/code`, `device/authorize` (list `THROTTLED_AUTH` in `rust/src/security.rs`, mirrored in `src/server.ts`). Default 5 per 300000 ms, `429` past it; `refresh` gets 12 times the count. First refusal in a window records a `login_throttled` event. The routes that hash a password (login, signup, reset-password, setup) take turns, answered by Rust or by Node (`accounts_write.rs` `Turns`): one at a time for anyone, one more for an address somebody is signed in from, one for sign-ups. A request that waits 3 s for its turn gets `503`, one with a query `400`. The admin password needs no turn. A wrong admin password records `login_failed`, as a wrong account password does. A new guess-prone endpoint is not limited until added to both lists. Separate from the stream limiter (`RATE_LIMIT_MAX`, see [[features]] Rate Limiting).
+Credential-guessing endpoints share one bucket per `path:ip` (an IPv6 address counts as its /64 network): `POST` to `/api/auth/` `admin`, `login`, `signup`, `setup`, `google`, `jellyfin`, `refresh`, `forgot-password`, `reset-password`, `device/code`, `device/authorize` (list `THROTTLED_AUTH` in `rust/crates/net/src/security.rs`, mirrored in `src/server.ts`). Default 5 per 300000 ms, `429` past it; `refresh` gets 12 times the count. First refusal in a window records a `login_throttled` event. The routes that hash a password (login, signup, reset-password, setup) take turns, answered by Rust or by Node (`accounts_write.rs` `Turns`): one at a time for anyone, one more for an address somebody is signed in from, one for sign-ups. A request that waits 3 s for its turn gets `503`, one with a query `400`. The admin password needs no turn. A wrong admin password records `login_failed`, as a wrong account password does. A new guess-prone endpoint is not limited until added to both lists. Separate from the stream limiter (`RATE_LIMIT_MAX`, see [[features]] Rate Limiting).
 
 Behind a reverse proxy the key uses the client address the gate works out (`rust/crates/base/src/client_ip.rs`, trusted proxies setting), so deploy config must set `TRUSTED_PROXIES` or all users share one bucket.
 
@@ -68,4 +68,4 @@ Behind a reverse proxy the key uses the client address the gate works out (`rust
 
 ## Key files
 
-`src/routes/account/auth.ts`, `src/routes/account/setup.ts`, `src/auth/jwt.ts`, `src/auth/password.ts`, `src/auth/email.ts` (`sendAdminApprovalRequest`, `sendUserApprovedEmail`), `src/services/RefreshTokens.ts`, `src/models/User.ts`, `src/models/DeviceCode.ts`, `rust/src/auth.rs`, `rust/src/accounts_write.rs`, `rust/src/mail.rs`, `rust/crates/base/src/password.rs`, `rust/src/security.rs`.
+`src/routes/account/auth.ts`, `src/routes/account/setup.ts`, `src/auth/jwt.ts`, `src/auth/password.ts`, `src/auth/email.ts` (`sendAdminApprovalRequest`, `sendUserApprovedEmail`), `src/services/RefreshTokens.ts`, `src/models/User.ts`, `src/models/DeviceCode.ts`, `rust/src/auth.rs`, `rust/src/accounts_write.rs`, `rust/src/mail.rs`, `rust/crates/base/src/password.rs`, `rust/crates/net/src/security.rs`.

@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/route-gate.json: requests, a small accounts table, and the decision
-// src/auth/routeGate.ts decideAccess makes, which rust/src/route_gate.rs must make too.
+// src/auth/routeGate.ts decideAccess makes, which rust/crates/net/src/route_gate.rs must make too.
 // Tokens are stored as the fields createJWT signs (secret and time below), never as tokens.
 // Run: npx tsx rust/tests/cases/gen-route-gate.ts
 import fs from "fs";

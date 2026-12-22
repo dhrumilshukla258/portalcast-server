@@ -196,6 +196,7 @@ export function readAreas() {
         const id = named ? `${area}::${item.name}` : item.keyword === "impl" ? `${area}::impl@${item.at}` : `${area}::*`;
         put(id, item.from, item.to);
         if (named) scope.items.set(item.name, id);
+        if (item.keyword === "mod" && isModule(code, item)) files.add(id);
         if (item.keyword === "trait") scope.traits.add(id);
         if (item.keyword === "impl") {
           const head = code.slice(item.at, code.indexOf("{", item.at)).replace(/\bwhere\b[\s\S]*/, "");
@@ -216,6 +217,8 @@ export function readAreas() {
   const crates = fs.existsSync(CRATES) ? fs.readdirSync(CRATES).filter((f) => fs.existsSync(`${CRATES}/${f}/src/lib.rs`)).sort() : [];
   const modules = [];
   const crateOf = new Map();
+  const testingOf = (name) => `${name} testing`;
+  const files = new Set(); // "area::x" where `mod x;` is another file of the area: its items are the area's
   const roots = []; // the area of what stands in a crate's root itself: "base (root)"
   const rests = []; // attributes of whole crates
   const emptyScope = () => ({ items: new Map(), traits: new Set(), impls: [], imports: new Map(), testImports: new Map() });
@@ -227,11 +230,12 @@ export function readAreas() {
   const root = (name, file, { code }, items) => {
     rests.push(...(code.match(/#!\[[^\]]*\]/g) ?? []));
     for (const i of items.filter((x) => isModule(code, x))) {
-      if (areas.has(i.name)) throw new Error(`two modules are named ${i.name}`);
-      modules.push(i.name);
-      crateOf.set(i.name, name);
-      areas.set(i.name, emptyScope());
-      loads.push([i.name, `${path.posix.dirname(file)}/${i.name}.rs`]);
+      const area = i.name === "testing" ? testingOf(name) : i.name; // the one name every crate has
+      if (areas.has(area)) throw new Error(`two modules are named ${area}`);
+      modules.push(area);
+      crateOf.set(area, name);
+      areas.set(area, emptyScope());
+      loads.push([area, `${path.posix.dirname(file)}/${i.name}.rs`]);
     }
   };
   root("portalcast", "rust/src/main.rs", main, mainItems);
@@ -240,6 +244,7 @@ export function readAreas() {
     const lib = lex(read(file));
     root(c, file, lib, itemsOf(lib.code));
     areas.set(`${c} (root)`, emptyScope());
+    crateOf.set(`${c} (root)`, c);
     roots.push(`${c} (root)`);
     loads.push([`${c} (root)`, file]);
   }
@@ -261,7 +266,12 @@ export function readAreas() {
     const scope = areas.get(area);
     if (depth > 8) return whole(area);
     let [first, ...rest] = steps;
-    if (/^portalcast_\w+$/.test(first)) first = "crate";
+    let crate = crateOf.get(area);
+    if (/^portalcast_\w+$/.test(first)) {
+      crate = first.slice("portalcast_".length);
+      first = "crate";
+    }
+    if (first === "crate" && rest[0] === "testing") rest = [testingOf(crate), ...rest.slice(1)];
     if (first === "self") return rest.length ? resolve(area, rest, inTests, depth + 1) : [];
     if (first === "crate" || first === "super") {
       while (rest[0] === "super") rest = rest.slice(1);
@@ -272,6 +282,7 @@ export function readAreas() {
       return inArea(rest[0], rest.slice(1), depth);
     }
     const paths = [...(inTests ? (scope.testImports.get(first) ?? []) : []), ...(scope.imports.get(first) ?? [])];
+    if (files.has(scope.items.get(first)) && rest.length) return inArea(area, rest, depth + 1);
     if (scope.items.has(first)) return [scope.items.get(first)];
     return paths.filter((p) => p[0] !== first || p.length > 1).flatMap((p) => (["crate", "super", "self"].includes(p[0]) || /^portalcast_/.test(p[0]) || scope.items.has(p[0]) || scope.imports.has(p[0]) ? resolve(area, [...p, ...rest], inTests, depth + 1) : []));
   };
@@ -280,6 +291,7 @@ export function readAreas() {
     const [first] = steps;
     if (first === "*") return whole(area);
     if (first === "tests" || first === "memory" || first === "measure") return nodes.has(`${area} tests`) ? [`${area} tests`] : whole(area);
+    if (files.has(scope.items.get(first))) return steps.length > 1 && depth < 8 ? inArea(area, steps.slice(1), depth + 1) : whole(area);
     if (scope.items.has(first)) return [scope.items.get(first)];
     if (scope.imports.has(first)) return resolve(area, steps, false, depth + 1);
     return whole(area);
@@ -329,7 +341,7 @@ export function readAreas() {
   const finders = [...nodes].filter(([, n]) => FINDS_CASES.test(n.text) || n.strings.includes("CARGO_MANIFEST_DIR")).map(([id]) => id);
   const unclaimed = [];
   const data = [...filesUnder("rust/schema"), ...filesUnder(CASES), ...fs.readdirSync("rust/tests").map((f) => `rust/tests/${f}`).filter((f) => /\.(m?js|json|txt)$/.test(f)),
-    ...["rust/src", ...crates.map((c) => `${CRATES}/${c}/src`)].flatMap((d) => fs.readdirSync(d).filter((f) => !f.endsWith(".rs")).map((f) => `${d}/${f}`))].filter((f) => !/\/gen-[^/]*\.ts$/.test(f));
+    ...["rust/src", ...crates.map((c) => `${CRATES}/${c}/src`)].flatMap((d) => fs.readdirSync(d, { withFileTypes: true }).filter((f) => f.isFile() && !f.name.endsWith(".rs")).map((f) => `${d}/${f.name}`))].filter((f) => !/\/gen-[^/]*\.ts$/.test(f));
   for (const file of data.sort()) {
     const steps = file.replace(/^rust\/(?:tests\/cases|tests|schema|src|crates\/\w+\/src)\//, "").split("/");
     const owners = new Set(steps.flatMap((s) => [...(byWord.get(s) ?? []), ...(byWord.get(s.replace(/\.\w+$/, "")) ?? []), ...patterns.filter(([r]) => r.test(s)).map(([, id]) => id)]));

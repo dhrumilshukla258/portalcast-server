@@ -2,7 +2,7 @@
 // a valid token, an account that still exists and is active (its current role, not the one
 // in the token), and admin rights for admin paths and for changes outside the user's own data.
 //
-// Behind the Rust front door, rust/src/route_gate.rs decides the same and sends the decision
+// Behind the Rust front door, rust/crates/net/src/route_gate.rs decides the same and sends the decision
 // (x-portalcast-access); this server then only answers it. rust/tests/cases/route-gate.json
 // (made from decideAccess by gen-route-gate.ts) holds the answers both must give.
 

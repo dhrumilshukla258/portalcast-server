@@ -5,7 +5,6 @@
 mod account;
 mod accounts_write;
 mod answer_version;
-mod api;
 mod auth;
 mod cards;
 mod catalog_all;
@@ -25,7 +24,6 @@ mod cleanup;
 mod control;
 mod discover_index;
 mod discover_route;
-mod engine_polling;
 mod enrich_fixups;
 mod enrich_run;
 mod enrich_sources;
@@ -34,12 +32,9 @@ mod front;
 mod google;
 mod guide;
 mod guide_download;
-mod hapi_bytes;
 mod home;
 mod home_facts;
 mod home_themes;
-mod home_version;
-mod http_out;
 mod image_cache;
 mod image_relay;
 mod imdb_build;
@@ -94,9 +89,7 @@ mod provider_values;
 mod provider_wire;
 mod provider_xmltv;
 mod provider_xtream;
-mod route_gate;
 mod season_merge;
-mod security;
 mod sign_in_page;
 mod similar;
 mod small_routes;
@@ -105,10 +98,6 @@ mod sports_fetch;
 mod sports_leagues;
 mod sports_match;
 mod sports_skip;
-mod stream_events;
-mod stream_playlist;
-mod stream_relay;
-mod stream_tokens;
 mod subtitle_accounts;
 mod subtitle_choices;
 mod subtitle_search;
@@ -118,18 +107,19 @@ mod title_details;
 mod title_open;
 mod title_people;
 mod title_store;
-mod tmdb_http;
 mod tmdb_meta;
-mod upstream;
-mod viewer;
 mod viewer_writes;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
 use portalcast_base::{
-    access_log, backup, body, catalog_build_json, channel_order, client_ip, crypto, db, env_file,
-    home_names, hygiene, integrity, js_json, js_math, left_to_node, local_time, md5, password,
-    private_address, provider_ids, provider_json, schema, sealed_cmd, secret, settings,
-    sniff_image, time, title_clean, web_app,
+    access_log, backup, body, catalog_build_json, channel_order, crypto, db, env_file, home_names,
+    hygiene, integrity, js_json, js_math, left_to_node, local_time, md5, password, private_address,
+    provider_ids, provider_json, schema, sealed_cmd, secret, settings, sniff_image, time,
+    title_clean, web_app,
+};
+use portalcast_net::{
+    api, engine_polling, hapi_bytes, home_version, http_out, route_gate, security, stream_events,
+    stream_playlist, stream_relay, stream_tokens, tmdb_http, upstream, viewer,
 };
 
 fn main() -> std::process::ExitCode {

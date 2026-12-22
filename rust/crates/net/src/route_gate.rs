@@ -269,7 +269,7 @@ mod tests {
     /// Every case in rust/tests/cases/route-gate.json (decideAccess's own decisions).
     #[test]
     fn decisions_match_node() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let data: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("route-gate.json")).unwrap())
                 .unwrap();

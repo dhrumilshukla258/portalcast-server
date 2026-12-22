@@ -9,7 +9,7 @@
 // every request shares the proxy's address, so auto-bans are disabled in that case (they
 // would lock everyone out); events are still recorded.
 //
-// Behind the Rust front door (infra/frontDoor.ts) it owns all of this (rust/src/security.rs):
+// Behind the Rust front door (infra/frontDoor.ts) it owns all of this (rust/crates/net/src/security.rs):
 // events, failure counts and bans go to it over its control socket, its gate refuses banned
 // addresses, and it writes and purges the security_events rows. This module then only
 // forwards; Admin › Security still reads the rows from the database here.

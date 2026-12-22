@@ -28,6 +28,7 @@ measure = []
 
 [dependencies]
 portalcast-base = { path = "rust/crates/base" }
+portalcast-net = { path = "rust/crates/net" }
 tokio.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
@@ -45,11 +46,11 @@ httpdate.workspace = true
 sha2.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true
-rustls-native-certs.workspace = true
 ring.workspace = true
 
 [dev-dependencies]
 portalcast-base = { path = "rust/crates/base", features = ["testing"] }
+portalcast-net = { path = "rust/crates/net", features = ["testing"] }
 hmac.workspace = true
 
 [lints]
