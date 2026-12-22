@@ -986,7 +986,7 @@ fn a_tv_gets_its_pairing_code_here() {
         page["data"][0]["screenshot_uri"]
             .as_str()
             .unwrap()
-            .starts_with("http://localhost/api/images/proxy?"),
+            .starts_with("https://tv.example.org/api/images/proxy?"),
         "{series}"
     );
     let year = ask("category=*&page=2&v=boot.7.0.0.1");
