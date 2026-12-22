@@ -21,15 +21,25 @@ impl Drop for Front {
     }
 }
 
+/// A free port below those the system hands out for outgoing connections (32768 and up on Linux).
+/// Waiting for a server on one of those can connect to itself, which looks like a server that is up.
+fn free_port() -> u16 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    (0..10_000)
+        .map(|_| {
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            u16::try_from(20_000 + (std::process::id() % 1000 * 64 + n) % 12_000).unwrap()
+        })
+        .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
+        .expect("a free port")
+}
+
 fn start() -> Front {
     start_with(&[])
 }
 
 fn start_with(env: &[(&str, &str)]) -> Front {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .expect("free port")
-        .port();
+    let port = free_port();
     let entry = concat!(env!("CARGO_MANIFEST_DIR"), "/rust/tests/fake-node.mjs");
     let data = std::env::temp_dir().join(format!("pc-front-data-{port}"));
     std::fs::create_dir_all(&data).expect("test data folder");
