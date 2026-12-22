@@ -72,7 +72,7 @@ fn every_area_answers(front: &Front, head: &str) {
         "/api/admin/jobs",
         "/api/admin/security/summary",
         "/api/admin/users",
-        "/api/admin/genres",
+        "/api/admin/genres?type=movie",
         "/api/admin/stream-failures",
         "/api/admin/overview",
         "/api/admin/streams",

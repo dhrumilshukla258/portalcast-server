@@ -157,13 +157,17 @@ fn a_tv_gets_its_pairing_code_here() {
         "",
     );
     assert!(unchanged.starts_with("HTTP/1.1 304"), "{unchanged}");
-    // No categories yet: Node (it redirects to the refresh).
+    // No categories yet: the refresh is asked for.
     let none = exchange(
         front.port,
         &format!("GET /api/v2/series-groups HTTP/1.1\r\nAuthorization: Bearer {access}\r\n"),
         "",
     );
-    assert!(none.contains("x-from: fake-node"), "{none}");
+    assert!(none.starts_with("HTTP/1.1 302"), "{none}");
+    assert!(
+        none.contains("location: /api/v2/refresh-series-groups"),
+        "{none}"
+    );
     // The Live TV groups: a bare list, cached the same way; `?all=true` stays with Node.
     conn.execute_batch(
         "INSERT INTO genres (id, title, number, alias, censored, type, profileId, createdAt, updatedAt) VALUES ('1_channel_3', 'News', 2, 'news', 0, 'channel', 1, 'c', 'u');",
