@@ -1,6 +1,7 @@
 import { clientIp, isPrivateIp } from "@/infra/clientIp";
 import { recordFromRequest } from "@/services/SecurityEvents";
 import crypto from "crypto";
+import type { Request } from "@hapi/hapi";
 
 // Every client-facing stream URL now carries an opaque random token instead
 // of the real upstream cmd/URL (even base64-encoded, that was trivially
@@ -10,6 +11,13 @@ import crypto from "crypto";
 // It also carries optional content metadata (live/movie/series + title +
 // category) so the admin "active streams" view can show what's actually
 // being watched instead of a raw resource key.
+//
+// Behind the Rust front door the tokens are Rust's (rust/src/stream_tokens.rs, where the rules
+// between the two are written down). Minting stays here and stays synchronous: the entry is kept in
+// `tokens` and handed over at once (infra/streamTokenOwner.ts), and let go a minute after Rust has
+// answered for it. A request's token is resolved by Rust before the request gets here; what Rust
+// does not know is looked up here. Without an owner (native packages, TLS installs, an older front
+// door, RUST_LEAVE=tokens) `tokens` holds everything, as it always did.
 
 // What a "resolve this item again" needs — kept server-side only (it can hold
 // the real upstream cmd), used by the admin "Broken streams" Test action.
@@ -75,6 +83,24 @@ export interface StreamTokenEntry extends StreamTokenMeta {
   lastSeen: number;
   /** Address of the first request that used the token (see tokenUsableFrom). */
   firstIp?: string;
+  /** Minted by mintOrReuseStreamToken: the same resource gets it again. Never inherited. */
+  stable?: boolean;
+}
+
+/** What Rust said about a request's token. */
+export type TokenVerdict =
+  | { is: "found"; entry: StreamTokenEntry }
+  | { is: "wrong"; kind?: string | null }
+  | { is: "ended" | "unknown" }
+  | { is: "unsure" }; // could not be asked
+
+/** The other half that owns the tokens (infra/streamTokenOwner.ts). */
+export interface TokenOwner {
+  /** `token`'s entry here is new, or was changed here. */
+  changed(token: string): void;
+  /** Reused here without its entry. False: it cannot be told now, so the entry must be kept here. */
+  used(token: string, at: number): boolean;
+  verdict(request: Request, token: string): TokenVerdict | null;
 }
 
 const TTL_MS = 6 * 60 * 60 * 1000; // 6h idle timeout — covers long-running live/VOD sessions
@@ -83,7 +109,7 @@ const SWEEP_INTERVAL_MS = 10 * 60 * 1000;
 
 const tokens = new Map<string, StreamTokenEntry>();
 
-const isOver = (entry: StreamTokenEntry, now = Date.now()) => now - entry.lastSeen > (entry.brief ? PART_TTL_MS : TTL_MS);
+const isOver = (entry: Pick<StreamTokenEntry, "brief" | "lastSeen">, now = Date.now()) => now - entry.lastSeen > (entry.brief ? PART_TTL_MS : TTL_MS);
 
 // Tokens that ended by age. A player that comes back with one is not guessing links, so it is
 // not logged as an invalid token (which counts toward a ban).
@@ -96,6 +122,33 @@ function endToken(token: string): void {
   if (ended.size > ENDED_MAX) ended.delete(ended.values().next().value as string);
 }
 
+let owner: TokenOwner | null = null;
+
+/** What stays here of a stable token whose entry only the owner has: enough to reuse it. */
+const away = new Map<string, { lastSeen: number; brief?: boolean; firstIp?: string }>();
+
+/** Hands the tokens to their owner, those made so far included; null: they are this server's own. */
+export function setTokenOwner(next: TokenOwner | null): void {
+  owner = next;
+  if (next) for (const token of tokens.keys()) next.changed(token);
+}
+
+/** The entry held here, for the owner's sender. */
+export const heldToken = (token: string): StreamTokenEntry | undefined => tokens.get(token);
+
+/** The owner has `token`: its entry is no longer needed here. */
+export function letTokenGo(token: string): void {
+  const entry = tokens.get(token);
+  if (!entry) return;
+  tokens.delete(token);
+  if (entry.stable) away.set(token, { lastSeen: entry.lastSeen, brief: entry.brief, firstIp: entry.firstIp });
+}
+
+/** The owner no longer has `token`: the next use of its resource makes a new one. */
+export const dropAwayToken = (token: string): void => { away.delete(token); };
+
+export const streamTokenCounts = () => ({ held: tokens.size, away: away.size, stable: reuseIndex.size, ended: ended.size });
+
 // Reverse index for mintOrReuseStreamToken: lets repeated calls for the same
 // (resource, userLabel) — e.g. a live segment reappearing across successive
 // playlist polls — resolve to the SAME token/URL instead of a fresh one each
@@ -104,29 +157,38 @@ function endToken(token: string): void {
 const reuseIndex = new Map<string, { token: string; lastSeen: number }>();
 
 function reuseKey(resource: string, userLabel: string, meta?: StreamTokenMeta): string {
-  return [resource, userLabel, meta?.part ?? "", meta?.variant ?? ""].join("\u0000");
+  const key = [resource, userLabel, meta?.part ?? "", meta?.variant ?? ""].join("\u0000");
+  // The digest: no address stays here once the token is the owner's.
+  return crypto.createHash("sha256").update(key).digest("base64url");
 }
 
-setInterval(() => {
+export function sweepStreamTokens(): void {
   const cutoff = Date.now() - TTL_MS;
   for (const [token, entry] of tokens.entries()) {
     if (isOver(entry)) endToken(token);
   }
+  for (const [token, entry] of away.entries()) if (isOver(entry)) away.delete(token);
   for (const [key, entry] of reuseIndex.entries()) {
-    if (entry.lastSeen < cutoff || !tokens.has(entry.token)) reuseIndex.delete(key);
+    if (entry.lastSeen < cutoff || !(tokens.has(entry.token) || away.has(entry.token))) reuseIndex.delete(key);
   }
-}, SWEEP_INTERVAL_MS).unref();
+}
+setInterval(sweepStreamTokens, SWEEP_INTERVAL_MS).unref();
 
 export function mintStreamToken(resource: string, userLabel: string, referer?: string, meta?: StreamTokenMeta): string {
   const token = crypto.randomBytes(16).toString("hex");
+  keep(token, resource, userLabel, referer, meta);
+  owner?.changed(token);
+  return token;
+}
+
+function keep(token: string, resource: string, userLabel: string, referer?: string, meta?: StreamTokenMeta, more?: { stable: true; firstIp?: string }): void {
   const now = Date.now();
   // meta is spread FIRST so the explicit params always win — a caller
   // accidentally passing a whole StreamTokenEntry (which itself has a
   // `resource` field) as `meta` must never be able to silently clobber the
   // real resource/referer/userLabel for this new token.
   const attemptId = meta?.attemptId ?? (meta?.itemId ? token : undefined);
-  tokens.set(token, { ...meta, attemptId, resource, referer, userLabel, createdAt: now, lastSeen: now });
-  return token;
+  tokens.set(token, { ...meta, attemptId, resource, referer, userLabel, createdAt: now, lastSeen: now, stable: undefined, ...more });
 }
 
 // Same as mintStreamToken, but returns the existing token for this exact
@@ -148,11 +210,30 @@ export function mintOrReuseStreamToken(resource: string, userLabel: string, refe
     if (entry && !isOver(entry)) {
       entry.lastSeen = Date.now();
       existing.lastSeen = Date.now();
+      // The owner may hold an older copy; one it has not got yet goes to it with this time.
+      owner?.used(existing.token, entry.lastSeen);
+      return existing.token;
+    }
+    const gone = entry ? undefined : away.get(existing.token);
+    if (gone && !isOver(gone)) {
+      const now = Date.now();
+      // Told within seconds; when the owner may end it before that, or cannot be told, the entry
+      // is made again from what we were given (the owner keeps the first one's details).
+      const late = now - gone.lastSeen > (gone.brief ? PART_TTL_MS : TTL_MS) / 2;
+      gone.lastSeen = now;
+      existing.lastSeen = now;
+      if (!owner?.used(existing.token, now) || late) {
+        away.delete(existing.token);
+        keep(existing.token, resource, userLabel, referer, meta, { stable: true, firstIp: gone.firstIp });
+        owner?.changed(existing.token);
+      }
       return existing.token;
     }
     reuseIndex.delete(key);
   }
-  const token = mintStreamToken(resource, userLabel, referer, meta);
+  const token = crypto.randomBytes(16).toString("hex");
+  keep(token, resource, userLabel, referer, meta, { stable: true });
+  owner?.changed(token);
   reuseIndex.set(key, { token, lastSeen: Date.now() });
   return token;
 }
@@ -192,15 +273,33 @@ function tokenUsableFrom(entry: StreamTokenEntry, ip: string): boolean {
  * or one that ended by age, as an invalid token.
  */
 export function resolveStreamTokenFor(request: any, token: string | undefined | null): StreamTokenEntry | null {
+  const verdict = token && owner ? owner.verdict(request, token) : null;
+  if (verdict?.is === "found") {
+    // Used there: what is still here of it follows.
+    const here = tokens.get(token!) ?? away.get(token!);
+    if (here) {
+      here.lastSeen = Math.max(here.lastSeen, verdict.entry.lastSeen);
+      here.firstIp = verdict.entry.firstIp;
+    }
+    return verdict.entry;
+  }
+  if (verdict?.is === "wrong") return wrongNetwork(request, verdict.kind);
   const entry = resolveStreamToken(token);
   if (!entry) {
-    if (token && request.app && ended.has(token)) request.app.streamTokenKnown = true;
+    const known = ended.has(token!) || verdict?.is === "ended" || verdict?.is === "unsure";
+    if (token && request.app && known) request.app.streamTokenKnown = true;
     return null;
   }
   const ip = clientIp(request);
-  if (tokenUsableFrom(entry, ip)) return entry;
+  const usable = tokenUsableFrom(entry, ip);
+  // Used here, so not known there yet: it goes over with the network it now belongs to.
+  owner?.changed(token!);
+  return usable ? entry : wrongNetwork(request, entry.kind);
+}
+
+function wrongNetwork(request: any, kind: string | null | undefined): null {
   if (request.app) request.app.streamTokenKnown = true;
-  recordFromRequest(request, "stream_token_wrong_network", entry.kind ?? null);
+  recordFromRequest(request, "stream_token_wrong_network", kind ?? null);
   return null;
 }
 

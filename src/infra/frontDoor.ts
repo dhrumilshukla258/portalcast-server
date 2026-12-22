@@ -23,6 +23,13 @@ const TOKEN_BUF = Buffer.from(TOKEN);
 /** True when the Rust front door started us (we listen on loopback only, it holds the port). */
 export const behindFrontDoor = TOKEN.length >= 32;
 
+/** Whether `text` is this start's front door token, which no client knows. */
+export function isFrontToken(text: unknown): boolean {
+  if (!behindFrontDoor || typeof text !== "string") return false;
+  const got = Buffer.from(text);
+  return got.length === TOKEN_BUF.length && crypto.timingSafeEqual(got, TOKEN_BUF);
+}
+
 /** True when the front door terminates HTTPS for us (TLS_CERT_PATH is set there). */
 export const frontDoorTls = behindFrontDoor && process.env.PORTALCAST_FRONT_TLS === "1";
 
@@ -71,8 +78,7 @@ export function frontDoorRequest(req: IncomingMessage): { peer: string; gate: Fr
   const role = header(req, "x-portalcast-role");
   for (const name of ["x-portalcast-front", "x-portalcast-peer", "x-portalcast-gate", "x-portalcast-access", "x-portalcast-role"]) delete req.headers[name];
   if (!behindFrontDoor || !token || !fromFrontDoorSide(req.socket?.remoteAddress)) return null;
-  const got = Buffer.from(token);
-  if (got.length !== TOKEN_BUF.length || !crypto.timingSafeEqual(got, TOKEN_BUF)) return null;
+  if (!isFrontToken(token)) return null;
   if (!net.isIP(peer)) return null;
   return {
     peer,

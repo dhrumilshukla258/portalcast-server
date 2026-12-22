@@ -52,6 +52,8 @@ mod similar;
 mod sports;
 mod sports_leagues;
 mod sports_match;
+mod stream_events;
+mod stream_tokens;
 mod time;
 mod title_clean;
 mod title_details;

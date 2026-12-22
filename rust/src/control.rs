@@ -10,6 +10,8 @@
 //!   GET  /access-log        lines for requests answered in Rust, streamed (access_log.rs)
 //!   POST /accounts/forget   {userId}: an admin changed this account (route_gate.rs)  -> 204
 //!   POST /answers/stamp     {iptv, catalogVersion, homeVersion}: what every /api answer carries (api.rs) -> 204
+//!   POST /tokens/put        new stream links and the reused ones (src/infra/streamTokenOwner.ts) -> {refused, missing}
+//!   POST /tokens/resolve    what a stream link is, for a request that came without the answer -> verdict
 //!   POST /sports/leagues    the leagues and games Sports uses (src/infra/sportsOnline.ts, sports.rs) -> 204
 //!   POST /home/online       {tzOffsetMin, chartCountry, trending, netflix, countries, onAir}: the online lists Home uses (home_facts.rs) -> 204
 //!   POST /db/backup         {folder, keep, day}: the nightly backup (backup.rs) -> {summary}
@@ -46,6 +48,7 @@ pub struct Control {
     pub online: Arc<crate::home_facts::OnlineSlot>,
     /// The leagues Sports uses, as Node last sent them.
     pub sports: Arc<crate::sports::Sports>,
+    pub tokens: Arc<crate::stream_tokens::StreamTokens>,
 }
 
 /// Where Node reaches the control socket.
@@ -185,6 +188,25 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
             };
             control.stamps.set(stamp);
             status(StatusCode::NO_CONTENT)
+        }
+        (Method::POST, "/tokens/put") => {
+            match read_json_up_to(request, crate::stream_tokens::MAX_PUT)
+                .await
+                .and_then(|message| control.tokens.put(&message))
+            {
+                Some(answer) => json(&answer),
+                None => status(StatusCode::BAD_REQUEST),
+            }
+        }
+        (Method::POST, "/tokens/resolve") => {
+            let now = crate::time::now_ms();
+            match read_json(request)
+                .await
+                .and_then(|message| control.tokens.answer_resolve(&message, now))
+            {
+                Some(answer) => json(&answer),
+                None => status(StatusCode::BAD_REQUEST),
+            }
         }
         (Method::POST, "/sports/leagues") => {
             let Some(leagues) = read_json_up_to(request, MAX_LEAGUES)

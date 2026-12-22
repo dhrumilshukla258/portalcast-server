@@ -26,6 +26,7 @@ streamTokenFromRequest(request): StreamTokenEntry | null   // reads `t` off requ
 proxyUrlFor(rawUrl: string, userLabel: string, meta?: StreamTokenMeta): string  // → "/api/proxy?t=...&m3u8=1" if rawUrl looks like HLS
 ```
 
+- **Behind the Rust front door the tokens live in Rust** (rust/src/stream_tokens.rs, src/infra/streamTokenOwner.ts). Minting stays synchronous here; the entry is sent to Rust at once and dropped from Node 60-90 s after Rust confirms. A request carries Rust's verdict in `x-portalcast-stream`; `resolveStreamToken` and friends read it, so routes don't change. Until Rust has a token, Node resolves it itself. Without the front door, or with `RUST_LEAVE=tokens`, the map below is everything.
 - In-memory `Map<token, StreamTokenEntry>`, 6-hour idle TTL (long enough for a movie/live session), swept every 10 minutes. The parts of a live playlist (`brief`) end after 30 minutes without use. A player that comes back with a token that ended by age gets the usual 401/403, but it is not logged as `stream_token_invalid`, so it never counts toward a ban.
 - `StreamTokenEntry = { resource, referer?, userLabel, kind?, label?, category?, createdAt, lastSeen }`.
 - `resolveStreamToken` refreshes `lastSeen` on every successful lookup (sliding expiry).

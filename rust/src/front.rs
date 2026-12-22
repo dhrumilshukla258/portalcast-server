@@ -96,6 +96,8 @@ struct State {
     /// The TV guide (guide.rs).
     guides: Arc<crate::guide::Guides>,
     sports: Arc<crate::sports::Sports>,
+    /// The links streams are played through (stream_tokens.rs).
+    tokens: Arc<crate::stream_tokens::StreamTokens>,
     calls: NodeCalls,
 }
 
@@ -166,6 +168,7 @@ async fn serve() -> ExitCode {
     let stamps = Arc::new(Stamps::default());
     let online = Arc::new(crate::home_facts::OnlineSlot::default());
     let sports: Arc<crate::sports::Sports> = Arc::default();
+    let tokens: Arc<crate::stream_tokens::StreamTokens> = Arc::default();
     let control = Arc::new(Control {
         security: security.clone(),
         token: token_value.clone(),
@@ -176,6 +179,7 @@ async fn serve() -> ExitCode {
         stamps: stamps.clone(),
         online: online.clone(),
         sports: sports.clone(),
+        tokens: tokens.clone(),
     });
     tokio::spawn(sockets.control.serve(control));
     // The schema before Node starts (schema.rs); then the gate reads the saved settings.
@@ -228,7 +232,14 @@ async fn serve() -> ExitCode {
         writer,
         guides: Arc::default(),
         sports,
+        tokens: tokens.clone(),
         calls,
+    });
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(crate::stream_tokens::SWEEP_EVERY).await;
+            tokens.sweep(crate::time::now_ms());
+        }
     });
     follow_catalog(
         state.catalog.clone(),
@@ -640,6 +651,7 @@ fn upstream_headers(
     headers.remove(&ACCESS);
     headers.remove(&ROLE);
     headers.remove(&CALL);
+    headers.remove(crate::stream_tokens::STREAM_HEADER);
     if let Some(decision) = gate.header() {
         headers.insert(GATE, HeaderValue::from_static(decision));
     }
@@ -930,6 +942,10 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             .boxed_unsync();
     }
     upstream_headers(&mut parts.headers, &state.token, peer, upgrade, gate);
+    let refused = matches!(
+        access,
+        Some(Decision::Unauthorized { .. } | Decision::Forbidden { .. })
+    );
     if let Some(decision) = access {
         parts
             .headers
@@ -939,6 +955,32 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             .and_then(|r| HeaderValue::from_str(&r).ok())
         {
             parts.headers.insert(ROLE, role);
+        }
+    }
+    // What its stream link is, for a request the gates let through (looking it up counts as a use).
+    if gate == Gate::Pass
+        && !refused
+        && let Some(seen) = &seen
+    {
+        let asked = crate::stream_tokens::RequestLine {
+            method: &parts.method,
+            path: parts.uri.path(),
+            query: parts.uri.query(),
+        };
+        let taken = parts
+            .headers
+            .iter()
+            .map(|(name, value)| name.as_str().len() + value.len() + 4)
+            .sum();
+        let now = crate::time::now_ms();
+        if let Some(value) =
+            state
+                .tokens
+                .header_for_node(&asked, &state.token, &seen.ip, taken, now)
+        {
+            parts
+                .headers
+                .insert(crate::stream_tokens::STREAM_HEADER, value);
         }
     }
     let target = parts.uri.path_and_query().map_or("/", |p| p.as_str());

@@ -584,3 +584,14 @@ logs `guide_made` with its size and time.
 A guide refresh keeps each channel as packed JSON text instead of parsed programmes and gzips the row
 as a stream (epg.ts GuidePieces, storage.ts). Expected peak above idle: 30-40 MB instead of 350-550 MB
 (estimates; measure on the next refresh). The old guide now stays when a refresh fails while writing.
+
+Sports and the guide hand-over passed (kiln 1513 rust-linux, 1514 linux; beta ed26b17), the refresh
+change too (1520 linux; beta 3327992).
+
+## Stream links held in Rust (step 26, 2026-12-22)
+
+Rust owns the tokens; no stream route moves yet. No answer waits for the hand-over: Node resolves a
+token until Rust has confirmed it. A failed message is sent again, and an older front door (404 on the
+first message) leaves everything in Node. Recorded: 115 ordered steps and 4 ban cases
+(gen-stream-tokens.ts), run once with the tokens in Node and once owned elsewhere, same results.
+Measured in Node: 570 bytes per channel token (50,000 = 28.5 MB); Rust is estimated at 13-26 MB.

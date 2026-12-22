@@ -29,6 +29,7 @@ import { behindFrontDoor, followFrontDoorLog, frontDoorCall, frontDoorGate, regi
 import { startAnswerStamp } from "./infra/answerStamp";
 import { startHomeOnline } from "./infra/homeOnline";
 import { startSportsOnline } from "./infra/sportsOnline";
+import { registerStreamTokens } from "./infra/streamTokenOwner";
 import { registerViewerSync } from "./infra/viewerSync";
 import { suspiciousRequestReason } from "./infra/requestHygiene";
 import { recordFromRequest, isBanned, purgeOld as purgeOldSecurityEvents } from "./services/SecurityEvents";
@@ -180,6 +181,7 @@ const init = async () => {
   serverManager.setServer(server);
   // Before every other onRequest step: rate limits and the security log need the real address.
   registerFrontDoor(server);
+  registerStreamTokens(server);
   registerViewerSync(server);
   // The front door's gate reads the security settings: it reads them again when one changes.
   if (behindFrontDoor) onSettingChange(() => { frontDoorCall("POST", "/settings/changed").catch(() => {}); });

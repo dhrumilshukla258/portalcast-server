@@ -14,21 +14,12 @@
 // x-portalcast-call, which no client knows; without it the path is not found.
 
 import { sportsWanted } from "@/infra/sportsOnline";
-import crypto from "crypto";
 import type { Server } from "@hapi/hapi";
-import { behindFrontDoor } from "@/infra/frontDoor";
+import { behindFrontDoor, isFrontToken } from "@/infra/frontDoor";
 import { addFrontCounts } from "@/content/viewers";
 import { addFrontHidden } from "@/content/notInterested";
 import { User } from "@/models/User";
 import { socketService } from "@/services/SocketService";
-
-const TOKEN = Buffer.from(process.env.PORTALCAST_FRONT_TOKEN || "");
-
-function isCall(header: unknown): boolean {
-  if (!behindFrontDoor || typeof header !== "string") return false;
-  const got = Buffer.from(header);
-  return got.length === TOKEN.length && crypto.timingSafeEqual(got, TOKEN);
-}
 
 const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
 
@@ -39,7 +30,7 @@ export function registerViewerSync(server: Server): void {
     method: "POST",
     path: "/__front/sports-wanted",
     handler: async (request, h) => {
-      if (!isCall(request.headers["x-portalcast-call"])) {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
         return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
       }
       await sportsWanted((request.payload as any)?.slugs);
@@ -50,7 +41,7 @@ export function registerViewerSync(server: Server): void {
     method: "POST",
     path: "/__front/viewer-changed",
     handler: async (request, h) => {
-      if (!isCall(request.headers["x-portalcast-call"])) {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
         return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
       }
       const body = request.payload as any;
