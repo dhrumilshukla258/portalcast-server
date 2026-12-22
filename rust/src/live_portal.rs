@@ -1642,7 +1642,7 @@ mod tests {
             let mut viewer = Viewer::new(&all, head, Duration::ZERO).await;
             let ids = made(head, &viewer.tokens);
             let node = Node::default();
-            let mut links = Vec::new();
+            let mut links: Vec<String> = Vec::new();
             let (teller, mut told) = follow_events(&viewer.events);
             let mut pages = head["pages"].clone();
             for (at, step) in scenario["steps"].as_array().unwrap().iter().enumerate() {
