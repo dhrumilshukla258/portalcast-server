@@ -133,9 +133,6 @@ async function start() {
     if (!isUp) throw new Error(`the server ended while it started: ${JSON.stringify(await ended)}`);
     return fetch(`${server.base}/api/health`).then((r) => r.ok, () => false);
   }, 60_000);
-  // Node tells the front door the active profile's facts right after it answers. A request before that goes to
-  // Node, and it would pass a film on itself.
-  await sleep(1000);
 }
 
 /** How long it took to end. */
@@ -185,6 +182,10 @@ async function api(method, where, body) {
   try { return JSON.parse(text); } catch { return text; }
 }
 
+/** As the TV asks for a film's link. Without the title, the category and the listed id they would be looked up,
+ *  and Node does that for a film whose row is not made yet. */
+const playLink = (film) => `/api/v2/movie-link?id=${film}&series=0&title=A+film&category=Films&itemId=${film}&itemType=movie`;
+
 /** Every channel, the films, a film, the channel, the guide, a file kept: what a viewer does. */
 async function viewerDoesAll(from) {
   await api("GET", "/api/v2/groups");
@@ -199,7 +200,7 @@ async function viewerDoesAll(from) {
   // Each profile's ids are in a range of their own.
   const film = String(films[0].id);
 
-  const { js } = await api("GET", `/api/v2/movie-link?id=${film}&series=0&download=0`);
+  const { js } = await api("GET", playLink(film));
   assert.equal(await api("GET", js.cmd), `the film of ${from.name}`);
 
   const qualities = String(await api("GET", channel.cmd));
@@ -279,7 +280,7 @@ test("one side asks the portal, over everything a server does", { timeout: 120_0
 
   // Again, with the session there was.
   await start();
-  const { js } = await api("GET", `/api/v2/movie-link?id=${film}&series=0&download=0`);
+  const { js } = await api("GET", playLink(film));
   assert.equal(await api("GET", js.cmd), "the film of two");
   assert.equal(two.count("handshake"), 1, "no new sign-in after a restart");
   assert.equal(one.asked.length, before);
@@ -295,7 +296,7 @@ test("one side asks the portal, over everything a server does", { timeout: 120_0
   await asking;
   Object.assign(two, { hangs: false });
   await start();
-  const link = `/api/v2/movie-link?id=${film}&series=0&download=0`;
+  const link = playLink(film);
   const refused = await fetch(new URL(link, server.base), { headers: { authorization: `Bearer ${access}` } });
   assert.equal(refused.ok, false);
   assert.equal(two.count("handshake"), 2, "not at the start: the wait holds");
