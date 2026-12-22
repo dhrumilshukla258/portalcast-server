@@ -626,8 +626,13 @@ static CATEGORY_LANGUAGES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(
 /// False for a name with U+017F or U+212A: this engine's case folding matches those to ASCII
 /// letters and JavaScript's does not, so a caller leaves such a request to Node.
 pub fn exact(name: &str) -> bool {
-    !name.contains(['\u{17f}', '\u{212a}'])
+    !name.contains([LONG_S, KELVIN])
 }
+
+const LONG_S: char = '\u{17f}';
+const KELVIN: char = '\u{212a}';
+/// A small letter without a capital and a capital without a small one.
+const STAND_INS: [char; 2] = ['\u{138}', '\u{3d2}'];
 
 /// The patterns built from the lists (defaults, with one portal's changes).
 pub struct Rules {
@@ -851,8 +856,20 @@ impl Rules {
         js_trim(&g).to_string()
     }
 
-    /// titleClean.ts stripReleaseNoise.
+    /// titleClean.ts stripReleaseNoise. The two letters of `exact` go through it as others of their kind that nothing here
+    /// folds: a letter for the patterns, as in JavaScript, and never an "s" or a "k".
     pub fn strip_release_noise(&self, name: &str) -> String {
+        if exact(name) || name.contains(STAND_INS) {
+            return self.strip_exact(name);
+        }
+        let [small, capital] = STAND_INS;
+        let lent = name.replace(LONG_S, &small.to_string());
+        let lent = lent.replace(KELVIN, &capital.to_string());
+        let stripped = self.strip_exact(&lent).replace(small, "\u{17f}");
+        stripped.replace(capital, "\u{212a}")
+    }
+
+    fn strip_exact(&self, name: &str) -> String {
         if let Some((_, title)) = self.split_channel(name) {
             let rest = self.strip_noise(title);
             if !rest.is_empty() {
@@ -1222,6 +1239,22 @@ mod tests {
             }
         }
         assert!(answered > 2000, "only {answered} labels answered");
+    }
+
+    #[test]
+    fn letters_that_fold_to_ascii_elsewhere_are_kept_as_node_keeps_them() {
+        let all = cases();
+        let odd = all["odd"].as_array().expect("odd");
+        let sets = all["sets"].as_array().expect("sets");
+        for case in odd {
+            let set = sets.iter().find(|set| set["label"] == case["set"]);
+            let edits = Edits::from_stamp(&set.expect("its set")["edits"]).expect("edits apply");
+            let name = case["name"].as_str().expect("name");
+            assert!(!exact(name), "{name:?}");
+            let stripped = Rules::new(edits.as_ref()).strip_release_noise(name);
+            assert_eq!(stripped, case["stripped"].as_str().unwrap(), "{name:?}");
+        }
+        assert!(odd.len() >= 20);
     }
 
     #[test]

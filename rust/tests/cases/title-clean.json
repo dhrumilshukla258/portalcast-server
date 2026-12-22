@@ -53612,5 +53612,227 @@
    "ي",
    "日"
   ]
- }
+ },
+ "odd": [
+  {
+   "set": "defaults",
+   "name": "ſaga",
+   "stripped": "ſaga"
+  },
+  {
+   "set": "defaults",
+   "name": "Miſſion HD",
+   "stripped": "Miſſion"
+  },
+  {
+   "set": "defaults",
+   "name": "Night ſ HD",
+   "stripped": "Night ſ"
+  },
+  {
+   "set": "defaults",
+   "name": "HDſ Night",
+   "stripped": "ſ Night"
+  },
+  {
+   "set": "defaults",
+   "name": "Night (HDſ)",
+   "stripped": "Night (ſ)"
+  },
+  {
+   "set": "defaults",
+   "name": "Night - Hindſ",
+   "stripped": "Night - Hindſ"
+  },
+  {
+   "set": "defaults",
+   "name": "King 4K",
+   "stripped": "King 4K"
+  },
+  {
+   "set": "defaults",
+   "name": "Night 4K K",
+   "stripped": "Night K"
+  },
+  {
+   "set": "defaults",
+   "name": "K",
+   "stripped": "K"
+  },
+  {
+   "set": "defaults",
+   "name": "ſ",
+   "stripped": "ſ"
+  },
+  {
+   "set": "defaults",
+   "name": "ſeason 1 : HD",
+   "stripped": "ſeason 1"
+  },
+  {
+   "set": "defaults",
+   "name": "Humſ TV : Night",
+   "stripped": "Humſ TV : Night"
+  },
+  {
+   "set": "defaults",
+   "name": "TVK : Night HD",
+   "stripped": "TVK : Night"
+  },
+  {
+   "set": "defaults",
+   "name": "Night duaſ audio",
+   "stripped": "Night duaſ audio"
+  },
+  {
+   "set": "defaults",
+   "name": "Night WEB-ſ 1080p",
+   "stripped": "Night WEB-ſ"
+  },
+  {
+   "set": "defaults",
+   "name": "Night MULTIſ",
+   "stripped": "Night ſ"
+  },
+  {
+   "set": "defaults",
+   "name": "Night ſub",
+   "stripped": "Night ſub"
+  },
+  {
+   "set": "defaults",
+   "name": "Night (ſub)",
+   "stripped": "Night (ſub)"
+  },
+  {
+   "set": "defaults",
+   "name": "KORSAN KORſAN Hindi",
+   "stripped": "KORSAN KORſAN"
+  },
+  {
+   "set": "defaults",
+   "name": "Night Kannada",
+   "stripped": "Night Kannada"
+  },
+  {
+   "set": "defaults",
+   "name": "Night Kannada K",
+   "stripped": "Night K"
+  },
+  {
+   "set": "defaults",
+   "name": "[ſ] Night",
+   "stripped": "[ſ] Night"
+  },
+  {
+   "set": "other scripts",
+   "name": "ſaga",
+   "stripped": "ſaga"
+  },
+  {
+   "set": "other scripts",
+   "name": "Miſſion HD",
+   "stripped": "Miſſion"
+  },
+  {
+   "set": "other scripts",
+   "name": "Night ſ HD",
+   "stripped": "Night ſ"
+  },
+  {
+   "set": "other scripts",
+   "name": "HDſ Night",
+   "stripped": "ſ Night"
+  },
+  {
+   "set": "other scripts",
+   "name": "Night (HDſ)",
+   "stripped": "Night (ſ)"
+  },
+  {
+   "set": "other scripts",
+   "name": "Night - Hindſ",
+   "stripped": "Night - Hindſ"
+  },
+  {
+   "set": "other scripts",
+   "name": "King 4K",
+   "stripped": "King 4K"
+  },
+  {
+   "set": "other scripts",
+   "name": "Night 4K K",
+   "stripped": "Night K"
+  },
+  {
+   "set": "other scripts",
+   "name": "K",
+   "stripped": "K"
+  },
+  {
+   "set": "other scripts",
+   "name": "ſ",
+   "stripped": "ſ"
+  },
+  {
+   "set": "other scripts",
+   "name": "ſeason 1 : HD",
+   "stripped": "ſeason 1"
+  },
+  {
+   "set": "other scripts",
+   "name": "Humſ TV : Night",
+   "stripped": "Humſ TV : Night"
+  },
+  {
+   "set": "other scripts",
+   "name": "TVK : Night HD",
+   "stripped": "TVK : Night"
+  },
+  {
+   "set": "other scripts",
+   "name": "Night duaſ audio",
+   "stripped": "Night duaſ audio"
+  },
+  {
+   "set": "other scripts",
+   "name": "Night WEB-ſ 1080p",
+   "stripped": "Night WEB-ſ"
+  },
+  {
+   "set": "other scripts",
+   "name": "Night MULTIſ",
+   "stripped": "Night ſ"
+  },
+  {
+   "set": "other scripts",
+   "name": "Night ſub",
+   "stripped": "Night ſub"
+  },
+  {
+   "set": "other scripts",
+   "name": "Night (ſub)",
+   "stripped": "Night (ſub)"
+  },
+  {
+   "set": "other scripts",
+   "name": "KORSAN KORſAN Hindi",
+   "stripped": "KORSAN KORſAN"
+  },
+  {
+   "set": "other scripts",
+   "name": "Night Kannada",
+   "stripped": "Night Kannada"
+  },
+  {
+   "set": "other scripts",
+   "name": "Night Kannada K",
+   "stripped": "Night K"
+  },
+  {
+   "set": "other scripts",
+   "name": "[ſ] Night",
+   "stripped": "[ſ] Night"
+  }
+ ]
 }

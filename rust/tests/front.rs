@@ -11,8 +11,12 @@ use std::time::{Duration, Instant};
 mod accounts;
 #[path = "front/admin.rs"]
 mod admin;
+#[path = "front/alone.rs"]
+mod alone;
 #[path = "front/door.rs"]
 mod door;
+#[path = "front/env_file.rs"]
+mod env_file;
 #[path = "front/jobs.rs"]
 mod jobs;
 #[path = "front/pages.rs"]

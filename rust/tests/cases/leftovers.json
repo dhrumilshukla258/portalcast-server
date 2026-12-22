@@ -1,0 +1,5399 @@
+{
+ "names": {
+  "tv.invalid": [
+   "203.0.113.5"
+  ],
+  "cdn.invalid": [
+   "203.0.113.10"
+  ],
+  "cdn2.invalid": [
+   "203.0.113.12"
+  ],
+  "dead.invalid": [
+   "203.0.113.99"
+  ]
+ },
+ "dead": [
+  "203.0.113.99"
+ ],
+ "remux": {
+  "keyframes": [
+   {
+    "name": "a few",
+    "stdout": "0.000,K_\n2.002,__\n6.006,K_\n",
+    "times": [
+     0,
+     6.006
+    ]
+   },
+   {
+    "name": "windows lines",
+    "stdout": "1.0,K_\r\n7.5,K__\r\n",
+    "times": [
+     1,
+     7.5
+    ]
+   },
+   {
+    "name": "none of them keyframes",
+    "stdout": "1.0,__\n2.0,__\n",
+    "times": null
+   },
+   {
+    "name": "not available",
+    "stdout": "N/A,K_\n3.5,K_\n",
+    "times": [
+     3.5
+    ]
+   },
+   {
+    "name": "out of order",
+    "stdout": "9.5,K_\n0.5,K_\n4.25,K_\n",
+    "times": [
+     0.5,
+     4.25,
+     9.5
+    ]
+   },
+   {
+    "name": "rounded",
+    "stdout": "1.00049,K_\n2.0005,K_\n3.99951,K_\n7.12345,K_\n",
+    "times": [
+     1,
+     2.001,
+     4,
+     7.123
+    ]
+   },
+   {
+    "name": "a negative one",
+    "stdout": "-0.0005,K_\n0.0,K_\n",
+    "times": [
+     0,
+     0
+    ]
+   },
+   {
+    "name": "padded",
+    "stdout": " 4 ,K_\n",
+    "times": [
+     4
+    ]
+   },
+   {
+    "name": "an empty time",
+    "stdout": ",K_\n5,K_\n",
+    "times": [
+     0,
+     5
+    ]
+   },
+   {
+    "name": "an exponent",
+    "stdout": "1e1,K_\n",
+    "times": [
+     10
+    ]
+   },
+   {
+    "name": "more fields",
+    "stdout": "1.5,K_,x\n",
+    "times": [
+     1.5
+    ]
+   },
+   {
+    "name": "no flags",
+    "stdout": "1.5\n",
+    "times": null
+   },
+   {
+    "name": "nothing",
+    "stdout": "",
+    "times": null
+   },
+   {
+    "name": "a time of a float",
+    "stdout": "0.1,K_\n0.30000000000000004,K_\n12.5004,K__\n",
+    "times": [
+     0.1,
+     0.3,
+     12.5
+    ]
+   }
+  ],
+  "segments": [
+   {
+    "name": "every two seconds",
+    "keyframes": [
+     0,
+     2,
+     4,
+     6,
+     8,
+     10,
+     12,
+     14,
+     16,
+     18,
+     20,
+     22,
+     24,
+     26,
+     28,
+     30,
+     32,
+     34,
+     36,
+     38,
+     40,
+     42,
+     44,
+     46,
+     48,
+     50,
+     52,
+     54,
+     56,
+     58,
+     60
+    ],
+    "total": 60,
+    "segments": [
+     {
+      "start": 0,
+      "duration": 6
+     },
+     {
+      "start": 6,
+      "duration": 6
+     },
+     {
+      "start": 12,
+      "duration": 6
+     },
+     {
+      "start": 18,
+      "duration": 6
+     },
+     {
+      "start": 24,
+      "duration": 6
+     },
+     {
+      "start": 30,
+      "duration": 6
+     },
+     {
+      "start": 36,
+      "duration": 6
+     },
+     {
+      "start": 42,
+      "duration": 6
+     },
+     {
+      "start": 48,
+      "duration": 6
+     },
+     {
+      "start": 54,
+      "duration": 6
+     },
+     {
+      "start": 60,
+      "duration": 0.1
+     }
+    ],
+    "token": "aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb",
+    "playlist": "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=0\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=1\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=2\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=3\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=4\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=5\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=6\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=7\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=8\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=9\n#EXTINF:0.100,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=10\n#EXT-X-ENDLIST\n"
+   },
+   {
+    "name": "sparse",
+    "keyframes": [
+     0,
+     30,
+     60
+    ],
+    "total": 90,
+    "segments": [
+     {
+      "start": 0,
+      "duration": 30
+     },
+     {
+      "start": 30,
+      "duration": 30
+     },
+     {
+      "start": 60,
+      "duration": 30
+     }
+    ],
+    "token": "aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb",
+    "playlist": "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:30\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:30.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=0\n#EXTINF:30.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=1\n#EXTINF:30.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=2\n#EXT-X-ENDLIST\n"
+   },
+   {
+    "name": "irregular",
+    "keyframes": [
+     0,
+     1.2,
+     5.9,
+     6.1,
+     6.2,
+     12.3,
+     12.4,
+     19,
+     25.5
+    ],
+    "total": 30,
+    "segments": [
+     {
+      "start": 0,
+      "duration": 6.1
+     },
+     {
+      "start": 6.1,
+      "duration": 6.200000000000001
+     },
+     {
+      "start": 12.3,
+      "duration": 6.699999999999999
+     },
+     {
+      "start": 19,
+      "duration": 6.5
+     },
+     {
+      "start": 25.5,
+      "duration": 4.5
+     }
+    ],
+    "token": "aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb",
+    "playlist": "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:7\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:6.100,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=0\n#EXTINF:6.200,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=1\n#EXTINF:6.700,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=2\n#EXTINF:6.500,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=3\n#EXTINF:4.500,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=4\n#EXT-X-ENDLIST\n"
+   },
+   {
+    "name": "one",
+    "keyframes": [
+     0
+    ],
+    "total": 6,
+    "segments": [
+     {
+      "start": 0,
+      "duration": 6
+     }
+    ],
+    "token": "aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb",
+    "playlist": "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=0\n#EXT-X-ENDLIST\n"
+   },
+   {
+    "name": "not from zero",
+    "keyframes": [
+     1.5,
+     7.6,
+     14
+    ],
+    "total": 20,
+    "segments": [
+     {
+      "start": 0,
+      "duration": 7.6
+     },
+     {
+      "start": 7.6,
+      "duration": 6.4
+     },
+     {
+      "start": 14,
+      "duration": 6
+     }
+    ],
+    "token": "aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb",
+    "playlist": "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:8\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:7.600,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=0\n#EXTINF:6.400,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=1\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=2\n#EXT-X-ENDLIST\n"
+   },
+   {
+    "name": "dense",
+    "keyframes": [
+     0,
+     0.5,
+     1,
+     1.5,
+     2,
+     2.5,
+     3,
+     3.5,
+     4,
+     4.5,
+     5,
+     5.5,
+     6,
+     6.5,
+     7,
+     7.5,
+     8,
+     8.5,
+     9,
+     9.5,
+     10,
+     10.5,
+     11,
+     11.5,
+     12,
+     12.5,
+     13,
+     13.5,
+     14,
+     14.5,
+     15,
+     15.5,
+     16,
+     16.5,
+     17,
+     17.5,
+     18,
+     18.5,
+     19,
+     19.5,
+     20
+    ],
+    "total": 20,
+    "segments": [
+     {
+      "start": 0,
+      "duration": 6
+     },
+     {
+      "start": 6,
+      "duration": 6
+     },
+     {
+      "start": 12,
+      "duration": 6
+     },
+     {
+      "start": 18,
+      "duration": 2
+     }
+    ],
+    "token": "aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb",
+    "playlist": "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=0\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=1\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=2\n#EXTINF:2.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=3\n#EXT-X-ENDLIST\n"
+   },
+   {
+    "name": "twice the same",
+    "keyframes": [
+     0,
+     0,
+     6,
+     6,
+     12,
+     12
+    ],
+    "total": 18,
+    "segments": [
+     {
+      "start": 0,
+      "duration": 6
+     },
+     {
+      "start": 6,
+      "duration": 6
+     },
+     {
+      "start": 12,
+      "duration": 6
+     }
+    ],
+    "token": "aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb",
+    "playlist": "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=0\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=1\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=2\n#EXT-X-ENDLIST\n"
+   },
+   {
+    "name": "duration known, short",
+    "keyframes": [
+     0,
+     6,
+     12
+    ],
+    "total": 13,
+    "segments": [
+     {
+      "start": 0,
+      "duration": 6
+     },
+     {
+      "start": 6,
+      "duration": 6
+     },
+     {
+      "start": 12,
+      "duration": 1
+     }
+    ],
+    "token": "aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb",
+    "playlist": "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=0\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=1\n#EXTINF:1.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=2\n#EXT-X-ENDLIST\n"
+   },
+   {
+    "name": "a tie in the sums",
+    "keyframes": [
+     0,
+     6.0625,
+     12.125
+    ],
+    "total": 18.1875,
+    "segments": [
+     {
+      "start": 0,
+      "duration": 6.0625
+     },
+     {
+      "start": 6.0625,
+      "duration": 6.0625
+     },
+     {
+      "start": 12.125,
+      "duration": 6.0625
+     }
+    ],
+    "token": "aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb",
+    "playlist": "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:7\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:6.063,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=0\n#EXTINF:6.063,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=1\n#EXTINF:6.063,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=2\n#EXT-X-ENDLIST\n"
+   },
+   {
+    "name": "time of a film",
+    "keyframes": [
+     0,
+     5.005,
+     10.01,
+     15.015,
+     20.02,
+     25.025,
+     31.03
+    ],
+    "total": 37.03,
+    "segments": [
+     {
+      "start": 0,
+      "duration": 10.01
+     },
+     {
+      "start": 10.01,
+      "duration": 10.01
+     },
+     {
+      "start": 20.02,
+      "duration": 11.010000000000002
+     },
+     {
+      "start": 31.03,
+      "duration": 6
+     }
+    ],
+    "token": "aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb",
+    "playlist": "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:12\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:10.010,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=0\n#EXTINF:10.010,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=1\n#EXTINF:11.010,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=2\n#EXTINF:6.000,\nseg.ts?t=aaaaaaaabbbbbbbbaaaaaaaabbbbbbbb&i=3\n#EXT-X-ENDLIST\n"
+   }
+  ],
+  "processes": [
+   {
+    "name": "no tracks, from 0",
+    "audioTracks": [],
+    "segment": {
+     "start": 0,
+     "duration": 6.006
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "0.000",
+     "-i",
+     "$FILE",
+     "-t",
+     "6.006",
+     "-map",
+     "0:v:0",
+     "-c:v",
+     "copy",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "0.000",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "no tracks, from 12.012",
+    "audioTracks": [],
+    "segment": {
+     "start": 12.012,
+     "duration": 5.5
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "12.012",
+     "-i",
+     "$FILE",
+     "-t",
+     "5.500",
+     "-map",
+     "0:v:0",
+     "-c:v",
+     "copy",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "12.012",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "no tracks, from 0.0625",
+    "audioTracks": [],
+    "segment": {
+     "start": 0.0625,
+     "duration": 6
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "0.063",
+     "-i",
+     "$FILE",
+     "-t",
+     "6.000",
+     "-map",
+     "0:v:0",
+     "-c:v",
+     "copy",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "0.063",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "no list, from 0",
+    "audioTracks": [],
+    "segment": {
+     "start": 0,
+     "duration": 6.006
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "0.000",
+     "-i",
+     "$FILE",
+     "-t",
+     "6.006",
+     "-map",
+     "0:v:0",
+     "-c:v",
+     "copy",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "0.000",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "no list, from 12.012",
+    "audioTracks": [],
+    "segment": {
+     "start": 12.012,
+     "duration": 5.5
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "12.012",
+     "-i",
+     "$FILE",
+     "-t",
+     "5.500",
+     "-map",
+     "0:v:0",
+     "-c:v",
+     "copy",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "12.012",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "no list, from 0.0625",
+    "audioTracks": [],
+    "segment": {
+     "start": 0.0625,
+     "duration": 6
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "0.063",
+     "-i",
+     "$FILE",
+     "-t",
+     "6.000",
+     "-map",
+     "0:v:0",
+     "-c:v",
+     "copy",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "0.063",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "one track, from 0",
+    "audioTracks": [
+     {
+      "index": 1,
+      "codec": "ac3"
+     }
+    ],
+    "segment": {
+     "start": 0,
+     "duration": 6.006
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "0.000",
+     "-i",
+     "$FILE",
+     "-t",
+     "6.006",
+     "-map",
+     "0:v:0",
+     "-map",
+     "0:1",
+     "-c:v",
+     "copy",
+     "-c:a",
+     "aac",
+     "-ac",
+     "2",
+     "-b:a",
+     "192k",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "0.000",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "one track, from 12.012",
+    "audioTracks": [
+     {
+      "index": 1,
+      "codec": "ac3"
+     }
+    ],
+    "segment": {
+     "start": 12.012,
+     "duration": 5.5
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "12.012",
+     "-i",
+     "$FILE",
+     "-t",
+     "5.500",
+     "-map",
+     "0:v:0",
+     "-map",
+     "0:1",
+     "-c:v",
+     "copy",
+     "-c:a",
+     "aac",
+     "-ac",
+     "2",
+     "-b:a",
+     "192k",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "12.012",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "one track, from 0.0625",
+    "audioTracks": [
+     {
+      "index": 1,
+      "codec": "ac3"
+     }
+    ],
+    "segment": {
+     "start": 0.0625,
+     "duration": 6
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "0.063",
+     "-i",
+     "$FILE",
+     "-t",
+     "6.000",
+     "-map",
+     "0:v:0",
+     "-map",
+     "0:1",
+     "-c:v",
+     "copy",
+     "-c:a",
+     "aac",
+     "-ac",
+     "2",
+     "-b:a",
+     "192k",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "0.063",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "the second is the default, from 0",
+    "audioTracks": [
+     {
+      "index": 1,
+      "codec": "aac"
+     },
+     {
+      "index": 2,
+      "codec": "ac3",
+      "default": true
+     }
+    ],
+    "segment": {
+     "start": 0,
+     "duration": 6.006
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "0.000",
+     "-i",
+     "$FILE",
+     "-t",
+     "6.006",
+     "-map",
+     "0:v:0",
+     "-map",
+     "0:2",
+     "-c:v",
+     "copy",
+     "-c:a",
+     "aac",
+     "-ac",
+     "2",
+     "-b:a",
+     "192k",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "0.000",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "the second is the default, from 12.012",
+    "audioTracks": [
+     {
+      "index": 1,
+      "codec": "aac"
+     },
+     {
+      "index": 2,
+      "codec": "ac3",
+      "default": true
+     }
+    ],
+    "segment": {
+     "start": 12.012,
+     "duration": 5.5
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "12.012",
+     "-i",
+     "$FILE",
+     "-t",
+     "5.500",
+     "-map",
+     "0:v:0",
+     "-map",
+     "0:2",
+     "-c:v",
+     "copy",
+     "-c:a",
+     "aac",
+     "-ac",
+     "2",
+     "-b:a",
+     "192k",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "12.012",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "the second is the default, from 0.0625",
+    "audioTracks": [
+     {
+      "index": 1,
+      "codec": "aac"
+     },
+     {
+      "index": 2,
+      "codec": "ac3",
+      "default": true
+     }
+    ],
+    "segment": {
+     "start": 0.0625,
+     "duration": 6
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "0.063",
+     "-i",
+     "$FILE",
+     "-t",
+     "6.000",
+     "-map",
+     "0:v:0",
+     "-map",
+     "0:2",
+     "-c:v",
+     "copy",
+     "-c:a",
+     "aac",
+     "-ac",
+     "2",
+     "-b:a",
+     "192k",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "0.063",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "none marked, from 0",
+    "audioTracks": [
+     {
+      "index": 3,
+      "codec": "dts",
+      "default": false
+     },
+     {
+      "index": 4,
+      "codec": "aac"
+     }
+    ],
+    "segment": {
+     "start": 0,
+     "duration": 6.006
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "0.000",
+     "-i",
+     "$FILE",
+     "-t",
+     "6.006",
+     "-map",
+     "0:v:0",
+     "-map",
+     "0:3",
+     "-c:v",
+     "copy",
+     "-c:a",
+     "aac",
+     "-ac",
+     "2",
+     "-b:a",
+     "192k",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "0.000",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "none marked, from 12.012",
+    "audioTracks": [
+     {
+      "index": 3,
+      "codec": "dts",
+      "default": false
+     },
+     {
+      "index": 4,
+      "codec": "aac"
+     }
+    ],
+    "segment": {
+     "start": 12.012,
+     "duration": 5.5
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "12.012",
+     "-i",
+     "$FILE",
+     "-t",
+     "5.500",
+     "-map",
+     "0:v:0",
+     "-map",
+     "0:3",
+     "-c:v",
+     "copy",
+     "-c:a",
+     "aac",
+     "-ac",
+     "2",
+     "-b:a",
+     "192k",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "12.012",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "none marked, from 0.0625",
+    "audioTracks": [
+     {
+      "index": 3,
+      "codec": "dts",
+      "default": false
+     },
+     {
+      "index": 4,
+      "codec": "aac"
+     }
+    ],
+    "segment": {
+     "start": 0.0625,
+     "duration": 6
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "0.063",
+     "-i",
+     "$FILE",
+     "-t",
+     "6.000",
+     "-map",
+     "0:v:0",
+     "-map",
+     "0:3",
+     "-c:v",
+     "copy",
+     "-c:a",
+     "aac",
+     "-ac",
+     "2",
+     "-b:a",
+     "192k",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "0.063",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "two marked, from 0",
+    "audioTracks": [
+     {
+      "index": 5,
+      "default": true
+     },
+     {
+      "index": 6,
+      "default": true
+     }
+    ],
+    "segment": {
+     "start": 0,
+     "duration": 6.006
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "0.000",
+     "-i",
+     "$FILE",
+     "-t",
+     "6.006",
+     "-map",
+     "0:v:0",
+     "-map",
+     "0:5",
+     "-c:v",
+     "copy",
+     "-c:a",
+     "aac",
+     "-ac",
+     "2",
+     "-b:a",
+     "192k",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "0.000",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "two marked, from 12.012",
+    "audioTracks": [
+     {
+      "index": 5,
+      "default": true
+     },
+     {
+      "index": 6,
+      "default": true
+     }
+    ],
+    "segment": {
+     "start": 12.012,
+     "duration": 5.5
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "12.012",
+     "-i",
+     "$FILE",
+     "-t",
+     "5.500",
+     "-map",
+     "0:v:0",
+     "-map",
+     "0:5",
+     "-c:v",
+     "copy",
+     "-c:a",
+     "aac",
+     "-ac",
+     "2",
+     "-b:a",
+     "192k",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "12.012",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   },
+   {
+    "name": "two marked, from 0.0625",
+    "audioTracks": [
+     {
+      "index": 5,
+      "default": true
+     },
+     {
+      "index": 6,
+      "default": true
+     }
+    ],
+    "segment": {
+     "start": 0.0625,
+     "duration": 6
+    },
+    "args": [
+     "-v",
+     "error",
+     "-ss",
+     "0.063",
+     "-i",
+     "$FILE",
+     "-t",
+     "6.000",
+     "-map",
+     "0:v:0",
+     "-map",
+     "0:5",
+     "-c:v",
+     "copy",
+     "-c:a",
+     "aac",
+     "-ac",
+     "2",
+     "-b:a",
+     "192k",
+     "-sn",
+     "-dn",
+     "-output_ts_offset",
+     "0.063",
+     "-muxdelay",
+     "0",
+     "-f",
+     "mpegts",
+     "pipe:1"
+    ]
+   }
+  ]
+ },
+ "downloads": {
+  "head": {
+   "facts": {
+    "base": "http://tv.invalid:80",
+    "provider": {
+     "host": "tv.invalid",
+     "port": 80
+    },
+    "guide": null,
+    "direct": true,
+    "slot": 0
+   },
+   "direct": true,
+   "home": true
+  },
+  "cases": [
+   {
+    "name": "a film whole",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ],
+       [
+        "Accept-Ranges",
+        "bytes"
+       ],
+       [
+        "Content-Disposition",
+        "attachment; filename=\"Hindi / Excellent quality (1080).mp4\""
+       ],
+       [
+        "ETag",
+        "\"abc\""
+       ],
+       [
+        "Set-Cookie",
+        "a=b"
+       ],
+       [
+        "Last-Modified",
+        "Tue, 22 Dec 2026 10:00:00 GMT"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "accept-ranges": "bytes",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "etag": "\"abc\"",
+      "set-cookie": "a=b",
+      "last-modified": "Tue, 22 Dec 2026 10:00:00 GMT",
+      "content-length": "5000",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 5000,
+     "sha1": "e6937aa016bc06eda81d3b227fffde825d881ce5",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "an episode",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Harbour S01E02",
+     "isSeries": true,
+     "series": "3"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Harbour S01E02\",\"isSeries\":true,\"series\":\"3\"}",
+    "entry": {
+     "kind": "series",
+     "label": "Harbour S01E02",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Harbour S01E02\",\"isSeries\":true,\"series\":\"3\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 3000
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "3000",
+      "content-disposition": "attachment; filename=\"Harbour S01E02.mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 3000,
+     "sha1": "5e25a94c1eb80894140b670c6ae18f72d3358eec",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "no title: a film",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\"}",
+    "entry": {
+     "kind": "movie",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 300
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "300",
+      "content-disposition": "attachment; filename=\"movie_7.mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 300,
+     "sha1": "449c66c5b0f2cacbdb951d0ae9ddc198b5315098",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "no title: an episode",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "isSeries": true
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"isSeries\":true}",
+    "entry": {
+     "kind": "series",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"isSeries\":true}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 300
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "300",
+      "content-disposition": "attachment; filename=\"episode_7.mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 300,
+     "sha1": "449c66c5b0f2cacbdb951d0ae9ddc198b5315098",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "a title with what a path is made of",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "He said \"hi\" / <b>: x|y?*\\z\u0001\u001f"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"He said \\\"hi\\\" / <b>: x|y?*\\\\z\\u0001\\u001f\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "He said \"hi\" / <b>: x|y?*\\z\u0001\u001f",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"He said \\\"hi\\\" / <b>: x|y?*\\\\z\\u0001\\u001f\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 300
+     }
+    },
+    "rust": "Rust leaves out more (control characters beyond 0x1f, direction marks) and sends the name twice, as filename*= too",
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "300",
+      "content-disposition": "attachment; filename=\"He said hi  b xyz.mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 300,
+     "sha1": "449c66c5b0f2cacbdb951d0ae9ddc198b5315098",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "a title of spaces only",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "    "
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"    \"}",
+    "entry": {
+     "kind": "movie",
+     "label": "    ",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"    \"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 300
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "300",
+      "content-disposition": "attachment; filename=\"movie_7.mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 300,
+     "sha1": "449c66c5b0f2cacbdb951d0ae9ddc198b5315098",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "a title with letters outside Latin-1",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Zwölf – 映画"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Zwölf – 映画\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Zwölf – 映画",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Zwölf – 映画\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 300
+     }
+    },
+    "rust": "Node cannot write such a header and answers 500; Rust sends the file, the name as filename*=",
+    "answer": {
+     "status": 500,
+     "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "96"
+     },
+     "stamped": false,
+     "length": 96,
+     "sha1": "ab6820828c8bc3fdbd7778cfdef2c39169a84636",
+     "whole": true,
+     "text": "{\"statusCode\":500,\"error\":\"Internal Server Error\",\"message\":\"An internal server error occurred\"}"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "a title with a percent sign",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "100% Wolf"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"100% Wolf\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "100% Wolf",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"100% Wolf\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 300
+     }
+    },
+    "rust": "the plain name has an underscore for the percent sign; filename*= has it right",
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "300",
+      "content-disposition": "attachment; filename=\"100% Wolf.mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 300,
+     "sha1": "449c66c5b0f2cacbdb951d0ae9ddc198b5315098",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "with an origin",
+    "headers": {
+     "origin": "https://app.example.org"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 300
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "300",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-allow-origin": "https://app.example.org",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 300,
+     "sha1": "449c66c5b0f2cacbdb951d0ae9ddc198b5315098",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "the app's own headers stay here",
+    "headers": {
+     "user-agent": "App/1",
+     "referer": "https://play.example.org/",
+     "cookie": "x=1",
+     "authorization": "Bearer abc",
+     "x-forwarded-for": "198.51.100.7"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 300
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "300",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 300,
+     "sha1": "449c66c5b0f2cacbdb951d0ae9ddc198b5315098",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: bytes=0-9",
+    "headers": {
+     "range": "bytes=0-9"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 206,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "10",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes",
+      "content-range": "bytes 0-9/5000"
+     },
+     "stamped": true,
+     "length": 10,
+     "sha1": "494179714a6cd627239dfededf2de9ef994caf03",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: bytes=1000-1999",
+    "headers": {
+     "range": "bytes=1000-1999"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 206,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "1000",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes",
+      "content-range": "bytes 1000-1999/5000"
+     },
+     "stamped": true,
+     "length": 1000,
+     "sha1": "ae6454582b333ad82e12d32cfacd0c3633331926",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: bytes=4990-",
+    "headers": {
+     "range": "bytes=4990-"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 206,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "10",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes",
+      "content-range": "bytes 4990-4999/5000"
+     },
+     "stamped": true,
+     "length": 10,
+     "sha1": "8110fdd181f79c5be1c05fbbd309b69db8ce90ce",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: bytes=-10",
+    "headers": {
+     "range": "bytes=-10"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 206,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "10",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes",
+      "content-range": "bytes 4990-4999/5000"
+     },
+     "stamped": true,
+     "length": 10,
+     "sha1": "8110fdd181f79c5be1c05fbbd309b69db8ce90ce",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: bytes=0-99999",
+    "headers": {
+     "range": "bytes=0-99999"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 206,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "5000",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes",
+      "content-range": "bytes 0-4999/5000"
+     },
+     "stamped": true,
+     "length": 5000,
+     "sha1": "e6937aa016bc06eda81d3b227fffde825d881ce5",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: bytes=1-2,5-6",
+    "headers": {
+     "range": "bytes=1-2,5-6"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "5000",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 5000,
+     "sha1": "e6937aa016bc06eda81d3b227fffde825d881ce5",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: BYTES=5-6",
+    "headers": {
+     "range": "BYTES=5-6"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 206,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "2",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes",
+      "content-range": "bytes 5-6/5000"
+     },
+     "stamped": true,
+     "length": 2,
+     "sha1": "f083c40476f98a044043a7b1d47341392616e5ac",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: bytes=5000-",
+    "headers": {
+     "range": "bytes=5000-",
+     "origin": "https://app.example.org"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 416,
+     "headers": {
+      "content-range": "bytes */5000",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-allow-origin": "https://app.example.org",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "104"
+     },
+     "stamped": false,
+     "length": 104,
+     "sha1": "071226b2633d12c1240ede6289cd3c2be94f1a99",
+     "whole": true,
+     "text": "{\"statusCode\":416,\"error\":\"Requested Range Not Satisfiable\",\"message\":\"Requested Range Not Satisfiable\"}"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: bytes=9-3",
+    "headers": {
+     "range": "bytes=9-3",
+     "origin": "https://app.example.org"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 416,
+     "headers": {
+      "content-range": "bytes */5000",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-allow-origin": "https://app.example.org",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "104"
+     },
+     "stamped": false,
+     "length": 104,
+     "sha1": "071226b2633d12c1240ede6289cd3c2be94f1a99",
+     "whole": true,
+     "text": "{\"statusCode\":416,\"error\":\"Requested Range Not Satisfiable\",\"message\":\"Requested Range Not Satisfiable\"}"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: bytes=abc",
+    "headers": {
+     "range": "bytes=abc",
+     "origin": "https://app.example.org"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 416,
+     "headers": {
+      "content-range": "bytes */5000",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-allow-origin": "https://app.example.org",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "104"
+     },
+     "stamped": false,
+     "length": 104,
+     "sha1": "071226b2633d12c1240ede6289cd3c2be94f1a99",
+     "whole": true,
+     "text": "{\"statusCode\":416,\"error\":\"Requested Range Not Satisfiable\",\"message\":\"Requested Range Not Satisfiable\"}"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: bytes=-0",
+    "headers": {
+     "range": "bytes=-0",
+     "origin": "https://app.example.org"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 416,
+     "headers": {
+      "content-range": "bytes */5000",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-allow-origin": "https://app.example.org",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "104"
+     },
+     "stamped": false,
+     "length": 104,
+     "sha1": "071226b2633d12c1240ede6289cd3c2be94f1a99",
+     "whole": true,
+     "text": "{\"statusCode\":416,\"error\":\"Requested Range Not Satisfiable\",\"message\":\"Requested Range Not Satisfiable\"}"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: items=0-9",
+    "headers": {
+     "range": "items=0-9",
+     "origin": "https://app.example.org"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 416,
+     "headers": {
+      "content-range": "bytes */5000",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-allow-origin": "https://app.example.org",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "104"
+     },
+     "stamped": false,
+     "length": 104,
+     "sha1": "071226b2633d12c1240ede6289cd3c2be94f1a99",
+     "whole": true,
+     "text": "{\"statusCode\":416,\"error\":\"Requested Range Not Satisfiable\",\"message\":\"Requested Range Not Satisfiable\"}"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: a suffix longer than the film",
+    "headers": {
+     "range": "bytes=-9000"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "left": "range",
+    "answer": {
+     "status": 206,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "9000",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes",
+      "content-range": "bytes -4000-4999/5000"
+     },
+     "stamped": true,
+     "length": 5000,
+     "sha1": "e6937aa016bc06eda81d3b227fffde825d881ce5",
+     "whole": false
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: If-Range that matches nothing here",
+    "headers": {
+     "range": "bytes=0-9",
+     "if-range": "\"abc\""
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ],
+       [
+        "ETag",
+        "\"abc\""
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 206,
+     "headers": {
+      "content-type": "video/mp4",
+      "etag": "\"abc\"",
+      "content-length": "10",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes",
+      "content-range": "bytes 0-9/5000"
+     },
+     "stamped": true,
+     "length": 10,
+     "sha1": "494179714a6cd627239dfededf2de9ef994caf03",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: no length",
+    "headers": {
+     "range": "bytes=0-9"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000,
+      "frame": "chunked"
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 5000,
+     "sha1": "e6937aa016bc06eda81d3b227fffde825d881ce5",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "range: the provider says 206 by itself",
+    "headers": {
+     "range": "bytes=0-9"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "status": 206,
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ],
+       [
+        "Content-Range",
+        "bytes 0-4999/5000"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 206,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-range": "bytes 0-4999/5000",
+      "content-length": "5000",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 5000,
+     "sha1": "e6937aa016bc06eda81d3b227fffde825d881ce5",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "HEAD",
+    "method": "HEAD",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ],
+       [
+        "Accept-Ranges",
+        "bytes"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "accept-ranges": "bytes",
+      "content-length": "5000",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 0,
+     "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "HEAD with a range",
+    "method": "HEAD",
+    "headers": {
+     "range": "bytes=0-9"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 5000
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "5000",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 0,
+     "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "in chunks",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 70000,
+      "frame": "chunked"
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 70000,
+     "sha1": "f640261f4476294aaebec53607319ea4bde250bb",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "until the connection ends",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 70000,
+      "frame": "close"
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 70000,
+     "sha1": "f640261f4476294aaebec53607319ea4bde250bb",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "nothing in it",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 0
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "0",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 0,
+     "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "cut",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 2000,
+      "frame": "cut"
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "2100",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 2000,
+     "sha1": "fbbf1fb8250e80f74e4c4253f7c15b00b96ed2fd",
+     "whole": false
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "no type",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "n": 1500
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-length": "1500",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "content-type": "application/octet-stream",
+      "vary": "origin,accept-encoding",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 1500,
+     "sha1": "3abf99b130fda383c466c4b53323fc4658491edf",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "type octet-stream, gzip accepted",
+    "headers": {
+     "accept-encoding": "gzip, deflate"
+    },
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "application/octet-stream"
+       ]
+      ],
+      "n": 1500
+     }
+    },
+    "rust": "hapi packs it (and drops the length and the ranges); Rust never packs a stream",
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "application/octet-stream",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin,accept-encoding",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-encoding": "gzip"
+     },
+     "stamped": true,
+     "length": 298,
+     "sha1": "6a0511e97575cf644aa0ffd98679e5f618693b6a",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "packed by the provider",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "text/plain"
+       ],
+       [
+        "Content-Encoding",
+        "gzip"
+       ]
+      ],
+      "b64": "H4sIAAAAAAAACktUSMvMyQUAZjOrEAYAAAA="
+     }
+    },
+    "left": "encoding",
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "text/plain; charset=utf-8",
+      "content-length": "26",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 6,
+     "sha1": "0dfcec9be5fea6a13f52193d07cd1fe87d92e3b7",
+     "whole": false,
+     "text": "a film"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "status 400, passed on with its page",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "status": 400,
+      "headers": [
+       [
+        "Content-Type",
+        "text/html"
+       ]
+      ],
+      "text": "<h1>no</h1>"
+     }
+    },
+    "answer": {
+     "status": 400,
+     "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": "11",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 11,
+     "sha1": "b92241f04822d6091e907ff80adbc2a598ee0b22",
+     "whole": true,
+     "text": "<h1>no</h1>"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "status 403, passed on with its page",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "status": 403,
+      "headers": [
+       [
+        "Content-Type",
+        "text/html"
+       ]
+      ],
+      "text": "<h1>no</h1>"
+     }
+    },
+    "answer": {
+     "status": 403,
+     "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": "11",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 11,
+     "sha1": "b92241f04822d6091e907ff80adbc2a598ee0b22",
+     "whole": true,
+     "text": "<h1>no</h1>"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "status 404, passed on with its page",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "status": 404,
+      "headers": [
+       [
+        "Content-Type",
+        "text/html"
+       ]
+      ],
+      "text": "<h1>no</h1>"
+     }
+    },
+    "answer": {
+     "status": 404,
+     "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": "11",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 11,
+     "sha1": "b92241f04822d6091e907ff80adbc2a598ee0b22",
+     "whole": true,
+     "text": "<h1>no</h1>"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "status 429, passed on with its page",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "status": 429,
+      "headers": [
+       [
+        "Content-Type",
+        "text/html"
+       ]
+      ],
+      "text": "<h1>no</h1>"
+     }
+    },
+    "answer": {
+     "status": 429,
+     "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": "11",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 11,
+     "sha1": "b92241f04822d6091e907ff80adbc2a598ee0b22",
+     "whole": true,
+     "text": "<h1>no</h1>"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "status 500, passed on with its page",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "status": 500,
+      "headers": [
+       [
+        "Content-Type",
+        "text/html"
+       ]
+      ],
+      "text": "<h1>no</h1>"
+     }
+    },
+    "answer": {
+     "status": 500,
+     "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": "11",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 11,
+     "sha1": "b92241f04822d6091e907ff80adbc2a598ee0b22",
+     "whole": true,
+     "text": "<h1>no</h1>"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "status 503, passed on with its page",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "status": 503,
+      "headers": [
+       [
+        "Content-Type",
+        "text/html"
+       ]
+      ],
+      "text": "<h1>no</h1>"
+     }
+    },
+    "answer": {
+     "status": 503,
+     "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": "11",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 11,
+     "sha1": "b92241f04822d6091e907ff80adbc2a598ee0b22",
+     "whole": true,
+     "text": "<h1>no</h1>"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "the link is no film",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/x"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/x\"}",
+    "entry": {
+     "kind": "movie",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/x\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/x": {
+      "headers": [
+       [
+        "Content-Type",
+        "text/plain"
+       ]
+      ],
+      "text": "x"
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "text/plain; charset=utf-8",
+      "content-length": "1",
+      "content-disposition": "attachment; filename=\"movie_7.mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 1,
+     "sha1": "11f6ad8ec52a2984abaafd7c3b516503785c2072",
+     "whole": true,
+     "text": "x"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/x",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "link: an ending of 3",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/a/7.mkv",
+     "title": "T"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/a/7.mkv\",\"title\":\"T\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "T",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/a/7.mkv\",\"title\":\"T\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/a/7.mkv": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 100
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "100",
+      "content-disposition": "attachment; filename=\"T.mkv\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 100,
+     "sha1": "1e6634bfaebc0348298105923d0f26e47aa33ff5",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/a/7.mkv",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "link: an ending of 6",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/a/7.webvtt",
+     "title": "T"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/a/7.webvtt\",\"title\":\"T\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "T",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/a/7.webvtt\",\"title\":\"T\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/a/7.webvtt": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 100
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "100",
+      "content-disposition": "attachment; filename=\"T.mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 100,
+     "sha1": "1e6634bfaebc0348298105923d0f26e47aa33ff5",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/a/7.webvtt",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "link: no ending",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/a/stream",
+     "title": "T"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/a/stream\",\"title\":\"T\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "T",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/a/stream\",\"title\":\"T\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/a/stream": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 100
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "100",
+      "content-disposition": "attachment; filename=\"T.mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 100,
+     "sha1": "1e6634bfaebc0348298105923d0f26e47aa33ff5",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/a/stream",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "link: a query with dots",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/a/7.mp4?token=1.x&b=c.y",
+     "title": "T"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/a/7.mp4?token=1.x&b=c.y\",\"title\":\"T\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "T",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/a/7.mp4?token=1.x&b=c.y\",\"title\":\"T\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/a/7.mp4?token=1.x&b=c.y": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 100
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "100",
+      "content-disposition": "attachment; filename=\"T.mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 100,
+     "sha1": "1e6634bfaebc0348298105923d0f26e47aa33ff5",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/a/7.mp4?token=1.x&b=c.y",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "link: a dot in a folder",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/a.b/7",
+     "title": "T"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/a.b/7\",\"title\":\"T\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "T",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/a.b/7\",\"title\":\"T\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/a.b/7": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 100
+     }
+    },
+    "rust": "Node takes `b/7` for an ending and sends a name with a slash; Rust: mp4",
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "100",
+      "content-disposition": "attachment; filename=\"T.b/7\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 100,
+     "sha1": "1e6634bfaebc0348298105923d0f26e47aa33ff5",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/a.b/7",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "link: a dot at the end",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/a/7.",
+     "title": "T"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/a/7.\",\"title\":\"T\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "T",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/a/7.\",\"title\":\"T\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/a/7.": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 100
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "100",
+      "content-disposition": "attachment; filename=\"T.mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 100,
+     "sha1": "1e6634bfaebc0348298105923d0f26e47aa33ff5",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/a/7.",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "302 to another host",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "status": 302,
+      "headers": [
+       [
+        "Location",
+        "http://cdn2.invalid/x/7.mp4?token=1"
+       ]
+      ]
+     },
+     "cdn2.invalid/x/7.mp4?token=1": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 500
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "500",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 500,
+     "sha1": "da90e9e4f6593be572e97107bf7e97c6e20fa622",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn2.invalid/x/7.mp4?token=1",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn2.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "302 to a path",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "status": 301,
+      "headers": [
+       [
+        "Location",
+        "/other/7.mp4"
+       ]
+      ]
+     },
+     "cdn.invalid/other/7.mp4": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp4"
+       ]
+      ],
+      "n": 500
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp4",
+      "content-length": "500",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "accept-ranges": "bytes"
+     },
+     "stamped": true,
+     "length": 500,
+     "sha1": "da90e9e4f6593be572e97107bf7e97c6e20fa622",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn.invalid/other/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "302 to a dead link",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "status": 302,
+      "headers": [
+       [
+        "Location",
+        "http://cdn2.invalid/gone"
+       ]
+      ]
+     },
+     "cdn2.invalid/gone": {
+      "status": 404,
+      "text": "gone"
+     }
+    },
+    "answer": {
+     "status": 404,
+     "headers": {
+      "content-length": "4",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "content-type": "application/octet-stream",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 4,
+     "sha1": "a6dfdeaa3a44a4c52d44284847d7160892b4017e",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn2.invalid/gone",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn2.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "302 to this machine",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/movie/user/pass/7.mp4": {
+      "status": 302,
+      "headers": [
+       [
+        "Location",
+        "http://127.0.0.1:3000/a.ts"
+       ]
+      ]
+     }
+    },
+    "rust": "Node's error text names a code of its own; Rust says it could not be reached",
+    "answer": {
+     "status": 500,
+     "headers": {
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "64"
+     },
+     "stamped": true,
+     "length": 64,
+     "sha1": "720b8b850e9cf8bd754ad5b1a766cd75ff32df91",
+     "whole": true,
+     "text": "{\"error\":\"Failed to proxy download\",\"detail\":\"Unexpected error\"}"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/movie/user/pass/7.mp4",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "nobody there",
+    "payload": {
+     "id": "7",
+     "cmd": "http://dead.invalid/a.mp4"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://dead.invalid/a.mp4\"}",
+    "entry": {
+     "kind": "movie",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://dead.invalid/a.mp4\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {},
+    "rust": "the detail names no code Rust can know",
+    "answer": {
+     "status": 500,
+     "headers": {
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "96"
+     },
+     "stamped": true,
+     "length": 96,
+     "sha1": "8ffe3365c51fa1ce41265823a3062b366868a80e",
+     "whole": true,
+     "text": "{\"error\":\"Failed to proxy download\",\"detail\":\"The provider could not be reached (ECONNREFUSED)\"}"
+    },
+    "asked": []
+   },
+   {
+    "name": "a playlist",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/hls/a.m3u8",
+     "title": "Live Wire"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\",\"title\":\"Live Wire\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Live Wire",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\",\"title\":\"Live Wire\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/hls/a.m3u8": {
+      "headers": [
+       [
+        "Content-Type",
+        "application/vnd.apple.mpegurl"
+       ]
+      ],
+      "text": "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6,\ns1.ts\n#EXTINF:6,\ns2.ts\n#EXTINF:3,\nhttp://cdn2.invalid/s3.ts\n#EXT-X-ENDLIST\n"
+     },
+     "cdn.invalid/hls/s1.ts": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp2t"
+       ]
+      ],
+      "n": 3000
+     },
+     "cdn.invalid/hls/s2.ts": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp2t"
+       ]
+      ],
+      "n": 2000
+     },
+     "cdn2.invalid/s3.ts": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp2t"
+       ]
+      ],
+      "n": 1000
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp2t",
+      "content-disposition": "attachment; filename=\"Live Wire.ts\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 6000,
+     "sha1": "2f4c8555bf59a7005e8dd7b7e5a940eca31f6e09",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/hls/a.m3u8",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn.invalid/hls/s1.ts",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn.invalid/hls/s2.ts",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn2.invalid/s3.ts",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn2.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "a playlist, its query on every segment",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/hls/a.m3u8?token=1&x=2",
+     "isSeries": true
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8?token=1&x=2\",\"isSeries\":true}",
+    "entry": {
+     "kind": "series",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8?token=1&x=2\",\"isSeries\":true}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/hls/a.m3u8?token=1&x=2": {
+      "headers": [
+       [
+        "Content-Type",
+        "application/vnd.apple.mpegurl"
+       ]
+      ],
+      "text": "#EXTM3U\n#EXT-X-VERSION:3\ns1.ts\ns2.ts?own=1\n#EXT-X-ENDLIST\n"
+     },
+     "cdn.invalid/hls/s1.ts?token=1&x=2": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp2t"
+       ]
+      ],
+      "n": 500
+     },
+     "cdn.invalid/hls/s2.ts?own=1": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp2t"
+       ]
+      ],
+      "n": 500
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp2t",
+      "content-disposition": "attachment; filename=\"episode_7.ts\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 1000,
+     "sha1": "774b12e203e8dd76d942b85657ee4cdd4713088d",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/hls/a.m3u8?token=1&x=2",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn.invalid/hls/s1.ts?token=1&x=2",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn.invalid/hls/s2.ts?own=1",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "a choice of qualities",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/hls/a.m3u8"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\"}",
+    "entry": {
+     "kind": "movie",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/hls/a.m3u8": {
+      "headers": [
+       [
+        "Content-Type",
+        "application/vnd.apple.mpegurl"
+       ]
+      ],
+      "text": "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhi/b.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2\nlo/b.m3u8\n#EXT-X-ENDLIST\n"
+     },
+     "cdn.invalid/hls/hi/b.m3u8": {
+      "headers": [
+       [
+        "Content-Type",
+        "application/vnd.apple.mpegurl"
+       ]
+      ],
+      "text": "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6,\n1.ts\n#EXT-X-ENDLIST\n"
+     },
+     "cdn.invalid/hls/hi/1.ts": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp2t"
+       ]
+      ],
+      "n": 700
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp2t",
+      "content-disposition": "attachment; filename=\"movie_7.ts\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 700,
+     "sha1": "fe991b046cc62182eb26ba04c743e697218daae5",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/hls/a.m3u8",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn.invalid/hls/hi/b.m3u8",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn.invalid/hls/hi/1.ts",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "a playlist with blank and padded lines",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/hls/a.m3u8"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\"}",
+    "entry": {
+     "kind": "movie",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/hls/a.m3u8": {
+      "headers": [
+       [
+        "Content-Type",
+        "application/vnd.apple.mpegurl"
+       ]
+      ],
+      "text": "#EXTM3U\r\n\r\n  s1.ts  \r\n#EXTINF:1,\r\ns2.ts\r\n"
+     },
+     "cdn.invalid/hls/s1.ts": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp2t"
+       ]
+      ],
+      "n": 300
+     },
+     "cdn.invalid/hls/s2.ts": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp2t"
+       ]
+      ],
+      "n": 300
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp2t",
+      "content-disposition": "attachment; filename=\"movie_7.ts\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 600,
+     "sha1": "ddfe270a58322549798b192095b871891576eb47",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/hls/a.m3u8",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn.invalid/hls/s1.ts",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn.invalid/hls/s2.ts",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "a playlist that is not there",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/hls/a.m3u8"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\"}",
+    "entry": {
+     "kind": "movie",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {},
+    "answer": {
+     "status": 500,
+     "headers": {
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "78"
+     },
+     "stamped": true,
+     "length": 78,
+     "sha1": "73d296aff8237ec25f0654289d4d621af8fe369e",
+     "whole": true,
+     "text": "{\"error\":\"Failed to proxy download\",\"detail\":\"The provider answered HTTP 404\"}"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/hls/a.m3u8",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "a playlist with no segments",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/hls/a.m3u8"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\"}",
+    "entry": {
+     "kind": "movie",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/hls/a.m3u8": {
+      "headers": [
+       [
+        "Content-Type",
+        "application/vnd.apple.mpegurl"
+       ]
+      ],
+      "text": "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6,\n#EXT-X-ENDLIST\n"
+     }
+    },
+    "rust": "Node says it could not be reached; Rust: Unexpected error",
+    "answer": {
+     "status": 500,
+     "headers": {
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "64"
+     },
+     "stamped": true,
+     "length": 64,
+     "sha1": "720b8b850e9cf8bd754ad5b1a766cd75ff32df91",
+     "whole": true,
+     "text": "{\"error\":\"Failed to proxy download\",\"detail\":\"Unexpected error\"}"
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/hls/a.m3u8",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "a segment that is not there: the file breaks off",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/hls/a.m3u8"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\"}",
+    "entry": {
+     "kind": "movie",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/hls/a.m3u8": {
+      "headers": [
+       [
+        "Content-Type",
+        "application/vnd.apple.mpegurl"
+       ]
+      ],
+      "text": "#EXTM3U\n#EXT-X-VERSION:3\ns1.ts\ns2.ts\n#EXT-X-ENDLIST\n"
+     },
+     "cdn.invalid/hls/s1.ts": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp2t"
+       ]
+      ],
+      "n": 800
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp2t",
+      "content-disposition": "attachment; filename=\"movie_7.ts\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 800,
+     "sha1": "d38cae56b6f3232463e252679b2e75837b01de3d",
+     "whole": false
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/hls/a.m3u8",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn.invalid/hls/s1.ts",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     },
+     {
+      "asked": "GET cdn.invalid/hls/s2.ts",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "HEAD of a playlist",
+    "method": "HEAD",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/hls/a.m3u8"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\"}",
+    "entry": {
+     "kind": "movie",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/hls/a.m3u8\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {
+     "cdn.invalid/hls/a.m3u8": {
+      "headers": [
+       [
+        "Content-Type",
+        "application/vnd.apple.mpegurl"
+       ]
+      ],
+      "text": "#EXTM3U\n#EXT-X-VERSION:3\ns1.ts\n#EXT-X-ENDLIST\n"
+     },
+     "cdn.invalid/hls/s1.ts": {
+      "headers": [
+       [
+        "Content-Type",
+        "video/mp2t"
+       ]
+      ],
+      "n": 100
+     }
+    },
+    "answer": {
+     "status": 200,
+     "headers": {
+      "content-type": "video/mp2t",
+      "content-disposition": "attachment; filename=\"movie_7.ts\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 0,
+     "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+     "whole": true
+    },
+    "asked": [
+     {
+      "asked": "GET cdn.invalid/hls/a.m3u8",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "cdn.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "no cmd",
+    "payload": {
+     "id": "7",
+     "title": "T"
+    },
+    "resource": "{\"id\":\"7\",\"title\":\"T\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "T",
+     "resource": "{\"id\":\"7\",\"title\":\"T\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {},
+    "answer": {
+     "status": 404,
+     "headers": {
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "37"
+     },
+     "stamped": true,
+     "length": 37,
+     "sha1": "b7debd6c2637e119a2f97d57b7f89b175de9de14",
+     "whole": true,
+     "text": "{\"error\":\"Failed to resolve playUrl\"}"
+    },
+    "asked": []
+   },
+   {
+    "name": "neither id nor path",
+    "payload": {
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4"
+    },
+    "resource": "{\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\"}",
+    "entry": {
+     "kind": "movie",
+     "resource": "{\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {},
+    "answer": {
+     "status": 400,
+     "headers": {
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "40"
+     },
+     "stamped": true,
+     "length": 40,
+     "sha1": "e7b48345fe1a4c213bdcbca0e31879ba0d576779",
+     "whole": true,
+     "text": "{\"error\":\"Missing path or id parameter\"}"
+    },
+    "asked": []
+   },
+   {
+    "name": "a path and no id",
+    "payload": {
+     "path": "/api/proxy?t=x"
+    },
+    "resource": "{\"path\":\"/api/proxy?t=x\"}",
+    "entry": {
+     "kind": "movie",
+     "resource": "{\"path\":\"/api/proxy?t=x\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {},
+    "left": "path",
+    "answer": {
+     "status": 404,
+     "headers": {
+      "content-type": "text/plain; charset=utf-8",
+      "content-length": "12",
+      "content-disposition": "attachment; filename=\"movie_undefined.mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 12,
+     "sha1": "58c480035991a897f1409eac83b079eb4b228040",
+     "whole": true,
+     "text": "no such page"
+    },
+    "asked": [
+     {
+      "asked": "GET tv.invalid/api/proxy?t=x",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "tv.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "an id and a path",
+    "payload": {
+     "id": "7",
+     "path": "/api/proxy?t=x",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4"
+    },
+    "resource": "{\"id\":\"7\",\"path\":\"/api/proxy?t=x\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\"}",
+    "entry": {
+     "kind": "movie",
+     "resource": "{\"id\":\"7\",\"path\":\"/api/proxy?t=x\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {},
+    "left": "path",
+    "answer": {
+     "status": 404,
+     "headers": {
+      "content-type": "text/plain; charset=utf-8",
+      "content-length": "12",
+      "content-disposition": "attachment; filename=\"movie_7.mp4\"",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache"
+     },
+     "stamped": true,
+     "length": 12,
+     "sha1": "58c480035991a897f1409eac83b079eb4b228040",
+     "whole": true,
+     "text": "no such page"
+    },
+    "asked": [
+     {
+      "asked": "GET tv.invalid/api/proxy?t=x",
+      "headers": {
+       "accept": "application/json, text/plain, */*",
+       "user-agent": "VLC/3.0.16 LibVLC/3.0.16",
+       "accept-encoding": "gzip, compress, deflate, br",
+       "host": "tv.invalid",
+       "connection": "keep-alive"
+      }
+     }
+    ]
+   },
+   {
+    "name": "an unknown token",
+    "how": "unknown",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {},
+    "left": "token",
+    "answer": {
+     "status": 401,
+     "headers": {
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "24"
+     },
+     "stamped": true,
+     "length": 24,
+     "sha1": "5cf0d5f34bdb324e32635fcf0031b88d8338ad22",
+     "whole": true,
+     "text": "{\"error\":\"Unauthorized\"}"
+    },
+    "asked": []
+   },
+   {
+    "name": "no token",
+    "how": "none",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {},
+    "left": "token",
+    "answer": {
+     "status": 401,
+     "headers": {
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "24"
+     },
+     "stamped": true,
+     "length": 24,
+     "sha1": "5cf0d5f34bdb324e32635fcf0031b88d8338ad22",
+     "whole": true,
+     "text": "{\"error\":\"Unauthorized\"}"
+    },
+    "asked": []
+   },
+   {
+    "name": "a token given twice",
+    "how": "twice",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "{\"id\":\"7\",\"cmd\":\"http://cdn.invalid/movie/user/pass/7.mp4\",\"title\":\"Amber Tide (2019)\"}",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {},
+    "left": "token",
+    "answer": {
+     "status": 401,
+     "headers": {
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "24"
+     },
+     "stamped": true,
+     "length": 24,
+     "sha1": "5cf0d5f34bdb324e32635fcf0031b88d8338ad22",
+     "whole": true,
+     "text": "{\"error\":\"Unauthorized\"}"
+    },
+    "asked": []
+   },
+   {
+    "name": "a stream token, not a download's",
+    "how": "plain token",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "http://cdn.invalid/movie/user/pass/7.mp4",
+    "entry": {
+     "resource": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {},
+    "answer": {
+     "status": 400,
+     "headers": {
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "25"
+     },
+     "stamped": true,
+     "length": 25,
+     "sha1": "d65b93536e7b23db6f2945ce268b460500d50ea9",
+     "whole": true,
+     "text": "{\"error\":\"Invalid token\"}"
+    },
+    "asked": []
+   },
+   {
+    "name": "a token that holds a number",
+    "how": "not an object",
+    "payload": {
+     "id": "7",
+     "cmd": "http://cdn.invalid/movie/user/pass/7.mp4",
+     "title": "Amber Tide (2019)"
+    },
+    "resource": "5",
+    "entry": {
+     "kind": "movie",
+     "label": "Amber Tide (2019)",
+     "resource": "5",
+     "userLabel": "viewer@example.org"
+    },
+    "pages": {},
+    "rust": "Node fails (500); Rust says the token is invalid",
+    "answer": {
+     "status": 400,
+     "headers": {
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+      "content-type": "application/json; charset=utf-8",
+      "vary": "origin",
+      "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+      "cache-control": "no-cache",
+      "content-length": "40"
+     },
+     "stamped": true,
+     "length": 40,
+     "sha1": "e7b48345fe1a4c213bdcbca0e31879ba0d576779",
+     "whole": true,
+     "text": "{\"error\":\"Missing path or id parameter\"}"
+    },
+    "asked": []
+   }
+  ]
+ }
+}

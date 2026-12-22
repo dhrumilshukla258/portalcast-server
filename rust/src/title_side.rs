@@ -92,7 +92,7 @@ type Work<T> = Pin<Box<dyn Future<Output = T>>>;
 
 /// Whether this start is to keep the titles. Err: what is missing, though it was asked for.
 pub fn is_wanted(asks: Asks, is_left: impl Fn(&str) -> bool) -> Result<bool, String> {
-    if std::env::var(SWITCH).as_deref() != Ok("rust") {
+    if !crate::alone::is_rust(SWITCH) {
         return Ok(false);
     }
     if !crate::list_side::is_wanted(asks)? {
@@ -241,7 +241,7 @@ impl TitleSide {
     /// None: the zone of the server cannot be read (`is_wanted` said it can).
     pub fn new(given: Given) -> Option<Arc<TitleSide>> {
         let zone = Zone::system().ok()?;
-        let is_kept = given.security.settings().flag("catalogSnapshot");
+        let is_kept = crate::alone::keeps_catalog(&given.security.settings());
         let keeper = is_kept.then(|| {
             let (catalog, started) = (given.catalog.clone(), Instant::now());
             Keeper::new(Setup {

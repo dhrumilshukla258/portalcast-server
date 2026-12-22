@@ -76,7 +76,7 @@ pub type Call = Arc<
 
 /// Whether this start is to keep the lists, by its environment. Err: why it is not, though it was asked for.
 pub fn is_wanted(asks: crate::provider_side::Asks) -> Result<bool, String> {
-    if std::env::var(SWITCH).as_deref() != Ok("rust") {
+    if !crate::alone::is_rust(SWITCH) {
         return Ok(false);
     }
     if !(asks.accounts && asks.playlists) {

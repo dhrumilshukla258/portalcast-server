@@ -5,7 +5,8 @@
 # code uses it (Cargo warns about unused ones).
 [package]
 name = "portalcast"
-version = "0.1.0"
+# The release's, as in package.json (a test compares them).
+version = "1.6.1"
 edition = "2024"
 rust-version = "1.100"
 publish = false

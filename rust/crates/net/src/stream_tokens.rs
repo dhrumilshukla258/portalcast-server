@@ -327,6 +327,8 @@ pub struct StreamTokens {
     held: Mutex<Held>,
     /// Node has handed tokens over since the start: it reads what the front door passes on.
     node_takes_part: AtomicBool,
+    /// There is no Node: a link that is not known here is known nowhere.
+    is_alone: AtomicBool,
 }
 
 /// How much is held, for the hourly log line.
@@ -518,6 +520,16 @@ impl StreamTokens {
             stable.shrink_to(room);
             metas.shrink_to(room);
         }
+    }
+
+    /// The start without Node (alone.rs): links made here are played here, and nobody else has any.
+    pub fn go_alone(&self) {
+        self.is_alone.store(true, Ordering::Release);
+        self.node_takes_part.store(true, Ordering::Release);
+    }
+
+    pub fn nobody_else(&self) -> bool {
+        self.is_alone.load(Ordering::Acquire)
     }
 
     /// Node takes part: it plays a link made here.

@@ -353,12 +353,12 @@ pub struct Power(bool);
 impl Power {
     /// `PORTALCAST_PROVIDER=rust`.
     pub fn at_start() -> Power {
-        Power(std::env::var("PORTALCAST_PROVIDER").is_ok_and(|value| value == "rust"))
+        Power(crate::alone::is_rust("PORTALCAST_PROVIDER"))
     }
 
     /// `PORTALCAST_M3U=rust`: playlists have no session, so they move apart from the others.
     pub fn for_playlists() -> Power {
-        Power(std::env::var("PORTALCAST_M3U").is_ok_and(|value| value == "rust"))
+        Power(crate::alone::is_rust("PORTALCAST_M3U"))
     }
 
     pub fn is_on(self) -> bool {

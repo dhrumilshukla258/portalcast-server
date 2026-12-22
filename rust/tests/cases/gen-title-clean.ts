@@ -141,8 +141,14 @@ const sets = EDITS.map(({ label, edits, count }) => {
   });
   return { label, edits, names: out };
 });
+// The same two, for stripReleaseNoise alone, which takes every name.
+const ODD = ["\u017faga", "Mi\u017f\u017fion HD", "Night \u017f HD", "HD\u017f Night", "Night (HD\u017f)", "Night - Hind\u017f", "\u212aing 4\u212a", "Night 4K \u212a", "\u212a", "\u017f", "\u017feason 1 : HD", "Hum\u017f TV : Night", "TV\u212a : Night HD", "Night dua\u017f audio", "Night WEB-\u017f 1080p", "Night MULTI\u017f", "Night \u017fub", "Night (\u017fub)", "\u212aORSAN KOR\u017fAN Hindi", "Night \u212aannada", "Night Kannada \u212a", "[\u017f] Night"];
+const odd = ["defaults", "other scripts"].flatMap((set) => {
+  setTitleWordEdits(EDITS.find((e) => e.label === set)!.edits);
+  return ODD.map((name) => ({ set, name, stripped: stripReleaseNoise(name) }));
+});
 setTitleWordEdits(null);
 
-fs.writeFileSync(path.join(here, "title-clean.json"), JSON.stringify({ sets, letters: letters() }, null, 1) + "\n");
+fs.writeFileSync(path.join(here, "title-clean.json"), JSON.stringify({ sets, letters: letters(), odd }, null, 1) + "\n");
 console.log(`title-clean.json: ${sets.map((s) => `${s.label} ${s.names.length}`).join(", ")}`);
 process.exit(0);

@@ -305,6 +305,81 @@ pub fn answer(
     response
 }
 
+/// What a browser may send from another page without more ado (hapi's `cors.headers`, and `origin`).
+const MAY_SEND: [&str; 5] = [
+    "accept",
+    "authorization",
+    "content-type",
+    "if-none-match",
+    "origin",
+];
+
+/// hapi's answer to a browser that asks first (OPTIONS) whether it may send its request from another page. For any
+/// path: whether there is such a route the request itself learns (a 404 here would hide that from the app).
+pub fn preflight(asked: &Asked, stamp: Option<&Stamp>) -> Response<Body> {
+    let of = |name: &str| {
+        let value = asked.headers.get(name).and_then(|v| v.to_str().ok());
+        value.filter(|v| !v.is_empty())
+    };
+    let missing = |what: &str| {
+        let fields = [
+            ("statusCode", Some(404.into())),
+            ("error", Some("Not Found".into())),
+            ("message", Some(what.into())),
+        ];
+        (StatusCode::NOT_FOUND, object(&fields))
+    };
+    let method = of("access-control-request-method");
+    let is_route = |method: &str| {
+        let known = ["GET", "HEAD", "POST", "PUT", "DELETE"];
+        known.iter().any(|one| one.eq_ignore_ascii_case(method))
+    };
+    let may_send = of("access-control-request-headers").is_none_or(|names| {
+        let mut seen = std::collections::HashSet::new();
+        names
+            .to_ascii_lowercase()
+            .split(',')
+            .map(str::trim)
+            .all(|name| MAY_SEND.contains(&name) && seen.insert(name.to_string()))
+    });
+    let refused = match method {
+        None => Some(missing(
+            "CORS error: Missing Access-Control-Request-Method header",
+        )),
+        Some(method) if !is_route(method) => Some(missing("Not Found")),
+        Some(_) if of("origin").is_none() => Some(missing("CORS error: Missing Origin header")),
+        Some(_) if !may_send => {
+            let why = "CORS error: Some headers are not allowed";
+            Some((StatusCode::OK, object(&[("message", Some(why.into()))])))
+        }
+        Some(_) => None,
+    };
+    let is_allowed = refused.is_none();
+    let (status, json) = refused.unwrap_or((StatusCode::OK, String::new()));
+    let mut response = answer(asked, stamp, status, json);
+    let headers = response.headers_mut();
+    // hapi's own route for this has no CORS settings: it sends only what is said below.
+    headers.remove(header::VARY);
+    if !is_allowed {
+        headers.remove(header::ACCESS_CONTROL_ALLOW_ORIGIN);
+        headers.remove(header::ACCESS_CONTROL_EXPOSE_HEADERS);
+        return response;
+    }
+    headers.remove(header::CONTENT_TYPE);
+    if let Some(method) = method.and_then(|method| HeaderValue::from_str(method).ok()) {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, method);
+    }
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("Accept,Authorization,Content-Type,If-None-Match"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_MAX_AGE,
+        HeaderValue::from_static("86400"),
+    );
+    response
+}
+
 /// How long an app may keep a cached answer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Keep {
@@ -533,6 +608,56 @@ mod tests {
             }
             assert_eq!(got_headers, want_headers, "{case}");
         }
+    }
+
+    #[test]
+    fn a_browser_that_asks_first_is_answered_as_by_hapi() {
+        let file = portalcast_base::testing::cases().join("refusals.json");
+        let data = std::fs::read_to_string(file).unwrap();
+        let data: serde_json::Value = serde_json::from_str(&data).unwrap();
+        let stamp = Stamp {
+            iptv: "online".into(),
+            ..Default::default()
+        };
+        let mut checked = 0;
+        for case in data["preflights"].as_array().unwrap() {
+            let (name, want) = (&case["name"], &case["answer"]);
+            let mut headers = HeaderMap::new();
+            for (k, v) in case["headers"].as_object().unwrap() {
+                let name = header::HeaderName::from_bytes(k.as_bytes()).unwrap();
+                headers.insert(name, v.as_str().unwrap().parse().unwrap());
+            }
+            let asked = Asked {
+                method: &Method::OPTIONS,
+                headers: &headers,
+                secure: false,
+            };
+            let got = preflight(&asked, Some(&stamp));
+            if case.get("rust").is_some() {
+                assert_eq!(got.status(), StatusCode::OK, "{name}");
+                continue;
+            }
+            let status = u64::from(got.status().as_u16());
+            assert_eq!(status, want["status"].as_u64().unwrap(), "{name}");
+            let mut got_headers: std::collections::BTreeMap<_, _> = got
+                .headers()
+                .iter()
+                .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap().to_string()))
+                .collect();
+            assert_eq!(got_headers.remove("x-iptv").as_deref(), Some("online"));
+            let mut want_headers: std::collections::BTreeMap<_, _> = want["headers"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+                .collect();
+            want_headers.remove("connection");
+            assert_eq!(got_headers, want_headers, "{name}");
+            let body = String::from_utf8(body_bytes(got.into_body()).to_vec()).unwrap();
+            assert_eq!(body, want["body"].as_str().unwrap(), "{name}");
+            checked += 1;
+        }
+        assert!(checked >= 16, "{checked}");
     }
 
     /// Every case of a recording from hapi, against what `make` answers.

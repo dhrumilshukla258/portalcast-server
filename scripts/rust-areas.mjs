@@ -27,6 +27,8 @@ export const endToEnd = (file) => `${file} (end to end)`;
  */
 const END_TO_END = {
   start: null,
+  alone: null,
+  env_file: ["alone", "db", "env_file", "secret", "start_up", "storage_steps"],
   door: ["access_log", "api", "body", "client_ip", "db", "engine_polling", "env_file", "hygiene", "live_connection", "route_gate", "schema", "secret", "security", "settings", "web_app"],
   jobs: ["backup", "cleanup", "env_file", "home_facts", "integrity", "jobs", "online_lists", "poster_prefill", "schema", "sports", "sports_fetch"],
   provider: ["provider_*"],

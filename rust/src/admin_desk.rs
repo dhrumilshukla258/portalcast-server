@@ -500,6 +500,8 @@ pub struct FiguresHere {
     catalog: Arc<Catalog>,
     live: Arc<LiveConnection>,
     started: Instant,
+    /// What the start left undone (start_up.rs), for the overview.
+    problems: Vec<String>,
 }
 
 /// What a count on the overview is when nobody knows it.
@@ -510,7 +512,7 @@ fn number(value: &Value) -> u64 {
 impl FiguresHere {
     /// Whether they are to be kept here. Err: why not, though they are wanted.
     pub fn is_wanted(asks_all: bool, has_live: bool) -> Result<bool, String> {
-        if admin_settings::environment("PORTALCAST_FIGURES").as_deref() != Some("rust") {
+        if !crate::alone::is_rust("PORTALCAST_FIGURES") {
             return Ok(false);
         }
         if !asks_all {
@@ -528,6 +530,7 @@ impl FiguresHere {
         provider: Arc<Side>,
         catalog: Arc<Catalog>,
         live: Arc<LiveConnection>,
+        problems: Vec<String>,
     ) -> Arc<FiguresHere> {
         let now = now_ms();
         let here = Arc::new(FiguresHere {
@@ -540,6 +543,7 @@ impl FiguresHere {
             catalog: catalog.clone(),
             live: live.clone(),
             started: Instant::now(),
+            problems,
         });
         // Before the first probe: nobody can be asked until the profile is known.
         here.look();
@@ -659,7 +663,12 @@ impl FiguresHere {
                 .filter(is_running)
                 .map(|job| text(job, "label"))
                 .collect(),
-            provider_notes: provider_notes(self.provider.now(), pace),
+            provider_notes: self
+                .problems
+                .iter()
+                .cloned()
+                .chain(provider_notes(self.provider.now(), pace))
+                .collect(),
             portal_pace: match &pace["portals"] {
                 Value::Null => json!([]),
                 portals => portals.clone(),
@@ -667,7 +676,7 @@ impl FiguresHere {
             sign_in: pace["signIn"].clone(),
             data_issues: issues,
             // What Node's comparison of its answers found is not known here.
-            catalog: settings.flag("catalogSnapshot").then(|| CatalogFacts {
+            catalog: crate::alone::keeps_catalog(&settings).then(|| CatalogFacts {
                 version: number(&held["modifiedMs"]),
                 size_mb: bytes.div_ceil(1024 * 1024),
                 checked: 0,

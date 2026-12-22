@@ -8,6 +8,7 @@ pub mod channel_order;
 pub mod client_ip;
 pub mod crypto;
 pub mod db;
+pub mod disk;
 pub mod env_file;
 pub mod home_names;
 pub mod hygiene;

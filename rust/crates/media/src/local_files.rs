@@ -27,8 +27,9 @@
 //! with its new size at once. One cut short while it is sent breaks the answer off, so that no app
 //! takes it for whole.
 //!
-//! Left to Node: what needs ffmpeg (/api/local/hls/*, ass and ssa subtitles, a picture not scaled yet),
-//! an empty file, tokens not known here, stored values and requests of a form this does not read.
+//! What needs ffmpeg (/api/local/hls/*, ass and ssa subtitles, a picture not scaled yet) is answered by
+//! local_hls.rs and picture_sizes.rs once `use_tools` was called; before that it is left to Node.
+//! Left to Node: an empty file, tokens not known here, stored values and requests of a form this does not read.
 
 use crate::access_log::{AccessLog, logged_query};
 use crate::api::{self, Stamp};
@@ -38,6 +39,7 @@ use crate::jellyfin_relay::{
     Ids, Jellyfin, Link, Pass, ROOT, direct_link, first_sound, may_ask, needs_converting, no_range,
     plays_sound, session_of,
 };
+use crate::local_hls::{self, Tools};
 use crate::secret::Secret;
 use crate::settings::{Settings, js_trim};
 use crate::stream_events::{StreamEvents, refusal};
@@ -60,7 +62,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -233,6 +235,8 @@ pub struct Library {
     files: Arc<Semaphore>,
     pub jellyfin: Jellyfin,
     logins: Mutex<HashMap<i64, Login>>,
+    /// ffmpeg's routes; none: they are Node's.
+    tools: OnceLock<Arc<Tools>>,
 }
 
 /// One row's cells; None when there is none.
@@ -383,7 +387,7 @@ impl Place {
             _ => return Opened::Gone,
         };
         if is_inside(&file, &path, &folder) {
-            Opened::File(file, length)
+            Opened::File(file, length, path)
         } else {
             Opened::Refused
         }
@@ -391,7 +395,8 @@ impl Place {
 }
 
 enum Opened {
-    File(File, u64),
+    /// Its length, and where it is with every link followed.
+    File(File, u64, PathBuf),
     Gone,
     /// It leads out of its folder.
     Refused,
@@ -636,6 +641,8 @@ impl Drop for Handle {
 pub struct OpenFile {
     handle: Handle,
     pub length: u64,
+    /// Where it is, with every link followed: what a program is given to read.
+    pub path: PathBuf,
 }
 
 /// What became of a file that was looked for.
@@ -659,7 +666,17 @@ impl Library {
             files: Arc::new(Semaphore::new(FILES_MAX)),
             jellyfin,
             logins: Mutex::default(),
+            tools: OnceLock::new(),
         })
+    }
+
+    /// From now on ffmpeg's routes are answered here. False: that was done already.
+    pub fn use_tools(&self, tools: Tools) -> bool {
+        self.tools.set(Arc::new(tools)).is_ok()
+    }
+
+    pub fn tools(&self) -> Option<&Arc<Tools>> {
+        self.tools.get()
     }
 
     /// Reads the database on a blocking thread, which waits for no disk of the library.
@@ -706,13 +723,17 @@ impl Library {
         let disk = self.disks.of(&place.folder);
         let own = disk.clone();
         let looked = disk.run(move || match place.open(|| {}) {
-            Opened::File(file, length) => {
+            Opened::File(file, length, path) => {
                 let handle = Handle {
                     file: Some(file),
                     disk: own,
                     place: None,
                 };
-                Looked::File(OpenFile { handle, length })
+                Looked::File(OpenFile {
+                    handle,
+                    length,
+                    path,
+                })
             }
             Opened::Gone => Looked::Gone,
             Opened::Refused => Looked::Refused,
@@ -798,7 +819,7 @@ impl Library {
         let entry = match ctx.tokens.resolve(&token, ctx.ip, now_ms()) {
             Found::Entry(entry) => entry,
             Found::Unknown => return Err("token"),
-            _ if route == Route::Fallback => return Err("ffmpeg"),
+            _ if route == Route::Fallback && self.tools.get().is_none() => return Err("ffmpeg"),
             found => {
                 let event = refused(&found);
                 let response = no_link(ctx, route).await?;
@@ -810,7 +831,7 @@ impl Library {
             None => None,
         };
         let Some(file) = file.filter(|f| !f.is_missing) else {
-            if route == Route::Fallback {
+            if route == Route::Fallback && self.tools.get().is_none() {
                 return Err("ffmpeg");
             }
             // A link that was made here is no guess, also when its file is gone.
@@ -839,7 +860,7 @@ impl Library {
                 response
             }
             (Route::Part, Some(ids)) => self.part(ctx, &entry, &file, &ids, &token.hex()).await?,
-            (Route::Fallback, _) => self.fallback(ctx, &file).await?,
+            (Route::Fallback, _) => self.fallback(ctx, &entry, &file).await?,
             _ => no_link(ctx, route).await?,
         };
         Ok(Answered {
@@ -961,11 +982,15 @@ impl Library {
         let Some(open) = self.open(file.place(rel), &file.name()).await else {
             return not_readable().await;
         };
-        if matches!(side["format"].as_str(), Some("ass" | "ssa")) {
-            return Err("ffmpeg");
-        }
+        // The same limit for every format, before any program is started.
         if open.length > SUBTITLE_MAX {
             return Err("large");
+        }
+        if matches!(side["format"].as_str(), Some("ass" | "ssa")) {
+            return match self.tools.get().cloned() {
+                Some(tools) => tools.subtitle(ctx, open).await,
+                None => Err("ffmpeg"),
+            };
         }
         let mut handle = open.handle;
         let disk = handle.disk.clone();
@@ -1028,17 +1053,37 @@ impl Library {
         self.jellyfin.pass_on(ctx, pass).await
     }
 
-    /// Node cuts the file with ffmpeg, once it has passed the rules here.
-    async fn fallback(&self, ctx: &Ctx<'_>, file: &FileRow) -> Result<Response<Body>, Left> {
+    /// The browser fallback: ffmpeg cuts the file (local_hls.rs), once it has passed the rules here. Without
+    /// tools Node does it.
+    async fn fallback(
+        self: &Arc<Self>,
+        ctx: &Ctx<'_>,
+        entry: &Entry,
+        file: &FileRow,
+    ) -> Result<Response<Body>, Left> {
+        let Some(tools) = self.tools.get().cloned() else {
+            if file.is_jellyfins() {
+                return Err("ffmpeg");
+            }
+            let open = self.open(file.place(&file.rel), &file.name()).await;
+            if open.is_some() {
+                return Err("ffmpeg");
+            }
+            let status = StatusCode::UNSUPPORTED_MEDIA_TYPE;
+            return text_answer(ctx, status, "This file cannot be prepared for the browser").await;
+        };
+        // Jellyfin cuts its own.
         if file.is_jellyfins() {
-            return Err("ffmpeg");
+            return local_hls::cannot_prepare(ctx).await;
         }
-        let open = self.open(file.place(&file.rel), &file.name()).await;
-        if open.is_some() {
-            return Err("ffmpeg");
-        }
-        let status = StatusCode::UNSUPPORTED_MEDIA_TYPE;
-        text_answer(ctx, status, "This file cannot be prepared for the browser").await
+        let target = local_hls::File {
+            id: file.id,
+            place: file.place(&file.rel),
+            name: file.name(),
+        };
+        tools
+            .answer(self, ctx, target, || touch(ctx, entry, file))
+            .await
     }
 
     /// catalog.ts localPlayLink: the answer of /api/v2/movie-link for a file of the library.

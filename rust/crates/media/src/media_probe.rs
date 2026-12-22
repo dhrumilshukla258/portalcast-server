@@ -736,6 +736,8 @@ impl Prober {
         }
     }
 
+    /// A place of its own kind. Conversions of a stream last for hours, so they keep to their own limit and
+    /// take none of the places every ffmpeg shares (ffmpeg_slots.rs).
     async fn turn(&self, of: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, Failure> {
         let turn = timeout(self.bounds.turn, of.clone().acquire_owned()).await;
         turn.ok().and_then(Result::ok).ok_or(Failure::Busy)

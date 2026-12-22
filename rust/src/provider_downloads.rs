@@ -32,8 +32,8 @@ const NOTHING: &str = "nothing_to_play";
 /// follow-redirects' own limit.
 const REDIRECTS: usize = 21;
 /// A playlist that leads to another one, and that to another.
-const PLAYLISTS: usize = 5;
-const PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const PLAYLISTS: usize = 5;
+pub(crate) const PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
 /// Until the portal answers, and between two pieces of a file.
 const SILENT: Duration = Duration::from_secs(120);
 /// How long a provider may take to show that it is there (portalHealth.ts).
@@ -42,7 +42,7 @@ const KNOCK: Duration = Duration::from_secs(6);
 const NOT_FOR_FILES: [&str; 4] = ["Accept-Encoding", "Connection", "Content-Type", "Host"];
 /// What a device says to any host.
 const FOR_ALL: [&str; 2] = ["Accept", "User-Agent"];
-const PASSED_ON: [HeaderName; 4] = [
+pub(crate) const PASSED_ON: [HeaderName; 4] = [
     header::CONTENT_TYPE,
     header::CONTENT_LENGTH,
     header::ACCEPT_RANGES,
@@ -75,7 +75,12 @@ type Pipe = mpsc::Sender<Result<Bytes, BoxError>>;
 
 /// Sends a body on; false: nobody takes it any more, or it broke off.
 async fn pump(body: &mut Reading, pipe: &Pipe) -> bool {
-    while let Some(frame) = body.frame().await {
+    loop {
+        let frame = tokio::select! {
+            frame = body.frame() => frame,
+            () = pipe.closed() => return false,
+        };
+        let Some(frame) = frame else { return true };
         let piece = match frame {
             Ok(frame) => frame.into_data().map_err(|_| ()),
             Err(error) => {
@@ -89,7 +94,6 @@ async fn pump(body: &mut Reading, pipe: &Pipe) -> bool {
             return false;
         }
     }
-    true
 }
 
 impl Files {
@@ -132,7 +136,9 @@ impl Files {
         matches!(answer, Ok(Ok(_)))
     }
 
-    /// `{id, series, isSeries, cmd}` or `{path}`. None: there is no such file.
+    /// `{id, series, isSeries, cmd}` or `{path}`, and `range` (`bytes=N-` or `bytes=N-M`) when the
+    /// provider is to start the file there: it may answer 206 or ignore it (200, the whole). None: there is
+    /// no such file.
     pub async fn file(
         &self,
         session: &Arc<Session>,
@@ -142,13 +148,14 @@ impl Files {
             return Err("switched off".into());
         }
         let said = |trouble: Trouble| format!("{trouble:?}");
+        let range = asked["range"].as_str().filter(|r| is_plain_range(r));
         let id = &asked["id"];
         if !is_truthy(&id.to_string()) {
             let path = asked["path"].as_str().unwrap_or_default();
             let Some(url) = session.address_of(path) else {
                 return Ok(None);
             };
-            let got = self.follow(session, &url).await?;
+            let got = self.follow(session, &url, range).await?;
             return self.whole(got, &url, false).await;
         }
         // As a download first, then as it is played.
@@ -175,7 +182,9 @@ impl Files {
             {
                 continue;
             }
-            let got = self.follow(session, &url).await?;
+            // A playlist has no byte positions.
+            let range = range.filter(|_| !url.contains(".m3u8"));
+            let got = self.follow(session, &url, range).await?;
             if is_first && !is_file(got.status) {
                 continue;
             }
@@ -192,7 +201,12 @@ impl Files {
 
     /// The answer at the end of the redirects. The portal's own files are asked for with the device's MAC
     /// and token in the address too, but not where a redirect names one.
-    async fn follow(&self, session: &Arc<Session>, url: &str) -> Result<Got, String> {
+    async fn follow(
+        &self,
+        session: &Arc<Session>,
+        url: &str,
+        range: Option<&str>,
+    ) -> Result<Got, String> {
         let access = session.for_files().await;
         let (all, device) = access.map_err(|trouble| format!("{trouble:?}"))?;
         let facts = session.facts();
@@ -206,10 +220,14 @@ impl Files {
                 url.set_query(Some(&format!("{before}{}", query(&device))));
             }
             session.count_file(is_own);
+            let mut headers = headers_for(&all, is_own);
+            if let Some(range) = range.and_then(|r| HeaderValue::from_str(r).ok()) {
+                headers.insert(header::RANGE, range);
+            }
             let ask = Ask {
                 method: Method::GET,
                 url: &url,
-                headers: headers_for(&all, is_own),
+                headers,
                 body: None,
                 reach: Reach::Relay {
                     home_network: session.may_reach_home(),
@@ -290,7 +308,7 @@ impl Files {
                 Lines::Segments(list) => break list,
                 Lines::Another(next) if left > 0 => {
                     left -= 1;
-                    got = self.follow(session, &next).await?;
+                    got = self.follow(session, &next, None).await?;
                     url = next;
                 }
                 Lines::Another(_) => return Err("playlists without end".into()),
@@ -301,7 +319,11 @@ impl Files {
         let (me, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             for segment in list {
-                let error = match me.follow(&session, &segment).await {
+                let step = tokio::select! {
+                    step = me.follow(&session, &segment, None) => step,
+                    () = pipe.closed() => return,
+                };
+                let error = match step {
                     Ok(mut got) if is_file(got.status) => {
                         if pump(&mut got.body, &pipe).await {
                             continue;
@@ -324,8 +346,22 @@ impl Files {
     }
 }
 
-fn is_file(status: StatusCode) -> bool {
+pub(crate) fn is_file(status: StatusCode) -> bool {
     matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT)
+}
+
+/// `bytes=N-` or `bytes=N-M`: the one kind of range that is passed on to a provider.
+pub(crate) fn is_plain_range(range: &str) -> bool {
+    let Some(span) = range.strip_prefix("bytes=") else {
+        return false;
+    };
+    let Some((from, to)) = span.split_once('-') else {
+        return false;
+    };
+    let is_number =
+        |t: &str| !t.is_empty() && t.len() <= 15 && t.bytes().all(|b| b.is_ascii_digit());
+    let ordered = || to.parse::<u64>().ok() >= from.parse::<u64>().ok();
+    is_number(from) && (to.is_empty() || (is_number(to) && ordered()))
 }
 
 /// Everything for the portal's own host; for another one what any player says.
@@ -348,7 +384,7 @@ fn headers_for(all: &[(&'static str, String)], is_own: bool) -> HeaderMap {
 }
 
 /// `url.split("?")[0].split(".").pop()`, when it can be the end of a file's name; else `mp4`.
-fn ending_of(url: &str) -> HeaderValue {
+pub(crate) fn ending_of(url: &str) -> HeaderValue {
     let path = url.split('?').next().unwrap_or_default();
     let ending = path.rsplit('.').next().unwrap_or_default();
     let is_one = (1..=4).contains(&ending.len());
@@ -358,7 +394,7 @@ fn ending_of(url: &str) -> HeaderValue {
 }
 
 #[derive(Debug, PartialEq)]
-enum Lines {
+pub(crate) enum Lines {
     Segments(Vec<String>),
     /// A choice of qualities: the first of them.
     Another(String),
@@ -367,7 +403,7 @@ enum Lines {
 
 /// shared.ts resolveHlsSegmentUrls. What the playlist's own address has after its `?` goes on to those
 /// that have nothing there: many file servers want it at each segment.
-fn lines_of(text: &str, url: &str) -> Lines {
+pub(crate) fn lines_of(text: &str, url: &str) -> Lines {
     let lines = text.split('\n').map(crate::settings::js_trim);
     let lines: Vec<&str> = lines
         .filter(|line| !line.is_empty() && !line.starts_with('#'))

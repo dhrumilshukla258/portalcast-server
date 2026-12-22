@@ -732,7 +732,7 @@ fn a_link_put_in_its_place_is_not_followed_out() {
     let film = inside.join("a/film.mkv");
     std::fs::write(&film, "film").unwrap();
     let here = place(&inside, "a/film.mkv");
-    assert!(matches!(here.open(|| {}), Opened::File(_, 4)));
+    assert!(matches!(here.open(|| {}), Opened::File(_, 4, _)));
     let swapped = here.open(|| {
         std::fs::remove_file(&film).unwrap();
         symlink(&secret, &film).unwrap();
@@ -744,7 +744,7 @@ fn a_link_put_in_its_place_is_not_followed_out() {
     // A link that stays inside is one of the owner's own.
     std::fs::write(inside.join("b.mkv"), "other").unwrap();
     symlink(inside.join("b.mkv"), &film).unwrap();
-    assert!(matches!(here.open(|| {}), Opened::File(_, 5)));
+    assert!(matches!(here.open(|| {}), Opened::File(_, 5, _)));
     // No ordinary file: never opened.
     assert!(matches!(place(&inside, "a").open(|| {}), Opened::Gone));
     std::fs::remove_file(&film).unwrap();

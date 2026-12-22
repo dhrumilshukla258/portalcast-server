@@ -49,7 +49,7 @@ use crate::subtitle_search::{
 };
 use crate::subtitle_text::{Id, clean_label, language_name};
 use crate::time::{now_ms, sequelize_date};
-use crate::title_clean::{Rules, RulesCache, exact};
+use crate::title_clean::{Rules, RulesCache};
 use crate::upstream::{self, Facts, Got, Upstream};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Limited};
@@ -432,6 +432,8 @@ fn entry_of(
     };
     match tokens.resolve(&token, ip, now_ms()) {
         Known::Entry(entry) => Ok((Some(entry), None)),
+        // Nobody else can know it then: none is playing (subtitles.ts says nothing of it).
+        Known::Unknown if tokens.nobody_else() => Ok((None, None)),
         Known::Unknown => Err("token"),
         refused => Ok((None, refusal(&refused, path, ip, agent))),
     }
@@ -912,9 +914,6 @@ impl Subtitles {
         }
         if !language.as_deref().is_none_or(is_language) {
             return bad("Invalid language");
-        }
-        if !exact(&title) {
-            return Err("non_ascii");
         }
         self.takes(ctx.facts)?;
         let words = ctx.stamp.title_words.as_ref().ok_or("no_stamp")?;

@@ -1108,7 +1108,7 @@ where
             }
             let id = format!("{}_{}", asked.kind_text(), asked.movie);
             let message = json!({
-                "id": id,
+                "id": &id,
                 "category": category,
                 "slot": profile.slot,
                 "titles": 0,
@@ -1116,7 +1116,10 @@ where
             let told = run
                 .node
                 .ask_node("/__front/title-gone", message, GONE_LIMIT);
-            let _ = told.await; // the next one to open it says so again
+            // The next one to open it says so again.
+            if let Err(why) = told.await {
+                crate::front::log(json!({ "event": "title_gone_not_told", "id": id, "why": why }));
+            }
         });
     }
 

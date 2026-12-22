@@ -14,6 +14,7 @@ mod admin_security;
 mod admin_settings;
 mod admin_titles;
 mod admin_users;
+mod alone;
 mod answer_version;
 mod auth;
 mod cards;
@@ -36,6 +37,7 @@ mod control;
 mod custom_art;
 mod discover_index;
 mod discover_route;
+mod downloads;
 mod enrich_fixups;
 mod enrich_run;
 mod enrich_sources;
@@ -107,6 +109,8 @@ mod sports_fetch;
 mod sports_leagues;
 mod sports_match;
 mod sports_skip;
+mod start_up;
+mod storage_steps;
 mod stream_failures;
 mod title_details;
 mod title_open;
@@ -125,12 +129,12 @@ use portalcast_base::{
     settings, sniff_image, time, title_clean, web_app,
 };
 use portalcast_media::{
-    image_cache, image_relay, jellyfin_relay, live, live_portal, local_files, local_images,
-    media_probe, subtitle_accounts, subtitle_choices, subtitle_search, subtitles,
+    image_cache, image_relay, jellyfin_relay, live, live_portal, local_files, local_hls,
+    local_images, media_probe, subtitle_accounts, subtitle_choices, subtitle_search, subtitles,
 };
 use portalcast_net::{
-    api, engine_polling, home_version, http_out, route_gate, security, stream_events, stream_relay,
-    stream_tokens, tmdb_http, upstream, viewer, watching,
+    api, engine_polling, hapi_bytes, home_version, http_out, route_gate, security, stream_events,
+    stream_relay, stream_tokens, tmdb_http, upstream, viewer, watching,
 };
 
 fn main() -> std::process::ExitCode {
@@ -141,6 +145,10 @@ fn main() -> std::process::ExitCode {
     // Node's way back from the IMDb index build is RUST_LEAVE=imdb; the program is started by the weekly job.
     if std::env::args().nth(1).as_deref() == Some("imdb-build") {
         return imdb_build::run();
+    }
+    // Without Node: what only the .env file says is this program's too, before anything reads it.
+    if let Some(code) = env_file::take() {
+        return code;
     }
     front::run()
 }

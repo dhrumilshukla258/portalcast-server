@@ -52,6 +52,7 @@ use flate2::write::DeflateEncoder;
 use http_body_util::BodyExt;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, StatusCode};
+use portalcast_base::disk::free_bytes;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
@@ -458,26 +459,6 @@ fn is_whole(built: Built, old: &Option<(u64, u64)>) -> Result<Built, String> {
         ));
     }
     Ok(built)
-}
-
-/// Free bytes where `dir` is (`df`); None where it cannot be read.
-fn free_bytes(dir: &Path) -> Option<u64> {
-    let out = Command::new("df")
-        .arg("-Pk")
-        .arg(dir)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8(out.stdout).ok()?;
-    let kb: u64 = text
-        .lines()
-        .nth(1)?
-        .split_whitespace()
-        .nth(3)?
-        .parse()
-        .ok()?;
-    kb.checked_mul(1024)
 }
 
 // ── the build ────────────────────────────────────────────────────────────────────

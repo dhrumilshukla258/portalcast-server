@@ -127,6 +127,21 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  // A profile whose links play directly, from this machine, and a link to one of its files (src/services/downloadTokens.ts).
+  if (req.url?.startsWith("/test/download?")) {
+    const [cmd, id] = ["cmd", "id"].map((name) => new URL(req.url, "http://x").searchParams.get(name));
+    const host = new URL(cmd);
+    const upstream = { base: host.origin, provider: { host: host.hostname, port: Number(host.port) }, guide: null, direct: true, slot: 0 };
+    const stamp = { iptv: "online", catalogVersion: "boot.7.0.0.1", homeVersion: "boot.7.0.0.1.3", isPortal: false, channelGroups: [], titleWords: null, channelLogos: {}, liveChannels: [], upstream };
+    const link = { id, resource: JSON.stringify({ id: "7", isSeries: false, cmd, title: "A film: 100%" }), userLabel: "U", createdAt: Date.now(), lastSeen: Date.now() };
+    control("POST", "/answers/stamp", stamp)
+      .then((stamped) => control("POST", "/tokens/put", { tokens: [link], seen: {} }).then((put) => [stamped, put]))
+      .then(([stamped, put]) => {
+        const out = JSON.stringify({ stamped: stamped.status, put: put.text ? JSON.parse(put.text) : null });
+        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+      });
+    return;
+  }
   // A setting the first set-up saved (src/infra/viewerSync.ts), and a mail Node asks for (src/auth/email.ts).
   if (req.url === "/__front/setting-saved") {
     let text = "";

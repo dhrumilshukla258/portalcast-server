@@ -997,3 +997,29 @@ compiled or run yet when this was written.
 kept is unknown, and an app that slept for a day sends its expired sign-in with each of its first requests: twenty of either
 banned a viewer outside the home for an hour. An unknown link is still recorded, a forged sign-in still counts
 (`route-gate.json`, 1,560 decisions; `security.rs` `old_stream_links_ban_nobody`).
+
+2026-12-22: Downloads and what My Library needs ffmpeg for are wired in and on (`RUST_LEAVE=downloads`, `local-hls`). Changed in the
+review before: the path a program gets is the one that was checked, not a second look at the name; a picture's name with `%d` is no
+pattern; a broken-off download ends the provider's connection at once, also while the provider is silent; keyframes are left to Node where
+nobody here may store them. Not compiled or run yet when this was written.
+
+2026-12-22: The server can start without Node (`PORTALCAST_ALONE=1`, off). `alone.rs` makes the answer stamp Node sent, answers
+what was said to Node, and gives 501 for the rest. The crate has the release's version now. Known to be missing: Home, Discover and the
+"All" lists while the setting `catalogSnapshot` is off (its default), and the OpenSubtitles key built into Node. Not compiled or run yet
+when this was written.
+
+2026-12-22: Since Rust asks the provider, a title that an open found gone was not hidden: the question to Node ended in the
+answers for live channels, as an error nobody saw. It stayed in the lists until the daily comparison; no progress
+was lost. Found by the titles' rehearsal. Only the two questions about live are answered there now, and one
+that does not reach Node is logged (`title_gone_not_told`). Not compiled or run yet when this was written.
+
+2026-12-22: Review of My Library's ffmpeg work, fixed and **`local-hls` now off by default** (`PORTALCAST_LOCAL_HLS=rust` turns it on; downloads stay on). Two slow viewers held both places of a kind until the app had taken a whole segment: a segment is now read whole into bounded memory (96 MB each, 192 MB all together), its place is free when ffmpeg ends, there are 4 places in all and one per link. A segment that failed, was empty or was cut went out as 200 with `max-age=3600`: only a whole one is answered now (else 500). `-format_whitelist` is on segments, keyframes, ass subtitles and pictures. The 8 MB limit also holds for ass/ssa. One limit for all ffmpeg and ffprobe of the program (`ffmpeg_slots.rs`, cores clamped to 2..6, viewers before background; media_probe.rs takes part). A resumed download asks the provider for the range (`bytes=N-`, `bytes=N-M`); a 416 or a part that starts elsewhere is asked for again whole. A download's body has a `Leash`: a stalled app lets the provider's connection go. Not compiled or run when this was written.
+
+2026-12-22: Rust answers a browser that asks first (OPTIONS under /api/), as hapi does but for a route that is not there, and cleans
+titles with "ſ" or the Kelvin sign for the subtitle search as Node does. An unknown stream link is refused here only without Node: with
+it, Node may hold links it has not handed over. Without Node the catalog's copy is always kept, and /api/health says uptime and provider to
+those signed in. Links to My Library's files needed nothing: they were Rust's already. Recorded from Node: `refusals.json`,
+`title-clean.json` (`odd`), one case of `subtitles.json`. Not compiled or run yet when this was written.
+
+2026-12-22: Second look at local-hls (still off by default). Stream conversions (hours long) no longer take the shared ffmpeg places: they keep their own limit, so a few cannot block segments, pictures and probes. A segment is held as the list of pieces ffmpeg gave (not a growing buffer that took twice what was counted) and goes out in those pieces; its memory is counted until the last one is taken. A segment over 96 MB or past the memory left is sent as it comes with its places held, and for no cache. Not compiled or run when this was written.
+

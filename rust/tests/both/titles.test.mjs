@@ -395,6 +395,8 @@ scenarios["the daily comparison hides a title, and it comes back"] = async (inst
   await stop();
   films.asked = [];
   p.shelves = { ...p.shelves, 13: whole };
+  // Nothing brings a title back within ten minutes of the comparison that hid it: as if they had passed.
+  install.sql((db) => db.prepare("UPDATE system_config SET value = ? WHERE key = ?").run(String(Date.now() - 60_000), `hidden_at:${id}`));
   await start("rust", films);
   await until("its return", () => isMatched(title(id), 29000));
   assertKept(install, id, 29000);

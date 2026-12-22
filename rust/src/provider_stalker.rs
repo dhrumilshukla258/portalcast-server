@@ -1973,7 +1973,7 @@ pub(crate) fn own_id(id: Param, slot: u64) -> Param {
 /// A link's address alone. Some portals put a player's name before it ("ffmpeg http://…"): taken for an
 /// address so, a film would be taken for a channel's command, and asked for again. "http://localhost/…" is
 /// no address but such a command. None: it is as it should be.
-fn address_alone(cmd: &str) -> Option<&str> {
+pub(crate) fn address_alone(cmd: &str) -> Option<&str> {
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let cmd = cmd.trim_start_matches(is_js_space);
     let player = &cmd[..cmd.find(|c| !is_word(c))?];

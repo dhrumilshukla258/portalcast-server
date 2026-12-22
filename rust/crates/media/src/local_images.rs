@@ -5,7 +5,7 @@
 //!
 //! `w` picks a smaller copy, which Node made with ffmpeg and keeps in the image cache under the signed
 //! address: one that is there is sent from here, without waking the library's disk. One that is not is
-//! made by Node, once (`scale`). Jellyfin scales its own.
+//! made by picture_sizes.rs, once (without it, by Node: `scale`). Jellyfin scales its own.
 //!
 //! A picture's length is not among the headers here, as in Node, which sends pictures in chunks; hyper
 //! adds it, for it knows how long the body is.
@@ -220,11 +220,12 @@ impl Library {
             return not_found().await;
         };
         let copies = ctx.config.image_cache.join("local");
-        // One that may be nowhere has no smaller copy either.
-        if let (Some(width), Some(_)) = (width, &place) {
-            // scaledArt's name for it.
-            let name = format!("{}.jpg", sha1(&format!("{address}.{signature}|{width}")));
-            let copy = Place::in_folder(&copies, &[&name[..2], &name]);
+        // One that may be nowhere has no smaller copy either. scaledArt's name for it.
+        let name = width
+            .zip(place.as_ref())
+            .map(|(width, _)| format!("{}.jpg", sha1(&format!("{address}.{signature}|{width}"))));
+        if let Some(name) = &name {
+            let copy = Place::in_folder(&copies, &[&name[..2], name.as_str()]);
             if let Some(copy) = self.open(copy, "a scaled picture").await {
                 return self.show(ctx, copy, "image/jpeg").await;
             }
@@ -233,8 +234,22 @@ impl Library {
             return not_found().await;
         };
         // While the cache's own disk hangs, a request would hang in Node: the whole picture then.
-        if width.is_some() && !self.is_silent(&copies) {
-            return Err("scale");
+        if let (Some(width), Some(name)) = (width, &name)
+            && !self.is_silent(&copies)
+        {
+            let Some(tools) = self.tools() else {
+                return Err("scale");
+            };
+            let made = tools
+                .sizes
+                .make(&open.path, &copies.join(&name[..2]).join(name), width)
+                .await;
+            if made {
+                let copy = Place::in_folder(&copies, &[&name[..2], name.as_str()]);
+                if let Some(copy) = self.open(copy, "a scaled picture").await {
+                    return self.show(ctx, copy, "image/jpeg").await;
+                }
+            }
         }
         self.show(ctx, open, kind).await
     }
