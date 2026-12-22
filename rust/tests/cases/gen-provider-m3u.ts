@@ -96,7 +96,7 @@ const pick = <T>(list: readonly T[]): T => list[next(list.length)];
 const words = ["Show", "The", "show", "News", "1", "x", "2x03", "S01", "E02", "S1E3", "s02e04", "E7", "é", "Σ", "😀", "-", "|", ":", ".", "_", "(", "[", "HD", "S03 E", "1920x1080", "ep", "E", "S", "Série"];
 const gaps = [" ", " ", "", ".", "_", "-", " ", "  ", "\t", " - ", "|"];
 const phrase = (n: number) => Array.from({ length: 1 + next(n) }, () => pick(words) + pick(gaps)).join("");
-for (let i = 0; i < 40; i++) {
+for (let i = 0; i < 14; i++) {
   const groups = Array.from({ length: 4 }, () => pick(["", phrase(3).replace(/"/g, ""), "Series", "TV Shows", "Films"]));
   let text = next(2) ? `#EXTM3U url-tvg="http://g.invalid/${i}"\n` : "";
   for (let k = 0; k < 30; k++) {

@@ -1382,6 +1382,52 @@ async fn no_sign_in_without_its_note() {
     assert!(world.portal.heard().is_empty());
 }
 
+/// As Node's addressAlone (test/stalker-sign-in.test.ts has the same).
+#[test]
+fn a_link_is_its_address_alone() {
+    for (cmd, want) in [
+        ("http://cdn.invalid/1.mkv?a=b c", None),
+        (
+            "ffmpeg http://cdn.invalid/1.mkv",
+            Some("http://cdn.invalid/1.mkv"),
+        ),
+        (
+            " ffrt3\thttps://cdn.invalid/1",
+            Some("https://cdn.invalid/1"),
+        ),
+        ("Auto HTTP://cdn.invalid/1", Some("HTTP://cdn.invalid/1")),
+        ("ffrt http://localhost/ch/71_", None),
+        (
+            "ffrt http://localhosts.invalid/1",
+            Some("http://localhosts.invalid/1"),
+        ),
+        ("ffmpeg /media/1.mpg", None),
+        ("/media/1.mpg", None),
+        ("two words http://cdn.invalid/1", None),
+        ("ffmpeg", None),
+        ("", None),
+    ] {
+        assert_eq!(address_alone(cmd), want, "{cmd}");
+    }
+    let given = |json: &str| with_address(json.into()).to_string();
+    assert_eq!(
+        given(r#"{"js":{"id":1,"cmd":"ffmpeg http://a.invalid/\"é","n":[1]},"text":"x"}"#),
+        r#"{"js":{"id":1,"cmd":"http://a.invalid/\"é","n":[1]},"text":"x"}"#
+    );
+    assert_eq!(
+        given(r#"{"cmd":"ffrt http://a.invalid/"}"#),
+        r#"{"cmd":"http://a.invalid/"}"#
+    );
+    for same in [
+        r#"{"js":[]}"#,
+        "null",
+        r#""ffmpeg http://a""#,
+        r#"{"js":{"cmd":5}}"#,
+    ] {
+        assert_eq!(given(same), same);
+    }
+}
+
 /// Only names go in the log.
 #[test]
 fn an_answers_values_are_not_logged() {

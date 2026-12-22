@@ -50,7 +50,9 @@ use crate::provider_counts::{Counts, category_of};
 use crate::provider_door::{self, Op, ProviderDoor};
 use crate::provider_downloads::{Device, address_in};
 use crate::provider_ids::{portal_id, scoped_answer};
-use crate::provider_json::{entries, is_list, is_truthy, member, members, plain_text};
+use crate::provider_json::{
+    entries, is_list, is_truthy, member, members, place_of, plain_text, quoted,
+};
 use crate::provider_pace::{Breaker, Clock, Knobs, KnobsNow, Later, Paces, Turns, Way, locked};
 use crate::provider_profile::{Kind, Memory, Profile, SignInNote, Stored, Unfinished};
 use crate::provider_wire::{Param, Trouble, Wire, WireAsk, codings, header_text, query};
@@ -1547,7 +1549,8 @@ impl Session {
                     self.count(question, true, None);
                     self.count_link(question, began, true);
                     self.answered(question, key, &json, again);
-                    return Ok(json);
+                    let is_link = question.link_kind().is_some();
+                    return Ok(if is_link { with_address(json) } else { json });
                 }
                 // Switched while it waited to go out again.
                 Err(Trouble::Switched) => return Err(Trouble::Switched),
@@ -1937,6 +1940,49 @@ pub(crate) fn own_id(id: Param, slot: u64) -> Param {
         Param::Text(id) => Param::Text(portal_id(&id, slot)),
         other => other,
     }
+}
+
+/// A link's address alone. Some portals put a player's name before it ("ffmpeg http://…"): taken for an
+/// address so, a film would be taken for a channel's command, and asked for again. "http://localhost/…" is
+/// no address but such a command. None: it is as it should be.
+fn address_alone(cmd: &str) -> Option<&str> {
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let cmd = cmd.trim_start_matches(is_js_space);
+    let player = &cmd[..cmd.find(|c| !is_word(c))?];
+    let rest = &cmd[player.len()..];
+    let link = rest.trim_start_matches(is_js_space);
+    let is_named = player.starts_with(|c: char| c.is_ascii_alphabetic()) && link.len() < rest.len();
+    let after = |text: &'_ str, start: &str| -> Option<usize> {
+        let head = text.get(..start.len())?;
+        head.eq_ignore_ascii_case(start).then_some(start.len())
+    };
+    let host = &link[after(link, "http://").or(after(link, "https://"))?..];
+    let is_command = after(host, "localhost").is_some_and(|end| !host[end..].starts_with(is_word));
+    (is_named && !is_command).then_some(link)
+}
+
+fn is_js_space(c: char) -> bool {
+    crate::settings::js_trim(c.encode_utf8(&mut [0; 4])).is_empty()
+}
+
+/// The same in a create_link's answer, for everybody who asks for links.
+fn with_address(json: Arc<str>) -> Arc<str> {
+    let mut json = json;
+    let js = place_of(&json, 0, "js").map(|js| js.start);
+    for at in [js, Some(0)].into_iter().flatten() {
+        let Some(cmd) = place_of(&json, at, "cmd") else {
+            continue;
+        };
+        let text = Some(&json[cmd.clone()]).filter(|cmd| cmd.starts_with('"'));
+        let Some(text) = text.and_then(plain_text) else {
+            continue;
+        };
+        if let Some(link) = address_alone(&text) {
+            let (before, after) = (&json[..cmd.start], &json[cmd.end..]);
+            json = format!("{before}{}{after}", quoted(link)).into();
+        }
+    }
+    json
 }
 
 /// A sign-in call's answer: an object. A page or nothing is none, and "Authorization failed." a refusal.

@@ -43,6 +43,8 @@ async function portal(name) {
   const film = { id: "501", name: `Film of ${name}`, cmd: "/media/501.mpg", category_id: "12", screenshot_uri: "", year: "2020", added: "2026-01-01 00:00:00" };
   const channel = { id: "71", name: `Channel of ${name}`, number: "1", cmd: "ffrt http://localhost/ch/71", logo: "", tv_genre_id: "1", censored: 0 };
   const now = Math.floor(Date.now() / 1000);
+  // With the name of a player before it, as some portals write a link.
+  // With a player's name before it, as some portals write a link.
   const link = (q) => ({ id: "1", cmd: q.type === "itv" ? `ffmpeg ${me.base}/live/71.m3u8?key=${me.asked.length}` : `ffmpeg ${me.base}/files/film.mp4?key=${me.asked.length}` });
   const answers = {
     get_profile: () => ({ id: "7", status: 1, blocked: "0", expire_billing_date: "January 1, 2030" }),
