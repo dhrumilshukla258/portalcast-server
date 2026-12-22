@@ -15,6 +15,8 @@
 
 import { sportsWanted } from "@/infra/sportsOnline";
 import { homeWanted } from "@/infra/homeOnline";
+import { trendingSent } from "@/content/homeThemes";
+import { chartsSent } from "@/content/homeCharts";
 import type { Server } from "@hapi/hapi";
 import { behindFrontDoor, isFrontToken } from "@/infra/frontDoor";
 import { addFrontCounts } from "@/content/viewers";
@@ -81,6 +83,22 @@ export function registerViewerSync(server: Server): void {
         return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
       }
       return { ok: await homeWanted((request.payload as any)?.countries) };
+    },
+  });
+  // Which online lists the front door makes Home from, when it fetches them (rust/src/front.rs
+  // tell_home_stamps): part of the Home version, which is written here.
+  server.route({
+    method: "POST",
+    path: "/__front/home-stamps",
+    handler: async (request, h) => {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      const { trending, charts } = (request.payload ?? {}) as any;
+      trendingSent(Number(trending) || 0);
+      chartsSent(String(charts));
+      await sendAnswerStampNow();
+      return { ok: true };
     },
   });
   server.route({

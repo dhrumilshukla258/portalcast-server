@@ -1,4 +1,3 @@
-#![allow(dead_code)] // wired by the lead
 //! The sports schedule, fetched here instead of in Node (src/content/sports.ts `parseLeague`,
 //! `fetchLeague`, `load`, `noteWanted`, `warmSports`, `refreshSports`; infra/sportsOnline.ts): one JSON
 //! file per league from sporting-events.org, parsed as Node parses them, handed to `Sports`
@@ -42,7 +41,7 @@ const KEEP_PAST_MS: i64 = DAY_MS;
 const KEEP_AHEAD_MS: i64 = 120 * DAY_MS;
 const IN_USE_MS: u64 = 3 * DAY_MS as u64;
 const FIRST_WAIT: Duration = Duration::from_secs(8);
-const FETCH_GAP: Duration = Duration::from_millis(500);
+pub const FETCH_GAP: Duration = Duration::from_millis(500);
 /// The skipped channels are read again after this long (sportsOnline.ts SKIPPED_MS).
 const SKIPPED_MS: u64 = 30_000;
 /// Sports the free schedule has no file for: their matches come from the TV guide only.
@@ -524,7 +523,8 @@ impl SportsFetch {
         }
     }
 
-    /// The setting `sportsLeagues` was saved.
+    /// The setting `sportsLeagues` was saved (`publish` sees that by itself, within a second).
+    #[cfg(test)]
     pub fn settings_changed(&self) {
         locked(&self.state).settings_changed = true;
     }

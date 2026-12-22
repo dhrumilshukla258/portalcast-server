@@ -107,6 +107,8 @@ struct State {
     /// The links streams are played through (stream_tokens.rs).
     tokens: Arc<crate::stream_tokens::StreamTokens>,
     calls: NodeCalls,
+    /// The online lists of Home and the leagues of Sports, when they are fetched here.
+    fetched: Option<Fetched>,
     /// Posters, logos and other pictures (image_relay.rs).
     images: Arc<crate::image_relay::Images>,
     /// Films, episodes and parts of streams (stream_relay.rs); None: left to Node.
@@ -249,10 +251,12 @@ async fn serve() -> ExitCode {
         provider: provider.clone(),
     };
     let jobs = start_jobs(&security, &stamps, &images, &calls);
+    let fetched = start_online(&security, &online, &sports);
     // What this start does itself; Node is told, and does the rest.
     let here = Here {
         live: live_connection.is_some(),
         jobs: jobs.is_some(),
+        online: fetched.is_some(),
     };
     let control = Arc::new(Control {
         security: security.clone(),
@@ -269,6 +273,7 @@ async fn serve() -> ExitCode {
         built_in_key: built_in_key.clone(),
         provider: provider.clone(),
         live_connection: live_connection.clone(),
+        online_lists: fetched.as_ref().map(|fetched| fetched.lists.clone()),
         jobs,
     });
     tokio::spawn(sockets.control.serve(control));
@@ -297,6 +302,9 @@ async fn serve() -> ExitCode {
     let counts = Arc::new(crate::left_to_node::Counts::default());
     count_hourly(counts.clone());
     tell_node(calls.clone(), &stamps);
+    if let Some(fetched) = &fetched {
+        tokio::spawn(tell_home_stamps(fetched.lists.clone(), calls.clone()));
+    }
     let writer =
         crate::viewer_writes::Writer::new(crate::db::database_path(), stamps.counters.clone());
     let events: Arc<crate::stream_events::StreamEvents> = Arc::default();
@@ -359,6 +367,7 @@ async fn serve() -> ExitCode {
         sports,
         tokens: tokens.clone(),
         calls,
+        fetched,
         images,
         live_portal: !left_to_node("portal-live"),
         live: (relays.is_some() && !left_to_node("live")).then(crate::live::Live::default),
@@ -462,6 +471,104 @@ async fn serve() -> ExitCode {
         }
     }
     code
+}
+
+/// What is fetched here for Home and Sports, in place of Node.
+#[derive(Clone)]
+struct Fetched {
+    lists: Arc<crate::online_lists::OnlineLists>,
+    sports: Arc<crate::sports_fetch::SportsFetch>,
+}
+
+/// Starts the fetches of Home's online lists and of Sports' leagues. None: both stay Node's
+/// (`RUST_LEAVE=online`, an outbound proxy or own certificates, or a time zone this cannot read: Home's day
+/// begins at the server's midnight, and both sides must mean the same one).
+fn start_online(
+    security: &Arc<Security>,
+    slot: &Arc<crate::home_facts::OnlineSlot>,
+    sports: &Arc<crate::sports::Sports>,
+) -> Option<Fetched> {
+    use crate::{online_lists, sports_fetch};
+    let left = left_to_node("online");
+    let zone = match crate::local_time::Zone::system() {
+        Ok(zone) => zone,
+        Err(why) if !left => {
+            log(serde_json::json!({ "event": "online_left_to_node", "why": why }));
+            return None;
+        }
+        Err(_) => return None,
+    };
+    let database = crate::db::database_path();
+    let clock: online_lists::Clock = Arc::new(crate::time::now_ms);
+    let upstream = online_lists::outbound();
+    let settings = security.clone();
+    let config = move || {
+        let settings = settings.settings();
+        let now_s = i64::try_from(crate::time::now_ms() / 1000).unwrap_or(0);
+        online_lists::Config {
+            tmdb_key: crate::tmdb_http::Key::new(settings.text("tmdbToken")),
+            chart_country: online_lists::chart_country_of(settings.text("chartCountry")),
+            tz_offset_min: i32::try_from(-zone.offset(now_s) / 60).unwrap_or(0),
+        }
+    };
+    let lists = online_lists::OnlineLists::new(
+        online_lists::Parts {
+            upstream: upstream.clone(),
+            slot: slot.clone(),
+            database: database.clone(),
+            config: Arc::new(config),
+            clock: clock.clone(),
+            keep: database
+                .parent()
+                .map(|folder| folder.join("online-lists.json")),
+        },
+        left,
+    )?;
+    let (settings, names, sports) = (security.clone(), security.clone(), sports.clone());
+    let skipped = crate::sports_skip::Skipped::new(database.clone());
+    let fetch = sports_fetch::SportsFetch::new(
+        sports_fetch::Parts {
+            upstream,
+            database,
+            leagues: Arc::new(move || settings.settings().list("sportsLeagues").to_vec()),
+            skip: Arc::new(move || {
+                let names = names.settings();
+                // It reads the database: not on a thread that others wait for.
+                tokio::task::block_in_place(|| skipped.ids(names.list("sportsExcludedChannels")))
+            }),
+            sink: Arc::new(move |leagues| sports.set(leagues)),
+            clock,
+            gap: sports_fetch::FETCH_GAP,
+        },
+        left,
+    )?;
+    lists.start();
+    fetch.start();
+    Some(Fetched {
+        lists,
+        sports: fetch,
+    })
+}
+
+/// Tells Node which online lists Home is made from: they are part of the Home version, which Node writes
+/// (src/content/home.ts). Home has them by then, so the version never moves before the rows do.
+async fn tell_home_stamps(lists: Arc<crate::online_lists::OnlineLists>, calls: NodeCalls) {
+    let mut told = None;
+    loop {
+        let now = (lists.trending_stamp(), lists.charts_stamp());
+        if told.as_ref() != Some(&now) {
+            let message = serde_json::json!({ "trending": now.0, "charts": now.1 });
+            let limit = Duration::from_secs(5);
+            if calls
+                .call("/__front/home-stamps", message, limit)
+                .await
+                .is_ok()
+            {
+                told = Some(now);
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
 }
 
 /// Starts the nightly jobs (jobs.rs). None: they stay Node's.
@@ -1604,14 +1711,20 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         if answered.is_none()
             && let Some(countries) = countries
         {
-            // Node fetches the lists Home misses; then once more.
-            let message = serde_json::json!({ "countries": countries });
-            let limit = Duration::from_secs(10);
-            let sent = state
-                .calls
-                .ask("/__front/home-wanted", message, limit)
-                .await;
-            if sent.is_ok_and(|a| a["ok"] == true) {
+            // The lists Home misses are fetched, here or by Node; then once more.
+            let is_ready = match &state.fetched {
+                Some(fetched) => fetched.lists.want(&countries).await,
+                None => {
+                    let message = serde_json::json!({ "countries": countries });
+                    let limit = Duration::from_secs(10);
+                    let sent = state
+                        .calls
+                        .ask("/__front/home-wanted", message, limit)
+                        .await;
+                    sent.is_ok_and(|a| a["ok"] == true)
+                }
+            };
+            if is_ready {
                 answered = answer().await;
             }
             if answered.is_none() {
@@ -2032,6 +2145,7 @@ async fn sports_answer(
     let stamp = state.stamps.get()?.for_viewer(Some(&user.to_string()));
     let (guides, catalog) = (state.guides.clone(), state.catalog.clone());
     let (sports, calls) = (state.sports.clone(), state.calls.clone());
+    let fetched = state.fetched.clone();
     let runtime = tokio::runtime::Handle::current();
     let (json, cache_control) = tokio::task::spawn_blocking(move || {
         let conn = catalog.open().ok()?;
@@ -2054,14 +2168,14 @@ async fn sports_answer(
             crate::guide::Current::Absent => None,
             crate::guide::Current::Left => return None,
         };
-        let answer = sports.answer(
-            days,
-            chosen.as_deref(),
-            guide.as_deref(),
-            &calls,
-            i64::try_from(now_ms).ok()?,
-        );
-        let outcome = runtime.block_on(answer)?;
+        let (chosen, guide) = (chosen.as_deref(), guide.as_deref());
+        let now_ms = i64::try_from(now_ms).ok()?;
+        let outcome = match &fetched {
+            Some(here) => {
+                runtime.block_on(sports.answer(days, chosen, guide, &here.sports, now_ms))
+            }
+            None => runtime.block_on(sports.answer(days, chosen, guide, &calls, now_ms)),
+        }?;
         Some((outcome.json, Some(outcome.cache_control)))
     })
     .await
@@ -2946,6 +3060,7 @@ async fn sockets() -> Result<Sockets, String> {
 struct Here {
     live: bool,
     jobs: bool,
+    online: bool,
 }
 
 fn start_node(
@@ -2965,6 +3080,8 @@ fn start_node(
         .env("PORTALCAST_LIVE", side(here.live))
         // Who runs the nightly jobs (src/services/jobsRust.ts).
         .env("PORTALCAST_JOBS", side(here.jobs))
+        // Who fetches the online lists of Home and Sports (src/content/onlineFromRust.ts).
+        .env("PORTALCAST_ONLINE", side(here.online))
         // The program Node may start for a catalog build (setting catalogBuild = rust).
         .envs(
             std::env::current_exe()

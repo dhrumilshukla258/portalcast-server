@@ -868,3 +868,10 @@ the list Admin shows (rust/tests/cases/jobs.json). Node learns at its start who 
 cannot make both run one; a nightly backup is skipped when a daily copy is less than six hours old, which
 covers the night of an update. Integrity repairs stay with Node, which owns the tables. `RUST_LEAVE=jobs`
 gives them back.
+
+Home's online lists and Sports' league files are fetched in Rust, recorded from Node (rust/tests/cases/
+online-lists.json). One side fetches: a Home that Node still makes (without the catalog snapshot, the default)
+asks Rust for the lists instead of fetching them too. The lists are kept over a restart, so the first Home
+after one no longer waits for TMDB. Node keeps writing the Home version and hears which lists it stands for
+only after Rust has them. The hourly "Fetch the sports schedule" is no longer a job in Admin: Rust does it.
+`RUST_LEAVE=online` gives both back.

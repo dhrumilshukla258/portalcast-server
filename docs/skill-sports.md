@@ -15,7 +15,7 @@ Only the server calls the source; nothing about the server or its users is sent 
 
 ## Server
 
-Rust answers `GET /api/v2/sports` and `/api/v2/sports/leagues` (`rust/src/sports.rs`, `sports_match.rs`, `sports_leagues.rs`); Node fetches and parses the league files and sends them to Rust (`POST /sports/leagues`, `src/infra/sportsOnline.ts`). Rust tells Node which leagues are wanted. The matching code exists on both sides: change both together (`rust/tests/cases/sports.json` is recorded from Node).
+Rust answers `GET /api/v2/sports` and `/api/v2/sports/leagues` (`rust/src/sports.rs`, `sports_match.rs`, `sports_leagues.rs`); Rust fetches and parses the league files too (`rust/src/sports_fetch.rs`: 15 s after the start, then hourly while Sports is in use, and when a league is asked for that it has not). With `RUST_LEAVE=online`, an outbound proxy, own certificates or a time zone Rust cannot read, Node does and sends them (`POST /sports/leagues`, `src/infra/sportsOnline.ts`), and Rust tells it which leagues are wanted. The parsing exists on both sides: change both together (`rust/tests/cases/gen-online-lists.ts`). The matching code exists on both sides: change both together (`rust/tests/cases/sports.json` is recorded from Node).
 
 - `src/content/sports.ts` (route: `src/routes/sports.ts`): fetch, parse (defensive: sizes and lengths capped, links only to the
   source site), keep games from a day ago to 120 days ahead in memory (no database table).

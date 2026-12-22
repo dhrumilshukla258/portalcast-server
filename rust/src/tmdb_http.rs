@@ -1,4 +1,3 @@
-#![allow(dead_code)] // wired by the lead
 //! What Home's online lists ask of TMDB, as content/tmdb.ts asks it (`tmdbGet`, `fetchTrendingIds`,
 //! `idsOf`, `fetchNowPlayingIds`, `fetchOnTheAirIds`, `fetchRegionProviders`,
 //! `fetchPopularOnProviderIds`), and the plain GET the three online sources share (this one,

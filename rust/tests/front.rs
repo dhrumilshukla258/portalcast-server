@@ -45,6 +45,11 @@ fn start() -> Front {
 }
 
 fn start_with(env: &[(&str, &str)]) -> Front {
+    start_prepared(env, |_| Stdio::inherit())
+}
+
+/// `prepare` is given the data folder before the start, and says where the log goes.
+fn start_prepared(env: &[(&str, &str)], prepare: impl FnOnce(&std::path::Path) -> Stdio) -> Front {
     let port = free_port();
     let entry = concat!(env!("CARGO_MANIFEST_DIR"), "/rust/tests/fake-node.mjs");
     // In memory where there is such a place: every server makes a database of its own.
@@ -56,6 +61,7 @@ fn start_with(env: &[(&str, &str)]) -> Front {
     };
     let data = folder.join(format!("pc-front-data-{port}"));
     std::fs::create_dir_all(&data).expect("test data folder");
+    let log = prepare(&data);
     let child = Command::new(env!("CARGO_BIN_EXE_portalcast"))
         .env("PORT", port.to_string())
         .env(
@@ -75,7 +81,7 @@ fn start_with(env: &[(&str, &str)]) -> Front {
         .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
+        .stderr(log)
         .spawn()
         .expect("start the front door");
     let front = Front { child, port, data };
@@ -468,6 +474,84 @@ fn node_asks_for_the_nightly_backup_and_gets_a_checked_copy() {
         "{summary}"
     );
     assert!(folder.join("portalcast-2026-12-04.db").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_online_lists_are_fetched_here_and_node_hears_which() {
+    // As the last run kept them: current ones, so nothing is asked of anyone.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let at = u64::try_from(now.as_millis()).unwrap() - 60_000;
+    let chart = serde_json::json!({ "key": "netflix:US", "title": "T", "tmdb": [], "names": [["movie", "N"]] });
+    let kept = serde_json::json!({
+        "tzOffsetMin": 0,
+        "chartCountry": "US",
+        "trending": { "at": at, "value": { "movie": [1, 2], "series": [3] } },
+        "netflix": { "at": at, "lists": { "US": chart } },
+        "countries": {},
+        "onAir": null,
+    });
+    let front = start_prepared(&[("TZ", "UTC")], |data| {
+        std::fs::write(data.join("online-lists.json"), kept.to_string()).unwrap();
+        Stdio::inherit()
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let told = loop {
+        let told = json_body(&exchange(front.port, "GET /test/online HTTP/1.1\r\n", ""));
+        if told["stamps"].is_object() {
+            break told;
+        }
+        assert!(Instant::now() < deadline, "{told}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(told["online"], "rust");
+    assert_eq!(told["stamps"]["trending"], at.to_string());
+    let charts = told["stamps"]["charts"].as_str().unwrap();
+    assert!(charts.starts_with(&at.to_string()), "{charts}");
+}
+
+#[test]
+fn the_online_lists_can_be_left_to_node() {
+    let front = start_with(&[("RUST_LEAVE", "online")]);
+    let told = json_body(&exchange(front.port, "GET /test/online HTTP/1.1\r\n", ""));
+    assert_eq!(told["online"], "node");
+    let want = jobs_call(&front, "POST", "/home/want", r#"{"countries":["US"]}"#);
+    assert_eq!(want["status"], 404);
+}
+
+#[cfg(unix)]
+#[test]
+fn everything_on_starts_without_a_line_about_a_failure() {
+    let front = start_prepared(&[("TZ", "UTC"), ("PORTALCAST_PROVIDER", "rust")], |data| {
+        std::fs::File::create(data.join("front.log"))
+            .unwrap()
+            .into()
+    });
+    for path in ["/test/online", "/api/v2/movies"] {
+        exchange(front.port, &format!("GET {path} HTTP/1.1\r\n"), "");
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    let log = std::fs::read_to_string(front.data.join("front.log")).unwrap();
+    assert!(log.contains("front_listening"), "{log}");
+    for line in log.lines() {
+        // Every line is an event; a panic is none.
+        let event: serde_json::Value =
+            serde_json::from_str(line).unwrap_or_else(|_| panic!("{line}"));
+        let name = event["event"].as_str().unwrap_or("");
+        let is_bad = [
+            "_failed",
+            "_unavailable",
+            "_unreadable",
+            "_unusable",
+            "_left_to_node",
+            "_not_told",
+        ]
+        .iter()
+        .any(|end| name.ends_with(end));
+        assert!(!is_bad && event.get("error").is_none(), "{line}");
+    }
 }
 
 /// One of Node's calls about the jobs: who has them, the status and the answer.

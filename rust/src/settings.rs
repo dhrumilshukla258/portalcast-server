@@ -62,7 +62,7 @@ const fn flag(key: &'static str, default: bool) -> Def {
     }
 }
 
-fn defs() -> [Def; 37] {
+fn defs() -> [Def; 41] {
     [
         Def {
             key: "trustedProxies",
@@ -146,6 +146,42 @@ fn defs() -> [Def; 37] {
             env: Some("ADMIN_EMAILS"),
             kind: Kind::List,
             default: Value::List(Vec::new()),
+            env_wins: false,
+        },
+        text("tmdbToken", Some("TMDB_API_READ_TOKEN")),
+        Def {
+            key: "chartCountry",
+            env: Some("CHART_COUNTRY"),
+            kind: Kind::Text,
+            default: Value::Text("US".into()),
+            env_wins: false,
+        },
+        Def {
+            key: "sportsExcludedChannels",
+            env: None,
+            kind: Kind::List,
+            default: Value::List(Vec::new()),
+            env_wins: false,
+        },
+        Def {
+            key: "sportsLeagues",
+            env: None,
+            kind: Kind::List,
+            default: Value::List(
+                [
+                    "cricket",
+                    "ipl",
+                    "tennis",
+                    "premier-league",
+                    "champions-league",
+                    "la-liga",
+                    "formula-1",
+                    "nba",
+                    "nfl",
+                ]
+                .map(String::from)
+                .to_vec(),
+            ),
             env_wins: false,
         },
         // Read once, at start (live_connection.rs).

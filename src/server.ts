@@ -30,6 +30,7 @@ import { behindFrontDoor, followFrontDoorLog, frontDoorCall, frontDoorGate, regi
 import { startAnswerStamp } from "./infra/answerStamp";
 import { startHomeOnline } from "./infra/homeOnline";
 import { startSportsOnline } from "./infra/sportsOnline";
+import { onlineFromRust } from "./content/onlineFromRust";
 import { sendBuiltInKeys } from "./infra/frontKeys";
 import { registerStreamTokens } from "./infra/streamTokenOwner";
 import { registerLiveCalls } from "./infra/liveCalls";
@@ -146,7 +147,7 @@ const init = async () => {
     run: async () => { const r = await tidyPeople(); markPeopleChanged(); return r; },
   });
   registerJob({ name: "people-gender", label: "Fill in people's gender from TMDB (Cast tab)", everyMs: 10 * 60 * 1000, run: fillPeopleGenders });
-  registerJob({ name: "sports", label: "Fetch the sports schedule", everyMs: 60 * 60 * 1000, run: refreshSports });
+  if (!onlineFromRust) registerJob({ name: "sports", label: "Fetch the sports schedule", everyMs: 60 * 60 * 1000, run: refreshSports });
   registerJob({ name: "provider-dates", label: "Read the provider's dates (Just added, New episodes)", everyMs: 6 * 60 * 60 * 1000, run: fillProviderDates });
   // Each watched series at most once a day (content/episodeWatch.ts); a run every 6 h picks up
   // what a restart or a busy portal left.
@@ -432,8 +433,10 @@ const init = async () => {
   if (behindFrontDoor) followFrontDoorLog((line) => logger.info(line));
   // What every /api answer carries, for the answers the front door makes itself.
   startAnswerStamp();
-  startHomeOnline();
-  startSportsOnline();
+  if (!onlineFromRust) {
+    startHomeOnline();
+    startSportsOnline();
+  }
   sendBuiltInKeys();
   startJobs();
   startPortalHealth();
@@ -465,7 +468,7 @@ const init = async () => {
   }, 20_000).unref?.();
   // Sports (content/sports.ts): the schedule of every league anyone chose and this hour's guide
   // matches, before anyone opens Sports (its first open after a restart waited up to 8 s).
-  setTimeout(() => {
+  if (!onlineFromRust) setTimeout(() => {
     (async () => {
       const { User } = await import("./models/User");
       const users = await User.findAll({ attributes: ["preferences"] });

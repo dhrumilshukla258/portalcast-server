@@ -40,6 +40,7 @@ import { allViewerRows, recentProgress, isWatched, progressType, contentIdsOf, v
 import { titleFacts, dropTitleFacts, onlineTrending, trendingStamp, justAdded, newEpisodes, trendingRanks, dailyThemes, dayNumber, nameKey, shuffled } from "@/content/homeThemes";
 import { onProviderDatesChanged } from "@/content/providerDates";
 import { chartsFor, chartsStamp, viewerCountries, type ChartList } from "@/content/homeCharts";
+import { askOnline, onlineFromRust } from "@/content/onlineFromRust";
 
 export type HomeType = "all" | "movie" | "series";
 export interface HomeRow { key: string; kind: "because" | "picks" | "person" | "popular" | "trending" | "toprated" | "new" | "theme" | "chart" | "episodes"; title: string; ids: string[] }
@@ -298,10 +299,11 @@ export async function buildHomeRows(userId: number, profileId: number, type: Hom
   // Online data, used by Top picks below and by the chart rows after (content/homeThemes.ts,
   // content/homeCharts.ts).
   const facts = await titleFacts(idx, catalogGen);
-  const online = await onlineTrending().catch(() => null);
+  const countries = viewerCountries([...langW.entries()].map(([l, w]) => ({ code: idx.langs[l] ?? "", weight: w })));
+  const fromRust = onlineFromRust ? await askOnline(countries) : null;
+  const online = fromRust ? fromRust.trending : await onlineTrending().catch(() => null);
   // Charts keep watched titles (a chart); hidden and Not interested ones go.
   const chartOk = (r: number) => (want === 0 || idx.type[r] === want) && !hidden.has(idx.ids[r]) && !mine.has(idx.ids[r]);
-  const countries = viewerCountries([...langW.entries()].map(([l, w]) => ({ code: idx.langs[l] ?? "", weight: w })));
   const resolve = (c: ChartList) => {
     const out: number[] = [];
     const seen = new Set<number>();
@@ -310,7 +312,7 @@ export async function buildHomeRows(userId: number, profileId: number, type: Hom
     for (const n of c.names ?? []) add(facts.byName.get(`${n.kind}|${nameKey(n.name)}`));
     return out;
   };
-  const countryCharts = chartsFor(countries);
+  const countryCharts = fromRust ? fromRust.charts : chartsFor(countries);
   // Popular right now, 0..1 per title (1 = the top of a list): TMDB's trending and the viewer's
   // countries' charts (owner, 2026-10-23: the online stats in the personal rows too).
   const popularity = new Map<number, number>();

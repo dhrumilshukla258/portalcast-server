@@ -105,6 +105,7 @@ mod sports;
 mod sports_fetch;
 mod sports_leagues;
 mod sports_match;
+mod sports_skip;
 mod stream_events;
 mod stream_playlist;
 mod stream_relay;

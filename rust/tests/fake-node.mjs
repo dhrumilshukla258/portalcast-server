@@ -63,6 +63,21 @@ const server = http.createServer((req, res) => {
       });
     return;
   }
+  // Which online lists Home is made from (src/infra/viewerSync.ts), and who fetches them.
+  if (req.url === "/__front/home-stamps") {
+    let text = "";
+    req.on("data", (c) => (text += c));
+    req.on("end", () => {
+      homeStamps = JSON.parse(text);
+      res.writeHead(200, { "content-type": "application/json", "content-length": 11 }).end('{"ok":true}');
+    });
+    return;
+  }
+  if (req.url === "/test/online") {
+    const out = JSON.stringify({ online: process.env.PORTALCAST_ONLINE, stamps: homeStamps });
+    res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    return;
+  }
   // The nightly jobs (src/services/jobsRust.ts): one call to the control socket, and what it said.
   if (req.url?.startsWith("/test/jobs?")) {
     const asked = new URL(req.url, "http://x").searchParams;
@@ -145,6 +160,8 @@ const server = http.createServer((req, res) => {
     res.end(out);
   });
 });
+
+let homeStamps = null;
 
 // The front door's access log, followed as src/infra/frontDoor.ts follows it.
 const accessLines = [];

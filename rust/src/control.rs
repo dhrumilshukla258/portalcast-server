@@ -25,6 +25,7 @@
 //!   POST /live/push         {room, event, data} or a list of them: for the apps' live connection (live_connection.rs) -> 204
 //!   GET  /live/devices      -> {devices, logging, portalMetrics}
 //!   (these two: 404 when Node holds the live connection itself)
+//!   POST /home/want         {countries}: a Home Node makes needs the online lists (online_lists.rs) -> the message of /home/online; 404 when Node fetches them
 //!   /jobs/hello, /jobs/list, /jobs/turn, /jobs/done, /jobs/run   the nightly jobs and the one queue (jobs.rs)
 
 use crate::access_log::AccessLog;
@@ -67,6 +68,8 @@ pub struct Control {
     pub provider: Option<Arc<crate::provider_side::Side>>,
     /// The apps' live connection, when it is held here.
     pub live_connection: Option<Arc<crate::live_connection::LiveConnection>>,
+    /// The online lists of Home, when they are fetched here.
+    pub online_lists: Option<Arc<crate::online_lists::OnlineLists>>,
     /// The nightly jobs, when they run here.
     pub jobs: Option<Arc<crate::jobs::Jobs>>,
 }
@@ -288,6 +291,22 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
             };
             control.online.set(online);
             status(StatusCode::NO_CONTENT)
+        }
+        (Method::POST, "/home/want") => {
+            let Some(lists) = &control.online_lists else {
+                return status(StatusCode::NOT_FOUND);
+            };
+            let Some(message) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            let countries = message["countries"].as_array();
+            let countries: Vec<String> = countries
+                .into_iter()
+                .flatten()
+                .filter_map(|country| country.as_str().map(String::from))
+                .collect();
+            lists.want(&countries).await;
+            json(&lists.message_now())
         }
         (Method::POST, "/accounts/forget") => {
             let Some(id) = read_json(request)

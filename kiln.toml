@@ -58,7 +58,7 @@ toolchains = ["rust", "node", "sqlite3-napi6"]
 path = ["${toolchain.node}/bin"]
 rustc_cache = true
 build = "cargo build --locked"
-test.host = ["npm run build", "node --test rust/tests/both/two-processes.test.mjs"]
+test.host = ["npm run build", "node --test rust/tests/both/two-processes.test.mjs rust/tests/both/clean-start.test.mjs"]
 [platform.both.install]
 run = [
   "npm ci --offline --ignore-scripts",

@@ -1,4 +1,3 @@
-#![allow(dead_code)] // wired by the lead
 //! The online lists Home uses, fetched here instead of in Node (src/content/homeCharts.ts,
 //! homeThemes.ts `onlineTrending`, infra/homeOnline.ts): TMDB's trending, each wanted country's
 //! cinema and streaming-service lists, the on-air list, and Netflix's Top 10 file. They go to
@@ -356,12 +355,15 @@ struct Trending {
     running: Option<u64>,
 }
 
+/// One country's charts, once they were asked for.
+type CountryCharts = Source<Option<Arc<Vec<Chart>>>>;
+
 #[derive(Default)]
 struct State {
     trending: Trending,
     netflix: Source<Option<Arc<Netflix>>>,
     /// In the order they were first asked.
-    countries: Vec<(String, Source<Option<Arc<Vec<Chart>>>>)>,
+    countries: Vec<(String, CountryCharts)>,
     on_air: Source<Option<Arc<Chart>>>,
     /// When a Home last asked for each country.
     asked: HashMap<String, u64>,
@@ -1338,6 +1340,9 @@ mod tests {
         assert_eq!(country_name("123"), None);
     }
 
+    /// Each country with its titles: kind and name.
+    type Named = Vec<(String, Vec<(String, String)>)>;
+
     #[test]
     fn netflix_files_read_as_node_reads_them() {
         let all = cases();
@@ -1372,7 +1377,7 @@ mod tests {
                     })
                     .collect::<Vec<_>>()
             });
-            let got: Option<Vec<(String, Vec<(String, String)>)>> = got.map(|g| {
+            let got: Option<Named> = got.map(|g| {
                 g.into_iter()
                     .map(|(c, chart)| {
                         (
