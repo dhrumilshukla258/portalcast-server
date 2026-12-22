@@ -667,13 +667,7 @@ mod tests {
             iptv: "offline".into(),
             catalog_version: Some("a.1".into()),
             home_version: Some("a.1.2".into()),
-            viewers: None,
-            is_portal: None,
-            channel_groups: None,
-            title_words: None,
-            channel_logos: None,
-            live_channels: None,
-            home_parts: None,
+            ..Stamp::default()
         };
         let got = answer(&asked, Some(&stamp), StatusCode::UNAUTHORIZED, error("x"));
         let h = got.headers();

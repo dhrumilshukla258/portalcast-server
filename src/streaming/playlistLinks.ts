@@ -47,8 +47,8 @@ export function relayLink(
   kind: LinkKind,
   { userLabel, referer, meta, live = false, ip }: { userLabel: string; referer?: string; meta?: StreamTokenMeta; live?: boolean; ip?: string },
 ): string {
-  const part = kind === "key" || kind === "file" ? kind : live ? (kind === "playlist" ? "playlist" : "file") : undefined;
-  const own = part ? { ...meta, part, brief: live } : meta;
+  const part: StreamTokenMeta["part"] = kind === "key" || kind === "file" ? kind : live ? (kind === "playlist" ? "playlist" : "file") : undefined;
+  const own: StreamTokenMeta | undefined = part ? { ...meta, part, brief: live } : meta;
   const token = live ? mintOrReuseStreamToken(address, userLabel, referer, own, ip) : mintStreamToken(address, userLabel, referer, own);
   return `${kind === "playlist" ? "/api/proxy" : "/api/proxy/stream"}?t=${token}`;
 }
