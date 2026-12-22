@@ -330,8 +330,39 @@ fn texts(list: Option<&Value>) -> Vec<String> {
     list.filter_map(|v| v.as_str().map(String::from)).collect()
 }
 
+/// viewers.ts isSeriesMeta.
+fn is_series(meta: &Value) -> bool {
+    meta.get("type").and_then(Value::as_str) == Some("series")
+        || meta.get("is_series").and_then(Value::as_f64) == Some(1.0)
+}
+
+/// viewers.ts idText: an id in a meta is text or a whole number.
+fn id_text(id: Option<&Value>) -> Option<String> {
+    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+    match id? {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => n
+            .as_f64()
+            .filter(|n| n.fract() == 0.0 && n.abs() <= MAX_SAFE_INTEGER)
+            .map(|n| (n as i64).to_string()),
+        _ => None,
+    }
+}
+
+/// viewers.ts isHandOver: how older web apps finished an episode. Its own row (`itemId`) says
+/// "play the next one" (`playbackFileId`), not started.
+fn is_hand_over(row: &ProgressRow, meta: &Value) -> bool {
+    let next = id_text(meta.get("playbackFileId"));
+    let own = Some(row.media_id.as_str());
+    is_series(meta)
+        && row.progress.unwrap_or(0.0) <= 2.0
+        && id_text(meta.get("itemId")).as_deref() == own
+        && next.is_some()
+        && next.as_deref() != own
+}
+
 /// viewers.ts keepMarks: a "watched" mark outlives a save from an app that does not know of it. A
-/// row that was completed, or said `watched`, says so while it is in progress again, and the
+/// row that was completed (also the older web apps' way), or said `watched`, says so while it is in progress again, and the
 /// episodes a show's row names in `alsoWatched` stay. Only removing the row takes them away.
 fn keep_marks(before: &ProgressRow, completed: bool, meta: String) -> Option<String> {
     if !meta.starts_with('{') {
@@ -347,9 +378,12 @@ fn keep_marks(before: &ProgressRow, completed: bool, meta: String) -> Option<Str
         .meta
         .as_deref()
         .and_then(|m| serde_json::from_str(m).ok());
-    let had = |key: &str| had.as_ref().and_then(|m| m.get(key));
-    let watched = !completed && (before.completed || had("watched") == Some(&Value::Bool(true)));
-    let mut also = texts(had("alsoWatched"));
+    let had = had.unwrap_or(Value::Null);
+    let watched = !completed
+        && (before.completed
+            || had.get("watched") == Some(&Value::Bool(true))
+            || is_hand_over(before, &had));
+    let mut also = texts(had.get("alsoWatched"));
     if !watched && also.is_empty() {
         return Some(meta);
     }
@@ -492,10 +526,23 @@ fn mark_watched(conn: &Connection, who: &Who, id: &str, written: &mut Written) -
     save_row(conn, who, &marker(id), 0.0, true, Some(meta), written)
 }
 
+/// viewers.ts isOfShow: a row of one of the show's episodes, from an app that did not store
+/// `catalogId`. Never by title: two shows can have the same one.
+fn is_of_show(row: &ProgressRow, id: &str) -> bool {
+    let Some(show) = id.strip_prefix("series_") else {
+        return false;
+    };
+    let meta: Option<Value> = row
+        .meta
+        .as_deref()
+        .and_then(|m| serde_json::from_str(m).ok());
+    meta.is_some_and(|m| is_series(&m) && id_text(m.get("mediaId")).as_deref() == Some(show))
+}
+
 fn mark_not_watched(conn: &Connection, who: &Who, id: &str, written: &mut Written) -> Option<()> {
     delete_row(conn, who, &marker(id), written)?;
     for row in recent_progress(conn, who.user, who.profile, usize::MAX)? {
-        if row.content_ids()?.iter().any(|x| x == id) {
+        if row.content_ids()?.iter().any(|x| x == id) || is_of_show(&row, id) {
             delete_known(conn, who, &row.media_id, Some(&row), written)?;
         }
     }

@@ -12,7 +12,7 @@ import axios from "axios";
 import { subtitleKeysFor, forgetSubtitleKeys } from "@/content/subtitleKeys";
 import { logger } from "@/infra/logger";
 import { User } from "../../models/User";
-import { progressRows, saveProgress, deleteProgress, contentIdsOf } from "@/content/viewers";
+import { progressRows, saveProgress, deleteProgress, contentIdsOf, isOfShow } from "@/content/viewers";
 import { setNotInterested, hiddenFor } from "@/content/notInterested";
 import { CONTENT_ID } from "@/content/myList";
 import { titleRows } from "@/content/catalog/cards";
@@ -91,7 +91,7 @@ export const userRoutes: ServerRoute[] = [
       const profileId = await getActiveProfileId();
       await deleteProgress(user.userId, profileId, watchedMarker(id));
       for (const r of await progressRows(user.userId, profileId)) {
-        if (contentIdsOf(r).includes(id)) await deleteProgress(user.userId, profileId, String(r.mediaId));
+        if (contentIdsOf(r).includes(id) || isOfShow(r, id)) await deleteProgress(user.userId, profileId, String(r.mediaId));
       }
       return { success: true };
     },

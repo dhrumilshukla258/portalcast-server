@@ -210,16 +210,34 @@ function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
 const MAX_ALSO_WATCHED = 2000;
 const texts = (list: unknown): string[] => (Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []);
 
+const isSeriesMeta = (meta: any): boolean => meta?.type === "series" || meta?.is_series === 1;
+/** An id in a meta is text or a whole number. */
+const idText = (id: unknown): string | null => ((typeof id === "string" && id !== "") || Number.isSafeInteger(id) ? String(id) : null);
+
+/** How older web apps finished an episode: its own row (`itemId`) says "play the next one"
+ *  (`playbackFileId`), not started. */
+function isHandOver(row: ProgressRow, meta: any): boolean {
+  const next = idText(meta?.playbackFileId);
+  return isSeriesMeta(meta) && (Number(row.progress) || 0) <= 2 && idText(meta.itemId) === row.mediaId && next !== null && next !== row.mediaId;
+}
+
+/** A row of one of the show's episodes, from an app that did not store `catalogId`. Never by
+ *  title: two shows can have the same one. */
+export function isOfShow(row: ProgressRow, contentId: string): boolean {
+  const meta = metaOf(row);
+  return contentId.startsWith("series_") && isSeriesMeta(meta) && idText(meta.mediaId) === contentId.slice("series_".length);
+}
+
 /**
  * A "watched" mark outlives a save from an app that does not know of it: a row that was completed,
- * or said `watched`, says so while it is in progress again, and the episodes a show's row names in
+ * (also the older web apps' way) or said `watched`, says so while it is in progress again, and the episodes a show's row names in
  * `alsoWatched` stay. Only removing the row takes them away. (Rust: viewer_writes.rs keep_marks.)
  */
 function keepMarks(before: ProgressRow | undefined, completed: boolean, meta: any): any {
   if (!before || !meta || typeof meta !== "object" || Array.isArray(meta)) return meta;
   const had = metaOf(before);
   const kept = { ...meta };
-  if (!completed && (before.completed || had?.watched === true)) kept.watched = true;
+  if (!completed && (before.completed || had?.watched === true || isHandOver(before, had))) kept.watched = true;
   const also = texts(had?.alsoWatched);
   if (also.length) kept.alsoWatched = [...new Set([...also, ...texts(meta.alsoWatched)])].slice(0, MAX_ALSO_WATCHED);
   return kept;

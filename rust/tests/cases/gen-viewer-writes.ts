@@ -253,6 +253,27 @@ const CASES: Case[] = [
   save("kept: finished, then the title marked not watched", row({ mediaId: "k1", completed: true })),
   unmark("a finished title", "movie_50"),
   save("kept: nothing after not watched", row({ mediaId: "k1" })),
+  // Older web apps finished an episode by writing "play the next one" into its own row.
+  ...([
+    ["text ids", "h1", { itemId: "h1", playbackFileId: "h2", type: "series", mediaId: "h2" }, 0],
+    ["number ids", "71", { itemId: 71, playbackFileId: 72, is_series: 1 }, 2],
+    ["further on", "h3", { itemId: "h3", playbackFileId: "h4", type: "series" }, 2.5],
+    ["the next one's own row", "h5", { itemId: "h1", playbackFileId: "h5", type: "series" }, 0],
+    ["the same file", "h6", { itemId: "h6", playbackFileId: "h6", type: "series" }, 0],
+    ["no next one", "h7", { itemId: "h7", playbackFileId: "", type: "series" }, 0],
+    ["a movie", "h8", { itemId: "h8", playbackFileId: "h9", type: "movie" }, 0],
+    ["a number that is not whole", "7.5", { itemId: 7.5, playbackFileId: 8, type: "series" }, 0],
+  ] as [string, string, object, number][]).flatMap(([name, mediaId, meta, progress]) => [
+    save(`handed over: ${name}`, { mediaId, progress, completed: false, meta }),
+    save(`handed over: ${name}, watched again`, { mediaId, progress: 60, completed: false, meta: { type: "series" } }),
+  ]),
+  // Rows of a show's episodes that name only the show.
+  save("of a show: finished", { mediaId: "f1", progress: 60, completed: true, meta: { mediaId: "300", itemId: "f1", type: "series", title: "Twin" } }),
+  save("of a show: a number", { mediaId: "f2", progress: 60, completed: false, meta: { mediaId: 300, is_series: 1, title: "Twin" } }),
+  save("of a show: another with its title", { mediaId: "f3", progress: 60, completed: true, meta: { mediaId: "301", type: "series", title: "Twin" } }),
+  save("of a show: a movie", { mediaId: "f4", progress: 60, completed: true, meta: { mediaId: "300", type: "movie", title: "Twin" } }),
+  unmark("a movie with the show's number", "movie_300"),
+  unmark("a show's episodes", "series_300"),
   // Clear history.
   save("before clearing", row({ completed: true })),
   { name: "clear: with history", method: "POST", path: "/api/user/clear-history", user: 1 },
