@@ -916,11 +916,11 @@ impl List {
     }
 
     pub fn token(&self) -> Given {
-        plain("\"m3u\"".into())
+        plain(self.slot(), "\"m3u\"".into())
     }
 
     pub fn expiry(&self) -> Given {
-        plain("null".into())
+        plain(self.slot(), "null".into())
     }
 
     /// An answer made of the library, away from the threads that serve requests: it may be 50,000 channels.
@@ -966,9 +966,10 @@ impl List {
 
     /// A channel's programmes: from memory, so whoever fetches the whole guide needs no pauses.
     pub async fn guide(self: &Arc<Self>, channel: &str) -> Got {
-        let id = portal_id(channel, self.slot());
+        let slot = self.slot();
+        let id = portal_id(channel, slot);
         let shelf = self.shelf().await?;
-        let none = || plain(r#"{"js":[]}"#.into());
+        let none = || plain(slot, r#"{"js":[]}"#.into());
         if shelf.library.channel(&id).is_none() {
             return Ok(none());
         }
@@ -979,34 +980,38 @@ impl List {
             self.state().guide_brake.check(self.parts.clock.now())?;
             return Ok(none()); // the playlist names no guide
         };
-        Ok(shelf.guide(&guide, &id).map_or_else(none, plain))
+        let json = shelf.guide(&guide, &id);
+        Ok(json.map_or_else(none, |json| plain(slot, json)))
     }
 
     /// A channel's address is its command.
     pub fn channel_link(&self, cmd: &str) -> Given {
         let cmd = quoted(cmd);
-        plain(format!(r#"{{"js":{{"id":"0","name":"","cmd":{cmd}}}}}"#))
+        let json = format!(r#"{{"js":{{"id":"0","name":"","cmd":{cmd}}}}}"#);
+        plain(self.slot(), json)
     }
 
     pub fn command_link(&self, cmd: &str) -> Given {
-        plain(link_json(cmd))
+        plain(self.slot(), link_json(cmd))
     }
 
     pub async fn movie_link(self: &Arc<Self>, ask: LinkAsk) -> Got {
-        let id = own_id(ask.id, self.slot());
+        let slot = self.slot();
+        let id = own_id(ask.id, slot);
         let shelf = self.shelf().await?;
         let movie = text_in(&id).and_then(|id| shelf.library.movie(id));
         let url = movie.map_or("", |movie| shelf.library.text(movie.url));
-        Ok(plain(link_json(url)))
+        Ok(plain(slot, link_json(url)))
     }
 
     /// `id` is the episode's.
     pub async fn series_link(self: &Arc<Self>, ask: LinkAsk) -> Got {
-        let id = own_id(ask.id, self.slot());
+        let slot = self.slot();
+        let id = own_id(ask.id, slot);
         let shelf = self.shelf().await?;
         let episode = text_in(&id).and_then(|id| shelf.library.episode(id));
         let url = episode.map_or("", |episode| shelf.library.text(episode.url));
-        Ok(plain(link_json(url)))
+        Ok(plain(slot, link_json(url)))
     }
 }
 
@@ -1017,11 +1022,11 @@ fn text_in(id: &Param) -> Option<&str> {
     }
 }
 
-/// An answer without ids in it.
-fn plain(json: String) -> Given {
+/// An answer without ids in it. Node still refuses one that is not of its profile's range (rust.ts `list`).
+fn plain(slot: u64, json: String) -> Given {
     Given {
         json: json.into(),
-        slot: 0,
+        slot,
     }
 }
 

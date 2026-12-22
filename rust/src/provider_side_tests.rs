@@ -248,7 +248,7 @@ async fn playlists_move_alone() {
     let pace: Value = serde_json::from_str(&says(&side, "pace").await).unwrap();
     assert_eq!(pace["ok"]["signIn"]["why"], "away");
     assert_eq!(pace["ok"]["guide"], Value::Null);
-    assert_eq!(says(&side, "expiry").await, r#"{"ok":null,"slot":0}"#);
+    assert_eq!(says(&side, "expiry").await, r#"{"ok":null,"slot":3}"#);
     assert_eq!(says(&side, "alive").await, r#"{"ok":false,"slot":0}"#);
     let message = json!({ "cmd": "x" });
     let live = side.live_call("/__front/channel-link", &message).await;
