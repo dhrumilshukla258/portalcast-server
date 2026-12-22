@@ -142,6 +142,28 @@ async fn a_switch_that_fails_leaves_nobody() {
     assert_eq!(side.now(), Now::Nobody);
 }
 
+/// What is kept of the session can't be read: there is no client, so nobody signs in, until it can.
+#[tokio::test]
+async fn a_session_that_cannot_be_read_is_waited_for() {
+    let folder = Folder::new();
+    folder.has(&portal("00:1A:79:00:00:09"));
+    let change = |sql: &str| {
+        let conn = crate::db::for_tests(folder.database());
+        conn.execute_batch(sql).unwrap();
+    };
+    change("ALTER TABLE tokens RENAME TO away");
+    let side = folder.side();
+    let why = side.switch(false, Value::Null, true).await.unwrap_err();
+    assert!(why.starts_with("the stored session can't be read"), "{why}");
+    assert_eq!(side.now(), Now::Nobody);
+    assert_eq!(says(&side, "channels").await, DOWN);
+    change("ALTER TABLE away RENAME TO tokens");
+    assert_eq!(
+        side.switch(false, Value::Null, true).await,
+        Ok(Now::Stalker)
+    );
+}
+
 /// Two servers on one data folder: the second asks nobody until the first has gone.
 #[tokio::test]
 async fn one_server_alone_asks() {

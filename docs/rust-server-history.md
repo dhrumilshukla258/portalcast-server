@@ -880,3 +880,9 @@ only after Rust has them. The hourly "Fetch the sports schedule" is no longer a 
 front door accepts requests once Node's facts are there, a second at most. The M3U client is written in Rust
 (not connected): files read in pieces, the same library file as Node, 386 recorded steps. Two-process test:
 asks for a film's link as the apps do.
+
+2026-12-22: Rust never deletes the stored portal token. One without a note is renewed first, another
+device's is left alone, and when the rows can't be read there is no client until they can. A good renewal is
+logged (`provider_session_renewed`). Rehearsed: Node, Rust, Node again on one data folder, with a portal
+that gives no token while the old session lives. The wave of nightly jobs, online lists and the live
+connection was reviewed and passed the rehearsal and a clean start of both programs (kiln 2050, 2054).

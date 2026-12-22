@@ -117,10 +117,10 @@ impl TestMemory {
 }
 
 impl Memory for TestMemory {
-    fn sign_in(&self, device: &str) -> Option<SignInNote> {
+    fn sign_in(&self, device: &str) -> Result<Option<SignInNote>, String> {
         let kept = locked(&self.sign_in).clone();
-        kept.filter(|(whose, _)| whose == device)
-            .map(|(_, note)| note)
+        let kept = kept.filter(|(whose, _)| whose == device);
+        Ok(kept.map(|(_, note)| note))
     }
 
     fn keep_sign_in(&self, device: &str, note: &SignInNote) -> Later<bool> {
@@ -131,12 +131,10 @@ impl Memory for TestMemory {
         Box::pin(async move { is_kept })
     }
 
-    fn session(&self, device: &str) -> Option<Stored> {
+    fn session(&self, device: &str) -> Result<Option<Stored>, String> {
         let mut whose = locked(&self.device);
-        if *whose.get_or_insert_with(|| device.to_string()) != *device {
-            *locked(&self.session) = None;
-        }
-        locked(&self.session).clone()
+        let is_its = *whose.get_or_insert_with(|| device.to_string()) == *device;
+        Ok(locked(&self.session).clone().filter(|_| is_its))
     }
 
     fn keep_session(&self, device: &str, session: &Stored) {
@@ -348,10 +346,11 @@ impl World {
         let portal = profile.base_url();
         let portal = portal.strip_prefix("http://").unwrap();
         locked(&self.portal.rules).active = format!("{portal}/");
+        let device = profile.device();
         self.stalker.switch(Some(profile));
-        // Another device's session is gone.
-        let kept = self.memory.tokens().pop().unwrap_or_default();
-        locked(&self.portal.rules).newest = kept;
+        // Another device's session is not for this one.
+        let kept = self.memory.session(&device).unwrap();
+        locked(&self.portal.rules).newest = kept.map(|kept| kept.token).unwrap_or_default();
     }
 }
 
@@ -836,8 +835,8 @@ async fn after_a_switch_the_old_portal_hears_nothing_more() {
     }
     // No sign-in at the old portal, and its answer is not the new one's.
     assert_eq!(world.portal.heard().len(), before);
-    // The session was the other device's.
-    assert!(world.memory.tokens().is_empty());
+    // The session was the other device's: not used, and not deleted either.
+    assert_eq!(world.memory.tokens(), ["old"]);
     let session = world.stalker.session().unwrap();
     let list = tokio::spawn(async move { session.movies(page("1"), Way::Person).await });
     world.clock.pass(1000).await;

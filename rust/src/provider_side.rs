@@ -217,10 +217,10 @@ impl Side {
         }
         // Each takes only its own kind, and lets the other go.
         if by_hand {
-            self.stalker.switch(profile.clone());
+            no_error(self.stalker.switch(profile.clone()))?;
             self.xtream.switch(profile);
         } else {
-            self.stalker.start(profile.clone());
+            no_error(self.stalker.start(profile.clone()))?;
             self.xtream.start(profile);
         }
         *locked(&self.now) = now;
@@ -416,6 +416,10 @@ impl Side {
             _ => Some(Err("the provider is not asked now".into())),
         }
     }
+}
+
+fn no_error(why: Option<String>) -> Result<(), String> {
+    why.map_or(Ok(()), Err)
 }
 
 /// An answer without ids in it.

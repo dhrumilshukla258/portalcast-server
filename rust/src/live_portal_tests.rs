@@ -810,7 +810,7 @@ async fn a_quality_in_a_folder_of_its_own() {
 /// is asked for once, and a new link is made as for any other channel.
 #[tokio::test]
 async fn a_link_to_the_segments_plays() {
-    let viewer = a_viewer(Duration::ZERO).await;
+    let mut viewer = a_viewer(Duration::ZERO).await;
     let media = |first: u32| {
         let text = format!(
             "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:{first}\n#EXTINF:4,\ns{first}.ts\n"
@@ -836,7 +836,8 @@ async fn a_link_to_the_segments_plays() {
         assert_eq!(same, (200, text.clone()));
     }
     viewer.asked();
-    let segment = text_of(viewer.ask(&node, &links_in(&text)[0]).await).await;
+    let first = links_in(&text)[0].clone();
+    let segment = text_of(viewer.ask(&node, &first).await).await;
     assert_eq!((segment.0, segment.1.len()), (200, 10));
     assert_eq!(viewer.asked(), ["GET cdn2.invalid/e/s1.ts"]);
     // The link ran out: asked for by the channel's address, then by its playlist's.
@@ -852,6 +853,15 @@ async fn a_link_to_the_segments_plays() {
         assert_eq!(viewer.asked(), [format!("GET cdn.invalid/a/s{n}.ts")]);
     }
     assert_eq!(locked(&node.0.linked).len(), 3);
+    // Each stays where it was listed: not every server of a CDN has the others' segments.
+    viewer.segments = Arc::default();
+    viewer.asked();
+    assert_eq!(text_of(viewer.ask(&node, &first).await).await.0, 200);
+    let asked = viewer.asked();
+    assert!(
+        asked.contains(&"GET cdn2.invalid/e/s1.ts".into()),
+        "{asked:?}"
+    );
 }
 
 /// A channel that cannot be read here is Node's, its known segments and the others are not.
@@ -1088,15 +1098,15 @@ fn segments_from_before_a_restart_are_dropped() {
         known
     };
     let mut list = List::default();
-    list.keep(&lines(50, &["a", "b", "c"]));
+    list.keep(&lines(50, &["a", "b", "c"]), None);
     // Another server of the CDN's, one behind.
-    list.keep(&lines(49, &["z", "a?t=2", "b"]));
+    list.keep(&lines(49, &["z", "a?t=2", "b"]), None);
     assert_eq!(known(&list), [49, 50, 51, 52]);
     // Started again: from below, and among the same numbers.
-    list.keep(&lines(40, &["q", "r"]));
+    list.keep(&lines(40, &["q", "r"]), None);
     assert_eq!(known(&list), [40, 41]);
-    list.keep(&lines(42, &["s", "t", "u"]));
-    list.keep(&lines(42, &["v", "w"]));
+    list.keep(&lines(42, &["s", "t", "u"]), None);
+    list.keep(&lines(42, &["v", "w"]), None);
     assert_eq!(known(&list), [42, 43]);
 }
 

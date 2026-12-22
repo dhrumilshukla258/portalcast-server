@@ -396,8 +396,9 @@ type Seen = Option<(Arc<Text>, Instant)>;
 /// One of the channel's playlists: each numbers its segments itself.
 #[derive(Default)]
 struct List {
-    /// The segments' names, beside the playlist.
-    segments: HashMap<u64, String>,
+    /// The segments' names, and what each is beside when that is not where its playlist is now: a link that
+    /// leads straight to the segments may be redirected to another server each time.
+    segments: HashMap<u64, (String, Option<Arc<Url>>)>,
     /// The first number it listed last.
     first: u64,
     /// As it came last.
@@ -408,7 +409,7 @@ impl List {
     /// Keeps the segments listed now, and drops those far away from them (segmentCache.ts
     /// pruneSegments). When the provider started again from below, all it listed before: a list that is
     /// only a little behind the last one is another server of the CDN's.
-    fn keep(&mut self, lines: &[Line<'_>]) {
+    fn keep(&mut self, lines: &[Line<'_>], beside: Option<&Arc<Url>>) {
         let listed: Vec<(u64, &str)> = lines
             .iter()
             .filter_map(|(line, seq)| Some(((*seq)?, *line)))
@@ -420,7 +421,7 @@ impl List {
         let is_behind = self.segments.keys().any(|seq| *seq > newest);
         let is_other = listed.iter().any(|(seq, name)| {
             let known = self.segments.get(seq);
-            known.is_some_and(|known| path_of(known) != path_of(name))
+            known.is_some_and(|(known, _)| path_of(known) != path_of(name))
         });
         if newest < self.first || (is_behind && is_other) {
             self.segments.clear();
@@ -429,7 +430,9 @@ impl List {
         let low = first.min(newest.saturating_sub(KEPT_SEGMENTS));
         let high = newest + KEPT_SEGMENTS;
         self.segments.retain(|seq, _| (low..=high).contains(seq));
-        let new = listed.iter().map(|(seq, line)| (*seq, (*line).to_string()));
+        let new = listed
+            .iter()
+            .map(|(seq, line)| (*seq, ((*line).to_string(), beside.cloned())));
         self.segments.extend(new);
     }
 }
@@ -442,7 +445,7 @@ struct Record {
     /// The name of the playlist that plays, beside the link's address.
     variant: String,
     /// The link's own playlist is the one that plays, and this is where it was read, after redirects.
-    direct: Option<Url>,
+    direct: Option<Arc<Url>>,
     /// The audio and subtitle tracks.
     nested: Vec<Url>,
     /// By `list_of`; MAIN is the one that plays.
@@ -527,13 +530,14 @@ impl Record {
                 self.list(MAIN).media = None;
             }
         } else if master.is_media() {
-            self.direct = Some(master.from.clone());
+            let from = Arc::new(master.from.clone());
             let list = self.list(MAIN);
             // A number too large is told where the links are made.
             if let Ok(lines) = master.lines() {
-                list.keep(&lines);
+                list.keep(&lines, Some(&from));
             }
             list.media = Some((master.clone(), Instant::now()));
+            self.direct = Some(from);
         }
         self.master = Some((master, Instant::now()));
     }
@@ -545,12 +549,14 @@ impl Record {
         master.map(|(text, _)| text.clone())
     }
 
-    /// Where a segment of that name is.
-    fn place(&self, list: &str, name: &str) -> Result<Url, Wrong> {
-        match &self.direct {
-            Some(from) if list == MAIN => usable(from.join(js_trim(name)).ok()),
-            _ => beside(&self.address(list)?, name),
-        }
+    /// Where a segment is.
+    fn place(&self, list: &str, seq: u64) -> Option<Url> {
+        let (name, from) = self.lists.get(list)?.segments.get(&seq)?;
+        let place = match from {
+            Some(from) => usable(from.join(js_trim(name)).ok()),
+            None => beside(&self.address(list).ok()?, name),
+        };
+        place.ok()
     }
 
     fn list(&mut self, list: &str) -> &mut List {
@@ -628,15 +634,15 @@ impl Slot {
         self.with(|_| ()).is_some()
     }
 
-    /// The name of a segment.
-    fn name_of(&self, list: &str, seq: u64) -> Option<String> {
-        self.with(|r| r.lists.get(list)?.segments.get(&seq).cloned())
-            .flatten()
+    /// Whether the playlist has listed this segment.
+    fn has(&self, list: &str, seq: u64) -> bool {
+        let has = |r: &mut Record| r.lists.get(list)?.segments.get(&seq).map(|_| ());
+        self.with(has).flatten().is_some()
     }
 
-    /// Where a segment of that name is now.
-    fn place_of(&self, list: &str, name: &str) -> Option<Url> {
-        self.with(|r| r.place(list, name).ok()).flatten()
+    /// Where a segment is now.
+    fn place_of(&self, list: &str, seq: u64) -> Option<Url> {
+        self.with(|r| r.place(list, seq)).flatten()
     }
 
     fn reading(&self, list: &str) -> Arc<Reading> {
@@ -1165,7 +1171,7 @@ impl Portal {
         };
         if let Some(left) = play.slot.left() {
             // A segment known here is still given: Node would make a link for it.
-            let is_here = |(seq, list)| play.slot.name_of(list, seq).is_some();
+            let is_here = |(seq, list)| play.slot.has(list, seq);
             if left.by_segment || !segment.is_some_and(is_here) {
                 play.slot.stays_left();
                 return Err("odd_channel");
@@ -1332,7 +1338,7 @@ impl<N: PortalCalls> Play<'_, N> {
         let works = media.playlist.is_some();
         if let Some(media) = media.playlist {
             let list = record.list(MAIN);
-            list.keep(&media.lines()?);
+            list.keep(&media.lines()?, None);
             list.media = Some((Arc::new(media), Instant::now()));
         }
         locked(&self.slot.held).record = Some(record);
@@ -1407,7 +1413,8 @@ impl<N: PortalCalls> Play<'_, N> {
                     // Not over what a newer link gave meanwhile.
                     if r.link.number == link.number {
                         r.reads(text.clone());
-                        r.list(MAIN).keep(&lines);
+                        let direct = r.direct.clone();
+                        r.list(MAIN).keep(&lines, direct.as_ref());
                     }
                 })?;
                 text.clone()
@@ -1477,10 +1484,11 @@ impl<N: PortalCalls> Play<'_, N> {
             // Not over what a newer link gave meanwhile.
             if r.link.number == number {
                 if list == MAIN && r.direct.is_some() {
-                    r.direct = Some(text.from.clone());
+                    r.direct = Some(Arc::new(text.from.clone()));
                 }
+                let direct = r.direct.clone().filter(|_| list == MAIN);
                 let list = r.list(list);
-                list.keep(&lines);
+                list.keep(&lines, direct.as_ref());
                 list.media = Some((text.clone(), Instant::now()));
             }
         })?;
@@ -1672,9 +1680,9 @@ impl<N: PortalCalls> Play<'_, N> {
         Ok(response)
     }
 
-    /// The name of a segment that is not known: started again, a channel of the other half's, or one
+    /// Looks for a segment that is not known: started again, a channel of the other half's, or one
     /// from long ago.
-    async fn find_segment(&self, list: &str, seq: u64) -> Result<Option<String>, &'static str> {
+    async fn find_segment(&self, list: &str, seq: u64) -> Result<bool, &'static str> {
         let looked = if self.slot.is_known() {
             self.media(list).await.map(|_| ())
         } else {
@@ -1690,16 +1698,12 @@ impl<N: PortalCalls> Play<'_, N> {
                 ));
             }
         }
-        Ok(self.slot.name_of(list, seq))
+        Ok(self.slot.has(list, seq))
     }
 
     async fn segment(&self, list: &str, seq: u64) -> Result<Response<Body>, &'static str> {
         let (ctx, slot) = (self.ctx, &self.slot);
-        let name = match slot.name_of(list, seq) {
-            Some(name) => Some(name),
-            None => self.find_segment(list, seq).await?,
-        };
-        let Some(name) = name else {
+        if !slot.has(list, seq) && !self.find_segment(list, seq).await? {
             let ends = slot.with(|r| {
                 let known = &r.lists.get(list)?.segments;
                 let (from, to) = (known.keys().min()?, known.keys().max()?);
@@ -1710,11 +1714,10 @@ impl<N: PortalCalls> Play<'_, N> {
                 "Sequence Out of Range: Requested {seq}, Available {from} to {to}"
             ));
             return said(ctx, StatusCode::NOT_FOUND, "Segment not found").await;
-        };
-        let next = slot.name_of(list, seq + 1);
-        let next = next.and_then(|next| slot.place_of(list, &next));
+        }
+        let next = slot.place_of(list, seq + 1);
         let ahead = next.map(|address| self.read_ahead(self.key(list, seq + 1), address));
-        let Some(address) = slot.place_of(list, &name) else {
+        let Some(address) = slot.place_of(list, seq) else {
             self.say("[Player] Error fetching segment: no address".into());
             let json = r#"{"error":"Internal Server Error","details":"Unexpected error"}"#;
             let status = StatusCode::INTERNAL_SERVER_ERROR;

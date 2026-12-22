@@ -4,8 +4,11 @@
 //! handshake), and beside it whose session it is.
 //!
 //! - **A session belongs to one device.** `system_config` `stalker_session` says which (stalker.ts
-//!   noteSession writes the same). A token of another device, or of nobody known, is not used: it is
-//!   cleared, and the device signs in.
+//!   noteSession writes the same). Another device's token is not used. One without a note, or with that of
+//!   another token, is most likely this device's: it is renewed before anything is asked with it.
+//! - **A token is never deleted here**, only replaced by the next sign-in. Some portals give no new one as long
+//!   as the old session lives, and the other side needs the row on the way back.
+//! - What can't be read is an error, not nothing: a sign-in may be needless, or not be due yet.
 //! - **What identifies the device is certain, or there is no client**: a MAC that does not open with this
 //!   server's secret, or none at all, is an error, never a request with something else.
 //! - What a profile leaves out, but for the MAC, has the default Node has for it (`Defaults`, from Node: a
@@ -308,13 +311,13 @@ pub struct SignInNote {
 
 /// What outlives this process: other ones in tests.
 pub trait Memory: Pauses {
-    /// How far `device` had come with signing in.
-    fn sign_in(&self, device: &str) -> Option<SignInNote>;
+    /// How far `device` had come with signing in. Err: it can't be read now.
+    fn sign_in(&self, device: &str) -> Result<Option<SignInNote>, String>;
     /// Instead of the one before. The answer: whether it is on the disk; it gets there without anybody
     /// waiting, too.
     fn keep_sign_in(&self, device: &str, note: &SignInNote) -> Later<bool>;
-    /// The session of `device`, when it is the one that is kept. Another device's is cleared.
-    fn session(&self, device: &str) -> Option<Stored>;
+    /// The session of `device`, when it is the one that is kept. Err: it can't be read now.
+    fn session(&self, device: &str) -> Result<Option<Stored>, String>;
     /// Instead of the one before. Does not wait for the disk.
     fn keep_session(&self, device: &str, session: &Stored);
 }
@@ -508,7 +511,12 @@ impl Kept {
             return Ok(None);
         };
         let beside = self.opened(&conn, SESSION)?;
-        if beside["device"] == device && beside["token"] == token.as_str() {
+        let whose = beside["device"].as_str();
+        if whose.is_some_and(|whose| whose != device) {
+            crate::front::log(json!({ "event": "provider_session_of_another_device" }));
+            return Ok(None);
+        }
+        if whose.is_some() && beside["token"] == token.as_str() {
             // A version that did not note the time: the row has it.
             let at = beside["at"].as_u64().or_else(|| {
                 let row = "SELECT updatedAt FROM system_config WHERE key = ?1";
@@ -523,10 +531,23 @@ impl Kept {
                 packs_as_br: beside["br"] == true,
             }));
         }
-        conn.execute("DELETE FROM tokens", [])?;
-        crate::front::log(json!({ "event": "provider_session_of_another_device_cleared" }));
-        Ok(None)
+        crate::front::log(json!({ "event": "provider_session_without_note" }));
+        Ok(Some(Stored {
+            token,
+            // Since when it is good is not known: it is renewed first.
+            at: 0,
+            uid: String::new(),
+            random: Param::Undefined,
+            packs_as_br: beside["br"] == true,
+        }))
     }
+}
+
+/// Why there is no client: what it needs to know can't be read now.
+fn not_read(event: &str, error: &rusqlite::Error) -> String {
+    let error = error.to_string();
+    crate::front::log(json!({ "event": event, "error": error }));
+    format!("the stored session can't be read: {error}")
 }
 
 fn random_of(kept: &Value) -> Param {
@@ -537,17 +558,13 @@ fn random_of(kept: &Value) -> Param {
 }
 
 impl Memory for Kept {
-    fn sign_in(&self, device: &str) -> Option<SignInNote> {
+    fn sign_in(&self, device: &str) -> Result<Option<SignInNote>, String> {
         let newest = locked(&self.newest).sign_in.clone();
         if let Some((whose, note)) = newest {
-            return (whose == device).then_some(note);
+            return Ok((whose == device).then_some(note));
         }
-        self.read_sign_in(device).unwrap_or_else(|error| {
-            crate::front::log(json!({
-                "event": "provider_sign_in_not_read", "error": error.to_string(),
-            }));
-            None
-        })
+        let read = self.read_sign_in(device);
+        read.map_err(|error| not_read("provider_sign_in_not_read", &error))
     }
 
     fn keep_sign_in(&self, device: &str, note: &SignInNote) -> Later<bool> {
@@ -559,18 +576,14 @@ impl Memory for Kept {
         })
     }
 
-    fn session(&self, device: &str) -> Option<Stored> {
+    fn session(&self, device: &str) -> Result<Option<Stored>, String> {
         // It may not be written yet.
         let newest = locked(&self.newest).session.clone();
         if let Some((whose, session)) = newest {
-            return (whose == device).then_some(session);
+            return Ok((whose == device).then_some(session));
         }
-        self.read_session(device).unwrap_or_else(|error| {
-            crate::front::log(json!({
-                "event": "provider_session_not_read", "error": error.to_string(),
-            }));
-            None
-        })
+        let read = self.read_session(device);
+        read.map_err(|error| not_read("provider_session_not_read", &error))
     }
 
     fn keep_session(&self, device: &str, session: &Stored) {
@@ -738,12 +751,15 @@ mod tests {
         (Kept::new(file.clone(), KEY), file)
     }
 
-    fn tokens_in(file: &std::path::Path) -> i64 {
+    fn tokens_in(file: &std::path::Path) -> Vec<String> {
         let conn = crate::db::for_tests(file);
-        conn.query_row("SELECT COUNT(*) FROM tokens", [], |r| r.get(0))
-            .unwrap()
+        let mut all = conn.prepare("SELECT token FROM tokens").unwrap();
+        let all = all.query_map([], |row| row.get(0)).unwrap();
+        all.map(Result::unwrap).collect()
     }
 
+    /// Whatever is read of a token, its row stays: for the other side, and because a portal may give no new
+    /// one as long as the session lives.
     #[test]
     fn a_session_is_only_its_own_devices() {
         let (first, file) = kept();
@@ -758,15 +774,37 @@ mod tests {
         first.write().unwrap();
         // After a restart.
         let again = Kept::new(file.clone(), KEY);
-        assert!(again.session("a") == Some(session));
-        assert!(again.session("b").is_none());
-        assert_eq!(tokens_in(&file), 0, "another device's is cleared");
-        // Node, of a version that notes nothing beside it, has signed in since.
+        assert!(again.session("a") == Ok(Some(session.clone())));
+        assert!(again.session("b") == Ok(None));
+        assert_eq!(tokens_in(&file), ["of rust"]);
+        // Node stored a token and ended before its note.
         let conn = crate::db::for_tests(&file);
-        conn.execute("INSERT INTO tokens VALUES ('of node', 1, '', '')", [])
+        conn.execute("UPDATE tokens SET token = 'of node'", [])
             .unwrap();
-        assert!(again.session("a").is_none());
-        assert_eq!(tokens_in(&file), 0);
+        let to_renew = |token: &str, packs_as_br: bool| Stored {
+            token: token.into(),
+            at: 0,
+            uid: String::new(),
+            random: Param::Undefined,
+            packs_as_br,
+        };
+        assert!(again.session("a") == Ok(Some(to_renew("of node", true))));
+        assert!(again.session("b") == Ok(None));
+        // A note that is closed with another secret, and none at all: whose it is, is not known.
+        let none = [
+            r#"UPDATE system_config SET value = '{"enc":"damaged"}'"#,
+            "DELETE FROM system_config",
+        ];
+        for change in none {
+            assert_eq!(conn.execute(change, []).unwrap(), 1);
+            assert!(again.session("a") == Ok(Some(to_renew("of node", false))));
+        }
+        assert_eq!(tokens_in(&file), ["of node"]);
+        // What can't be read is not taken for nothing.
+        conn.execute_batch("DROP TABLE tokens; DROP TABLE system_config")
+            .unwrap();
+        assert!(again.session("a").is_err());
+        assert!(again.sign_in("a").is_err());
         let _ = std::fs::remove_file(&file);
     }
 
@@ -791,8 +829,8 @@ mod tests {
         assert!(first.keep_sign_in("a", &note).await);
         first.written(Duration::from_secs(5)).await;
         let again = Kept::new(file.clone(), KEY);
-        assert!(again.sign_in("a") == Some(note));
-        assert!(again.sign_in("b").is_none());
+        assert!(again.sign_in("a") == Ok(Some(note)));
+        assert!(again.sign_in("b") == Ok(None));
         // The token is closed in there.
         let conn = crate::db::for_tests(&file);
         let row = "SELECT value FROM system_config WHERE key = 'provider_sign_in'";

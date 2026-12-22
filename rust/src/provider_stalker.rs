@@ -573,13 +573,14 @@ impl Stalker {
     /// its session, and its lists and whatever failed before are forgotten; another one starts with what
     /// is kept of its own. None (also when `Profile::active` is an error), or a profile of another kind:
     /// there is no portal, and nothing is asked. Reads the database: not for a thread that serves requests.
-    pub fn switch(&self, profile: Option<Profile>) {
-        self.take(profile, true);
+    /// Gives why it could not be taken: what is kept can't be read now. Then the client is the one of before.
+    pub fn switch(&self, profile: Option<Profile>) -> Option<String> {
+        self.take(profile, true).err()
     }
 
     /// The same when the server starts: said again, it changes nothing, so no brake is lifted by it.
-    pub fn start(&self, profile: Option<Profile>) {
-        self.take(profile, false);
+    pub fn start(&self, profile: Option<Profile>) -> Option<String> {
+        self.take(profile, false).err()
     }
 
     /// From now on nothing new is asked, until `switch`: the profile is about to change.
@@ -610,7 +611,7 @@ impl Stalker {
         }
     }
 
-    fn take(&self, profile: Option<Profile>, by_hand: bool) {
+    fn take(&self, profile: Option<Profile>, by_hand: bool) -> Result<(), String> {
         let mut current = locked(&self.session);
         let profile = profile.filter(|profile| profile.kind == Kind::Stalker);
         if let (Some(session), Some(profile)) = (&*current, &profile)
@@ -621,13 +622,16 @@ impl Stalker {
                 session.forget();
             }
             session.is_held.store(false, Ordering::Release);
-            return;
+            return Ok(());
         }
+        let next = profile.map(|profile| Session::start(&self.parts, profile));
+        let next = next.transpose()?;
         if let Some(old) = current.take() {
             old.closed.store(true, Ordering::Release);
             old.start_over(&mut old.state());
         }
-        *current = profile.map(|profile| Session::start(&self.parts, profile));
+        *current = next;
+        Ok(())
     }
 
     /// The session questions go to; None: the active profile is no Stalker portal. Hold it for one need
@@ -704,14 +708,14 @@ pub struct Session {
 }
 
 impl Session {
-    fn start(parts: &Arc<Parts>, profile: Profile) -> Arc<Session> {
+    fn start(parts: &Arc<Parts>, profile: Profile) -> Result<Arc<Session>, String> {
         let device = profile.device();
         let mut state = State::new();
         let (now, wall) = (parts.clock.now(), parts.clock.wall());
-        let note = parts.memory.sign_in(&device).unwrap_or_default();
+        let note = parts.memory.sign_in(&device)?.unwrap_or_default();
         state.is_noted = note != SignInNote::default();
         state.brake = Brake::from_kept(note.brake, now, wall);
-        if let Some(kept) = parts.memory.session(&device) {
+        if let Some(kept) = parts.memory.session(&device)? {
             // Within its hour it is used at once; older, it is renewed before anything is asked.
             let age = wall.saturating_sub(kept.at);
             let until = match TOKEN_MS.checked_sub(age) {
@@ -732,7 +736,7 @@ impl Session {
             state.unfinished = Some((begun.token, now + left));
             state.random = begun.random;
         }
-        Arc::new(Session {
+        Ok(Arc::new(Session {
             parts: parts.clone(),
             base: profile.base_url(),
             facts: Arc::new(profile.facts()),
@@ -742,7 +746,7 @@ impl Session {
             closed: AtomicBool::new(false),
             is_held: AtomicBool::new(false),
             state: Mutex::new(state),
-        })
+        }))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -1054,7 +1058,7 @@ impl Session {
         if let Some(token) = current {
             let was_good = good().is_some();
             match self.renew(generation, &token).await {
-                Ok(()) => return self.signed_in(generation, token),
+                Ok(()) => return self.renewed(generation, token),
                 Err(Trouble::Switched) => return Err(Trouble::Switched),
                 Err(trouble) if trouble.failure() == Failure::Away => {
                     // The session may be as good as before: it is renewed later, without a new one.
@@ -1117,7 +1121,7 @@ impl Session {
             return Ok(None);
         };
         match self.renew(generation, &token).await {
-            Ok(()) => self.signed_in(generation, token).map(Some),
+            Ok(()) => self.renewed(generation, token).map(Some),
             Err(Trouble::Switched) => Err(Trouble::Switched),
             Err(trouble) => {
                 // Without an answer it is asked for again next time, before a handshake.
@@ -1133,7 +1137,10 @@ impl Session {
         let unfinished = self.wanted(generation)?.unfinished.clone();
         if let Some((token, _)) = unfinished.filter(|(_, until)| *until > now) {
             match self.renew(generation, &token).await {
-                Ok(()) => return Ok(token),
+                Ok(()) => {
+                    log_renewal();
+                    return Ok(token);
+                }
                 // The portal has forgotten it meanwhile: that is no refusal of the account.
                 Err(trouble) if trouble.failure() == Failure::Refused => {}
                 Err(trouble) => return Err(trouble),
@@ -1141,6 +1148,13 @@ impl Session {
         }
         let token = self.shake_hands(generation).await?;
         self.renew(generation, &token).await?;
+        Ok(token)
+    }
+
+    /// `signed_in` with a session there was already.
+    fn renewed(&self, generation: u64, token: String) -> SignedIn {
+        let token = self.signed_in(generation, token)?;
+        log_renewal();
         Ok(token)
     }
 
@@ -2014,6 +2028,10 @@ fn fields_of(json: &str) -> String {
         None if json == "null" => "null".into(),
         None => "a plain value".into(),
     }
+}
+
+fn log_renewal() {
+    crate::front::log(serde_json::json!({ "event": "provider_session_renewed" }));
 }
 
 fn log_trouble(event: &str, trouble: &Trouble) {
