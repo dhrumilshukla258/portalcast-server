@@ -715,3 +715,9 @@ a list that does not hold it (Node also removed it on an answer without a list, 
 246 whole answers over three kinds of provider (gen-title-open.ts); the replay fails when Rust asks the
 provider anything Node did not. Left to Node: a show whose name counts more seasons than the provider
 lists (`season_count`, about 1% of shows on a copy).
+
+Titles, after an independent review: opening a title never ends anyone's progress any more, in Node too
+(docs/skill-content-lifecycle.md). An error of an Xtream provider is an error and not an empty title, an
+empty answer to one category is asked once more over all, ids of another profile are not asked for,
+Specials no longer share a kept row with the list of seasons, and an answer of the provider from before a
+switch is not kept. Recorded again: 280 answers.

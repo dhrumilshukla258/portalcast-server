@@ -1,10 +1,10 @@
 // What the Rust front door asks of this server when it opens a title itself (rust/src/title_open.rs):
 //
-//   POST /__front/title-gone {id: "movie_123" | "series_123", category} -> {ok: boolean}
-//     The portal gave an empty list for this title: it is taken out of Discover, its category's list
-//     and everyone's watch progress, as the routes here do (metaEnrichment.ts pruneContentMeta).
-//     false: the portal's last contact was a failure, which some provider clients also answer with
-//     an empty list, so nothing is removed. The next one to open the title says so again.
+//   POST /__front/title-gone {id: "movie_123" | "series_123", category, slot, titles: 0} -> {ok: boolean}
+//     The provider was asked for this title and gave an empty list (on a portal: in every category too).
+//     It is hidden as the routes here hide it (metaEnrichment.ts hideTitle); watch progress is kept.
+//     `slot`: the id range of the profile whose provider said so. false: that is not the active one
+//     any more, and nothing is touched.
 //
 // Only the front door may ask (infra/viewerSync.ts says how a call is told from a client's request).
 //
@@ -13,21 +13,16 @@
 // (`keptByFrontDoor`); every other row, and all deletes, are this server's.
 
 import type { Server } from "@hapi/hapi";
-import { pruneContentMeta } from "@/content/metaEnrichment";
+import { activeSlot } from "@/config/profileSlots";
+import { hideTitle } from "@/content/metaEnrichment";
 import { behindFrontDoor, isFrontToken } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 import { ContentCache } from "@/models/ContentCache";
-import { portalContact } from "@/services/outboundTraffic";
-import { providerKnownDown } from "@/streaming/providerDown";
+import { ofOtherProfile } from "@/providers/profileIds";
+import { serverManager } from "@/serverManager";
 
-/** Whether the portal's last contact was an answer. */
-function portalAnswers(): boolean {
-  const { lastAnswer, lastFailure } = portalContact();
-  return !providerKnownDown() && lastFailure <= lastAnswer;
-}
-
-/** `prune` and `answers`: other ones in tests. */
-export function registerTitleCalls(server: Server, prune: typeof pruneContentMeta = pruneContentMeta, answers: () => boolean = portalAnswers): void {
+/** `hide` and `providerSlot`: other ones in tests. */
+export function registerTitleCalls(server: Server, hide: typeof hideTitle = hideTitle, providerSlot: () => number = () => serverManager.providerSlot()): void {
   if (!behindFrontDoor) return;
   server.route({
     method: "POST",
@@ -36,16 +31,16 @@ export function registerTitleCalls(server: Server, prune: typeof pruneContentMet
       if (!isFrontToken(request.headers["x-portalcast-call"])) {
         return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
       }
-      const { id, category } = (request.payload ?? {}) as { id?: unknown; category?: unknown };
-      if (typeof id !== "string" || !/^(movie|series)_[1-9]\d{0,15}$/.test(id) || typeof category !== "string" || category.length > 1024) {
+      const { id, category, slot, titles } = (request.payload ?? {}) as { id?: unknown; category?: unknown; slot?: unknown; titles?: unknown };
+      if (typeof id !== "string" || !/^(movie|series)_[1-9]\d{0,15}$/.test(id) || typeof category !== "string" || category.length > 1024 || !Number.isInteger(slot) || titles !== 0) {
         return h.response({ error: "Not a title" }).code(400);
       }
-      if (!answers()) return { ok: false };
+      if (slot !== activeSlot() || slot !== providerSlot() || ofOtherProfile(id.replace(/^\w+_/, ""), activeSlot())) return { ok: false };
       try {
-        await prune(id, category);
+        await hide(id, category);
         return { ok: true };
       } catch (err) {
-        logger.error({ err }, `[MetaEnrich] prune failed for ${id}`);
+        logger.error({ err }, `[MetaEnrich] hiding ${id} failed`);
         return { ok: false };
       }
     },

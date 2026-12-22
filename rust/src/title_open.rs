@@ -16,8 +16,14 @@
 //!   leaving a request to Node after it costs nothing; a play link is not, so everything that
 //!   could leave the request is tried before one is made.
 //! - **A title is only said to be gone when the portal gave an empty first page.** No answer, a
-//!   failed one, one without a list, or a page past the last says nothing about the title (Node
-//!   takes the last two for a title that is gone).
+//!   failed one, one without a list, or a page past the last says nothing about the title. A portal
+//!   answers empty for a category that is stale, so it is asked once more in every category; what it
+//!   then gives is the answer.
+//! - **Node only hides a title that is gone** (metaEnrichment.ts hideTitle). Nothing here ends a
+//!   viewer's progress.
+//! - **Nothing of one profile becomes another's.** An id of another profile is not found, and nobody
+//!   is asked. What the provider of another profile gave (`Given::slot`), or what came after a
+//!   switch, is neither kept nor taken for a title that is gone.
 //! - **An empty answer is never kept.**
 //! - The work goes on when the app hangs up, as in Node: what the portal gave is then kept.
 //!
@@ -44,9 +50,10 @@ use crate::js_json::{JsObject, falsy};
 use crate::left_to_node::{watched, why};
 use crate::live_portal::PortalCalls;
 use crate::provider_door::{Answer, Op, ProviderDoor};
-use crate::sealed_cmd::{is_upstream_link, seal};
+use crate::sealed_cmd::seal;
 use crate::season_merge::{
-    PartSeasons, Source, decode, find_parts, merge_episodes, merge_seasons, qualities,
+    PartSeasons, Source, decode, find_parts, merge_episodes, merge_seasons, of_other_profile,
+    qualities,
 };
 use crate::secret::Secret;
 use crate::time::{now_ms, parse_sequelize_date, sequelize_date};
@@ -75,6 +82,8 @@ const MAX_REMEMBERED: usize = 20_000;
 const KEPT_WAIT: Duration = Duration::from_millis(500);
 /// How long Node may take to remove a title.
 const GONE_LIMIT: Duration = Duration::from_secs(30);
+/// How many titles are looked for in the category lists at once: that can read every list.
+const LOOKUPS_AT_ONCE: usize = 2;
 /// The largest id JavaScript holds exactly.
 const MAX_ID: u64 = (1 << 53) - 1;
 
@@ -206,7 +215,8 @@ impl Asked {
 
     /// shared.ts detailCacheKey.
     fn kept_key(&self) -> Option<String> {
-        if self.one_episode() {
+        // Season "0" (the specials) would have the key of the season list.
+        if self.one_episode() || self.season.as_deref() == Some("0") {
             return None;
         }
         let season = self.season.as_deref().filter(|s| !s.is_empty());
@@ -239,9 +249,9 @@ impl Asked {
             "search": "",
             "sort": if self.sort.as_deref() == Some("alphabetic") { "name" } else { "added" },
         });
-        args["category"] = match (&self.category, self.kind) {
-            (None, _) => json!(0),
-            (_, Kind::Series) if category.starts_with("vcat_") => json!("*"),
+        args["category"] = match self.category {
+            None => json!(0),
+            _ if category.starts_with("vcat_") => json!("*"),
             _ => json!(category),
         };
         if !native {
@@ -362,7 +372,7 @@ struct Listed {
 }
 
 /// The list in a provider's answer, its items marked as episodes or seasons as the routes do.
-fn listed(asked: &Asked, text: &str) -> Option<Listed> {
+fn listed(asked: &Asked, text: &str, is_portal: bool) -> Option<Listed> {
     let js = if text.starts_with('{') {
         JsObject::from_js(text)?.get("js").map(String::from)
     } else {
@@ -398,6 +408,9 @@ fn listed(asked: &Asked, text: &str) -> Option<Listed> {
     };
     let (season, episode) = (asked.has_season(), asked.has_episode());
     for item in &mut items {
+        if !is_portal {
+            place_picture(item);
+        }
         let own = item.get("is_episode").map(String::from);
         let named = truthy(item.get("series_number")) || truthy(own.as_deref());
         let is_episode = match asked.kind {
@@ -417,6 +430,23 @@ fn listed(asked: &Asked, text: &str) -> Option<Listed> {
         total,
         is_list,
     })
+}
+
+/// The Xtream and playlist clients write `screenshot_uri` right after `cmd`, undefined when there is
+/// none. The door's JSON leaves that out, but in Node the key keeps its place for the picture set
+/// later.
+fn place_picture(item: &mut JsObject) {
+    if item.get("screenshot_uri").is_some() {
+        return;
+    }
+    let Some(cmd) = item.get("cmd").map(|cmd| format!("\"cmd\":{cmd}")) else {
+        return;
+    };
+    let placed = format!("{cmd},\"screenshot_uri\":null");
+    if let Some(mut placed) = JsObject::from_js(&item.to_json().replacen(&cmd, &placed, 1)) {
+        placed.set("screenshot_uri", None);
+        *item = placed;
+    }
 }
 
 /// shared.ts stripUpstreamFields with a season's own picture (series.ts): an episode is no show,
@@ -446,6 +476,8 @@ fn episode_out(item: &mut JsObject, ctx: &Ctx) -> Option<()> {
 struct Profile {
     /// The active one's id; None without one.
     active: Option<i64>,
+    /// Its id range (profileSlots.ts).
+    slot: i64,
     changed: Option<String>,
 }
 
@@ -460,10 +492,12 @@ impl Profile {
         Some(match row {
             Some((id, changed)) => Profile {
                 active: Some(id),
+                slot: slot_of(conn, id)?,
                 changed,
             },
             None => Profile {
                 active: None,
+                slot: 0,
                 changed: None,
             },
         })
@@ -476,23 +510,7 @@ impl Profile {
 
     /// xtreamCache.ts isNativeSeriesSource, for this profile's id range (profileSlots.ts).
     fn native_series(&self, conn: &Connection) -> Option<bool> {
-        let slot = match self.active {
-            None => 0,
-            Some(id) => {
-                let slots: Option<String> = conn
-                    .query_row(
-                        "SELECT value FROM system_config WHERE key = 'profile_id_slots'",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .optional()
-                    .ok()?;
-                let slots = slots.or_else(|| why("no_id_range"))?;
-                let slots: Value = serde_json::from_str(&slots).ok()?;
-                slots.get(id.to_string())?.as_i64()?
-            }
-        };
-        let key = match slot {
+        let key = match self.slot {
             0 => "portal_series_source".to_string(),
             slot => format!("portal_series_source@{slot}"),
         };
@@ -501,6 +519,26 @@ impl Profile {
         };
         Some(serde_json::from_str::<Value>(&stored).ok()? == "native")
     }
+}
+
+/// The id range of a profile.
+fn slot_of(conn: &Connection, profile: i64) -> Option<i64> {
+    let slots: Option<String> = conn
+        .prepare_cached("SELECT value FROM system_config WHERE key = 'profile_id_slots'")
+        .ok()?
+        .query_row([], |r| r.get(0))
+        .optional()
+        .ok()?;
+    let slots: Option<Value> = slots.and_then(|text| serde_json::from_str(&text).ok());
+    let slot = slots.and_then(|slots| slots.get(profile.to_string())?.as_i64());
+    slot.or_else(|| why("no_id_range"))
+}
+
+/// shared.ts servesDetail: whether a kept answer without a season is the title's own list. Before
+/// 2026-12-22 the episodes of season "0" were kept as that.
+fn is_whole(stored: &str, body: &Body) -> Option<bool> {
+    let marked = JsObject::from_js(stored)?.get("whole") == Some("true");
+    Some(marked || !body.data.iter().any(|i| truthy(i.get("is_episode"))))
 }
 
 /// A row of content_cache, and until when it counts.
@@ -733,6 +771,8 @@ pub struct Titles {
     reader: Mutex<Option<Connection>>,
     writer: Mutex<Option<Connection>>,
     asking: Mutex<HashMap<String, Asking>>,
+    /// Turns for `category`.
+    lookups: Semaphore,
     memory: Mutex<Memory>,
 }
 
@@ -744,6 +784,7 @@ impl Titles {
             reader: Mutex::default(),
             writer: Mutex::default(),
             asking: Mutex::default(),
+            lookups: Semaphore::new(LOOKUPS_AT_ONCE),
             memory: Mutex::default(),
         })
     }
@@ -912,7 +953,7 @@ where
                 let first = sources.first().ok_or("shape")?;
                 self.plain(&asked.of(first)).await?
             }
-            (None, Kind::Series) if matches!(season, "" | "0") && !asked.one_episode() => {
+            (None, Kind::Series) if season.is_empty() && !asked.one_episode() => {
                 self.seasons(asked).await?
             }
             _ => self.plain(asked).await?,
@@ -937,19 +978,32 @@ where
     /// movies.ts and series.ts for one title of the provider.
     async fn plain(&self, asked: &Asked) -> Result<Got, Left> {
         let key = asked.kept_key();
-        let (look, wanted) = (key.clone(), asked.kind == Kind::Series);
+        let (look, of) = (key.clone(), asked.clone());
         let (profile, kept, native) = self
             .with_database(move |run, conn| {
                 let profile = Profile::now(conn)?;
+                let ids = [Some(&of.movie), of.season.as_ref(), of.episode.as_ref()];
+                if ids
+                    .into_iter()
+                    .flatten()
+                    .any(|id| of_other_profile(id, profile.slot))
+                {
+                    let nothing = Body::new(of.page(), "0", Vec::new(), run.ctx.is_portal)?;
+                    return Some((profile, Some(nothing), false));
+                }
                 let kept = match &look {
                     Some(key) => kept_row(conn, key, profile.id())?,
                     None => None,
                 };
                 let kept = match kept.filter(|(_, until)| now_ms() < *until) {
-                    Some((stored, _)) => Some(unpacked(&stored, &run.ctx.origin)?),
+                    Some((stored, _)) => {
+                        let body = unpacked(&stored, &run.ctx.origin)?;
+                        (of.has_season() || is_whole(&stored, &body)?).then_some(body)
+                    }
                     None => None,
                 };
-                let native = wanted && kept.is_none() && profile.native_series(conn)?;
+                let native =
+                    of.kind == Kind::Series && kept.is_none() && profile.native_series(conn)?;
                 Some((profile, kept, native))
             })
             .await?;
@@ -962,41 +1016,76 @@ where
             Some("*") if self.ctx.is_portal => self.category(asked, &profile).await?,
             given => given.unwrap_or("0").to_string(),
         };
-        let (op, args) = asked.question(&category, native);
-        let answer = self.ask(op, args).await;
-        let Answer::Ok(text) = &*answer else {
+        let Some((mut list, mut slot)) = self.list(asked, &category, native).await? else {
             return Ok(Got::Failed);
         };
-        let (made, reason) = watched(|| listed(asked, text));
-        let mut list = made.ok_or(reason)?;
-
-        if list.items.is_empty() {
-            let whole_title = match asked.kind {
-                Kind::Movie => !asked.has_season() && !asked.has_episode(),
-                Kind::Series => !asked.has_season(),
+        let whole_title = match asked.kind {
+            Kind::Movie => !asked.has_season() && !asked.has_episode(),
+            Kind::Series => !asked.has_season(),
+        };
+        if list.items.is_empty() && list.is_list && whole_title && asked.page() == 1 {
+            // "vcat_" is a category of ours: the portal was asked in every one of its own.
+            let everywhere =
+                !self.ctx.is_portal || category == "*" || category.starts_with("vcat_");
+            let is_gone = if everywhere {
+                true
+            } else {
+                // The category may be stale: once more, in every one.
+                match self.list(asked, "*", native).await {
+                    Ok(Some((all, of))) if all.is_list => {
+                        let is_gone = all.items.is_empty() && of == slot;
+                        if !all.items.is_empty() {
+                            (list, slot) = (all, of);
+                        }
+                        is_gone
+                    }
+                    _ => false,
+                }
             };
-            if whole_title && list.is_list && asked.page() == 1 {
+            if is_gone && slot == Some(profile.slot) {
                 self.gone(asked, &profile, category);
             }
-        } else if asked.one_episode() {
+        }
+        if !list.items.is_empty() && asked.one_episode() {
             // What could leave this to Node does so before a link is made.
-            self.finished(asked, &profile, list.items.clone(), list.total.clone())
-                .await?;
+            let (items, total) = (list.items.clone(), list.total.clone());
+            let tried = self.finished(asked, &profile, items, total).await?;
+            self.with_episodes(asked, &profile, tried).await?;
             self.with_links(asked, native, &mut list.items).await;
         }
-        let keep = key.filter(|_| !list.items.is_empty());
+        let keep = key.filter(|_| !list.items.is_empty() && slot == Some(profile.slot));
         let body = self
             .finished(asked, &profile, list.items, list.total)
             .await?;
         if let Some(key) = keep {
-            self.keep(key, &profile, &body).await;
+            self.keep(key, asked, &profile, &body).await;
         }
         self.with_episodes(asked, &profile, body).await
+    }
+
+    /// The provider's list for a title in a category, and the id range it is from; None: it failed.
+    async fn list(
+        &self,
+        asked: &Asked,
+        category: &str,
+        native: bool,
+    ) -> Result<Option<(Listed, Option<i64>)>, Left> {
+        let (op, mut args) = asked.question(category, native);
+        if category == "*" {
+            args["category"] = json!("*");
+        }
+        let answer = self.ask(op, args).await;
+        let Answer::Ok(given) = &*answer else {
+            return Ok(None);
+        };
+        let (made, reason) = watched(|| listed(asked, given, self.ctx.is_portal));
+        Ok(Some((made.ok_or(reason)?, given.slot)))
     }
 
     /// The category of a title asked for with "*". On a connection of its own: it can read every
     /// list, and an answer that is kept never waits for that.
     async fn category(&self, asked: &Asked, profile: &Profile) -> Result<String, Left> {
+        let _turn = self.titles.lookups.acquire().await;
         let (titles, asked, profile) = (self.titles.clone(), asked.clone(), profile.clone());
         let work = tokio::task::spawn_blocking(move || {
             let (made, reason) = watched(|| {
@@ -1008,16 +1097,22 @@ where
         work.await.map_err(|_| "failed")?
     }
 
-    /// The portal has the title no more: Node takes it out of everything that names it.
+    /// The provider has the title no more: Node hides it. Its viewers keep what they have of it.
     fn gone(&self, asked: &Asked, profile: &Profile, category: String) {
         let (run, asked, profile) = (self.clone(), asked.clone(), profile.clone());
         tokio::spawn(async move {
-            let found = match category.as_str() {
-                "*" => run.category(&asked, &profile).await.ok(),
-                _ => None,
-            };
+            // The profile may have been switched while the provider was asked.
+            let now = run.with_database(|_, conn| Profile::now(conn)).await;
+            if now.as_ref() != Ok(&profile) {
+                return;
+            }
             let id = format!("{}_{}", asked.kind_text(), asked.movie);
-            let message = json!({ "id": id, "category": found.unwrap_or(category) });
+            let message = json!({
+                "id": id,
+                "category": category,
+                "slot": profile.slot,
+                "titles": 0,
+            });
             let told = run
                 .node
                 .ask_node("/__front/title-gone", message, GONE_LIMIT);
@@ -1063,19 +1158,20 @@ where
         self.with_database(move |run, conn| {
             let ctx = &run.ctx;
             let mut items = items;
-            // catalog_page.rs leaves a provider's link to Node: here it is taken out meanwhile.
-            let mut sealed: Vec<Option<String>> = Vec::with_capacity(items.len());
+            // catalog_page.rs leaves every address in `cmd` to Node, this server's own too: here
+            // it is taken out meanwhile.
+            let mut links: Vec<Option<String>> = Vec::with_capacity(items.len());
             for item in &mut items {
                 let link = item.get("cmd").and_then(raw_str);
-                let link = link.filter(|l| is_upstream_link(l, Some(&ctx.origin)));
-                sealed.push(link.map(|l| seal(&l, Some(&ctx.origin), &ctx.secret).into_owned()));
-                if sealed.last().is_some_and(Option::is_some) {
+                let link = link.map(|l| seal(&l, Some(&ctx.origin), &ctx.secret).into_owned());
+                if link.is_some() {
                     item.set("cmd", Some("null".into()));
                 }
+                links.push(link);
             }
             let mut items = if asked.kind == Kind::Series && asked.has_season() {
                 for item in &mut items {
-                    episode_out(item, ctx)?;
+                    episode_out(item, ctx).or_else(|| why("episode_item"))?;
                 }
                 items
             } else {
@@ -1096,11 +1192,11 @@ where
                     Kind::Movie if of_an_episode => Owner::Nobody,
                     Kind::Movie => Owner::Title(&asked.movie),
                 };
-                enriched(conn, asked.kind, items, owner, &page_ctx)?
+                enriched(conn, asked.kind, items, owner, &page_ctx).or_else(|| why("title_item"))?
             };
-            for (item, sealed) in items.iter_mut().zip(sealed) {
-                if let Some(sealed) = sealed {
-                    item.set("cmd", Some(json_str(&sealed)));
+            for (item, link) in items.iter_mut().zip(links) {
+                if let Some(link) = link {
+                    item.set("cmd", Some(json_str(&link)));
                 }
             }
             Body::new(asked.page(), &total, items, ctx.is_portal)
@@ -1108,9 +1204,15 @@ where
         .await
     }
 
-    async fn keep(&self, key: String, profile: &Profile, body: &Body) {
+    /// shared.ts keptDetail.
+    async fn keep(&self, key: String, asked: &Asked, profile: &Profile, body: &Body) {
         let origin = json_str(&self.ctx.origin);
-        let stored = format!(r#"{{"origin":{origin},"response":{}}}"#, body.json());
+        let whole = if asked.has_season() {
+            ""
+        } else {
+            "\"whole\":true,"
+        };
+        let stored = format!(r#"{{"origin":{origin},{whole}"response":{}}}"#, body.json());
         let (titles, profile) = (self.titles.clone(), profile.clone());
         let work = tokio::task::spawn_blocking(move || titles.keep(&key, &profile, &stored));
         let _ = tokio::time::timeout(KEPT_WAIT, work).await;
@@ -1175,7 +1277,7 @@ where
         profile: i64,
         mut items: Vec<JsObject>,
     ) -> Option<Episodes> {
-        plain_episode_names(&mut items)?;
+        plain_episode_names(&mut items).or_else(|| why("episode_name"))?;
         let number = match asked.number {
             Some(n) => Some(n),
             None => self.season_number(conn, asked, profile)?,
@@ -1215,6 +1317,9 @@ where
             return Some(None);
         };
         for item in unpacked(&stored, "")?.data {
+            if truthy(item.get("is_episode")) {
+                continue;
+            }
             if js_string(item.get("id")).as_deref() == Some(season) {
                 return Some(Some(season_number_of(&item)?).filter(|n| *n != 0));
             }
@@ -1246,7 +1351,13 @@ where
     async fn seasons(&self, asked: &Asked) -> Result<Got, Left> {
         let movie = asked.movie.clone();
         let parts = self
-            .with_database(move |run, conn| find_parts(conn, &run.rules, &movie))
+            .with_database(move |run, conn| {
+                let slot = Profile::now(conn)?.slot;
+                if of_other_profile(&movie, slot) {
+                    return Some(None);
+                }
+                find_parts(conn, &run.rules, &movie, slot)
+            })
             .await?;
         let Some(parts) = parts else {
             return self.plain(asked).await;
@@ -1416,6 +1527,7 @@ where
 mod tests {
     use super::*;
     use crate::catalog_route::tests::{difference, fill};
+    use crate::provider_door::Given;
     use crate::sealed_cmd::unseal;
     use regex::Regex;
     use std::path::Path;
@@ -1434,12 +1546,14 @@ mod tests {
             Some("movie-detail-v2:5:0:1")
         );
         for q in [
-            "movieId=5&seasonId=0",
+            "movieId=5",
             "movieId=5&seasonId=&page=1",
             "movieId=5&search=",
         ] {
             assert_eq!(key(series(q)).as_deref(), Some("series-detail-v2:5:0:1"));
         }
+        // The specials are a season, not the season list.
+        assert_eq!(key(series("movieId=5&seasonId=0")), None);
         let merged = series("movieId=5&seasonId=m%3A2%3A5.1%7E7.2&page=3");
         assert_eq!(
             key(merged).as_deref(),
@@ -1490,6 +1604,16 @@ mod tests {
         assert!(objects("[1]").is_none() && objects("[{},]").is_none());
     }
 
+    #[test]
+    fn a_missing_picture_keeps_its_place() {
+        let mut item =
+            JsObject::from_js(r#"{"id":1,"cmd":"","time":0,"series":[{"cmd":""}]}"#).unwrap();
+        place_picture(&mut item);
+        item.set("screenshot_uri", Some("\"x\"".into()));
+        let want = r#"{"id":1,"cmd":"","screenshot_uri":"x","time":0,"series":[{"cmd":""}]}"#;
+        assert_eq!(item.to_json(), want);
+    }
+
     // ── the recorded answers ──
 
     /// The provider as it was recorded, and what is asked of it.
@@ -1500,6 +1624,10 @@ mod tests {
         path: PathBuf,
         slow: bool,
         is_portal: bool,
+        /// The id range its answers are from.
+        slot: i64,
+        /// Questions Node did not ask.
+        strange: Mutex<Vec<String>>,
     }
 
     /// Link questions hold the id as a number or its text; only a portal reads the category.
@@ -1527,7 +1655,8 @@ mod tests {
                 .iter()
                 .find(|(o, a, _)| *o == op && same(&op, a, &args, self.is_portal));
             let Some((_, _, answer)) = found else {
-                panic!("Node did not ask {op} {args}");
+                self.strange.lock().unwrap().push(format!("{op} {args}"));
+                return Answer::Failed(None);
             };
             if op == "tmdb_season" {
                 // Node keeps what TMDB said (providerDoor.ts).
@@ -1548,7 +1677,10 @@ mod tests {
             match answer {
                 Value::String(down) if down == "down" => Answer::Down,
                 answer => match answer["ok"].as_str() {
-                    Some(text) => Answer::Ok(text.into()),
+                    Some(text) => Answer::Ok(Given {
+                        json: text.into(),
+                        slot: Some(self.slot),
+                    }),
                     None => Answer::Failed(None),
                 },
             }
@@ -1625,11 +1757,13 @@ mod tests {
 
     /// Every step of a recording, in order: the answers, what was asked of the provider, the
     /// titles that are gone and the answers that are kept.
-    async fn replay(kind: &str) -> (usize, usize) {
+    /// Every mismatch is told together at the end.
+    async fn replay(kind: &str, at_least: usize) {
         let data = recorded(kind);
         let secret = Secret::from_value("the secret of this replay");
         let is_portal = data["isPortal"].as_bool().unwrap();
         let (mut answered, mut left) = (0, 0);
+        let mut wrong: Vec<String> = Vec::new();
         for (i, scenario) in data["scenarios"].as_array().unwrap().iter().enumerate() {
             let folder = std::env::temp_dir()
                 .join(format!("pc-title-open-{kind}-{i}-{}", std::process::id()));
@@ -1655,6 +1789,8 @@ mod tests {
                     path: path.clone(),
                     slow: false,
                     is_portal,
+                    slot: scenario["slot"].as_i64().unwrap(),
+                    strange: Mutex::default(),
                 });
                 let node = Told::default();
                 let (route, query) = url.split_once('?').unwrap();
@@ -1666,22 +1802,37 @@ mod tests {
                     }
                 };
                 let asked = std::mem::take(&mut *door.asked.lock().unwrap());
-                assert!(
-                    asked.len() <= door.answers.len(),
-                    "{label}: asked {asked:?}"
-                );
+                if asked.len() > door.answers.len() {
+                    wrong.push(format!("{label}: asked too often, {asked:?}"));
+                }
+                for question in door.strange.lock().unwrap().iter() {
+                    wrong.push(format!("{label}: Node did not ask {question}"));
+                }
                 if let Some(reason) = step["node"].as_str() {
-                    assert_eq!(got.err(), Some(reason), "{label}: left to Node");
+                    match got.err() {
+                        Some(why) if why == reason => {}
+                        why => wrong.push(format!("{label}: left for {why:?}, not {reason}")),
+                    }
                     left += 1;
                     // Node goes on from here: its rows are in the next step's `sql`.
                     continue;
                 }
-                let got = got.unwrap_or_else(|reason| panic!("{label}: left to Node: {reason}"));
+                let got = match got {
+                    Ok(got) => got,
+                    Err(reason) => {
+                        wrong.push(format!("{label}: left to Node, {reason}"));
+                        continue;
+                    }
+                };
+                answered += 1;
                 let want = step["body"].as_str().unwrap();
                 let json = plain(&got.json, &secret);
-                assert!(json == want, "{label}: {}", difference(&json, want));
-                assert_eq!(got.status.as_u16(), step["status"], "{label}");
-                answered += 1;
+                if json != want {
+                    wrong.push(format!("{label}: {}", difference(&json, want)));
+                }
+                if step["status"] != got.status.as_u16() {
+                    wrong.push(format!("{label}: status {}", got.status));
+                }
 
                 // Told beside the answer.
                 let mut gone = Vec::new();
@@ -1693,14 +1844,25 @@ mod tests {
                     }
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
-                assert_eq!(json!(gone), step["gone"], "{label}: gone");
-                assert_eq!(kept(&path, &secret), step["kept"], "{label}: kept");
+                if json!(gone) != step["gone"] {
+                    wrong.push(format!("{label}: gone {gone:?}, Node {}", step["gone"]));
+                }
+                let kept = kept(&path, &secret);
+                if kept != step["kept"] {
+                    wrong.push(format!("{label}: kept {kept}, Node {}", step["kept"]));
+                }
             }
             drop(titles);
             catalog.close();
             let _ = std::fs::remove_dir_all(&folder);
         }
-        (answered, left)
+        assert!(
+            wrong.is_empty(),
+            "{} wrong:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
+        assert!(answered >= at_least, "{answered} answered, {left} left");
     }
 
     /// The kept answers that still count, by key, with a digest of each.
@@ -1726,24 +1888,21 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn answers_match_nodes_routes_for_a_portal() {
-        let (answered, left) = replay("stalker").await;
-        assert!(answered >= 185, "{answered} answered, {left} left");
+        replay("stalker", 208).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn answers_match_nodes_routes_for_xtream() {
-        let (answered, left) = replay("xtream").await;
-        assert!(answered >= 39, "{answered} answered, {left} left");
+        replay("xtream", 52).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn answers_match_nodes_routes_for_a_playlist() {
-        let (answered, left) = replay("m3u").await;
-        assert!(answered >= 20, "{answered} answered, {left} left");
+        replay("m3u", 20).await;
     }
 
     /// The first scenario's first step of a recording, ready to be asked.
-    fn first_step(name: &str) -> (Arc<Titles>, Arc<Recorded>, Value, PathBuf) {
+    fn first_step(name: &str, slot: i64) -> (Arc<Titles>, Arc<Recorded>, Value, PathBuf) {
         let data = recorded("stalker");
         let scenario = &data["scenarios"][0];
         let step = scenario["steps"][0].clone();
@@ -1762,13 +1921,15 @@ mod tests {
             path,
             slow: true,
             is_portal: true,
+            slot,
+            strange: Mutex::default(),
         });
         (titles, door, step, folder)
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn equal_requests_at_the_same_moment_are_one_question() {
-        let (titles, door, step, folder) = first_step("shared");
+        let (titles, door, step, folder) = first_step("shared", 0);
         let secret = Secret::from_value("the secret of this test");
         let (route, query) = step["url"].as_str().unwrap().split_once('?').unwrap();
         let one = || {
@@ -1792,7 +1953,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn what_the_portal_gave_is_kept_when_the_app_hangs_up() {
-        let (titles, door, step, folder) = first_step("left");
+        let (titles, door, step, folder) = first_step("left", 0);
         let secret = Secret::from_value("the secret of this test");
         let (route, query) = step["url"].as_str().unwrap().split_once('?').unwrap();
         let asked = Asked::read(route, Some(query)).unwrap();
@@ -1812,6 +1973,46 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert_eq!(kept(&door.path, &secret), step["kept"]);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_answer_of_another_profiles_provider_is_not_kept() {
+        let (titles, door, step, folder) = first_step("switched", 1);
+        let secret = Secret::from_value("the secret of this test");
+        let (route, query) = step["url"].as_str().unwrap().split_once('?').unwrap();
+        let asked = Asked::read(route, Some(query)).unwrap();
+        let node = Told::default();
+        let got = titles
+            .answer(asked, ctx(&step, &secret, true), door.clone(), node.clone())
+            .await;
+        assert_eq!(got.unwrap().status, StatusCode::OK);
+        assert_eq!(kept(&door.path, &secret), json!({}));
+        // An empty answer of it says nothing about the title either.
+        let answers = door.answers.iter().map(|(op, args, _)| {
+            let empty = json!({ "ok": r#"{"js":{"total_items":0,"data":[]}}"# });
+            (op.clone(), args.clone(), empty)
+        });
+        let mut answers: Vec<(String, Value, Value)> = answers.collect();
+        let mut everywhere = answers[0].clone();
+        everywhere.1["category"] = json!("*");
+        answers.push(everywhere);
+        for (slot, told) in [(1, 0), (0, 1)] {
+            let empty = Arc::new(Recorded {
+                answers: answers.clone(),
+                asked: Mutex::default(),
+                path: door.path.clone(),
+                slow: false,
+                is_portal: true,
+                slot,
+                strange: Mutex::default(),
+            });
+            let asked = Asked::read(route, Some(query)).unwrap();
+            let got = titles.answer(asked, ctx(&step, &secret, true), empty, node.clone());
+            assert_eq!(got.await.unwrap().status, StatusCode::OK);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(node.0.lock().unwrap().len(), told, "slot {slot}");
+        }
         let _ = std::fs::remove_dir_all(folder);
     }
 

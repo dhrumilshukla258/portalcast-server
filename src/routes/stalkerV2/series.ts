@@ -43,7 +43,7 @@ import { channelLogoPath, proxiedLogoPath, proxiedImageUrl } from "@/providers/p
 import { rememberSeasonNumbers, withTmdbEpisodes } from "@/content/tmdbEpisodes";
 import { fetchMovieMeta, fetchTVMeta } from "@/content/tmdb";
 import { searchSubtitles, resolveSubtitleDownloadUrl } from "@/content/opensubtitles";
-import { pruneContentMeta } from "@/content/metaEnrichment";
+import { askTitle, nothingFound, otherProfiles, stillOurs, titleIsGone } from "./openTitle";
 import {
   stripUpstreamFields,
   streamUserLabel,
@@ -55,7 +55,7 @@ import {
   getActiveProfileId,
   generateCacheKey,
   mapChannel,
-  filterBySearch, detailCacheKey, rebaseOrigin, DETAIL_CACHE_MS
+  filterBySearch, detailCacheKey, keptDetail, servesDetail, rebaseOrigin, DETAIL_CACHE_MS
 } from "./shared";
 import { allPage } from "@/content/catalog/all";
 import { profileKey } from "@/config/profileSlots";
@@ -104,6 +104,8 @@ export const seriesRoutes: ServerRoute[] = [
         if (category == 0 && movieId == 0) {
           return h.redirect("/api/v2/series-groups");
         }
+
+        if (Number(movieId) !== 0 && otherProfiles(movieId, seasonId, episodeId)) return nothingFound(page);
 
         // Discover's item-open flow (App.tsx openDiscoverItem) doesn't know which
         // real category a title lives in, so it always requests category="*" alongside
@@ -176,7 +178,7 @@ export const seriesRoutes: ServerRoute[] = [
         const detailKey = detailCacheKey("series", { movieId, seasonId, episodeId, page, search });
         if (detailKey) {
           const kept = await ContentCache.findOne({ where: { profileId, cacheKey: detailKey } });
-          if (kept && new Date() < kept.expiresAt) {
+          if (kept && new Date() < kept.expiresAt && servesDetail(kept.response, seasonId)) {
             return withEpisodeVideo(rebaseOrigin(kept.response, getPublicOrigin(request)));
           }
         }
@@ -307,9 +309,10 @@ export const seriesRoutes: ServerRoute[] = [
 
         const sortParam = sort === "alphabetic" ? "name" : "added";
         const portalCategory = String(category).startsWith("vcat_") ? "*" : category;
-        const res = isNativeSeries
-          ? await serverManager.getProvider().getSeries({ category: portalCategory, page: Number(page), movieId, seasonId, episodeId, search, token: query.token, sort: sortParam, ...others })
-          : await serverManager.getProvider().getMovies({ category: portalCategory, page: Number(page), movieId, seasonId, episodeId, search, token: query.token, sort: sortParam });
+        const { res, slot, gone } = await askTitle((category) => isNativeSeries
+          ? serverManager.getProvider().getSeries({ category, page: Number(page), movieId, seasonId, episodeId, search, token: query.token, sort: sortParam, ...others })
+          : serverManager.getProvider().getMovies({ category, page: Number(page), movieId, seasonId, episodeId, search, token: query.token, sort: sortParam }),
+          portalCategory, Number(movieId) !== 0 && !seasonId && !search && Number(page) === 1);
 
         if (res?.js?.data && Array.isArray(res.js.data)) {
           res.js.data = res.js.data.map((item: any) => {
@@ -358,14 +361,9 @@ export const seriesRoutes: ServerRoute[] = [
           }
         }
 
-        // A direct movieId lookup for the season list (not a specific season's
-        // episodes) that came back empty means the portal no longer has this
-        // series at all — same reasoning as the movies route's prune below.
-        if (Number(movieId) !== 0 && !seasonId && firstPageData.length === 0) {
-          pruneContentMeta(`series_${movieId}`, String(category)).catch((e) =>
-            logger.error({ err: e }, `[MetaEnrich] prune failed for series_${movieId}`)
-          );
-        }
+        // The portal has this title no more: it is hidden from Discover, search and its category,
+        // beside the answer. Watch progress is kept (openTitle.ts).
+        if (gone) titleIsGone(`series_${movieId}`, String(category), profileId, slot);
 
         const portalTotal = res?.js?.total_items ?? 0;
         const ratio = isNativeSeries ? 1 : (rawData.length > 0 ? firstPageData.length / rawData.length : 1);
@@ -398,10 +396,10 @@ export const seriesRoutes: ServerRoute[] = [
         // Never cache an empty page: right after a profile switch or restart the per-category
         // warm hasn't run yet, and caching that empty "All" page hid the whole catalog from
         // every client for CACHE_DURATION_MS (found 2026-10-18).
-        if (!search && res?.js && firstPageData.length > 0 && !(await keptByFrontDoor(profileId, detailKey))) {
+        if (!search && res?.js && firstPageData.length > 0 && (await stillOurs(profileId, slot)) && !(await keptByFrontDoor(profileId, detailKey))) {
           await ContentCache.upsert(
             detailKey
-              ? { profileId, cacheKey: detailKey, response: { origin: getPublicOrigin(request), response: responsePayload }, expiresAt: new Date(Date.now() + DETAIL_CACHE_MS) }
+              ? { profileId, cacheKey: detailKey, response: keptDetail(getPublicOrigin(request), responsePayload, seasonId), expiresAt: new Date(Date.now() + DETAIL_CACHE_MS) }
               : { profileId, cacheKey, response: responsePayload, expiresAt: new Date(Date.now() + CACHE_DURATION_MS) },
           );
         }

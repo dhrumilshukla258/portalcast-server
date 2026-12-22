@@ -34,6 +34,7 @@ pub enum Op {
     Series,
     MovieLink,
     SeriesLink,
+    #[allow(dead_code)] // for /api/v2/expiry, still in Node
     Expiry,
     TmdbSeason,
 }
@@ -51,10 +52,24 @@ impl Op {
     }
 }
 
+/// What the provider's client in Node gave, as JSON.stringify writes it: the fields in their order, the
+/// numbers in their form (js_json.rs `JsObject` reads it). `null` for nothing. Reads as its text.
+pub struct Given {
+    pub json: String,
+    /// The id range of the profile that provider is for (profileIds.ts): the profile may have been
+    /// switched since the question was thought of. None: Node did not say.
+    pub slot: Option<i64>,
+}
+
+impl std::ops::Deref for Given {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.json
+    }
+}
+
 pub enum Answer {
-    /// What the provider's client in Node gave, as JSON.stringify writes it: the fields in their
-    /// order, the numbers in their form (js_json.rs `JsObject` reads it). `null` for nothing.
-    Ok(String),
+    Ok(Given),
     /// The provider cannot be reached (streaming/providerDown.ts isProviderDown).
     Down,
     /// It failed another way; the HTTP status when there was one. Also when Node did not answer.
@@ -92,13 +107,20 @@ impl<C: AskText> ProviderDoor for Door<C> {
     }
 }
 
-/// `{"ok":…}`, `{"down":true}` or `{"failed":404}`, exactly as providerDoor.ts writes them.
+/// `{"ok":…,"slot":0}`, `{"down":true}` or `{"failed":404}`, exactly as providerDoor.ts writes them.
 fn read(mut text: String) -> Answer {
     const OK: &str = "{\"ok\":";
     if text.starts_with(OK) && text.len() > OK.len() + 1 && text.ends_with('}') {
         text.pop();
         text.drain(..OK.len());
-        return Answer::Ok(text);
+        // The last field; inside a text its quotes would be escaped.
+        const SLOT: &str = ",\"slot\":";
+        let slot = text.rfind(SLOT).and_then(|at| {
+            let slot = text[at + SLOT.len()..].parse().ok()?;
+            text.truncate(at);
+            Some(slot)
+        });
+        return Answer::Ok(Given { json: text, slot });
     }
     if text == "{\"down\":true}" {
         return Answer::Down;
@@ -115,7 +137,10 @@ mod tests {
 
     fn told(answer: Answer) -> String {
         match answer {
-            Answer::Ok(text) => format!("ok {text}"),
+            Answer::Ok(given) => match given.slot {
+                Some(slot) => format!("ok {} of {slot}", &*given),
+                None => format!("ok {}", &*given),
+            },
             Answer::Down => "down".into(),
             Answer::Failed(status) => format!("failed {status:?}"),
         }
@@ -126,6 +151,12 @@ mod tests {
         for (text, want) in [
             (r#"{"ok":{"b":1.50,"a":[1]}}"#, r#"ok {"b":1.50,"a":[1]}"#),
             (r#"{"ok":null}"#, "ok null"),
+            (r#"{"ok":null,"slot":0}"#, "ok null of 0"),
+            (
+                r#"{"ok":{"slot":7,"a":",\"slot\":3"},"slot":31}"#,
+                r#"ok {"slot":7,"a":",\"slot\":3"} of 31"#,
+            ),
+            (r#"{"ok":{"a":1,"slot":7}}"#, r#"ok {"a":1,"slot":7}"#),
             (r#"{"ok":"}"}"#, r#"ok "}""#),
             (r#"{"down":true}"#, "down"),
             (r#"{"failed":404}"#, "failed Some(404)"),

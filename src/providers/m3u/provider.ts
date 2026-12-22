@@ -264,7 +264,11 @@ export class M3uProvider implements IProvider {
 
   async getMovies(params: MoviesApiParams): Promise<Data<Programs<Video>>> {
     const lib = await this.lib();
-    if (!lib) return { js: { total_items: 0, max_page_items: PAGE, data: [] } };
+    if (!lib) {
+      // An empty list would say that the title is gone.
+      if (params.movieId) throw new Error("the playlist could not be loaded");
+      return { js: { total_items: 0, max_page_items: PAGE, data: [] } };
+    }
     // The apps' "resolve the episode file" call: movieId is then a series id.
     if (params.episodeId && params.movieId) {
       const ep = this.findEpisode(lib, String(params.movieId), String(params.episodeId));
@@ -308,7 +312,11 @@ export class M3uProvider implements IProvider {
 
   async getSeries(params: MoviesApiParams): Promise<Data<Programs<Video>>> {
     const lib = await this.lib();
-    if (!lib) return { js: { total_items: 0, max_page_items: PAGE, data: [] } };
+    if (!lib) {
+      // An empty list would say that the title is gone.
+      if (params.movieId) throw new Error("the playlist could not be loaded");
+      return { js: { total_items: 0, max_page_items: PAGE, data: [] } };
+    }
     const show = params.movieId ? this.idx_()?.shows.get(String(params.movieId)) : undefined;
     if (params.movieId && params.seasonId) {
       const eps = (show?.seasons[Number(params.seasonId)] ?? []).map((e) => this.episodeVideo(show!, e));

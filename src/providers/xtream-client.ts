@@ -209,6 +209,18 @@ export class XtreamClient implements IProvider {
     return request;
   }
 
+  /**
+   * One title's own answer. A 200 can hold something else (the account refused, an error page): that is
+   * a failure, not a title without files or seasons, and it is not kept. `[]` is what PHP makes of none.
+   */
+  private async titleInfo(params: Record<string, any>): Promise<any> {
+    const data = await this.makeRequest(params);
+    const isInfo = data && typeof data === "object" && (Array.isArray(data) ? data.length === 0 : ["info", "movie_data", "episodes", "seasons"].some((key) => key in data));
+    if (isInfo) return data;
+    this.cache.del(this.getCacheKey(params));
+    throw new Error(`XtreamClient ${params.action}: the answer is not about a title`);
+  }
+
   async getToken(refreshToken: boolean): Promise<string | null> {
     const data = await this.makeRequest({});
     if (data.user_info && data.user_info.auth === 1) {
@@ -351,48 +363,42 @@ export class XtreamClient implements IProvider {
       return { js: { total_items: episode ? 1 : 0, max_page_items: 1, data: episode ? [episode] : [] } };
     }
     if (params.movieId && Number(params.movieId) !== 0) {
-      try {
-        const data = await this.makeRequest({
-          action: "get_vod_info",
-          vod_id: params.movieId,
-        });
+      // A failure is the caller's to answer: an empty list would say that the film is gone.
+      const data = await this.titleInfo({ action: "get_vod_info", vod_id: params.movieId });
 
-        if (data && data.info) {
-          const info = data.info;
-          const movieData = data.movie_data || {};
-          const extension = info.container_extension || movieData.container_extension || "mp4";
+      if (data && data.info) {
+        const info = data.info;
+        const movieData = data.movie_data || {};
+        const extension = info.container_extension || movieData.container_extension || "mp4";
 
-          const video: any = {
-            id: params.movieId,
-            name: info.name || movieData.name || "",
-            cmd: `http://${initialConfig.hostname}:${initialConfig.port}/movie/${this.username}/${this.password}/${params.movieId}.${extension}`,
-            screenshot_uri: info.cover_big || info.movie_image || "",
-            category_id: info.category_id || "",
-            time: info.added ? parseInt(info.added) : 0,
-            rating_imdb: info.rating || "0",
-            runtime: info.duration_secs
-              ? Math.floor(parseInt(info.duration_secs) / 60)
-              : info.duration
-                ? parseDurationToMinutes(info.duration)
-                : 0,
-            description: (info.description || info.plot || "").trim() || "No description available",
-            director: (info.director || "").trim() || "-",
-            actors: (info.actors || info.cast || "").trim() || "-",
-            year: (info.releasedate ? info.releasedate.split("-")[0] : "").trim() || "-",
-            country: (info.country || "").trim() || "-",
-            genres_str: (info.genre || "").trim() || "-",
-          };
+        const video: any = {
+          id: params.movieId,
+          name: info.name || movieData.name || "",
+          cmd: `http://${initialConfig.hostname}:${initialConfig.port}/movie/${this.username}/${this.password}/${params.movieId}.${extension}`,
+          screenshot_uri: info.cover_big || info.movie_image || "",
+          category_id: info.category_id || "",
+          time: info.added ? parseInt(info.added) : 0,
+          rating_imdb: info.rating || "0",
+          runtime: info.duration_secs
+            ? Math.floor(parseInt(info.duration_secs) / 60)
+            : info.duration
+              ? parseDurationToMinutes(info.duration)
+              : 0,
+          description: (info.description || info.plot || "").trim() || "No description available",
+          director: (info.director || "").trim() || "-",
+          actors: (info.actors || info.cast || "").trim() || "-",
+          year: (info.releasedate ? info.releasedate.split("-")[0] : "").trim() || "-",
+          country: (info.country || "").trim() || "-",
+          genres_str: (info.genre || "").trim() || "-",
+        };
 
-          return {
-            js: {
-              total_items: 1,
-              max_page_items: 1,
-              data: [video],
-            },
-          };
-        }
-      } catch (err) {
-        logger.error(`Error fetching get_vod_info for movieId ${params.movieId}: ${err}`);
+        return {
+          js: {
+            total_items: 1,
+            max_page_items: 1,
+            data: [video],
+          },
+        };
       }
       return { js: { total_items: 0, max_page_items: 1, data: [] } };
     }
@@ -511,7 +517,7 @@ export class XtreamClient implements IProvider {
 
   /** One episode of a series, shaped like getSeries' episode rows; null if not found. */
   private async findEpisode(seriesId: number | string, episodeId: number | string): Promise<Video | null> {
-    const data = await this.makeRequest({ action: "get_series_info", series_id: seriesId });
+    const data = await this.titleInfo({ action: "get_series_info", series_id: seriesId });
     if (!data?.episodes) return null;
     for (const seasonNum of Object.keys(data.episodes)) {
       const list = data.episodes[seasonNum];
@@ -540,10 +546,7 @@ export class XtreamClient implements IProvider {
 
   async getSeries(params: MoviesApiParams): Promise<Data<Programs<Video>>> {
     if (params.movieId && params.seasonId) {
-      const data = await this.makeRequest({
-        action: "get_series_info",
-        series_id: params.movieId, // Request info using Series ID
-      });
+      const data = await this.titleInfo({ action: "get_series_info", series_id: params.movieId });
 
       const episodes: Video[] = [];
       const seasonNumStr = params.seasonId.toString();
@@ -601,10 +604,7 @@ export class XtreamClient implements IProvider {
     }
     // 1. Handle Series Info (Seasons & Episodes together)
     if (params.movieId && Number(params.movieId) !== 0) {
-      const data = await this.makeRequest({
-        action: "get_series_info",
-        series_id: params.movieId,
-      });
+      const data = await this.titleInfo({ action: "get_series_info", series_id: params.movieId });
 
       const seasons: Video[] = [];
 

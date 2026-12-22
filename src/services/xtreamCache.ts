@@ -9,6 +9,7 @@ import { initialConfig, seriesFlag } from "@/config/server";
 import { serverManager } from "@/serverManager";
 import { readGenres, upsertGenre, deleteGenre } from "@/infra/storage";
 import { activeSlot, profileKey } from "@/config/profileSlots";
+import { ofOtherProfile } from "@/providers/profileIds";
 import { discoverOnDemand, onHoldSweep } from "@/content/discoverHold";
 
 const TTL_MS = 24 * 60 * 60 * 1000;
@@ -848,6 +849,9 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
     const provider = serverManager.getProvider();
     const isNativeSeries = await isNativeSeriesSource();
 
+    // A page that came back empty before the end: what is missing from it is not gone.
+    const incomplete = (key: string, read: number, total: number) => logger.warn(`[Catchup] ${key}: only ${read} of ${total} could be read, nothing removed`);
+
     // ── Helper: reconcile a mixed movie+series category from getMovies() ────────
     const reconcileMovieGenre = async (genre: any) => {
       const vodKey    = `vod_streams_${genre.id}`;
@@ -880,6 +884,7 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
         const toAddMovies: any[]  = [];
         const toAddSeries: any[]  = [];
         const seenPortalIds       = new Set<string>();
+        let read = 0; // entries read: fewer than the portal counts is a scan that broke off
         let balance = 0;
         let done    = false;
 
@@ -887,6 +892,7 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
           const items: any[] = page === 1 ? page1Items : ((await provider.getMovies({ category: genre.id, page }))?.js?.data || []);
           if (items.length === 0) break;
 
+          read += items.length;
           for (const item of items) {
             const id       = String(item.id);
             const isSeries = item[seriesFlag()] == 1;
@@ -902,8 +908,8 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
         }
 
         // Any local items NOT seen in the pages we scanned were deleted from portal
-        const deletedMovieIds  = new Set([...existingMovieIds].filter(id => seenPortalIds.has(`m:${id}`) === false && balance < diff));
-        const deletedSeriesIds = new Set([...existingSeriesIds].filter(id => seenPortalIds.has(`s:${id}`) === false && balance < diff));
+        const deletedMovieIds  = new Set([...existingMovieIds].filter(id => seenPortalIds.has(`m:${id}`) === false && balance < diff && read >= portalTotal));
+        const deletedSeriesIds = new Set([...existingSeriesIds].filter(id => seenPortalIds.has(`s:${id}`) === false && balance < diff && read >= portalTotal));
 
         if (onRemoved) {
           for (const id of deletedMovieIds) await onRemoved(`movie_${id}`, genre.id);
@@ -947,6 +953,7 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
           }, 2),
         ];
 
+        if (allPortalItems.length < portalTotal) return incomplete(vodKey, allPortalItems.length, portalTotal);
         for (const item of allPortalItems) {
           const id       = String(item.id);
           const isSeries = item[seriesFlag()] == 1;
@@ -1008,12 +1015,14 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
 
         const toAdd: any[]  = [];
         const seenIds       = new Set<string>();
+        let read = 0;
         let balance = 0;
         let done    = false;
 
         for (let page = 1; !done; page++) {
           const items: any[] = page === 1 ? page1Items : ((await provider.getSeries({ category: genre.id, page }))?.js?.data || []);
           if (items.length === 0) break;
+          read += items.length;
           for (const item of items) {
             const id = String(item.id);
             seenIds.add(id);
@@ -1025,7 +1034,7 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
           }
         }
 
-        const deletedIds = new Set([...existingIds].filter(id => !seenIds.has(id) && balance < diff));
+        const deletedIds = new Set([...existingIds].filter(id => !seenIds.has(id) && balance < diff && read >= portalTotal));
         if (onRemoved) for (const id of deletedIds) await onRemoved(`series_${id}`, genre.id);
         const kept       = existing.filter((s: any) => !deletedIds.has(String(s.series_id)));
         const all        = [
@@ -1046,6 +1055,7 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
           }, 2),
         ];
 
+        if (allPortalItems.length < portalTotal) return incomplete(seriesKey, allPortalItems.length, portalTotal);
         const portalIds = new Set(allPortalItems.map((s: any) => String(s.id)));
         const toAdd     = allPortalItems.filter((s: any) => !existingIds.has(String(s.id)));
         const kept      = existing.filter((s: any) => portalIds.has(String(s.series_id)));
@@ -1060,7 +1070,8 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
       }
     };
 
-    const matchesFilter = (id: string) => !genreFilter || genreFilter.has(id);
+    // Another profile's categories are not this portal's to compare.
+    const matchesFilter = (id: string) => !ofOtherProfile(id, activeSlot()) && (!genreFilter || genreFilter.has(id));
     const pace = async () => { if (throttleMs > 0) await new Promise((r) => setTimeout(r, throttleMs)); };
 
     const movieGenres = await readGenres("movie");

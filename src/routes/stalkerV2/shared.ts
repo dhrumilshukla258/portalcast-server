@@ -355,8 +355,20 @@ export const DETAIL_CACHE_MS = 24 * 60 * 60 * 1000;
 
 export function detailCacheKey(type: "movie" | "series", q: { movieId?: any; seasonId?: any; episodeId?: any; page?: any; search?: any }): string | null {
   if (!Number(q.movieId) || q.search || Number(q.episodeId) > 0) return null;
+  // The text "0" is a season (the specials), and this key would be that of the season list.
+  if (q.seasonId === "0") return null;
   // v2 (2026-10-25): answers cached before then gave a movie's files another title's details.
   return `${type}-detail-v2:${q.movieId}:${q.seasonId || 0}:${q.page || 1}`;
+}
+
+/** What a detail answer is kept as. `whole`: it is the title's own list, not a season's. */
+export const keptDetail = (origin: string, response: any, seasonId?: any) => ({ origin, ...(seasonId ? {} : { whole: true }), response });
+
+/** Whether a kept answer is for this request: before 2026-12-22 the episodes of season "0" were kept as
+ *  the title's own list (they run out within a day). */
+export function servesDetail(stored: any, seasonId?: any): boolean {
+  const data = stored?.response?.data;
+  return !!seasonId || stored?.whole === true || !Array.isArray(data) || !data.some((item: any) => item?.is_episode);
 }
 
 /** A stored detail answer, its image addresses moved to `origin` when it was built for another. */

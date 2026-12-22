@@ -12,6 +12,7 @@ class ServerManager {
   private static instance: ServerManager;
   private server: Server | null = null;
   private provider: IProvider | null = null;
+  private slot = 0;
 
   private constructor() {}
 
@@ -39,7 +40,14 @@ class ServerManager {
       logger.info("Initialized Stalker Provider");
     }
     // A profile other than the first sees its portal's ids in its own range (providers/profileIds.ts).
-    this.provider = scopeProvider(this.provider, activeSlot());
+    this.slot = activeSlot();
+    this.provider = scopeProvider(this.provider, this.slot);
+  }
+
+  /** The id range of the profile the provider was made for (config/profileSlots.ts). */
+  providerSlot(): number {
+    if (!this.provider) this.initProvider();
+    return this.slot;
   }
 
   getProvider(): IProvider {

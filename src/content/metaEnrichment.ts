@@ -9,7 +9,12 @@ import { findTvmazeShow } from "@/content/tvmaze";
 import { deleteProgressForMedia, sealProgressLinks } from "@/content/viewers";
 import { channelOf } from "@/content/titleClean";
 import { Op, Transaction } from "sequelize";
-import { xtreamCache, catchupScan } from "@/services/xtreamCache";
+import { xtreamCache, catchupScan, isNativeSeriesSource } from "@/services/xtreamCache";
+import { inBackground } from "@/services/portalPace";
+import { serverManager } from "@/serverManager";
+import { activeSlot } from "@/config/profileSlots";
+import { ofOtherProfile } from "@/providers/profileIds";
+import { UserProgress } from "@/models/UserProgress";
 import { readGenres } from "@/infra/storage";
 import { logger } from "@/infra/logger";
 import { fetchMovieMeta, fetchTVMeta, fetchMetaByTmdbId, TmdbMeta } from "@/content/tmdb";
@@ -643,62 +648,76 @@ async function backfillBackdrops(): Promise<void> {
   logger.info(`[MetaEnrich] HD backdrop refresh complete — updated ${updated}/${candidates.length} rows.`);
 }
 
-// Called at click-time (movies.ts/series.ts routes) when a direct
-// movieId/seriesId lookup against the live portal comes back empty — the
-// portal no longer has this item, so its Discover/ContentMeta row (and the
-// tag rows that made it show up in genre/country/theme filters) is now
-// pointing at dead content. Deleting it here, on the failed click itself,
-// means the item stops appearing in Discover/search on the very next fetch
-// instead of only being cleaned up on the next full enrichContentMeta() run
-// (manual-trigger only, per THROTTLE_MS above — could be days away).
-// `portalCategoryId` is the category the caller had just looked this item up
-// under (falls back to the row's own stored one) — used to also strip the
-// item out of that category's warmed vod_streams_*/series_list_* list cache,
-// which is what movie search/browsing actually reads from (see movies.ts'
-// "*"-category branch). Without this, the item would disappear from Discover
-// but keep surfacing in regular search/browse until that list cache happens
-// to get refreshed by the normal warm cycle.
-export async function pruneContentMeta(contentId: string, portalCategoryId?: string): Promise<void> {
+/** Titles hidden by an open that someone has progress of, until the sweep decides (sweepHiddenProgress):
+ *  { "movie_5": { category, at } }. */
+const HIDDEN_KEY = "hidden_titles";
+type HiddenTitles = Record<string, { category: string; at: number }>;
+let hiddenTail: Promise<unknown> = Promise.resolve();
+/** Changes the record, one change at a time. */
+function changeHidden(change: (hidden: HiddenTitles) => void): Promise<void> {
+  const next = hiddenTail.then(async () => {
+    const row = await SystemConfig.findByPk(HIDDEN_KEY);
+    const hidden: HiddenTitles = { ...((row?.value as any) ?? {}) };
+    change(hidden);
+    await SystemConfig.upsert({ key: HIDDEN_KEY, value: hidden });
+  });
+  hiddenTail = next.catch(() => undefined);
+  return next;
+}
+
+const rawIdOf = (contentId: string) => contentId.replace(/^(movie|series)_/, "");
+const listKeyOf = (contentId: string, category: string) => `${contentId.startsWith("movie_") ? "vod_streams_" : "series_list_"}${category}`;
+const listHas = (contentId: string, list: any[]) => list.some((item) => String(contentId.startsWith("movie_") ? item.stream_id : item.series_id) === rawIdOf(contentId));
+
+/**
+ * Takes a title out of Discover (its content_meta row and tags) and out of its category's list, which
+ * browsing and search read. Called when opening it found nothing (routes/stalkerV2/openTitle.ts).
+ *
+ * The scan takes one out this way too. What viewers have of it stays: progress, watched marks, My List.
+ * An open is one answer about one title and can be wrong. If the title is there after all, the catch-up
+ * scan lists it again (the portal then counts one more than the list), enrichment gives it its row back,
+ * and everything a viewer had is on it. If it is gone, the sweep below ends its progress.
+ *
+ * `category`: where it was looked up; the row's own category's list is cleaned too. A title of
+ * another profile is never touched.
+ */
+export async function hideTitle(contentId: string, category?: string): Promise<void> {
+  if (ofOtherProfile(rawIdOf(contentId), activeSlot())) return;
+  const own = ((await ContentMeta.findByPk(contentId, { attributes: ["portalCategoryId"], raw: true })) as any)?.portalCategoryId;
+  if (await UserProgress.count({ where: { mediaId: contentId } })) {
+    const known = [own, category].find((c) => c && c !== "*") ?? "*";
+    await changeHidden((hidden) => { hidden[contentId] ??= { category: String(known), at: Date.now() }; });
+  }
+  await removeTitle(contentId, category);
+}
+
+/** The one place where a title's progress ends without its viewer asking for it (sweepHiddenProgress). */
+async function endProgress(contentId: string): Promise<void> {
+  try {
+    const deleted = await deleteProgressForMedia(contentId);
+    if (deleted > 0) logger.info(`[MetaEnrich] Removed ${deleted} watch-progress row(s) of ${contentId}, which the provider has no more`);
+  } catch (e: any) {
+    logger.error(`[MetaEnrich] Failed to clean up UserProgress for ${contentId}: ${e.message}`);
+  }
+}
+
+async function removeTitle(contentId: string, portalCategoryId?: string): Promise<void> {
   const existing = await ContentMeta.findByPk(contentId);
   if (!existing && !portalCategoryId) return;
 
   const groupKey = existing?.groupKey;
   const wasRepresentative = existing?.isRepresentative;
-  const categoryId = portalCategoryId || existing?.portalCategoryId;
-
-  // UserProgress.mediaId uses this same movie_{id}/series_{id} shape (see
-  // client's saveUserProgress), so any Continue Watching entry for content
-  // that's been removed from the portal was otherwise left permanently
-  // orphaned — pointing at a title that no longer exists anywhere, with
-  // nothing to ever clean it up. Unconditional on `existing` (runs even if
-  // ContentMeta was already pruned by an earlier version of this function,
-  // before this cleanup existed) so it also retroactively catches those.
-  try {
-    const deleted = await deleteProgressForMedia(contentId);
-    if (deleted > 0) {
-      logger.info(`[MetaEnrich] Removed ${deleted} orphaned UserProgress row(s) for pruned content ${contentId}`);
-    }
-  } catch (e: any) {
-    logger.error(`[MetaEnrich] Failed to clean up UserProgress for pruned content ${contentId}: ${e.message}`);
-  }
+  const categories = new Set([portalCategoryId, existing?.portalCategoryId].filter((c): c is string => !!c));
 
   if (existing) {
     await removeAllTags(contentId);
     await existing.destroy();
   }
 
-  if (categoryId) {
-    const isMovie = contentId.startsWith("movie_");
-    const rawId = contentId.replace(/^(movie|series)_/, "");
-    const listCacheKey = isMovie ? `vod_streams_${categoryId}` : `series_list_${categoryId}`;
-    const idField = isMovie ? "stream_id" : "series_id";
-    const list = await xtreamCache.get<any[]>(listCacheKey);
-    if (list) {
-      const filtered = list.filter((item: any) => String(item[idField]) !== rawId);
-      if (filtered.length !== list.length) {
-        await xtreamCache.set(listCacheKey, filtered);
-      }
-    }
+  for (const category of categories) {
+    const key = listKeyOf(contentId, category);
+    const list = await xtreamCache.get<any[]>(key);
+    if (Array.isArray(list) && listHas(contentId, list)) await xtreamCache.set(key, list.filter((item) => !listHas(contentId, [item])));
   }
 
   // This row was the one shown for its groupKey (e.g. "ABC") — if any other
@@ -731,8 +750,7 @@ export async function pruneContentMeta(contentId: string, portalCategoryId?: str
 // items, never notice one that's disappeared from the provider. Otherwise-
 // orphaned content only ever got cleaned up reactively, one item at a time,
 // when a user happened to click something the portal had since 404'd on
-// (pruneContentMeta's caller in movies.ts/series.ts) — anything nobody
-// clicked again just sat there forever.
+// (hideTitle) — anything nobody clicked again just sat there forever.
 //
 // catchupScan() (services/xtreamCache.ts) already solves the detection side
 // efficiently — it compares the portal's own reported total_items against
@@ -741,8 +759,8 @@ export async function pruneContentMeta(contentId: string, portalCategoryId?: str
 // actually dropped (i.e. something was genuinely removed). It's normally
 // manual-trigger-only (POST /api/v2/catchup-scan) and scans every category.
 // This wraps it instead of reimplementing detection: passes `onRemoved` so
-// every id catchupScan confirms gone also gets pruned here (ContentMeta +
-// tags + UserProgress + list-cache — catchupScan itself only touches the
+// every id catchupScan misses is also hidden here (ContentMeta + tags +
+// list-cache; its progress only by sweepHiddenProgress — catchupScan itself only touches the
 // list-cache), and scopes it to a small rotating slice of categories
 // (SWEEP_CATEGORIES_PER_RUN) via `genreIds` so a full pass over the whole
 // catalog completes gradually over many days/weeks — with a `throttleMs`
@@ -772,7 +790,7 @@ export async function sweepStaleContent(): Promise<void> {
     genreIds: slice,
     throttleMs: THROTTLE_MS,
     onRemoved: async (contentId, categoryId) => {
-      await pruneContentMeta(contentId, categoryId);
+      await hideTitle(contentId, categoryId);
       prunedCount++;
     },
   });
@@ -787,8 +805,42 @@ export async function sweepStaleContent(): Promise<void> {
     return;
   }
 
+  await sweepHiddenProgress(new Set(slice), new Set(allIds)).catch((e) => logger.error(`[ContentSweep] hidden titles: ${e?.message ?? e}`));
   await SystemConfig.upsert({ key: SWEEP_CURSOR_KEY, value: (startIdx + sliceSize) % allIds.length });
   logger.info(`[ContentSweep] Checked ${slice.length} categor${slice.length === 1 ? "y" : "ies"} via catchupScan, pruned ${prunedCount} removed item(s).`);
+}
+
+/**
+ * The titles hidden by an open or by the scan, in the categories that were just compared. The scan alone
+ * cannot tell: one an open has hidden is no longer in the list it compares, and one missing from a
+ * category may have moved to another. One that is listed again keeps its progress. For one that is not, the provider is asked once more, in every category; only an
+ * empty list ends its progress. Without an answer it waits for the category's next turn.
+ */
+/** How long a hidden title keeps what viewers have of it, whatever the provider says meanwhile. */
+const KEEP_HIDDEN_MS = 7 * 24 * 60 * 60 * 1000;
+
+export async function sweepHiddenProgress(compared: Set<string>, categories: Set<string>, now = Date.now()): Promise<void> {
+  const hidden = ((await SystemConfig.findByPk(HIDDEN_KEY))?.value ?? {}) as unknown as HiddenTitles;
+  const native = await isNativeSeriesSource();
+  for (const [contentId, { category, at }] of Object.entries(hidden)) {
+    const slot = activeSlot();
+    if (ofOtherProfile(rawIdOf(contentId), slot)) continue;
+    // One whose category is not known, or is no more, is looked at every time.
+    if (categories.has(category) && !compared.has(category)) continue;
+    const list = await xtreamCache.get<any[]>(listKeyOf(contentId, category));
+    let isBack = (Array.isArray(list) && listHas(contentId, list)) || !!(await ContentMeta.findByPk(contentId, { attributes: ["id"], raw: true }));
+    if (!isBack) {
+      if (now - at < KEEP_HIDDEN_MS) continue;
+      const ask = { category: "*", page: 1, movieId: rawIdOf(contentId) as any };
+      const provider = serverManager.getProvider();
+      const answer = await inBackground(() => (native && contentId.startsWith("series_") ? provider.getSeries(ask) : provider.getMovies(ask))).catch(() => null);
+      const titles = answer?.js?.data;
+      if (!Array.isArray(titles) || slot !== activeSlot() || slot !== serverManager.providerSlot()) continue;
+      isBack = titles.length > 0;
+      if (!isBack) await endProgress(contentId);
+    }
+    await changeHidden((h) => { delete h[contentId]; });
+  }
 }
 
 let isEnriching = false;

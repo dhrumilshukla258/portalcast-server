@@ -26,7 +26,7 @@ const provider = Object.fromEntries(["getMovies", "getSeries", "getMovieLink", "
 
 before(() => {
   setLogBroadcaster((_level, message) => { logged.push(message); });
-  registerProviderDoor(server, () => scopeProvider(provider, slot));
+  registerProviderDoor(server, () => scopeProvider(provider, slot), () => slot);
 });
 beforeEach(() => { asked.length = 0; logged.length = 0; slot = 0; answer = () => ({ js: [] }); });
 
@@ -60,10 +60,10 @@ test("a second profile's ids are the portal's own again", async () => {
 
 test("the answer is the provider's, in its order", async () => {
   answer = () => JSON.parse('{"z":1.50,"js":{"b":1,"2":0,"cmd":"http://cdn.invalid/a?b=\\u00e9"}}');
-  assert.deepEqual(await call({ op: "movie_link", args: { id: 7 } }), { status: 200, text: '{"ok":{"z":1.5,"js":{"2":0,"b":1,"cmd":"http://cdn.invalid/a?b=é"}}}' });
+  assert.deepEqual(await call({ op: "movie_link", args: { id: 7 } }), { status: 200, text: '{"ok":{"z":1.5,"js":{"2":0,"b":1,"cmd":"http://cdn.invalid/a?b=é"}},"slot":0}' });
   for (const [value, text] of [[null, "null"], [undefined, "null"], ["", '""'], [[], "[]"]]) {
     answer = () => value;
-    assert.equal((await call({ op: "expiry", args: {} })).text, `{"ok":${text}}`);
+    assert.equal((await call({ op: "expiry", args: {} })).text, `{"ok":${text},"slot":0}`);
   }
 });
 
@@ -77,7 +77,7 @@ test("requests that share an answer each get it as it came", async () => {
   await new Promise((r) => setTimeout(r, 20));
   give(shared);
   void waiting.then(() => setImmediate(() => { shared.js.cmd = "changed"; }));
-  for (const got of await Promise.all(both)) assert.equal(got.text, '{"ok":{"js":{"cmd":"http://cdn.invalid/a"}}}');
+  for (const got of await Promise.all(both)) assert.equal(got.text, '{"ok":{"js":{"cmd":"http://cdn.invalid/a"}},"slot":0}');
 });
 
 test("a failure tells the front door only its kind, and the log no account and no path", async () => {

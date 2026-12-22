@@ -106,6 +106,19 @@ pub(crate) fn quality_rank(rules: &Rules, name: &str, badge: Option<&str>) -> i6
 
 // ── merged season ids ──────────────────────────────────────────────────────────
 
+/// profileIds.ts ofOtherProfile: whether an id is in the range of another profile. One that is not a
+/// plain number ("0", "12345:2") never is.
+pub(crate) fn of_other_profile(id: &str, slot: i64) -> bool {
+    const SPAN: u64 = 1 << 48;
+    let plain = (1..=16).contains(&id.len())
+        && !id.starts_with('0')
+        && id.bytes().all(|b| b.is_ascii_digit());
+    let number: Option<u64> = id.parse().ok().filter(|_| plain);
+    // Past what JavaScript holds exactly: no range at all, which it calls 0.
+    let of = number.map(|n| if n < 1 << 53 { (n / SPAN) as i64 } else { 0 });
+    of.is_some_and(|of| of != slot)
+}
+
 /// A part's own season.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Source {
@@ -182,11 +195,13 @@ fn category_names(
 }
 
 /// seasonMerge.ts findParts: the parts of the show in the language of `movie`, that one first;
-/// Some(None) when there is nothing to put together.
+/// Some(None) when there is nothing to put together. `slot`: the active profile's id range; a part of
+/// another profile is not this portal's to ask for.
 pub(crate) fn find_parts(
     conn: &Connection,
     rules: &Rules,
     movie: &str,
+    slot: i64,
 ) -> Option<Option<Vec<Part>>> {
     let own = format!("series_{movie}");
     let row: Option<(Option<String>, Option<String>, Option<String>)> = conn
@@ -255,8 +270,13 @@ pub(crate) fn find_parts(
         if own.is_empty() { only } else { own }
     };
     let want = language(&own);
+    let is_ours = |m: &&Member| {
+        let id = m.id.strip_prefix("series_").unwrap_or(&m.id);
+        !of_other_profile(id, slot)
+    };
     let mut parts: Vec<Part> = members
         .iter()
+        .filter(is_ours)
         .filter(|m| m.id == own || (!hidden.contains(&m.id) && language(&m.id) == want))
         .map(|m| Part {
             id: m.id.strip_prefix("series_").unwrap_or(&m.id).to_string(),
@@ -520,6 +540,23 @@ mod tests {
             "2",
         ] {
             assert_eq!(decode(odd), None, "{odd}");
+        }
+    }
+
+    #[test]
+    fn ids_belong_to_a_profile() {
+        let second = (1u64 << 48) + 5;
+        for (id, slot, other) in [
+            ("5", 0, false),
+            ("5", 1, true),
+            (&*second.to_string(), 0, true),
+            (&*second.to_string(), 1, false),
+            ("0", 1, false),
+            ("", 1, false),
+            ("12345:2", 1, false),
+            ("05", 1, false),
+        ] {
+            assert_eq!(of_other_profile(id, slot), other, "{id} {slot}");
         }
     }
 

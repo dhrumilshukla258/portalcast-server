@@ -23,7 +23,7 @@ import { logger } from "@/infra/logger";
 // shows sharing a title) are deliberately left alone.
 //
 // Reuses the exact same "pick the best surviving row" tie-break as
-// pruneContentMeta's sibling-promotion logic (metaEnrichment.ts): tmdb-sourced
+// removeTitle's sibling-promotion logic (metaEnrichment.ts): tmdb-sourced
 // > has a poster > most recently enriched.
 function score(row: any): number {
   return (row.source === "tmdb" ? 2 : 0) + (row.poster ? 1 : 0);

@@ -22,6 +22,8 @@ import { rememberSeasonNumbers } from "@/content/tmdbEpisodes";
 import { fetchTvSeasonCount } from "@/content/tmdb";
 import { seasonMarkerOf, audioLanguageOf, qualityRankOf, mergeSeasonLists, mergeEpisodeLists, decodeSeasonId, type PartSeasons, type SeasonSource } from "@/content/seasonParts";
 import { getActiveProfileId } from "./shared";
+import { activeSlot } from "@/config/profileSlots";
+import { ofOtherProfile } from "@/providers/profileIds";
 import { logger } from "@/infra/logger";
 import { initialConfig, isPortal } from "@/config/server";
 
@@ -67,6 +69,7 @@ export async function seasonPartsOf(movieId: string): Promise<Part[] | null> {
 }
 
 async function findParts(movieId: string): Promise<Part[] | null> {
+  if (ofOtherProfile(movieId, activeSlot())) return null;
   const row = (await ContentMeta.findByPk(`series_${movieId}`, { attributes: ["id", "name", "groupKey", "portalCategoryId"], raw: true })) as any;
   if (!row?.groupKey || row.portalCategoryId === LOCAL_CATEGORY) return null;
   const members = (await ContentMeta.findAll({
@@ -84,6 +87,8 @@ async function findParts(movieId: string): Promise<Part[] | null> {
   const langOf = (id: string) => lang.get(id) || (known.size === 1 ? [...known][0] : "");
   const want = langOf(row.id);
   const parts = members
+    // A part of another profile is not this portal's to ask for.
+    .filter((m) => !ofOtherProfile(String(m.id).replace(/^series_/, ""), activeSlot()))
     .filter((m) => m.id === row.id || (!hidden.has(m.id) && langOf(m.id) === want))
     .map((m) => ({ id: String(m.id).replace(/^series_/, ""), name: m.name, quality: qualityRankOf(m.name), opened: m.id === row.id, tmdbId: m.tmdbId ?? null }))
     .sort((a, b) => Number(b.opened) - Number(a.opened));
@@ -193,7 +198,7 @@ export function mergeSeriesHandler(inner: Handler): Handler {
         if (Number(q.episodeId) > 0) return await episodeFile(inner, request, h, dec.sources);
         return await mergedEpisodes(inner, request, h, dec.n, dec.sources, String(q.seasonId));
       }
-      const noSeason = !q.seasonId || String(q.seasonId) === "0";
+      const noSeason = !q.seasonId; // "0" is a season: the specials
       if (noSeason && !(Number(q.episodeId) > 0)) {
         const parts = await seasonPartsOf(movieId);
         if (parts) {

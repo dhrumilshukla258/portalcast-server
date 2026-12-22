@@ -1,6 +1,8 @@
 // What the Rust front door asks of the provider (rust/src/provider_door.rs):
 //
-//   POST /__front/provider {op, args} -> {ok: what the provider's client gave}
+//   POST /__front/provider {op, args} -> {ok: what the provider's client gave, slot}
+//                                        `slot`: the id range of the profile the provider is for, so
+//                                        that nothing of one profile is kept as another's
 //                                      | {down: true}            it cannot be reached
 //                                      | {failed: status | null}  it failed another way
 //
@@ -44,8 +46,8 @@ const OPS: Record<string, (provider: IProvider, args: Args) => Promise<unknown>>
   tmdb_season: (_provider, args) => tmdbSeason(args),
 };
 
-/** `provider`: another one in tests. */
-export function registerProviderDoor(server: Server, provider: () => IProvider = () => serverManager.getProvider()): void {
+/** `provider` and `slotOf`: other ones in tests. */
+export function registerProviderDoor(server: Server, provider: () => IProvider = () => serverManager.getProvider(), slotOf: () => number = () => serverManager.providerSlot()): void {
   if (!behindFrontDoor) return;
   server.route({
     method: "POST",
@@ -58,9 +60,10 @@ export function registerProviderDoor(server: Server, provider: () => IProvider =
       const ask = typeof op === "string" && Object.hasOwn(OPS, op) ? OPS[op] : undefined;
       if (!ask || !args || typeof args !== "object" || Array.isArray(args)) return h.response({ error: "Not a question for the provider" }).code(400);
       try {
+        const slot = slotOf();
         const ok = await ask(provider(), args);
         // Written at once: requests that share an answer get the same object, and a route here changes it.
-        return h.response(JSON.stringify({ ok: ok ?? null })).type("application/json");
+        return h.response(JSON.stringify({ ok: ok ?? null, slot })).type("application/json");
       } catch (err: any) {
         logger.warn(`[provider door] ${op}: ${reasonOf(err)}`);
         if (isProviderDown(err)) return { down: true };

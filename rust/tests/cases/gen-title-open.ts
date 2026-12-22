@@ -8,8 +8,9 @@
 //   restart  Rust forgets what it remembered (Node does not: the answers must still be the same)
 //   asked    what Node asked of the provider's client, [op, args, {ok: JSON text} | {failed} | "down"],
 //            as provider_door.rs names it. Rust may ask less, never more, and nothing else
-//   gone     the titles whose first page the portal gave empty. Node also removes a title for a page past
-//            its last one and for an answer without a list; Rust does not
+//   gone     what Rust tells Node of a title that is gone: its first page was empty and, on a portal, that
+//            of every category too. Node hides such a title and keeps its progress, which is checked here
+//   slot     (a scenario's) the active profile's id range
 //   kept     the detail answers kept afterwards, by key, as the MD5 of the row
 //   node     left to Node, with the reason; no answer is recorded
 // Seals are recorded opened ("SEALED http://..."), signatures as SIGNED: both differ per run.
@@ -146,7 +147,7 @@ const GENRES = [["1_movie_10", "Hindi Films", "movie", 1], ["1_movie_11", "World
 const MEDIA = [[1, "episode", "7001", 1920, 800], [1, "episode", "7003", 1280, 720], [1, "movie", "101", 3840, 2160], [2, "episode", String(SPAN + 7001), 720, 480], [1, "episode", "8801", 1920, 1080], [1, "episode", "1", 640, 360]];
 
 // ---- requests --------------------------------------------------------------------------------
-interface Ask { url: string; origin?: string; user?: number; sql?: string; restart?: boolean; node?: string; portal?: Row; stays?: boolean }
+interface Ask { url: string; origin?: string; user?: number; sql?: string; restart?: boolean; node?: string; portal?: Row }
 interface Scenario { name: string; profile?: number; native?: boolean; steps: Ask[] }
 const M = (q: string, more: Partial<Ask> = {}): Ask => ({ url: `/api/v2/movies?${q}`, ...more });
 const S = (q: string, more: Partial<Ask> = {}): Ask => ({ url: `/api/v2/series?${q}`, ...more });
@@ -228,14 +229,29 @@ const runOut = "UPDATE content_cache SET expiresAt = '2020-01-01 00:00:00.000 +0
 const keptRow = (key: string, response: unknown, until = LATER, profile = 1) => `INSERT INTO content_cache (cacheKey, profileId, response, expiresAt, createdAt, updatedAt) VALUES ('${key}', ${profile}, '${JSON.stringify(response).replace(/'/g, "''")}', '${until}', '${AT}', '${AT}');`;
 const answerOf = (data: Row[], more: Row = {}) => ({ success: true, page: 1, pageAtaTime: 1, total_items: data.length, actual_length: 14, total_loaded: data.length, data, errors: false, isPortal: true, ...more });
 
+/** A portal that has a title only in one category; `else_`: what it says in every category. */
+const only = (category: string, data: Row[], else_?: unknown) => (q: Row) => {
+  if (q.category === "*" && else_ !== undefined) { if (else_ instanceof Refused) throw else_; return else_; }
+  return { js: { total_items: q.category === category ? data.length : 0, max_page_items: 14, data: q.category === category ? data : [] } };
+};
+
 const STALKER: Scenario[] = [
   { name: "a movie with one file", steps: [M("category=10&movieId=101"), M("category=10&movieId=101"), M("category=*&movieId=101&pageAtaTime=1", away), M("movieId=101&seasonId=0&episodeId=0"), M("movieId=101&seasonId=&episodeId=&search=&page=1", { user: 2 }), M("category=10&movieId=101", { sql: runOut })] },
   { name: "several files", steps: [M("category=*&movieId=102"), M("category=*&movieId=102", away), M("category=*&movieId=102", { ...away, ...forget }), M("category=*&movieId=102&page=2")] },
   { name: "no match, and shelves", steps: [M("category=*&movieId=103"), M("category=*&movieId=107"), M("category=*&movieId=108"), M("category=*&movieId=109"), M("category=*&movieId=110"), M("movieId=103&category=10&sort=alphabetic&page=2"), M("movieId=110&seasonId=0", { sql: runOut }), M("movieId=103&category=vcat_7", { sql: runOut }), M("movieId=108&category=*", { sql: `${runOut} UPDATE content_meta SET portalCategoryId = '12' WHERE id = 'movie_108';` })] },
   { name: "gone", steps: [M("category=99&movieId=105", { sql: progress(1, "105", "movie_105") + progress(2, "movie_105", "movie_105") + progress(2, "101", "movie_101") }), M("category=*&movieId=105"), M("category=*&movieId=104", { user: 2 }), M("category=*&movieId=104"), S("category=*&movieId=204"), S("category=20&movieId=204&seasonId=5"), M("category=10&movieId=104&seasonId=0"), S("category=20&movieId=204&seasonId=5&episodeId=6")] },
   { name: "a portal that fails", steps: [M("category=10&movieId=106", { portal: { 106: new Refused(500) } }), M("category=10&movieId=106", { portal: { 106: new Refused(null) } }), S("category=20&movieId=206", { portal: { 206: new Refused(500) } }), S("category=20&movieId=206&seasonId=1", { portal: { 206: new Refused(404) } }), M("category=10&movieId=106", { portal: { 106: { js: { total_items: 1, data: [file(5061, "Back Again")] } } } })] },
+  { name: "a stale category", steps: [
+    M("category=11&movieId=101", { portal: { 101: only("*", FILES[101]) }, sql: progress(1, "movie_101", "movie_101") }), M("category=11&movieId=101"), S("category=21&movieId=201", { portal: { 201: only("*", SEASONS[201]) } }),
+    M("category=11&movieId=103", { portal: { 103: only("none", [], new Refused(500)) } }), M("category=11&movieId=103", { portal: { 103: only("none", [], { js: false }) } }), M("category=*&movieId=103", { portal: { 103: only("*", FILES[103]) } }), S("category=21&movieId=201&seasonId=5601", { portal: { 201: only("*", EPISODES["201|5601"]) } }),
+  ] },
+  { name: "another profile's ids", steps: [M(`category=*&movieId=${SPAN + 101}`, { sql: progress(2, `movie_${SPAN + 101}`, "x") }), S(`category=20&movieId=${SPAN + 201}`), S(`category=20&movieId=201&seasonId=${SPAN + 5601}`), M(`category=*&movieId=201&seasonId=5601&episodeId=${SPAN + 7001}`), S(`category=*&movieId=302&seasonId=m:7:${SPAN + 302}.7070~301.1`), M("category=10&movieId=101")] },
+  { name: "season 0 kept before as the season list", steps: [
+    S("category=20&movieId=201", { sql: keptRow("series-detail-v2:201:0:1", { origin: HOME, response: answerOf([{ ...episode(7021, 1), is_episode: 1 }]) }) }), S("category=20&movieId=201"), S("category=20&movieId=201&seasonId=0"),
+    S("category=20&movieId=202", { sql: keptRow("series-detail-v2:202:0:1", { origin: HOME, response: answerOf(SEASONS[202]) }) }), S("category=20&movieId=152", { sql: keptRow("series-detail-v2:152:0:1", { origin: HOME, whole: true, response: answerOf([{ ...episode(7031, 1), is_episode: 1 }]) }) }),
+  ] },
   // Odd answers: none of these says that the title is gone.
-  { name: "answers without a list", steps: [{ js: null }, {}, { js: false }, { js: "" }, { js: [] }, { js: { total_items: "3" } }, { js: { data: null, total_items: null } }].flatMap((o, i) => [M(`category=10&movieId=${130 + i}`, { stays: true, portal: { [130 + i]: o } }), S(`category=20&movieId=${130 + i}`, { stays: true, portal: { [130 + i]: o } })]) },
+  { name: "answers without a list", steps: [{ js: null }, {}, { js: false }, { js: "" }, { js: [] }, { js: { total_items: "3" } }, { js: { data: null, total_items: null } }].flatMap((o, i) => [M(`category=10&movieId=${130 + i}`, { portal: { [130 + i]: o } }), S(`category=20&movieId=${130 + i}`, { portal: { [130 + i]: o } })]) },
   { name: "totals", steps: [14, "14", "", null, true, 2.5, " 7 "].flatMap((total, i) => [M(`category=10&movieId=${140 + i}`, { portal: { [140 + i]: { js: { total_items: total, data: [file(5400 + i, "Counted")] } } } }), S(`category=20&movieId=${140 + i}`, { portal: { [140 + i]: { js: { total_items: total, data: [season(`${5700 + i}`, 1)] } } } })]) },
   { name: "a show", steps: [...wholeShow(201, 5601, 7001), S("category=*&movieId=201&seasonId=5602&page=1"), S("category=*&movieId=201&seasonId=5602&page=1", away), S("category=*&movieId=201&seasonId=5600"), S("category=*&movieId=201&seasonId=5600&seasonNumber=1"), S("category=*&movieId=201&seasonId=5601", { sql: runOut, restart: true })] },
   { name: "season id 0", steps: [S("category=20&movieId=201&seasonId=0"), S("category=20&movieId=201"), S("category=20&movieId=205"), S("category=20&movieId=205&seasonId=0", away), S("category=20&movieId=205&seasonId=&episodeId=0")] },
@@ -267,11 +283,12 @@ const STALKER: Scenario[] = [
       S("movieId=151&seasonId=89", { sql: keptRow("series-detail-v2:151:89:1", { origin: HOME, response: answerOf([], { total_items: "0" }) }) }),
     ],
   },
-  { name: "left to Node", steps: [M("movieId=101&search=copper", { node: "shape" }), M("category=10&movieId=120", { node: "odd_value" }), M("category=10&movieId=120", away), S("movieId=0201", { node: "shape" }), S("movieId=201&seasonId=m:7:oops", { node: "shape" }), M("category=10&movieId=160", { node: "odd_answer", portal: { 160: { js: { data: false } } } }), S("movieId=201&token=x", { node: "shape" })] },
+  { name: "left to Node", steps: [M("movieId=101&search=copper", { node: "shape" }), M("category=10&movieId=120", { node: "title_item" }), M("category=10&movieId=120", away), S("movieId=0201", { node: "shape" }), S("movieId=201&seasonId=m:7:oops", { node: "shape" }), M("category=10&movieId=160", { node: "odd_answer", portal: { 160: { js: { data: false } } } }), S("movieId=201&token=x", { node: "shape" })] },
   { name: "the portal's own shows", native: true, steps: [S("category=20&movieId=201&pageAtaTime=1&v=abc.1"), S("category=*&movieId=201&seasonId=5601&pageAtaTime=1"), S("category=vcat_3&movieId=205&seasonId=5641"), S("category=*&movieId=201&seasonId=5601&episodeId=7001&pageAtaTime=1"), S("category=*&movieId=201&seasonId=5601&episodeId=7004"), M("category=*&movieId=201&seasonId=5601&episodeId=7003"), S("category=20&movieId=302&seasonId=m:7:302.7070~301.1&page=2"), S("category=20&movieId=201", { sql: runOut })] },
   {
     name: "a second profile", profile: 2, steps: [
       M(`category=*&movieId=${SPAN + 101}`), M(`category=*&movieId=${SPAN + 101}`, away), M(`category=${SPAN + 10}&movieId=${SPAN + 103}`), ...wholeShow(SPAN + 201, SPAN + 5601, SPAN + 7001), S(`category=*&movieId=${SPAN + 201}&seasonId=${SPAN + 5602}`), M(`category=*&movieId=${SPAN + 104}`),
+      M("category=10&movieId=101", { sql: progress(1, "movie_101", "movie_101") }), S("category=*&movieId=302"), S(`category=*&movieId=${SPAN + 201}&seasonId=5601`),
     ],
   },
 ];
@@ -298,8 +315,11 @@ const xtream = (over: Row) => (q: Row): unknown => {
 };
 const XTREAM: Scenario[] = [
   { name: "movies", native: true, steps: [M("category=10&movieId=101"), M("category=*&movieId=101&pageAtaTime=1", away), M("category=*&movieId=102"), M("category=*&movieId=103"), M("movieId=103&seasonId=0&episodeId=0", away), M("category=*&movieId=102", { sql: runOut })] },
-  { name: "gone", native: true, steps: [M("category=10&movieId=104", { sql: progress(1, "104", "movie_104") + progress(2, "104", "movie_104") }), S("category=*&movieId=204", { portal: { 204: { info: {}, episodes: [] } } }), M("category=10&movieId=999")] },
-  { name: "a portal that fails", native: true, steps: [S("category=20&movieId=206", { portal: { 206: new Refused(500) } }), S("category=20&movieId=206&seasonId=1", { portal: { 206: new Refused(null) } }), S("category=20&movieId=206", { portal: { 206: INFO[205] } })] },
+  { name: "gone", native: true, steps: [M("category=10&movieId=104", { sql: progress(1, "104", "movie_104") + progress(2, "104", "movie_104") }), S("category=*&movieId=204", { portal: { 204: { info: {}, episodes: [] } } }), M("category=10&movieId=999"), M("category=*&movieId=105", { portal: { 105: [] }, sql: progress(1, "movie_105", "movie_105") + progress(2, "movie_105", "movie_105") })] },
+  { name: "a portal that fails", native: true, steps: [S("category=20&movieId=206", { portal: { 206: new Refused(500) } }), S("category=20&movieId=206&seasonId=1", { portal: { 206: new Refused(null) } }), S("category=20&movieId=206", { portal: { 206: INFO[205] } }),
+    M("category=10&movieId=104", { portal: { 104: new Refused(500) }, sql: progress(1, "movie_104", "movie_104") }), M("category=10&movieId=104", { portal: { 104: new Refused(429) } }), M("category=10&movieId=104", { portal: { 104: { user_info: { auth: 0 } } } }), M("category=10&movieId=104", { portal: { 104: "<html>" } }),
+    S("category=20&movieId=204", { portal: { 204: { user_info: { auth: 0 } } } }), S("category=20&movieId=204&seasonId=1", { portal: { 204: "" } }), M("category=*&movieId=204&seasonId=1&episodeId=7", { portal: { 204: { user_info: { auth: 0 } } } }), S("category=20&movieId=204", { portal: { 204: INFO[205] } })] },
+  { name: "specials", native: true, steps: [S("category=20&movieId=201&seasonId=0"), S("category=20&movieId=201"), S("category=20&movieId=201&seasonId=0", away), S("category=20&movieId=201", away)] },
   { name: "a show", native: true, steps: [...wholeShow(201, 1, 7001), S("category=20&movieId=201&seasonId=2"), S("category=20&movieId=201&seasonId=2", away), S("category=20&movieId=201&seasonId=0"), S("category=20&movieId=201&seasonId=9"), M("category=*&movieId=201&seasonId=1&episodeId=7004"), M("category=*&movieId=201&seasonId=1&episodeId=1")] },
   { name: "pages, and no match", native: true, steps: [S("category=20&movieId=203"), ...range(3).map((p) => S(`category=20&movieId=203&seasonId=1&page=${p}`)), S("category=20&movieId=205"), S("category=20&movieId=205&seasonId=1")] },
   { name: "a show in parts", native: true, steps: [S("category=*&movieId=302"), S("category=*&movieId=302&seasonId=m:7:302.7~301.7"), S("category=*&movieId=302&seasonId=m:7:302.7~301.7&page=2", away), S("category=*&movieId=302&seasonId=m:6:303.6"), M("category=*&movieId=302&seasonId=m:7:302.7~301.7&episodeId=8001"), M("category=*&movieId=302&seasonId=m:7:302.7~301.7&episodeId=8001", forget)] },
@@ -440,6 +460,8 @@ async function main() {
         const sql = removed + (step.sql ?? "");
         removed = "";
         const before = (await rows("SELECT id FROM content_meta")).map((r) => r.id as string);
+        const lists = Object.fromEntries(await Promise.all(Object.keys(LISTS).map(async (key) => [key, JSON.stringify(await xtreamCache.get(key))])));
+        const hadProgress = Number((await rows("SELECT COUNT(*) AS n FROM user_progress"))[0].n);
         const detail = async () => (await rows("SELECT cacheKey, profileId, response, expiresAt FROM content_cache WHERE cacheKey LIKE '%-detail-v2:%' ORDER BY cacheKey")).filter((r) => new Date(r.expiresAt) > new Date());
         const had = new Set((await detail()).map((r) => r.cacheKey));
         const origin = step.origin ?? HOME;
@@ -449,25 +471,33 @@ async function main() {
         const ids = () => rows("SELECT id FROM content_meta").then((l) => new Set(l.map((r) => r.id as string)));
         let after = await ids();
         for (let i = 0, same = 0; i < 40 && same < 3; i++) { await new Promise((r) => later(r, 15)); const now = await ids(); same = now.size === after.size ? same + 1 : 0; after = now; }
-        const empty = new Map<string, string>();
+        const isPortal = initialConfig.providerType === "stalker";
+        const isMovie = step.url.startsWith("/api/v2/movies");
+        const byTitle = new Map<string, [Row, any][]>();
         for (const [op, args, answer] of asked) {
-          if (op !== "movies" && op !== "series") continue;
-          const js = JSON.parse((answer as any)?.ok ?? "null")?.js;
-          const whole = step.url.startsWith("/api/v2/movies") ? !args.seasonId && !args.episodeId : !args.seasonId;
-          if (whole && args.page === 1 && Array.isArray(js?.data) && js.data.length === 0) empty.set(`${step.url.startsWith("/api/v2/movies") ? "movie" : "series"}_${args.movieId}`, String(args.category));
+          const whole = isMovie ? !args.seasonId && !args.episodeId : !args.seasonId;
+          if ((op !== "movies" && op !== "series") || !whole || args.page !== 1) continue;
+          const list = byTitle.get(String(args.movieId)) ?? byTitle.set(String(args.movieId), []).get(String(args.movieId))!;
+          list.push([args, JSON.parse((answer as any)?.ok ?? "null")?.js?.data]);
         }
-        const lost = before.filter((id) => !after.has(id));
-        const pastTheEnd = Number(new URL(step.url, HOME).searchParams.get("page") ?? 1) > 1;
-        if (!step.stays && !pastTheEnd) for (const id of lost) if (!empty.has(id)) throw new Error(`${scenario.name} ${step.url}: ${id} went without an empty list`);
-        for (const id of lost) {
-          if (!empty.has(id)) continue; // Rust leaves it where it is
-          const category = empty.get(id)!, movie = id.startsWith("movie_");
-          const key = `${movie ? "vod_streams_" : "series_list_"}${category}`;
-          const now = await xtreamCache.get(key);
-          removed += `DELETE FROM content_meta WHERE id = '${id}';${now ? `UPDATE xtream_cache SET value = '${JSON.stringify(now).replace(/'/g, "''")}' WHERE key = '${key}';` : ""}`;
-          const left = await rows(`SELECT COUNT(*) AS n FROM user_progress WHERE mediaId IN ('${id}')`);
-          if (left[0].n) throw new Error(`${id} still has progress`);
+        const url = new URL(step.url, HOME).searchParams.get("category") ?? "0";
+        const empty = new Map<string, string>();
+        for (const [id, list] of byTitle) {
+          if (!list.every(([, data]) => Array.isArray(data) && data.length === 0)) continue;
+          if (isPortal && !list.some(([args]) => args.category === "*")) continue;
+          empty.set(`${isMovie ? "movie" : "series"}_${id}`, !isPortal || url.startsWith("vcat_") ? url : String(list[0][0].category));
         }
+        for (const id of before) if (!after.has(id)) {
+          if (!empty.has(id)) throw new Error(`${scenario.name} ${step.url}: ${id} went without an empty list`);
+          removed += `DELETE FROM content_meta WHERE id = '${id}';`;
+        }
+        for (const id of empty.keys()) if (after.has(id)) throw new Error(`${scenario.name} ${step.url}: ${id} is still there`);
+        for (const key of Object.keys(LISTS)) {
+          const now = JSON.stringify(await xtreamCache.get(key));
+          if (now !== lists[key]) removed += `UPDATE xtream_cache SET value = '${now.replace(/'/g, "''")}' WHERE key = '${key}';`;
+        }
+        const viewers = Number((await rows("SELECT COUNT(*) AS n FROM user_progress"))[0].n);
+        if (viewers !== hadProgress) throw new Error(`${scenario.name} ${step.url}: progress went`);
         for (const [tmdbId, season] of seasonsAsked) {
           const kept = await xtreamCache.get<any>(`tmdb_tv_season_${tmdbId}_${season}`);
           asked.push(["tmdb_season", { tmdbId, season }, { ok: JSON.stringify(Array.isArray(kept) ? kept : null) }]);
@@ -479,9 +509,9 @@ async function main() {
           if (step.node !== "season_count") for (const r of keptRows) if (!had.has(r.cacheKey)) removed += keptRow(r.cacheKey, JSON.parse(plain(r.response)), LATER, r.profileId);
           continue;
         }
-        steps.push({ ...common, status: res.statusCode, body: plain(res.payload), gone: [...empty].map(([id, category]) => ({ id, category })).sort((a, b) => (a.id < b.id ? -1 : 1)), kept: Object.fromEntries(keptRows.map((r) => [r.cacheKey, md5(plain(r.response))])) });
+        steps.push({ ...common, status: res.statusCode, body: plain(res.payload), gone: [...empty].map(([id, category]) => ({ id, category, slot: profile - 1, titles: 0 })).sort((a, b) => (a.id < b.id ? -1 : 1)), kept: Object.fromEntries(keptRows.map((r) => [r.cacheKey, md5(plain(r.response))])) });
       }
-      out.push({ name: scenario.name, tables: own, steps });
+      out.push({ name: scenario.name, slot: profile - 1, tables: own, steps });
     }
     const target = path.join(here, `title-open-${kind}.json`);
     fs.writeFileSync(target, JSON.stringify({ isPortal: initialConfig.providerType === "stalker", tables, scenarios: out }) + "\n");

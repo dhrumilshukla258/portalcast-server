@@ -43,6 +43,11 @@ export function slotOfId(id: unknown): number {
   return Number.isSafeInteger(n) ? Math.floor(n / SLOT_SPAN) : 0;
 }
 
+/** Whether an id is in another profile's range. Ids that are not plain numbers ("0", "12345:2") never are. */
+export function ofOtherProfile(id: unknown, slot: number): boolean {
+  return PLAIN.test(String(id ?? "")) && slotOfId(String(id)) !== slot;
+}
+
 const ID_FIELDS = ["id", "category_id", "tv_genre_id"] as const;
 
 function outItem(item: any, slot: number): any {

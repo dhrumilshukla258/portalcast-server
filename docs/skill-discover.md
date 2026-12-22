@@ -27,7 +27,7 @@ Catalogs list the same real title multiple times per language/dub/quality varian
 
 ### One-time reconciliation (`src/content/reconcileDuplicateGroups.ts`, `npm run reconcile-groups`)
 
-Fixes only apply going forward to newly enriched rows — existing `content_meta` rows enriched before the colon fix (and before a separate fix that resolves `year` from TMDB's own release year rather than a raw-title regex) can still be sitting in duplicate groups. This script re-buckets every existing row by the fixed `normalizeTitleKey()`, then within each name-bucket only merges rows that are safe to merge (same year, or one side missing a year) — two same-titled rows with two different non-empty years (e.g. a 1959 vs. 2024 remake) are left alone since those are genuinely different shows. Merging deletes the losing rows' tag rows and `ContentMeta` row (keeping the same "TMDB-sourced > has poster > most recently enriched" tie-break as `pruneContentMeta`'s sibling-promotion), repoints any `UserProgress.mediaId` that happened to match a loser's id, and recomputes the winner's `groupKey`/`year`/`isRepresentative`. Run once after deploying the colon/year fixes; safe to leave unrun otherwise since it's a cosmetic dedup, not a correctness issue.
+Fixes only apply going forward to newly enriched rows — existing `content_meta` rows enriched before the colon fix (and before a separate fix that resolves `year` from TMDB's own release year rather than a raw-title regex) can still be sitting in duplicate groups. This script re-buckets every existing row by the fixed `normalizeTitleKey()`, then within each name-bucket only merges rows that are safe to merge (same year, or one side missing a year) — two same-titled rows with two different non-empty years (e.g. a 1959 vs. 2024 remake) are left alone since those are genuinely different shows. Merging deletes the losing rows' tag rows and `ContentMeta` row (keeping the same "TMDB-sourced > has poster > most recently enriched" tie-break as `hideTitle`'s sibling-promotion), repoints any `UserProgress.mediaId` that happened to match a loser's id, and recomputes the winner's `groupKey`/`year`/`isRepresentative`. Run once after deploying the colon/year fixes; safe to leave unrun otherwise since it's a cosmetic dedup, not a correctness issue.
 
 ## Enrichment pipeline (`src/content/metaEnrichment.ts`)
 
@@ -42,7 +42,7 @@ Fixes only apply going forward to newly enriched rows — existing `content_meta
 
 Triggered via `POST /api/admin/content-meta/enrich` (`src/routes/contentmanager/metaEnrichment.ts`); status via `GET /api/admin/content-meta/status`. Guarded by an `isEnriching` flag — re-triggering while a run is in progress is a no-op, not a queued second run.
 
-### Pruning stale items (`pruneContentMeta`)
+### Pruning stale items (`hideTitle`)
 
 Called from `routes/stalkerV2/movies.ts`/`series.ts` at click-time when a direct portal lookup for an already-enriched id comes back empty (item removed from the portal), **and** proactively by `sweepStaleContent()`'s rotating category sweep (new this session, doesn't require a user to click the item). Deletes the `ContentMeta` row + its tag rows, strips the id out of the relevant `vod_streams_*`/`series_list_*` list cache (so it stops surfacing in regular search immediately, not just after the next warm cycle), deletes any orphaned `UserProgress`/Continue Watching row for the same id, and — if the pruned row was the group's representative — promotes the next-best surviving variant so the title doesn't vanish from Discover if a still-valid variant exists. Full detail (including why the proactive sweep only checks a few categories per run instead of the whole catalog) → [[skill-content-lifecycle]].
 
@@ -70,7 +70,7 @@ Reads up to 40 recent `UserProgress` rows for the active profile, keeps only gen
 
 ## Caching (`src/services/discoverCache.ts`)
 
-A separate in-memory `NodeCache` from `xtreamCache` — this one caches *our own* DB aggregation results (facets/browse are identical for every user, no personalization), not upstream portal responses. `recommendations` is per-user and intentionally never cached here. TTL 10 min as a safety net; `clearDiscoverCache()` is called explicitly at the end of every `enrichContentMeta()` run and from `pruneContentMeta()` so results reflect fresh data immediately rather than waiting out the TTL.
+A separate in-memory `NodeCache` from `xtreamCache` — this one caches *our own* DB aggregation results (facets/browse are identical for every user, no personalization), not upstream portal responses. `recommendations` is per-user and intentionally never cached here. TTL 10 min as a safety net; `clearDiscoverCache()` is called explicitly at the end of every `enrichContentMeta()` run and from `hideTitle()` so results reflect fresh data immediately rather than waiting out the TTL.
 
 `/browse` additionally caches the *resolved id set* for a given genre/country/theme combination separately from the full page result — without that, paging through the same filter combo re-ran the tag-table lookup + JS intersection on every page even though only the page number changed.
 

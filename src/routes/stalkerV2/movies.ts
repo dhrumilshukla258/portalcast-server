@@ -45,7 +45,7 @@ import { getPublicOrigin } from "@/infra/publicUrl";
 import { keptByFrontDoor } from "@/infra/titleCalls";
 import { channelLogoPath, proxiedLogoPath } from "@/providers/portalAssets";
 import { fetchMovieMeta, fetchTVMeta } from "@/content/tmdb";
-import { pruneContentMeta } from "@/content/metaEnrichment";
+import { askTitle, nothingFound, otherProfiles, stillOurs, titleIsGone } from "./openTitle";
 import { searchSubtitles, resolveSubtitleDownloadUrl } from "@/content/opensubtitles";
 import { isProviderDown, providerKnownDown, providerDownBody } from "@/streaming/providerDown";
 import {
@@ -58,7 +58,7 @@ import {
   getActiveProfileId,
   generateCacheKey,
   mapChannel,
-  filterBySearch, detailCacheKey, rebaseOrigin, DETAIL_CACHE_MS
+  filterBySearch, detailCacheKey, keptDetail, servesDetail, rebaseOrigin, DETAIL_CACHE_MS
 } from "./shared";
 export const movieRoutes: ServerRoute[] = [
   {
@@ -185,6 +185,8 @@ export const movieRoutes: ServerRoute[] = [
           return h.redirect("/api/v2/movie-groups");
         }
 
+        if (Number(movieId) !== 0 && otherProfiles(movieId, seasonId, episodeId)) return nothingFound(page);
+
         // Discover's item-open flow (App.tsx openDiscoverItem) doesn't know which
         // real category a title lives in, so it always requests category="*" alongside
         // a specific movieId. The movieId===0 fast path below explicitly doesn't cover
@@ -249,7 +251,7 @@ export const movieRoutes: ServerRoute[] = [
         const detailKey = detailCacheKey("movie", { movieId, seasonId, episodeId, page, search });
         if (detailKey) {
           const kept = await ContentCache.findOne({ where: { profileId, cacheKey: detailKey } });
-          if (kept && new Date() < kept.expiresAt) {
+          if (kept && new Date() < kept.expiresAt && servesDetail(kept.response, seasonId)) {
             return (rebaseOrigin(kept.response, getPublicOrigin(request)));
           }
         }
@@ -367,7 +369,8 @@ export const movieRoutes: ServerRoute[] = [
         }
 
         const sortParam = query.sort === "alphabetic" ? "name" : "added";
-        const res = await serverManager.getProvider().getMovies({
+        const portalCategory = String(category).startsWith("vcat_") ? "*" : category;
+        const { res, slot, gone } = await askTitle((category) => serverManager.getProvider().getMovies({
           category,
           page: Number(page),
           movieId,
@@ -376,7 +379,7 @@ export const movieRoutes: ServerRoute[] = [
           search,
           token: query.token,
           sort: sortParam,
-        });
+        }), portalCategory, Number(movieId) !== 0 && !seasonId && !episodeId && !search && Number(page) === 1);
 
         if (res && res.js && Array.isArray(res.js.data)) {
           const isSeasonContext = !!seasonId && !episodeId;
@@ -399,18 +402,9 @@ export const movieRoutes: ServerRoute[] = [
           firstPageData = firstPageData.filter((item: any) => item[seriesFlag()] != 1);
         }
 
-        // A direct movieId lookup (not a season/episode drill-down) that came
-        // back empty means the portal no longer has this stream at all — the
-        // catalog entry it was resolved from (e.g. Discover's ContentMeta row)
-        // is stale. Prune it so it stops showing up in Discover/search instead
-        // of surfacing this same "could not load" failure every time someone
-        // clicks it. Fire-and-forget — must not delay/break the response the
-        // client is waiting on for this already-failed lookup.
-        if (Number(movieId) !== 0 && !seasonId && !episodeId && firstPageData.length === 0) {
-          pruneContentMeta(`movie_${movieId}`, String(category)).catch((e) =>
-            logger.error({ err: e }, `[MetaEnrich] prune failed for movie_${movieId}`)
-          );
-        }
+        // The portal has this title no more: it is hidden from Discover, search and its category,
+        // beside the answer. Watch progress is kept (openTitle.ts).
+        if (gone) titleIsGone(`movie_${movieId}`, String(category), profileId, slot);
 
         // For episode-level requests refresh cmd via create_link (stale CDN URLs)
         if (Number(episodeId) > 0) {
@@ -457,10 +451,10 @@ export const movieRoutes: ServerRoute[] = [
         // Never cache an empty page: right after a profile switch or restart the per-category
         // warm hasn't run yet, and caching that empty "All" page hid the whole catalog from
         // every client for CACHE_DURATION_MS (found 2026-10-18).
-        if (!search && res?.js && firstPageData.length > 0 && !(await keptByFrontDoor(profileId, detailKey))) {
+        if (!search && res?.js && firstPageData.length > 0 && (await stillOurs(profileId, slot)) && !(await keptByFrontDoor(profileId, detailKey))) {
           await ContentCache.upsert(
             detailKey
-              ? { profileId, cacheKey: detailKey, response: { origin: getPublicOrigin(request), response: responsePayload }, expiresAt: new Date(Date.now() + DETAIL_CACHE_MS) }
+              ? { profileId, cacheKey: detailKey, response: keptDetail(getPublicOrigin(request), responsePayload, seasonId), expiresAt: new Date(Date.now() + DETAIL_CACHE_MS) }
               : { profileId, cacheKey, response: responsePayload, expiresAt: new Date(Date.now() + CACHE_DURATION_MS) },
           );
         }
