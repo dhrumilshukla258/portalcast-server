@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::provider_json::{quoted, read_body};
-use crate::provider_pace::Later;
+use crate::provider_pace::{Later, Pause, Pauses};
 use crate::provider_wire::{Broken, CUT, Reply, TOO_SLOW};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -16,20 +16,20 @@ const TURNS: usize = 200;
 const START: u64 = 1_800_000_000_000;
 
 /// All that can go on without the clock does.
-async fn settle() {
+pub(crate) async fn settle() {
     for _ in 0..TURNS {
         tokio::task::yield_now().await;
     }
 }
 
-struct TestClock {
+pub(crate) struct TestClock {
     now: AtomicU64,
     number: AtomicU64,
     sleepers: Mutex<BTreeMap<(u64, u64), oneshot::Sender<()>>>,
 }
 
 impl TestClock {
-    fn at(now: u64) -> Arc<TestClock> {
+    pub(crate) fn at(now: u64) -> Arc<TestClock> {
         Arc::new(TestClock {
             now: AtomicU64::new(now),
             number: AtomicU64::new(0),
@@ -37,13 +37,13 @@ impl TestClock {
         })
     }
 
-    fn next(&self) -> Option<u64> {
+    pub(crate) fn next(&self) -> Option<u64> {
         let sleepers = locked(&self.sleepers);
         sleepers.keys().next().map(|(at, _)| *at)
     }
 
     /// Goes to `at` and wakes who is due, in the order they went to sleep for.
-    fn go_to(&self, at: u64) {
+    pub(crate) fn go_to(&self, at: u64) {
         self.now.fetch_max(at, Ordering::SeqCst);
         let due = {
             let mut sleepers = locked(&self.sleepers);
@@ -56,7 +56,7 @@ impl TestClock {
     }
 
     /// Lets `ms` pass, one wake-up after the other.
-    async fn pass(&self, ms: u64) {
+    pub(crate) async fn pass(&self, ms: u64) {
         let end = self.now() + ms;
         settle().await;
         while let Some(next) = self.next().filter(|next| *next <= end) {
@@ -71,6 +71,10 @@ impl TestClock {
 impl Clock for TestClock {
     fn now(&self) -> u64 {
         self.now.load(Ordering::SeqCst)
+    }
+
+    fn wall(&self) -> u64 {
+        self.now()
     }
 
     fn sleep(&self, ms: u64) -> Later<()> {
@@ -88,16 +92,46 @@ impl Clock for TestClock {
     }
 }
 
+/// What is kept over a restart.
 #[derive(Default)]
-struct TestTokens(Mutex<Vec<String>>);
+pub(crate) struct TestMemory {
+    session: Mutex<Option<Stored>>,
+    /// Whose it is; None: the first who asks for it.
+    device: Mutex<Option<String>>,
+    pause: Mutex<Option<(String, Pause)>>,
+}
 
-impl Tokens for TestTokens {
-    fn stored(&self) -> Option<String> {
-        locked(&self.0).first().cloned()
+impl TestMemory {
+    fn tokens(&self) -> Vec<String> {
+        let session = locked(&self.session);
+        session.iter().map(|kept| kept.token.clone()).collect()
+    }
+}
+
+impl Memory for TestMemory {
+    fn session(&self, device: &str) -> Option<Stored> {
+        let mut whose = locked(&self.device);
+        if *whose.get_or_insert_with(|| device.to_string()) != *device {
+            *locked(&self.session) = None;
+        }
+        locked(&self.session).clone()
     }
 
-    fn keep(&self, token: &str) {
-        *locked(&self.0) = vec![token.to_string()];
+    fn keep_session(&self, device: &str, session: &Stored) {
+        *locked(&self.device) = Some(device.to_string());
+        *locked(&self.session) = Some(session.clone());
+    }
+}
+
+impl Pauses for TestMemory {
+    fn pause(&self, portal: &str) -> Option<Pause> {
+        let kept = locked(&self.pause).clone();
+        kept.filter(|(whose, _)| whose == portal)
+            .map(|(_, pause)| pause)
+    }
+
+    fn keep_pause(&self, portal: &str, pause: &Pause) {
+        *locked(&self.pause) = Some((portal.to_string(), pause.clone()));
     }
 }
 
@@ -195,10 +229,7 @@ impl Wire for TestPortal {
     fn send(&self, ask: WireAsk) -> Later<Result<Reply, Broken>> {
         let now = self.clock.now();
         let url = ask.url.strip_prefix("http://").unwrap();
-        let token = ask
-            .headers
-            .iter()
-            .find(|(n, _)| *n == header::AUTHORIZATION);
+        let token = ask.headers.iter().find(|(n, _)| *n == "Authorization");
         let token = token.unwrap().1.as_str();
         // As the recording: without a token the word itself is left.
         let token = token.strip_prefix("Bearer ").unwrap_or(token);
@@ -230,7 +261,7 @@ fn with_time_named(url: &str, now: u64) -> String {
     format!("{before}{NAME}NOW-{ago}&{after}")
 }
 
-fn broken_of(code: &str) -> Broken {
+pub(crate) fn broken_of(code: &str) -> Broken {
     match code {
         "ECONNRESET" => Broken::new("ECONNRESET", true, true),
         "ECONNREFUSED" => Broken::new("ECONNREFUSED", true, true),
@@ -247,7 +278,7 @@ fn broken_of(code: &str) -> Broken {
     }
 }
 
-fn profile_of(changes: &Value, slot: u64) -> Profile {
+pub(crate) fn profile_of(changes: &Value, slot: u64) -> Profile {
     let text = |name: &str| changes.get(name).map(crate::settings::js_string);
     Profile {
         id: 1,
@@ -261,6 +292,10 @@ fn profile_of(changes: &Value, slot: u64) -> Profile {
         device_id1: text("deviceId1"),
         device_id2: text("deviceId2"),
         serial_number: text("serialNumber"),
+        https: changes["https"] == true,
+        username: text("username").unwrap_or("ann".into()),
+        password: text("password").unwrap_or("word".into()),
+        is_direct: true,
     }
 }
 
@@ -280,7 +315,7 @@ fn knobs_of(changes: &Value) -> Knobs {
 struct World {
     clock: Arc<TestClock>,
     portal: Arc<TestPortal>,
-    tokens: Arc<TestTokens>,
+    memory: Arc<TestMemory>,
     stalker: Arc<Stalker>,
 }
 
@@ -291,6 +326,9 @@ impl World {
         let portal = portal.strip_prefix("http://").unwrap();
         locked(&self.portal.rules).active = format!("{portal}/");
         self.stalker.switch(Some(profile));
+        // Another device's session is gone.
+        let kept = self.memory.tokens().pop().unwrap_or_default();
+        locked(&self.portal.rules).newest = kept;
     }
 }
 
@@ -306,19 +344,22 @@ fn world(began: u64, row: Option<&str>, knobs: Knobs, says: Says) -> World {
         heard: Mutex::default(),
         says,
     });
-    let tokens = Arc::new(TestTokens(Mutex::new(
-        row.iter().map(|row| row.to_string()).collect(),
-    )));
+    let memory = Arc::new(TestMemory::default());
+    *locked(&memory.session) = row.map(|token| Stored {
+        token: token.to_string(),
+        uid: String::new(),
+        random: "".into(),
+    });
     let stalker = Stalker::new(
         portal.clone(),
         clock.clone(),
-        tokens.clone(),
+        memory.clone(),
         Arc::new(move || knobs.clone()),
     );
     World {
         clock,
         portal,
-        tokens,
+        memory,
         stalker: Arc::new(stalker),
     }
 }
@@ -379,10 +420,15 @@ async fn a_portal_is_asked_as_node_asks_it() {
     let all: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let texts = all["texts"].as_array().unwrap();
     let sequences = all["sequences"].as_array().unwrap();
-    assert_eq!(sequences.len(), 294);
+    assert_eq!(sequences.len(), 323);
     // Every sequence that differs, not the first alone.
     let (mut lines, mut failed) = (Vec::new(), 0);
     for sequence in sequences {
+        if let Some(test) = sequence["rust"]["instead"].as_str() {
+            // It goes otherwise from its first minutes on: that test says how.
+            assert_eq!(test, "after_an_outage_a_viewer_plays_within_two_minutes");
+            continue;
+        }
         let differ = replay(sequence, texts).await;
         failed += usize::from(!differ.is_empty());
         let name = sequence["name"].as_str().unwrap();
@@ -401,38 +447,95 @@ async fn a_portal_is_asked_as_node_asks_it() {
 }
 
 /// Notes what is otherwise than recorded.
-fn compare<T: PartialEq + std::fmt::Debug>(differ: &mut Vec<String>, what: &str, got: T, node: T) {
+pub(crate) fn compare<T: PartialEq + std::fmt::Debug>(
+    differ: &mut Vec<String>,
+    what: &str,
+    got: T,
+    node: T,
+) {
     if got != node {
         differ.push(format!("{what}: {got:?}, wanted {node:?}"));
     }
 }
 
-/// What is otherwise than in Node.
+/// How each step ended: `{at, ok | down | failed}`.
+pub(crate) type Ends = Arc<Mutex<Vec<Value>>>;
+
+pub(crate) fn way_of(step: &Value) -> Way {
+    if step["bg"] == true {
+        Way::Background
+    } else {
+        Way::Person
+    }
+}
+
+/// Starts each step at its time, and lets time pass until all have ended.
+pub(crate) async fn run_steps(
+    clock: &TestClock,
+    began: u64,
+    steps: &[Value],
+    differ: &mut Vec<String>,
+    start: impl Fn(usize, &Value, &Ends),
+) -> Vec<Value> {
+    let ends = Ends::new(Mutex::new(vec![Value::Null; steps.len()]));
+    let mut waiting: Vec<(u64, usize)> = steps
+        .iter()
+        .enumerate()
+        .map(|(i, step)| (began + step["at"].as_u64().unwrap(), i))
+        .collect();
+    waiting.sort_unstable();
+    let mut waiting = waiting.into_iter().peekable();
+    loop {
+        settle().await;
+        if locked(&ends).iter().all(|end| !end.is_null()) {
+            break;
+        }
+        let step = waiting.peek().map(|(at, _)| *at);
+        let Some(next) = [step, clock.next()].into_iter().flatten().min() else {
+            differ.push("a step has no end".into());
+            break;
+        };
+        clock.go_to(next);
+        settle().await;
+        while let Some((_, i)) = waiting.next_if(|(at, _)| *at <= clock.now()) {
+            start(i, &steps[i], &ends);
+        }
+    }
+    locked(&ends).clone()
+}
+
+/// What is recorded: as in Node, but where Rust does better on purpose (`rust` says why).
+fn wanted<'a>(sequence: &'a Value, what: &str) -> &'a Value {
+    sequence["rust"].get(what).unwrap_or(&sequence[what])
+}
+
+/// What is otherwise than recorded.
 async fn replay(sequence: &Value, texts: &[Value]) -> Vec<String> {
     let mut differ = Vec::new();
     let began = sequence["begun"].as_u64().unwrap();
     let text_of = |at: &Value| texts[at.as_u64().unwrap() as usize].as_str().unwrap();
-    // As in Node, but where Rust does better on purpose (`rust` says why).
-    let better = &sequence["rust"];
-    let wanted = |what: &str| better.get(what).unwrap_or(&sequence[what]);
     // What is asked, and told; each once.
-    let asks = wanted("asks").as_array().unwrap().iter().map(|ask| {
-        let what = match ask["fail"].as_str() {
-            Some(code) => Err(broken_of(code)),
-            None => Ok(Reply {
-                status: ask["status"].as_u64().unwrap_or(200) as u16,
-                retry_after: ask["retry"].as_str().map(String::from),
-                data: read_body(text_of(&ask["body"]).as_bytes()).unwrap(),
-            }),
-        };
-        let heard: Heard = (
-            ask["at"].as_u64().unwrap(),
-            text_of(&ask["to"]).to_string(),
-            ask["as"].as_str().unwrap().to_string(),
-        );
-        let after = ask["after"].as_u64().unwrap();
-        (heard, Said { after, what })
-    });
+    let asks = wanted(sequence, "asks")
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|ask| {
+            let what = match ask["fail"].as_str() {
+                Some(code) => Err(broken_of(code)),
+                None => Ok(Reply {
+                    status: ask["status"].as_u64().unwrap_or(200) as u16,
+                    retry_after: ask["retry"].as_str().map(String::from),
+                    data: read_body(text_of(&ask["body"]).as_bytes()).unwrap(),
+                }),
+            };
+            let heard: Heard = (
+                ask["at"].as_u64().unwrap(),
+                text_of(&ask["to"]).to_string(),
+                ask["as"].as_str().unwrap().to_string(),
+            );
+            let after = ask["after"].as_u64().unwrap();
+            (heard, Said { after, what })
+        });
     let asks: Vec<(Heard, Said)> = asks.collect();
     let left = Arc::new(Mutex::new(asks));
     let not_asked: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -456,54 +559,32 @@ async fn replay(sequence: &Value, texts: &[Value]) -> Vec<String> {
     world.goes_to(profile_of(&sequence["profile"], slot));
 
     let steps = sequence["steps"].as_array().unwrap();
-    let ends = Arc::new(Mutex::new(vec![Value::Null; steps.len()]));
-    let mut waiting: Vec<(u64, usize)> = steps
+    let start = |i: usize, step: &Value, ends: &Ends| {
+        let op = step["op"].as_str().unwrap().to_string();
+        let args = step["args"].clone();
+        if op == "switch" {
+            let slot = args["slot"].as_u64().unwrap();
+            world.goes_to(profile_of(&args["profile"], slot));
+            let at = world.clock.now() - began;
+            locked(ends)[i] = json!({ "at": at, "ok": "null" });
+            return;
+        }
+        let session = world.stalker.session().unwrap();
+        let (clock, ends) = (world.clock.clone(), ends.clone());
+        let way = way_of(step);
+        tokio::spawn(async move {
+            let mut end = answer(session, op, args, way).await;
+            end["at"] = (clock.now() - began).into();
+            locked(&ends)[i] = end;
+        });
+    };
+    let ends = run_steps(&world.clock, began, steps, &mut differ, start).await;
+    for (i, want) in wanted(sequence, "ends")
+        .as_array()
+        .unwrap()
         .iter()
         .enumerate()
-        .map(|(i, step)| (began + step["at"].as_u64().unwrap(), i))
-        .collect();
-    waiting.sort_unstable();
-    let mut waiting = waiting.into_iter().peekable();
-    loop {
-        settle().await;
-        if locked(&ends).iter().all(|end| !end.is_null()) {
-            break;
-        }
-        let step = waiting.peek().map(|(at, _)| *at);
-        let next = [step, world.clock.next()].into_iter().flatten().min();
-        let Some(next) = next else {
-            differ.push("a step has no end".into());
-            break;
-        };
-        world.clock.go_to(next);
-        settle().await;
-        while let Some((_, i)) = waiting.next_if(|(at, _)| *at <= world.clock.now()) {
-            let step = &steps[i];
-            let op = step["op"].as_str().unwrap().to_string();
-            let args = step["args"].clone();
-            if op == "switch" {
-                let slot = args["slot"].as_u64().unwrap();
-                let next = profile_of(&args["profile"], slot);
-                world.goes_to(next);
-                let at = world.clock.now() - began;
-                locked(&ends)[i] = json!({ "at": at, "ok": "null" });
-                continue;
-            }
-            let way = match step["bg"] == true {
-                true => Way::Background,
-                false => Way::Person,
-            };
-            let session = world.stalker.session().unwrap();
-            let (clock, ends) = (world.clock.clone(), ends.clone());
-            tokio::spawn(async move {
-                let mut end = answer(session, op, args, way).await;
-                end["at"] = (clock.now() - began).into();
-                locked(&ends)[i] = end;
-            });
-        }
-    }
-    let ends = locked(&ends).clone();
-    for (i, want) in wanted("ends").as_array().unwrap().iter().enumerate() {
+    {
         let mut want = want.clone();
         if want["ok"].is_u64() {
             want["ok"] = text_of(&want["ok"]).into();
@@ -514,10 +595,10 @@ async fn replay(sequence: &Value, texts: &[Value]) -> Vec<String> {
     for (ask, _) in locked(&left).iter() {
         differ.push(format!("not asked: {ask:?}"));
     }
-    let row = json!(locked(&world.tokens.0).clone());
+    let row = json!(world.memory.tokens());
     let what = "the stored token";
-    compare(&mut differ, what, &row, wanted("row_after"));
-    compare_counts(&mut differ, &wanted, &world);
+    compare(&mut differ, what, &row, wanted(sequence, "row_after"));
+    compare_counts(&mut differ, sequence, &world);
     // Whatever is recorded for Rust: never more sessions than Node, and the rules.
     let of_node = sequence["asks"].as_array().unwrap().iter();
     let of_node = of_node.filter(|ask| text_of(&ask["to"]).contains("action=handshake"));
@@ -532,11 +613,7 @@ async fn replay(sequence: &Value, texts: &[Value]) -> Vec<String> {
     differ
 }
 
-fn compare_counts<'a>(
-    differ: &mut Vec<String>,
-    wanted: &impl Fn(&str) -> &'a Value,
-    world: &World,
-) {
+fn compare_counts(differ: &mut Vec<String>, sequence: &Value, world: &World) {
     let told = world.stalker.counts().take().unwrap_or_default();
     let none = Vec::new();
     let list = |what: &str| told[what].as_array().unwrap_or(&none).clone();
@@ -545,12 +622,12 @@ fn compare_counts<'a>(
         .map(|o| json!([o["category"], o["ok"], o["status"], o["n"]]).to_string())
         .collect();
     outcomes.sort();
-    let want = wanted("metrics").as_array().unwrap().iter();
+    let want = wanted(sequence, "metrics").as_array().unwrap().iter();
     let mut want: Vec<String> = want.map(Value::to_string).collect();
     want.sort();
     compare(differ, "metrics", outcomes, want);
     let outbound = told.get("counts").cloned().unwrap_or(json!({}));
-    compare(differ, "outbound", &outbound, wanted("outbound"));
+    compare(differ, "outbound", &outbound, wanted(sequence, "outbound"));
     let mut links: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     for link in list("links") {
         let kind = link["kind"].as_str().unwrap().to_string();
@@ -558,10 +635,10 @@ fn compare_counts<'a>(
         *all += 1;
         *failed += u64::from(link["ok"] == false);
     }
-    compare(differ, "links", &json!(links), wanted("links"));
+    compare(differ, "links", &json!(links), wanted(sequence, "links"));
     let mut pace = world.stalker.pace();
     pace.sort_unstable();
-    let want = wanted("pace").as_array().unwrap().iter();
+    let want = wanted(sequence, "pace").as_array().unwrap().iter();
     let mut want: Vec<(u64, u64, u32)> = want
         .map(|p| {
             let of = |i: usize| p[i].as_u64().unwrap();
@@ -693,11 +770,13 @@ async fn after_a_switch_the_old_portal_hears_nothing_more() {
     }
     // No sign-in at the old portal, and its answer is not the new one's.
     assert_eq!(world.portal.heard().len(), before);
-    assert_eq!(locked(&world.tokens.0).clone(), ["old"]);
+    // The session was the other device's.
+    assert!(world.memory.tokens().is_empty());
     let session = world.stalker.session().unwrap();
     let list = tokio::spawn(async move { session.movies(page("1"), Way::Person).await });
     world.clock.pass(1000).await;
     let list = list.await.unwrap().ok().unwrap();
+    assert_eq!(world.memory.tokens(), ["new 1"]);
     assert_eq!(list.slot, 1);
     assert_eq!(&*list.json, r#"{"js":{"data":[{"id":"281474976710661"}]}}"#);
 }
@@ -717,7 +796,7 @@ async fn an_answer_that_comes_after_a_switch_is_the_old_profiles() {
     assert_eq!((list.slot, &*list.json), (0, r#"{"js":[{"id":"5"}]}"#));
     let session = world.stalker.session().unwrap();
     let list = tokio::spawn(async move { session.channel_groups(Way::Person).await });
-    world.clock.pass(1000).await;
+    world.clock.pass(2000).await;
     assert_eq!(list.await.unwrap().ok().unwrap().slot, 1);
     assert_eq!(count_of(&world.portal, "action=get_genres"), 2);
 }
@@ -734,7 +813,7 @@ async fn a_token_that_comes_after_a_switch_is_not_kept() {
     world.stalker.switch(other_profile());
     world.clock.pass(1000).await;
     assert_eq!(token.await.unwrap(), Err(Trouble::Switched));
-    assert!(locked(&world.tokens.0).is_empty());
+    assert!(world.memory.tokens().is_empty());
     assert_eq!(world.portal.heard().len(), 1);
 }
 
@@ -820,6 +899,189 @@ async fn an_edit_of_the_profile_keeps_the_devices_number() {
     }
     assert_eq!(count_of(&world.portal, "action=get_all_channels"), 2);
     assert_eq!(count_of(&world.portal, "action=handshake"), 1);
+}
+
+/// An edit that leaves the device as it is, while it signs in: that one is ended, one other follows, and
+/// who waited has its session. Two profiles may be one device: the ids are the new one's.
+#[tokio::test]
+async fn an_edit_while_signing_in_makes_no_second_device() {
+    let says = portal_with(|_| said(10, 200, r#"{"js":[{"id":"5"}]}"#));
+    let world = world(START, None, Knobs::default(), says);
+    world.goes_to(profile_of(&Value::Null, 0));
+    let session = world.stalker.session().unwrap();
+    let ask =
+        |session: Arc<Session>| tokio::spawn(async move { session.channels(Way::Person).await });
+    let waiting = ask(session.clone());
+    world.clock.pass(20).await;
+    world.goes_to(profile_of(&Value::Null, 2));
+    let after = world.stalker.session().unwrap();
+    assert!(Arc::ptr_eq(&session, &after), "the same session");
+    let next = ask(after);
+    world.clock.pass(1000).await;
+    assert!(waiting.await.unwrap().is_ok());
+    assert_eq!(next.await.unwrap().ok().unwrap().slot, 2);
+    assert_eq!(count_of(&world.portal, "action=handshake"), 2);
+    assert_eq!(count_of(&world.portal, "action=get_profile"), 1);
+    assert_eq!(world.memory.tokens(), ["new 2"]);
+    let rules = locked(&world.portal.rules);
+    assert!(rules.broken.is_empty(), "{:?}", rules.broken);
+}
+
+/// The portal is away for an hour, then gives 502 or a maintenance page for two minutes, then is back. A
+/// viewer tries every 20 s.
+#[tokio::test]
+async fn after_an_outage_a_viewer_plays_within_two_minutes() {
+    const MINUTE: u64 = 60_000;
+    let page = "<html>Maintenance</html>";
+    for (status, body) in [(502, ""), (200, page)] {
+        let usual =
+            portal_with(|_| said(40, 200, r#"{"js":{"cmd":"ffmpeg http://cdn.invalid/1"}}"#));
+        let says: Says = Box::new(move |heard| match heard.0 / MINUTE {
+            1..=60 => Said {
+                after: 40,
+                what: Err(broken_of("ECONNREFUSED")),
+            },
+            61..=62 => said(40, status, body),
+            _ => usual(heard),
+        });
+        let world = world(START, None, Knobs::default(), says);
+        world.goes_to(profile_of(&Value::Null, 0));
+        let mut plays_from = None;
+        for n in 0..=204 {
+            let session = world.stalker.session().unwrap();
+            let link = tokio::spawn(async move { session.movie_link(film(100 + n)).await });
+            world.clock.pass(20_000).await;
+            let at = n * 20_000;
+            let plays = match link.await.unwrap() {
+                Ok(given) => given.json.contains("cdn.invalid"),
+                Err(trouble) => {
+                    // The app says "not answering", or that this one was refused by the breaker.
+                    let is_said = trouble.is_down() || trouble == Trouble::Status(502);
+                    assert!(is_said, "{trouble:?} at {at}");
+                    false
+                }
+            };
+            if at < MINUTE {
+                assert!(plays);
+            } else if plays {
+                plays_from.get_or_insert(at);
+            } else {
+                assert_eq!(plays_from, None, "it stopped again at {at}");
+            }
+        }
+        let plays_from = plays_from.unwrap();
+        assert!(plays_from <= 65 * MINUTE + 20_000, "from {plays_from}");
+        // The session outlives it: one handshake for the evening, or one more.
+        assert!(count_of(&world.portal, "action=handshake") <= 2);
+        let tries = count_of(&world.portal, "action=get_profile");
+        assert!(tries < 60, "{tries} calls to sign in");
+        let rules = locked(&world.portal.rules);
+        assert!(rules.broken.is_empty(), "{:?}", rules.broken);
+    }
+}
+
+/// A sign-in whose task dies: who waited fails, the next request signs in.
+#[tokio::test]
+async fn a_sign_in_that_dies_is_not_waited_for() {
+    let died = AtomicBool::new(false);
+    let usual = portal_with(|_| said(10, 200, r#"{"js":[]}"#));
+    let says: Says = Box::new(move |heard| {
+        let is_first = !died.swap(true, Ordering::SeqCst);
+        assert!(!is_first, "the sign-in dies here");
+        usual(heard)
+    });
+    let world = world(START, None, Knobs::default(), says);
+    world.stalker.switch(usual_profile());
+    for is_ok in [false, true] {
+        let session = world.stalker.session().unwrap();
+        let list = tokio::spawn(async move { session.channels(Way::Person).await });
+        world.clock.pass(1000).await;
+        assert_eq!(list.await.unwrap().is_ok(), is_ok);
+    }
+}
+
+/// What the background asks stands in a paused line; a person asks for himself, and the background then
+/// takes that answer.
+#[tokio::test]
+async fn a_person_does_not_wait_for_the_background() {
+    let first = AtomicBool::new(true);
+    let says = portal_with(move |_| match first.swap(false, Ordering::SeqCst) {
+        true => said(10, 429, ""),
+        false => said(10, 200, r#"{"js":{"data":[]}}"#),
+    });
+    let world = world(START, Some("old"), Knobs::default(), says);
+    world.stalker.switch(usual_profile());
+    let session = world.stalker.session().unwrap();
+    let ask = |way: Way| {
+        let session = session.clone();
+        tokio::spawn(async move { session.movies(page("1"), way).await })
+    };
+    let background = ask(Way::Background);
+    world.clock.pass(1000).await;
+    let person = ask(Way::Person);
+    world.clock.pass(100).await;
+    assert!(person.await.unwrap().is_ok());
+    world.clock.pass(100_000).await;
+    assert!(background.await.unwrap().is_ok());
+    assert_eq!(world.portal.heard().len(), 2);
+}
+
+/// The portal asked for an hour: that holds after a restart too, for people and for signing in.
+#[tokio::test]
+async fn a_pause_goes_on_after_a_restart() {
+    let says = portal_with(|_| Said {
+        after: 10,
+        what: Ok(Reply {
+            retry_after: Some("3600".into()),
+            ..said(0, 429, "").what.unwrap()
+        }),
+    });
+    let world = world(START, Some("old"), Knobs::default(), says);
+    world.stalker.switch(usual_profile());
+    let link = |stalker: &Stalker| {
+        let session = stalker.session().unwrap();
+        tokio::spawn(async move { session.movie_link(film(5)).await })
+    };
+    let first = link(&world.stalker);
+    world.clock.pass(100).await;
+    assert_eq!(first.await.unwrap().err().unwrap().status(), Some(429));
+    let again = Stalker::new(
+        world.portal.clone(),
+        world.clock.clone(),
+        world.memory.clone(),
+        Arc::new(Knobs::default),
+    );
+    again.switch(usual_profile());
+    for (minutes, asked) in [(30, 1), (31, 2)] {
+        world.clock.pass(minutes * 60_000).await;
+        let tried = link(&again);
+        world.clock.pass(100).await;
+        assert_eq!(tried.await.unwrap().err().unwrap().status(), Some(429));
+        assert_eq!(
+            count_of(&world.portal, "action=create_link"),
+            asked,
+            "after {minutes} more minutes"
+        );
+    }
+}
+
+/// Its headers are Node's, in their order and spelling (rust/tests/cases/provider-wire.json).
+#[test]
+fn the_headers_are_nodes() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("rust/tests/cases/provider-wire.json");
+    let wire: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let says = portal_with(|_| said(0, 200, ""));
+    let world = world(START, None, Knobs::default(), says);
+    let device = json!({ "port": 8080, "serialNumber": "SN 7" });
+    world.stalker.switch(Some(profile_of(&device, 0)));
+    let headers = world.stalker.session().unwrap().headers("a session");
+    let node = wire[0]["asked"][0]["headers"].as_array().unwrap().iter();
+    let node = node.map(|h| (h[0].as_str().unwrap(), h[1].as_str().unwrap()));
+    // The wire fills in the host.
+    let node = node.map(|(name, value)| (name, if name == "Host" { "" } else { value }));
+    let headers = headers.iter().map(|(name, value)| (*name, value.as_str()));
+    assert_eq!(headers.collect::<Vec<_>>(), node.collect::<Vec<_>>());
 }
 
 #[tokio::test]

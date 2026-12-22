@@ -1,55 +1,61 @@
 //! The client of a Stalker portal (src/providers/stalker.ts), with what stands around it in Node: the
-//! ids of the profile (profileIds.ts), the pace (portalPace.ts), the retries of its HTTP client
-//! (httpClient.ts) and the live link's ten tries (cmdPlayer.ts). rust/tests/cases/provider-stalker.json
-//! records what Node asks a portal, when, and what it makes of the answers.
+//! ids of the profile (profileIds.ts), the pace (portalPace.ts), the brake on signing in
+//! (signInBrake.ts), the retries of its HTTP client (httpClient.ts) and the live link's tries
+//! (cmdPlayer.ts). rust/tests/cases/provider-stalker.json records what Node asks a portal, when, and
+//! what it makes of the answers.
 //!
 //! What must stay true:
-//! - **One account is one device.** While this runs with `Power::On`, Node asks the portal nothing.
-//! - **One sign-in at a time**, whoever needs it: all others wait for it and then use its session. The
-//!   token is kept in `tokens` (provider_profile.rs) as Node keeps it.
+//! - **One account is one device.** While this runs with `Power` on, Node asks the portal nothing.
+//! - **One sign-in at a time**, whoever needs it: all others wait for it and then use its session. After a
+//!   failed one there is a pause for all (provider_brake.rs). An admin's action ends one that is under
+//!   way; the next starts only when it has ended.
+//! - **A refused question is not a dead session.** In a new session one question that is refused never
+//!   signs in, however often it is asked; two different ones with no answer between do.
 //! - **Equal questions at the same moment are one request** (lists and play links), on a task of its own:
-//!   a viewer who leaves does not take the answer from the others. Links are never kept; lists are, for
-//!   as long as in Node.
+//!   a viewer who leaves does not take the answer from the others. But a person never waits for what the
+//!   background asks: that may stand in a paused line. Links are never kept; lists are.
 //! - **What a session began ends with its profile** (`switch`): nothing more goes to the old portal, and
-//!   its token is not written over the new one's.
+//!   its session is not kept over the new one's.
 //! - No address, command or token goes in the log. An answer holds all three: `Given` has no Debug.
 //!
-//! Fewer requests than Node, on purpose (provider_stalker_tests.rs has a test for each, and `rust` in
-//! the recording says what is asked instead):
-//! - a refusal that comes in after another request has signed in again does not sign in once more;
+//! Better than Node, on purpose (`rust` in the recording says what is asked instead, or
+//! provider_stalker_tests.rs has a test):
 //! - a request takes the session's token when it goes out, at every try, and waits for a sign-in that is
-//!   under way then. Node takes it before the request queues, and so asks with one that was refused
-//!   meanwhile;
-//! - after a switch, waiting requests are not sent to the old portal, which Node does with the new
-//!   profile's MAC, and their answers are not kept as the new profile's;
-//! - only the status 401 or 403 is a refusal; Node also takes an error whose text holds those digits (a
-//!   port 4013).
+//!   under way then. Node takes it before the request queues;
+//! - the hour of a token over, it is renewed with one call; Node makes a new session each hour;
+//! - only a list is kept, and only an answer counts as one: a maintenance page is asked for again, and
+//!   does not say that the portal is well;
+//! - another device's session is not tried (Node sends it once, and is refused), an edit of the profile
+//!   that leaves the device as it is keeps the session, and nothing goes to the old portal after a switch;
+//! - a person does not wait for what the background asks;
+//! - a portal may ask for a wait of more than half an hour, and a pause survives a restart.
 //!
 //! Not here: the watchdog, which Node never starts.
 
 #![allow(dead_code)] // wired by the lead
 
 use crate::catalog_build_json::{number_of, push_number};
+use crate::provider_brake::{Brake, Failure};
 use crate::provider_counts::{Counts, category_of};
 use crate::provider_door::{self, Op, ProviderDoor};
 use crate::provider_ids::{portal_id, scoped_answer};
 use crate::provider_json::{is_list, is_truthy, member, plain_text};
 use crate::provider_pace::{Breaker, Clock, Knobs, KnobsNow, Paces, Turns, Way, locked};
-use crate::provider_profile::{Kind, Profile, Tokens};
+use crate::provider_profile::{Kind, Memory, Profile, Stored};
 use crate::provider_wire::{Param, Trouble, Wire, WireAsk, header_text, query};
 use crate::upstream::Facts;
-use hyper::header::{self, HeaderName};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::oneshot;
+use tokio::task::AbortHandle;
 
 /// Requests to the portal at once.
 const AT_ONCE: usize = 5;
 const TOKEN_MS: u64 = 3600 * 1000;
-/// A token asked for by hand is renewed when it has no more than this left.
+/// A token is renewed when it has no more than this left.
 const NEAR_END_MS: u64 = 5 * 60 * 1000;
 const LISTS_MS: u64 = 6 * 3600 * 1000;
 const PAGES_MS: u64 = 10 * 60 * 1000;
@@ -57,11 +63,16 @@ const PAGES_MS: u64 = 10 * 60 * 1000;
 const SWEEP_MS: u64 = 60 * 1000;
 /// A request goes out once more after a new sign-in.
 const ATTEMPTS: u32 = 2;
+/// In a session younger than this one refused question is refused for itself.
+const FRESH_SESSION_MS: u64 = 5 * 60 * 1000;
+/// The least time between two sign-ins for a session that another device took; it doubles while signing
+/// in does not help (several forbidden channels in a row look the same).
+const TAKEN_AGAIN_MS: u64 = 30 * 1000;
+const TAKEN_AGAIN_LONGEST_MS: u64 = 30 * 60 * 1000;
+/// A handshake's token whose profile call did not get through is used for the next try this long.
+const UNFINISHED_MS: u64 = 60 * 60 * 1000;
 const LINK_TRIES: u32 = 10;
 const LINK_PAUSE_MS: u64 = 1000;
-/// A request a person waits for, refused with 429, goes out again after 10 to 30 seconds.
-const LIMITED_MS: u64 = 10_000;
-const LIMITED_SPREAD: f64 = 20_001.0;
 /// After a network failure: this, then twice as long each time.
 const RETRY_MS: u64 = 1000;
 
@@ -73,8 +84,8 @@ const HARDWARE: &str = "500482917046b738ac8dea718bc1e8c3";
 /// How the text begins that a portal gives, with status 200, when it does not know the session.
 const REFUSAL: &str = "\"Authorization failed.";
 
-type Params = Vec<(&'static str, Param)>;
-type Answered = Result<Arc<str>, Trouble>;
+pub(crate) type Params = Vec<(&'static str, Param)>;
+pub(crate) type Answered = Result<Arc<str>, Trouble>;
 type SignedIn = Result<String, Trouble>;
 
 /// An answer under way: who comes to it stands in line, and the line is served in order.
@@ -122,10 +133,17 @@ impl<T> Drop for Telling<T> {
 pub(crate) fn shared<T: Clone + Send + Sync + 'static>(
     work: impl Future<Output = T> + Send + 'static,
 ) -> Told<T> {
+    shared_until(work).0
+}
+
+/// The same, and what ends it before.
+fn shared_until<T: Clone + Send + Sync + 'static>(
+    work: impl Future<Output = T> + Send + 'static,
+) -> (Told<T>, AbortHandle) {
     let told = Told(Arc::new(Mutex::new(Line::Waiting(Vec::new()))));
     let telling = Telling(told.clone());
-    tokio::spawn(async move { telling.tell(work.await) });
-    told
+    let task = tokio::spawn(async move { telling.tell(work.await) });
+    (told, task.abort_handle())
 }
 
 /// None: the task ended without an answer.
@@ -236,7 +254,7 @@ fn number_text(n: f64) -> String {
 }
 
 /// `String(Number(value))`. A number in another base (0x10) is none here: no portal has such ids.
-fn js_number(value: &Param) -> String {
+pub(crate) fn js_number(value: &Param) -> String {
     number_text(match value {
         Param::Undefined => f64::NAN,
         Param::Null => 0.0,
@@ -265,12 +283,21 @@ fn filled(value: Param) -> Option<String> {
 enum Auth<'a> {
     /// This one: the calls that sign in, and the one for the subscription's end.
     Token(&'a str),
-    /// The session's, as it is when the request goes out.
+    /// The session's, as it is when the request goes out; the device's number goes with it.
     Session(&'a Mutex<Sent>),
 }
 
-/// What a request went out with; None: it did not.
-type Sent = Option<String>;
+/// The session a request went out in; None: it did not.
+type Sent = Option<u64>;
+
+/// Why a refused question is asked once more.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Again {
+    /// There is a newer session, or the one of before was old.
+    Newer,
+    /// The session seems to have been another device's.
+    Taken,
+}
 
 /// One question for the portal.
 struct Question {
@@ -314,8 +341,20 @@ impl Question {
     }
 }
 
+/// An answer of the portal's own making; a page or nothing is none.
+fn is_answer(json: &str) -> bool {
+    member(json, "js").is_some()
+}
+
+/// What may be kept: a list, or an object that holds one.
+fn is_kept(json: &str) -> bool {
+    member(json, "js").is_some_and(|js| is_list(js) || member(js, "data").is_some())
+}
+
+#[derive(Clone)]
 struct Token {
     text: String,
+    /// Used after this too, when it can't be renewed: then the portal says what it is worth.
     until: u64,
 }
 
@@ -330,7 +369,28 @@ struct State {
     random: Param,
     /// The device's number at the portal, from its profile.
     uid: String,
+    /// Counts the sign-ins, to tell a refused session from a newer one: portals give the same token twice.
+    session: u64,
+    /// When the portal last said that the session is good; None: not known (one from before a restart).
+    proven_at: Option<u64>,
+    /// The question a new session was refused, until the portal answers one.
+    refused_question: Option<String>,
+    taken_again_ms: u64,
+
+    /// Raised by an admin's action: a sign-in begun before it changes nothing any more.
+    generation: u64,
     sign_in: Option<Told<SignedIn>>,
+    /// Ends that sign-in's requests.
+    abort: Option<AbortHandle>,
+    /// One that was ended, until it has: the next one waits for it.
+    superseded: Option<Told<SignedIn>>,
+    is_taken_sign_in: bool,
+    /// The session a refusal ended, until the new one is there: it goes on when the portal is away.
+    replaced: Option<Token>,
+    /// A handshake's token that still needs its profile call, and since when.
+    unfinished: Option<(String, u64)>,
+    brake: Brake,
+
     in_flight: HashMap<String, Told<Answered>>,
     live_links: HashMap<String, Told<Option<String>>>,
     kept: HashMap<String, Kept>,
@@ -345,7 +405,18 @@ impl State {
             token: None,
             random: "".into(),
             uid: String::new(),
+            session: 0,
+            proven_at: None,
+            refused_question: None,
+            taken_again_ms: TAKEN_AGAIN_MS,
+            generation: 0,
             sign_in: None,
+            abort: None,
+            superseded: None,
+            is_taken_sign_in: false,
+            replaced: None,
+            unfinished: None,
+            brake: Brake::default(),
             in_flight: HashMap::new(),
             live_links: HashMap::new(),
             kept: HashMap::new(),
@@ -355,13 +426,19 @@ impl State {
         }
     }
 
-    fn token_at(&self, now: u64) -> Option<&Token> {
-        self.token.as_ref().filter(|token| token.until >= now)
-    }
-
     fn set_token(&mut self, text: String, now: u64) {
         let until = now + TOKEN_MS;
         self.token = Some(Token { text, until });
+    }
+
+    fn token_text(&self) -> Option<String> {
+        self.token.as_ref().map(|token| token.text.clone())
+    }
+
+    /// There is no token, or it ends soon.
+    fn needs_session(&self, now: u64) -> bool {
+        let good = self.token.as_ref();
+        good.is_none_or(|token| token.until <= now + NEAR_END_MS)
     }
 
     fn kept_at(&self, key: &str, now: u64) -> Option<Arc<str>> {
@@ -377,13 +454,34 @@ impl State {
         let until = now + for_ms;
         self.kept.insert(key.to_string(), Kept { json, until });
     }
+
+    /// An admin's action: whatever failed before, the next request may sign in, and a sign-in under way
+    /// does so for nobody any more.
+    fn start_over(&mut self) {
+        self.generation += 1;
+        if let Some(told) = under_way(self.sign_in.as_ref()) {
+            self.superseded = Some(told);
+        }
+        self.sign_in = None;
+        if let Some(abort) = self.abort.take() {
+            abort.abort();
+        }
+        self.is_taken_sign_in = false;
+        self.replaced = None;
+        self.unfinished = None;
+        self.brake.reset();
+        self.breaker.reset();
+        self.proven_at = None;
+        self.refused_question = None;
+        self.taken_again_ms = TAKEN_AGAIN_MS;
+    }
 }
 
 /// What outlives a profile.
 struct Parts {
     wire: Arc<dyn Wire>,
     clock: Arc<dyn Clock>,
-    tokens: Arc<dyn Tokens>,
+    memory: Arc<dyn Memory>,
     knobs: KnobsNow,
     paces: Paces,
     turns: Turns,
@@ -401,35 +499,42 @@ impl Stalker {
     pub fn new(
         wire: Arc<dyn Wire>,
         clock: Arc<dyn Clock>,
-        tokens: Arc<dyn Tokens>,
+        memory: Arc<dyn Memory>,
         knobs: KnobsNow,
     ) -> Self {
         Stalker {
             parts: Arc::new(Parts {
-                paces: Paces::new(clock.clone(), knobs.clone()),
+                paces: Paces::new(clock.clone(), knobs.clone(), memory.clone()),
                 turns: Turns::new(AT_ONCE),
                 counts: Counts::default(),
                 wire,
                 clock,
-                tokens,
+                memory,
                 knobs,
             }),
             session: Mutex::new(None),
         }
     }
 
-    /// Takes the active profile (at the start, after a switch, after an edit), as serverManager.ts
-    /// initProvider does: lists are forgotten, the stored token is used. None, or a profile of another
-    /// kind: there is no portal. Reads the database: not for a thread that serves requests.
+    /// Takes the active profile (at the start, after a switch, after an edit). The same device goes on
+    /// with its session, and only its lists are forgotten; another one starts with what is kept of its
+    /// own. None (also when `Profile::active` is an error), or a profile of another kind: there is no
+    /// portal, and nothing is asked. Reads the database: not for a thread that serves requests.
     pub fn switch(&self, profile: Option<Profile>) {
         let mut current = locked(&self.session);
-        let old = current.take();
-        if let Some(old) = &old {
-            old.closed.store(true, Ordering::Release);
+        let profile = profile.filter(|profile| profile.kind == Kind::Stalker);
+        if let (Some(session), Some(profile)) = (&*current, &profile)
+            && session.device == profile.device()
+        {
+            session.slot.store(profile.slot, Ordering::Release);
+            session.forget();
+            return;
         }
-        *current = profile
-            .filter(|profile| profile.kind == Kind::Stalker)
-            .map(|profile| Session::start(&self.parts, profile, old.as_deref()));
+        if let Some(old) = current.take() {
+            old.closed.store(true, Ordering::Release);
+            old.state().start_over();
+        }
+        *current = profile.map(|profile| Session::start(&self.parts, profile));
     }
 
     /// The session questions go to; None: the active profile is no Stalker portal. Hold it for one need
@@ -464,6 +569,14 @@ impl ProviderDoor for Stalker {
             Op::Expiry => Ok(session.expiry().await),
             Op::TmdbSeason => return Answer::Failed(None),
         };
+        Answer::from(got)
+    }
+}
+
+impl From<Got> for provider_door::Answer {
+    /// As providerDoor.ts answers.
+    fn from(got: Got) -> Self {
+        use provider_door::Answer;
         match got {
             Ok(given) => Answer::Ok(provider_door::Given {
                 json: given.json.to_string(),
@@ -479,6 +592,9 @@ impl ProviderDoor for Stalker {
 pub struct Session {
     parts: Arc<Parts>,
     profile: Profile,
+    device: String,
+    /// The profile's id range: two profiles may be one device.
+    slot: AtomicU64,
     base: String,
     facts: Arc<Facts>,
     closed: AtomicBool,
@@ -486,19 +602,20 @@ pub struct Session {
 }
 
 impl Session {
-    fn start(parts: &Arc<Parts>, profile: Profile, before: Option<&Session>) -> Arc<Session> {
+    fn start(parts: &Arc<Parts>, profile: Profile) -> Arc<Session> {
+        let device = profile.device();
         let mut state = State::new();
-        if let Some(token) = parts.tokens.stored() {
-            state.set_token(token, parts.clock.now());
-        }
-        // The same device goes on under its number.
-        if let Some(before) = before.filter(|b| b.profile.is_same_device(&profile)) {
-            state.uid = before.state().uid.clone();
+        if let Some(kept) = parts.memory.session(&device) {
+            state.set_token(kept.token, parts.clock.now());
+            state.uid = kept.uid;
+            state.random = kept.random;
         }
         Arc::new(Session {
             parts: parts.clone(),
             base: profile.base_url(),
             facts: Arc::new(profile.facts()),
+            slot: AtomicU64::new(profile.slot),
+            device,
             profile,
             closed: AtomicBool::new(false),
             state: Mutex::new(state),
@@ -507,6 +624,10 @@ impl Session {
 
     fn state(&self) -> MutexGuard<'_, State> {
         locked(&self.state)
+    }
+
+    fn slot(&self) -> u64 {
+        self.slot.load(Ordering::Acquire)
     }
 
     fn now(&self) -> u64 {
@@ -535,7 +656,8 @@ impl Session {
 
     // ---- requests -------------------------------------------------------------------------------
 
-    fn headers(&self, token: &str) -> Vec<(HeaderName, String)> {
+    /// In the order and spelling of Node's, which a portal may know the device by.
+    fn headers(&self, token: &str) -> Vec<(&'static str, String)> {
         let device = &self.profile;
         let model = match device.stb_type.as_str() {
             "" => "MAG250",
@@ -543,34 +665,37 @@ impl Session {
         };
         let mac = &device.mac;
         let mut headers = vec![
-            (header::ACCEPT, "*/*".to_string()),
-            (header::CONTENT_TYPE, "application/json".to_string()),
-            (header::USER_AGENT, AGENT.to_string()),
+            ("Accept", "*/*".to_string()),
+            ("Content-Type", "application/json".to_string()),
+            ("User-Agent", AGENT.to_string()),
             (
-                HeaderName::from_static("x-user-agent"),
+                "X-User-Agent",
                 format!("model={model};link=wifi;mac={mac};pkg=2.24.0-r19-250"),
             ),
             (
-                header::COOKIE,
+                "Cookie",
                 format!("mac={mac}; stb_lang=en; timezone=Europe/London"),
             ),
-            (header::AUTHORIZATION, format!("Bearer {token}")),
-            // Node names br too, which nothing here unpacks.
-            (header::ACCEPT_ENCODING, "gzip, deflate".to_string()),
-            // Stalker's own spelling.
-            (HeaderName::from_static("referrer"), self.base.clone()),
+            ("Authorization", format!("Bearer {token}")),
         ];
         if let Some(serial) = &device.serial_number {
-            headers.push((HeaderName::from_static("sn"), serial.clone()));
+            headers.push(("SN", serial.clone()));
         }
+        headers.extend([
+            ("Accept-Encoding", "gzip, deflate, br".to_string()),
+            ("Connection", "keep-alive".to_string()),
+            // Stalker's own spelling.
+            ("Referrer", self.base.clone()),
+            ("Host", String::new()),
+        ]);
         for (_, value) in &mut headers {
             *value = header_text(value);
         }
         headers
     }
 
-    /// stalker.ts httpRequest with httpClient.ts's retries. `background`: a 429 or a failure is not
-    /// tried again here, the queue does that.
+    /// stalker.ts httpRequest with httpClient.ts's retries after a network failure. A 429 is the pace's
+    /// to wait out. `background`: so is a failure.
     async fn send(
         self: &Arc<Self>,
         kind: &str,
@@ -580,25 +705,26 @@ impl Session {
         background: bool,
     ) -> Answered {
         let name = format!("portal {kind}");
-        let url = format!("{}{endpoint}?{}", self.base, query(params));
+        let base = format!("{}{endpoint}?{}", self.base, query(params));
         let timeout_ms = self.knobs().provider_timeout_ms;
         let mut retries = 0;
         loop {
             self.check_open()?;
-            let headers = match auth {
-                Auth::Token(token) => self.headers(token),
+            let (url, headers) = match auth {
+                Auth::Token(token) => (base.clone(), self.headers(token)),
                 Auth::Session(sent) => {
                     *locked(sent) = None;
-                    let token = self.newest_token().await?;
+                    let (token, session) = self.newest_token().await?;
                     // It may have waited for that.
                     self.check_open()?;
-                    let headers = self.headers(&token);
-                    *locked(sent) = Some(token);
-                    headers
+                    *locked(sent) = Some(session);
+                    let uid = self.state().uid.clone();
+                    let more = [("uid", uid.into()), ("JsHttpRequest", "1-xml".into())];
+                    (format!("{base}&{}", query(&more)), self.headers(&token))
                 }
             };
             let ask = WireAsk {
-                url: url.clone(),
+                url,
                 headers,
                 timeout_ms,
                 facts: self.facts.clone(),
@@ -609,24 +735,23 @@ impl Session {
                 Ok(_) => true,
                 Err(broken) => broken.status.is_some(),
             };
-            self.parts.counts.contact(answered, self.now());
-            let (trouble, wait) = match got {
+            self.parts.counts.contact(answered, self.parts.clock.wall());
+            let broken = match got {
                 Ok(reply) if reply.status == 200 => return Ok(reply.data),
                 Ok(reply) if reply.status == 429 => {
                     let retry_after = reply.retry_after;
-                    let more = (self.parts.clock.random() * LIMITED_SPREAD) as u64;
-                    (Trouble::RateLimited { retry_after }, LIMITED_MS + more)
+                    return Err(Trouble::RateLimited { retry_after });
                 }
                 Ok(reply) => return Err(Trouble::Status(reply.status)),
-                Err(broken) if !broken.is_retried => return Err(Trouble::Broken(broken)),
-                Err(broken) => (Trouble::Broken(broken), RETRY_MS << retries.min(10)),
+                Err(broken) => broken,
             };
             // Node's client looks at the setting from the second one on: with 0 there is one retry.
-            if background || (retries > 0 && retries >= self.knobs().api_retries) {
-                return Err(trouble);
+            let is_last = background || (retries > 0 && retries >= self.knobs().api_retries);
+            if is_last || !broken.is_retried {
+                return Err(Trouble::Broken(broken));
             }
+            self.parts.clock.sleep(RETRY_MS << retries.min(10)).await;
             retries += 1;
-            self.parts.clock.sleep(wait).await;
         }
     }
 
@@ -635,84 +760,195 @@ impl Session {
     /// getToken: the session's token, signed in for when there is none or it ends soon. `refresh`: a
     /// renewed one in any case.
     pub async fn token(self: &Arc<Self>, refresh: bool) -> SignedIn {
-        let now = self.now();
-        let told = {
-            let mut state = self.state();
-            if !refresh
-                && let Some(token) = state.token_at(now)
-                && token.until > now + NEAR_END_MS
-            {
-                return Ok(token.text.clone());
+        let mut refresh = refresh;
+        loop {
+            self.check_open()?;
+            let now = self.now();
+            let (told, generation) = {
+                let mut state = self.state();
+                if !refresh
+                    && !state.needs_session(now)
+                    && let Some(token) = state.token_text()
+                {
+                    return Ok(token);
+                }
+                match self.sign_in(&mut state) {
+                    Ok(told) => (told, state.generation),
+                    Err(ready) => return ready,
+                }
+            };
+            let answer = answer_of(told).await;
+            let is_wanted = self.state().generation == generation;
+            match answer {
+                Some(answer) if is_wanted || answer.is_ok() => return answer,
+                None if is_wanted => return Err(Trouble::SignIn("signing in was given up")),
+                _ => {}
             }
-            self.sign_in(&mut state)
-        };
-        self.signed_in(told).await
-    }
-
-    /// The token to ask with now: of the sign-in under way, when there is one.
-    async fn newest_token(self: &Arc<Self>) -> SignedIn {
-        let signing_in = under_way(self.state().sign_in.as_ref());
-        if let Some(told) = signing_in {
-            return self.signed_in(told).await;
-        }
-        match self.current_token() {
-            Some(token) => Ok(token),
-            None => self.token(false).await,
+            // An admin's action ended it: the corrected session is what is needed.
+            refresh = false;
         }
     }
 
     /// fetchNewToken (GET /api/v2/get-token): a handshake now.
     pub async fn new_token(self: &Arc<Self>) -> SignedIn {
-        let told = {
+        {
             let mut state = self.state();
+            state.start_over();
             state.token = None;
-            self.sign_in(&mut state)
-        };
-        self.signed_in(told).await
-    }
-
-    async fn signed_in(&self, told: Told<SignedIn>) -> SignedIn {
-        let answer = answer_of(told).await;
-        answer.unwrap_or(Err(Trouble::SignIn("signing in was given up")))
-    }
-
-    /// The sign-in under way, or a new one.
-    fn sign_in(self: &Arc<Self>, state: &mut State) -> Told<SignedIn> {
-        if let Some(told) = under_way(state.sign_in.as_ref()) {
-            return told;
         }
-        let me = self.clone();
-        let told = shared(async move {
-            let answer = me.renew_or_shake_hands().await;
-            let mut state = me.state();
-            if answer.is_err() {
-                state.token = None;
+        self.parts.paces.lift(&self.base);
+        self.token(true).await
+    }
+
+    /// The sign-in under way, or a new one. Err: none may start now, and this is what there is.
+    fn sign_in(self: &Arc<Self>, state: &mut State) -> Result<Told<SignedIn>, SignedIn> {
+        if let Some(told) = under_way(state.sign_in.as_ref()) {
+            return Ok(told);
+        }
+        let current = state.token_text();
+        if let Err(paused) = state.brake.check(self.now()) {
+            // It ends soon, or is over; the portal may take it all the same.
+            return Err(current.ok_or(paused));
+        }
+        let (me, generation) = (self.clone(), state.generation);
+        let before = state.superseded.take();
+        let (told, abort) = shared_until(async move {
+            if let Some(before) = before {
+                // Never two at the portal.
+                answer_of(before).await;
             }
-            state.sign_in = None;
-            drop(state);
-            answer
+            me.make_session(generation, current).await
         });
         state.sign_in = Some(told.clone());
-        told
+        state.abort = Some(abort);
+        Ok(told)
     }
 
-    async fn renew_or_shake_hands(self: &Arc<Self>) -> SignedIn {
-        if self.current_token().is_some() {
-            match self.renew().await {
-                Ok(token) => return Ok(token),
+    /// The state, for a sign-in that is still wanted.
+    fn wanted(&self, generation: u64) -> Result<MutexGuard<'_, State>, Trouble> {
+        let state = self.state();
+        if state.generation == generation && !self.closed.load(Ordering::Acquire) {
+            return Ok(state);
+        }
+        Err(Trouble::Switched)
+    }
+
+    /// Renews the session with `current`, else makes a new one.
+    async fn make_session(self: &Arc<Self>, generation: u64, current: Option<String>) -> SignedIn {
+        if let Err(quiet) = self.parts.paces.leave_alone(&self.base).await {
+            if current.is_none() {
+                self.sign_in_failed(generation, &quiet)?;
+            }
+            return current.ok_or(quiet);
+        }
+        if let Some(token) = current {
+            match self.renew(generation, &token).await {
+                Ok(()) => return self.signed_in(generation, token),
                 Err(Trouble::Switched) => return Err(Trouble::Switched),
-                Err(trouble) => log_trouble("provider_session_not_renewed", &trouble),
+                Err(trouble) if trouble.failure() == Failure::Away => {
+                    // The session may be as good as before: it is renewed later, without a new one.
+                    let now = self.now();
+                    self.wanted(generation)?.unfinished = Some((token.clone(), now));
+                    self.sign_in_failed(generation, &trouble)?;
+                    return Ok(token);
+                }
+                Err(trouble) => {
+                    log_trouble("provider_session_not_renewed", &trouble);
+                    let mut state = self.wanted(generation)?;
+                    state.token = None;
+                    // It may be this one.
+                    state.unfinished = None;
+                }
             }
         }
-        self.state().token = None;
-        let got = self.shake_hands().await;
-        if let Err(trouble) = &got {
-            log_trouble("provider_sign_in_failed", trouble);
+        match self.new_session(generation).await {
+            Ok(token) => self.signed_in(generation, token),
+            Err(Trouble::Switched) => Err(Trouble::Switched),
+            Err(trouble) => {
+                self.sign_in_failed(generation, &trouble)?;
+                // The apps say "not answering" for a portal that is away.
+                let is_away = trouble.failure() == Failure::Away && trouble != Trouble::Quiet;
+                Err(if is_away { Trouble::Away } else { trouble })
+            }
         }
-        got
     }
 
-    async fn shake_hands(self: &Arc<Self>) -> SignedIn {
+    async fn new_session(self: &Arc<Self>, generation: u64) -> SignedIn {
+        let now = self.now();
+        let unfinished = self.wanted(generation)?.unfinished.clone();
+        if let Some((token, _)) = unfinished.filter(|(_, since)| now - since < UNFINISHED_MS) {
+            match self.renew(generation, &token).await {
+                Ok(()) => return Ok(token),
+                // The portal has forgotten it meanwhile: that is no refusal of the account.
+                Err(trouble) if trouble.failure() == Failure::Refused => {}
+                Err(trouble) => return Err(trouble),
+            }
+        }
+        let token = self.shake_hands(generation).await?;
+        self.renew(generation, &token).await?;
+        Ok(token)
+    }
+
+    fn signed_in(&self, generation: u64, token: String) -> SignedIn {
+        let now = self.now();
+        let kept = {
+            let mut state = self.wanted(generation)?;
+            state.set_token(token.clone(), now);
+            state.session += 1;
+            state.proven_at = Some(now);
+            state.refused_question = None;
+            state.unfinished = None;
+            state.replaced = None;
+            if !state.is_taken_sign_in {
+                // What refused before has nothing to do with this session.
+                state.taken_again_ms = TAKEN_AGAIN_MS;
+            }
+            state.is_taken_sign_in = false;
+            state.brake.reset();
+            Stored {
+                token: token.clone(),
+                uid: state.uid.clone(),
+                random: state.random.clone(),
+            }
+        };
+        self.parts.memory.keep_session(&self.device, &kept);
+        Ok(token)
+    }
+
+    /// No new sign-in for a while, and a failure for the breaker unless the portal wants fewer requests.
+    fn sign_in_failed(&self, generation: u64, trouble: &Trouble) -> Result<(), Trouble> {
+        let failure = trouble.failure();
+        let is_limit = self.parts.paces.note_limit(&self.base, trouble);
+        let at_least = match is_limit {
+            true => self.parts.paces.asked_for(&self.base),
+            false => 0,
+        };
+        let (now, knobs) = (self.now(), self.knobs());
+        let mut state = self.wanted(generation)?;
+        if failure != Failure::Away {
+            state.unfinished = None;
+        }
+        let replaced = state.replaced.take();
+        if failure == Failure::Away && state.token.is_none() {
+            state.token = replaced;
+        }
+        state.is_taken_sign_in = false;
+        if *trouble == Trouble::Quiet {
+            // It was not asked.
+            return Ok(());
+        }
+        let wait = state.brake.failed(failure, at_least, now);
+        if !is_limit {
+            state.breaker.failure(now, &knobs);
+        }
+        drop(state);
+        crate::front::log(serde_json::json!({
+            "event": "provider_sign_in_failed", "why": format!("{trouble:?}"), "next_try_in_ms": wait,
+        }));
+        Ok(())
+    }
+
+    async fn shake_hands(self: &Arc<Self>, generation: u64) -> SignedIn {
         let device = &self.profile;
         let params: Params = vec![
             ("type", "stb".into()),
@@ -724,17 +960,9 @@ impl Session {
             ("stb_type", device.stb_type.as_str().into()),
             ("JsHttpRequest", "1-xml".into()),
         ];
-        let answer = self
-            .send(
-                "stb/handshake",
-                self.endpoint(),
-                &params,
-                Auth::Token(""),
-                false,
-            )
-            .await?;
-        // The profile may have been switched: its token must not take the place of the new one's.
-        self.check_open()?;
+        let (kind, endpoint) = ("stb/handshake", self.endpoint());
+        let answer = self.send(kind, endpoint, &params, Auth::Token(""), false);
+        let answer = answered(answer.await?)?;
         let js = member(&answer, "js").unwrap_or("null");
         let token = member(js, "token")
             .filter(|token| is_truthy(token))
@@ -745,52 +973,39 @@ impl Session {
             Some("null") => Param::Null,
             Some(random) => plain_text(random).map_or(Param::Null, Param::Text),
         };
-        {
-            let now = self.now();
-            let mut state = self.state();
-            state.random = random;
-            state.set_token(token.clone(), now);
-        }
-        self.parts.tokens.keep(&token);
-        self.renew().await
+        let now = self.now();
+        let mut state = self.wanted(generation)?;
+        state.random = random;
+        state.unfinished = Some((token.clone(), now));
+        Ok(token)
     }
 
     /// __refreshToken: the device's profile, which makes the token good for another hour; asked for
     /// again when the portal wants the second step.
-    async fn renew(self: &Arc<Self>) -> SignedIn {
-        let mut step = "0";
-        loop {
-            let token = self.current_token();
-            let token = token.ok_or(Trouble::SignIn("no token to renew"))?;
-            let params = self.profile_params(&token, step);
-            let answer = self
-                .send(
-                    "stb/get_profile",
-                    self.endpoint(),
-                    &params,
-                    Auth::Token(&token),
-                    false,
-                )
-                .await?;
-            self.check_open()?;
+    async fn renew(self: &Arc<Self>, generation: u64, token: &str) -> Result<(), Trouble> {
+        for step in ["0", "1"] {
+            let params = self.profile_params(token, step);
+            let (kind, endpoint) = ("stb/get_profile", self.endpoint());
+            let answer = self.send(kind, endpoint, &params, Auth::Token(token), false);
+            let answer = answered(answer.await?)?;
             let js = member(&answer, "js").filter(|js| is_truthy(js));
             let js = js.ok_or(Trouble::SignIn("no profile in the portal's answer"))?;
             let of = |name: &str| member(js, name).filter(|value| is_truthy(value));
             let uid = of("id").or_else(|| of("uid")).and_then(plain_text);
-            if let Some(uid) = uid {
-                self.state().uid = uid;
+            {
+                let mut state = self.wanted(generation)?;
+                if let Some(uid) = uid {
+                    state.uid = uid;
+                }
             }
             if matches!(member(js, "blocked"), Some("1" | "\"1\"")) {
-                return Err(Trouble::SignIn("the portal has blocked the account"));
+                return Err(Trouble::Blocked);
             }
-            if member(js, "status") == Some("2") && step == "0" {
-                step = "1";
-                continue;
+            if member(js, "status") != Some("2") {
+                break;
             }
-            let now = self.now();
-            self.state().set_token(token.clone(), now);
-            return Ok(token);
         }
+        Ok(())
     }
 
     fn profile_params(&self, token: &str, step: &str) -> Params {
@@ -799,7 +1014,7 @@ impl Session {
             let state = self.state();
             (state.uid.clone(), state.random.clone())
         };
-        let seconds = self.now() / 1000;
+        let seconds = self.parts.clock.wall() / 1000;
         vec![
             ("type", "stb".into()),
             ("action", "get_profile".into()),
@@ -832,37 +1047,82 @@ impl Session {
         ]
     }
 
-    /// Signs in again for a request the portal refused with the token `used`, unless that is under way
-    /// or has been done since.
-    fn sign_in_after(self: &Arc<Self>, used: &str) {
-        let now = self.now();
-        let mut state = self.state();
-        let is_under_way = under_way(state.sign_in.as_ref()).is_some();
-        let is_done = state.token_at(now).is_some_and(|token| token.text != used);
-        if !is_under_way && !is_done {
-            state.token = None;
-            // Who asks next waits for it.
-            let _ = self.sign_in(&mut state);
+    /// For a request: until the sign-in under way has ended. `was_refused`: it needs the new session.
+    async fn wait_for_sign_in(self: &Arc<Self>, was_refused: bool) -> Result<(), Trouble> {
+        let signing_in = under_way(self.state().sign_in.as_ref());
+        let Some(told) = signing_in else {
+            return Ok(());
+        };
+        match answer_of(told).await {
+            Some(Ok(_)) => Ok(()),
+            // When the portal is away, the session of before may be back.
+            Some(Err(_)) if !was_refused && self.state().token.is_some() => Ok(()),
+            // Ended by an admin's action, or its task is gone: whoever asks next makes a new one.
+            Some(Err(Trouble::Switched)) | None => self.token(false).await.map(|_| ()),
+            Some(Err(trouble)) => Err(trouble),
         }
     }
 
-    fn current_token(&self) -> Option<String> {
+    /// The token to ask with now, and its session: of the sign-in under way, when there is one. A request
+    /// may have stood in line for longer than a token lasts.
+    async fn newest_token(self: &Arc<Self>) -> Result<(String, u64), Trouble> {
+        self.wait_for_sign_in(false).await?;
         let now = self.now();
+        let needs_session = self.state().needs_session(now);
+        if needs_session {
+            self.token(false).await?;
+        }
         let state = self.state();
-        state.token_at(now).map(|token| token.text.clone())
+        let token = state.token_text();
+        let token = token.ok_or(Trouble::SignIn("the session is gone again"))?;
+        Ok((token, state.session))
+    }
+
+    /// After the portal refused `question` in the session `used`: signs in again if that can help. None:
+    /// it can't, the question is refused for itself.
+    async fn sign_in_after(
+        self: &Arc<Self>,
+        used: u64,
+        question: &str,
+    ) -> Result<Option<Again>, Trouble> {
+        let now = self.now();
+        let is_taken = {
+            let mut state = self.state();
+            if under_way(state.sign_in.as_ref()).is_some() || state.session != used {
+                return Ok(Some(Again::Newer));
+            }
+            let (proven_at, taken_again) = (state.proven_at, state.taken_again_ms);
+            let age = proven_at.map_or(u64::MAX, |at| now.saturating_sub(at));
+            let is_new = age < FRESH_SESSION_MS.max(taken_again);
+            if is_new {
+                let first = &mut state.refused_question;
+                let is_same = *first.get_or_insert_with(|| question.to_string()) == *question;
+                if is_same || age < taken_again {
+                    return Ok(None);
+                }
+            }
+            // Before the session goes: others may still play with it.
+            state.brake.check(now)?;
+            state.replaced = state.token.take();
+            state.is_taken_sign_in = is_new || taken_again > TAKEN_AGAIN_MS;
+            state.is_taken_sign_in
+        };
+        self.token(true).await?;
+        Ok(Some(if is_taken { Again::Taken } else { Again::Newer }))
     }
 
     /// getExpiry: the day the subscription ends as the portal writes it, or `null`. Never kept, and a
     /// failure is `null` too.
     pub async fn expiry(self: &Arc<Self>) -> Given {
-        Given {
-            json: self.expiry_date().await.unwrap_or_else(|| "null".into()),
-            slot: self.profile.slot,
-        }
+        let slot = self.slot();
+        let json = self.expiry_date().await;
+        let json = json.unwrap_or_else(|| "null".into());
+        Given { json, slot }
     }
 
     async fn expiry_date(self: &Arc<Self>) -> Option<Arc<str>> {
-        let token = match self.current_token() {
+        let current = self.state().token_text();
+        let token = match current {
             Some(token) => token,
             None => self.token(false).await.ok()?,
         };
@@ -880,16 +1140,9 @@ impl Session {
             ("token", token.as_str().into()),
             ("JsHttpRequest", "1-xml".into()),
         ];
-        let answer = self
-            .send(
-                "stb/get_profile",
-                self.endpoint(),
-                &params,
-                Auth::Token(&token),
-                false,
-            )
-            .await
-            .ok()?;
+        let (kind, endpoint) = ("stb/get_profile", self.endpoint());
+        let answer = self.send(kind, endpoint, &params, Auth::Token(&token), false);
+        let answer = answer.await.ok()?;
         let date = member(member(&answer, "js")?, "expire_billing_date")?;
         is_truthy(date).then(|| Arc::from(date))
     }
@@ -900,6 +1153,9 @@ impl Session {
     async fn ask(self: &Arc<Self>, question: Question, way: Way) -> Answered {
         self.check_open()?;
         let key = question.key();
+        // A person's request answers the background too, but not the other way round.
+        let of_person = format!("person|{key}");
+        let of_background = format!("background|{key}");
         let now = self.now();
         let told = {
             let mut state = self.state();
@@ -907,64 +1163,72 @@ impl Session {
             if let Some(json) = state.kept_at(&key, now) {
                 return Ok(json);
             }
-            match under_way(state.in_flight.get(&key)) {
+            let mut under = under_way(state.in_flight.get(&of_person));
+            if way == Way::Background {
+                under = under.or_else(|| under_way(state.in_flight.get(&of_background)));
+            }
+            match under {
                 Some(told) => told,
                 None => {
-                    let (me, its_key) = (self.clone(), key.clone());
+                    let place = match way {
+                        Way::Person => of_person,
+                        Way::Background => of_background,
+                    };
+                    let (me, its_place) = (self.clone(), place.clone());
                     let told = shared(async move {
-                        let answer = me.ask_portal(&question, way, &its_key).await;
-                        me.state().in_flight.remove(&its_key);
+                        let answer = me.ask_portal(&question, way, &key).await;
+                        me.state().in_flight.remove(&its_place);
                         answer
                     });
-                    state.in_flight.insert(key, told.clone());
+                    state.in_flight.insert(place, told.clone());
                     told
                 }
             }
         };
         let answer = answer_of(told).await;
-        answer.unwrap_or(Err(Trouble::SignIn("the request was given up")))
+        answer.unwrap_or(Err(Trouble::Unreadable("the request was given up")))
     }
 
     async fn ask_portal(self: &Arc<Self>, question: &Question, way: Way, key: &str) -> Answered {
         let began = self.now();
         let mut attempt = 1;
+        let mut again = None;
         loop {
-            let signing_in = self.state().sign_in.clone();
-            if let Some(told) = signing_in {
-                self.signed_in(told).await?;
-            }
-            if self.current_token().is_none() {
+            self.wait_for_sign_in(attempt > 1).await?;
+            let now = self.now();
+            let needs_session = self.state().needs_session(now);
+            if needs_session {
                 self.token(false).await?;
                 // As in Node, who began the sign-in goes after those who waited for it.
                 tokio::task::yield_now().await;
             }
-            if self.is_breaker_open() {
-                return Err(Trouble::Open);
-            }
+            self.check_breaker()?;
             let sent = Mutex::new(None);
             let (me, its_sent) = (self, &sent);
-            let send = move |background| me.in_turn(question, its_sent, background);
-            let got = self.parts.paces.run(&self.base, way, send).await;
-            let used = match (locked(&sent).take(), &got) {
-                (Some(used), _) => used,
-                // It never went out: the profile was switched, or there is no session to ask with.
-                (None, Err(trouble)) => return Err(trouble.clone()),
-                (None, Ok(_)) => String::new(),
+            let send = move |background| me.in_turn(question, key, its_sent, background);
+            let got = self.parts.paces.run(&self.base, (way, true), send).await;
+            let went = locked(&sent).take();
+            let Some(used) = went else {
+                // It did not go out: another request brought the answer meanwhile, the profile was
+                // switched, there is no session, the portal wants quiet, or the breaker opened.
+                return got;
             };
             let trouble = match got {
                 Ok(json) if json.starts_with(REFUSAL) => {
                     self.count(question, true, None);
                     if attempt < ATTEMPTS {
-                        attempt += 1;
-                        self.sign_in_after(&used);
-                        continue;
+                        again = self.sign_in_after(used, key).await?;
+                        if again.is_some() {
+                            attempt += 1;
+                            continue;
+                        }
                     }
                     Trouble::Unauthorized
                 }
                 Ok(json) => {
                     self.count(question, true, None);
                     self.count_link(question, began, true);
-                    self.answered(question, key, &json);
+                    self.answered(question, key, &json, again);
                     return Ok(json);
                 }
                 // Switched while it waited to go out again.
@@ -974,10 +1238,18 @@ impl Session {
             self.count(question, false, trouble.status());
             self.count_link(question, began, false);
             if trouble.is_refusal() {
-                if attempt < ATTEMPTS {
-                    attempt += 1;
-                    self.sign_in_after(&used);
-                    continue;
+                if again == Some(Again::Taken) {
+                    // Refused in the session just made too: signing in did not help.
+                    let mut state = self.state();
+                    let doubled = state.taken_again_ms * 2;
+                    state.taken_again_ms = doubled.min(TAKEN_AGAIN_LONGEST_MS);
+                }
+                if attempt < ATTEMPTS && trouble != Trouble::Unauthorized {
+                    again = self.sign_in_after(used, key).await?;
+                    if again.is_some() {
+                        attempt += 1;
+                        continue;
+                    }
                 }
             } else if !matches!(trouble, Trouble::RateLimited { .. }) {
                 // Neither a refusal nor "too many requests" says that the portal is down.
@@ -988,16 +1260,29 @@ impl Session {
         }
     }
 
-    fn is_breaker_open(&self) -> bool {
+    fn check_breaker(&self) -> Result<(), Trouble> {
         let (now, knobs) = (self.now(), self.knobs());
-        self.state().breaker.is_open(now, &knobs)
+        if self.state().breaker.is_open(now, &knobs) {
+            return Err(Trouble::Open);
+        }
+        Ok(())
     }
 
-    fn answered(&self, question: &Question, key: &str, json: &Arc<str>) {
+    fn answered(&self, question: &Question, key: &str, json: &Arc<str>, again: Option<Again>) {
+        if !is_answer(json) {
+            // A page, or nothing: it says neither that the portal is well nor what was asked for.
+            return;
+        }
         let now = self.now();
         let mut state = self.state();
         state.breaker.success();
-        if let Some(for_ms) = question.kept_for() {
+        state.refused_question = None;
+        if again == Some(Again::Taken) {
+            state.taken_again_ms = TAKEN_AGAIN_MS;
+        }
+        if is_kept(json)
+            && let Some(for_ms) = question.kept_for()
+        {
             state.keep(key, json.clone(), now, for_ms);
         }
     }
@@ -1014,21 +1299,27 @@ impl Session {
         }
     }
 
-    /// Sends it when one of the five places is free. A retry keeps its place, as in Node.
+    /// Sends it when one of the five places is free. A retry after a failure keeps its place, as in Node.
     async fn in_turn(
         self: &Arc<Self>,
         question: &Question,
+        key: &str,
         sent: &Mutex<Sent>,
         background: bool,
     ) -> Answered {
         let _turn = self.parts.turns.take().await;
-        let uid = self.state().uid.clone();
-        let mut params: Params = Vec::with_capacity(question.params.len() + 4);
+        // It may have opened while this waited for its turn.
+        self.check_breaker()?;
+        let now = self.now();
+        let kept = self.state().kept_at(key, now);
+        if background && let Some(kept) = kept {
+            // A person has asked for it meanwhile.
+            return Ok(kept);
+        }
+        let mut params: Params = Vec::with_capacity(question.params.len() + 2);
         params.push(("type", question.kind.into()));
         params.push(("action", question.action.into()));
         params.extend(question.params.iter().cloned());
-        params.push(("uid", uid.into()));
-        params.push(("JsHttpRequest", "1-xml".into()));
         let name = format!("{}/{}", question.kind, question.action);
         let auth = Auth::Session(sent);
         self.send(&name, question.endpoint, &params, auth, background)
@@ -1045,45 +1336,37 @@ impl Session {
     }
 
     /// A list, with its ids in the profile's range.
-    async fn list(self: &Arc<Self>, question: Question, way: Way) -> Got {
-        let slot = self.profile.slot;
+    async fn list(self: &Arc<Self>, slot: u64, question: Question, way: Way) -> Got {
         let json = scoped_answer(self.ask(question, way).await?, slot);
         Ok(Given { json, slot })
     }
 
     /// An answer as it is.
-    async fn untouched(self: &Arc<Self>, question: Question, way: Way) -> Got {
-        let slot = self.profile.slot;
+    async fn untouched(self: &Arc<Self>, slot: u64, question: Question, way: Way) -> Got {
         let json = self.ask(question, way).await?;
         Ok(Given { json, slot })
-    }
-
-    fn own_id(&self, id: Param) -> Param {
-        match id {
-            Param::Text(id) => Param::Text(portal_id(&id, self.profile.slot)),
-            other => other,
-        }
     }
 
     // ---- what a provider is asked (src/providers/Provider.ts) ---------------------------------------
 
     pub async fn channel_groups(self: &Arc<Self>, way: Way) -> Got {
         let question = self.question("itv", "get_genres", Vec::new());
-        self.list(question, way).await
+        self.list(self.slot(), question, way).await
     }
 
     pub async fn channels(self: &Arc<Self>, way: Way) -> Got {
         let question = self.question("itv", "get_all_channels", Vec::new());
-        self.list(question, way).await
+        self.list(self.slot(), question, way).await
     }
 
     pub async fn movie_groups(self: &Arc<Self>, way: Way) -> Got {
         let question = self.question("vod", "get_categories", Vec::new());
-        self.list(question, way).await
+        self.list(self.slot(), question, way).await
     }
 
     /// `{js: [...]}` whichever way the portal gives them.
     pub async fn series_groups(self: &Arc<Self>, way: Way) -> Got {
+        let slot = self.slot();
         let question = self.question("series", "get_categories", Vec::new());
         let json = self.ask(question, way).await?;
         let js = member(&json, "js").unwrap_or("null");
@@ -1093,7 +1376,6 @@ impl Session {
             member(js, "data").filter(|data| is_list(data))
         };
         let list = format!("{{\"js\":{}}}", list.unwrap_or("[]"));
-        let slot = self.profile.slot;
         Ok(Given {
             json: scoped_answer(list.into(), slot),
             slot,
@@ -1111,7 +1393,8 @@ impl Session {
     }
 
     async fn titles(self: &Arc<Self>, ask: ListAsk, way: Way) -> Got {
-        let id = |id: Param, other: &str| self.own_id(or_default(id, other));
+        let slot = self.slot();
+        let id = |id: Param, other: &str| own_id(or_default(id, other), slot);
         let mut params: Params = vec![
             ("category", id(ask.category, "*")),
             ("genre", "*".into()),
@@ -1128,12 +1411,13 @@ impl Session {
             params.push(("search", search.into()));
         }
         let question = self.question("vod", "get_ordered_list", params);
-        self.list(question, way).await
+        self.list(slot, question, way).await
     }
 
     /// getEPG: a channel's programmes; `date` ("2027-01-15"): of that day.
     pub async fn guide(self: &Arc<Self>, channel: &str, date: Option<&str>, way: Way) -> Got {
-        let channel = Param::Text(portal_id(channel, self.profile.slot));
+        let slot = self.slot();
+        let channel = Param::Text(portal_id(channel, slot));
         let question = match date.filter(|date| !date.is_empty()) {
             Some(date) => {
                 let params = vec![("ch_id", channel), ("date", date.into())];
@@ -1141,7 +1425,7 @@ impl Session {
             }
             None => self.question("epg", "get_all_program_for_ch", vec![("ch_id", channel)]),
         };
-        self.untouched(question, way).await
+        self.untouched(slot, question, way).await
     }
 
     /// A channel's play link; `times`: of a past programme, from and to in seconds.
@@ -1152,42 +1436,44 @@ impl Session {
             params.push(("end_time", end.to_string().into()));
         }
         let question = self.question("itv", "create_link", params);
-        self.untouched(question, Way::Person).await
+        self.untouched(self.slot(), question, Way::Person).await
     }
 
     pub async fn movie_link(self: &Arc<Self>, ask: LinkAsk) -> Got {
-        let series = js_number(&self.own_id(ask.series.clone()));
+        let slot = self.slot();
+        let series = js_number(&own_id(ask.series.clone(), slot));
         let params: Params = vec![
             ("force_ch_link_check", "0".into()),
             ("disable_ad", "0".into()),
             ("download", or_default(ask.download.clone(), "0")),
             ("forced_storage", "".into()),
             ("series", series.into()),
-            ("cmd", self.command_of(ask).into()),
+            ("cmd", self.command_of(ask, slot).into()),
         ];
         let question = self.question("vod", "create_link", params);
-        self.untouched(question, Way::Person).await
+        self.untouched(slot, question, Way::Person).await
     }
 
     pub async fn series_link(self: &Arc<Self>, ask: LinkAsk) -> Got {
+        let slot = self.slot();
         let params: Params = vec![
             ("force_ch_link_check", "0".into()),
             ("disable_ad", "0".into()),
             ("download", or_default(ask.download.clone(), "0")),
             ("forced_stop_range", "".into()),
-            ("series", self.own_id(ask.series.clone())),
-            ("cmd", self.command_of(ask).into()),
+            ("series", own_id(ask.series.clone(), slot)),
+            ("cmd", self.command_of(ask, slot).into()),
         ];
         let question = self.question("vod", "create_link", params);
-        self.untouched(question, Way::Person).await
+        self.untouched(slot, question, Way::Person).await
     }
 
     /// The command given, else the one a portal makes of an id.
-    fn command_of(&self, ask: LinkAsk) -> String {
+    fn command_of(&self, ask: LinkAsk, slot: u64) -> String {
         if let Some(cmd) = ask.cmd.filter(|cmd| !cmd.is_empty()) {
             return cmd;
         }
-        let id = self.own_id(ask.id);
+        let id = own_id(ask.id, slot);
         let id = id.as_key();
         if self.profile.context_path.is_empty() {
             return id.to_string();
@@ -1207,11 +1493,12 @@ impl Session {
         ];
         let mut question = self.question("vod", "create_link", params);
         question.endpoint = LOAD;
-        self.untouched(question, Way::Person).await
+        self.untouched(self.slot(), question, Way::Person).await
     }
 
-    /// cmdPlayer.ts cmdPlayerV2: an address for a live channel, in up to ten tries a second apart; one
-    /// search at a time for the same channel (and programme). None: the portal gives none.
+    /// cmdPlayer.ts cmdPlayerV2: an address for a live channel; one search at a time for the same channel
+    /// (and programme). Only an answer without a link is asked for again and again, up to ten times a
+    /// second apart; a 5xx once more. None: there is none.
     pub async fn live_address(
         self: &Arc<Self>,
         cmd: &str,
@@ -1245,6 +1532,7 @@ impl Session {
         cmd: &str,
         times: Option<(u64, u64)>,
     ) -> Option<String> {
+        let mut failed_once = false;
         for attempt in 1..=LINK_TRIES {
             match self.channel_link(cmd, times).await {
                 Ok(given) => {
@@ -1256,8 +1544,8 @@ impl Session {
                         None => {}
                     }
                 }
-                Err(Trouble::Switched) => return None,
-                Err(_) => {}
+                Err(Trouble::Status(500..)) if !failed_once => failed_once = true,
+                Err(_) => return None,
             }
             if attempt < LINK_TRIES {
                 self.parts.clock.sleep(LINK_PAUSE_MS).await;
@@ -1267,17 +1555,20 @@ impl Session {
         None
     }
 
-    /// clearCache: what is kept is forgotten, the session goes on.
+    /// clearCache, and an edit of the profile that leaves the device as it is: what is kept is forgotten,
+    /// whatever failed before counts no more, the session goes on.
     pub fn forget(&self) {
         let now = self.now();
         let mut state = self.state();
+        state.start_over();
         state.kept.clear();
         state.in_flight.clear();
         state.random = "".into();
-        let token = state.token_at(now).map(|token| token.text.clone());
-        if let Some(token) = token {
+        if let Some(token) = state.token_text() {
             state.set_token(token, now);
         }
+        drop(state);
+        self.parts.paces.lift(&self.base);
     }
 
     /// isIdle: nothing asked for longer than `ms`, and nothing under way.
@@ -1287,10 +1578,26 @@ impl Session {
     }
 }
 
+fn own_id(id: Param, slot: u64) -> Param {
+    match id {
+        Param::Text(id) => Param::Text(portal_id(&id, slot)),
+        other => other,
+    }
+}
+
+/// A sign-in call's answer: an object. A page or nothing is none, and "Authorization failed." a refusal.
+fn answered(json: Arc<str>) -> Answered {
+    match json.as_bytes().first() {
+        Some(b'{' | b'[') => Ok(json),
+        _ if json.starts_with(REFUSAL) => Err(Trouble::Unauthorized),
+        _ => Err(Trouble::NotReady),
+    }
+}
+
 fn log_trouble(event: &str, trouble: &Trouble) {
     crate::front::log(serde_json::json!({ "event": event, "why": format!("{trouble:?}") }));
 }
 
 #[cfg(test)]
 #[path = "provider_stalker_tests.rs"]
-mod tests;
+pub(crate) mod tests;

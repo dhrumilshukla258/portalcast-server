@@ -18,17 +18,38 @@ pub type Later<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 /// The time, and chance: other ones in tests.
 pub trait Clock: Send + Sync {
-    /// Milliseconds since 1970.
+    /// Milliseconds, for how long something takes or has to wait: it never goes back nor jumps, whatever
+    /// happens to the clock on the wall. Nothing to store.
     fn now(&self) -> u64;
+    /// Milliseconds since 1970.
+    fn wall(&self) -> u64;
     fn sleep(&self, ms: u64) -> Later<()>;
     /// `Math.random()`: from 0 up to, not including, 1.
     fn random(&self) -> f64;
 }
 
-pub struct SystemClock;
+pub struct SystemClock {
+    started: tokio::time::Instant,
+}
+
+/// The first moments of the process are no "long ago" yet: its time begins at an hour.
+const BEGINS_AT_MS: u64 = 3600 * 1000;
+
+impl Default for SystemClock {
+    fn default() -> Self {
+        SystemClock {
+            started: tokio::time::Instant::now(),
+        }
+    }
+}
 
 impl Clock for SystemClock {
     fn now(&self) -> u64 {
+        let since = u64::try_from(self.started.elapsed().as_millis());
+        since.unwrap_or(u64::MAX / 2) + BEGINS_AT_MS
+    }
+
+    fn wall(&self) -> u64 {
         crate::time::now_ms()
     }
 
@@ -88,16 +109,43 @@ pub enum Way {
 const MAX_GAP_MS: u64 = 60_000;
 const FIRST_PAUSE_MS: u64 = 60_000;
 const MAX_PAUSE_MS: u64 = 30 * 60_000;
+/// The longest wait a portal may ask for. Node takes no more than half an hour.
+const MAX_ASKED_MS: u64 = 24 * 3600 * 1000;
 const NARROW_EVERY: u32 = 50;
 /// A background request refused with 429 is sent this many times in all.
 const BACKGROUND_TRIES: u32 = 6;
+/// What a person waits for is sent once more, when that is this soon.
+const PERSON_TRIES: u32 = 2;
+const PERSON_WAIT_MS: u64 = 30_000;
+/// Without a time from the portal, that is after 10 to 30 seconds.
+const PERSON_AGAIN_MS: u64 = 10_000;
+const PERSON_SPREAD: f64 = 20_001.0;
 /// The wait is looked at again this often: a lowered setting or a new pause holds on the way.
 const LOOK_AGAIN_MS: u64 = 60_000;
+
+/// A portal's pause as it is kept over a restart; times are the wall clock's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pause {
+    pub until: u64,
+    /// Until when the portal itself asked to be left alone.
+    pub asked_until: u64,
+    pub strikes: u32,
+    pub widened: u64,
+}
+
+/// Where pauses are kept (provider_profile.rs). `portal` is its base address: to be kept as a hash.
+pub trait Pauses: Send + Sync {
+    fn pause(&self, portal: &str) -> Option<Pause>;
+    /// Does not wait for the disk.
+    fn keep_pause(&self, portal: &str, pause: &Pause);
+}
 
 #[derive(Default)]
 struct Facts {
     widened: u64,
     paused_until: u64,
+    /// Until when the portal itself asked to be left alone (Retry-After): people wait for that too.
+    asked_until: u64,
     strikes: u32,
     ok_streak: u32,
     /// None: nothing was asked yet.
@@ -115,14 +163,16 @@ struct Pace {
 pub struct Paces {
     clock: Arc<dyn Clock>,
     knobs: KnobsNow,
+    pauses: Arc<dyn Pauses>,
     all: Mutex<HashMap<String, Arc<Pace>>>,
 }
 
 impl Paces {
-    pub fn new(clock: Arc<dyn Clock>, knobs: KnobsNow) -> Self {
+    pub fn new(clock: Arc<dyn Clock>, knobs: KnobsNow, pauses: Arc<dyn Pauses>) -> Self {
         Paces {
             clock,
             knobs,
+            pauses,
             all: Mutex::default(),
         }
     }
@@ -132,7 +182,27 @@ impl Paces {
         if let Some(pace) = all.get(portal) {
             return pace.clone();
         }
-        let pace = Arc::new(Pace::default());
+        // A pause from before a restart goes on; what is longer than any is a clock that was set.
+        let left = |until: u64| match until.saturating_sub(self.clock.wall()) {
+            left if left > MAX_ASKED_MS => 0,
+            left => left,
+        };
+        let kept = self.pauses.pause(portal).unwrap_or_default();
+        let (now, until) = (self.clock.now(), left(kept.until));
+        let facts = match until {
+            0 => Facts::default(),
+            _ => Facts {
+                widened: kept.widened.min(MAX_GAP_MS),
+                paused_until: now + until,
+                asked_until: now + left(kept.asked_until),
+                strikes: kept.strikes,
+                ..Facts::default()
+            },
+        };
+        let pace = Arc::new(Pace {
+            facts: Mutex::new(facts),
+            ..Pace::default()
+        });
         all.insert(portal.to_string(), pace.clone());
         pace
     }
@@ -141,21 +211,72 @@ impl Paces {
         (self.knobs)().background_gap_ms.max(facts.widened)
     }
 
+    /// Waits as long as the portal asked for; Err when that is longer than a person waits. For signing
+    /// in too, which stands in no line.
+    pub(crate) async fn leave_alone(&self, portal: &str) -> Result<(), Trouble> {
+        let left = self.asked_for(portal);
+        if left > PERSON_WAIT_MS {
+            return Err(Trouble::Quiet);
+        }
+        if left > 0 {
+            self.clock.sleep(left).await;
+        }
+        Ok(())
+    }
+
+    /// How long the portal still wants to be left alone.
+    pub(crate) fn asked_for(&self, portal: &str) -> u64 {
+        let pace = self.of(portal);
+        let until = locked(&pace.facts).asked_until;
+        until.saturating_sub(self.clock.now())
+    }
+
+    /// An admin's action: the next request may go out.
+    pub(crate) fn lift(&self, portal: &str) {
+        let pace = self.of(portal);
+        let mut facts = locked(&pace.facts);
+        facts.paused_until = 0;
+        facts.asked_until = 0;
+        drop(facts);
+        self.pauses.keep_pause(portal, &Pause::default());
+    }
+
     /// portalPace.ts pacedRequest. `send` gets true for the background's: the pause here is its retry.
-    pub(crate) async fn run<T, F, W>(&self, portal: &str, way: Way, send: F) -> Result<T, Trouble>
+    /// `retry`: what a person waits for is sent once more after a 429.
+    pub(crate) async fn run<T, F, W>(
+        &self,
+        portal: &str,
+        (way, retry): (Way, bool),
+        send: F,
+    ) -> Result<T, Trouble>
     where
         F: Fn(bool) -> W,
         W: Future<Output = Result<T, Trouble>>,
     {
         let pace = self.of(portal);
-        if way == Way::Person {
-            let got = send(false).await;
-            if let Err(trouble) = &got {
-                self.note_limit(&pace, trouble);
-            }
-            return got;
-        }
         let mut tries = 1;
+        if way == Way::Person {
+            loop {
+                self.leave_alone(portal).await?;
+                let got = send(false).await;
+                let is_limit = match &got {
+                    Ok(_) => false,
+                    Err(trouble) => self.note_limit(portal, trouble),
+                };
+                if !is_limit || !retry || tries >= PERSON_TRIES {
+                    return got;
+                }
+                match self.asked_for(portal) {
+                    0 => {
+                        let more = (self.clock.random() * PERSON_SPREAD) as u64;
+                        self.clock.sleep(PERSON_AGAIN_MS + more).await;
+                    }
+                    left if left > PERSON_WAIT_MS => return got,
+                    _ => {}
+                }
+                tries += 1;
+            }
+        }
         loop {
             let turn = pace.queue.lock().await;
             self.wait_for_turn(&pace).await;
@@ -165,7 +286,7 @@ impl Paces {
                     self.note_answer(&pace);
                     false
                 }
-                Err(trouble) => self.note_limit(&pace, trouble) && tries < BACKGROUND_TRIES,
+                Err(trouble) => self.note_limit(portal, trouble) && tries < BACKGROUND_TRIES,
             };
             locked(&pace.facts).last_done_at = Some(self.clock.now());
             drop(turn);
@@ -181,10 +302,8 @@ impl Paces {
             let wait = {
                 let facts = locked(&pace.facts);
                 let next = facts.last_done_at.map_or(0, |at| at + self.gap(&facts));
-                facts
-                    .paused_until
-                    .max(next)
-                    .saturating_sub(self.clock.now())
+                let next = facts.paused_until.max(next);
+                next.saturating_sub(self.clock.now())
             };
             if wait == 0 {
                 return;
@@ -194,26 +313,38 @@ impl Paces {
     }
 
     /// Whether it is the portal's 429, which starts that portal's pause.
-    fn note_limit(&self, pace: &Pace, trouble: &Trouble) -> bool {
+    pub(crate) fn note_limit(&self, portal: &str, trouble: &Trouble) -> bool {
         let Trouble::RateLimited { retry_after } = trouble else {
             return false;
         };
-        let now = self.clock.now();
+        let pace = self.of(portal);
+        let (now, wall) = (self.clock.now(), self.clock.wall());
         let mut facts = locked(&pace.facts);
         facts.ok_streak = 0;
+        let asked = retry_after.as_deref().and_then(|v| retry_after_ms(v, wall));
+        let asked = asked.map(|ms| ms.min(MAX_ASKED_MS));
+        if let Some(asked) = asked {
+            facts.asked_until = facts.asked_until.max(now + asked);
+        }
         if now < facts.paused_until {
-            // The same burst.
+            // The same burst; unless this one asks for longer.
+            facts.paused_until = facts.paused_until.max(facts.asked_until);
             return true;
         }
-        let asked = retry_after.as_deref().and_then(|v| retry_after_ms(v, now));
-        let pause = asked
-            .unwrap_or_else(|| FIRST_PAUSE_MS << facts.strikes.min(10))
-            .min(MAX_PAUSE_MS);
+        let pause =
+            asked.unwrap_or_else(|| (FIRST_PAUSE_MS << facts.strikes.min(10)).min(MAX_PAUSE_MS));
         facts.strikes += 1;
         facts.widened = (self.gap(&facts) * 2).clamp(1000, MAX_GAP_MS);
         facts.paused_until = now + pause;
         let gap_ms = self.gap(&facts);
+        let kept = Pause {
+            until: wall + pause,
+            asked_until: wall + facts.asked_until.saturating_sub(now),
+            strikes: facts.strikes,
+            widened: facts.widened,
+        };
         drop(facts);
+        self.pauses.keep_pause(portal, &kept);
         crate::front::log(serde_json::json!({
             "event": "portal_too_many_requests", "background_pauses_ms": pause, "then_one_every_ms": gap_ms,
         }));
@@ -306,7 +437,7 @@ impl Drop for Turn<'_> {
     }
 }
 
-/// Fails at once while the provider is down. Times are milliseconds since 1970.
+/// Fails at once while the provider is down. Times are the clock's.
 #[derive(Default)]
 pub(crate) struct Breaker {
     failures: u32,
@@ -322,6 +453,11 @@ impl Breaker {
             self.failures = 0;
         }
         self.opened
+    }
+
+    /// Another provider, or another account at it: what failed before says nothing.
+    pub(crate) fn reset(&mut self) {
+        *self = Breaker::default();
     }
 
     pub(crate) fn success(&mut self) {

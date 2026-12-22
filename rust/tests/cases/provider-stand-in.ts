@@ -1,6 +1,24 @@
 // For gen-provider-stalker.ts, gen-provider-xtream.ts and gen-provider-m3u.ts: a clock of our own, a
 // provider in this process in place of axios's adapter (nothing leaves it), and the run of a sequence.
+import dns from "dns";
+import net from "net";
+
 export const START = 1_800_000_000_000;
+
+/** No generator may reach a provider, even by mistake: from the import on, only this machine is there. */
+const isHere = (host: unknown) => ["127.0.0.1", "::1", "localhost"].includes(String(host));
+const realConnect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (this: net.Socket, ...args: any[]) {
+  const options = Array.isArray(args[0]) ? args[0][0] : args[0];
+  const isLocal = typeof options === "object" && (options.path !== undefined || isHere(options.host ?? "localhost"));
+  if (!isLocal) throw new Error("a generator tried to reach the network");
+  return (realConnect as any).apply(this, args);
+} as any;
+const realLookup = dns.lookup;
+(dns as any).lookup = (name: string, ...rest: any[]) => {
+  if (!isHere(name)) throw new Error("a generator tried to look a name up");
+  return (realLookup as any)(name, ...rest);
+};
 
 // ---- the clock -------------------------------------------------------------------------------
 let now = START;
@@ -16,6 +34,7 @@ export async function settle(pending: { n: number } = { n: 0 }): Promise<void> {
 /** From here on time only passes in `play`. */
 export function ourClock() {
   Date.now = () => now;
+  performance.now = () => now - START;
   const add = (run: () => void, ms: number, every?: number) => {
     const timer = { at: now + Math.max(0, Math.floor(ms || 0)), seq: seq++, run, every, unref() { return this; }, ref() { return this; }, [Symbol.toPrimitive]() { return this.seq; } };
     timers.push(timer);
@@ -98,7 +117,10 @@ export function standIn(axios: any, AxiosError: any, client: any) {
     ask.after = answer.after ?? 0;
     asks.push(ask);
     const limit = config.timeout;
-    await new Promise((r) => setTimeout(r, Math.min(limit, ask.after)));
+    await new Promise((r, stop) => {
+      setTimeout(r, Math.min(limit, ask.after));
+      config.signal?.addEventListener("abort", () => stop(new AxiosError("canceled", "ERR_CANCELED", config, {})));
+    });
     if (ask.after >= limit) throw new AxiosError(`timeout of ${limit}ms exceeded`, "ECONNABORTED", config, {});
     const response: any = { status: answer.status ?? 200, statusText: "", headers: answer.retry ? { "retry-after": answer.retry } : {}, config, request: {}, data: answer.body ?? "" };
     if (answer.fail) {

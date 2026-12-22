@@ -1,19 +1,30 @@
 //! The active profile as the provider's client needs it (src/config/server.ts, providerSecrets.ts,
-//! profileSlots.ts), and the session's token in the table `tokens`, which Node and Rust both read: who
-//! takes over goes on with the session there is, without a handshake.
+//! profileSlots.ts), and what is kept of a portal's session over a restart: the token in the table
+//! `tokens`, which Node and Rust both read (who takes over goes on with the session there is, without a
+//! handshake), and beside it whose session it is.
 //!
-//! What a profile leaves out has its default. (Node keeps the value of the profile before it until it
-//! is started again.) A profile holds the account: no Debug.
+//! - **A session belongs to one device.** `system_config` `stalker_session` says which (stalker.ts
+//!   noteSession writes the same). A token of another device, or of nobody known, is not used: it is
+//!   cleared, and the device signs in.
+//! - **What identifies the device is certain, or there is no client**: a MAC that does not open with this
+//!   server's secret, or none at all, is an error, never a request with something else.
+//! - What a profile leaves out has the default Node has for it (`Defaults`, from Node: a .env file is
+//!   read there). Without them it is an error too.
+//!
+//! A profile holds the account: no Debug.
 
 #![allow(dead_code)] // wired by the lead
 
-use crate::provider_pace::locked;
+use crate::provider_pace::{Pause, Pauses, locked};
+use crate::provider_wire::Param;
 use crate::settings::js_string;
 use crate::upstream::{Facts, Place, host_key};
 use rusqlite::{Connection, OptionalExtension};
-use serde_json::Value;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// What a profile starts with; nobody has a portal there.
 const NO_HOST: &str = "portal.example.com";
@@ -40,6 +51,24 @@ pub struct Profile {
     pub device_id1: Option<String>,
     pub device_id2: Option<String>,
     pub serial_number: Option<String>,
+    /// Xtream: whether the provider is asked over https, and the account.
+    pub https: bool,
+    pub username: String,
+    pub password: String,
+    /// False: this install reaches the internet through a proxy, or with certificates of its own
+    /// (`upstream::Facts::direct`). It is not asked for from here.
+    pub is_direct: bool,
+}
+
+/// What Node starts a profile with (server.ts ConfigDefault): Node says it, for it also reads .env.
+#[derive(Clone, Default)]
+pub struct Defaults(Value);
+
+impl Defaults {
+    /// `{hostname, port, https, contextPath, mac, stbType, username, password}`.
+    pub fn from_json(value: Value) -> Defaults {
+        Defaults(value)
+    }
 }
 
 impl Profile {
@@ -50,71 +79,116 @@ impl Profile {
         format!("http://{host}:{port}{slash}{path}")
     }
 
-    /// For the check of addresses. Whether this install connects directly at all is the caller's to
-    /// know (`upstream::Facts::direct`).
+    /// xtream-client.ts baseUrl.
+    pub fn direct_url(&self) -> String {
+        let scheme = if self.https { "https" } else { "http" };
+        format!("{scheme}://{}:{}", self.hostname, self.port)
+    }
+
+    /// The same over http in any case, as two of Node's addresses are.
+    pub fn plain_url(&self) -> String {
+        format!("http://{}:{}", self.hostname, self.port)
+    }
+
+    /// For the check of addresses.
     pub fn facts(&self) -> Facts {
         Facts {
-            base: format!("http://{}:{}", self.hostname, self.port),
+            base: self.direct_url(),
             provider: Some(Place {
                 host: host_key(&self.hostname),
                 port: self.port.parse().unwrap_or(80),
             }),
             guide: None,
-            direct: true,
+            direct: self.is_direct,
             slot: Some(self.slot),
         }
     }
 
-    /// Whether both are the same device at the same portal: its number there stays.
-    pub fn is_same_device(&self, other: &Profile) -> bool {
-        self.base_url() == other.base_url() && self.mac == other.mac
+    /// The device it is for the portal: everything a portal may know it by (stalker.ts device).
+    pub fn device(&self) -> String {
+        let or_empty = |text: &Option<String>| text.clone().unwrap_or_default();
+        let parts = [
+            self.base_url(),
+            self.mac.clone(),
+            or_empty(&self.device_id1),
+            or_empty(&self.device_id2),
+            or_empty(&self.serial_number),
+            self.stb_type.clone(),
+        ];
+        hex_of(&json!(parts).to_string())
     }
 
-    /// From a profile's stored `config`; `env` gives the defaults an install was started with.
+    /// From a profile's stored `config`. Err names the field, never its value.
     fn from_config(
-        (id, slot): (i64, u64),
+        (id, slot, is_direct): (i64, u64, bool),
         config: &Value,
         key: &[u8; 32],
-        env: impl Fn(&str) -> Option<String>,
-    ) -> Profile {
-        let field = |name: &str| -> Option<String> {
-            let text = match config.get(name)? {
-                Value::Null => return None,
-                value => js_string(value),
+        defaults: &Defaults,
+    ) -> Result<Profile, String> {
+        let field = |name: &str| -> Result<Option<String>, String> {
+            let text = match config.get(name).or_else(|| defaults.0.get(name)) {
+                None | Some(Value::Null) => return Ok(None),
+                Some(value) => js_string(value),
             };
-            // Encrypted one by one; what does not open is "".
-            Some(match text.strip_prefix("enc:") {
-                Some(sealed) => crate::crypto::decrypt(key, sealed).unwrap_or_default(),
-                None => text,
-            })
+            let Some(sealed) = text.strip_prefix("enc:") else {
+                return Ok(Some(text));
+            };
+            // Another secret than the one it was closed with, or damaged.
+            let opened = crate::crypto::decrypt(key, sealed);
+            opened.map(Some).ok_or(format!("{name} does not open"))
         };
-        let or_env = |name: &str, variable: &str, default: &str| -> String {
-            field(name)
-                .or_else(|| env(variable).filter(|v| !v.is_empty()))
-                .unwrap_or_else(|| default.to_string())
+        let needed = |name: &str| -> Result<String, String> {
+            field(name)?.ok_or(format!("the profile has no {name}"))
         };
-        Profile {
+        let kind = match field("providerType")?.as_deref() {
+            Some("xtream") => Kind::Xtream,
+            Some("m3u") => Kind::M3u,
+            _ => Kind::Stalker,
+        };
+        let is_portal = kind == Kind::Stalker;
+        let of_portal = |name: &str| match is_portal {
+            true => needed(name),
+            false => Ok(String::new()),
+        };
+        let of_device = |name: &str| if is_portal { field(name) } else { Ok(None) };
+        let account = |name: &str| match kind {
+            Kind::Xtream => Ok(field(name)?.unwrap_or_default()),
+            _ => Ok::<String, String>(String::new()),
+        };
+        let https = config.get("https").or_else(|| defaults.0.get("https"));
+        let profile = Profile {
             id,
             slot,
-            kind: match field("providerType").as_deref() {
-                Some("xtream") => Kind::Xtream,
-                Some("m3u") => Kind::M3u,
-                _ => Kind::Stalker,
-            },
-            hostname: or_env("hostname", "STALKER_HOST", NO_HOST),
-            port: or_env("port", "STALKER_PORT", "80"),
-            context_path: or_env("contextPath", "STALKER_PATH", "stalker_portal"),
-            mac: or_env("mac", "STALKER_MAC", "00:1A:79:00:00:00"),
-            stb_type: or_env("stbType", "STALKER_STB", "MAG254"),
-            device_id1: field("deviceId1"),
-            device_id2: field("deviceId2"),
-            serial_number: field("serialNumber"),
+            kind,
+            hostname: needed("hostname")?,
+            port: needed("port")?,
+            context_path: of_portal("contextPath")?,
+            mac: of_portal("mac")?,
+            stb_type: of_portal("stbType")?,
+            device_id1: of_device("deviceId1")?,
+            device_id2: of_device("deviceId2")?,
+            serial_number: of_device("serialNumber")?,
+            https: https.is_some_and(|v| *v == true || *v == "true"),
+            username: account("username")?,
+            password: account("password")?,
+            is_direct,
+        };
+        if is_portal && profile.mac.trim().is_empty() {
+            return Err("the profile has no mac".into());
         }
+        Ok(profile)
     }
 
-    /// The active profile. Ok(None): there is none, or it names no provider yet. Err: it has no id range
-    /// yet (Node gives them, profileSlots.ts slotFor), or the database could not be read.
-    pub fn active(conn: &Connection, key: &[u8; 32]) -> Result<Option<Profile>, String> {
+    /// The active profile. Ok(None): there is none, or it names no provider yet. Err: no client may be
+    /// made of it (a field that does not open or is missing; no id range yet, which Node gives,
+    /// profileSlots.ts slotFor; the database). `is_direct`: `upstream::environment_is_direct` and Node's
+    /// own word (`Facts::direct`).
+    pub fn active(
+        conn: &Connection,
+        key: &[u8; 32],
+        defaults: &Defaults,
+        is_direct: bool,
+    ) -> Result<Option<Profile>, String> {
         let said = |error: rusqlite::Error| error.to_string();
         let row = conn
             .query_row(
@@ -127,53 +201,99 @@ impl Profile {
         let Some((id, Some(config))) = row else {
             return Ok(None);
         };
-        let slots = conn
-            .query_row(
-                "SELECT value FROM system_config WHERE key = 'profile_id_slots'",
-                [],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .optional()
-            .map_err(said)?
-            .flatten();
-        let slots: Value = slots
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let slots = stored(conn, "profile_id_slots").map_err(said)?;
         let slot = slots.get(id.to_string()).and_then(Value::as_u64);
-        let slot = slot.ok_or("the profile has no id range yet")?;
         let mut config: Value = serde_json::from_str(&config).map_err(|e| e.to_string())?;
         // Some rows hold the JSON as a text in JSON.
         if let Value::String(text) = &config {
             config = serde_json::from_str(text).map_err(|e| e.to_string())?;
         }
-        let env = |name: &str| std::env::var(name).ok();
-        let profile = Profile::from_config((id, slot), &config, key, env);
-        let is_set = profile.kind == Kind::M3u
-            || !(profile.hostname.is_empty() || profile.hostname == NO_HOST);
-        Ok(is_set.then_some(profile))
+        let is_named = |name: Option<&Value>| {
+            name.is_some_and(|host| host.as_str().is_some_and(|h| !h.is_empty() && h != NO_HOST))
+        };
+        let host = config
+            .get("hostname")
+            .or_else(|| defaults.0.get("hostname"));
+        if config.get("providerType").and_then(Value::as_str) != Some("m3u") && !is_named(host) {
+            return Ok(None);
+        }
+        let slot = slot.ok_or("the profile has no id range yet")?;
+        if !is_direct {
+            return Err("this server does not connect to the internet directly".into());
+        }
+        Profile::from_config((id, slot, is_direct), &config, key, defaults).map(Some)
     }
 }
 
-/// Where the session's token is kept over a restart.
-pub trait Tokens: Send + Sync {
-    /// The token of the last session; None: none is stored. Read once per profile.
-    fn stored(&self) -> Option<String>;
-    /// Keeps a new session's token instead of the one before. Does not wait for the disk.
-    fn keep(&self, token: &str);
+fn hex_of(text: &str) -> String {
+    let digest = Sha256::digest(text.as_bytes());
+    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The table `tokens` (stalker.ts loadTokenFromDB, updateTokenInDB): one row.
+/// A row of `system_config`; null: there is none that reads.
+fn stored(conn: &Connection, key: &str) -> rusqlite::Result<Value> {
+    let row = conn
+        .query_row(
+            "SELECT value FROM system_config WHERE key = ?1",
+            [key],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?;
+    let row = row.flatten();
+    Ok(row
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default())
+}
+
+/// A session as it is kept. It holds the token: no Debug.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Stored {
+    pub token: String,
+    /// The device's number at the portal, and what the handshake gave besides the token.
+    pub uid: String,
+    pub random: Param,
+}
+
+/// What outlives this process: other ones in tests.
+pub trait Memory: Pauses {
+    /// The session of `device`, when it is the one that is kept. Another device's is cleared.
+    fn session(&self, device: &str) -> Option<Stored>;
+    /// Instead of the one before. Does not wait for the disk.
+    fn keep_session(&self, device: &str, session: &Stored);
+}
+
+const SESSION: &str = "stalker_session";
+const PAUSE: &str = "provider_pause";
+/// A write is tried again after these: the database may be busy with a backup.
+const AGAIN: [Duration; 5] = [
+    Duration::from_millis(500),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(60),
+];
+
+/// What is to be written: the newest of each, whichever write comes last.
+#[derive(Clone, Default)]
+struct Newest {
+    session: Option<(String, Stored)>,
+    pause: Option<Value>,
+}
+
+/// The tables `tokens` and `system_config`.
 #[derive(Clone)]
-pub struct StoredTokens {
+pub struct Kept {
     database: PathBuf,
-    /// The newest one: it is what gets written, whichever write comes last.
-    newest: Arc<Mutex<Option<String>>>,
+    /// Closes what is kept beside the token (auth/crypto.ts).
+    key: [u8; 32],
+    newest: Arc<Mutex<Newest>>,
 }
 
-impl StoredTokens {
-    pub fn new(database: PathBuf) -> Self {
-        StoredTokens {
+impl Kept {
+    pub fn new(database: PathBuf, key: [u8; 32]) -> Self {
+        Kept {
             database,
+            key,
             newest: Arc::default(),
         }
     }
@@ -182,63 +302,135 @@ impl StoredTokens {
         let mut conn = crate::db::open(&self.database)?;
         // Writes take turns here; each writes the newest there is by then.
         let change = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let Some(token) = locked(&self.newest).clone() else {
-            return Ok(());
-        };
+        let newest = locked(&self.newest).clone();
         let now = crate::time::sequelize_date(crate::time::now_ms());
-        change.execute("DELETE FROM tokens", [])?;
-        change.execute(
-            "INSERT INTO tokens (token, isValid, createdAt, updatedAt) VALUES (?1, 1, ?2, ?2)",
-            rusqlite::params![token, now],
-        )?;
+        let put = |key: &str, value: &Value| {
+            change.execute(
+                "INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+                rusqlite::params![key, value.to_string(), now],
+            )
+        };
+        if let Some((device, session)) = &newest.session {
+            let random = match &session.random {
+                Param::Text(text) => json!(text),
+                _ => Value::Null,
+            };
+            let beside = json!({
+                "device": device, "token": session.token, "uid": session.uid, "random": random,
+            });
+            let closed = crate::crypto::encrypt(&self.key, &beside.to_string());
+            put(SESSION, &json!({ "enc": closed }))?;
+            change.execute("DELETE FROM tokens", [])?;
+            change.execute(
+                "INSERT INTO tokens (token, isValid, createdAt, updatedAt) VALUES (?1, 1, ?2, ?2)",
+                rusqlite::params![session.token, now],
+            )?;
+        }
+        if let Some(pause) = &newest.pause {
+            put(PAUSE, pause)?;
+        }
         change.commit()
     }
 
-    fn read(&self) -> rusqlite::Result<Option<String>> {
+    fn write_soon(&self) {
+        let me = self.clone();
+        tokio::task::spawn_blocking(move || {
+            for again in AGAIN.iter().map(Some).chain([None]) {
+                let Err(error) = me.write() else { return };
+                let Some(again) = again else {
+                    // The error names the statement, not what was to be written.
+                    crate::front::log(json!({
+                        "event": "provider_session_not_kept", "error": error.to_string(),
+                    }));
+                    return;
+                };
+                std::thread::sleep(*again);
+            }
+        });
+    }
+
+    fn read_session(&self, device: &str) -> rusqlite::Result<Option<Stored>> {
         let conn = crate::db::open(&self.database)?;
         let token = conn.query_row(
             "SELECT token FROM tokens WHERE isValid = 1 LIMIT 1",
             [],
             |row| row.get::<_, String>(0),
         );
-        token.optional()
+        let Some(token) = token.optional()?.filter(|t| !t.is_empty()) else {
+            return Ok(None);
+        };
+        let beside = stored(&conn, SESSION)?;
+        let beside = beside["enc"]
+            .as_str()
+            .and_then(|closed| crate::crypto::decrypt(&self.key, closed));
+        let beside: Value = beside
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        if beside["device"] == device && beside["token"] == token.as_str() {
+            return Ok(Some(Stored {
+                token,
+                uid: beside["uid"].as_str().unwrap_or_default().to_string(),
+                random: match &beside["random"] {
+                    Value::Null => Param::Undefined,
+                    random => Param::Text(js_string(random)),
+                },
+            }));
+        }
+        conn.execute("DELETE FROM tokens", [])?;
+        crate::front::log(json!({ "event": "provider_session_of_another_device_cleared" }));
+        Ok(None)
     }
 }
 
-impl Tokens for StoredTokens {
-    fn stored(&self) -> Option<String> {
+impl Memory for Kept {
+    fn session(&self, device: &str) -> Option<Stored> {
         // It may not be written yet.
-        let newest = locked(&self.newest).clone();
-        if newest.is_some() {
-            return newest;
+        let newest = locked(&self.newest).session.clone();
+        if let Some((whose, session)) = newest {
+            return (whose == device).then_some(session);
         }
-        let token = self.read().unwrap_or_else(|error| {
-            crate::front::log(serde_json::json!({
-                "event": "provider_token_not_read", "error": error.to_string(),
+        self.read_session(device).unwrap_or_else(|error| {
+            crate::front::log(json!({
+                "event": "provider_session_not_read", "error": error.to_string(),
             }));
             None
-        });
-        token.filter(|t| !t.is_empty())
+        })
     }
 
-    fn keep(&self, token: &str) {
-        *locked(&self.newest) = Some(token.to_string());
-        let me = self.clone();
-        tokio::task::spawn_blocking(move || {
-            if let Err(error) = me.write() {
-                // The error names the statement, not the token.
-                crate::front::log(serde_json::json!({
-                    "event": "provider_token_not_kept", "error": error.to_string(),
-                }));
-            }
-        });
+    fn keep_session(&self, device: &str, session: &Stored) {
+        locked(&self.newest).session = Some((device.to_string(), session.clone()));
+        self.write_soon();
+    }
+}
+
+impl Pauses for Kept {
+    fn pause(&self, portal: &str) -> Option<Pause> {
+        let conn = crate::db::open(&self.database).ok()?;
+        let kept = stored(&conn, PAUSE).ok()?;
+        let number = |name: &str| kept[name].as_u64();
+        (kept["portal"] == hex_of(portal).as_str()).then_some(())?;
+        Some(Pause {
+            until: number("until")?,
+            asked_until: number("askedUntil")?,
+            strikes: u32::try_from(number("strikes")?).ok()?,
+            widened: number("widened")?,
+        })
+    }
+
+    fn keep_pause(&self, portal: &str, pause: &Pause) {
+        locked(&self.newest).pause = Some(json!({
+            "portal": hex_of(portal), "until": pause.until, "askedUntil": pause.asked_until,
+            "strikes": pause.strikes, "widened": pause.widened,
+        }));
+        self.write_soon();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::crypto::encrypt;
 
     const KEY: [u8; 32] = [7; 32];
 
@@ -246,83 +438,169 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE config_profiles (id INTEGER PRIMARY KEY, config JSON, isActive TINYINT(1));
-             CREATE TABLE system_config (key VARCHAR(255) PRIMARY KEY, value JSON);",
+             CREATE TABLE system_config (key VARCHAR(255) PRIMARY KEY, value JSON);
+             INSERT INTO system_config (key, value) VALUES ('profile_id_slots', '{\"1\":0,\"2\":1}');",
         )
         .unwrap();
         conn
     }
 
-    fn put(conn: &Connection, id: i64, config: &str, active: bool) {
+    fn put(conn: &Connection, id: i64, config: &Value) {
+        conn.execute("UPDATE config_profiles SET isActive = 0", [])
+            .unwrap();
         conn.execute(
-            "INSERT INTO config_profiles (id, config, isActive) VALUES (?1, ?2, ?3)",
-            rusqlite::params![id, config, active],
+            "INSERT OR REPLACE INTO config_profiles (id, config, isActive) VALUES (?1, ?2, 1)",
+            rusqlite::params![id, config.to_string()],
         )
         .unwrap();
     }
 
-    fn give_ranges(conn: &Connection, ranges: &str) {
-        conn.execute(
-            "INSERT INTO system_config (key, value) VALUES ('profile_id_slots', ?1)",
-            [ranges],
-        )
-        .unwrap();
+    fn active(conn: &Connection) -> Result<Option<Profile>, String> {
+        Profile::active(conn, &KEY, &Defaults::default(), true)
+    }
+
+    fn portal() -> Value {
+        json!({
+            "hostname": "tv.invalid", "port": 8080, "contextPath": "", "stbType": "MAG254",
+            "mac": format!("enc:{}", encrypt(&KEY, "00:1A:79:00:00:09")),
+        })
     }
 
     #[test]
     fn the_active_profile_is_opened() {
         let conn = database();
-        assert!(Profile::active(&conn, &KEY).unwrap().is_none());
-        let mac = "00:1A:79:00:00:09";
-        let sealed = format!("enc:{}", crate::crypto::encrypt(&KEY, mac));
-        put(&conn, 1, "{}", false);
-        let config = json!({
-            "hostname": "tv.invalid", "port": 8080, "contextPath": "", "mac": sealed,
-            "deviceId1": "", "deviceId2": null, "serialNumber": "enc:broken",
-        });
-        put(&conn, 2, &config.to_string(), true);
-        // Node has given it no range.
-        assert!(Profile::active(&conn, &KEY).is_err());
-        give_ranges(&conn, r#"{"1":0,"2":1}"#);
-        let profile = Profile::active(&conn, &KEY).unwrap().unwrap();
+        assert!(active(&conn).unwrap().is_none());
+        let mut config = portal();
+        config["deviceId1"] = "".into();
+        config["deviceId2"] = Value::Null;
+        put(&conn, 2, &config);
+        let profile = active(&conn).unwrap().unwrap();
         assert_eq!((profile.id, profile.slot), (2, 1));
         assert_eq!(profile.kind, Kind::Stalker);
         assert_eq!(profile.base_url(), "http://tv.invalid:8080");
-        assert_eq!(profile.mac, mac);
+        assert_eq!(profile.mac, "00:1A:79:00:00:09");
         assert_eq!(profile.device_id1.as_deref(), Some(""));
         assert_eq!(profile.device_id2, None);
-        assert_eq!(profile.serial_number.as_deref(), Some(""));
+        // A profile Node has given no range.
+        put(&conn, 3, &config);
+        assert!(active(&conn).is_err());
+        let xtream = json!({
+            "providerType": "xtream", "hostname": "tv.invalid", "port": "443", "https": true,
+            "username": "ann", "password": format!("enc:{}", encrypt(&KEY, "word")),
+        });
+        put(&conn, 1, &xtream);
+        let profile = active(&conn).unwrap().unwrap();
+        assert_eq!(profile.direct_url(), "https://tv.invalid:443");
+        assert_eq!(profile.plain_url(), "http://tv.invalid:443");
+        assert_eq!((&*profile.username, &*profile.password), ("ann", "word"));
     }
 
     #[test]
-    fn a_profile_that_names_no_provider_is_none() {
+    fn what_is_not_certain_makes_no_client() {
         let conn = database();
-        put(&conn, 1, r#"{"hostname":"portal.example.com"}"#, true);
-        give_ranges(&conn, r#"{"1":0}"#);
-        assert!(Profile::active(&conn, &KEY).unwrap().is_none());
+        let refused = |config: &Value, is_direct: bool| {
+            put(&conn, 1, config);
+            let got = Profile::active(&conn, &KEY, &Defaults::default(), is_direct);
+            got.err().unwrap_or_default()
+        };
+        let mut config = portal();
+        assert_eq!(refused(&config, true), "");
+        assert!(refused(&config, false).contains("directly"));
+        // Closed with another secret.
+        let other = encrypt(&[8; 32], "00:1A:79:00:00:09");
+        config["mac"] = format!("enc:{other}").into();
+        assert_eq!(refused(&config, true), "mac does not open");
+        config["mac"] = " ".into();
+        assert_eq!(refused(&config, true), "the profile has no mac");
+        config.as_object_mut().unwrap().remove("mac");
+        assert_eq!(refused(&config, true), "the profile has no mac");
+        let mut config = portal();
+        config["serialNumber"] = format!("enc:{other}").into();
+        assert_eq!(refused(&config, true), "serialNumber does not open");
+        // What it leaves out comes from Node, not from this process.
+        let mut config = portal();
+        config.as_object_mut().unwrap().remove("stbType");
+        assert_eq!(refused(&config, true), "the profile has no stbType");
+        let defaults = Defaults::from_json(json!({ "stbType": "MAG322" }));
+        let profile = Profile::active(&conn, &KEY, &defaults, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(profile.stb_type, "MAG322");
+        // One that names no provider yet is none, and no error.
+        put(&conn, 1, &json!({ "hostname": NO_HOST }));
+        assert!(active(&conn).unwrap().is_none());
     }
 
+    /// Recorded from Node: createHash("sha256").update(JSON.stringify(parts)).
     #[test]
-    fn one_token_is_kept_and_read_again() {
+    fn a_device_has_nodes_name() {
+        let conn = database();
+        put(&conn, 1, &portal());
+        let device = active(&conn).unwrap().unwrap().device();
+        assert_eq!(device, DEVICE_HASH);
+    }
+
+    const DEVICE_HASH: &str = "259217cf8a7cf87bc177fd6040c4e53c109ffbeb79970a71f9485f33e385c52a";
+
+    fn kept() -> (Kept, PathBuf) {
         let mut random = [0; 8];
         getrandom::fill(&mut random).unwrap();
-        let name = format!("pc-provider-token-{:x}.db", u64::from_le_bytes(random));
-        let file = std::env::temp_dir().join(name);
+        let name = format!("provider-kept-{:x}.db", u64::from_le_bytes(random));
+        let file = crate::db::test_folder().join(name);
         crate::db::for_tests(&file)
             .execute_batch(
                 "CREATE TABLE tokens (token VARCHAR(255) UNIQUE PRIMARY KEY, isValid TINYINT(1) DEFAULT 1, createdAt DATETIME NOT NULL, updatedAt DATETIME NOT NULL);
-                 INSERT INTO tokens VALUES ('not valid', 0, '', ''), ('of node', 1, '', '');",
+                 CREATE TABLE system_config (key VARCHAR(255) PRIMARY KEY, value JSON, createdAt DATETIME NOT NULL, updatedAt DATETIME NOT NULL);",
             )
             .unwrap();
-        let tokens = StoredTokens::new(file.clone());
-        assert_eq!(tokens.stored().as_deref(), Some("of node"));
-        *locked(&tokens.newest) = Some("of rust".into());
-        tokens.write().unwrap();
-        let again = StoredTokens::new(file.clone());
-        assert_eq!(again.stored().as_deref(), Some("of rust"));
-        let rows: i64 = crate::db::for_tests(&file)
-            .query_row("SELECT COUNT(*) FROM tokens", [], |r| r.get(0))
+        (Kept::new(file.clone(), KEY), file)
+    }
+
+    fn tokens_in(file: &PathBuf) -> i64 {
+        let conn = crate::db::for_tests(file);
+        conn.query_row("SELECT COUNT(*) FROM tokens", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_session_is_only_its_own_devices() {
+        let (first, file) = kept();
+        let session = Stored {
+            token: "of rust".into(),
+            uid: "77".into(),
+            random: "r1".into(),
+        };
+        locked(&first.newest).session = Some(("a".into(), session.clone()));
+        first.write().unwrap();
+        // After a restart.
+        let again = Kept::new(file.clone(), KEY);
+        assert!(again.session("a") == Some(session));
+        assert!(again.session("b").is_none());
+        assert_eq!(tokens_in(&file), 0, "another device's is cleared");
+        // Node, of a version that notes nothing beside it, has signed in since.
+        let conn = crate::db::for_tests(&file);
+        conn.execute("INSERT INTO tokens VALUES ('of node', 1, '', '')", [])
             .unwrap();
-        assert_eq!(rows, 1);
+        assert!(again.session("a").is_none());
+        assert_eq!(tokens_in(&file), 0);
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn a_pause_is_kept_for_its_portal() {
+        let (first, file) = kept();
+        let pause = Pause {
+            until: 5,
+            asked_until: 4,
+            strikes: 2,
+            widened: 4000,
+        };
+        let kept = json!({ "portal": hex_of("http://a"), "until": 5, "askedUntil": 4, "strikes": 2, "widened": 4000 });
+        locked(&first.newest).pause = Some(kept);
+        first.write().unwrap();
+        let again = Kept::new(file.clone(), KEY);
+        assert_eq!(again.pause("http://a"), Some(pause));
+        assert_eq!(again.pause("http://b"), None);
         let _ = std::fs::remove_file(&file);
     }
 }

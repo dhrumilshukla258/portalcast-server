@@ -3,26 +3,31 @@
 //!
 //! - **Off unless told** (`Power`): with `Off` nothing is sent. A portal account is one device: as long
 //!   as Node holds the session, nobody else may ask.
-//! - Addresses go through upstream.rs, as Node's through upstreamGuard.ts: the provider's own host
-//!   anywhere, another (a redirect) by the relays' rule.
-//! - The time limit is for silence, as in Node: a long answer that keeps coming is not cut.
+//! - **The head of a request is Node's, byte for byte** (provider_http.rs): the headers in their order
+//!   and spelling, `Connection: keep-alive` and `br` among them.
+//! - Addresses go through upstream.rs's check, as Node's through upstreamGuard.ts: the provider's own
+//!   host anywhere, another (a redirect) by the relays' rule. An install that reaches the internet
+//!   another way (a proxy, own certificates) is not asked for from here.
+//! - The time limit is for silence, as in Node: a long answer that keeps coming is not cut before
+//!   `WHOLE`.
 //! - One request is one request: trying again is provider_stalker.rs's. Only a kept connection that the
-//!   portal had closed meanwhile is replaced at once (upstream.rs); Node waits a second there.
+//!   portal had closed meanwhile is replaced at once; Node waits a second there. And a portal that does
+//!   pack its answer as `br`, which nothing here unpacks, is asked once more without that word, and from
+//!   then on.
 //! - `Trouble` never holds an address, a command or a token: it may be logged.
 //!
-//! Unlike Node, on the wire: `Accept-Encoding` leaves out `br`, which only Node unpacks; no `Connection`
-//! header (HTTP/1.1 keeps the connection without it); header names in another case; `'` in a query is
-//! sent as `%27`. A connection reset inside a body is not tried again (Node tells it from a closed one).
+//! Unlike Node: a connection reset inside a body is not tried again (Node tells it from a closed one).
 
 #![allow(dead_code)] // wired by the lead
 
+use crate::provider_brake::Failure;
+use crate::provider_http::{Answer, Client, NoAnswer};
 use crate::provider_pace::{KnobsNow, Later};
-use crate::upstream::{Ask, Facts, Failed, Got, Limits, Reach, Upstream};
-use http_body_util::BodyExt;
-use hyper::Method;
-use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
+use crate::upstream::{Facts, Failed, Reach};
+use hyper::header::{self, HeaderMap, HeaderName};
 use std::io::Read;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::time::timeout;
 use url::Url;
@@ -32,25 +37,8 @@ const MAX_REDIRECTS: usize = 21;
 /// Node has no limit here; the largest channel lists are some 20 MB.
 const MAX_BODY: usize = 256 << 20;
 const MAX_UNPACKED: u64 = 1 << 30;
-/// Node leaves connecting to the system, which gives up after about two minutes on Linux.
-const CONNECT: Duration = Duration::from_secs(130);
-
-impl Limits {
-    /// For a portal: how many at once is the client's to say (provider_pace.rs), not this pool's.
-    pub const PROVIDER: Limits = Limits {
-        per_host: 32,
-        total: 64,
-        title_case: true,
-        idle_per_host: 5,
-        idle_for: Duration::from_secs(30),
-        turn: Duration::from_secs(600),
-        connect: CONNECT,
-        // Both are the setting's: `Ask::first_byte`, and the reading below.
-        first_byte: Duration::from_secs(600),
-        silent: Duration::from_secs(660),
-        buffer: 256 * 1024,
-    };
-}
+/// No answer takes longer in all, redirects included (or twice the setting, when that is more).
+const WHOLE: Duration = Duration::from_secs(600);
 
 /// A parameter as axios writes it; what is undefined or null is left out of the address.
 #[derive(Clone, PartialEq, Eq)]
@@ -131,21 +119,50 @@ pub fn header_text(value: &str) -> String {
     text.trim_matches([' ', '\t']).to_string()
 }
 
-/// As Node writes it: one byte for each character up to U+00FF; it refuses others.
-fn header_value(text: &str) -> Option<HeaderValue> {
-    let bytes = text.chars().map(|c| u8::try_from(u32::from(c)).ok());
-    HeaderValue::from_bytes(&bytes.collect::<Option<Vec<u8>>>()?).ok()
-}
-
 /// A request for a provider. It holds the account: no Debug.
 #[derive(Clone)]
 pub struct WireAsk {
     pub url: String,
-    /// Each value as `header_text` gives it.
-    pub headers: Vec<(HeaderName, String)>,
+    /// In their order and spelling; each value as `header_text` gives it. `Host` has none: it is that of
+    /// the address, and stands where the client's own request has it.
+    pub headers: Vec<(&'static str, String)>,
     pub timeout_ms: u64,
     /// The provider it is for: its own host may be at home.
     pub facts: Arc<Facts>,
+}
+
+/// The head of a request: Node writes one byte for each character up to U+00FF, and refuses others.
+fn head_of(target: &str, url: &Url, headers: &[(&'static str, String)]) -> Option<Vec<u8>> {
+    let host = url.host_str()?;
+    let host = match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    };
+    let mut head = format!("GET {target} HTTP/1.1\r\n");
+    for (name, value) in headers {
+        let value = if *name == "Host" { &host } else { value };
+        head.push_str(name);
+        head.push_str(": ");
+        head.push_str(value);
+        head.push_str("\r\n");
+    }
+    head.push_str("\r\n");
+    head.chars()
+        .map(|c| u8::try_from(u32::from(c)).ok())
+        .collect()
+}
+
+/// The path and query as they are written, when they can stand in a request; else as the address reads.
+fn target_of(written: &str, url: &Url) -> String {
+    let path = written
+        .split_once("://")
+        .and_then(|(_, rest)| Some(&rest[rest.find('/')?..]))
+        .filter(|path| path.bytes().all(|b| b.is_ascii_graphic() && b != b'#'));
+    match (path, url.query()) {
+        (Some(path), _) => path.to_string(),
+        (None, Some(query)) => format!("{}?{query}", url.path()),
+        (None, None) => url.path().to_string(),
+    }
 }
 
 /// An answer, whatever its status.
@@ -219,16 +236,32 @@ pub enum Trouble {
     /// The breaker is open: not asked.
     Open,
     Broken(Broken),
-    /// Another status than 200 and 429.
+    /// Another status than 200 and 429, for a client whose error does not carry it (stalker.ts).
     Status(u16),
+    /// Another status than 2xx and 429, for one whose error does (xtream-client.ts).
+    Refused(u16),
     /// 429, after the retries there are.
     RateLimited {
         retry_after: Option<String>,
     },
     /// The portal refused the session twice.
     Unauthorized,
-    /// There is no session to ask with.
+    /// The answer is not what was asked for.
+    Unreadable(&'static str),
+    /// A page, or nothing, where a sign-in call has an answer.
+    NotReady,
+    /// The portal gives this account no session.
     SignIn(&'static str),
+    Blocked,
+    /// Signing in failed because the portal could not be asked.
+    Away,
+    /// Signing in failed a moment ago and is not tried now (signInBrake.ts). `is_down`: the portal was
+    /// not reached then.
+    Paused {
+        is_down: bool,
+    },
+    /// The portal asked to be left alone for longer than a person waits: not asked.
+    Quiet,
     /// The profile was switched: nothing more goes to the old portal.
     Switched,
 }
@@ -237,8 +270,9 @@ impl Trouble {
     /// providerDown.ts isProviderDown.
     pub fn is_down(&self) -> bool {
         match self {
-            Trouble::Open => true,
+            Trouble::Open | Trouble::Away => true,
             Trouble::Broken(broken) => broken.is_down,
+            Trouble::Paused { is_down } => *is_down,
             _ => false,
         }
     }
@@ -247,13 +281,24 @@ impl Trouble {
     pub fn status(&self) -> Option<u16> {
         match self {
             Trouble::Broken(broken) => broken.status,
-            Trouble::RateLimited { .. } => Some(429),
+            Trouble::RateLimited { .. } | Trouble::Quiet => Some(429),
+            Trouble::Refused(status) => Some(*status),
             _ => None,
         }
     }
 
     pub(crate) fn is_refusal(&self) -> bool {
-        matches!(self, Trouble::Status(401 | 403))
+        matches!(self, Trouble::Status(401 | 403) | Trouble::Unauthorized)
+    }
+
+    /// For a failed sign-in: only a real refusal says something about the account.
+    pub(crate) fn failure(&self) -> Failure {
+        match self {
+            Trouble::Blocked => Failure::Blocked,
+            Trouble::SignIn(_) => Failure::Refused,
+            trouble if trouble.is_refusal() => Failure::Refused,
+            _ => Failure::Away,
+        }
     }
 }
 
@@ -261,63 +306,85 @@ pub trait Wire: Send + Sync {
     fn send(&self, ask: WireAsk) -> Later<Result<Reply, Broken>>;
 }
 
-/// Whether requests may leave.
+/// Whether requests may leave. Off, but for the start-up value that also makes stalker.ts refuse to ask
+/// (Node is started with this process's environment): never both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Power {
-    #[default]
-    Off,
-    /// Node asks this provider nothing any more.
-    On,
+pub struct Power(bool);
+
+impl Power {
+    /// `PORTALCAST_PROVIDER=rust`.
+    pub fn at_start() -> Power {
+        Power(std::env::var("PORTALCAST_PROVIDER").is_ok_and(|value| value == "rust"))
+    }
+
+    pub fn is_on(self) -> bool {
+        self.0
+    }
+
+    #[cfg(test)]
+    pub(crate) const ON: Power = Power(true);
 }
 
 /// The wire to real providers.
 #[derive(Clone)]
 pub struct HttpWire {
-    upstream: Arc<Upstream>,
+    client: Arc<Client>,
     knobs: KnobsNow,
     power: Power,
+    /// The provider packs its answers as `br` when it may.
+    packs_as_br: Arc<AtomicBool>,
 }
 
 impl HttpWire {
-    /// `upstream` is made with `Limits::PROVIDER`.
-    pub fn new(upstream: Arc<Upstream>, knobs: KnobsNow, power: Power) -> Self {
+    pub fn new(client: Client, knobs: KnobsNow, power: Power) -> Self {
         HttpWire {
-            upstream,
+            client: Arc::new(client),
             knobs,
             power,
+            packs_as_br: Arc::default(),
         }
     }
 
-    async fn exchange(self, ask: WireAsk) -> Result<Reply, Broken> {
+    async fn exchange(self, mut ask: WireAsk) -> Result<Reply, Broken> {
         let limit = Duration::from_millis(ask.timeout_ms);
+        let whole = WHOLE.max(limit * 2);
+        let answer = async {
+            if self.packs_as_br.load(Ordering::Relaxed) {
+                without_br(&mut ask);
+            }
+            let answer = self.follow(&ask, limit).await?;
+            if coding_of(&answer) != "br" {
+                return Ok(answer);
+            }
+            self.packs_as_br.store(true, Ordering::Relaxed);
+            without_br(&mut ask);
+            self.follow(&ask, limit).await
+        };
+        let answer = timeout(whole, answer).await.map_err(|_| TOO_SLOW)??;
+        read(answer).await
+    }
+
+    /// The answer at the end of the redirects.
+    async fn follow(&self, ask: &WireAsk, limit: Duration) -> Result<Answer, Broken> {
         let mut url = Url::parse(&ask.url).map_err(|_| broken(Failed::Address("text")))?;
-        let mut headers = HeaderMap::with_capacity(ask.headers.len());
-        for (name, value) in &ask.headers {
-            let value = header_value(value);
-            let value = value.ok_or(Broken::new("ERR_INVALID_CHAR", false, false))?;
-            headers.insert(name.clone(), value);
-        }
+        let mut target = target_of(&ask.url, &url);
+        let mut headers = ask.headers.clone();
         let reach = Reach::Relay {
             home_network: (self.knobs)().home_network_streams,
         };
         for _ in 0..=MAX_REDIRECTS {
-            let request = Ask {
-                method: Method::GET,
-                url: &url,
-                headers: headers.clone(),
-                body: None,
-                reach,
-                first_byte: Some(limit),
-            };
-            let got = self.upstream.open(request, &ask.facts).await;
-            let got = got.map_err(broken)?;
+            let head = head_of(&target, &url, &headers);
+            let head = head.ok_or(Broken::new("ERR_INVALID_CHAR", false, false))?;
+            let where_to = (reach, &*ask.facts);
+            let got = self.client.get(&url, &head, where_to, limit, MAX_BODY);
+            let got = got.await.map_err(no_answer)?;
             let Some(next) = next_address(&got, &url)? else {
-                return read(got, limit).await;
+                return Ok(got);
             };
             if leaves(&url, &next) {
-                headers.remove(header::AUTHORIZATION);
-                headers.remove(header::COOKIE);
+                headers.retain(|(name, _)| !matches!(*name, "Authorization" | "Cookie"));
             }
+            target = target_of("", &next);
             url = next;
         }
         Err(Broken::new("ERR_FR_TOO_MANY_REDIRECTS", true, false))
@@ -326,28 +393,55 @@ impl HttpWire {
 
 impl Wire for HttpWire {
     fn send(&self, ask: WireAsk) -> Later<Result<Reply, Broken>> {
-        if self.power == Power::Off {
+        // An outbound proxy or own certificates: from here the provider would see another address.
+        if !self.power.is_on() || !ask.facts.direct {
             return Box::pin(async { Err(Broken::new("ERR_SWITCHED_OFF", false, false)) });
         }
         Box::pin(self.clone().exchange(ask))
     }
 }
 
+fn without_br(ask: &mut WireAsk) {
+    for (name, value) in &mut ask.headers {
+        if *name == "Accept-Encoding" {
+            *value = value.replace(", br", "");
+        }
+    }
+}
+
+/// Why there is no whole answer, in Node's words.
+fn no_answer(failed: NoAnswer) -> Broken {
+    match failed.status {
+        None => broken(failed.why),
+        // The answer had begun: what Node's client says of its end, or of a silence in it.
+        Some(status) => CUT.in_answer(status),
+    }
+}
+
+fn text_of(headers: &HeaderMap, name: HeaderName) -> Option<String> {
+    Some(headers.get(name)?.to_str().ok()?.to_string())
+}
+
+fn coding_of(answer: &Answer) -> String {
+    let coding = text_of(&answer.headers, header::CONTENT_ENCODING);
+    coding.unwrap_or_default().to_lowercase()
+}
+
 /// Where a redirect leads; None: it is the answer.
-fn next_address(got: &Got, from: &Url) -> Result<Option<Url>, Broken> {
-    if !got.status.is_redirection() {
+fn next_address(got: &Answer, from: &Url) -> Result<Option<Url>, Broken> {
+    if !(300..400).contains(&got.status) {
         return Ok(None);
     }
-    let Some(location) = got.headers.get(header::LOCATION) else {
-        return Ok(None);
-    };
-    let location = String::from_utf8_lossy(location.as_bytes());
-    if location.is_empty() {
-        return Ok(None);
+    let location = got.headers.get(header::LOCATION);
+    let location = location.map(|l| String::from_utf8_lossy(l.as_bytes()));
+    match location {
+        Some(location) if !location.is_empty() => {
+            let next = from.join(&location);
+            next.map(Some)
+                .map_err(|_| Broken::new("ERR_INVALID_URL", true, false))
+        }
+        _ => Ok(None),
     }
-    let next = from.join(&location);
-    next.map(Some)
-        .map_err(|_| Broken::new("ERR_INVALID_URL", true, false))
 }
 
 /// follow-redirects: the session's headers stay behind when the address goes to another host that is not
@@ -367,42 +461,13 @@ fn leaves(from: &Url, to: &Url) -> bool {
     (to.scheme() != from.scheme() && to.scheme() != "https") || (old != new && !is_below)
 }
 
-async fn read(got: Got, limit: Duration) -> Result<Reply, Broken> {
-    let status = got.status.as_u16();
-    let text_of = |name: HeaderName| {
-        let value = got.headers.get(name)?.to_str().ok()?;
-        Some(value.to_string())
-    };
-    let retry_after = text_of(header::RETRY_AFTER);
-    let coding = text_of(header::CONTENT_ENCODING)
-        .unwrap_or_default()
-        .to_lowercase();
-    let mut body = got.body;
-    let mut bytes = Vec::new();
-    loop {
-        // What Node's client says of a silent body is that the answer was cut.
-        let Ok(frame) = timeout(limit, body.frame()).await else {
-            return Err(CUT.in_answer(status));
-        };
-        match frame {
-            None => break,
-            Some(Ok(frame)) => {
-                if let Ok(data) = frame.into_data() {
-                    if bytes.len() + data.len() > MAX_BODY {
-                        return Err(CUT.in_answer(status));
-                    }
-                    bytes.extend_from_slice(&data);
-                }
-            }
-            Some(Err(_)) if is_packed(&coding) => {
-                return Err(Broken::new("ECONNRESET", false, true).in_answer(status));
-            }
-            Some(Err(_)) => return Err(CUT.in_answer(status)),
-        }
-    }
+async fn read(answer: Answer) -> Result<Reply, Broken> {
+    let status = answer.status;
+    let retry_after = text_of(&answer.headers, header::RETRY_AFTER);
+    let coding = coding_of(&answer);
     // A list of 20 MB takes a while: not on a thread that serves requests.
     let data = tokio::task::spawn_blocking(move || {
-        let bytes = unpacked(bytes, &coding)?;
+        let bytes = unpacked(answer.body, &coding)?;
         crate::provider_json::read_body(&bytes)
             .map_err(|_| Broken::new("ERR_ODD_JSON", false, false))
     })

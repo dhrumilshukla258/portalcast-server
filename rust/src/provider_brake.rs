@@ -1,0 +1,94 @@
+//! The brake on signing in to a portal (src/providers/signInBrake.ts): after a failed sign-in no new one
+//! starts for a while, whoever needs it. A portal that refuses the account would otherwise be asked for
+//! one session after the other, which is how an account gets locked for good.
+//!
+//! Refusals (401, 403, no token in a proper answer) wait 30 s, twice as long each time, up to 30 min; a
+//! blocked account the longest at once. A portal that is away (no connection, 5xx, a maintenance page)
+//! waits 30 s, 1 min, then 2 min at most: nobody is to be kept out long after it is back. A success ends
+//! it, and an admin's action.
+
+#![allow(dead_code)] // wired by the lead
+
+use crate::provider_wire::Trouble;
+
+const FIRST_MS: u64 = 30_000;
+const LONGEST_MS: u64 = 30 * 60_000;
+const LONGEST_AWAY_MS: u64 = 2 * 60_000;
+
+/// Why a sign-in failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// The portal does not want this account.
+    Refused,
+    Blocked,
+    /// It could not be asked: that says nothing about the account, nor about the session.
+    Away,
+}
+
+/// Times are the clock's (provider_pace.rs), which never goes back.
+#[derive(Default)]
+pub struct Brake {
+    refusals: u32,
+    absences: u32,
+    until: u64,
+    is_away: bool,
+}
+
+impl Brake {
+    /// Err while no sign-in may start.
+    pub fn check(&self, now: u64) -> Result<(), Trouble> {
+        if self.until > now {
+            let is_down = self.is_away;
+            return Err(Trouble::Paused { is_down });
+        }
+        Ok(())
+    }
+
+    /// A sign-in failed; gives the wait. `at_least`: the portal asked for a longer one.
+    pub fn failed(&mut self, failure: Failure, at_least: u64, now: u64) -> u64 {
+        let doubled = |count: u32| FIRST_MS << count.min(10);
+        let wait = match failure {
+            Failure::Away => {
+                self.absences += 1;
+                doubled(self.absences - 1).min(LONGEST_AWAY_MS)
+            }
+            Failure::Refused | Failure::Blocked => {
+                self.absences = 0;
+                self.refusals += 1;
+                match failure {
+                    Failure::Blocked => LONGEST_MS,
+                    _ => doubled(self.refusals - 1).min(LONGEST_MS),
+                }
+            }
+        };
+        let wait = wait.max(at_least);
+        self.until = now + wait;
+        self.is_away = failure == Failure::Away;
+        wait
+    }
+
+    pub fn reset(&mut self) {
+        *self = Brake::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusals_double_and_absences_stay_short() {
+        let mut brake = Brake::default();
+        assert!(brake.check(0).is_ok());
+        let waits = [0; 5].map(|_| brake.failed(Failure::Away, 0, 0));
+        assert_eq!(waits, [30_000, 60_000, 120_000, 120_000, 120_000]);
+        assert_eq!(brake.check(119_999), Err(Trouble::Paused { is_down: true }));
+        // An hour away does not count for the first refusal after it.
+        let waits = [0; 8].map(|_| brake.failed(Failure::Refused, 0, 0) / 1000);
+        assert_eq!(waits, [30, 60, 120, 240, 480, 960, 1800, 1800]);
+        brake.reset();
+        assert_eq!(brake.failed(Failure::Blocked, 0, 5), LONGEST_MS);
+        assert!(brake.check(5 + LONGEST_MS).is_ok());
+        assert_eq!(brake.failed(Failure::Away, 400_000, 0), 400_000);
+    }
+}

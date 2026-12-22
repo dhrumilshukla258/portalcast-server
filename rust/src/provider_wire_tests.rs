@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::provider_pace::Knobs;
-use crate::upstream::{Detour, Place};
+use crate::upstream::{Detour, Limits, Place, Upstream};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -16,7 +16,8 @@ fn recorded() -> Vec<Value> {
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 
-type Heard = Arc<Mutex<Vec<(String, Vec<(String, String)>)>>>;
+/// The heads of the requests, as they came in.
+type Heard = Arc<Mutex<Vec<String>>>;
 
 /// A server that answers each request with the next of `sends`, the last one again and again.
 async fn portal(sends: Vec<Value>) -> (u16, Heard) {
@@ -35,13 +36,9 @@ async fn portal(sends: Vec<Value>) -> (u16, Heard) {
                         continue;
                     }
                     let text = String::from_utf8(std::mem::take(&mut got)).unwrap();
-                    let mut lines = text.trim_end().split("\r\n");
-                    let line = lines.next().unwrap().to_string();
-                    let headers = lines.map(|l| l.split_once(':').unwrap());
-                    let headers = headers.map(|(k, v)| (k.to_lowercase(), v.trim().to_string()));
                     let n = {
                         let mut noted = noted.lock().unwrap();
-                        noted.push((line, headers.collect()));
+                        noted.push(text);
                         noted.len() - 1
                     };
                     for piece in sends[n.min(sends.len() - 1)].as_array().unwrap() {
@@ -72,26 +69,44 @@ fn wire(port: u16, power: Power) -> HttpWire {
         dead: Vec::new(),
         connected: Arc::default(),
     };
-    let upstream = Upstream::detoured(HashMap::from(names), Limits::PROVIDER, detour);
-    HttpWire::new(upstream, Arc::new(Knobs::default), power)
+    // Only its names are used: the connections are provider_http.rs's.
+    let names = Upstream::detoured(HashMap::from(names), Limits::IMAGES, detour);
+    let mut client = Client::new(names.resolver.clone());
+    client.detour = Some(port);
+    HttpWire::new(client, Arc::new(Knobs::default), power)
 }
 
-/// The request Node's client made, with its own headers but for the one about codings.
+/// The head Node's client sent.
+fn head_in(asked: &Value) -> String {
+    let headers = asked["headers"].as_array().unwrap().iter();
+    let headers =
+        headers.map(|h| format!("{}: {}\r\n", h[0].as_str().unwrap(), h[1].as_str().unwrap()));
+    let line = asked["line"].as_str().unwrap();
+    format!("{line}\r\n{}\r\n", headers.collect::<String>())
+}
+
+/// The request Node's client made. Its headers are those stalker.ts gives, which provider_stalker.rs
+/// makes itself (its tests compare them): here they only have to arrive as they are.
 fn ask_as(asked: &Value) -> WireAsk {
     let target = asked["line"].as_str().unwrap();
     let target = target.split(' ').nth(1).unwrap();
     let headers = asked["headers"].as_array().unwrap().iter();
-    let headers = headers.map(|h| (h[0].as_str().unwrap(), h[1].as_str().unwrap()));
-    let headers = headers.filter(|(name, _)| !matches!(*name, "Host" | "Connection"));
+    let headers = headers.map(|h| {
+        let name: &'static str = h[0].as_str().unwrap().to_string().leak();
+        let value = if name == "Host" {
+            ""
+        } else {
+            h[1].as_str().unwrap()
+        };
+        (name, value.to_string())
+    });
     let place = Place {
         host: "portal.invalid".into(),
         port: 8080,
     };
     WireAsk {
         url: format!("http://portal.invalid:8080{target}"),
-        headers: headers
-            .map(|(name, value)| (name.parse().unwrap(), value.replace(", br", "")))
-            .collect(),
+        headers: headers.collect(),
         timeout_ms: 1000,
         facts: Arc::new(Facts {
             base: "http://portal.invalid:8080".into(),
@@ -128,7 +143,7 @@ async fn answers_are_read_as_nodes_client_reads_them() {
 async fn check(case: Value) {
     let name = case["name"].as_str().unwrap();
     let (port, heard) = portal(case["sends"].as_array().unwrap().clone()).await;
-    let got = wire(port, Power::On).send(ask_as(&case["asked"][0])).await;
+    let got = wire(port, Power::ON).send(ask_as(&case["asked"][0])).await;
     let want = &case["got"];
     match got {
         // Node's client makes an error of 429; the retries need it as an answer.
@@ -143,6 +158,8 @@ async fn check(case: Value) {
         }
         // Not told from a connection that was closed there: not tried again.
         Err(broken) if name == "reset in the body" => assert_eq!(broken, CUT.in_answer(200)),
+        // Node says of this one that the provider was not reached; it was, and is not asked again either.
+        Err(broken) if name == "cut in a packed body" => assert_eq!(broken, CUT.in_answer(200)),
         Err(broken) => {
             assert_eq!(want["code"], broken.code, "{name}");
             assert_eq!(
@@ -159,28 +176,54 @@ async fn check(case: Value) {
         assert_eq!(heard.len(), 22);
         return;
     }
-    let asked = case["asked"].as_array().unwrap();
-    assert_eq!(heard.len(), asked.len(), "{name}");
-    for ((line, mut headers), asked) in heard.into_iter().zip(asked) {
-        assert_eq!(asked["line"], line.as_str(), "{name}");
-        let want = asked["headers"].as_array().unwrap().iter();
-        let want = want.map(|h| (h[0].as_str().unwrap(), h[1].as_str().unwrap()));
-        let mut want: Vec<(String, String)> = want
-            .filter(|(name, _)| *name != "Connection")
-            .map(|(name, value)| (name.to_lowercase(), value.replace(", br", "")))
-            .collect();
-        want.sort();
-        headers.sort();
-        assert_eq!(headers, want, "{name}");
+    // Byte for byte.
+    let asked = case["asked"].as_array().unwrap().iter();
+    assert_eq!(heard, asked.map(head_in).collect::<Vec<_>>(), "{name}");
+}
+
+/// A portal that packs as `br` is asked again without it, and not offered it any more.
+#[tokio::test]
+async fn br_is_offered_until_a_portal_takes_it() {
+    let packed = "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 1\r\n\r\nx";
+    let plain = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]";
+    let sends = [packed, plain]
+        .map(|text| serde_json::json!([{ "b64": crate::crypto::base64(text.as_bytes()) }]));
+    let (port, heard) = portal(sends.to_vec()).await;
+    let wire = wire(port, Power::ON);
+    let ask = ask_as(&recorded()[0]["asked"][0]);
+    for _ in 0..2 {
+        let got = wire.send(ask.clone()).await;
+        assert_eq!(&*got.ok().unwrap().data, "[]");
     }
+    let heard = heard.lock().unwrap().clone();
+    let offers = heard
+        .iter()
+        .map(|head| head.contains("gzip, deflate, br\r\n"));
+    assert_eq!(offers.collect::<Vec<_>>(), [true, false, false]);
+}
+
+/// With an outbound proxy or own certificates the provider would see another address from here.
+#[tokio::test]
+async fn an_install_with_a_proxy_is_not_asked_for_from_here() {
+    let case = recorded().swap_remove(0);
+    let (port, heard) = portal(case["sends"].as_array().unwrap().clone()).await;
+    let mut ask = ask_as(&case["asked"][0]);
+    let mut facts = (*ask.facts).clone();
+    facts.direct = false;
+    ask.facts = Arc::new(facts);
+    let got = wire(port, Power::ON).send(ask).await;
+    assert_eq!(got.err().unwrap().code, "ERR_SWITCHED_OFF");
+    assert!(heard.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn nothing_leaves_while_it_is_off() {
-    assert_eq!(Power::default(), Power::Off);
+    assert!(!Power::default().is_on());
     let case = recorded().swap_remove(0);
     let (port, heard) = portal(case["sends"].as_array().unwrap().clone()).await;
-    let got = wire(port, Power::Off).send(ask_as(&case["asked"][0])).await;
+    let got = wire(port, Power::default())
+        .send(ask_as(&case["asked"][0]))
+        .await;
     assert_eq!(got.err().unwrap().code, "ERR_SWITCHED_OFF");
     assert!(heard.lock().unwrap().is_empty());
 }
@@ -207,8 +250,15 @@ fn header_values_are_cleaned_as_axios_cleans_them() {
     ] {
         assert_eq!(header_text(value), want);
     }
-    assert_eq!(header_value("caf\u{e9}").unwrap().as_bytes(), b"caf\xe9");
-    assert!(header_value("\u{100}").is_none());
+    let url = Url::parse("http://a.invalid:81/x").unwrap();
+    let head = head_of(
+        "/x?a='b'",
+        &url,
+        &[("SN", "caf\u{e9}".into()), ("Host", String::new())],
+    );
+    let want = b"GET /x?a='b' HTTP/1.1\r\nSN: caf\xe9\r\nHost: a.invalid:81\r\n\r\n";
+    assert_eq!(head.unwrap(), want);
+    assert!(head_of("/", &url, &[("SN", "\u{100}".into())]).is_none());
 }
 
 #[test]

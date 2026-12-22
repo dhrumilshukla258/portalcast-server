@@ -15,6 +15,9 @@ import { IProvider } from "@/providers/Provider";
 import axios, { AxiosError, AxiosRequestConfig } from "axios";
 import { httpClient } from "@/streaming/httpClient";
 import NodeCache from "node-cache";
+import { createHash } from "crypto";
+import { encryptSecret } from "@/auth/crypto";
+import { SystemConfig } from "@/models/SystemConfig";
 import { Token } from "@/models/Token";
 import type { LimitFunction } from "p-limit";
 import { logger } from "@/infra/logger";
@@ -352,6 +355,9 @@ export class StalkerAPI implements IProvider {
       referrer?: string;
     },
   ): AxiosRequestConfig {
+    // Whatever carries the session's headers passes here: a download asks with them too
+    // (routes/stalkerV2/downloads.ts).
+    assertAskedHere();
     return {
       params: {
         ...params,
@@ -564,6 +570,27 @@ export class StalkerAPI implements IProvider {
     // The hour was over: whatever refused before has nothing to do with this session.
     if (!this.isTakenSignIn) this.takenAgainMs = TAKEN_AGAIN_MS;
     this.signInBrake.reset();
+    void this.noteSession(token);
+  }
+
+  /** The device this client is for the portal (rust/src/provider_profile.rs `device`: the same text). */
+  private device(): string {
+    const { mac, deviceId1, deviceId2, serialNumber, stbType } = initialConfig;
+    const parts = [this.getBaseUrl(), mac, deviceId1, deviceId2, serialNumber, stbType].map((part) => String(part ?? ""));
+    return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+  }
+
+  /**
+   * Whose session the row in `tokens` is, with what else belongs to it, for the front door's client: it
+   * may only go on with a session of its own device. Not read here.
+   */
+  private async noteSession(token: string) {
+    try {
+      const session = { device: this.device(), token: String(token), uid: this.uid, random: this.random };
+      await SystemConfig.upsert({ key: "stalker_session", value: { enc: encryptSecret(JSON.stringify(session)) } });
+    } catch (e) {
+      logger.warn(`[StalkerAPI] Could not note whose session it is: ${reasonOf(e)}`);
+    }
   }
 
   /** No new sign-in for a while (signInBrake.ts), and a failure for the breaker unless it was a 429. */

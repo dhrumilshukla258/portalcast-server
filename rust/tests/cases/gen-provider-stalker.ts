@@ -11,7 +11,7 @@
 // answer given}), `ends` (per step: {at, ok | down | failed}), `row_after`, `metrics`, `outbound`,
 // `links`, `pace`. `ok` is the text providerDoor.ts would send. `to`, `body` and `ok` are places in `texts`.
 // `rust`: where Rust does better than Node on purpose: why, and what it does instead, by hand (what is
-// left out is as in Node). It is checked as strictly as the rest.
+// left out is as in Node). It is checked as strictly as the rest, but for the two that name a test.
 // Run: npx tsx rust/tests/cases/gen-provider-stalker.ts
 import fs from "fs";
 import os from "os";
@@ -252,35 +252,146 @@ add("a live address: refused, one handshake", [s(0, "play", { cmd: CH }), s(0, "
 // Another profile, while nothing is asked: the stored token goes along, is refused, one handshake.
 const OTHER = { hostname: "other.invalid", port: 8080, contextPath: "c", mac: "00:1A:79:00:00:02" };
 add("another profile", [s(0, "channels"), s(1000, "switch", { slot: 1, profile: OTHER }), s(1100, "channels"), s(1200, "movies", list(1))], usual((a) => (isMain(a) && a.to.includes("other.invalid") && a.as === ROW ? REFUSED : undefined)));
-add("another profile is not slowed by the first one's 429", [...pages(2), s(5000, "switch", { slot: 1, profile: OTHER }), ...pages(2, 1, 6000)], usual((a) => (isMain(a) && a.to.includes("portal.invalid") ? { status: 429, body: "", retry: "900" } : undefined)), { knobs: { portalBackgroundGapMs: 1000 } });
+add("another profile is not slowed by the first one's 429", [...pages(2), s(5000, "switch", { slot: 1, profile: OTHER }), ...pages(2, 1, 6000)], usual((a) => (!isMain(a) ? undefined : a.to.includes("portal.invalid") ? { status: 429, body: "", retry: "900" } : a.as === ROW ? REFUSED : undefined)), { knobs: { portalBackgroundGapMs: 1000 } });
+
+// The brake on signing in, and refusals that a new session does not help.
+const taps = (n: number, at: number, step: number) => Array.from({ length: n }, (_, i) => s(at + i * step, "movie_link", film(100 + i)));
+const guideOf = (n: number, at = 0) => Array.from({ length: n }, (_, i) => s(at, "epg", { id: String(i + 1) }, true));
+const MIN = 60_000;
+const blocked = only("get_profile", j({ js: { id: 1, blocked: "1" } }));
+add("a blocked account while the guide is fetched", [...guideOf(20), s(29 * MIN, "movie_link", film(1)), s(31 * MIN, "movie_link", film(1))], usual(blocked), { row: undefined });
+add("signing in refused: the wait doubles", [0, 29, 31, 90, 92, 210, 212, 450, 452, 930, 935, 1900, 1950, 3700, 3760].map((at) => s(at * 1000, "movie_link", film(1))), usual(only("handshake", j({ js: [] }))), { row: undefined });
+add("signing in refused, then not: the wait is over", [0, 31, 40, 3700].map((at) => s(at * 1000, "movie_link", film(1))), usual(only("handshake", { status: 403, body: "" }, undefined)), { row: undefined });
+add("no portal: two minutes are the most", Array.from({ length: 6 }, (_, i) => s(i * 128_000, "movie_link", film(1))), usual((a) => (a.q.action === "handshake" ? { fail: "ETIMEDOUT" } : undefined)), { row: undefined });
+add("an admin's new token does not wait", [s(0, "movie_link", film(1)), s(1000, "new_token"), s(2000, "movie_link", film(1)), s(3000, "clear"), s(4000, "movie_link", film(1))], usual(only("handshake", { status: 403, body: "" })), { row: undefined });
+add("the profile call fails twice, then not: one handshake", [s(0, "movie_link", film(1)), s(31_000, "movie_link", film(1)), s(92_000, "movie_link", film(1))], usual(only("get_profile", { status: 502, body: "" }, { status: 503, body: "" }, undefined)), { row: undefined });
+add("one title is always refused, the others are not", [...taps(8, 0, 1000), s(9000, "movies", list(1)), s(400_000, "movie_link", film(100))], usual((a) => (a.q.action === "create_link" ? { status: 403, body: "" } : undefined)));
+add("one title is always refused, with a message", [...taps(8, 0, 1000), s(9000, "movies", list(1))], usual((a) => (a.q.action === "create_link" ? REFUSED : undefined)));
+add("a live address that is refused", [s(0, "play", { cmd: CH }), s(5000, "play", { cmd: CH })], usual((a) => (a.q.action === "create_link" ? { status: 403, body: "" } : undefined)));
+add("refused in a session that is not new", [s(0, "movie_link", film(1)), s(6 * MIN, "movie_link", film(2)), s(6 * MIN, "movie_link", film(3))], usual((a) => (a.q.action === "create_link" && a.at === 6 * MIN ? { status: 401, body: "" } : undefined)), { row: undefined });
+add("the portal gives the same token each time", [1, 2, 3].map((n) => s(6 * MIN, "movie_link", film(n))).concat(s(0, "movie_link", film(9))), usual((a) => (a.q.action === "handshake" ? j({ js: { token: "same session" } }) : a.q.action === "create_link" && a.at === 6 * MIN ? { status: 401, body: "" } : undefined)), { row: undefined });
+add("a person's 429: a short wait asked for", [s(0, "movie_link", film(1)), s(2000, "movie_link", film(2)), s(9000, "movies", list(1))], usual(only("create_link", { status: 429, body: "", retry: "5" }, undefined)));
+add("a person's 429: a long wait asked for", [s(0, "movie_link", film(1)), s(2000, "movie_link", film(2)), s(3000, "play", { cmd: CH }), s(280_000, "movie_link", film(3))], usual(only("create_link", { status: 429, body: "", retry: "300" }, undefined)));
+add("a long wait asked for, and no session", [s(0, "movie_link", film(1)), s(2000, "movie_link", film(2)), s(100_000, "movie_link", film(3)), s(401_000, "movie_link", film(4))], usual(only("handshake", { status: 429, body: "", retry: "400" }, undefined)), { row: undefined });
+// A portal that comes back: nobody is kept out for long.
+const during = (from: number, to: number, reply: Reply) => (a: Asked) => (a.at >= from && a.at < to ? reply : undefined);
+const evening = (ms: number, step: number) => Array.from({ length: Math.floor(ms / step) + 1 }, (_, i) => s(i * step, "movie_link", film(100 + i)));
+const [HOUR_AWAY, BOOTED] = [61 * MIN, 63 * MIN];
+for (const [name, booting] of [["502", { status: 502, body: "" }], ["a maintenance page", HTML]] as [string, Reply][]) {
+  add(`an hour away, then ${name} for two minutes, then back`, evening(68 * MIN, 20_000), usual((a) => during(60_000, HOUR_AWAY, { fail: "ECONNREFUSED" })(a) ?? during(HOUR_AWAY, BOOTED, booting)(a)), { row: undefined });
+}
+add("back after an hour, and it has forgotten the token of the unfinished sign-in", [0, 61, 122].map((at) => s(at * 1000, "movie_link", film(1))), usual((a) => (a.q.action === "get_profile" && a.at < 60_000 ? { status: 503, body: "" } : a.q.action === "get_profile" && a.as === "first session" ? REFUSED : undefined)), { row: undefined });
+const WRONG = "00:1A:79:00:00:0F", RIGHT = { mac: "00:1A:79:00:00:01" };
+for (const [name, at] of [["while the handshake is under way", 20], ["while the profile is asked for", 60], ["after it was refused", 5000]] as [string, number][]) {
+  add(`a wrong MAC corrected ${name}`, [s(0, "movie_link", film(1)), s(at, "switch", { slot: 0, profile: RIGHT }), s(at + 5, "movie_link", film(2)), s(at + 200, "movie_link", film(3))], usual((a) => (a.q.action === "get_profile" && a.q.mac === WRONG ? j({ js: { status: 1, blocked: "1" } }) : undefined)), { row: undefined, profile: { mac: WRONG } });
+}
+add("refused after an hour, and the portal goes away: the old session is kept", [s(0, "movie_link", film(1)), s(10 * MIN, "movie_link", film(2)), s(10 * MIN + 10_000, "movie_link", film(3))], usual((a) => (a.q.action === "create_link" && a.at === 10 * MIN ? { status: 403, body: "" } : a.at > 10 * MIN && a.q.action === "handshake" ? { status: 502, body: "" } : undefined)), { row: undefined });
+add("a live address: one 5xx is tried again", [s(0, "play", { cmd: CH }), s(5000, "play", { cmd: CH })], usual(only("create_link", { status: 502, body: "" }, link("http://cdn.invalid/2.ts"), { status: 502, body: "" }, { status: 503, body: "" })));
+add("forbidden titles for an hour, then another device takes the session", [...taps(30, 0, 10_000), s(3_900_000, "movies", list(1)), s(3_931_000, "movie_link", film(1)), s(3_932_000, "movie_link", film(2))], usual((a) => (a.q.action === "create_link" && (a.at < 400_000 || (a.at > 3_930_000 && a.at < 3_932_020)) ? { status: 403, body: "" } : undefined)), { row: undefined });
+// A session another device took refuses every question; a forbidden one only itself.
+const taken = (after: number, back = 0): Portal => { let ours = 0; return usual((a) => { if (a.q.action === "handshake") ours = a.at; return a.q.action === "create_link" && (back ? a.at - ours >= back : a.at >= after && ours < after) ? { status: 403, body: "" } : undefined; }); };
+add("one channel is refused ten times: no sign-in", [s(0, "movies", list(1)), ...Array.from({ length: 10 }, (_, i) => s(1000 + i * 9000, "play", { cmd: CH }))], usual((a) => (a.q.action === "create_link" ? { status: 403, body: "" } : undefined)), { row: undefined });
+add("another device takes the session: the second question signs in", [s(0, "movie_link", film(1)), s(60_000, "play", { cmd: CH }), s(62_000, "play", { cmd: CH }), s(65_000, "movie_link", film(2)), s(66_000, "play", { cmd: CH })], taken(50_000), { row: undefined });
+add("two devices fight over the session: one sign-in in 30 s", taps(100, 0, 1500), taken(0, 5000), { row: undefined });
+add("forbidden titles in a row: signing in does not help, so ever less often", taps(100, 0, 10_000), usual((a) => (a.q.action === "create_link" ? { status: 403, body: "" } : undefined)), { row: undefined });
+add("forbidden titles among others: no sign-in", taps(60, 0, 1500), usual((a) => (a.q.action === "create_link" && a.n % 2 ? { status: 403, body: "" } : undefined)), { row: undefined });
+add("the breaker opens while others wait for their turn", Array.from({ length: 12 }, (_, i) => s(0, "movie_link", film(100 + i))), usual((a) => (a.q.action === "create_link" ? { status: 500, body: "" } : undefined)));
 
 // ---- where Rust does better ------------------------------------------------------------------
-/** `asks`: [when, which of Node's requests it is (its address and answer), the token it carries]. */
-interface Better { why: string; asks: [number, number, string][]; ends?: Record<number, any>; row_after?: string[]; metrics?: any[]; outbound?: Record<string, number>; pace?: any[] }
-const ONE = "first session", TWO = "second session";
+/** One of Node's requests: its place in this sequence, or in another. */
+type Ref = number | [string, number];
+/** [when, whose address and answer it has, the token it carries, what is otherwise: a change of the
+ *  address, another request's answer]. */
+type Asks = [number, Ref, string, { change?: [string, string]; reply?: Ref }?][];
+/** `outbound`: how many more (or fewer) of each. `instead`: nothing here is compared but the rules; that
+ *  test of provider_stalker_tests.rs says what Rust does. */
+interface Better { why: string; /** So many of Node's requests are as they are. */ first?: number; asks?: Asks; ends?: Record<number, any>; row_after?: string[]; metrics?: any[]; outbound?: Record<string, number>; pace?: any[]; instead?: string }
+const ONE = "first session", TWO = "second session", HAND = "Bearer";
 const NEWEST = "a queued request takes the token when it goes out, so it does not ask with the one refused meanwhile";
-const once: Better = { why: NEWEST, asks: [[0, 0, ROW], [40, 1, "Bearer"], [80, 2, ONE], [1040, 3, ONE], [2080, 4, ONE]] };
-const each: Better = { why: NEWEST, asks: [[0, 0, ROW], [40, 1, "Bearer"], [80, 2, ONE], [1040, 3, ONE], [1080, 4, "Bearer"], [1120, 5, TWO], [2080, 6, TWO], [3120, 7, TWO]] };
+const RENEWS = "the hour over, the session is renewed with one call instead of a new handshake";
+const PAGE = "only a list is kept: a page or nothing is asked for again";
+const DEVICE = "a session belongs to one device: another one's is not tried";
+const HS = "portal stb/handshake", PROFILE = "portal stb/get_profile", LIST = "portal vod/get_ordered_list";
+/** The call that renews the stored session, and the change that gives a request the number it then has. */
+const RENEWAL: Ref = ["renewing fails, so a handshake", 0], ITS_ANSWER: Ref = ["signing in: as usual", 1];
+const NUMBERED: [string, string] = ["&uid=&", "&uid=77&"];
+const once: Better = { why: NEWEST, asks: [[0, 0, ROW], [40, 1, HAND], [80, 2, ONE], [1040, 3, ONE], [2080, 4, ONE]] };
+const each = (metrics: any[]): Better => ({
+  why: `${NEWEST}; the session is new, so the second question is refused for itself`,
+  asks: [[0, 0, ROW], [40, 1, HAND], [80, 2, ONE], [1040, 3, ONE], [2080, 4, ONE]], ends: { 1: { at: 1080 } }, metrics, outbound: { [LIST]: -1 },
+});
+const again = (metrics: any[], reply?: Ref): Better => ({ why: PAGE, asks: [[0, 0, ROW], [400_000, 0, ROW, reply === undefined ? {} : { reply }]], ends: { 1: { at: 400_040 } }, metrics, outbound: { [LIST]: 1 } });
+const TWICE = [["movie", true, null, 2]];
 const better: Record<string, Better> = {
   "in the background: the token refused once": once,
   "in the background: refused in quotes": once,
   "in the background: 401 once": once,
   "in the background: 403 once": once,
-  "in the background: the token refused, and the next": each,
-  "in the background: 401 always": each,
-  "in the background: 403 always": each,
+  "in the background: the token refused, and the next": each([["movie", false, null, 2], ["movie", true, null, 3]]),
+  "in the background: 401 always": each([["movie", false, null, 3]]),
+  "in the background: 403 always": each([["movie", false, null, 3]]),
   "the background is refused, signs in, goes on": {
-    why: `${NEWEST}: one handshake, where Node makes one for each that waited`,
-    asks: [[0, 0, ROW], [40, 1, "Bearer"], [80, 2, ONE], [1040, 10, ONE], [2080, 11, ONE], [3120, 9, ONE]],
-    ends: { 0: { at: 3160 }, 1: { at: 1080 }, 2: { at: 2120 } }, row_after: [ONE], metrics: [["movie", true, null, 4]],
-    outbound: { "portal stb/get_profile": 1, "portal stb/handshake": 1, "portal vod/get_ordered_list": 4 },
+    why: NEWEST, asks: [[0, 0, ROW], [40, 1, HAND], [80, 2, ONE], [1040, 6, ONE], [2080, 7, ONE], [3120, 5, ONE]],
+    ends: { 0: { at: 3160 }, 1: { at: 1080 }, 2: { at: 2120 } }, metrics: [["movie", true, null, 4]], outbound: { [LIST]: -2 },
+  },
+  "a list: refused in other words": { ...again(TWICE, ["a list: 429 once", 1]), ends: { 1: { at: 400_040, ok: ["a list: 429 once", 0] } } },
+  "a list: a page instead of JSON": again(TWICE),
+  "a list: nothing": again(TWICE),
+  "a list: null": again(TWICE),
+  "a page instead of a list is kept too": {
+    why: PAGE, asks: [[0, 0, ROW], [1_000_000, 0, ROW, { reply: ["asked for channel_groups 0", 0] }]],
+    ends: { 1: { at: 1_000_040, ok: ["asked for channel_groups 0", 0] } }, metrics: [["live", true, null, 2]], outbound: { "portal itv/get_genres": 1 },
+  },
+  "the stored token is an hour old here, then a handshake": {
+    why: RENEWS, asks: [[0, 0, ROW], [3_600_000, RENEWAL, ROW, { reply: ITS_ANSWER }], [3_600_040, 1, ROW, { change: NUMBERED }], [3_600_040, 4, ROW], [3_700_000, 5, ROW]],
+    ends: { 1: { at: 3_600_080 }, 2: { at: 3_600_080 } }, row_after: [ROW], outbound: { [HS]: -1 },
+  },
+  "categories and channels for six hours": {
+    why: RENEWS, asks: [[0, 0, ROW], [0, 1, ROW], [0, 2, ROW], [0, 3, ROW], [21_600_041, RENEWAL, ROW, { reply: ITS_ANSWER }], [21_600_081, 6, ROW], [21_700_000, 7, ROW]],
+    ends: { 5: { at: 21_600_121 } }, row_after: [ROW], outbound: { [HS]: -1 },
+  },
+  "forgotten: the token's hour starts again": {
+    why: RENEWS, asks: [[0, 0, ROW], [5_000_000, 1, ROW], [7_000_000, RENEWAL, ROW, { reply: ITS_ANSWER }], [7_000_040, 4, ROW]],
+    ends: { 3: { at: 7_000_080 } }, row_after: [ROW], outbound: { [HS]: -1 },
+  },
+  "signing in refused, then not: the wait is over": {
+    why: RENEWS, asks: [[0, 0, HAND], [31_000, 1, HAND], [31_040, 2, ONE], [31_080, 3, ONE], [40_000, 4, ONE], [3_700_000, 2, ONE, { change: ["metrics%5Buid%5D=&", "metrics%5Buid%5D=77&"] }], [3_700_040, 7, ONE]],
+    ends: { 3: { at: 3_700_080 } }, row_after: [ONE], outbound: { [HS]: -1 },
+  },
+  "forbidden titles for an hour, then another device takes the session": {
+    why: RENEWS, first: 41,
+    asks: [[3_900_000, 34, "fourth session"], [3_900_040, 43, "fourth session"], [3_931_000, 44, "fourth session"], [3_932_000, 45, "fourth session"], [3_932_040, 46, HAND, { reply: 41 }], [3_932_080, 42, "fifth session"], [3_932_120, 48, "fifth session"]],
+    ends: { 30: { at: 3_900_080 } }, row_after: ["fifth session"], outbound: { [HS]: -1 },
+  },
+  "a person joins what the background asks": {
+    why: "a person does not wait for the background's line, and the background takes that answer", asks: [[0, 0, ROW], [500, 2, ROW], [1040, 1, ROW]],
+    ends: { 3: { at: 540 } },
+  },
+  "the background: 429 for a day is half an hour": {
+    why: `a portal may ask for a day; ${RENEWS}`,
+    asks: [[0, 0, ROW], [1040, 1, ROW], [86_401_080, RENEWAL, ROW, { reply: ITS_ANSWER }], [86_401_120, 2, ROW, { change: NUMBERED }], [86_403_160, 3, ROW, { change: NUMBERED }]],
+    ends: { 1: { at: 86_403_200 }, 2: { at: 86_401_160 } }, outbound: { [PROFILE]: 1 },
+  },
+  "another profile": {
+    why: DEVICE, asks: [[0, 0, ROW], [1100, 2, HAND], [1140, 3, ONE], [1180, ["another profile", 5], ONE], [1200, 4, ONE]],
+    ends: { 2: { at: 1220 }, 3: { at: 1240 } }, metrics: [["live", true, null, 2], ["movie", true, null, 1]], outbound: { "portal itv/get_all_channels": -1 },
   },
   "another profile is not slowed by the first one's 429": {
-    why: "nothing more goes to the old portal; Node asks it eleven times more, with the new profile's MAC",
-    asks: [[0, 0, ROW], [6000, 1, ROW], [7040, 2, ROW]],
-    ends: { 0: { at: 902_040, failed: null }, 1: { at: 900_040, failed: null } }, metrics: [["movie", true, null, 2]],
-    outbound: { "portal vod/get_ordered_list": 3 }, pace: [[2000, 0, 1], [1000, 0, 0]],
+    why: `nothing more goes to the old portal, and ${DEVICE}`,
+    asks: [[0, 0, ROW], [6000, ["another profile", 2], HAND], [6040, ["another profile", 3], ONE], [6080, 5, ONE], [7120, 6, ONE]],
+    ends: { 0: { at: 902_040, failed: null }, 1: { at: 900_040, failed: null }, 3: { at: 6120 }, 4: { at: 7160 } }, row_after: [ONE], metrics: TWICE,
+    outbound: { "stream or other": -11, [LIST]: -2 }, pace: [[2000, 0, 1], [1000, 0, 0]],
   },
+  "a wrong MAC corrected while the handshake is under way": {
+    why: "who asked for the old device is not answered by the new one's portal", asks: [[0, 0, HAND], [25, 1, HAND], [65, 2, TWO], [105, 3, TWO], [220, 5, TWO]],
+    ends: { 0: { at: 20, ok: undefined, failed: null }, 2: { at: 145 } }, metrics: TWICE, outbound: { "portal vod/create_link": -1 },
+  },
+  "a wrong MAC corrected while the profile is asked for": {
+    why: "who asked for the old device is not answered by the new one's portal", asks: [[0, 0, HAND], [40, 1, ONE], [65, 2, HAND], [105, 3, TWO], [145, 4, TWO], [260, 6, TWO]],
+    ends: { 0: { at: 60, ok: undefined, failed: null }, 2: { at: 185 } }, metrics: TWICE, outbound: { "portal vod/create_link": -1 },
+  },
+  "an hour away, then 502 for two minutes, then back": { why: RENEWS, instead: "after_an_outage_a_viewer_plays_within_two_minutes" },
+  "an hour away, then a maintenance page for two minutes, then back": { why: RENEWS, instead: "after_an_outage_a_viewer_plays_within_two_minutes" },
 };
 
 // ---- run -------------------------------------------------------------------------------------
@@ -385,14 +496,33 @@ async function main() {
     });
   }
   const texts = readTexts(out, asksOf);
-  for (const [name, { asks, ends, ...rest }] of Object.entries(better)) {
-    const one = out.find((c) => c.name === name);
-    if (!one) throw new Error(`no such sequence: ${name}`);
-    one.rust = { ...rest, asks: asks.map(([at, which, as]) => ({ ...one.asks[which], at, as })), ends: one.ends.map((end: any, i: number) => ({ ...end, ...ends?.[i] })) };
+  const placeOf = (text: string) => { const at = texts.indexOf(text); return at < 0 ? texts.push(text) - 1 : at; };
+  for (const [name, { first = 0, asks, ends, outbound, ...rest }] of Object.entries(better)) {
+    const named = (n: string) => out.find((c) => c.name === n) ?? (() => { throw new Error(`no such sequence: ${n}`); })();
+    const one = named(name);
+    const at = (ref: Ref) => (typeof ref === "number" ? one.asks[ref] : named(ref[0]).asks[ref[1]]);
+    one.rust = { ...rest };
+    if (!asks) {
+      // Nothing of it is compared: its hundreds of requests need not be here.
+      for (const what of Object.keys(one)) if (!["name", "rust"].includes(what)) delete one[what];
+      continue;
+    }
+    one.rust.asks = one.asks.slice(0, first).concat(asks.map(([when, ref, as, { change, reply } = {}]) => {
+      const text = texts[at(ref).to];
+      if (change && !text.includes(change[0])) throw new Error(`${name}: nothing to change at ${when}`);
+      return { ...(reply === undefined ? at(ref) : at(reply)), at: when, to: placeOf(change ? text.replace(change[0], change[1]) : text), as };
+    }));
+    one.rust.ends = one.ends.map((end: any, i: number) => {
+      const other = { ...ends?.[i] };
+      if (Array.isArray(other.ok)) other.ok = named(other.ok[0]).ends[other.ok[1]].ok;
+      return { ...end, ...other };
+    });
+    if (outbound) one.rust.outbound = Object.fromEntries([...new Set([...Object.keys(one.outbound), ...Object.keys(outbound)])].map((k) => [k, (one.outbound[k] ?? 0) + (outbound[k] ?? 0)]).filter(([, n]) => n));
   }
-  const file = path.join(here, "provider-stalker.json");
+  // Another file, to compare before the recording is replaced.
+  const file = process.argv[2] ?? path.join(here, "provider-stalker.json");
   fs.writeFileSync(file, `{"texts":[\n${texts.map((t) => JSON.stringify(t)).join(",\n")}\n],\n"sequences":[\n${out.map((c) => JSON.stringify(c)).join(",\n")}\n]}\n`);
-  console.log(`${out.length} sequences, ${out.reduce((n, c) => n + c.asks.length, 0)} requests, ${Math.round(fs.statSync(file).size / 1024)} KB`);
+  console.log(`${out.length} sequences, ${out.reduce((n, c) => n + (c.asks?.length ?? 0), 0)} requests, ${Math.round(fs.statSync(file).size / 1024)} KB`);
   process.exit(0);
 }
 void main().catch((e) => { console.error(e); process.exit(1); });
