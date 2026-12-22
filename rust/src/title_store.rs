@@ -686,6 +686,18 @@ pub fn store_by_hand(
     write_title(c, rules, merges, t, now, How::ByHand(pin)).map(|_| ())
 }
 
+/// As `store`, and pinned to its new match in the same transaction: a pass that is certain, so that no other
+/// matches the title again. False, nothing written: the admin has chosen another match, or the title is gone.
+pub fn store_pinned(
+    c: &mut Connection,
+    rules: &Rules,
+    merges: &Merges,
+    t: &Title,
+    now: u64,
+) -> rusqlite::Result<bool> {
+    write_title(c, rules, merges, t, now, How::Certain)
+}
+
 /// A title TMDB gave no answer for, as the provider has it: it is in the lists, and without `enrichedAt`
 /// it is asked for again. No answer says nothing about a title that is there: that one is left as it is.
 /// But one of My Library that has no match and no id to be matched by has nothing to lose, and takes its
@@ -705,6 +717,8 @@ pub fn store_open(
 enum How {
     /// A pass asked, and has an answer.
     Found,
+    /// The same, and it is pinned to that.
+    Certain,
     /// There was no answer.
     Open,
     /// The admin chose it, with this pin.
@@ -751,10 +765,13 @@ fn write_title(
         return Ok(false);
     }
     // The admin may have chosen a match while this one was looked for: that one stays.
-    if matches!(how, How::Found)
+    if matches!(how, How::Found | How::Certain)
         && let Some(pin) = before.as_ref().and_then(|b| b.pin)
         && found.tmdb_id != Some(pin)
     {
+        return Ok(false);
+    }
+    if is_new && matches!(how, How::Certain) {
         return Ok(false);
     }
     let mut patch = Patch::default();
@@ -765,8 +782,10 @@ fn write_title(
         patch.set("tmdbIdLocked", kept.pin);
         before = Some(kept.before);
     }
-    if let How::ByHand(pin) = how {
-        patch.set("tmdbIdLocked", pin);
+    match how {
+        How::ByHand(pin) => patch.set("tmdbIdLocked", pin),
+        How::Certain => patch.set("tmdbIdLocked", found.tmdb_id),
+        How::Found | How::Open => {}
     }
     let known_id = before.as_ref().and_then(|b| b.tmdb_id).filter(|n| *n != 0);
     let lock = before.as_ref().map_or(Lock::default(), |b| b.lock);
@@ -1964,6 +1983,49 @@ mod tests {
         let done = crate::enrich_run::end_hidden(&swept, &all, &all).await;
         assert_eq!(done.ok(), Some(crate::enrich_run::Hidden::default()));
         assert_eq!(dump(&db.lock().unwrap())["user_progress"], had);
+    }
+
+    /// Stored and not pinned, a later pass could match the title again: there is no moment between the two.
+    #[test]
+    fn a_certain_match_is_stored_and_pinned_or_neither() {
+        let rules = Rules::new(None);
+        let none = Merges::default();
+        let (mut conn, step) = at_step(LIFE, 3);
+        let mut found = found_of(&step["found"]);
+        found.tmdb_id = Some(900);
+        let certain = title("Glass Orchard", &found);
+        let whole = dump(&conn);
+        let mut cut = 1;
+        loop {
+            count_writes(&conn, cut);
+            match store_pinned(&mut conn, &rules, &none, &certain, NOW) {
+                Ok(is_stored) => {
+                    assert!(is_stored);
+                    break;
+                }
+                Err(e) => assert!(e.to_string().contains("cut"), "{e}"),
+            }
+            assert_eq!(dump(&conn), whole, "cut at write {cut}");
+            cut += 1;
+        }
+        assert!(cut > 1);
+        let pinned = dump(&conn);
+        let row = &pinned["content_meta"][0];
+        assert_eq!(
+            (&row["tmdbId"], &row["tmdbIdLocked"]),
+            (&json!(900), &json!(900))
+        );
+        // Another pin stays, and a title that is gone does not come back.
+        found.tmdb_id = Some(901);
+        let other = title("Glass Orchard", &found);
+        assert!(!store_pinned(&mut conn, &rules, &none, &other, NOW + 1).unwrap());
+        assert_eq!(dump(&conn), pinned);
+        let gone = Title {
+            id: "movie_99",
+            ..title("Glass Orchard", &found)
+        };
+        assert!(!store_pinned(&mut conn, &rules, &none, &gone, NOW + 1).unwrap());
+        assert_eq!(dump(&conn), pinned);
     }
 
     /// The admin fixes a match while a pass waits for TMDB: the pass's answer comes too late.

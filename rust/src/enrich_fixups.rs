@@ -522,7 +522,7 @@ async fn season_parts<W: Web>(x: &Run<'_, W>) -> Result<bool, Trouble> {
         let Some(show) = show else {
             continue;
         };
-        match give(x, row, &show, items.get(&row.id), By::PassPinned(*id)).await {
+        match give(x, row, &show, items.get(&row.id), By::PassPinned).await {
             Ok(is_written) => moved += usize::from(is_written),
             Err(trouble) => pass.note(&row.id, &trouble),
         }

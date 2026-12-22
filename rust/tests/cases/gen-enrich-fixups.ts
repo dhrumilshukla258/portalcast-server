@@ -4,6 +4,7 @@
 // steps; per step what TMDB was asked, when and with which answer, and the tables that changed.
 // rust/src/enrich_fixups.rs and match_fix.rs take the same steps: they may ask nothing else, and must leave the
 // same rows. Which copy of a title is shown is chosen after each step, as at the end of a pass.
+// Not recorded: TMDB away in the middle of an IMDb job, where the cursor stands elsewhere on purpose (match_fix.rs).
 // Nothing leaves this process, and time passes only in the pauses of src/content.
 // Run: npx tsx rust/tests/cases/gen-enrich-fixups.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
@@ -343,12 +344,6 @@ const SCENARIOS: Scenario[] = [
       { do: "index", builtAt: 1_790_000_009_000 },
       { do: "unmatched", limit: 5, world: { [findPath("tt0000902")]: ok({ movie_results: [{ id: 502 }] }), [filmPath(502)]: film(502, "Copper Moon") } },
     ],
-  },
-  {
-    name: "TMDB away in the middle of the unmatched", isImdbOn: true,
-    imdb: Array.from({ length: 13 }, (_, i) => ({ id: 901 + i, name: `Zorblat ${"ABCDEFGHIJKLM"[i]}x` })),
-    tables: { content_meta: Array.from({ length: 13 }, (_, i) => named(`movie_${10 + i}`, `Zorblat ${"ABCDEFGHIJKLM"[i]}x`)) },
-    steps: [{ do: "unmatched", limit: 400, world: { "*": AWAY } }, { do: "unmatched", limit: 400 }],
   },
   {
     name: "matches IMDb corrects", isImdbOn: true,

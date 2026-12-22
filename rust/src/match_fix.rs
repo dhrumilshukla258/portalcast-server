@@ -17,8 +17,8 @@
 //!   one, and says "unchanged" when some are not.
 //! - A pinned title without a match is left alone (Node searches it by name), also one of My Library whose
 //!   id is in `local_items`.
-//! - A correction by IMDb ends when TMDB is away, and goes on from there. Node goes on to the end, and
-//!   those titles wait for the next index.
+//! - The jobs of the IMDb index end when TMDB is away, and their cursor stands at the last title that got an
+//!   answer. Node's passes those without one, which then wait for the next index.
 //! - After titles were matched, which copy is shown is chosen at once.
 
 use crate::catalog_page::Kind;
@@ -37,9 +37,8 @@ use crate::match_rules::{
     truthy_text,
 };
 use crate::provider_json::{entries, quoted};
-use crate::time::sequelize_date;
 use crate::title_clean::exact;
-use crate::title_store::{Merges, Title, choose_shown, store_by_hand};
+use crate::title_store::{Merges, Title, choose_shown, store_by_hand, store_pinned};
 use crate::tmdb_http::Said;
 use crate::tmdb_meta::{self, Resolved, UNCATEGORIZED_GENRE};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, params};
@@ -435,8 +434,8 @@ pub(crate) async fn patiently<W: Web, T>(
 pub(crate) enum By {
     /// A pass: the title stays free.
     Pass,
-    /// A pass that is certain: no other matches it again.
-    PassPinned(i64),
+    /// A pass that is certain: pinned to its match, so that no other matches it again.
+    PassPinned,
     /// The admin: pinned to this id, or free again.
     Admin(Option<i64>),
 }
@@ -463,17 +462,7 @@ pub(crate) async fn put<W: Web>(
         }
         let pin = match by {
             By::Pass => None,
-            By::PassPinned(id) => {
-                let now = sequelize_date(x.web.now_ms());
-                x.with_db(|c| {
-                    c.execute(
-                        "UPDATE content_meta SET tmdbIdLocked = ?2, updatedAt = ?3
-                         WHERE id = ?1 AND tmdbId = ?2 AND IFNULL(tmdbIdLocked, 0) = 0",
-                        params![row.id, id, now],
-                    )
-                })?;
-                Some(id)
-            }
+            By::PassPinned => found.and_then(|f| f.tmdb_id),
             By::Admin(pin) => pin,
         };
         let facts = TitleFacts {
@@ -523,16 +512,18 @@ fn store_by<W: Web>(
         category: row.category.as_deref().unwrap_or(""),
         found,
     };
-    let By::Admin(pin) = by else {
+    if by == By::Pass {
         // Looks at the pin once more, in its own transaction.
         return x.store(&title);
-    };
+    }
     let now = x.web.now_ms();
     x.with_db(|c| {
         let merges = Merges::read(c)?;
-        store_by_hand(c, x.rules, &merges, &title, pin, now)
-    })?;
-    Ok(true)
+        match by {
+            By::Admin(pin) => store_by_hand(c, x.rules, &merges, &title, pin, now).map(|()| true),
+            By::Pass | By::PassPinned => store_pinned(c, x.rules, &merges, &title, now),
+        }
+    })
 }
 
 /// title_store.rs choose_shown, waiting its turn.
@@ -781,7 +772,7 @@ enum Outcome {
 struct Turn<'a> {
     titles: &'a [Row],
     limit: usize,
-    /// The last title looked at.
+    /// The last title before those that wait for an answer.
     reached: String,
     done: Summary,
 }
@@ -817,7 +808,10 @@ impl Turn<'_> {
                 self.done.matched += 1;
             }
         }
-        self.reached = id.to_string();
+        // One without an answer, and what follows it, is looked at again: until TMDB answers for another.
+        if !pass.is_open {
+            self.reached = id.to_string();
+        }
         self.done.is_stopped = pass.asks.is_stopped();
         !self.done.is_stopped
     }
@@ -829,6 +823,10 @@ impl Turn<'_> {
         pass: &Pass,
     ) -> Result<Summary, Trouble> {
         (self.done.odd, self.done.failed) = (pass.odd, pass.failed);
+        // Too few to have ended the run, but TMDB may be away all the same.
+        if !self.done.is_stopped && pass.is_open && !answers(x).await {
+            self.done.is_stopped = true;
+        }
         let after = if self.done.is_stopped {
             self.reached.as_str()
         } else if self.titles.len() < self.limit {
@@ -1202,27 +1200,47 @@ mod tests {
         );
         let opened = index.open();
         let before = dump(&db);
-        let web = Stand::new(NOW, &[], Some(away()));
-        let x = Run {
-            imdb: Some(&opened),
-            ..run(&web, &db, &rules)
-        };
-        let done = imdb_verify(&x, 100).await.unwrap();
-        assert!(done.is_stopped && done.matched == 0, "{done:?}");
+        let cursor = || held_cursor(&db);
+        let nothing = json!({ "ask": "/find/tt0000901?external_source=imdb_id", "json": { "movie_results": [] } });
+        let alive = json!({ "ask": "/configuration", "json": {} });
+        let away_or_refused = [away(), json!({ "status": 500 })];
+        // (answers, then, a run's limit) -> (looked at, stopped, the cursor after it)
+        let runs = [
+            // Two answers, then ten without one: it stands at the second, not at the twelfth.
+            (
+                vec![nothing.clone(), nothing],
+                0,
+                100,
+                (many, true, "movie_02"),
+            ),
+            (vec![], 0, 100, (many - 2, true, "movie_02")),
+            // Fewer than ten, and TMDB is away.
+            (vec![], 0, 3, (3, true, "movie_02")),
+            // Refused one by one: these do not hold up the others.
+            (vec![alive], 1, 3, (3, false, "movie_05")),
+        ];
+        for (answers, then, limit, (looked, is_stopped, after)) in runs {
+            let web = Stand::new(NOW, &answers, Some(away_or_refused[then].clone()));
+            let x = Run {
+                imdb: Some(&opened),
+                ..run(&web, &db, &rules)
+            };
+            let done = imdb_verify(&x, limit).await.unwrap();
+            assert_eq!((done.looked, done.is_stopped), (looked, is_stopped));
+            assert_eq!(done.matched, 0);
+            assert_eq!(
+                cursor(),
+                format!("{{\"builtAt\":77,\"after\":\"{after}\"}}")
+            );
+        }
         let after = dump(&db);
         assert_eq!(after["content_meta"], before["content_meta"]);
         assert_eq!(after["xtream_cache"], before["xtream_cache"]);
-        let cursor = x.with_db(|c| get_config(c, VERIFY_CURSOR)).unwrap();
-        let want = format!("{{\"builtAt\":77,\"after\":\"movie_{NO_ANSWER_LIMIT}\"}}");
-        assert_eq!(cursor.unwrap(), want);
-        // The next run begins after it.
-        let web = Stand::new(NOW, &[], Some(away()));
-        let x = Run {
-            imdb: Some(&opened),
-            ..run(&web, &db, &rules)
-        };
-        let done = imdb_verify(&x, 100).await.unwrap();
-        assert_eq!((done.looked, done.is_stopped), (5, false));
+    }
+
+    fn held_cursor(db: &Mutex<Connection>) -> String {
+        let c = db.lock().unwrap();
+        get_config(&c, VERIFY_CURSOR).unwrap().unwrap()
     }
 
     #[test]
