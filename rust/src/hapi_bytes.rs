@@ -509,7 +509,8 @@ pub fn told(
         left,
         then: Some(Box::new(then)),
     };
-    if left == Some(0) {
+    // hyper does not ask a body that has nothing.
+    if left == Some(0) || body.body.is_end_stream() {
         body.end(End::Whole);
     }
     Response::from_parts(parts, body.boxed_unsync())

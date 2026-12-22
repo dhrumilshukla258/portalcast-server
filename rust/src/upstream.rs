@@ -235,8 +235,13 @@ impl Resolver {
         }
     }
 
-    /// Every address of a host.
+    /// Every address of a host. A name without one is not asked for again for a while.
     pub async fn addresses_of(&self, host: &str) -> Found {
+        self.find(host, true).await
+    }
+
+    /// `keeps_failures`: a stream's next try must not fail for a name server that is back.
+    async fn find(&self, host: &str, keeps_failures: bool) -> Found {
         let name = host_key(host);
         if let Some(address) = crate::private_address::parse(&name) {
             return Ok(Arc::from([address]));
@@ -266,8 +271,8 @@ impl Resolver {
             .get_or_init(|| self.look_up(name.clone()))
             .await
             .clone();
-        if found == Err(Failed::Busy) {
-            // It was never asked for.
+        // Busy: it was never asked for.
+        if found == Err(Failed::Busy) || (found.is_err() && !keeps_failures) {
             let mut answers = locked(&self.answers);
             if answers
                 .get(&name)
@@ -309,7 +314,8 @@ impl Resolver {
     /// The addresses a request to `url` may connect to; `Failed::Refused` when there are none.
     pub async fn allowed(&self, url: &Url, reach: Reach, facts: &Facts) -> Found {
         let (_, host, port) = place_of(url)?;
-        let found = self.addresses_of(&host).await?;
+        let is_relay = matches!(reach, Reach::Relay { .. });
+        let found = self.find(&host, !is_relay).await?;
         let home_network = match reach {
             Reach::Trusted => return Ok(found),
             Reach::Public => return only(&found, |a| !is_not_public(a)),
@@ -323,7 +329,7 @@ impl Resolver {
             return Ok(found);
         }
         let own = match &facts.provider {
-            Some(provider) => self.addresses_of(&provider.host).await.ok(),
+            Some(provider) => self.find(&provider.host, false).await.ok(),
             None => None,
         };
         let own = own.as_deref().unwrap_or_default();
@@ -535,7 +541,8 @@ impl Upstream {
         let again = ask.body.is_none() && matches!(ask.method, Method::GET | Method::HEAD);
         let head = Head::of(&ask)?;
         let mut request = head.request(ask.body.unwrap_or_else(body::empty));
-        while let Some(kept) = self.take_idle(&key, reach, allowed.as_deref()) {
+        // One kept connection at most: when it is dead, those kept beside it probably are too.
+        if let Some(kept) = self.take_idle(&key, reach, allowed.as_deref()) {
             match exchange(kept, request, first_byte).await {
                 Ok((response, connection)) => {
                     return Ok(self.got(response, connection, key, turn));
@@ -708,13 +715,7 @@ impl Upstream {
         let tls = tokio_rustls::TlsConnector::from(config)
             .connect(name, tcp)
             .await
-            .map_err(|e| {
-                let inner = e.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>());
-                Failed::Tls(match inner {
-                    Some(rustls::Error::InvalidCertificate(_)) => "certificate",
-                    _ => "handshake",
-                })
-            })?;
+            .map_err(|e| handshake_failed(&e))?;
         self.start(tls, peer).await
     }
 
@@ -737,6 +738,18 @@ impl Upstream {
             peer,
             _task: Running(task.abort_handle()),
         })
+    }
+}
+
+/// Why there is no TLS connection: only what rustls itself refuses is about TLS. A reset or an early
+/// end is a network's, or a busy provider's.
+fn handshake_failed(error: &std::io::Error) -> Failed {
+    let inner = error.get_ref();
+    match inner.and_then(|e| e.downcast_ref::<rustls::Error>()) {
+        Some(rustls::Error::InvalidCertificate(_)) => Failed::Tls("certificate"),
+        Some(_) => Failed::Tls("handshake"),
+        None if error.kind() == std::io::ErrorKind::UnexpectedEof => Failed::Closed,
+        None => Failed::Connect(error.kind().to_string()),
     }
 }
 
@@ -1053,6 +1066,60 @@ pub(crate) mod tests {
         assert_eq!(asked.len(), LOOKUPS + 1);
     }
 
+    /// A name server that is away for a moment: a stream's next try asks it again.
+    #[tokio::test]
+    async fn a_failed_lookup_is_not_kept_for_streams() {
+        let asked = Arc::new(Mutex::new(0));
+        let noted = asked.clone();
+        let resolver = Resolver::with(Arc::new(move |_| {
+            let mut asked = locked(&noted);
+            *asked += 1;
+            if *asked < 3 {
+                return Err(std::io::Error::other("away"));
+            }
+            Ok(vec!["203.0.113.10".parse().unwrap()])
+        }));
+        let url = Url::parse("http://cdn.invalid/a").unwrap();
+        let facts = Facts::default();
+        let relay = Reach::Relay {
+            home_network: false,
+        };
+        for wanted in [false, false, true, true] {
+            let found = resolver.allowed(&url, relay, &facts).await;
+            assert_eq!(found.is_ok(), wanted);
+        }
+        // An address found is kept.
+        assert_eq!(*locked(&asked), 3);
+    }
+
+    #[test]
+    fn only_what_tls_refuses_is_a_tls_failure() {
+        use std::io::{Error, ErrorKind};
+        let refused = rustls::Error::HandshakeNotComplete;
+        let certificate =
+            rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer);
+        for (error, wanted) in [
+            (
+                Error::new(ErrorKind::InvalidData, refused),
+                Failed::Tls("handshake"),
+            ),
+            (
+                Error::new(ErrorKind::InvalidData, certificate),
+                Failed::Tls("certificate"),
+            ),
+            (
+                Error::new(ErrorKind::UnexpectedEof, "tls handshake eof"),
+                Failed::Closed,
+            ),
+            (
+                Error::from(ErrorKind::ConnectionReset),
+                Failed::Connect(ErrorKind::ConnectionReset.to_string()),
+            ),
+        ] {
+            assert_eq!(handshake_failed(&error), wanted);
+        }
+    }
+
     #[test]
     fn a_proxy_or_other_certificates_leave_the_install_to_node() {
         let with = |name: &'static str, value: &'static str| {
@@ -1179,6 +1246,50 @@ pub(crate) mod tests {
             ends.recv().await.unwrap();
         }
         assert_eq!(*locked(&count), 3);
+    }
+
+    /// Every connection answers once and closes at its second request: of two kept ones only one is
+    /// tried, then a new one.
+    #[tokio::test]
+    async fn one_dead_connection_is_enough() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let noted = requests.clone();
+        tokio::spawn(async move {
+            for connection in 1.. {
+                let (mut tcp, _) = listener.accept().await.unwrap();
+                let noted = noted.clone();
+                tokio::spawn(async move {
+                    for request in 1..=2 {
+                        let mut got = Vec::new();
+                        while !got.ends_with(b"\r\n\r\n") {
+                            match tcp.read_buf(&mut got).await {
+                                Ok(1..) => {}
+                                _ => return,
+                            }
+                        }
+                        locked(&noted).push(connection);
+                        if request == 1 {
+                            tcp.write_all(FIVE).await.unwrap();
+                        }
+                    }
+                });
+            }
+        });
+        let upstream = client(port, Limits::IMAGES);
+        let url = Url::parse("http://cdn.invalid/a").unwrap();
+        let facts = Facts::default();
+        let ask = || get(&url, Reach::Public);
+        let first = upstream.open(ask(), &facts).await.unwrap();
+        let second = upstream.open(ask(), &facts).await.unwrap();
+        for got in [first, second] {
+            assert_eq!(got.body.collect().await.unwrap().to_bytes(), "hello");
+        }
+        let third = upstream.open(ask(), &facts).await.unwrap();
+        assert_eq!(third.body.collect().await.unwrap().to_bytes(), "hello");
+        let requests = locked(&requests).clone();
+        assert_eq!(requests, [1, 2, 2, 3]);
     }
 
     #[tokio::test]

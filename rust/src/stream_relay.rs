@@ -62,7 +62,7 @@ const ODD_FOR: Duration = Duration::from_secs(600);
 const ODD_MAX: usize = 256;
 
 pub(crate) const PLAYER: &str = "VLC/3.0.16 LibVLC/3.0.16";
-/// What axios offers.
+/// What axios offers (for playlists; bytes are asked for as they are).
 pub(crate) const CODINGS: &str = "gzip, compress, deflate, br";
 
 /// The provider's headers an app gets.
@@ -141,9 +141,16 @@ pub struct Relays {
     direct: bool,
     /// Playlists are rewritten here too (else only bytes are relayed).
     playlists: bool,
-    odd: Mutex<HashMap<String, Instant>>,
+    odd: Mutex<HashMap<String, Odd>>,
     /// The first wait before a retry.
     pub(crate) pace: Duration,
+}
+
+/// A host that gave, for one kind of file, what Node reads better.
+struct Odd {
+    since: Instant,
+    /// Else it takes a second time: one answer that is not HTTP may be an accident.
+    is_sure: bool,
 }
 
 /// Whether a request is for one of the two routes; `answer` may still leave it.
@@ -384,13 +391,10 @@ impl Relays {
         {
             headers.insert(header::RANGE, range.clone());
         }
-        // A key is 16 bytes used as they are.
-        let codings = if part == Some(Part::Key) {
-            "identity"
-        } else {
-            CODINGS
-        };
-        headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(codings));
+        // Not as Node, which offers what axios unpacks (but for a key): packed bytes would have to be
+        // asked for again there, and some links work once.
+        let as_they_are = HeaderValue::from_static("identity");
+        headers.insert(header::ACCEPT_ENCODING, as_they_are);
         // A key or an init segment belongs to a stream that is seen by its own parts.
         if part.is_none() {
             let resource = folder_of(&play.url);
@@ -412,7 +416,9 @@ impl Relays {
         };
         let status = got.status;
         let has_body = !matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED);
-        let odd = if has_body && is_packed(&got.headers) {
+        let is_error = status.as_u16() >= 400;
+        let is_packed = has_body && is_packed(&got.headers);
+        let odd = if is_packed && !is_error {
             Some("encoding")
         } else if got.headers.contains_key(header::TRANSFER_ENCODING)
             && got.headers.contains_key(header::CONTENT_LENGTH)
@@ -428,15 +434,27 @@ impl Relays {
             }
             return Err(why);
         }
+        self.reads_well(&play.url);
+        let mut headers = kept(&got.headers, part);
+        let payload = if is_packed {
+            // An error page no player shows: without it, rather than ask a provider that refuses again.
+            for name in [header::CONTENT_ENCODING, header::CONTENT_LENGTH] {
+                headers.remove(name);
+            }
+            drop(got.body);
+            Payload::Stream(crate::body::empty())
+        } else {
+            Payload::Stream(got.body.boxed_unsync())
+        };
         let made = Made {
             status,
             fixed: true,
-            headers: kept(&got.headers, part),
-            payload: Payload::Stream(got.body.boxed_unsync()),
+            headers,
+            payload,
         };
         let response = hapi_bytes::send(&ctx.request, ctx.stamp, made).await?;
         // Before the body: that it plays, or fails, is known by now.
-        if status.as_u16() >= 400 {
+        if is_error {
             let error = format!("Upstream returned HTTP {}", status.as_u16());
             let status = Some(status.as_u16());
             let asked = Some(&*entry.resource);
@@ -504,15 +522,34 @@ impl Relays {
 
     /// Remembers that Node answers better for this, unless it passes by itself.
     pub(crate) fn leave(&self, play: &Play<'_>, why: &'static str) {
+        self.leave_host(&play.url, why);
+    }
+
+    fn leave_host(&self, url: &Url, why: &'static str) {
         if matches!(why, "busy" | "address") {
             return;
         }
         let mut odd = self.odd.lock().unwrap_or_else(PoisonError::into_inner);
         if odd.len() >= ODD_MAX {
-            odd.retain(|_, since| since.elapsed() < ODD_FOR);
+            odd.retain(|_, odd| odd.since.elapsed() < ODD_FOR);
         }
-        if odd.len() < ODD_MAX {
-            odd.insert(Self::kind_of(&play.url), Instant::now());
+        let kind = Self::kind_of(url);
+        let is_second = odd.get(&kind).is_some_and(|o| o.since.elapsed() < ODD_FOR);
+        if odd.len() < ODD_MAX || is_second {
+            let since = Instant::now();
+            let is_sure = why != "http" || is_second;
+            odd.insert(kind, Odd { since, is_sure });
+        }
+    }
+
+    /// An answer that could be read: what went wrong once before was an accident.
+    pub(crate) fn reads_well(&self, url: &Url) {
+        let mut odd = self.odd.lock().unwrap_or_else(PoisonError::into_inner);
+        if !odd.is_empty() {
+            let kind = Self::kind_of(url);
+            if odd.get(&kind).is_some_and(|o| !o.is_sure) {
+                odd.remove(&kind);
+            }
         }
     }
 
@@ -521,7 +558,7 @@ impl Relays {
         !odd.is_empty()
             && odd
                 .get(&Self::kind_of(url))
-                .is_some_and(|since| since.elapsed() < ODD_FOR)
+                .is_some_and(|o| o.is_sure && o.since.elapsed() < ODD_FOR)
     }
 }
 
@@ -999,6 +1036,11 @@ mod tests {
                 {
                     headers.remove("content-length");
                 }
+                // An error page that came packed is not passed on.
+                let is_bare = case["bare"] == true;
+                if is_bare {
+                    wanted.remove("content-encoding");
+                }
                 let stamped = headers.remove("x-iptv").is_some();
                 assert_eq!(headers, wanted, "{name}");
                 assert_eq!(stamped, want["stamped"], "{name}: the stamp");
@@ -1030,8 +1072,12 @@ mod tests {
                     bytes = out;
                 }
                 assert_eq!(whole, want["whole"], "{name}: whole");
-                assert_eq!(bytes.len() as u64, want["length"], "{name}");
-                if let Some(text) = want["text"].as_str() {
+                let length = want["length"].as_u64().unwrap();
+                let length = if is_bare { 0 } else { length };
+                assert_eq!(bytes.len() as u64, length, "{name}");
+                if is_bare {
+                    // Nothing more to compare.
+                } else if let Some(text) = want["text"].as_str() {
                     let got = String::from_utf8(bytes).unwrap();
                     let (got, links) = links_of(&got, &token, &tokens);
                     assert_eq!(got, text, "{name}");
@@ -1050,6 +1096,10 @@ mod tests {
                     .map(|a| {
                         let mut headers = words(&a["headers"]);
                         headers.remove("connection");
+                        // Bytes are asked for as they are.
+                        if headers["accept"] == "*/*" {
+                            headers.insert("accept-encoding".into(), "identity".into());
+                        }
                         (a["asked"].as_str().unwrap().to_string(), headers)
                     })
                     .collect();
@@ -1197,10 +1247,25 @@ mod tests {
     fn a_host_is_left_to_node_for_one_kind_of_file() {
         let relays = Relays::new(Arc::default(), true);
         let url = |text: &str| Url::parse(text).unwrap();
-        let odd = Relays::kind_of(&url("http://cdn.invalid:8080/a/en.vtt?x=1"));
-        relays.odd.lock().unwrap().insert(odd, Instant::now());
+        relays.leave_host(&url("http://cdn.invalid:8080/a/en.vtt?x=1"), "encoding");
         assert!(relays.is_odd(&url("http://cdn.invalid:8080/b/fr.vtt")));
         assert!(!relays.is_odd(&url("http://cdn.invalid:8080/b/1.ts")));
         assert!(!relays.is_odd(&url("http://cdn.invalid/b/fr.vtt")));
+    }
+
+    #[test]
+    fn one_answer_that_is_not_http_changes_nothing() {
+        let relays = Relays::new(Arc::default(), true);
+        let url = Url::parse("http://cdn.invalid/1.ts").unwrap();
+        relays.leave_host(&url, "http");
+        assert!(!relays.is_odd(&url));
+        // One that could be read in between.
+        relays.reads_well(&url);
+        relays.leave_host(&url, "http");
+        assert!(!relays.is_odd(&url));
+        relays.leave_host(&url, "http");
+        assert!(relays.is_odd(&url));
+        relays.reads_well(&url);
+        assert!(relays.is_odd(&url), "for its ten minutes");
     }
 }

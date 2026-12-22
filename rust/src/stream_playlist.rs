@@ -18,7 +18,7 @@
 use crate::body::Body;
 use crate::hapi_bytes::{self, Made, Payload};
 use crate::settings::js_trim;
-use crate::stream_relay::{CODINGS, Lost, PLAYER, Play, Relays, host_of, is_packed};
+use crate::stream_relay::{CODINGS, Lost, PLAYER, Play, Relays, VIDEO, host_of, is_packed};
 use crate::stream_tokens::{Own, Part, network_of};
 use crate::time::now_ms;
 use crate::upstream::{Failed, Got};
@@ -183,8 +183,9 @@ enum Read {
     Node(&'static str),
 }
 
+/// The body, unpacked unless it is an error page, which nobody reads.
 async fn read(got: Got) -> Read {
-    let packed = is_packed(&got.headers);
+    let packed = got.status.is_success() && is_packed(&got.headers);
     let coding = got.headers.get(header::CONTENT_ENCODING).cloned();
     let mut bytes = Vec::new();
     let mut body = got.body;
@@ -242,7 +243,13 @@ pub(crate) async fn answer(
     play.add_referer(&mut headers)?;
     headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(CODINGS));
 
-    match ask(relays, play, Method::HEAD, &headers, ctx.timeout).await {
+    // axios reads 0 as no limit.
+    let limit = if ctx.timeout.is_zero() {
+        VIDEO.first_byte
+    } else {
+        ctx.timeout
+    };
+    match ask(relays, play, Method::HEAD, &headers, limit).await {
         Ok((got, _)) => {
             let kind = got.headers.get(header::CONTENT_TYPE);
             let kind = kind.and_then(|v| v.to_str().ok()).unwrap_or("");
@@ -288,13 +295,14 @@ pub(crate) async fn answer(
             let reason = format!("HTTP {}", status.as_u16());
             return Ok(play.failed(Some(status.as_u16()), "stream has been aborted", &reason));
         }
+        // An error is answered by its status alone.
+        Read::Node(_) if status.as_u16() >= 400 => Vec::new(),
         Read::Node(why) => {
-            if status.is_success() {
-                relays.leave(play, why);
-            }
+            relays.leave(play, why);
             return Err(why);
         }
     };
+    relays.reads_well(&play.url);
     if status.is_redirection() {
         return Err("status");
     }

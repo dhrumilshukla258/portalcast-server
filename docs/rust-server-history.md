@@ -632,3 +632,8 @@ count, latest change and row ids of four tables). Links are made here, one set p
 and used again for 4 hours; Node shared one set between networks. Names sort by a table recorded from
 localeCompare, checked on 10,171 real names. Recorded: 96 whole answers and 13 left to Node
 (gen-channel-list.ts). Rust logs what it holds once an hour (`held`).
+
+Relays, after an independent review: a failed name lookup is forgotten at once, relays look names up
+apart from pictures, an error page is answered here instead of being asked for twice, byte relays ask
+for `identity` (Node offers gzip), one broken handshake no longer hands a host to Node, and
+API_TIMEOUT=0 means no limit as in axios. 188 requests recorded.

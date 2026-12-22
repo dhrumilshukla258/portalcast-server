@@ -18,6 +18,8 @@
 //
 // `left`: Rust leaves the request to Node. `identity`: Node compresses the relayed bytes for this
 // app; Rust never does, and answers as Node answers the same app without gzip (recorded).
+// `bare`: an error page the provider packed; Node unpacks it, Rust answers without it.
+// Byte streams: Node offers codings to the provider, Rust asks for `identity` (as both do for keys).
 // Waiting before a retry (streaming/httpClient.ts) is cut to nothing, the times are recorded.
 // Run: npx tsx rust/tests/cases/gen-stream-relay.ts
 import crypto from "crypto";
@@ -66,7 +68,7 @@ interface Meta { kind?: string; label?: string; category?: string; itemType?: st
 interface Case {
   name: string; method?: string; path?: string; more?: string; headers?: Record<string, string>;
   resource: string; referer?: string; meta?: Meta; how?: "foreign" | "ended" | "unknown" | "none" | "twice";
-  pages?: Record<string, Page>; left?: boolean; identity?: boolean;
+  pages?: Record<string, Page>; left?: boolean; identity?: boolean; bare?: boolean;
   /** The app leaves after this many bytes. */
   leaves?: number;
   /** Played before (one request first, not recorded). */
@@ -156,6 +158,8 @@ const streams: Case[] = [
   { name: "type text/vtt, gzip accepted, no length", resource: SEG, headers: GZ, pages: { [seg]: { headers: H(["Content-Type", "text/vtt"]), n: 1500, frame: "chunked" } }, identity: true },
   { name: "video/mp2t, gzip accepted", resource: SEG, headers: GZ, pages: { [seg]: { headers: H(TS), n: 1500 } } },
   { name: "packed by the provider", resource: SEG, pages: { [seg]: { headers: H(["Content-Type", "text/vtt"], ["Content-Encoding", "gzip"]), b64: zlib.gzipSync("WEBVTT\n\n").toString("base64"), frame: "chunked" } }, left: true },
+  { name: "an error page packed by the provider", resource: SEG, bare: true, pages: { [seg]: { status: 403, headers: H(["Content-Type", "text/html"], ["Content-Encoding", "gzip"]), b64: zlib.gzipSync("<h1>no</h1>").toString("base64"), frame: "chunked" } } },
+  { name: "an error page packed with br", resource: SEG, bare: true, pages: { [seg]: { status: 503, headers: H(["Content-Type", "text/html"], ["Content-Encoding", "br"]), b64: zlib.brotliCompressSync("<h1>no</h1>").toString("base64"), frame: "chunked" } } },
   { name: "encoding identity", resource: SEG, pages: { [seg]: { headers: H(TS, ["Content-Encoding", "identity"]), n: 300 } } },
 
   // Statuses.
@@ -270,6 +274,7 @@ const playlists: Case[] = [
   { name: "packed with gzip", resource: M, pages: { [m]: { headers: H(HLS, ["Content-Encoding", "gzip"]), b64: zlib.gzipSync(VOD).toString("base64") } } },
   { name: "packed with deflate", resource: M, pages: { [m]: { headers: H(HLS, ["Content-Encoding", "deflate"]), b64: zlib.deflateSync(VOD).toString("base64") } } },
   { name: "packed with br", resource: M, pages: { [m]: { headers: H(HLS, ["Content-Encoding", "br"]), b64: zlib.brotliCompressSync(VOD).toString("base64") } }, left: true },
+  { name: "an error page packed with br", resource: M, pages: { [m]: { status: 403, headers: H(["Content-Type", "text/html"], ["Content-Encoding", "br"]), b64: zlib.brotliCompressSync("<h1>no</h1>").toString("base64") } } },
   { name: "in chunks", resource: M, pages: { [m]: list(VOD, { frame: "chunked" }) } },
   { name: "HEAD says video", resource: "http://cdn.invalid/play/7", pages: { "cdn.invalid/play/7": { headers: H(["Content-Type", "video/mp4"]), n: 3000 } } },
   { name: "HEAD says video, a range", resource: "http://cdn.invalid/play/7", headers: range("bytes=0-99"), pages: { "cdn.invalid/play/7": { headers: H(MP4), n: 3000, when: { "bytes=0-99": part(0, 99, 3000) } } } },
