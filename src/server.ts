@@ -82,7 +82,7 @@ import { overviewRoutes } from "./routes/admin/overview";
 import { migrateToProfiles, loadActiveProfileFromDB, encryptStoredCredentials } from "./config/server";
 import { warmVodCache, warmSeriesCache, warmSeriesInfoCache, cleanupGenres } from "./services/xtreamCache";
 import { enrichContentMeta, sweepStaleContent, recleanForWords, imdbRetryUnmatched, imdbCorrectMatches } from "./content/metaEnrichment";
-import { buildImdbIndex, imdbIndexReady, closeImdbReader } from "./content/imdbIndex";
+import { buildImdbIndex, imdbIndexMadeAt, imdbIndexReady, closeImdbReader } from "./content/imdbIndex";
 import { fetchAndCacheEpg } from "./content/epg";
 import { epgGuideStamp } from "./content/epgServe";
 import { EpgCache } from "./models/EpgCache";
@@ -158,7 +158,7 @@ const init = async () => {
   // missing at start-up); titles TMDB never matched are tried against it a few hundred at a time.
   // With the front door building it (rust/src/imdb_build.rs, job in rust/src/jobs.rs) Node registers neither the job nor its triggers.
   if (!imdbFromRust) registerJob({
-    name: "imdb-titles", label: "Download IMDb titles and build the match index (when IMDb matching is on)", everyMs: 7 * 24 * 60 * 60 * 1000,
+    name: "imdb-titles", label: "Download IMDb titles and build the match index (when IMDb matching is on)", everyMs: 7 * 24 * 60 * 60 * 1000, lastMade: imdbIndexMadeAt,
     run: async () => {
       if (!setting<boolean>("imdbMatching")) return "IMDb matching is off";
       const built = await buildImdbIndex();

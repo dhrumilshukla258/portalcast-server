@@ -203,7 +203,9 @@ function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const prev = rowQueue.get(key) ?? Promise.resolve();
   const next = prev.catch(() => undefined).then(fn);
   rowQueue.set(key, next);
-  void next.finally(() => { if (rowQueue.get(key) === next) rowQueue.delete(key); });
+  // Whoever called hears of a failure. This promise is another one: an error nobody takes ends the process.
+  const done = () => { if (rowQueue.get(key) === next) rowQueue.delete(key); };
+  next.then(done, done);
   return next;
 }
 

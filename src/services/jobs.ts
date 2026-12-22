@@ -21,6 +21,8 @@ export interface JobDef {
   dailyAtHour?: number;
   /** ...or every N milliseconds. */
   everyMs?: number;
+  /** When its result was last made, also before this start (ms): `everyMs` counts from there. null: never. */
+  lastMade?: () => number | null;
   /** Returns a one-line summary of what it did. */
   run: () => Promise<string | void>;
 }
@@ -37,6 +39,8 @@ interface JobState {
 }
 
 const TICK_MS = 60 * 1000;
+/** A job overdue at the start waits for the start's own work. */
+const AFTER_START_MS = 10 * 60 * 1000;
 const jobs = new Map<string, JobState>();
 const queue: string[] = [];
 let busy = false;
@@ -51,11 +55,18 @@ function nextDueFor(def: JobDef, from: number): number {
   return d.getTime();
 }
 
+/** The first time after a start. A server restarted more often than a job runs would else never run it. */
+function firstDueFor(def: JobDef, now: number): number {
+  const due = nextDueFor(def, now);
+  const made = def.lastMade?.() ?? null;
+  return made === null || !def.everyMs ? due : Math.max(now + AFTER_START_MS, Math.min(due, made + def.everyMs));
+}
+
 export function registerJob(def: JobDef): void {
   if (jobs.has(def.name)) throw new Error(`Job "${def.name}" registered twice`);
   jobs.set(def.name, {
     def, running: false, queued: false, lastStart: null, lastEnd: null, lastResult: null, lastError: null,
-    nextDue: nextDueFor(def, Date.now()),
+    nextDue: firstDueFor(def, Date.now()),
   });
 }
 
@@ -102,6 +113,8 @@ async function drain(): Promise<void> {
 function tick(): void {
   const now = Date.now();
   for (const [name, s] of jobs) {
+    // A clock that was ahead and is right now: never later than counted from now.
+    s.nextDue = Math.min(s.nextDue, nextDueFor(s.def, now));
     if (!s.running && !s.queued && s.nextDue <= now) enqueue(name);
   }
   void drain();

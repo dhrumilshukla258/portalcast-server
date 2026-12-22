@@ -42,7 +42,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// A daily copy younger than this is this night's.
 const ONE_NIGHT: Duration = Duration::from_secs(6 * 3600);
@@ -56,6 +56,10 @@ const STALE_MS: u64 = 60_000;
 const HEARD_MS: u64 = 5 * 60_000;
 /// The longest Node holds a turn (the longest job is the 3-hour pre-fill); then it is taken back.
 const LEASE_MS: u64 = 6 * 3_600_000;
+/// After an IMDb index that could not be built: each try downloads about 1.9 GB.
+const IMDB_AGAIN_MS: i64 = 6 * 3_600_000;
+/// A job overdue at the start waits for the start's own work.
+const AFTER_START_MS: i64 = 10 * 60_000;
 
 struct Def {
     name: &'static str,
@@ -183,6 +187,16 @@ impl Core {
         DEFS.iter().position(|d| d.name == name)
     }
 
+    /// Its result was last made at `made`, before this start: the next one is due a period after that. A server
+    /// restarted more often than that would else never make it again (jobs.ts firstDueFor).
+    fn made_before(&mut self, name: &str, made: i64, now: i64) {
+        let Some(i) = self.index(name) else { return };
+        if let Some(period) = DEFS[i].every_ms {
+            let due = self.state[i].next_due.min(made.saturating_add(period));
+            self.state[i].next_due = due.max(now + AFTER_START_MS);
+        }
+    }
+
     /// jobs.ts enqueue: false when it is running or already waiting.
     fn enqueue(&mut self, i: usize) -> bool {
         let s = &mut self.state[i];
@@ -285,7 +299,10 @@ impl Core {
     /// What the worker does now.
     pub fn next(&mut self, now: i64, mono: u64) -> Next {
         self.expire(mono);
-        for i in 0..DEFS.len() {
+        for (i, def) in DEFS.iter().enumerate() {
+            // A clock that was ahead and is right now: never later than counted from now.
+            let latest = def.next_due(&self.zone, now);
+            self.state[i].next_due = self.state[i].next_due.min(latest);
             if self.state[i].next_due <= now {
                 self.enqueue(i);
             }
@@ -430,8 +447,16 @@ impl Jobs {
 
     pub fn with_zone(env: Env, zone: Zone) -> Arc<Jobs> {
         let now = crate::time::now_ms() as i64;
+        let mut core = Core::new(zone, now);
+        let index = env.database.with_file_name("imdb.db");
+        let built = std::fs::metadata(index).and_then(|about| about.modified());
+        let built = built.ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+        if let Some(built) = built {
+            let made = i64::try_from(built.as_millis()).unwrap_or(i64::MAX);
+            core.made_before("imdb-titles", made, now);
+        }
         Arc::new(Jobs {
-            core: Mutex::new(Core::new(zone, now)),
+            core: Mutex::new(core),
             wake: Condvar::new(),
             changed: tokio::sync::Notify::new(),
             env,
@@ -561,7 +586,8 @@ impl Jobs {
     }
 
     /// server.ts "turned on, or missing 10 minutes after the start": on, and no index: builds one at once (a
-    /// job already running or waiting is left alone). Called after every settings reload.
+    /// job already running or waiting is left alone, and one that failed is tried again after `IMDB_AGAIN_MS`). Called
+    /// after every settings reload, so every 30 s.
     pub fn imdb_wanted(&self) {
         let dir = self
             .env
@@ -569,7 +595,17 @@ impl Jobs {
             .parent()
             .unwrap_or(std::path::Path::new("."));
         if self.env.imdb_here && (self.env.plan)().imdb_matching && !dir.join("imdb.db").exists() {
-            self.core().run_now("imdb-titles");
+            let now = crate::time::now_ms() as i64;
+            let mut core = self.core();
+            let state = core.index("imdb-titles").map(|i| &core.state[i]);
+            let failed_at = state
+                .filter(|state| state.last_error.is_some())
+                .and_then(|state| state.last_end);
+            if failed_at.is_some_and(|at| (0..IMDB_AGAIN_MS).contains(&(now - at))) {
+                return;
+            }
+            core.run_now("imdb-titles");
+            drop(core);
             self.poke();
         }
     }
@@ -1073,6 +1109,75 @@ mod tests {
         assert_eq!(core.next(T + 60_000, 0), Next::Run(index));
         core.finish(index, T + 3 * 60_000, Outcome::Done("7 titles".into()));
         assert_eq!(due(&core, "imdb-titles"), "2025-12-29T10:03:00.000Z");
+    }
+
+    #[test]
+    fn a_clock_that_was_ahead_at_the_start_puts_no_job_off() {
+        let mut core = core_at(Zone::utc(), at(400, 10, 0));
+        assert_eq!(
+            core.next(at(0, 3, 30), 0),
+            Next::Sleep(Duration::from_secs(1800))
+        );
+        assert_eq!(due(&core, "backup"), "2025-12-22T04:00:00.000Z");
+        assert_eq!(due(&core, "imdb-titles"), "2025-12-29T03:30:00.000Z");
+        assert_eq!(core.next(at(0, 4, 0), 0), Next::Run(0));
+    }
+
+    /// With IMDb matching on, and a build that fails.
+    fn with_failing_imdb(dir: &std::path::Path) -> Arc<Jobs> {
+        let env = Env {
+            database: dir.join("database.db"),
+            plan: Box::new(|| Plan {
+                imdb_matching: true,
+                ..Plan::default()
+            }),
+            fetch: Box::new(|_| crate::poster_prefill::Fetched::Nothing),
+            repair: Box::new(|_| Err("none".into())),
+            imdb: Box::new(|_| Err("no space left".into())),
+            imdb_here: true,
+        };
+        Jobs::with_zone(env, Zone::utc())
+    }
+
+    #[test]
+    fn an_index_that_could_not_be_built_is_not_tried_again_at_once() {
+        let dir = crate::db::test_folder().join(format!("pc-jobs-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let jobs = with_failing_imdb(&dir);
+        let i = DEFS.iter().position(|d| d.name == "imdb-titles").unwrap();
+        jobs.imdb_wanted();
+        assert!(jobs.core().state[i].queued);
+        let now = crate::time::now_ms() as i64;
+        assert_eq!(jobs.core().next(now, 0), Next::Run(i));
+        jobs.core()
+            .finish(i, now, Outcome::Failed("no space left".into()));
+        jobs.imdb_wanted();
+        assert!(!jobs.core().state[i].queued, "it has just failed");
+        jobs.core().state[i].last_end = Some(now - IMDB_AGAIN_MS);
+        jobs.imdb_wanted();
+        assert!(jobs.core().state[i].queued, "six hours later");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_week_is_counted_from_the_index_and_not_from_the_start() {
+        let dir = crate::db::test_folder().join(format!("pc-jobs-week-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = std::fs::File::create(dir.join("imdb.db")).unwrap();
+        let i = DEFS.iter().position(|d| d.name == "imdb-titles").unwrap();
+        // (days old, hours until it is due)
+        for (days, hours) in [(6, 24), (30, 0)] {
+            let age = Duration::from_secs(days * 24 * 3600);
+            file.set_modified(std::time::SystemTime::now() - age)
+                .unwrap();
+            let now = crate::time::now_ms() as i64;
+            let left = with_failing_imdb(&dir).core().state[i].next_due - now;
+            let about = (hours * HOUR_MS).max(AFTER_START_MS);
+            assert!((left - about).abs() < 60_000, "{days} days old: {left} ms");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

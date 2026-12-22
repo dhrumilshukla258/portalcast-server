@@ -926,3 +926,9 @@ hour. Making the active profile active again keeps it active, and a profile that
 before (`test/switch-profile.test.ts`).
 The web app with it (portalcast-webui 6522bdd, kiln job 2486; its 74 screens and 6 stories in job 2438): a film starts on devices set to less
 motion, Continue Watching on LG and Samsung starts with the title watched last, Home's picture has its text at the left.
+
+Before it went live the release also got what a read through the server's life over days found (2026-12-22): a progress save that fails (a busy
+database, a full disk) is told to the app and no longer ends the process (`viewers.ts`); a clock that was ahead at the start puts no
+nightly job off; an IMDb index that could not be built is tried again after six hours, not every 30 seconds, and its week counts
+from the index; an answer about a series without episodes takes away none that are stored; a long word list no longer keeps the
+answer stamp from the front door.

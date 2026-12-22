@@ -764,10 +764,18 @@ export async function fetchSeriesInfo(seriesId: number): Promise<any> {
     })),
   };
 
+  // An answer without anything in it says nothing about the series, and one without episodes takes none away
+  // (as rust/src/list_warm.rs series_info).
+  if (totalEpInfo === 0 && (allItems.length === 0 || hasEpisodes(await xtreamCache.get<any>(cacheKey)))) {
+    logger.warn(`[XtreamSeriesInfo] ${cacheKey}: no episodes in the answer, not stored`);
+    return result;
+  }
   await xtreamCache.set(cacheKey, result);
   logger.info(`[XtreamSeriesInfo] Warmed ${cacheKey}: ${totalEpInfo} episodes indexed`);
   return result;
 }
+
+const hasEpisodes = (info: any): boolean => Object.values(info?.episodes || {}).some((eps: any) => eps?.length > 0);
 
 async function warmSeriesInfoCacheNow(): Promise<void> {
   const genres = await readGenres("series");
@@ -788,8 +796,7 @@ async function warmSeriesInfoCacheNow(): Promise<void> {
       if (existing) {
         try {
           const data = JSON.parse(await decodeCacheValue(existing.value));
-          const hasEpisodes = Object.values(data?.episodes || {}).some((eps: any) => eps?.length > 0);
-          const hasContent = (data?.seasons?.length > 0) && hasEpisodes;
+          const hasContent = (data?.seasons?.length > 0) && hasEpisodes(data);
           if (hasContent) continue;
         } catch { continue; }
       }

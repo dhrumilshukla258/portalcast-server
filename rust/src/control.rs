@@ -43,6 +43,9 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 
 const MAX_BODY: usize = 64 * 1024;
+/// The answer stamp: a profile's title words alone can be over 100 KB (src/content/titleWords.ts MAX_PER_LIST), and one
+/// refused would leave every answer here with what was so before.
+const MAX_STAMP: usize = 2 * 1024 * 1024;
 /// The online lists of Home (every country's Netflix Top 10 and TMDB lists).
 const MAX_ONLINE: usize = 8 * 1024 * 1024;
 /// Every league's games (sports.rs).
@@ -207,7 +210,7 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
             response
         }
         (Method::POST, "/answers/stamp") => {
-            let Some(stamp) = read_json(request)
+            let Some(stamp) = read_json_up_to(request, MAX_STAMP)
                 .await
                 .as_ref()
                 .and_then(crate::api::Stamp::from_json)
