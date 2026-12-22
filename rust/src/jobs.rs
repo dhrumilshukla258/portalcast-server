@@ -933,7 +933,8 @@ mod tests {
             core.next(at(1, 1, 59), 0),
             Next::Sleep(Duration::from_secs(60))
         );
-        assert_eq!(core.next(at(1, 2, 0), 0), Next::Run(3));
+        let first = DEFS.iter().position(|def| def.name == "poster-prefill");
+        assert_eq!(core.next(at(1, 2, 0), 0), Next::Run(first.unwrap()));
     }
 
     #[test]

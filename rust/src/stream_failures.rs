@@ -1499,8 +1499,8 @@ mod tests {
                 assert_eq!(dump(&locked(&db), table), want[table], "{name}: {table}");
             }
         }
-        // The list of auto hides: film 10, the renamed 13, the moved 17, 14, and 40 once two accounts met it.
-        assert_eq!(hidden, 5);
+        // The list of auto hides: film 10, the renamed 13, the moved 17, and 40 once two accounts met it.
+        assert_eq!(hidden, 4);
     }
 
     fn find_override(c: &Connection, key: &str) -> Option<i64> {

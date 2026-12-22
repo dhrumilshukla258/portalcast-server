@@ -194,7 +194,12 @@ fn cut_addresses(text: &str) -> Cow<'_, str> {
             from = begin + login.end();
             tail = from;
         }
-        let end = tail + rules.tail.find(&text[tail..]).map_or(0, |tail| tail.end());
+        // "http://…&" is what is left of an encoded address (`encoded`): what follows is not part of it.
+        let end = if tail == begin && text[tail..].starts_with("…&") {
+            tail + '…'.len_utf8()
+        } else {
+            tail + rules.tail.find(&text[tail..]).map_or(0, |tail| tail.end())
+        };
         out.push_str(&text[at..start.start()]);
         out.push_str(&shortened(start.as_str(), &text[from..end]));
         at = end;
