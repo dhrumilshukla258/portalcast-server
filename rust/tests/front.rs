@@ -1380,9 +1380,10 @@ fn a_tv_gets_its_pairing_code_here() {
     assert_eq!(json_body(&gone)["removed"], true, "{gone}");
     let bad = signed("PUT", "/api/user/list/nothing");
     assert!(bad.contains("x-from: fake-node"), "{bad}");
-    // Home needs the online lists, which this Node never sent.
+    // Home: its online lists are asked for here; without a TMDB key there are none, and the rest stands.
     let home = signed("GET", "/api/v2/home");
-    assert!(home.contains("x-from: fake-node"), "{home}");
+    assert!(!home.contains("x-from: fake-node"), "{home}");
+    assert!(json_body(&home)["rows"].is_array(), "{home}");
     // Watch progress: Node's while its stamp has no parts, then written here, and the answer
     // already carries the viewer's new Home version.
     let save = || {

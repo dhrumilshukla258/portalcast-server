@@ -72,7 +72,7 @@ function isAboutAFailure(line) {
   const text = line.replace(/\x1b\[[0-9;]*m/g, "");
   if (text.startsWith("{")) {
     const event = JSON.parse(text);
-    return /_(failed|unavailable|unreadable|unusable|left_to_node|not_told)$/.test(event.event ?? "") || "error" in event;
+    return /_(failed|unavailable|unreadable|unusable|left_to_node|not_told)$/.test(event.event ?? "") || event.error != null;
   }
   return /\b(ERROR|FATAL)\b|^\s+at |UnhandledPromiseRejection|panicked/.test(text);
 }
