@@ -36,7 +36,9 @@
 //! (`js_number`). A line with too few columns is read as Node reads it (`indexOf` and `slice` with -1).
 //! Different from Node on purpose: a line whose first two bytes are not ASCII has its id read from byte 2
 //! (Node: UTF-16 unit 2; no real id starts so); a rated id that is not a whole number below 2^32 is
-//! skipped (Node: wrapped); a title number that is not whole fails the build (Node: its insert fails).
+//! skipped (Node: wrapped); a title number that is not whole fails the build (Node: its insert fails); a credit whose
+//! person is not "nm" + digits ("nmx", empty) is left out (Node reads it as person 0 and gives it person 0's
+//! name, if anyone has that; real files have no such id, and rust/tests/cases/gen-imdb-build.ts keeps it out).
 
 use crate::imdb_match::{imdb_key, person_hash};
 use crate::match_rules::js_number;

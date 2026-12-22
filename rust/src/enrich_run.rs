@@ -16,7 +16,8 @@
 //! One category's list is in memory at a time.
 //!
 //! Not as Node, on purpose:
-//! - What the rules do not read exactly (`Trouble::Odd`) is skipped and counted, nothing stored.
+//! - What the rules do not read exactly (`Trouble::Odd`) is never stored. A new title with such an answer is
+//!   listed open, and TMDB is asked for it again a day later at the earliest (`odd_key`).
 //! - A success without the fields an answer has (`{"success": false}`, `null`) is no answer. Node takes it
 //!   for "there is none".
 //! - A title with a pinned id is never searched by name, also when its kept answer is of an older shape or
@@ -612,6 +613,23 @@ impl TitleFacts<'_> {
     }
 }
 
+/// Where it is kept, for a day, that TMDB's answer could not be read. Not in the answer's own place: Node
+/// and the titles' pages read that.
+fn odd_key(kept_as: &str) -> String {
+    format!("tmdb_odd:{kept_as}")
+}
+
+/// The title from TMDB: by its pinned id, else through IMDb, else by its name.
+async fn look_up<W: Web>(x: &Run<'_, W>, ask: &TitleFacts<'_>) -> Result<Match, Trouble> {
+    if let Some(id) = ask.pinned.filter(|id| *id != 0) {
+        return by_id(x, ask.kind, id).await;
+    }
+    match via_imdb(x, ask.kind, ask.name, ask.year, ask.people).await? {
+        Some(answer) => Ok(answer),
+        None => by_name(x, ask.kind, ask.name, ask.year).await,
+    }
+}
+
 /// metaEnrichment.ts resolveMeta: what is stored for a title, from the kept answer or else from TMDB,
 /// whose answer is then kept. None: no answer; nothing may be stored but a new title (`store_open`).
 /// `asks`: the pass this belongs to; one that is stopped asks nothing.
@@ -634,12 +652,27 @@ pub async fn resolve<W: Web>(
     if asks.as_ref().is_some_and(|a| a.is_stopped) {
         return Ok(None);
     }
-    let answer = match ask.pinned.filter(|id| *id != 0) {
-        Some(id) => by_id(x, ask.kind, id).await?,
-        None => match via_imdb(x, ask.kind, ask.name, ask.year, ask.people).await? {
-            Some(answer) => answer,
-            None => by_name(x, ask.kind, ask.name, ask.year).await?,
-        },
+    // Nothing was asked for such a name, and nothing would be.
+    if !exact(ask.name) {
+        return Err(Trouble::Odd);
+    }
+    let odd_key = odd_key(ask.kept_as);
+    let now = x.web.now_ms();
+    let odd = x.with_db(|c| list_store::read_at(c, &odd_key, now))?;
+    if odd.is_some_and(|held| !held.stale) {
+        return Err(Trouble::Odd);
+    }
+    let answer = match look_up(x, ask).await {
+        Err(Trouble::Odd) => {
+            if let Some(asks) = asks {
+                asks.answered();
+            }
+            let now = x.web.now_ms();
+            x.with_db(|c| list_store::write(c, &odd_key, "true", now).map(|_| ()))?;
+            x.web.wait(THROTTLE_MS).await;
+            return Err(Trouble::Odd);
+        }
+        answer => answer?,
     };
     if answer == Match::NoAnswer {
         if let Some(asks) = asks {
@@ -668,7 +701,8 @@ pub struct Count {
     pub stored: usize,
     /// Without an answer: asked for in the next pass.
     pub open: usize,
-    /// Left alone (`Trouble::Odd`).
+    /// An answer or a value the rules do not read exactly (`Trouble::Odd`): open too, but for a name that
+    /// cannot be stored.
     pub odd: usize,
     /// Not written, most often because the database was busy.
     pub failed: usize,
@@ -769,7 +803,10 @@ async fn new_title<W: Web>(
         people: Some(&its.people),
         pinned: x.with_db(|c| pin_of(c, &title_id))?,
     };
-    let found = resolve(x, &facts, Some(asks)).await?;
+    let (found, is_odd) = match resolve(x, &facts, Some(asks)).await {
+        Err(Trouble::Odd) => (None, true),
+        found => (found?, false),
+    };
     let is_found = found.is_some();
     let title = Title {
         id: &title_id,
@@ -783,7 +820,11 @@ async fn new_title<W: Web>(
         count.stored += 1;
     } else {
         x.store_open(&title)?;
-        count.open += 1;
+        if is_odd {
+            count.odd += 1;
+        } else {
+            count.open += 1;
+        }
     }
     Ok(())
 }
@@ -901,7 +942,11 @@ pub async fn local_title<W: Web>(
         people: None,
         pinned: t.tmdb_id,
     };
-    let found = resolve(x, &facts, None).await?;
+    let found = match resolve(x, &facts, None).await {
+        // A new one is listed all the same.
+        Err(Trouble::Odd) if stored.is_none() => None,
+        found => found?,
+    };
     if let Some(found) = found {
         x.store(&local_row(t, &found))?;
         return Ok(found.tmdb_id);
@@ -2347,6 +2392,34 @@ mod tests {
             let asked = web.asked();
             assert!(asked.len() == 1 && asked[0].starts_with("tmdb /movie/5?"));
         }
+    }
+
+    #[tokio::test]
+    async fn a_title_with_an_odd_answer_is_listed_and_asked_for_once_a_day() {
+        let rules = Rules::new(None);
+        let conn = database(&json!({
+            "genres": [{ "id": "1_movie_1", "type": "movie", "profileId": 1 }],
+        }));
+        let list = json!({ "vod_streams_1": [{ "stream_id": 5, "name": "Glass Orchard" }] });
+        put_lists(&conn, &list);
+        let db = Mutex::new(conn);
+        // A title that is a list: nothing TMDB sends.
+        let odd = json!({ "json": { "results": [{ "id": 7, "title": ["Glass Orchard"] }] } });
+        for (at, asked) in [(0, 1), (3_600_000, 0), (DAY_MS + THROTTLE_MS, 1)] {
+            let web = Stand::new(NOW + at, &[], Some(odd.clone()));
+            let count = new_titles(&run(&web, &db, &rules)).await;
+            assert_eq!((count.odd, count.stored, count.failed), (1, 0, 0), "{at}");
+            assert_eq!(web.asked().len(), asked, "{at}");
+            let titles = dump(&locked(&db));
+            let row = &titles["content_meta"][0];
+            assert_eq!(row["name"], "Glass Orchard");
+            assert!(!row.contains_key("enrichedAt"), "still open");
+        }
+        let web = Stand::new(NOW, &[], Some(odd));
+        let x = run(&web, &db, &rules);
+        let done = local_title(&x, &local("Copper Moon", None)).await;
+        assert!(matches!(done, Ok(None)), "{done:?}");
+        assert_eq!(dump(&locked(&db))["content_meta"].len(), 2);
     }
 
     #[tokio::test]

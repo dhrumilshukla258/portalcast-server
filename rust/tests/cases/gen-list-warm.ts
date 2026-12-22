@@ -318,7 +318,8 @@ async function main() {
     cache.invalidateSeriesSourceCache();
     for (const { id, type, profileId } of one.genres) await storage.upsertGenre({ id, title: `Group ${id}`, number: 1, alias: `g${id}`, profileId }, type);
     for (const [key, value] of Object.entries(one.lists ?? {})) await cache.xtreamCache.set(key === "portal_series_source" && slot ? `${key}@${slot}` : key, value);
-    const before = await rows();
+    // In the order they were stored, which is the order they are gone through.
+    const before = { ...(await rows()), genres: await q("SELECT * FROM genres ORDER BY rowid") };
     let begun = clock;
     const scoped: any = scopeProvider(inner, slot);
     (serverManager as any).provider = { getMovies: asked(scoped, "getMovies", "movies", () => begun), getSeries: asked(scoped, "getSeries", "series", () => begun) };

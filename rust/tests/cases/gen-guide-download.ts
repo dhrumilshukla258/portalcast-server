@@ -154,10 +154,26 @@ async function main() {
   let counts: Record<string, number> = {};
   let served: Record<string, unknown[]> = {};
   let idle = true;
+  let line: Promise<void> = Promise.resolve();
   const provider: any = {
     localGuide: false,
     isIdle: async () => idle,
     getEPG: async (id: string) => {
+      // The portal's queue asks one at a time (services/portalPace.ts): a question waits for the one before,
+      // and each answer arrives at its own time.
+      const turn = line;
+      let release!: () => void;
+      line = new Promise<void>((r) => { release = r; });
+      await turn;
+      try {
+        return await answer(id);
+      } finally {
+        release();
+      }
+    },
+  };
+  async function answer(id: string): Promise<unknown> {
+    {
       events.push({ ask: id, at: clock - begun });
       const list = answers[id];
       const n = counts[id] = (counts[id] ?? -1) + 1;
@@ -168,8 +184,8 @@ async function main() {
       if (one === "paused") throw Object.assign(new Error("Signing in is paused"), { signInPaused: true });
       if ("failed" in (one as any)) throw Object.assign(new Error("The provider did not answer"), (one as any).failed ? { response: { status: (one as any).failed } } : {});
       return JSON.parse(JSON.stringify((one as any).ok));
-    },
-  };
+    }
+  }
   (serverManager as any).getProvider = () => provider;
 
   async function reset() {

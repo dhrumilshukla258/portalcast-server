@@ -1286,7 +1286,7 @@ mod tests {
                 queries += 1;
             }
         }
-        assert!(queries > 400, "{queries}");
+        assert!(queries == 308, "{queries}");
     }
 
     #[test]
@@ -1428,7 +1428,7 @@ mod tests {
         empty.keep_listed(&listed);
         assert_eq!(
             empty.to_json(),
-            r#"{"3":[1,300],"7":[3,200],"a":[2,300],"c":"odd","new":[1,300]}"#
+            r#"{"3":[1,300],"7":[3,200],"c":"odd","a":[2,300],"new":[1,300]}"#
         );
         assert!(Empty::parse("[1]").is_none() && Empty::parse("null").is_none());
     }

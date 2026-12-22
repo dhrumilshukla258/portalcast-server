@@ -1369,6 +1369,13 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         assert!(crate::schema::prepare(&conn).failures.is_empty());
         fill(&conn, tables);
+        // A recording leaves out what is NULL, and this column has a default.
+        for title in tables["content_meta"].as_array().into_iter().flatten() {
+            if title.get("source").is_none() {
+                let sql = "UPDATE content_meta SET source = NULL WHERE id = ?1";
+                conn.execute(sql, [title["id"].as_str().unwrap()]).unwrap();
+            }
+        }
         conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
         conn
     }
@@ -1554,7 +1561,8 @@ mod tests {
             if let Some(list) = lists.get_mut(key).and_then(Value::as_array_mut) {
                 list.retain(|item| match &item[field] {
                     Value::String(id) => *id != gone.id,
-                    other => other.to_string() != gone.id,
+                    Value::Number(id) => id.to_string() != gone.id,
+                    _ => true,
                 });
             }
         }

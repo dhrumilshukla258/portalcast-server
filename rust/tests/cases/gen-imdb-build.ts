@@ -183,8 +183,10 @@ function cases(): Case[] {
   odd.ratings.push(["tt", "5.0", 3], [tt(100011), "x", "y"], ["ttabc", "1.0", 1]);
   odd.basics.push([tt(100030), "movie", "Short Line Only"], [tt(100031), "movie"], [tt(100032)], [tt(100033), "tvSeries", "Tab", "Tab", 0, "", ""], ["xx0100034", "movie", "Bad Prefix", "Bad Prefix", 0, 2001]);
   odd.akas.push([tt(100001)], [tt(100001), 1], [tt(100001), 1, "Two Fields Only"], [tt(100001), 1, "Third Field Last"]);
-  odd.crew.push([tt(100001)], [tt(100002), ""], [tt(100002), "nmx,nm0000003,,nm"]);
-  odd.principals.push([tt(100001), 1, nm(3)], [tt(100001), 1], [tt(100002), 1, "nmzz", "actor"]);
+  // Not here: a person that is not "nm" + digits ("nmx", ""). Node reads it as person 0 (Int32Array) and gives it
+  // the name of whoever else is person 0; Rust leaves such a credit out (real files have none; see imdb_build.rs).
+  odd.crew.push([tt(100001)], [tt(100002), ""], [tt(100002), "nm0000003,,nm0000003"]);
+  odd.principals.push([tt(100001), 1, nm(3)], [tt(100001), 1], [tt(100002), 1, nm(3), "actor"]);
   odd.names.push([nm(31)], ["nm"], ["nmx", "Nobody"], [nm(3), "Chloe Park Again"], [nm(25)]);
   out.push(fromRows("odd-lines", odd));
   // line ends: \r\n, a lone \r, U+2028, blank lines, no last newline
