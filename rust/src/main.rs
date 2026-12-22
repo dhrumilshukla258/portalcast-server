@@ -67,6 +67,8 @@ mod library_nfo;
 mod library_probe;
 mod library_scan;
 mod list_catchup;
+mod list_day;
+mod list_routes;
 mod list_source;
 mod list_store;
 mod list_warm;
