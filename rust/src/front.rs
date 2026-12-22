@@ -270,12 +270,14 @@ async fn serve() -> ExitCode {
     });
     let channels = state.channels.clone();
     tokio::spawn(async move {
-        for sweep in 1_u64.. {
+        let mut sweeps = 0_u8;
+        loop {
             tokio::time::sleep(crate::stream_tokens::SWEEP_EVERY).await;
             tokens.sweep(crate::time::now_ms());
             events.sweep(crate::time::now_ms());
             // Once an hour.
-            if sweep.is_multiple_of(6) {
+            sweeps = (sweeps + 1) % 6;
+            if sweeps == 0 {
                 let links = tokens.counts();
                 let list = channels.as_ref().map(|c| c.counts());
                 log(serde_json::json!({
