@@ -438,7 +438,7 @@ impl Replay<'_> {
                 // The codings are this side's own.
                 let coding = headers.remove("accept-encoding");
                 self.same("a coding", coding.is_some(), true);
-                (asked, Some(headers).filter(|_| !is_other))
+                (asked, (!is_other).then_some(headers))
             })
             .collect();
         asked.sort_by(|a, b| a.0.cmp(&b.0));
