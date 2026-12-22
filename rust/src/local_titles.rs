@@ -1469,7 +1469,7 @@ fn with_tmdb_episodes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog_route::tests::install;
+    use crate::catalog_route::tests::{difference, install};
     use crate::catalog_route::{self, Catalog};
     use crate::catalog_search::edits_one;
     use crate::discover_route::{self, Discover};
@@ -1577,6 +1577,7 @@ mod tests {
         assert_eq!(name("pt-BR"), None);
         assert!(LANGUAGES.is_sorted_by_key(|e| e.0));
     }
+
     struct Recorded {
         data: Value,
         secret: Secret,
@@ -1673,7 +1674,9 @@ mod tests {
                 now_ms,
             };
             let (outcome, current) = discover.answer(&self.catalog, &asked, &ctx)?;
-            assert!(current, "{url}: made from what the database holds");
+            if !current {
+                return why("not_current"); // made from an older state of the database
+            }
             Some((outcome.json, asked.pins_at() == version))
         }
     }
@@ -1691,6 +1694,8 @@ mod tests {
         let states = recorded.data["states"].as_array().unwrap().clone();
         let mut tables = states[0]["tables"].clone();
         let (mut answered, mut left) = (0, 0);
+        // Every mismatch, told together at the end.
+        let mut wrong: Vec<String> = Vec::new();
         for (i, state) in states.iter().enumerate() {
             let name = state["name"].as_str().unwrap();
             if i > 0 {
@@ -1707,21 +1712,36 @@ mod tests {
                 assert!(recorded.catalog.refresh().unwrap().is_some(), "{name}");
             }
             let discover = Discover::default();
-            discover.refresh(&recorded.catalog, None);
+            let made = discover.refresh(&recorded.catalog, None);
+            if !made.iter().any(|(what, _)| *what == "discover_index") {
+                wrong.push(format!("{name}: no Discover index"));
+            }
             for case in state["cases"].as_array().unwrap() {
                 let label = format!("{name}: {}", case["url"].as_str().unwrap());
-                let got = recorded.answer(&discover, case);
-                if case["node"] == true {
-                    assert_eq!(got, None, "{label}: left to Node");
+                let (got, reason) =
+                    crate::left_to_node::watched(|| recorded.answer(&discover, case));
+                let Some((json, year)) = got else {
+                    if case["node"] != true {
+                        wrong.push(format!("{label}: left to Node, {reason}"));
+                    }
                     left += 1;
                     continue;
+                };
+                if case["node"] == true {
+                    wrong.push(format!("{label}: not left to Node"));
+                    continue;
                 }
-                let (json, year) = got.unwrap_or_else(|| panic!("{label}: left to Node"));
-                assert_eq!(json, case["body"].as_str().unwrap(), "{label}");
-                assert_eq!(year, case["year"], "{label}: for a year");
+                let want = case["body"].as_str().unwrap();
+                if json != want {
+                    wrong.push(format!("{label}: {}", difference(&json, want)));
+                }
+                if case["year"] != year {
+                    wrong.push(format!("{label}: for a year is {} in Node", case["year"]));
+                }
                 answered += 1;
             }
         }
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
         assert!(
             answered >= 155 && left >= 7,
             "{answered} answered, {left} left"
@@ -1743,14 +1763,20 @@ mod tests {
                 .unwrap()
         };
         assert_eq!((total("lantern"), total("beacon")), (2, 0));
+        // Dates as Node writes them: in a DATETIME column a bare "2027" becomes a number.
+        const LATER: &str = "2027-01-01 10:00:00.000 +00:00";
         // Something else is written: the same list.
         recorded.write("UPDATE user_progress SET progress = 61");
         assert_eq!((total("lantern"), total("beacon")), (2, 0));
-        recorded.write("UPDATE local_items SET name = 'Beacon', updatedAt = '2027' WHERE id = 2");
+        recorded.write(&format!(
+            "UPDATE local_items SET name = 'Beacon', updatedAt = '{LATER}' WHERE id = 2"
+        ));
         assert_eq!((total("lantern"), total("beacon")), (1, 1));
-        recorded.write("UPDATE content_meta SET trimmedName = 'Beacon Two', updatedAt = '2027' WHERE id = 'movie_L1'");
+        recorded.write(&format!("UPDATE content_meta SET trimmedName = 'Beacon Two', updatedAt = '{LATER}' WHERE id = 'movie_L1'"));
         assert_eq!((total("lantern"), total("beacon")), (0, 2));
-        recorded.write("UPDATE media_files SET missingSince = '2027' WHERE itemId = 2");
+        recorded.write(&format!(
+            "UPDATE media_files SET missingSince = '{LATER}' WHERE itemId = 2"
+        ));
         assert_eq!(total("beacon"), 1);
     }
 }

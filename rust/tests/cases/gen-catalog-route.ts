@@ -152,6 +152,8 @@ async function main() {
   // A local-library title: its matches come first in Node's searches.
   await run("INSERT INTO local_items (libraryId, kind, root, relPath, name, year, createdAt, updatedAt) VALUES (1, 'movie', '/m', 'Film.mkv', 'Film at home', '2020', ?, ?)", [AT, AT]);
   await run("INSERT INTO media_files (itemId, libraryId, height, createdAt, updatedAt) VALUES (1, 1, 1080, ?, ?)", [AT, AT]);
+  const { clearDiscoverCache } = await import("../../../src/services/discoverCache");
+  clearDiscoverCache(); // as every scan does: Node keeps its list of local titles until then
   await record("local titles", [{ url: "/api/v2/movies?category=*&search=film" }, { url: "/api/v2/series?category=*&search=show" }]);
 
   fs.writeFileSync(path.join(here, "catalog-route.json"), JSON.stringify({ secret: SECRET, file, catalogVersion, nowMs, states }) + "\n");

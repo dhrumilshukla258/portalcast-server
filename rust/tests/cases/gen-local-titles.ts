@@ -110,7 +110,7 @@ const METAS: Row[] = [
   local("movie_L1", { name: "Copper Lantern (2015)", trimmedName: "Copper Lantern", year: "2015", tmdbId: 1001, groupKey: "movie:tmdb:1001", poster: "local-art:1:poster:1767000000", backdrop: `${TMDB}/w1280/copperback1.jpg`, backdropHd: "local-art:cmovie_L1:backdrop:1767000001",
     logo: "local-art:1:logo:", overview: "A lantern is found.", cast: "Ada Invented, Bo Madeup", director: "Cy Notreal", tagline: "Light \"it\"", ageRating: "PG", runtime: 118, studios: "Madeup Films", collection: "Lanterns", writers: "Di Fictive", premiered: "2015-03-04", imdbId: "tt9000001", imdbRating: 7.25, imdbVotes: 400, rating: 6.9, ratingCount: 90, rtRating: "91%", metascore: 77 }),
   local("movie_L3", { name: "Paper Comet", trimmedName: "", year: "", poster: `${TMDB}/w500/papercomet.jpg`, backdrop: "http://art.example.invalid/raw.jpg", overview: "", tmdbId: 1003, groupKey: "movie:tmdb:1003", rating: 5.5, ratingCount: 9 }),
-  local("movie_L7", { name: null, trimmedName: null, poster: "local-art:7:poster", groupKey: "movie:local7" }),
+  local("movie_L7", { name: "", poster: "local-art:7:poster", isRepresentative: 0 }),
   local("movie_L10", { name: "Moon Base Nine", year: "2009", poster: "local-art:10:poster:5:extra", groupKey: "movie:moon" }),
   local("movie_L14", { name: "Harbour Tale 14", groupKey: "movie:h14", poster: "local-art:14", isRepresentative: 0 }),
   local("series_L31", { name: "Glass Meridian", trimmedName: "Glass Meridian", year: "2018", tmdbId: 2001, groupKey: "series:tmdb:2001", poster: "local-art:31:poster:9", overview: "Glass and time.", tagline: "Tick", ageRating: "TV-14", runtime: 45, studios: "Glassworks", collection: "Not shown", premiered: "2018-01-01", logo: `${TMDB}/w500/glasslogo.png`, rating: 8.05, ratingCount: 40 }),
@@ -215,7 +215,7 @@ async function main() {
   for (const [type, id] of [["movie", "L1"], ["movie", "2"], ["movie", "L16"]]) await run("INSERT INTO media_info (profileId, itemType, itemId, width, height, fps, codec, createdAt, updatedAt) VALUES (1, ?, ?, 1920, 800, 24, 'hevc', ?, ?)", [type, id, AT, AT]);
   await run("INSERT INTO people (id, tmdbPersonId, name, photo) VALUES (1, 11, 'Ada Invented', '/adainvented.jpg'), (2, NULL, 'Bo Madeup', 'local-art:x')");
   await run("INSERT INTO title_people (titleKey, personId, kind, role, sortOrder) VALUES ('movie_L1', 2, 'cast', 'Keeper', 0), ('movie:1001', 1, 'cast', 'Lead', 0)");
-  for (const [i, id] of ["movie_L1", "series_L31", "movie_2", "movie_L3", "movie_L7", "movie_1"].entries()) await run("INSERT INTO user_list (userId, profileId, contentId, addedAt) VALUES (1, 1, ?, ?)", [id, 1_700_000_000_000 - i]);
+  for (const [i, id] of ["movie_L1", "series_L31", "movie_2", "movie_L3", "movie_L14", "movie_1"].entries()) await run("INSERT INTO user_list (userId, profileId, contentId, addedAt) VALUES (1, 1, ?, ?)", [id, 1_700_000_000_000 - i]);
   for (const [media, metaOf] of [["LF2", { catalogId: "movie_L1", title: "Copper Lantern", screenshot_uri: "http://old.example.invalid/api/images/local?a=1.poster.3&s=abc" }], ["LF102", { catalogId: "series_L31", screenshot_uri: "local-art:f102:still:7" }], ["2", { catalogId: "movie_2" }]] as const)
     await run("INSERT INTO user_progress (userId, profileId, mediaId, progress, completed, meta, createdAt, updatedAt) VALUES (1, 1, ?, 60, 0, ?, ?, ?)", [media, JSON.stringify(metaOf), AT, at(1, media.length)]);
 

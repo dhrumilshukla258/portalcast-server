@@ -798,6 +798,18 @@ pub(crate) mod tests {
         conn.execute_batch("COMMIT").unwrap();
     }
 
+    /// Where two answers part, with a little of both.
+    pub(crate) fn difference(got: &str, want: &str) -> String {
+        let same = got
+            .chars()
+            .zip(want.chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let part =
+            |s: &str| -> String { s.chars().skip(same.saturating_sub(80)).take(240).collect() };
+        format!("at {same}\n   got {}\n  Node {}", part(got), part(want))
+    }
+
     #[test]
     fn answers_match_nodes_routes() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
@@ -809,6 +821,8 @@ pub(crate) mod tests {
             .join(data["file"].as_str().unwrap());
         let version = data["catalogVersion"].as_str().unwrap();
         let (mut answered, mut left) = (0, 0);
+        // Every mismatch, told together at the end.
+        let mut wrong: Vec<String> = Vec::new();
         for (i, state) in data["states"].as_array().unwrap().iter().enumerate() {
             let name = state["name"].as_str().unwrap();
             let folder =
@@ -827,37 +841,47 @@ pub(crate) mod tests {
                         HeaderValue::from_str(v.as_str().unwrap()).unwrap(),
                     );
                 }
-                let got = Asked::read(path, Some(query)).and_then(|asked| {
-                    let origin = origin(case["publicBaseUrl"].as_str().unwrap(), &headers)?;
-                    let ctx = Ctx {
-                        origin: &origin,
-                        secret: &secret,
-                        image_cache: true,
-                        series_flag: "is_series",
-                        title_words: None,
-                        is_portal: case["isPortal"].as_bool().unwrap(),
-                        now_ms: data["nowMs"].as_u64().unwrap(),
-                    };
-                    Some((catalog.answer(&asked, &ctx)?, asked))
-                });
+                let make = || {
+                    Asked::read(path, Some(query)).and_then(|asked| {
+                        let origin = origin(case["publicBaseUrl"].as_str().unwrap(), &headers)?;
+                        let ctx = Ctx {
+                            origin: &origin,
+                            secret: &secret,
+                            image_cache: true,
+                            series_flag: "is_series",
+                            title_words: None,
+                            is_portal: case["isPortal"].as_bool().unwrap(),
+                            now_ms: data["nowMs"].as_u64().unwrap(),
+                        };
+                        Some((catalog.answer(&asked, &ctx)?, asked))
+                    })
+                };
+                let (got, reason) = crate::left_to_node::watched(make);
                 let Some((outcome, asked)) = got else {
-                    assert_eq!(case["node"], true, "{label}: left to Node");
+                    if case["node"] != true {
+                        wrong.push(format!("{label}: left to Node, {reason}"));
+                    }
                     left += 1;
                     continue;
                 };
-                assert_ne!(case["node"], true, "{label}: answered");
-                assert_eq!(outcome.json, case["body"].as_str().unwrap(), "{label}");
+                if case["node"] == true {
+                    wrong.push(format!("{label}: not left to Node"));
+                    continue;
+                }
+                let want = case["body"].as_str().unwrap();
+                if outcome.json != want {
+                    wrong.push(format!("{label}: {}", difference(&outcome.json, want)));
+                }
                 let year = case["cacheControl"].as_str().unwrap().contains("immutable");
-                assert_eq!(
-                    asked.pins_at() == Some(version),
-                    year,
-                    "{label}: for a year"
-                );
+                if (asked.pins_at() == Some(version)) != year {
+                    wrong.push(format!("{label}: for a year is {year} in Node"));
+                }
                 answered += 1;
             }
             catalog.close();
             let _ = std::fs::remove_dir_all(&folder);
         }
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
         assert!(
             answered >= 24 && left >= 4,
             "{answered} answered, {left} left"
