@@ -1185,6 +1185,7 @@ mod tests {
             repair: Box::new(|_| Err("none".into())),
             imdb: Box::new(|year| Ok(format!("built for {year}"))),
             imdb_here: true,
+            titles: None,
         };
         let jobs = Jobs::with_zone(env, Zone::utc());
         let queued = |jobs: &Jobs| {
