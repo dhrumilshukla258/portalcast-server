@@ -254,7 +254,7 @@ async function main() {
         S("percent sign", pathOf("%2541.png")), S("escaped letter", pathOf("%41.png")), S("bad escape", pathOf("%zz.png"), {}, { left: true }), S("cut escape", pathOf("a%E6.png"), {}, { left: true }),
         S("double slash", pathOf("/double.png")), S("two under tmdb", "/api/images/tmdb/only.png"), S("three under tmdb", "/api/images/tmdb/w500/a/b.png"), S("under proxy", "/api/images/proxy/x.png"), S("under local", "/api/images/local/x.png"),
         S("query ignored", `${pathOf("query.png")}?v=2`), S("dots", pathOf("a..b.png")), S("question mark", pathOf("a%3Fb.png")), S("hash", pathOf("a%23b.png")), S("a slash escaped", "/api/images/logos%2Fone.png"),
-        S("not an image name", "/api/images/server/load.php"), S("name with a query escaped", "/api/images/load.php%3Fx=.png"), S("no extension", pathOf("one")), S("newline after", pathOf("one.png%0A")),
+        S("not an image name", "/api/images/server/load.php"), S("name with a query escaped", "/api/images/load.php%3Fx=.png"), S("no extension", pathOf("one")), S("newline after", pathOf("one.png%0A"), {}, { left: true }),
         S("nothing", "/api/images/", {}, { left: true }), S("HEAD", pathOf("one.png"), {}, { method: "HEAD", left: true }), S("If-None-Match", pathOf("one.png"), { "if-none-match": '"x", *' }), S("If-Modified-Since", pathOf("one.png"), { "if-modified-since": "Tue, 22 Dec 2026 10:00:00 GMT" }),
       ],
     },

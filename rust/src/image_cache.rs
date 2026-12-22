@@ -14,6 +14,9 @@
 //! an image is sent from the file in pieces of 64 KB. Downloads under way are limited by whoever
 //! reads them (image_relay.rs).
 //!
+//! A folder that does not answer (a disk asleep, a hung mount) counts as empty after 10 seconds, and
+//! for half a minute after that nobody waits for it. It never holds more than 4 threads.
+//!
 //! An address without an image is remembered for 10 minutes. A client that leaves does not stop
 //! a download: the next one to ask has it.
 
@@ -32,6 +35,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::time::timeout;
 
 /// imageCache.ts MEM_MAX_ITEM: a bigger image is never kept in memory.
 const MAX_ITEM: u64 = 2 * 1024 * 1024;
@@ -42,6 +46,14 @@ const DAY: Duration = Duration::from_secs(24 * 3600);
 /// File work at once: a disk waking from sleep holds this many blocking threads, not all of them.
 const DISK_TURNS: usize = 4;
 const PIECE: u64 = 64 * 1024;
+/// How long work on the folder may take, and the wait for its place before that.
+const DISK_WAIT: Duration = Duration::from_secs(10);
+/// After that failed: nobody waits for a place this long.
+const STALLED_FOR: Duration = Duration::from_secs(30);
+/// One more piece of an answer already under way: a disk may have to start for it.
+const PIECE_WAIT: Duration = Duration::from_secs(30);
+/// A client that takes nothing for this long no longer holds its image in memory.
+const CLIENT_WAIT: Duration = Duration::from_secs(60);
 
 /// One image: its name in memory, and its file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,8 +147,8 @@ impl AsRef<[u8]> for Held {
 struct Entry {
     bytes: Bytes,
     used: u64,
-    /// When its file's time was last set.
-    stamped: Instant,
+    /// When its file's time was last set; None: not known to be.
+    stamped: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -157,10 +169,7 @@ impl State {
         self.order.remove(&entry.used);
         entry.used = self.uses;
         self.order.insert(self.uses, name.to_string());
-        let due = entry.stamped.elapsed() >= DAY;
-        if due {
-            entry.stamped = Instant::now();
-        }
+        let due = entry.stamped.is_none_or(|at| at.elapsed() >= DAY);
         Some((entry.bytes.clone(), due))
     }
 
@@ -173,7 +182,7 @@ impl State {
         let entry = Entry {
             bytes,
             used: self.uses,
-            stamped: Instant::now(),
+            stamped: Some(Instant::now()),
         };
         self.images.insert(name.to_string(), entry);
     }
@@ -208,6 +217,10 @@ pub struct ImageCache {
     /// The memory limit, in KiB.
     room: Arc<Semaphore>,
     disk: Arc<Semaphore>,
+    /// When the folder last did not answer.
+    stalled: Mutex<Option<Instant>>,
+    disk_wait: Duration,
+    client_wait: Duration,
     /// Makes the names of files being written differ.
     written: AtomicU64,
 }
@@ -219,6 +232,9 @@ impl ImageCache {
             state: Mutex::default(),
             room: Arc::new(Semaphore::new(limit / 1024)),
             disk: Arc::new(Semaphore::new(DISK_TURNS)),
+            stalled: Mutex::default(),
+            disk_wait: DISK_WAIT,
+            client_wait: CLIENT_WAIT,
             written: AtomicU64::new(0),
         })
     }
@@ -236,8 +252,17 @@ impl ImageCache {
         let mut answer = {
             let mut state = self.state();
             if let Some((bytes, due)) = state.get(&key.name) {
-                if let (true, Some(file)) = (due, key.file) {
-                    tokio::task::spawn_blocking(move || stamp(&file));
+                // Without a free place at the disk: at the next request.
+                if let (true, Some(file)) = (due, key.file)
+                    && let Ok(turn) = self.disk.clone().try_acquire_owned()
+                {
+                    if let Some(entry) = state.images.get_mut(&key.name) {
+                        entry.stamped = Some(Instant::now());
+                    }
+                    tokio::task::spawn_blocking(move || {
+                        let _turn = turn;
+                        stamp(&file);
+                    });
                 }
                 return Found::Bytes(bytes);
             }
@@ -310,13 +335,13 @@ impl ImageCache {
             // No room: written first, then sent from the file.
             Err(bytes) => {
                 let found = match key.file.clone() {
-                    None => Found::Unreachable,
+                    None => Found::Node("memory"),
                     Some(path) => {
                         let head = Bytes::copy_from_slice(&bytes[..bytes.len().min(SNIFF_BYTES)]);
                         if self.save(path.clone(), Bytes::from(bytes)).await {
                             Found::File(OnDisk { path, length, head })
                         } else {
-                            Found::Unreachable
+                            Found::Node("memory")
                         }
                     }
                 };
@@ -328,7 +353,7 @@ impl ImageCache {
 
     /// Counts the bytes against the limit, dropping the least recently used until they fit.
     /// Given back when even that makes no room (answers still being sent hold it).
-    fn hold(&self, bytes: Vec<u8>) -> Result<Bytes, Vec<u8>> {
+    pub fn hold(&self, bytes: Vec<u8>) -> Result<Bytes, Vec<u8>> {
         match self.make_room(bytes.len() as u64) {
             Some(room) => Ok(Bytes::from_owner(Held { bytes, _room: room })),
             None => Err(bytes),
@@ -347,12 +372,50 @@ impl ImageCache {
         }
     }
 
-    /// The image from the folder; None when it is not there.
-    async fn read(self: &Arc<Self>, name: &str, file: &Path) -> Option<Found> {
-        let turn = self.disk.clone().acquire_owned().await.ok()?;
-        let (me, name, path) = (self.clone(), name.to_string(), file.to_path_buf());
-        let read = tokio::task::spawn_blocking(move || {
+    /// A place for work on the folder, waited for a while; None: the disk does not answer. Then
+    /// nobody waits for a place until it has had time to come back.
+    async fn disk_turn(&self) -> Option<OwnedSemaphorePermit> {
+        let stalled = *self.stalled.lock().unwrap_or_else(PoisonError::into_inner);
+        if stalled.is_some_and(|at| at.elapsed() < STALLED_FOR) {
+            return self.disk.clone().try_acquire_owned().ok();
+        }
+        match timeout(self.disk_wait, self.disk.clone().acquire_owned()).await {
+            Ok(turn) => turn.ok(),
+            Err(_) => {
+                self.set_stalled();
+                None
+            }
+        }
+    }
+
+    fn set_stalled(&self) {
+        *self.stalled.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+
+    /// Runs `work` on a blocking thread. None: no answer from the disk in time. The thread then
+    /// goes on alone and keeps its place, so a hung mount never holds more than DISK_TURNS.
+    async fn on_disk<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        let turn = self.disk_turn().await?;
+        let ran = tokio::task::spawn_blocking(move || {
             let _turn = turn;
+            work()
+        });
+        match timeout(self.disk_wait, ran).await {
+            Ok(done) => done.ok(),
+            Err(_) => {
+                self.set_stalled();
+                None
+            }
+        }
+    }
+
+    /// The image from the folder; None when it is not there, or the disk does not answer.
+    async fn read(self: &Arc<Self>, name: &str, file: &Path) -> Option<Found> {
+        let (me, name, path) = (self.clone(), name.to_string(), file.to_path_buf());
+        self.on_disk(move || {
             let mut file = File::open(&path).ok()?;
             let about = file.metadata().ok()?;
             let length = about.len();
@@ -380,18 +443,14 @@ impl ImageCache {
             let bytes = Bytes::from_owner(Held { bytes, _room: room });
             me.state().put(&name, bytes.clone());
             Some(Found::Bytes(bytes))
-        });
-        read.await.ok()?
+        })
+        .await?
     }
 
     /// Writes the file whole, under its name only when it is complete.
     async fn save(&self, file: PathBuf, bytes: Bytes) -> bool {
-        let Ok(turn) = self.disk.clone().acquire_owned().await else {
-            return false;
-        };
         let number = self.written.fetch_add(1, Ordering::Relaxed);
-        let saved = tokio::task::spawn_blocking(move || {
-            let _turn = turn;
+        let saved = self.on_disk(move || {
             let mut part = file.clone().into_os_string();
             part.push(format!(
                 ".{}.{}-{number}.part",
@@ -421,15 +480,13 @@ impl ImageCache {
 
     /// `length` bytes of the file from `from` on, read as they are sent. None: it is gone.
     pub async fn send_file(&self, image: &OnDisk, from: u64, length: u64) -> Option<Body> {
-        let turn = self.disk.clone().acquire_owned().await.ok()?;
         let path = image.path.clone();
-        let opened = tokio::task::spawn_blocking(move || {
-            let _turn = turn;
+        let opened = self.on_disk(move || {
             let mut file = File::open(path)?;
             file.seek(SeekFrom::Start(from))?;
             std::io::Result::Ok(file)
         });
-        let file = opened.await.ok()?.ok()?;
+        let file = opened.await?.ok()?;
         let body = Pieces {
             disk: self.disk.clone(),
             file: Some(file),
@@ -437,6 +494,46 @@ impl ImageCache {
             left: length,
         };
         Some(body.boxed_unsync())
+    }
+
+    /// Bytes as an answer's body. They go out as copies of 64 KB, so what the connection still
+    /// has to send never holds the image itself; a client that takes nothing for a minute loses
+    /// the rest, and its place in memory is free again.
+    pub fn send_bytes(&self, bytes: Bytes) -> Body {
+        let length = bytes.len() as u64;
+        if length <= PIECE {
+            return http_body_util::Full::new(Bytes::copy_from_slice(&bytes))
+                .map_err(|never| match never {})
+                .boxed_unsync();
+        }
+        let rest = Arc::new(Mutex::new(Rest {
+            bytes: Some(bytes),
+            taken: Instant::now(),
+        }));
+        let (watched, idle) = (Arc::downgrade(&rest), self.client_wait);
+        let watch = tokio::spawn(async move {
+            let mut wait = idle;
+            loop {
+                tokio::time::sleep(wait).await;
+                let Some(rest) = watched.upgrade() else {
+                    return;
+                };
+                let mut rest = rest.lock().unwrap_or_else(PoisonError::into_inner);
+                match idle.checked_sub(rest.taken.elapsed()) {
+                    Some(more) if !more.is_zero() => wait = more,
+                    _ => {
+                        rest.bytes = None;
+                        return;
+                    }
+                }
+            }
+        });
+        let body = Slices {
+            rest,
+            left: length,
+            watch: watch.abort_handle(),
+        };
+        body.boxed_unsync()
     }
 
     /// Whether nothing is being fetched or written.
@@ -450,6 +547,62 @@ impl ImageCache {
     pub(crate) fn held(&self, limit: usize) -> (usize, usize) {
         let free = self.room.available_permits();
         (self.state().images.len(), limit - free * 1024)
+    }
+}
+
+/// What of an answer is still to be sent.
+struct Rest {
+    /// None: all taken, or given up.
+    bytes: Option<Bytes>,
+    /// When the client last took a piece.
+    taken: Instant,
+}
+
+/// An image sent from memory (send_bytes).
+struct Slices {
+    rest: Arc<Mutex<Rest>>,
+    left: u64,
+    watch: tokio::task::AbortHandle,
+}
+
+impl Drop for Slices {
+    fn drop(&mut self) {
+        self.watch.abort();
+    }
+}
+
+impl hyper::body::Body for Slices {
+    type Data = Bytes;
+    type Error = BoxError;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+        let me = self.get_mut();
+        if me.left == 0 {
+            return Poll::Ready(None);
+        }
+        let mut rest = me.rest.lock().unwrap_or_else(PoisonError::into_inner);
+        rest.taken = Instant::now();
+        let Some(bytes) = &mut rest.bytes else {
+            me.left = 0;
+            return Poll::Ready(Some(Err("the client took nothing for too long".into())));
+        };
+        let piece = bytes.split_to(bytes.len().min(PIECE as usize));
+        if bytes.is_empty() {
+            rest.bytes = None;
+        }
+        me.left -= piece.len() as u64;
+        Poll::Ready(Some(Ok(Frame::data(Bytes::copy_from_slice(&piece)))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.left == 0
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.left)
     }
 }
 
@@ -520,7 +673,11 @@ impl hyper::body::Body for Pieces {
                 return Poll::Ready(None);
             };
             let piece = read_piece(me.disk.clone(), file, me.left.min(PIECE));
-            me.next = Some(Box::pin(piece));
+            me.next = Some(Box::pin(async move {
+                // The answer has begun: all that is left is to break it off.
+                let late = std::io::Error::from(std::io::ErrorKind::TimedOut);
+                timeout(PIECE_WAIT, piece).await.unwrap_or(Err(late))
+            }));
         }
         let Some(next) = &mut me.next else {
             return Poll::Ready(None);
@@ -680,6 +837,102 @@ pub(crate) mod tests {
         assert!(matches!(broken.await, Found::Unreachable));
         let next = cache.get(key, || async { image(10) }).await;
         assert_eq!(length_of(&next), 10);
+    }
+
+    /// A cache whose waits are short.
+    fn impatient(limit: usize) -> Arc<ImageCache> {
+        let mut cache = ImageCache::new(limit);
+        let inner = Arc::get_mut(&mut cache).unwrap();
+        inner.disk_wait = Duration::from_millis(50);
+        inner.client_wait = Duration::from_millis(200);
+        cache
+    }
+
+    /// Every place at the disk taken, as by a mount that hangs.
+    async fn hang(cache: &ImageCache) -> OwnedSemaphorePermit {
+        let all = u32::try_from(DISK_TURNS).unwrap();
+        cache.disk.clone().acquire_many_owned(all).await.unwrap()
+    }
+
+    /// A file's time is not set while the disk hangs, and no thread waits to do it; it is set by
+    /// the next request after that.
+    #[tokio::test]
+    async fn a_kept_image_does_not_wait_for_the_disk() {
+        let folder = TempFolder::new("due");
+        let cache = impatient(1 << 20);
+        let key = Key::tmdb(&folder.0, "w500", "abcd.jpg");
+        cache.get(key.clone(), || async { image(100) }).await;
+        while !cache.at_rest() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        cache.state().images.get_mut(&key.name).unwrap().stamped = None;
+        let hung = hang(&cache).await;
+        let found = cache.get(key.clone(), || async { Fetched::Missing }).await;
+        assert_eq!(length_of(&found), 100);
+        assert!(cache.state().images[&key.name].stamped.is_none());
+        drop(hung);
+        cache.get(key.clone(), || async { Fetched::Missing }).await;
+        assert!(cache.state().images[&key.name].stamped.is_some());
+    }
+
+    /// A folder that hangs counts as empty, and only the first one waits to find out.
+    #[tokio::test]
+    async fn a_hung_folder_is_an_empty_one() {
+        let folder = TempFolder::new("hung");
+        let cache = impatient(1 << 20);
+        let _hung = hang(&cache).await;
+        let started = Instant::now();
+        for i in 0..100 {
+            let key = Key::tmdb(&folder.0, "w500", &format!("img{i}.jpg"));
+            let found = cache.get(key, || async { image(100) }).await;
+            assert_eq!(length_of(&found), 100);
+        }
+        // Waiting each time would take 100 times as long.
+        assert!(started.elapsed() < 50 * cache.disk_wait);
+    }
+
+    #[tokio::test]
+    async fn an_image_with_no_room_and_no_file_is_nodes() {
+        const LENGTH: usize = 150 * 1024;
+        let cache = impatient(200 * 1024);
+        let get = |name: &str| {
+            let key = Key::relay(None, name);
+            cache.get(key, || async { image(LENGTH) })
+        };
+        let first = get("http://cdn.invalid/1.png").await;
+        assert_eq!(length_of(&first), LENGTH as u64);
+        let second = get("http://cdn.invalid/2.png").await;
+        assert!(matches!(second, Found::Node("memory")));
+        drop(first);
+        let third = get("http://cdn.invalid/2.png").await;
+        assert_eq!(length_of(&third), LENGTH as u64);
+        // A folder that cannot be written is the same: here a file has its name.
+        let folder = TempFolder::new("unwritable");
+        std::fs::write(folder.0.join("w500"), "a file").unwrap();
+        let key = Key::tmdb(&folder.0, "w500", "abcd.jpg");
+        let fourth = cache.get(key, || async { image(LENGTH) }).await;
+        assert!(matches!(fourth, Found::Node("memory")));
+    }
+
+    #[tokio::test]
+    async fn a_client_that_takes_nothing_holds_nothing() {
+        const LIMIT: usize = 1 << 20;
+        let cache = impatient(LIMIT);
+        let bytes = cache.hold(vec![7; 300_000]).unwrap();
+        let mut quick = cache.send_bytes(bytes.clone());
+        let mut slow = cache.send_bytes(bytes);
+        assert!(slow.frame().await.unwrap().is_ok());
+        let mut taken = 0;
+        while let Some(piece) = quick.frame().await {
+            taken += piece.unwrap().into_data().unwrap().len();
+            // Longer than the wait in all, but never at once.
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+        assert_eq!(taken, 300_000);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(cache.held(LIMIT).1, 0);
+        assert!(slow.frame().await.unwrap().is_err());
+        assert!(slow.frame().await.is_none());
     }
 
     #[test]

@@ -608,3 +608,8 @@ checked when connecting (upstream.rs). Node sends the provider's host, never a p
 (`upstream` in the answer stamp), and gets the counts back every 10 s (`/__front/outbound`). Limits:
 64 MB of images in memory, 24 downloads of up to 1 MB at once plus 2 large ones, 64 connections.
 Recorded: 226 requests through Node's routes, 148 address spellings, 288 host decisions (gen-images.ts).
+
+Pictures, after an independent review: a slow host holds at most 8 connections, waits for a place are
+short and end in Node (at most 16 new addresses a minute per host, 64 in all), a sleeping or hung
+cache disk holds at most 4 threads, a client that takes nothing for 60 s loses the rest, and every SVG
+carries the inert policy (Node too). A provider change is sent to Rust before it is reported done.

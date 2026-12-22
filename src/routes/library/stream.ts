@@ -1,6 +1,7 @@
 import { keyframesFor, segmentsFor, playlistFor, segmentProcess } from "@/content/library/remux";
 import { customArtPath } from "@/content/customArt";
 import { validCacheRequest, cachedImage } from "@/content/imageCache";
+import { svgHeaders } from "@/infra/sniffImage";
 import { LocalItem } from "@/models/LocalItem";
 import { verifyArt } from "@/content/library/art";
 import { scaledArt, ART_WIDTHS } from "@/content/library/artSizes";
@@ -238,7 +239,9 @@ export const localStreamRoutes: ServerRoute[] = [
       const bytes = await cachedImage(size, file);
       if (!bytes) return h.redirect(`https://image.tmdb.org/t/p/${size}/${file}`); // TMDB answers itself
       const type = IMAGE_MIME[path.extname(file).toLowerCase()] ?? (file.endsWith(".svg") ? "image/svg+xml" : "application/octet-stream");
-      return h.response(bytes).type(type).header("Cache-Control", "public, max-age=31536000, immutable");
+      const res = h.response(bytes).type(type).header("Cache-Control", "public, max-age=31536000, immutable");
+      if (type === "image/svg+xml") for (const [k, v] of Object.entries(svgHeaders)) res.header(k, v);
+      return res;
     },
   },
   {

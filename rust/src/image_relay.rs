@@ -11,8 +11,15 @@
 //! - At most 8 MB of an image is read (25 MB from TMDB), and what is sent is named by its bytes, not
 //!   by what the other side says. An SVG goes out with a policy that makes it inert.
 //!
-//! Memory while fetching: 24 bodies at once, each up to 1 MB; one that grows past that waits for one
-//! of 2 places for large ones. Kept and sent images: image_cache.rs.
+//! Memory while fetching: 24 bodies at once, each up to 1 MB, and beside them 4 larger ones. Kept and
+//! sent images: image_cache.rs.
+//!
+//! When every place stays taken (slow hosts), or an image has no room in memory and no file, Node
+//! gets the request (`busy`, `memory`), always before anything of an answer is sent. That cannot go
+//! round in a circle: Node fetches from the address itself, never through here. And it is bounded:
+//! this side's own request is closed first, Node makes one download per address however many ask,
+//! and it is given at most 16 addresses a minute per host and 64 in all (`Overflow`). Past that the
+//! answer is a 404 kept 5 seconds, or for TMDB the redirect.
 //!
 //! No image has an ETag, so nothing here is ever a 304; hapi cuts a Range out of a 200 itself.
 //!
@@ -34,11 +41,12 @@ use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Response, StatusCode};
 use regex::Regex;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use url::Url;
 
@@ -49,16 +57,24 @@ const MAX_TMDB: usize = 25 * MB;
 /// Bodies read at once, and what one may hold without a place for a large one.
 const BODIES: usize = 24;
 const SMALL_BODY: usize = MB;
-const LARGE_BODIES: usize = 2;
-/// A whole fetch, redirects and all (Node: 15 s for TMDB, none for the others).
-const RELAY_LIMIT: Duration = Duration::from_secs(30);
-const TMDB_LIMIT: Duration = Duration::from_secs(15);
+const LARGE_BODIES: usize = 4;
+/// The wait for one of those places.
+const PLACE_WAIT: Duration = Duration::from_secs(4);
+/// Addresses given to Node because this side is full, in OVERFLOW_FOR: per host, and in all.
+const OVERFLOW_HOST: usize = 16;
+const OVERFLOW_ALL: usize = 64;
+const OVERFLOW_FOR: Duration = Duration::from_secs(60);
+/// A whole fetch, with the wait for its turn and redirects (Node: 15 s for TMDB's request, none for
+/// the others).
+const FETCH_LIMIT: Duration = Duration::from_secs(30);
 
 const IMAGE_CACHE: &str = "public, max-age=2592000";
 const TMDB_CACHE: &str = "public, max-age=31536000, immutable";
 /// playlist.ts MISSING_S and UNREACHABLE_S.
 const MISSING: &str = "public, max-age=300";
 const UNREACHABLE: &str = "public, max-age=60";
+/// Neither side had room for it: asked again soon.
+const BUSY: &str = "public, max-age=5";
 const NO_CACHE: &str = "no-cache";
 
 const SIZES: [&str; 11] = [
@@ -225,7 +241,9 @@ pub struct Images {
     upstream: Arc<Upstream>,
     bodies: Arc<Semaphore>,
     large: Arc<Semaphore>,
+    place_wait: Duration,
     outbound: Outbound,
+    overflow: Overflow,
     /// This process's environment lets Node connect as this does.
     direct: bool,
 }
@@ -296,7 +314,9 @@ impl Images {
             upstream,
             bodies: Arc::new(Semaphore::new(BODIES)),
             large: Arc::new(Semaphore::new(LARGE_BODIES)),
+            place_wait: PLACE_WAIT,
             outbound: Outbound::default(),
+            overflow: Overflow::default(),
             direct,
         })
     }
@@ -336,10 +356,20 @@ impl Images {
             return Err("proxy");
         }
         readable(ctx.request.headers).ok_or("headers")?;
-        match asked {
+        let answered = match asked {
             Asked::Tmdb { size, file } => self.tmdb(size, file, ctx).await,
             Asked::Portal { path } => self.portal(path, ctx).await,
             Asked::Proxy { u, s } => self.proxy(u.as_deref(), s.as_deref(), ctx).await,
+        };
+        match answered {
+            Err("busy" | "memory") if !self.overflow.admits(asked) => {
+                let response = match asked {
+                    Asked::Tmdb { size, file } => at_tmdb(ctx, size, file),
+                    _ => no_image(ctx, BUSY),
+                };
+                Ok(response.into())
+            }
+            answered => answered,
         }
     }
 
@@ -359,13 +389,7 @@ impl Images {
             Found::Bytes(bytes) => Image::Bytes(bytes),
             Found::File(file) => Image::File(file),
             Found::Node(why) => return Err(why),
-            Found::Missing | Found::Unreachable => {
-                // TMDB answers itself.
-                let mut response = plain(ctx, StatusCode::FOUND, "");
-                let place = format!("https://image.tmdb.org/t/p/{size}/{file}");
-                set(&mut response, header::LOCATION, &place);
-                return Ok(response.into());
-            }
+            Found::Missing | Found::Unreachable => return Ok(at_tmdb(ctx, size, file).into()),
         };
         let kind = match file.rsplit_once('.').map(|(_, ext)| ext) {
             Some("jpg" | "jpeg") => ImageKind::Jpg,
@@ -458,10 +482,10 @@ impl Images {
         let Ok(url) = Url::parse(address) else {
             return Fetched::Node("address");
         };
-        let (count, limit) = match source {
-            Source::Tmdb => (&self.outbound.tmdb, TMDB_LIMIT),
-            Source::Portal => (&self.outbound.portal, RELAY_LIMIT),
-            Source::Proxy => (&self.outbound.proxy, RELAY_LIMIT),
+        let count = match source {
+            Source::Tmdb => &self.outbound.tmdb,
+            Source::Portal => &self.outbound.portal,
+            Source::Proxy => &self.outbound.proxy,
         };
         count.fetch_add(1, Ordering::Relaxed);
         let host = match url.port() {
@@ -471,7 +495,7 @@ impl Images {
         let say = |event: &str, why: &str| {
             crate::front::log(json!({ "event": event, "host": host, "why": why }));
         };
-        let got = tokio::time::timeout(limit, self.follow(url, source, facts, &say))
+        let got = tokio::time::timeout(FETCH_LIMIT, self.follow(url, source, facts, &say))
             .await
             .unwrap_or(Err(Failed::Timeout("the whole image").into()));
         // As playlist.ts notes it: any end but a failure on the way.
@@ -492,6 +516,7 @@ impl Images {
                 // Node speaks some TLS and HTTP that this does not.
                 Failed::Tls(_) => Fetched::Node("tls"),
                 Failed::Http => Fetched::Node("http"),
+                Failed::Busy => Fetched::Node("busy"),
                 failed => {
                     say("image_failed", &failed.to_string());
                     Fetched::Unreachable
@@ -580,11 +605,16 @@ impl Images {
                 _ => return Err(NoImage::Node("encoding")),
             },
         };
-        let place = |all: &Arc<Semaphore>| {
-            let all = all.clone();
-            async move { all.acquire_owned().await.map_err(|_| Failed::Busy) }
+        // A large image waits for a large place only, holding none of the others.
+        let mut large = declared.is_some_and(|length| length > SMALL_BODY);
+        let places = if large { &self.large } else { &self.bodies };
+        let place = tokio::time::timeout(self.place_wait, places.clone().acquire_owned()).await;
+        let mut holds = vec![place.ok().and_then(Result::ok).ok_or(Failed::Busy)?];
+        // Found to be large on the way: at once or not at all, for it holds a place already.
+        let grow = || {
+            let place = self.large.clone().try_acquire_owned();
+            place.map_err(|_| Failed::Busy)
         };
-        let mut holds = vec![place(&self.bodies).await?];
         let mut bytes = Vec::with_capacity(declared.unwrap_or(16 * 1024).min(SMALL_BODY));
         let mut body = got.body;
         while let Some(frame) = body.frame().await {
@@ -599,23 +629,32 @@ impl Images {
             if length > most {
                 return Ok(None);
             }
-            if length > SMALL_BODY && holds.len() == 1 {
-                holds.push(place(&self.large).await?);
-                bytes.reserve_exact(declared.unwrap_or(length).max(length) - bytes.len());
+            if length > SMALL_BODY && !large {
+                holds.push(grow()?);
+                large = true;
+            }
+            if let Some(declared) = declared.filter(|_| length > bytes.capacity()) {
+                bytes.reserve_exact(declared.max(length) - bytes.len());
             }
             bytes.extend_from_slice(&data);
         }
         drop(body);
         if let Some(coding) = packed {
-            if holds.len() == 1 {
-                holds.push(place(&self.large).await?);
-            }
-            let unpacked = tokio::task::spawn_blocking(move || unpack(&bytes, coding, most));
-            match unpacked.await.ok().flatten() {
-                Some(plain) if plain.len() <= most => bytes = plain,
-                Some(_) => return Ok(None),
-                None => return Err(Failed::Closed.into()),
-            }
+            let packed = Bytes::from(bytes);
+            let mut room = if large { most } else { SMALL_BODY };
+            bytes = loop {
+                let packed = packed.clone();
+                let unpacked = tokio::task::spawn_blocking(move || unpack(&packed, coding, room));
+                match unpacked.await.ok().flatten() {
+                    Some(plain) if plain.len() <= room => break plain,
+                    Some(_) if room == most => return Ok(None),
+                    Some(_) => {
+                        holds.push(grow()?);
+                        room = most;
+                    }
+                    None => return Err(Failed::Closed.into()),
+                }
+            };
         }
         if source != Source::Tmdb && sniff(&bytes).is_none() {
             return Ok(None);
@@ -649,8 +688,7 @@ impl Images {
         if negotiates {
             set(&mut response, header::VARY, "origin,accept-encoding");
         }
-        // Not on TMDB's own (library/stream.ts).
-        if kind == ImageKind::Svg && cache_control == IMAGE_CACHE {
+        if kind == ImageKind::Svg {
             set(&mut response, header::CONTENT_SECURITY_POLICY, SVG_POLICY);
         }
         if length == 0 {
@@ -665,7 +703,8 @@ impl Images {
             let packed = packed.await.map_err(|_| "compress")?;
             set(&mut response, header::CONTENT_ENCODING, encoding.name());
             set_length(&mut response, packed.len() as u64);
-            *response.body_mut() = full(packed);
+            let packed = self.cache.hold(packed.into()).map_err(|_| "memory")?;
+            *response.body_mut() = self.cache.send_bytes(packed);
             return Ok(response);
         }
         set(&mut response, header::ACCEPT_RANGES, "bytes");
@@ -687,7 +726,7 @@ impl Images {
         *response.body_mut() = match image {
             Image::Bytes(bytes) => {
                 let (from, count) = (from as usize, count as usize);
-                full(bytes.slice(from..from + count))
+                self.cache.send_bytes(bytes.slice(from..from + count))
             }
             Image::File(file) => {
                 let sent = self.cache.send_file(&file, from, count).await;
@@ -696,6 +735,42 @@ impl Images {
         };
         set_length(&mut response, count);
         Ok(response)
+    }
+}
+
+/// The addresses given to Node because this side is full, each with its host and when.
+#[derive(Default)]
+struct Overflow(Mutex<HashMap<String, (String, Instant)>>);
+
+impl Overflow {
+    /// Whether Node may have this one: it does already, or there is room for one more.
+    fn admits(&self, asked: &Asked) -> bool {
+        let (host, address) = match asked {
+            Asked::Tmdb { size, file } => {
+                ("tmdb".to_string(), format!("{}/{file}", stored_size(size)))
+            }
+            Asked::Portal { path } => ("portal".to_string(), path.clone()),
+            Asked::Proxy { u, .. } => {
+                let u = u.clone().unwrap_or_default();
+                let url = crate::secret::b64url_decode(&u)
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                    .and_then(|address| Url::parse(&address).ok());
+                let host = url.and_then(|url| url.host_str().map(str::to_string));
+                (host.unwrap_or_default(), u)
+            }
+        };
+        let address = format!("{host} {address}");
+        let mut given = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        given.retain(|_, (_, at)| at.elapsed() < OVERFLOW_FOR);
+        if given.contains_key(&address) {
+            return true;
+        }
+        let same_host = given.values().filter(|(h, _)| *h == host).count();
+        if given.len() >= OVERFLOW_ALL || same_host >= OVERFLOW_HOST {
+            return false;
+        }
+        given.insert(address, (host, Instant::now()));
+        true
     }
 }
 
@@ -892,6 +967,14 @@ fn plain(ctx: &Ctx<'_>, status: StatusCode, text: &'static str) -> Response<Body
     response
 }
 
+/// library/stream.ts: TMDB answers itself.
+fn at_tmdb(ctx: &Ctx<'_>, size: &str, file: &str) -> Response<Body> {
+    let mut response = plain(ctx, StatusCode::FOUND, "");
+    let place = format!("https://image.tmdb.org/t/p/{size}/{file}");
+    set(&mut response, header::LOCATION, &place);
+    response
+}
+
 fn refusal(ctx: &Ctx<'_>, status: StatusCode, message: &str) -> Response<Body> {
     let json = format!("{{\"success\":false,\"message\":\"{message}\"}}");
     api::answer(&ctx.request, ctx.stamp, status, json)
@@ -930,7 +1013,6 @@ mod tests {
     use crate::upstream::tests::{names, recorded};
     use sha1::{Digest, Sha1};
     use std::collections::BTreeMap;
-    use std::sync::Mutex;
     use std::time::SystemTime;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
@@ -1087,6 +1169,13 @@ mod tests {
             ..Stamp::default()
         };
         let (mut answered, mut left) = (0, 0);
+        // Every mismatch, told together at the end.
+        let mut wrong: Vec<String> = Vec::new();
+        fn differ(wrong: &mut Vec<String>, what: String, got: &Value, want: &Value) {
+            if got != want {
+                wrong.push(format!("{what}: got {got}, Node {want}"));
+            }
+        }
         for scenario in all["scenarios"].as_array().unwrap() {
             let head = &scenario["head"];
             let about = head["name"].as_str().unwrap();
@@ -1128,22 +1217,36 @@ mod tests {
                     Some(asked) => images.answer(&asked, &ctx).await,
                 };
                 if case["left"] == true {
-                    assert!(got.is_err(), "{name}: not left to Node");
+                    if got.is_ok() {
+                        wrong.push(format!("{name}: not left to Node"));
+                    }
                     left += 1;
                     continue;
                 }
-                let got = got.unwrap_or_else(|why| panic!("{name}: left to Node, {why}"));
+                let got = match got {
+                    Ok(got) => got,
+                    Err(why) => {
+                        wrong.push(format!("{name}: left to Node, {why}"));
+                        continue;
+                    }
+                };
                 let want = &case["answer"];
-                assert_eq!(
-                    got.response.status().as_u16() as u64,
-                    want["status"].as_u64().unwrap(),
-                    "{name}"
+                let status = Value::from(got.response.status().as_u16());
+                differ(
+                    &mut wrong,
+                    format!("{name}, status"),
+                    &status,
+                    &want["status"],
                 );
-                let wanted = case["events"].get(0).map(|e| {
-                    let text = |key: &str| e[key].as_str().unwrap();
-                    (text("kind"), text("detail"))
-                });
-                assert_eq!(got.event, wanted, "{name}");
+                let event = match got.event {
+                    Some((kind, detail)) => json!([kind, detail]),
+                    None => Value::Null,
+                };
+                let wanted = match case["events"].get(0) {
+                    Some(e) => json!([e["kind"], e["detail"]]),
+                    None => Value::Null,
+                };
+                differ(&mut wrong, format!("{name}, event"), &event, &wanted);
                 let mut headers: BTreeMap<String, String> = got
                     .response
                     .headers()
@@ -1160,19 +1263,33 @@ mod tests {
                     }
                 }
                 let stamped = headers.remove("x-iptv").is_some();
-                assert_eq!(headers, wanted, "{name}");
+                differ(
+                    &mut wrong,
+                    format!("{name}, headers"),
+                    &json!(headers),
+                    &json!(wanted),
+                );
                 let stamps = want["stamp"].as_array().unwrap();
-                assert_eq!(stamped, !stamps.is_empty(), "{name}: the stamp");
-                let bytes = got.response.into_body().collect().await.unwrap().to_bytes();
+                if stamped == stamps.is_empty() {
+                    wrong.push(format!("{name}: the stamp"));
+                }
+                let bytes = match got.response.into_body().collect().await {
+                    Ok(bytes) => bytes.to_bytes(),
+                    Err(error) => {
+                        wrong.push(format!("{name}: the body broke off, {error}"));
+                        continue;
+                    }
+                };
                 let bytes = match headers.get("content-encoding").map(String::as_str) {
                     None => bytes.to_vec(),
                     Some("gzip") => unpack(&bytes, Encoding::Gzip, MAX_TMDB).unwrap(),
                     Some(_) => unpack(&bytes, Encoding::Deflate, MAX_TMDB).unwrap(),
                 };
-                assert_eq!(bytes.len() as u64, want["length"], "{name}");
-                assert_eq!(sha1(&bytes), want["sha1"], "{name}");
+                let body = json!([bytes.len(), sha1(&bytes)]);
+                let wanted = json!([want["length"], want["sha1"]]);
+                differ(&mut wrong, format!("{name}, body"), &body, &wanted);
                 let asked = Value::from(network.asked.lock().unwrap().clone());
-                assert_eq!(asked, case["asked"], "{name}: what was asked");
+                differ(&mut wrong, format!("{name}, asked"), &asked, &case["asked"]);
                 answered += 1;
             }
             while !images.cache.at_rest() {
@@ -1193,15 +1310,28 @@ mod tests {
                 .filter(|(_, length, _)| *length > 0)
                 .collect();
             wanted.sort();
-            assert_eq!(files, wanted, "{about}: files");
+            differ(
+                &mut wrong,
+                format!("{about}, files"),
+                &json!(files),
+                &json!(wanted),
+            );
             for seed in head["seeds"].as_array().unwrap() {
                 let file = folder.0.join(seed["file"].as_str().unwrap());
                 let age = std::fs::metadata(file).unwrap().modified().unwrap();
                 let fresh = age.elapsed().is_ok_and(|a| a < Duration::from_secs(3600));
                 let touched = head["touched"].as_array().unwrap();
-                assert_eq!(fresh, touched.contains(&seed["file"]), "{seed}");
+                if fresh != touched.contains(&seed["file"]) {
+                    wrong.push(format!("{about}, the time of {}", seed["file"]));
+                }
             }
         }
+        assert!(
+            wrong.is_empty(),
+            "{} wrong:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
         assert!(answered >= 200, "{answered} answered");
         assert!(left >= 9, "{left} left to Node");
         // The same headers as fetch sends, and no address but the checked ones.
@@ -1223,6 +1353,108 @@ mod tests {
         assert!(told["counts"]["tmdb image"].as_u64().unwrap() > 5);
         assert!(told["portalAnsweredAt"].as_u64().unwrap() > 0);
         assert!(images.outbound().is_none());
+    }
+
+    /// Asks for a portal image with nothing else about the request: status and Cache-Control.
+    async fn ask(images: &Arc<Images>, facts: &Arc<Facts>, path: &str) -> Result<String, String> {
+        let secret = Secret::from_value("a test's own");
+        let headers = HeaderMap::new();
+        let ctx = Ctx {
+            request: api::Asked {
+                method: &Method::GET,
+                headers: &headers,
+                secure: false,
+            },
+            stamp: None,
+            facts: facts.clone(),
+            secret: &secret,
+            cache_on: false,
+            folder: "",
+            database: Path::new("unused.db"),
+        };
+        let asked = Asked::Portal { path: path.into() };
+        let answered = images.answer(&asked, &ctx).await.map_err(str::to_string)?;
+        let kept = answered.response.headers()[header::CACHE_CONTROL].to_str();
+        let status = answered.response.status().as_u16();
+        Ok(format!("{status} {}", kept.unwrap()))
+    }
+
+    /// The recorded network again, with a short wait for a place.
+    async fn full_house(limits: Limits) -> (Arc<Images>, Arc<Facts>) {
+        let all = recorded();
+        let (_, port) = Network::start(all["pages"].clone()).await;
+        let detour = Detour {
+            port,
+            dead: Vec::new(),
+            connected: Arc::default(),
+        };
+        let upstream = Upstream::detoured(names(&all), limits, detour);
+        let mut images = Images::with(upstream, LIMIT, true);
+        Arc::get_mut(&mut images).unwrap().place_wait = Duration::from_millis(50);
+        let facts = Facts::from_json(&all["scenarios"][0]["head"]["facts"]).unwrap();
+        (images, Arc::new(facts))
+    }
+
+    /// Slow hosts hold every place: Node gets the image, not the app a 404 it keeps.
+    #[tokio::test]
+    async fn no_place_for_a_body_is_nodes() {
+        let (images, facts) = full_house(Limits::IMAGES).await;
+        let ok = Ok("200 public, max-age=2592000".to_string());
+        let busy = Err("busy".to_string());
+        let every = u32::try_from(BODIES).unwrap();
+        let taken = images.bodies.clone().acquire_many_owned(every).await;
+        assert_eq!(ask(&images, &facts, "logos/one.png").await, busy);
+        // A large one has places of its own.
+        assert_eq!(ask(&images, &facts, "logos/mid.png").await, ok);
+        drop(taken);
+        assert_eq!(ask(&images, &facts, "logos/one.png").await, ok);
+        let every = u32::try_from(LARGE_BODIES).unwrap();
+        let taken = images.large.clone().acquire_many_owned(every).await;
+        assert_eq!(ask(&images, &facts, "logos/exact.png").await, busy);
+        // Its size is not declared: found out on the way, and it does not wait.
+        assert_eq!(ask(&images, &facts, "logos/over.png").await, busy);
+        assert_eq!(ask(&images, &facts, "logos/bomb.png").await, busy);
+        assert_eq!(ask(&images, &facts, "logos/gzip.svg").await, ok);
+        drop(taken);
+        assert_eq!(images.bodies.available_permits(), BODIES);
+        assert_eq!(images.large.available_permits(), LARGE_BODIES);
+    }
+
+    #[tokio::test]
+    async fn no_turn_at_the_host_is_nodes() {
+        let none = Limits {
+            per_host: 0,
+            turn: Duration::from_millis(20),
+            ..Limits::IMAGES
+        };
+        let (images, facts) = full_house(none).await;
+        let busy = Err("busy".to_string());
+        assert_eq!(ask(&images, &facts, "logos/one.png").await, busy);
+        for i in 1..OVERFLOW_HOST {
+            assert_eq!(ask(&images, &facts, &format!("{i}.png")).await, busy);
+        }
+        // Node has enough of this host's; one it was given already may be asked for again.
+        let later = Ok("404 public, max-age=5".to_string());
+        assert_eq!(ask(&images, &facts, "one-more.png").await, later);
+        assert_eq!(ask(&images, &facts, "logos/one.png").await, busy);
+    }
+
+    #[test]
+    fn node_gets_a_bounded_overflow() {
+        let overflow = Overflow::default();
+        let mut given = 0;
+        for host in 0..10 {
+            for i in 0..40 {
+                let address = format!("http://h{host}.invalid/{i}.png");
+                let asked = Asked::Proxy {
+                    u: Some(crate::secret::b64url(address.as_bytes())),
+                    s: None,
+                };
+                given += usize::from(overflow.admits(&asked));
+            }
+            assert!(given <= OVERFLOW_HOST * (host + 1), "{given}");
+        }
+        assert_eq!(given, OVERFLOW_ALL);
     }
 
     #[test]

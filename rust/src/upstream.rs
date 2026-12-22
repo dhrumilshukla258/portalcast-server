@@ -51,6 +51,8 @@ const KEEP_MAX: usize = 500;
 /// Lookups at once: each holds a blocking thread until the name server answers.
 const LOOKUPS: usize = 4;
 const LOOKUP_LIMIT: Duration = Duration::from_secs(15);
+/// The wait for one of those places, before that.
+const LOOKUP_TURN: Duration = Duration::from_secs(5);
 /// The next address is tried after this long without a connection; the first try goes on.
 const HEAD_START: Duration = Duration::from_millis(250);
 /// Hosts remembered before the unused ones are forgotten.
@@ -202,13 +204,16 @@ struct Answer {
     found: Arc<OnceCell<Found>>,
 }
 
-/// The names, looked up at most once in 30 s, and the check of what they lead to.
+/// The names, looked up at most once in 30 s, and the check of what they lead to. A name that has
+/// no address is remembered as long (Node asks again at once), so a dead one costs one lookup.
 pub struct Resolver {
     lookup: Lookup,
     answers: Mutex<HashMap<String, Answer>>,
     turns: Arc<Semaphore>,
     /// Provider names last seen with a public address.
     seen_public: Mutex<HashSet<String>>,
+    lookup_limit: Duration,
+    lookup_turn: Duration,
 }
 
 impl Default for Resolver {
@@ -226,6 +231,8 @@ impl Resolver {
             answers: Mutex::default(),
             turns: Arc::new(Semaphore::new(LOOKUPS)),
             seen_public: Mutex::default(),
+            lookup_limit: LOOKUP_LIMIT,
+            lookup_turn: LOOKUP_TURN,
         }
     }
 
@@ -260,8 +267,8 @@ impl Resolver {
             .get_or_init(|| self.look_up(name.clone()))
             .await
             .clone();
-        if found.is_err() {
-            // Asked again next time, as Node does.
+        if found == Err(Failed::Busy) {
+            // It was never asked for.
             let mut answers = locked(&self.answers);
             if answers
                 .get(&name)
@@ -274,23 +281,27 @@ impl Resolver {
     }
 
     async fn look_up(&self, name: String) -> Found {
-        let asked = async {
-            let turn = self.turns.clone().acquire_owned().await.ok()?;
-            let lookup = self.lookup.clone();
-            let found = tokio::task::spawn_blocking(move || {
-                // Held by the thread, which goes on when nobody waits any more.
-                let _turn = turn;
-                lookup(&name)
-            });
-            found.await.ok()?.ok()
+        let turn = timeout(self.lookup_turn, self.turns.clone().acquire_owned()).await;
+        let Ok(Ok(turn)) = turn else {
+            return Err(Failed::Busy);
         };
-        let mut addresses = match timeout(LOOKUP_LIMIT, asked).await {
-            Ok(Some(addresses)) => addresses,
-            _ => return Err(Failed::Lookup),
+        let (lookup, asked) = (self.lookup.clone(), name.clone());
+        let found = tokio::task::spawn_blocking(move || {
+            // Held by the thread, which goes on when nobody waits any more.
+            let _turn = turn;
+            lookup(&asked)
+        });
+        let mut addresses = match timeout(self.lookup_limit, found).await {
+            Ok(Ok(Ok(addresses))) => addresses,
+            _ => Vec::new(),
         };
         let mut seen = HashSet::new();
         addresses.retain(|a| seen.insert(*a));
         if addresses.is_empty() {
+            // Remembered from now on, not from when it was asked.
+            if let Some(answer) = locked(&self.answers).get_mut(&name) {
+                answer.at = Instant::now();
+            }
             return Err(Failed::Lookup);
         }
         Ok(addresses.into())
@@ -385,11 +396,11 @@ pub struct Limits {
 
 impl Limits {
     pub const IMAGES: Limits = Limits {
-        per_host: 16,
+        per_host: 8,
         total: 64,
         idle_per_host: 4,
         idle_for: Duration::from_secs(15),
-        turn: Duration::from_secs(20),
+        turn: Duration::from_secs(12),
         connect: Duration::from_secs(10),
         first_byte: Duration::from_secs(15),
         silent: Duration::from_secs(15),
@@ -1004,6 +1015,43 @@ pub(crate) mod tests {
             }
         }
         assert!(asked >= 280, "{asked} hosts");
+    }
+
+    /// A name server that hangs: a name's own time starts at its turn, one without a turn is `Busy`
+    /// and not remembered, and a name without an answer is asked for once.
+    #[tokio::test]
+    async fn lookups_take_turns() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let noted = asked.clone();
+        let mut resolver = Resolver::with(Arc::new(move |name| {
+            locked(&noted).push(name.to_string());
+            if name.starts_with("slow") {
+                std::thread::sleep(Duration::from_millis(600));
+            }
+            Err(std::io::Error::other("no such name"))
+        }));
+        resolver.lookup_limit = Duration::from_millis(100);
+        resolver.lookup_turn = Duration::from_millis(100);
+        let resolver = Arc::new(resolver);
+        let mut asks = JoinSet::new();
+        for i in 0..LOOKUPS {
+            let resolver = resolver.clone();
+            asks.spawn(async move { resolver.addresses_of(&format!("slow{i}.invalid")).await });
+        }
+        while let Some(found) = asks.join_next().await {
+            assert_eq!(found.unwrap(), Err(Failed::Lookup));
+        }
+        // Their threads still hold every place.
+        let found = resolver.addresses_of("next.invalid").await;
+        assert_eq!(found, Err(Failed::Busy));
+        sleep(Duration::from_millis(700)).await;
+        for _ in 0..3 {
+            let found = resolver.addresses_of("next.invalid").await;
+            assert_eq!(found, Err(Failed::Lookup));
+        }
+        let asked = locked(&asked);
+        assert_eq!(asked.iter().filter(|n| *n == "next.invalid").count(), 1);
+        assert_eq!(asked.len(), LOOKUPS + 1);
     }
 
     #[test]
