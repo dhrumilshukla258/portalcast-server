@@ -24,8 +24,8 @@ export type SignInFailure = "refused" | "blocked" | "away";
 /** No sign-in is started now. */
 export class SignInPausedError extends Error {
   readonly signInPaused = true;
-  constructor(seconds: number, reason: string, readonly providerDown: boolean) {
-    super(`Signing in to the portal failed (${reason}); the next try is in ${seconds} s at the earliest`);
+  constructor(what: string, seconds: number, reason: string, readonly providerDown: boolean) {
+    super(`${what} failed (${reason}); the next try is in ${seconds} s at the earliest`);
   }
 }
 
@@ -36,10 +36,18 @@ export class SignInBrake {
   private reason = "";
   private isAway = false;
 
+  /** `what`: for the message. The M3U downloads wait in the same way (m3u/provider.ts). */
+  constructor(private readonly what = "Signing in to the portal") {}
+
+  /** No sign-in may start now. */
+  get isOn(): boolean {
+    return this.until > monotonicMs();
+  }
+
   /** Throws while no sign-in may start. */
   check(): void {
     const left = this.until - monotonicMs();
-    if (left > 0) throw new SignInPausedError(Math.ceil(left / 1000), this.reason, this.isAway);
+    if (left > 0) throw new SignInPausedError(this.what, Math.ceil(left / 1000), this.reason, this.isAway);
   }
 
   /** A sign-in failed; gives the wait. `atLeastMs`: the portal asked for a longer one. */

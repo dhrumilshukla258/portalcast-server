@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import zlib from "zlib";
+import { Readable } from "stream";
 import { parseM3u, buildLibrary, kindOf, episodeOf, idOf } from "../src/providers/m3u/parse";
 import { XmltvReader, xmltvTime } from "../src/providers/m3u/xmltv";
 import { initialConfig } from "../src/config/server";
@@ -145,4 +146,33 @@ test("provider: downloads the playlist and the gzipped guide, answers like Xtrea
   const lookup = (await p.getMovies({ category: "*", page: 1, movieId: bb.id as any, episodeId: eps[0].id as any })).js.data;
   assert.equal(lookup[0]?.cmd, "http://host.example:8080/series/user/pass/7001.mp4");
   assert.equal(p.localGuide, true);
+});
+
+test("a failed download is a failure, not an empty list, and not every question tries again", async () => {
+  const { httpClient } = await import("../src/streaming/httpClient");
+  const { M3uProvider } = await import("../src/providers/m3u/provider");
+  const real = httpClient.defaults.adapter;
+  let asked = 0;
+  httpClient.defaults.adapter = (async (config: any) => {
+    asked++;
+    return { status: 503, statusText: "", headers: {}, config, request: {}, data: Readable.from(["away"]) };
+  }) as any;
+  try {
+    Object.assign(initialConfig, { providerType: "m3u", m3uUrl: "http://lists.invalid/none.m3u", xmltvUrl: "" });
+    const none = new M3uProvider();
+    await assert.rejects(none.getChannels(), (e: any) => e.providerDown === true);
+    await assert.rejects(none.getMovies({ category: "*", page: 1 }));
+    await assert.rejects(none.getChannelGroups());
+    assert.equal(asked, 1);
+    none.clearCache(); // by hand: it may try at once
+    await assert.rejects(none.getChannels());
+    assert.equal(asked, 2);
+    // The guide, asked for channel after channel.
+    Object.assign(initialConfig, { m3uUrl: "data:text/plain;base64," + Buffer.from(PLAYLIST).toString("base64"), xmltvUrl: "http://lists.invalid/guide.xml" });
+    const p = new M3uProvider();
+    for (const c of (await p.getChannels()).js.data) await assert.rejects(p.getEPG(c.id));
+    assert.equal(asked, 3);
+  } finally {
+    httpClient.defaults.adapter = real;
+  }
 });

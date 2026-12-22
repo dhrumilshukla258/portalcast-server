@@ -5,6 +5,9 @@
 // - The playlist is downloaded and read line by line (never held whole), parsed into a library
 //   (parse.ts), kept in memory and saved under the data folder, so a restart serves at once.
 //   Refreshed once a day (checked hourly); a failed download keeps the previous library.
+// - After a failed download the next one waits (signInBrake.ts): the guide is asked for by thousands of
+//   channels in a row. Without a playlist, or when the guide could not be had, the answer is a failure,
+//   not an empty list: a refresh would store that.
 // - The guide: the profile's XMLTV link, else the playlist's own url-tvg. Read as a stream,
 //   6 h back to 2 days ahead (xmltv.ts), refreshed every 6 h. Channels match by tvg-id, then by
 //   name. getEPG answers from memory, so the guide fetch needs no pacing (localGuide).
@@ -22,6 +25,7 @@ import { logger } from "@/infra/logger";
 import { hostLabel, reasonOf } from "@/infra/logSafe";
 import { dataDir } from "@/infra/paths";
 import { httpClient } from "@/streaming/httpClient";
+import { SignInBrake } from "@/providers/signInBrake";
 import { buildLibrary, M3uParser, type M3uLibrary, type M3uShow } from "./parse";
 import { XmltvReader, type Guide } from "./xmltv";
 import type { ArrayData, Channel, Data, EPG_List, Genre, MoviesApiParams, Program, Programs, Video } from "@/types/domain";
@@ -47,7 +51,7 @@ async function openDownload(url: string, signal: AbortSignal): Promise<Readable>
   if (res.status >= 200 && res.status < 300) return res.data;
   res.data.on("error", () => undefined);
   res.data.destroy();
-  throw new Error(`HTTP ${res.status}`);
+  throw Object.assign(new Error(`HTTP ${res.status}`), { isRefusal: res.status < 500 });
 }
 
 /** Lines of a text download (gzip unpacked when the file is gzipped), streamed. */
@@ -120,6 +124,8 @@ export class M3uProvider implements IProvider {
   private timer: NodeJS.Timeout | null = null;
   private readonly url: string;
   private readonly file: string;
+  private readonly brake = new SignInBrake("The playlist download");
+  private readonly guideBrake = new SignInBrake("The guide download");
 
   constructor() {
     this.url = String((initialConfig as any).m3uUrl || "").trim();
@@ -131,8 +137,15 @@ export class M3uProvider implements IProvider {
       logger.warn(`[m3u] saved playlist unreadable, downloading it again: ${e}`);
     }
     // Daily refresh, checked hourly; unref'd so it never keeps the process alive.
-    this.timer = setInterval(() => { if (this.stale()) void this.refresh(); }, 3600_000);
+    this.timer = setInterval(() => {
+      if (!this.isActive()) clearInterval(this.timer!); // another profile has its own client
+      else if (this.stale() && !this.brake.isOn) void this.refresh();
+    }, 3600_000);
     this.timer.unref?.();
+  }
+
+  private isActive(): boolean {
+    return initialConfig.providerType === "m3u" && String((initialConfig as any).m3uUrl || "").trim() === this.url;
   }
 
   /** The id tables of the current library (rebuilt when the library changes). */
@@ -142,19 +155,25 @@ export class M3uProvider implements IProvider {
     return this.index;
   }
 
-  private async idx(): Promise<Index | null> {
+  private async idx(): Promise<Index> {
     await this.lib();
-    return this.idx_();
+    return this.idx_()!;
   }
 
   private stale(): boolean { return !this.library || Date.now() - this.library.builtAt > DAY; }
 
   /** The library, downloading it the first time (or when a day old, in the background). */
-  private async lib(): Promise<M3uLibrary | null> {
+  private async lib(): Promise<M3uLibrary> {
     this.lastRequest = Date.now();
-    if (!this.library) return this.refresh();
-    if (this.stale()) void this.refresh();
-    return this.library;
+    if (this.library) {
+      if (this.stale() && !this.brake.isOn) void this.refresh();
+      return this.library;
+    }
+    this.brake.check();
+    const library = await this.refresh();
+    if (library) return library;
+    this.brake.check(); // says why
+    throw new Error("the playlist could not be loaded");
   }
 
   refresh(): Promise<M3uLibrary | null> {
@@ -167,11 +186,13 @@ export class M3uProvider implements IProvider {
         if (!parsed.entries.length) throw new Error("no entries (not an M3U playlist?)");
         const lib = buildLibrary(parsed);
         this.library = lib;
+        this.brake.reset();
         fs.mkdirSync(path.dirname(this.file), { recursive: true });
         fs.writeFileSync(this.file + ".tmp", JSON.stringify(lib));
         fs.renameSync(this.file + ".tmp", this.file);
         logger.info(`[m3u] playlist from ${hostLabel(this.url)}: ${lib.channels.length} channels, ${lib.movies.length} movies, ${lib.shows.length} series in ${Date.now() - t0} ms`);
       } catch (e: any) {
+        if (this.stale()) this.brake.failed(e?.isRefusal ? "refused" : "away", reasonOf(e));
         logger.error(`[m3u] playlist download from ${hostLabel(this.url)} failed (keeping the previous one): ${reasonOf(e)}`);
       } finally {
         this.loading = null;
@@ -190,6 +211,7 @@ export class M3uProvider implements IProvider {
     if (this.guideLoading) return this.guideLoading;
     const url = this.guideUrl();
     if (!url) return null;
+    if (this.guideBrake.isOn) return this.guide;
     const t0 = Date.now();
     this.guideLoading = (async () => {
       try {
@@ -201,8 +223,10 @@ export class M3uProvider implements IProvider {
         }
         reader.push(batch);
         this.guide = reader.finish();
+        this.guideBrake.reset();
         logger.info(`[m3u] guide from ${hostLabel(url)}: ${this.guide.byChannel.size} channels in ${Date.now() - t0} ms`);
       } catch (e: any) {
+        this.guideBrake.failed(e?.isRefusal ? "refused" : "away", reasonOf(e));
         logger.error(`[m3u] guide download from ${hostLabel(url)} failed: ${reasonOf(e)}`);
       } finally {
         this.guideLoading = null;
@@ -217,18 +241,22 @@ export class M3uProvider implements IProvider {
   async getToken(): Promise<string | null> { return "m3u"; }
   async getExpiry(): Promise<string | null> { return null; }
   isIdle(thresholdMs = 30000): boolean { return Date.now() - this.lastRequest > thresholdMs; }
-  clearCache(): void { /* the library is the cache; refresh() replaces it */ }
+  /** The library is the cache; refresh() replaces it. What failed before may be tried again. */
+  clearCache(): void {
+    this.brake.reset();
+    this.guideBrake.reset();
+  }
 
   private genres(list: { id: string; title: string }[]): Data<Genre[]> {
     return { js: list.map((g) => ({ id: g.id, title: g.title, number: 0, alias: g.title, censored: 0 })) };
   }
 
   async getChannelGroups(): Promise<Data<Genre[]>> {
-    return this.genres((await this.lib())?.liveGroups ?? []);
+    return this.genres((await this.lib()).liveGroups);
   }
 
   async getChannels(): Promise<Data<Programs<Channel>>> {
-    const data: Channel[] = ((await this.lib())?.channels ?? []).map((c) => ({
+    const data: Channel[] = (await this.lib()).channels.map((c) => ({
       id: c.id, name: c.name, cmd: c.url, number: c.number, logo: c.logo, tv_genre_id: c.groupId, censored: "0",
     }));
     return { js: { total_items: data.length, max_page_items: data.length, data } };
@@ -239,10 +267,13 @@ export class M3uProvider implements IProvider {
   }
 
   async getEPG(channelId: string): Promise<ArrayData<EPG_List>> {
-    const ch = (await this.idx())?.channels.get(String(channelId));
+    const ch = (await this.idx()).channels.get(String(channelId));
     if (!ch) return { js: [] };
     const guide = await this.loadGuide();
-    if (!guide) return { js: [] };
+    if (!guide) {
+      this.guideBrake.check();
+      return { js: [] }; // the playlist names no guide
+    }
     const key = (ch.tvgId && guide.byChannel.has(ch.tvgId) ? ch.tvgId : null)
       ?? guide.idByName.get((ch.tvgName || ch.name).toLowerCase())
       ?? guide.idByName.get(ch.name.toLowerCase());
@@ -259,16 +290,11 @@ export class M3uProvider implements IProvider {
   }
 
   async getMoviesGroups(): Promise<Data<Genre[]>> {
-    return this.genres((await this.lib())?.movieGroups ?? []);
+    return this.genres((await this.lib()).movieGroups);
   }
 
   async getMovies(params: MoviesApiParams): Promise<Data<Programs<Video>>> {
     const lib = await this.lib();
-    if (!lib) {
-      // An empty list would say that the title is gone.
-      if (params.movieId) throw new Error("the playlist could not be loaded");
-      return { js: { total_items: 0, max_page_items: PAGE, data: [] } };
-    }
     // The apps' "resolve the episode file" call: movieId is then a series id.
     if (params.episodeId && params.movieId) {
       const ep = this.findEpisode(lib, String(params.movieId), String(params.episodeId));
@@ -286,7 +312,7 @@ export class M3uProvider implements IProvider {
   }
 
   async getMovieLink(params: { id: number | string }): Promise<any> {
-    const m = (await this.idx())?.movies.get(String(params.id));
+    const m = (await this.idx()).movies.get(String(params.id));
     return { js: { cmd: m?.url ?? "" } };
   }
 
@@ -295,7 +321,7 @@ export class M3uProvider implements IProvider {
   }
 
   async getSeriesGroups(): Promise<Data<Genre[]>> {
-    return this.genres((await this.lib())?.seriesGroups ?? []);
+    return this.genres((await this.lib()).seriesGroups);
   }
 
   private episodeVideo(show: M3uShow, e: M3uShow["seasons"][number][number]): Video {
@@ -312,11 +338,6 @@ export class M3uProvider implements IProvider {
 
   async getSeries(params: MoviesApiParams): Promise<Data<Programs<Video>>> {
     const lib = await this.lib();
-    if (!lib) {
-      // An empty list would say that the title is gone.
-      if (params.movieId) throw new Error("the playlist could not be loaded");
-      return { js: { total_items: 0, max_page_items: PAGE, data: [] } };
-    }
     const show = params.movieId ? this.idx_()?.shows.get(String(params.movieId)) : undefined;
     if (params.movieId && params.seasonId) {
       const eps = (show?.seasons[Number(params.seasonId)] ?? []).map((e) => this.episodeVideo(show!, e));
@@ -338,7 +359,7 @@ export class M3uProvider implements IProvider {
 
   async getSeriesLink(params: { series: string; id: number | string }): Promise<any> {
     const lib = await this.lib();
-    const ep = lib ? this.findEpisode(lib, String(params.series), String(params.id)) : null;
+    const ep = this.findEpisode(lib, String(params.series), String(params.id));
     return { js: { cmd: ep?.cmd ?? "" } };
   }
 }
