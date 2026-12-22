@@ -28,6 +28,8 @@ export function publicSession(s: ReturnType<typeof streamTracker.list>[number]) 
 
 /** The user fields the admin page may have. */
 export const USER_FIELDS = ["id", "email", "name", "role", "isActive", "avatarUrl", "preferences", "lastLogin", "createdAt", "updatedAt"] as const;
+/** An account as the admin page may have it. */
+export const publicUser = (user: User): Record<string, unknown> => Object.fromEntries(USER_FIELDS.map((field) => [field, (user.toJSON() as any)[field]]));
 
 export const userManagementRoutes: ServerRoute[] = [
   {
@@ -129,9 +131,6 @@ export const userManagementRoutes: ServerRoute[] = [
           if (typeof plain.preferences === "string") {
             try { plain.preferences = JSON.parse(plain.preferences); } catch { /* leave as-is */ }
           }
-          delete plain.passwordHash;
-          delete plain.salt;
-          delete plain.openSubtitlesPasswordEnc;
           return plain;
         });
       } catch (error) {
@@ -186,9 +185,7 @@ export const userManagementRoutes: ServerRoute[] = [
         });
 
         // Don't return credentials fields in response
-        const resUser = newUser.toJSON() as any;
-        delete resUser.passwordHash;
-        delete resUser.salt;
+        const resUser = publicUser(newUser);
         return resUser;
       } catch (error) {
         logger.error({ err: error }, "Error creating user");
@@ -266,9 +263,7 @@ export const userManagementRoutes: ServerRoute[] = [
           });
         }
 
-        const resUser = user.toJSON() as any;
-        delete resUser.passwordHash;
-        delete resUser.salt;
+        const resUser = publicUser(user);
         if (password && Number(user.id) === Number(userPayload.userId)) {
           // Their own password: this sign-in ended with the others, so here is a new one.
           await user.reload();

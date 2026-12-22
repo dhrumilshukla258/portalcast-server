@@ -32,6 +32,13 @@ test("sessions carry no stream address, users only the listed fields, a deleted 
   assert.ok(list.length >= 3);
   for (const u of list) for (const k of Object.keys(u)) assert.ok((USER_FIELDS as readonly string[]).includes(k), k);
 
+  // The same fields after making and changing an account.
+  const send = (method: string, url: string, body: unknown) => server.inject({ method, url, headers, payload: JSON.stringify(body) });
+  const made = JSON.parse((await send("POST", "/api/admin/users", { email: "new@example.com", name: "New", password: "ten letters" })).payload);
+  const changed = JSON.parse((await send("PUT", `/api/admin/users/${ben.id}`, { name: "Benjamin" })).payload);
+  assert.deepEqual([made.email, changed.name], ["new@example.com", "Benjamin"]);
+  for (const u of [made, changed]) for (const k of Object.keys(u)) assert.ok((USER_FIELDS as readonly string[]).includes(k), k);
+
   // Deleting an account removes its progress, My List and subtitle choices, and only those.
   for (const u of [anna, ben]) {
     await UserProgress.create({ userId: u.id, profileId: 1, mediaId: "movie_1", progress: 5, completed: false } as any);

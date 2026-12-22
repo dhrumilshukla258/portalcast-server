@@ -2,7 +2,9 @@
 // what that leaves in the database (content/library/jellyfinSync.ts, jellyfin.ts, called by scanner.ts). Each
 // scenario is a small stand-in Jellyfin with invented titles and a list of steps with changes between them; per
 // step the questions with their answers, TMDB's too, the line it said and the tables that changed. All but the
-// first scenario begin with the step in `fresh`, recorded once. A step marked `loses` is one after which Node forgets titles it should keep: Rust must not. Then the pure parts: how one item
+// first scenario begin with the step in `fresh`, recorded once. Where a step is marked
+// `differs` Rust does otherwise on purpose: Node loses titles there, or gives one the progress of another. What
+// Rust must do is in `keeps` (files and what is in their rows), else nothing may be gone. Then the pure parts: how one item
 // is read, and which pages are asked for. rust/src/jellyfin_sync.rs takes the same.
 // Nothing leaves this process, and time passes only in the pauses of src/content.
 // Run: npx tsx rust/tests/cases/gen-jellyfin-sync.ts
@@ -90,7 +92,9 @@ async function jellyfin(input: any, init: any): Promise<Response> {
   let json: any;
   if (at.pathname === "/Library/VirtualFolders") json = home.libraries;
   else {
-    const all = home.items[at.searchParams.get("ParentId")!]?.[at.searchParams.get("IncludeItemTypes")!] ?? [];
+    const all = home.items[at.searchParams.get("ParentId")!]?.[at.searchParams.get("IncludeItemTypes")!]
+      // A library it does not know: everything on the server.
+      ?? Object.values(home.items).flatMap((one) => one[at.searchParams.get("IncludeItemTypes")!] ?? []);
     const start = Number(at.searchParams.get("StartIndex")), limit = Number(at.searchParams.get("Limit"));
     json = { Items: all.slice(start, start + limit).slice(0, wrong?.keep ?? limit), TotalRecordCount: all.length, StartIndex: start };
   }
@@ -148,7 +152,8 @@ const all = (n = 0, change: (h: Home) => void = () => {}): Home => {
 
 // ── scenarios ───────────────────────────────────────────────────────────────────────────────
 const HOUR = 3_600_000, DAY = 24 * HOUR;
-interface Step { name: string; after?: number; home?: Home; trouble?: Trouble[]; loses?: boolean }
+interface Step { name: string; after?: number; home?: Home; trouble?: Trouble[]; only?: number; differs?: boolean; keeps?: [number, Row][] }
+/** `before`: what is there; none: what the step in `fresh` leaves. */
 interface Scenario { name: string; before?: Record<string, Row[]>; steps: Step[] }
 const date = (ms: number) => new RealDate(ms).toISOString().replace("T", " ").replace("Z", " +00:00");
 const dated = { createdAt: date(START - 90 * DAY), updatedAt: date(START - 90 * DAY) };
@@ -185,7 +190,7 @@ const SCENARIOS: Scenario[] = [
       { name: "made anew, with other ids", after: HOUR, home: all(4096) },
       { name: "the key is refused", after: HOUR, trouble: [{ when: "/", status: 401 }] },
       { name: "the key is refused for the items", after: HOUR, trouble: [{ when: "/Items", status: 403 }] },
-      { name: "no libraries' answer", after: HOUR, trouble: [{ when: "/Library", status: 502 }] },
+      { name: "no libraries' answer", after: HOUR, trouble: [{ when: "/Library", status: 502 }], differs: true },
       { name: "no episodes' answer", after: HOUR, trouble: [{ when: "=Episode", status: 500 }] },
       { name: "no shows' answer", after: HOUR, trouble: [{ when: "=Series", away: true }] },
       { name: "away", after: HOUR, trouble: [{ when: "/", away: true }] },
@@ -198,18 +203,51 @@ const SCENARIOS: Scenario[] = [
       }) },
     ],
   },
-  { name: "a short page of films", steps: [first, { name: "short", after: HOUR, trouble: [{ when: "=Movie", keep: 2 }], loses: true }] },
+  { name: "a short page of films", steps: [first, { name: "short", after: HOUR, trouble: [{ when: "=Movie", keep: 2 }], differs: true }] },
   { name: "a short page of shows", steps: [first, { name: "short", after: HOUR, trouble: [{ when: "=Series", keep: 0 }] }] },
-  { name: "a short page of episodes", steps: [first, { name: "short", after: HOUR, trouble: [{ when: "=Episode", keep: 1 }], loses: true }] },
-  { name: "shows without episodes", steps: [first, { name: "none", after: HOUR, home: all(0, (h) => { h.items[SHOWS].Episode = []; }), loses: true }] },
-  { name: "an answer without a list", steps: [first, { name: "none", after: HOUR, trouble: [{ when: "=Episode", json: {} }], loses: true }] },
-  { name: "films without files", steps: [first, { name: "none", after: HOUR, home: all(0, (h) => { for (const f of h.items[FILMS].Movie) f.MediaSources = []; }), loses: true }] },
-  { name: "libraries with other ids", steps: [first, { name: "other ids", after: HOUR, loses: true, home: all(0, (h) => {
+  { name: "a short page of episodes", steps: [first, { name: "short", after: HOUR, trouble: [{ when: "=Episode", keep: 1 }], differs: true }] },
+  { name: "shows without episodes", steps: [first, { name: "none", after: HOUR, home: all(0, (h) => { h.items[SHOWS].Episode = []; }), differs: true }] },
+  { name: "an answer without a list", steps: [first, { name: "none", after: HOUR, trouble: [{ when: "=Episode", json: {} }], differs: true }] },
+  { name: "films without files", steps: [first, { name: "none", after: HOUR, home: all(0, (h) => { for (const f of h.items[FILMS].Movie) f.MediaSources = []; }), differs: true }] },
+  { name: "libraries with other ids", steps: [first, { name: "other ids", after: HOUR, differs: true, home: all(0, (h) => {
     h.libraries[0].ItemId = NEW_FILMS; h.libraries[1].ItemId = NEW_SHOWS;
     h.items = { [NEW_FILMS]: h.items[FILMS], [NEW_SHOWS]: h.items[SHOWS] };
   }) }] },
-  { name: "other ids in another place", steps: [first, { name: "moved", after: HOUR, loses: true, home: JSON.parse(JSON.stringify(all(4096)).replaceAll("/data/", "/srv/media/").replaceAll("D:\\\\Films", "/srv/media/films")) }] },
+  { name: "other ids in another place", steps: [first, { name: "moved", after: HOUR, differs: true, home: JSON.parse(JSON.stringify(all(4096)).replaceAll("/data/", "/srv/media/").replaceAll("D:\\\\Films", "/srv/media/films")) }] },
 ];
+
+const film = (n: number, Name: string, ProductionYear: number, Path: string): Row => ({ Id: id(n), Name, Type: "Movie", ProductionYear, MediaSources: [source(n + 50, Path)] });
+const onDisk = (item: number, file: number, relPath: string, year: string | null): Record<string, Row> => ({
+  item: { id: item, libraryId: 1, kind: "movie", root: "/media/films", relPath, name: relPath.slice(0, -4), year, matchedAt: date(START - HOUR), ...dated },
+  file: { id: file, itemId: item, libraryId: 1, root: "/media/films", relPath, size: 5, mtimeMs: 1, probedAt: date(START - DAY), ...dated },
+});
+const DISK = [onDisk(5, 11, "Silver Pine.mkv", null), onDisk(6, 12, "Grey Heron.mkv", "1999"), onDisk(7, 13, "Red Kite.mkv", null)];
+const twoInOne = (n: number): Home => ({
+  libraries: [LIBRARIES[1]],
+  items: { [SHOWS]: { Series: shows(n).slice(0, 1), Episode: [1, 2].map((number) => episode(n, 29 + number, 1, number, { MediaSources: [source(n + 80 + number, "/data/shows/Lantern Bay/S1/Double.mkv")] })) } },
+});
+SCENARIOS.push(
+  { name: "a library the server does not name", steps: [first, { name: "everything instead", after: HOUR, only: 1, differs: true, home: all(0, (h) => {
+    h.libraries[0].ItemId = NEW_FILMS;
+    h.items = { [NEW_FILMS]: { Movie: [...films(), film(80, "Private Lake", 2011, "/data/private/Private Lake.mkv")] } };
+  }) }] },
+  {
+    name: "the same name twice",
+    before: { libraries: FOLDERS.libraries, local_items: DISK.map((d) => d.item), media_files: DISK.map((d) => d.file) },
+    steps: [{
+      name: "first", differs: true,
+      home: { libraries: [LIBRARIES[0]], items: { [FILMS]: { Movie: [
+        film(1, "Grey Heron", 2021, "/data/films/Grey Heron.mkv"), film(2, "Red Kite", 2010, "/data/films/Red Kite (2010)/Red Kite.mkv"),
+        film(3, "Silver Pine", 2021, "/data/films/Silver Pine (2021)/Silver Pine.mkv"), film(4, "Silver Pine", 1984, "/data/films/Silver Pine.mkv"),
+      ] } } },
+      keeps: [[11, { remotePath: "/data/films/Silver Pine.mkv", itemId: 5 }], [12, { root: "/media/films", itemId: 6 }], [13, { root: "/media/films", itemId: 7 }]],
+    }],
+  },
+  { name: "two episodes in one file", before: {}, steps: [
+    { name: "first", home: twoInOne(0) },
+    { name: "made anew, with other ids", after: HOUR, home: twoInOne(4096), differs: true, keeps: [[1, { episode: 1, itemId: 1, missingSince: null }], [2, { episode: 2, itemId: 1, missingSince: null }]] },
+  ] },
+);
 
 // ── the pure parts ──────────────────────────────────────────────────────────────────────────
 const ITEMS: Row[] = [
@@ -273,14 +311,16 @@ async function main() {
       asks = []; questions = [];
       home = step.home ?? home;
       trouble = step.trouble ?? [];
-      const said = await scanner.scanLibraries();
+      const said = await scanner.scanLibraries(step.only);
       const now = await dump();
       const after = Object.fromEntries(Object.entries(now).filter(([t, rows]) => JSON.stringify(rows) !== JSON.stringify(known[t])));
+      const isKept = ([file, row]: [number, Row]) => Object.entries(row).every(([k, v]) => (now.media_files.find((f) => f.id === file)?.[k] ?? null) === v);
+      if (step.keeps?.some(isKept)) throw new Error(`Node does the same: ${s.name}`);
       // Of a step Rust does otherwise only the questions count.
-      recorded.steps.push({ name: step.name, now: begun, questions, asks, said, ...(step.loses ? { loses: true } : { after }) });
+      recorded.steps.push({ name: step.name, now: begun, questions, asks, said, ...(step.only ? { only: step.only, libraries: home.libraries } : {}), ...(step.differs ? { differs: true, keeps: step.keeps } : { after }) });
       known = now;
     }
-    if (!s.before) fresh = recorded.steps.shift();
+    if (s.before) recorded.begins = true; else fresh = recorded.steps.shift();
     scenarios.push(recorded);
   }
 
