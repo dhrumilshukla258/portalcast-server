@@ -161,7 +161,7 @@ mod tests {
         let answer = door.ask_provider(Op::MovieLink, args).await;
         assert_eq!(told(answer), r#"ok {"js":[]}"#);
         let asked = door.0.0.lock().unwrap().clone();
-        let want = r#"/__front/provider {"args":{"id":"7","series":""},"op":"movie_link"} 130"#;
+        let want = r#"/__front/provider {"args":{"id":"7","series":""},"op":"movie_link"} 3600"#;
         assert_eq!(asked, [want]);
 
         let door = Door(Calls(Mutex::default(), Err("no answer in time".into())));
