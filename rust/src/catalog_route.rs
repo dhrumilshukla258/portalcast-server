@@ -758,7 +758,7 @@ pub(crate) mod tests {
         let name = snapshot.file_name().unwrap();
         std::fs::copy(snapshot, dir.join("catalog").join(name)).unwrap();
         let path = dir.join("database.db");
-        let conn = Connection::open(&path).unwrap();
+        let conn = crate::db::for_tests(&path);
         conn.execute_batch(include_str!("../schema/schema.sql"))
             .unwrap();
         conn.execute_batch(

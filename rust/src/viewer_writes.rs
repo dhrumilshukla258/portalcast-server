@@ -1015,8 +1015,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("database.db");
         let _ = std::fs::remove_file(&path);
-        Connection::open(&path)
-            .unwrap()
+        crate::db::for_tests(&path)
             .execute_batch(include_str!("../schema/schema.sql"))
             .unwrap();
         let counters = Arc::new(HomeCounters::default());

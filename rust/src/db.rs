@@ -37,3 +37,11 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     )?;
     Ok(conn)
 }
+
+/// A test's database: it need not survive a crash, so no write waits for the disk.
+#[cfg(test)]
+pub fn for_tests(path: impl AsRef<Path>) -> Connection {
+    let conn = Connection::open(path).unwrap();
+    conn.execute_batch("PRAGMA synchronous=OFF").unwrap();
+    conn
+}

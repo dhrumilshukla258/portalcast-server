@@ -614,7 +614,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let database = folder.join("database.db");
-        let conn = Connection::open(&database).unwrap();
+        let conn = crate::db::for_tests(&database);
         conn.execute_batch(include_str!("../schema/schema.sql"))
             .unwrap();
         fill(&conn, &data["tables"]);

@@ -1420,7 +1420,7 @@ mod tests {
 
         /// A second connection writes, as Node does.
         fn write(&self, sql: &str) {
-            let conn = Connection::open(self.folder.join("database.db")).unwrap();
+            let conn = crate::db::for_tests(self.folder.join("database.db"));
             conn.execute_batch(sql).unwrap();
         }
 

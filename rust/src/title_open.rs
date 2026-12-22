@@ -1667,7 +1667,7 @@ mod tests {
                     text
                 };
                 let key = format!("tmdb_tv_season_{}_{}", args["tmdbId"], args["season"]);
-                let conn = Connection::open(&self.path).unwrap();
+                let conn = crate::db::for_tests(&self.path);
                 conn.execute(
                     "INSERT OR REPLACE INTO xtream_cache (key, value) VALUES (?1, ?2)",
                     [&key, stored],
@@ -1727,7 +1727,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(folder);
         std::fs::create_dir_all(folder).unwrap();
         let path = folder.join("database.db");
-        let conn = Connection::open(&path).unwrap();
+        let conn = crate::db::for_tests(&path);
         conn.execute_batch("PRAGMA journal_mode=WAL").unwrap();
         conn.execute_batch(include_str!("../schema/schema.sql"))
             .unwrap();
@@ -1778,7 +1778,7 @@ mod tests {
                     titles = Titles::new(path.clone(), catalog.clone());
                 }
                 if let Some(sql) = step["sql"].as_str() {
-                    Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+                    crate::db::for_tests(&path).execute_batch(sql).unwrap();
                 }
                 let answers = step["asked"].as_array().unwrap().iter();
                 let door = Arc::new(Recorded {
@@ -1867,7 +1867,7 @@ mod tests {
 
     /// The kept answers that still count, by key, with a digest of each.
     fn kept(path: &Path, secret: &Secret) -> Value {
-        let conn = Connection::open(path).unwrap();
+        let conn = crate::db::for_tests(path);
         let mut statement = conn
             .prepare("SELECT cacheKey, response, expiresAt FROM content_cache WHERE cacheKey LIKE '%-detail-v2:%' ORDER BY cacheKey")
             .unwrap();
