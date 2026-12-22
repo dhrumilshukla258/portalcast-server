@@ -168,6 +168,16 @@ impl Side {
         *locked(&self.now)
     }
 
+    /// The slot of the profile that is asked now. None: nobody is, or by Node.
+    pub fn slot(&self) -> Option<u64> {
+        match self.now() {
+            Now::Stalker => self.stalker.session().map(|s| s.slot()),
+            Now::Xtream => self.xtream.account().map(|a| a.slot()),
+            Now::M3u => self.m3u.list().map(|l| l.slot()),
+            Now::Nobody | Now::Node => None,
+        }
+    }
+
     /// Makes sure that this server alone asks. A file system without locks can't tell: then it does, and
     /// Admin's overview says so.
     fn take_lock(&self) -> Result<(), String> {

@@ -668,7 +668,7 @@ impl List {
         locked(&self.state)
     }
 
-    fn slot(&self) -> u64 {
+    pub(crate) fn slot(&self) -> u64 {
         self.slot.load(Ordering::Acquire)
     }
 

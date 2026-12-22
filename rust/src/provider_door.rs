@@ -108,7 +108,7 @@ impl<C: AskText> ProviderDoor for Door<C> {
 }
 
 /// `{"ok":…,"slot":0}`, `{"down":true}` or `{"failed":404}`, exactly as providerDoor.ts writes them.
-fn read(mut text: String) -> Answer {
+pub(crate) fn read(mut text: String) -> Answer {
     const OK: &str = "{\"ok\":";
     if text.starts_with(OK) && text.len() > OK.len() + 1 && text.ends_with('}') {
         text.pop();
