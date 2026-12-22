@@ -10,9 +10,9 @@
 //! progress and My List hang on a title's id and are never touched. Which copy is shown is chosen last.
 //!
 //! **What is not seen is not gone.** A folder or file that could not be read is noted (`Walked::unread`), and
-//! nothing in it, or that it is part of, is marked; nor in an empty folder that had files, which is what a
-//! share that is not mounted leaves. A library folder that is away, or empty while it had files, is left alone.
-//! Many titles that went at once are kept a month. A file is only "broken" when it is still there after
+//! nothing in it, or that it is part of, is marked. A library folder that is away, or empty while it had
+//! files, is left alone. Titles that went, many at once or out of a folder that is empty now, are kept a
+//! month: that is how a share that is not mounted looks. A file is only "broken" when it is still there after
 //! ffprobe failed; one ffprobe was too slow for is tried again. Nothing is removed while the clock is in
 //! doubt (cleanup.rs), nor by a date no clock of a server can have written.
 //!
@@ -206,7 +206,8 @@ pub struct Walked {
     pub titles: Vec<FoundTitle>,
     /// Folders and files that could not be read, below the library's folder ("" is that one itself).
     pub unread: Vec<PathBuf>,
-    /// Folders with nothing in them at all: what is left of a share that is not mounted looks the same.
+    /// Folders with nothing in them at all. A share that is not mounted is one too, and says so without an
+    /// error: what was in them is missing, but kept for `GRACE_OF_MANY`.
     pub empty: Vec<PathBuf>,
 }
 
@@ -961,12 +962,6 @@ impl Known {
             files: ids("media_files")?,
         })
     }
-
-    /// Whether it had files in this folder.
-    fn has_below(&self, folder: &Path) -> bool {
-        let mut places = self.files.keys();
-        places.any(|rel| Path::new(rel).starts_with(folder))
-    }
 }
 
 /// What is known of a file.
@@ -1324,18 +1319,23 @@ struct Gone {
     old: Vec<(i64, Option<String>)>,
 }
 
-/// `unread`: places nothing is known of.
+/// `walked`: which places are unread, so that nothing is known of them, and which are empty.
 fn find_gone(
     c: &Connection,
     library: i64,
     root: &str,
     seen: &Synced,
-    unread: &[PathBuf],
+    walked: &Walked,
     now: u64,
 ) -> rusqlite::Result<Gone> {
-    let is_in = |rel: &str| unread.iter().any(|u| Path::new(rel).starts_with(u));
-    // Of a title that has a place nobody could look into, too.
-    let is_around = |rel: &str| unread.iter().any(|u| u.starts_with(rel));
+    let is_in = |rel: &str, places: &[PathBuf]| {
+        let mut places = places.iter();
+        places.any(|place| Path::new(rel).starts_with(place))
+    };
+    // A title may also have such a place in its folder.
+    let is_at = |rel: &str, places: &[PathBuf]| {
+        is_in(rel, places) || places.iter().any(|place| place.starts_with(rel))
+    };
     let files: Vec<(i64, String)> = c
         .prepare("SELECT id, IFNULL(relPath, '') FROM media_files WHERE libraryId = ?1 AND root = ?2 AND missingSince IS NULL")?
         .query_map(params![library, root], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -1349,7 +1349,7 @@ fn find_gone(
     let mut gone = Gone {
         files: files
             .into_iter()
-            .filter(|(id, rel)| !seen.files.contains(id) && !is_in(rel))
+            .filter(|(id, rel)| !seen.files.contains(id) && !is_in(rel, &walked.unread))
             .map(|(id, _)| id)
             .collect(),
         ..Gone::default()
@@ -1362,7 +1362,7 @@ fn find_gone(
     }
     let all = titles.len();
     for (id, rel, since) in titles {
-        if seen.items.contains(&id) || is_in(&rel) || is_around(&rel) {
+        if seen.items.contains(&id) || is_at(&rel, &walked.unread) {
             continue;
         }
         let at = since.as_deref().and_then(parse_sequelize_date);
@@ -1373,7 +1373,8 @@ fn find_gone(
         };
         let with_it = since.as_ref().and_then(|since| together.get(since));
         let are_many = with_it.is_some_and(|n| *n >= MANY && *n * MANY_OF >= all);
-        let grace = if are_many { GRACE_OF_MANY } else { GRACE };
+        let is_long = are_many || is_at(&rel, &walked.empty);
+        let grace = if is_long { GRACE_OF_MANY } else { GRACE };
         if is_trusted && now - at > grace {
             gone.old.push((id, since));
         }
@@ -1382,20 +1383,20 @@ fn find_gone(
 }
 
 /// Marks what a library had from `root` and was not seen, and removes titles that were not for a week
-/// (`GRACE_OF_MANY` when a good part went at once). How many files were marked, and titles removed. Each
+/// (`GRACE_OF_MANY` when a good part went at once, or left an empty folder). How many files were marked, and titles removed. Each
 /// row is looked at again when it is written, a few in one transaction.
 async fn settle_missing<M: Matcher>(
     x: &ScanCtx<'_, M>,
     library: i64,
     root: &str,
     seen: &Synced,
-    unread: &[PathBuf],
+    walked: &Walked,
 ) -> Result<(usize, usize), String> {
     const FILE: &str = "UPDATE media_files SET missingSince = ?2, updatedAt = ?2 WHERE id = ?1 AND missingSince IS NULL";
     const TITLE: &str = "UPDATE local_items SET missingSince = ?2, updatedAt = ?2 WHERE id = ?1 AND missingSince IS ?3";
     let now = x.now();
     let gone = x
-        .with_db(|c| find_gone(c, library, root, seen, unread, now))
+        .with_db(|c| find_gone(c, library, root, seen, walked, now))
         .await?;
     let date = sequelize_date(now);
     let (mut missing, mut removed) = (0, 0);
@@ -1894,13 +1895,10 @@ async fn scan_folder<M: Matcher>(
         let is_unread = w.unread.iter().any(|u| u.as_os_str().is_empty());
         !w.titles.is_empty() || (known.files.is_empty() && !is_unread)
     };
-    let Some(mut walked) = walked.filter(is_there) else {
+    let Some(walked) = walked.filter(is_there) else {
         sum.skipped.push(root.to_string());
         return Ok(());
     };
-    // A share below that is not mounted is an empty folder, and says so without an error.
-    let lost = walked.empty.drain(..).filter(|e| known.has_below(e));
-    walked.unread.extend(lost);
     crate::front::log(json!({
         "event": "library_folder_read", "library": library.id, "titles": walked.titles.len(),
         "files": walked.titles.iter().map(|t| t.files.len()).sum::<usize>(), "unread": walked.unread.len(),
@@ -1944,7 +1942,7 @@ async fn scan_folder<M: Matcher>(
             );
         }
     }
-    let (missing, removed) = settle_missing(x, library.id, root, &seen, &walked.unread).await?;
+    let (missing, removed) = settle_missing(x, library.id, root, &seen, &walked).await?;
     sum.missing += missing;
     sum.removed += removed;
     Ok(())
@@ -1964,7 +1962,8 @@ async fn scan_library<M: Matcher, J: Jellyfin>(
     };
     let seen = jellyfin.sync(library, &mut sum).await;
     if seen.is_complete {
-        let (missing, removed) = settle_missing(x, library.id, JELLYFIN, &seen, &[]).await?;
+        let (missing, removed) =
+            settle_missing(x, library.id, JELLYFIN, &seen, &Walked::default()).await?;
         sum.missing += missing;
         sum.removed += removed;
     }
@@ -2329,9 +2328,14 @@ mod tests {
             let matcher = ByTmdb(&run);
             let (probe, is_streaming) = (self.ffprobe(), || false);
             let x = self.ctx(&matcher, &*probe, &is_streaming);
-            let (root, unread) = (self.path(folder), [PathBuf::from(unread)]);
+            let root = self.path(folder);
             let root = root.to_str().unwrap();
-            let settled = settle_missing(&x, 1, root, &Synced::default(), &unread);
+            let walked = Walked {
+                unread: vec![unread.into()],
+                ..Walked::default()
+            };
+            let seen = Synced::default();
+            let settled = settle_missing(&x, 1, root, &seen, &walked);
             settled.await.unwrap()
         }
 
@@ -2567,27 +2571,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_share_that_is_not_mounted_is_not_an_empty_one() {
+    async fn what_was_in_an_empty_folder_is_away_for_a_month() {
         let server = Server::with_a_film("share");
         for i in 0..3 {
             server.put(&format!("films/share/Zorblat {i} (2001)/film.mkv"), FILM);
         }
         server.scan().await;
         let (share, elsewhere) = (server.path("films/share"), server.path("elsewhere"));
-        fs::rename(&share, &elsewhere).unwrap();
-        fs::create_dir(&share).unwrap();
-        for _ in 0..2 {
-            server.later(40 * DAY);
+        let unmount = || {
+            fs::rename(&share, &elsewhere).unwrap();
+            fs::create_dir(&share).unwrap();
+        };
+        let after = async |days: u64| {
+            server.later(days * DAY);
             server.trust_the_clock(server.web.now_ms());
-            let said = server.scan().await;
-            assert!(said.contains("1 folders or files not readable"), "{said}");
-        }
-        let there = "SELECT COUNT(*) FROM local_items WHERE missingSince IS NULL";
-        assert_eq!(server.count(there), 4);
+            server.scan().await;
+            let there = "SELECT COUNT(*) FROM local_items WHERE missingSince IS NULL";
+            let all = "SELECT COUNT(*) FROM local_items";
+            (server.count(there), server.count(all))
+        };
+        unmount();
+        assert_eq!(after(0).await, (1, 4));
+        assert_eq!(after(29).await, (1, 4));
+        // Seen in between: the same titles, and the month begins again.
         fs::remove_dir(&share).unwrap();
         fs::rename(&elsewhere, &share).unwrap();
-        server.scan().await;
+        assert_eq!(after(0).await, (4, 4));
         assert_eq!(server.count("SELECT MAX(id) FROM local_items"), 4);
+        unmount();
+        assert_eq!(after(1).await, (1, 4));
+        assert_eq!(after(30).await, (1, 4));
+        assert_eq!(after(1).await, (1, 1));
     }
 
     #[tokio::test]

@@ -58,6 +58,7 @@ mod imdb_match;
 mod integrity;
 mod jellyfin;
 mod jellyfin_relay;
+mod jellyfin_sync;
 mod jobs;
 mod js_json;
 mod js_math;
