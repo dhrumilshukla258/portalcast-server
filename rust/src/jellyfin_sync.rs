@@ -1,7 +1,7 @@
 #![allow(dead_code)] // wired by the lead
 //! Reads the connected Jellyfin server's libraries into My Library's tables (src/content/library/
 //! jellyfinSync.ts; jellyfin.ts, how an item is read). library_scan.rs `scan` calls it through its trait
-//! `Jellyfin`, marks what was not seen and removes it after a week. rust/tests/cases/jellyfin-sync.json is
+//! `Jellyfin`, marks what was not seen and later removes it. rust/tests/cases/jellyfin-sync.json is
 //! recorded from Node: the same server, the same questions, the same rows.
 //!
 //! A title is a row of `local_items` with root "jellyfin" and Jellyfin's id as its place, a file one of
@@ -30,7 +30,7 @@
 
 use crate::api::object;
 use crate::catalog_page::Kind;
-use crate::jellyfin_relay::{ROOT, is_id};
+use crate::jellyfin_relay::{ROOT, Server as Address, is_id};
 use crate::library_nfo::{Actor, Nfo, is_imdb_id};
 use crate::library_probe::resolution_label;
 use crate::library_scan::{
@@ -45,17 +45,18 @@ use crate::time::sequelize_date;
 use crate::upstream::{Ask, Facts, Limits, Reach, Resolver, Upstream};
 use http_body_util::{BodyExt, Limited};
 use hyper::Method;
-use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
+use hyper::header::{self, HeaderValue};
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 use url::Url;
 
+const DAY: u64 = 24 * 60 * 60 * 1000;
 /// Items of one answer.
 const PAGE: usize = 200;
 /// More than any library has: a server that never comes to an end is not read for ever.
@@ -99,8 +100,7 @@ fn refused(status: u16, path: &str) -> String {
 pub struct Online {
     upstream: Arc<Upstream>,
     facts: Facts,
-    base: String,
-    key: String,
+    address: Address,
 }
 
 impl Online {
@@ -113,7 +113,7 @@ impl Online {
         url: &str,
         key: &str,
     ) -> Result<Option<Online>, &'static str> {
-        let Some(base) = crate::jellyfin::base_url(url, key) else {
+        let Some(address) = Address::at(url, key) else {
             return Ok(None);
         };
         if !facts.direct || !crate::upstream::environment_is_direct() {
@@ -122,26 +122,14 @@ impl Online {
         Ok(Some(Online {
             upstream: Upstream::new(resolver, LIMITS),
             facts,
-            base,
-            key: js_trim(key).to_string(),
+            address,
         }))
     }
 
-    fn headers(&self) -> Result<HeaderMap, String> {
-        let key = &self.key;
-        let device = format!(
-            r#"MediaBrowser Client="PortalCast", Device="PortalCast Server", DeviceId="portalcast-server", Version="1", Token="{key}""#
-        );
-        let mut headers = HeaderMap::new();
-        for (name, value) in [
-            (header::AUTHORIZATION, &device),
-            (HeaderName::from_static("x-emby-token"), key),
-        ] {
-            let value = HeaderValue::from_str(value);
-            let mut value = value.map_err(|_| "the API key has characters no key has")?;
-            value.set_sensitive(true);
-            headers.insert(name, value);
-        }
+    async fn read(&self, path: &str) -> Result<Value, String> {
+        let url = Url::parse(&format!("{}{path}", self.address.base));
+        let url = url.map_err(|_| "its address is not usable")?;
+        let mut headers = self.address.headers()?;
         for (name, value) in [
             (header::ACCEPT, "application/json"),
             (header::USER_AGENT, "node"),
@@ -149,16 +137,10 @@ impl Online {
         ] {
             headers.insert(name, HeaderValue::from_static(value));
         }
-        Ok(headers)
-    }
-
-    async fn read(&self, path: &str) -> Result<Value, String> {
-        let url = Url::parse(&format!("{}{path}", self.base));
-        let url = url.map_err(|_| "its address is not usable")?;
         let ask = Ask {
             method: Method::GET,
             url: &url,
-            headers: self.headers()?,
+            headers,
             body: None,
             // The address is the owner's own setting.
             reach: Reach::Trusted,
@@ -190,6 +172,8 @@ impl Server for Online {
 struct Listed<T> {
     all: Vec<T>,
     is_whole: bool,
+    /// How many came, and how many there are by the server's count.
+    counts: (usize, usize),
 }
 
 /// jellyfin.ts jellyfinItems: every item of a type in a library, page by page, asked for as Node asks. Each
@@ -234,6 +218,7 @@ async fn list<T>(
             return Ok(Listed {
                 all,
                 is_whole: is_end && seen.len() + odd >= total,
+                counts: (seen.len() + odd, total),
             });
         }
     }
@@ -539,6 +524,8 @@ struct Content {
     titles: Vec<Title>,
     episodes: Vec<Episode>,
     is_whole: bool,
+    /// Of each list that is not whole: how many came, and how many there are by the server's count.
+    short: Vec<(usize, usize)>,
 }
 
 impl Content {
@@ -549,11 +536,21 @@ impl Content {
                 titles: films.all,
                 episodes: Vec::new(),
                 is_whole: films.is_whole,
+                short: (!films.is_whole)
+                    .then_some(films.counts)
+                    .into_iter()
+                    .collect(),
             });
         }
         let shows = list(server, library, "Series", Title::read).await?;
         let episodes = list(server, library, "Episode", Episode::read).await?;
+        let lists = [
+            (shows.is_whole, shows.counts),
+            (episodes.is_whole, episodes.counts),
+        ];
+        let short = lists.into_iter().filter(|(is_whole, _)| !is_whole);
         Ok(Content {
+            short: short.map(|(_, counts)| counts).collect(),
             titles: shows.all,
             episodes: episodes.all,
             is_whole: shows.is_whole && episodes.is_whole,
@@ -618,7 +615,8 @@ struct Known {
     items: HashMap<i64, Item>,
     /// This library's.
     own: Shelf,
-    /// Those of Jellyfin libraries that are switched off: one that is renamed there gets another id.
+    /// Those of Jellyfin libraries that are switched off: one that is renamed there gets another id. Only a
+    /// library that is on takes titles from one that is off, so none goes back and forth.
     off: Shelf,
     /// Files of folder libraries, by their names in small letters.
     folders: HashMap<String, Vec<usize>>,
@@ -647,7 +645,8 @@ impl Known {
             Kind::Series => "series",
         };
         let off = format!(
-            "root = 'jellyfin' AND libraryId != ?1 AND libraryId IN (SELECT id FROM libraries WHERE source = 'jellyfin' AND enabled = 0 AND kind = '{kind}')"
+            "root = 'jellyfin' AND libraryId != ?1 AND libraryId IN (SELECT id FROM libraries WHERE source = 'jellyfin' AND enabled = 0 AND kind = '{kind}')
+             AND EXISTS (SELECT 1 FROM libraries WHERE id = ?1 AND enabled = 1)"
         );
         let folders = format!(
             "root != 'jellyfin' AND libraryId != ?1 AND libraryId IN (SELECT id FROM libraries WHERE source IS NOT 'jellyfin' AND kind = '{kind}')"
@@ -1181,6 +1180,14 @@ pub async fn sync<M: Matcher, S: Server>(
     seen
 }
 
+/// Whether a library's short list is to be told now: once a day. While its server's count never comes true
+/// nothing of the library is ever marked missing, which somebody should see.
+fn is_news(told: &Mutex<HashMap<i64, u64>>, library: i64, now: u64) -> bool {
+    let day = now / DAY;
+    let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+    told.insert(library, day) != Some(day)
+}
+
 async fn sync_into<M: Matcher, S: Server>(
     x: &JfCtx<'_, M, S>,
     library: &Library,
@@ -1207,6 +1214,13 @@ async fn sync_into<M: Matcher, S: Server>(
         return Err(why.into());
     }
     if !content.is_whole {
+        static TOLD: LazyLock<Mutex<HashMap<i64, u64>>> = LazyLock::new(Mutex::default);
+        if is_news(&TOLD, library.id, x.scan.matcher.now_ms()) {
+            crate::front::log(json!({
+                "event": "jellyfin_list_short", "library": library.id, "came_and_counted": content.short,
+                "effect": "nothing of this library is marked missing until its list is whole",
+            }));
+        }
         let note = "part of Jellyfin's list, which was cut short";
         sum.skipped.push(note.into());
     }
@@ -1301,11 +1315,9 @@ mod tests {
     use std::collections::{BTreeMap, VecDeque};
     use std::path::Path;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{LazyLock, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    const DAY: u64 = 24 * 60 * 60 * 1000;
     const TABLES: [(&str, &str); 9] = [
         ("libraries", "id"),
         ("local_items", "id"),
@@ -1846,6 +1858,38 @@ mod tests {
         assert_eq!(home.count(missing), 0);
     }
 
+    #[tokio::test]
+    async fn titles_move_only_from_a_library_that_is_off_to_one_that_is_on() {
+        let home = Home::after_the_first().await;
+        home.execute(
+            "INSERT INTO libraries (id, name, kind, source, folders, enabled, createdAt, updatedAt)
+             VALUES (9, 'Other', 'movies', 'jellyfin', '[]', 1, '', '')",
+        );
+        let films = Library {
+            id: 9,
+            name: "Other".into(),
+            kind: Kind::Movie,
+            is_jellyfin: true,
+            folders: Vec::new(),
+        };
+        // (whether the films' library is on, whether the other one is), and what the other may take.
+        for (theirs, own, titles) in [(1, 1, 0), (1, 0, 0), (0, 0, 0), (0, 1, 4)] {
+            home.execute(&format!(
+                "UPDATE libraries SET enabled = {theirs} WHERE id = 1; UPDATE libraries SET enabled = {own} WHERE id = 9;"
+            ));
+            let known = Known::read(&home.db.lock().unwrap(), &films).unwrap();
+            assert_eq!(known.off.titles.len(), titles, "{theirs} {own}");
+        }
+    }
+
+    #[test]
+    fn a_short_list_is_told_once_a_day() {
+        let told = Mutex::default();
+        let days = [(1, 5), (1, 5), (2, 5), (1, 6)];
+        let news = days.map(|(library, day)| is_news(&told, library, day * DAY + 7));
+        assert_eq!(news, [true, false, true, true]);
+    }
+
     // ── the key ────────────────────────────────────────────────────────────────
 
     /// Answers one question with `answer`; what it was asked.
@@ -1864,8 +1908,7 @@ mod tests {
         let server = Online {
             upstream: stand_in_with(port, &["home.invalid"], LIMITS),
             facts: Facts::default(),
-            base: "http://home.invalid:8096".into(),
-            key: "key-of-this-test".into(),
+            address: Address::at("http://home.invalid:8096", "key-of-this-test").unwrap(),
         };
         let path = "/Items?ParentId=1";
         let got = server.get(path, Duration::from_secs(20)).await;
@@ -1912,7 +1955,7 @@ mod tests {
     fn without_settings_there_is_no_server_and_a_proxy_is_nodes() {
         let new = |facts: Facts, url: &str, key: &str| {
             let made = Online::new(Arc::default(), facts, url, key);
-            made.map(|server| server.map(|s| (s.base, s.key)))
+            made.map(|server| server.map(|s| s.address.base))
         };
         let direct = || Facts {
             direct: true,
@@ -1925,7 +1968,7 @@ mod tests {
             Err("proxy")
         );
         if crate::upstream::environment_is_direct() {
-            let made = Some(("http://home.invalid".to_string(), "k".to_string()));
+            let made = Some("http://home.invalid".to_string());
             assert_eq!(new(direct(), " http://home.invalid/ ", " k "), Ok(made));
         }
     }

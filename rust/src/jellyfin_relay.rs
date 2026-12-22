@@ -61,9 +61,30 @@ pub(crate) struct Server {
 
 impl Server {
     pub fn of(config: &Config) -> Option<Server> {
-        let base = crate::jellyfin::base_url(&config.jellyfin_url, &config.jellyfin_key)?;
-        let key = crate::settings::js_trim(&config.jellyfin_key).to_string();
+        Server::at(&config.jellyfin_url, &config.jellyfin_key)
+    }
+
+    /// `url`, `key`: the settings jellyfinUrl and jellyfinApiKey.
+    pub fn at(url: &str, key: &str) -> Option<Server> {
+        let base = crate::jellyfin::base_url(url, key)?;
+        let key = crate::settings::js_trim(key).to_string();
         Some(Server { base, key })
+    }
+
+    /// The headers that let this server in. The error does not hold the key.
+    pub fn headers(&self) -> Result<HeaderMap, &'static str> {
+        let key = &self.key;
+        let device = format!(
+            r#"MediaBrowser Client="PortalCast", Device="PortalCast Server", DeviceId="portalcast-server", Version="1", Token="{key}""#
+        );
+        let mut headers = HeaderMap::new();
+        let emby = HeaderName::from_static("x-emby-token");
+        for (name, value) in [(header::AUTHORIZATION, &device), (emby, key)] {
+            let mut value = HeaderValue::from_str(value).map_err(|_| "the key is no header")?;
+            value.set_sensitive(true);
+            headers.insert(name, value);
+        }
+        Ok(headers)
     }
 
     /// Whether a text of Jellyfin's holds this server's address or key. A host's name alone may be any
@@ -423,22 +444,8 @@ impl Jellyfin {
 
     /// The headers that let this server in.
     fn admitted(server: Option<&Server>) -> Result<HeaderMap, Lost> {
-        let mut headers = HeaderMap::new();
-        let Some(server) = server else {
-            return Ok(headers);
-        };
-        let key = &server.key;
-        let device = format!(
-            r#"MediaBrowser Client="PortalCast", Device="PortalCast Server", DeviceId="portalcast-server", Version="1", Token="{key}""#
-        );
-        let emby = HeaderName::from_static("x-emby-token");
-        for (name, value) in [(header::AUTHORIZATION, &device), (emby, key)] {
-            let value = HeaderValue::from_str(value);
-            let mut value = value.map_err(|_| Lost::Unreachable("the key is no header".into()))?;
-            value.set_sensitive(true);
-            headers.insert(name, value);
-        }
-        Ok(headers)
+        let headers = server.map_or_else(|| Ok(HeaderMap::new()), Server::headers);
+        headers.map_err(|why| Lost::Unreachable(why.into()))
     }
 
     /// relayJellyfin.

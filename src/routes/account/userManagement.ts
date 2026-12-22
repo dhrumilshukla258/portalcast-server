@@ -13,7 +13,8 @@ import { socketService } from "@/services/SocketService";
 import { streamTracker } from "@/services/StreamTracker";
 import { requestMetrics } from "@/services/RequestMetrics";
 import { SubtitleChoice } from "@/models/SubtitleChoice";
-import { UserProgress } from "@/models/UserProgress";
+import { deleteAllProgressOf } from "@/content/viewers";
+import { deleteAllListsOf } from "@/content/myList";
 import crypto from "crypto";
 
 /** A session as the admin page reads it: its name and who watches, never the stream's own address. */
@@ -306,12 +307,14 @@ export const userManagementRoutes: ServerRoute[] = [
         forgetAccountStatus(user.id);
         // Their progress, My List and subtitle choices (which counted toward what everyone sees first)
         // go with the account, in one transaction; nobody else's rows are touched.
-        await User.sequelize!.transaction(async (transaction) => {
-          await UserProgress.destroy({ where: { userId: user.id }, transaction });
-          await User.sequelize!.query("DELETE FROM user_list WHERE userId = ?", { replacements: [user.id], transaction });
+        const forget = await User.sequelize!.transaction(async (transaction) => {
+          const done = await deleteAllProgressOf(user.id, transaction);
+          await deleteAllListsOf(user.id, transaction);
           await SubtitleChoice.destroy({ where: { userId: user.id }, transaction });
           await user.destroy({ transaction });
+          return done;
         });
+        forget();
         return { success: true, message: "User deleted successfully" };
       } catch (error) {
         logger.error({ err: error }, "Error deleting user");
