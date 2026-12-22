@@ -503,19 +503,19 @@ impl Downloads {
         } else if !ctx.direct_links {
             // None: a portal this process does not ask.
             let portal = portal.ok_or("provider")?;
-            self.from_portal(ctx, &target, portal, range.as_deref())
+            self.open_portal_file(ctx, &target, portal, range.as_deref())
                 .await?
         } else if target.path.is_some() {
             // No route makes such a token any more.
             return Err("path");
         } else {
-            self.from_link(ctx, &target, range.as_deref()).await?
+            self.open_link(ctx, &target, range.as_deref()).await?
         };
         Ok(done(ctx, started, response))
     }
 
     /// A portal's file: provider_downloads.rs opens it.
-    async fn from_portal<P: Portal>(
+    async fn open_portal_file<P: Portal>(
         &self,
         ctx: &Ctx<'_>,
         target: &Target,
@@ -558,7 +558,7 @@ impl Downloads {
     }
 
     /// Xtream and M3U: the link the token holds.
-    async fn from_link(
+    async fn open_link(
         &self,
         ctx: &Ctx<'_>,
         target: &Target,
@@ -584,7 +584,7 @@ impl Downloads {
             home_network: ctx.home_network,
         };
         if cmd.contains(".m3u8") {
-            return self.from_playlist(ctx, target, &hops, &url).await;
+            return self.open_playlist(ctx, target, &hops, &url).await;
         }
         let mut found = hops.follow(&url, &player(range)).await;
         if let (Some(range), Ok(got)) = (range, &found)
@@ -634,7 +634,7 @@ impl Downloads {
     }
 
     /// An HLS link: its segments, as one file.
-    async fn from_playlist(
+    async fn open_playlist(
         &self,
         ctx: &Ctx<'_>,
         target: &Target,

@@ -465,7 +465,7 @@ impl Drop for Link {
 /// What a segment came to.
 enum Out {
     Whole(Whole),
-    Live(Live),
+    Live(Box<Live>),
 }
 
 /// A whole segment as ffmpeg gave it, piece by piece. Its memory is counted until the last piece is taken.
@@ -798,14 +798,14 @@ impl Tools {
                         return Err(Cut::Busy);
                     }
                     pieces.push_back(bytes);
-                    return Ok(Out::Live(Live {
+                    return Ok(Out::Live(Box::new(Live {
                         pieces,
                         grant,
                         stdout,
                         child,
                         piece,
                         _keep: keep,
-                    }));
+                    })));
                 };
                 match &mut grant {
                     Some(grant) => grant.merge(room),

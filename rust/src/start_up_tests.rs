@@ -84,11 +84,7 @@ fn dump(c: &Connection) -> Dump {
     let mut all = Dump::new();
     for table in tables(c) {
         let mut statement = c.prepare(&format!("SELECT * FROM `{table}`")).unwrap();
-        let names: Vec<String> = statement
-            .column_names()
-            .iter()
-            .map(|n| n.to_string())
-            .collect();
+        let names: Vec<String> = statement.column_names().map(String::from).collect();
         let mut rows = statement.query([]).unwrap();
         let mut found = Vec::new();
         while let Some(row) = rows.next().unwrap() {

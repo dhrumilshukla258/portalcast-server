@@ -60,8 +60,8 @@ fn a_token_is_read_as_javascript_reads_it() {
     let own = Target::of(&json!({"id": "7", "cmd": "ffmpeg http://x/y"})).unwrap();
     assert_eq!(own.internal_cmd(), None);
     let own = Target::of(&json!({"id": "7", "cmd": "/media/file_7.mpg"})).unwrap();
-    assert_eq!(own.asked()["cmd"], "/media/file_7.mpg");
-    assert_eq!(own.asked()["series"], "0");
+    assert_eq!(own.asked(None)["cmd"], "/media/file_7.mpg");
+    assert_eq!(own.asked(None)["series"], "0");
 }
 
 #[test]
