@@ -68,6 +68,7 @@ const DEFS: SettingDef[] = [
   { key: "banAfterFailures", env: "SECURITY_BAN_AFTER", type: "number", default: 20, min: 3, max: 10000, group: "Security", label: "Auto-ban after failures (in 15 minutes)", apply: "live" },
   { key: "banMinutes", env: "SECURITY_BAN_MINUTES", type: "number", default: 60, min: 1, max: 525600, group: "Security", label: "Auto-ban length (minutes)", apply: "live" },
   { key: "allowDirectStreams", env: "ALLOW_DIRECT_STREAMS", type: "boolean", default: false, group: "Security", label: "Allow direct streams", help: "Lets clients be redirected to the provider's CDN. Off keeps every stream behind the server.", apply: "live" },
+  { key: "homeNetworkStreams", env: "HOME_NETWORK_STREAMS", type: "boolean", default: true, group: "Security", label: "Allow streams from the home network", help: "On: a playlist or provider may lead to devices on your home network (a TV tuner, udpxy, Threadfin). Off: only when the provider itself is on the home network. This server's own machine is never allowed, unless the provider runs on it.", apply: "live" },
 
   // Network
   { key: "publicBaseUrl", env: "PUBLIC_BASE_URL", type: "string", default: "", group: "Network", label: "Public base URL", help: "For example https://stream.example.com. Empty: taken from each request.", apply: "live" },

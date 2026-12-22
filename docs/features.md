@@ -75,6 +75,7 @@ Every variable below except the server-start ones (`PORT`, `TLS_*`, `SQLITE_DB_P
 | `SECURITY_BAN_AFTER` | `20` | Failures (bad sign-ins, rejected tokens, hostile requests…) within 15 min that ban an address |
 | `SECURITY_BAN_MINUTES` | `60` | How long a ban lasts. Admin › Security lists events and bans and can lift them |
 | `ALLOW_DIRECT_STREAMS` | `false` | Off: every live stream is relayed by the server, so the provider's addresses never reach a client. `true` lets a client that asks (TV app "Direct live streams") be redirected to the provider's CDN |
+| `HOME_NETWORK_STREAMS` | `true` | Streams, guides and downloads may come from the home network even when the provider is public (a tuner in an online playlist). `false`: home addresses only from a provider that is itself at home. |
 
 ### Networking
 

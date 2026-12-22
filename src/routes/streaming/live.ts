@@ -17,7 +17,7 @@ import { relayLink, rewriteTag, type LinkKind } from "@/streaming/playlistLinks"
 import { streamTracker } from "@/services/StreamTracker";
 import { mintOrReuseStreamToken, streamTokenFromRequest, resolveStreamTokenFor, inheritTokenMeta, type StreamTokenMeta } from "@/services/StreamTokens";
 import { recordFailure, recordSuccess } from "@/services/StreamFailures";
-import { segmentKey, primeSegment, readSegment, type CachedSegment } from "@/services/segmentCache";
+import { pruneSegments, segmentKey, primeSegment, readSegment, type CachedSegment } from "@/services/segmentCache";
 import { portalId } from "@/providers/profileIds";
 import { activeSlot } from "@/config/profileSlots";
 
@@ -49,7 +49,8 @@ interface CacheRecord {
   masterUrl?: string;
 }
 
-const cache = new NodeCache({ stdTTL: 600, checkperiod: 60 });
+// Records are shared, not copied on every read (`useClones`): a request changes one in place.
+const cache = new NodeCache({ stdTTL: 600, checkperiod: 60, useClones: false });
 
 // ── Segment read-ahead + shared cache ───────────────────────────────────────
 // When a segment is served, the next one is prefetched in the background so the
@@ -204,22 +205,21 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
             .code(refreshedRes.status);
         }
 
-        record.baseUrl = newBaseUrl;
-        record.subpath = (refreshedRes as AxiosResponse).data
+        const subpath: string | undefined = (refreshedRes as AxiosResponse).data
           .split("\n")
           .find((line: string) => line.match(".m3u8"));
+        if (!subpath) return h.response({ error: "No valid subpath found" }).code(404);
+        record.baseUrl = newBaseUrl;
+        record.subpath = subpath;
 
-        if (!record.subpath) {
-          return h.response({ error: "No valid subpath found" }).code(404);
-        }
-
-        const subUrl = new URL(record.subpath, record.baseUrl).href;
+        const subUrl = new URL(subpath, newBaseUrl).href;
         res = await fetchPlaylist(subUrl, true);
         cache.set(cmd, record as CacheRecord);
       }
 
       const seqMatch = (res as AxiosResponse).data.match(sequenceRegex);
-      let currentSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
+      const firstSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
+      let currentSeq = firstSeq;
 
       const link = linksFor(userLabel, meta);
       const from = readFrom(res as AxiosResponse, record.baseUrl);
@@ -235,6 +235,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
 
         return generateSignedUrl(resourceId, userLabel, meta);
       });
+      pruneSegments(record.segments, firstSeq, currentSeq - 1);
 
       cache.set(cmd, record as CacheRecord);
 
@@ -251,7 +252,8 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
       if ((res as any).isBoom) return res;
 
       const seqMatch = (res as AxiosResponse).data.match(sequenceRegex);
-      let currentSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
+      const firstSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
+      let currentSeq = firstSeq;
 
       const link = linksFor(userLabel, meta);
       const from = readFrom(res as AxiosResponse, masterUrl);
@@ -273,6 +275,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
 
         return generateSignedUrl(resourceId, userLabel, meta);
       });
+      pruneSegments(record.segments, firstSeq, currentSeq - 1);
 
       cache.set(cmd, record as CacheRecord);
       return h
@@ -319,7 +322,7 @@ export const liveRoutes: ServerRoute[] = [
     handler: async (request, h) => {
       const entry = streamTokenFromRequest(request);
       if (!entry) {
-        if ((request.query as any)?.t && !request.app?.streamTokenWrongNetwork) recordFromRequest(request, "stream_token_invalid");
+        if ((request.query as any)?.t && !request.app?.streamTokenKnown) recordFromRequest(request, "stream_token_invalid");
         return h.response({ error: "Unauthorized" }).code(401);
       }
       const res: any = await serveLivePlaylist(request, h, entry);
@@ -437,14 +440,13 @@ async function servePlayerSegment(request: any, h: any) {
     if (!entry) {
       return h.response("Invalid or expired token").code(403);
     }
-    const resourceId = entry.resource; // "cmd<_>seq"
+    const resourceId = entry.resource; // "cmd<_>seq", or "cmd<_>seq<_>list" (LiveStreamService)
     const segmentUser = entry.userLabel;
     const segmentMeta: StreamTokenMeta = inheritTokenMeta(entry);
 
     if (directLinks()) {
-      // resourceId is `${cmd}<_>${seq}` (see LiveStreamService.populateCache) —
-      // strip the sequence suffix so repeated segment fetches for the same
-      // channel bucket into the same session as the cmd-keyed playlist touch.
+      // resourceId is the channel's cmd, then the segment (segmentCache.ts segmentKey). Only the
+      // cmd is used here, so a channel's segments are one session with its playlist.
       const streamKey = resourceId.split("<_>")[0];
       streamTracker.touch("live", request.info.remoteAddress, streamKey, segmentUser, segmentMeta);
       const { liveStreamService } = await import("@/services/LiveStreamService");

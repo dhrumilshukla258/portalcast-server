@@ -21,8 +21,22 @@ const MAX_KEYS = 500;
 
 const cache = new NodeCache({ stdTTL: TTL_SECONDS, checkperiod: 10, useClones: false, maxKeys: MAX_KEYS });
 
-export function segmentKey(cmd: string, seq: number): string {
-  return `${cmd}<_>${seq}`;
+/** `list`: which of the channel's playlists the segment is in, when it has several. */
+export function segmentKey(cmd: string, seq: number, list = ""): string {
+  return list ? `${cmd}<_>${seq}<_>${list}` : `${cmd}<_>${seq}`;
+}
+
+/** How far behind (or ahead of) a live playlist's newest segment one is still known. */
+const KEPT_SEGMENTS = 100;
+
+/**
+ * Drops the segments a live playlist left behind: `first` and `newest` are the numbers it lists
+ * now, all of which stay. Far higher numbers are from before the provider started again.
+ */
+export function pruneSegments(segments: Map<number, string>, first: number, newest: number): void {
+  if (newest < first) return;
+  const low = Math.min(first, newest - KEPT_SEGMENTS), high = newest + KEPT_SEGMENTS;
+  for (const seq of segments.keys()) if (seq < low || seq > high) segments.delete(seq);
 }
 
 export function hasSegment(key: string): boolean {

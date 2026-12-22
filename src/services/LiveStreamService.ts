@@ -2,13 +2,12 @@ import { httpClient } from "@/streaming/httpClient";
 import { initialConfig, directLinks } from "@/config/server";
 import { serverManager } from "@/serverManager";
 import NodeCache from "node-cache";
-import { AxiosResponse } from "axios";
 import { logger } from "@/infra/logger";
 import { reasonOf } from "@/infra/logSafe";
 import { relayLink, rewriteTag, type LinkKind } from "@/streaming/playlistLinks";
 import { mintOrReuseStreamToken } from "@/services/StreamTokens";
 import { requestMetrics } from "@/services/RequestMetrics";
-import { segmentKey, primeSegment, readSegment, type CachedSegment } from "@/services/segmentCache";
+import { pruneSegments, segmentKey, primeSegment, readSegment, type CachedSegment } from "@/services/segmentCache";
 
 // Live playlist/segment fetches go straight to the portal's media URLs via httpClient,
 // bypassing the provider's makeRequest() (which only handles the portal's JSON API and
@@ -27,37 +26,70 @@ async function trackedGet(url: string, config: Record<string, any>) {
 
 interface CacheRecord {
   baseUrl: string;
-  segments: Map<number, string>;
+  /** Per playlist of the channel (listOf; "" is the channel's own address): its segments' full
+   *  addresses by sequence number. Playlists number their segments independently. */
+  lists: Map<string, Map<number, string>>;
   subpath?: string;
   subpathRedirects?: Map<string, string>;
-  variantBaseUrl?: string;
-  /** The variant and audio playlists the provider's master listed: the only ones a client's
-   *  `subpath` may name (see allowedSubpath). */
-  offered: Set<string>;
+  /** The variant and audio playlists the provider's master listed (the only ones a client may
+   *  name, see allowedSubpath), each with the id its segments are kept under. */
+  offered: Map<string, string>;
 }
 
 /** Enough for a master whose addresses carry a new token on every fetch. */
 const MAX_OFFERED = 500;
+const MAX_LISTS = 50;
 
-function offer(record: CacheRecord, subpath: string): void {
-  record.offered.delete(subpath);
-  record.offered.add(subpath);
-  if (record.offered.size > MAX_OFFERED) record.offered.delete(record.offered.values().next().value as string);
+const pathOf = (name: string) => name.split("?")[0];
+const fileOf = (name: string) => pathOf(name).split("/").pop() ?? "";
+const isVariantLine = (line: string) => /.m3u8/.test(line);
+
+/** The playlists a master lists: its variant lines, then its audio and subtitle ones. */
+function variantsIn(master: string): string[] {
+  const lines = new Set<string>(), media = new Set<string>();
+  for (const raw of master.split("\n")) {
+    const line = raw.trim();
+    const uri = /^#EXT-X-MEDIA:.*URI="([^"]+)"/.exec(line)?.[1];
+    if (uri) media.add(uri.trim());
+    else if (line && !line.startsWith("#") && isVariantLine(line)) lines.add(line);
+  }
+  return [...new Set([...lines, ...media])];
 }
 
-const fileOf = (subpath: string) => subpath.split("?")[0].split("/").pop() ?? "";
+/**
+ * Remembers a master's playlists. A playlist's id is its path, which stays when its query carries
+ * a new token on every fetch; the whole name when only the query tells two of them apart.
+ */
+function offer(record: CacheRecord, names: string[]): void {
+  const paths = names.map(pathOf);
+  names.forEach((name, i) => {
+    record.offered.delete(name);
+    record.offered.set(name, paths.indexOf(paths[i]) === paths.lastIndexOf(paths[i]) ? paths[i] : name);
+  });
+  while (record.offered.size > MAX_OFFERED) record.offered.delete(record.offered.keys().next().value as string);
+}
+
+const listOf = (record: CacheRecord, name: string | undefined): string => (name ? record.offered.get(name) ?? name : "");
+
+/** The one of `names` that `name` stands for: the same path, else the same file name. */
+function nearest(names: string[], name: string): string | undefined {
+  const file = fileOf(name);
+  return names.find((n) => pathOf(n) === pathOf(name)) ?? (file ? names.find((n) => fileOf(n) === file) : undefined);
+}
 
 /**
- * The playlist a client's `subpath` stands for: one the provider's master listed. One from
- * an older master (a new token since, a restart) becomes the listed one with the same file name,
+ * The playlist a client's variant stands for: one the provider's master listed. One from an older
+ * master (a new token since, a restart) becomes the listed one with the same path or file name,
  * else the channel's first variant.
  */
-export function allowedSubpath(record: Pick<CacheRecord, "offered" | "subpath">, asked: string | undefined): string | undefined {
-  if (!asked) return record.subpath;
-  if (record.offered.has(asked)) return asked;
-  const file = fileOf(asked);
-  if (file) for (const o of [...record.offered].reverse()) if (fileOf(o) === file) return o;
-  return record.subpath;
+export function allowedSubpath(
+  record: { offered: { has(name: string): boolean; keys(): Iterable<string> }; subpath?: string },
+  asked: string | undefined,
+): string | undefined {
+  const name = asked?.trim();
+  if (!name) return record.subpath;
+  if (record.offered.has(name)) return name;
+  return nearest([...record.offered.keys()].reverse(), name) ?? record.subpath;
 }
 
 /** The headers a segment request takes to the provider. */
@@ -73,11 +105,12 @@ export class LiveStreamService {
   private sequenceRegex = /#EXT-X-MEDIA-SEQUENCE:(\d+)/;
 
   constructor() {
-    this.cache = new NodeCache({ stdTTL: 600, checkperiod: 60 });
+    // Records are shared, not copied on every read (`useClones`): a request changes one in place.
+    this.cache = new NodeCache({ stdTTL: 600, checkperiod: 60, useClones: false });
     this.pendingCommands = new Map();
   }
 
-  // Mints an opaque token mapping to resourceId ("cmd<_>seq") + identity —
+  // Mints an opaque token mapping to resourceId (segmentCache.ts segmentKey) + identity —
   // the client only ever sees /player/{token}.ts, never the real cmd.
   public generateSignedUrl(resourceId: string, userLabel: string): string {
     const token = mintOrReuseStreamToken(resourceId, userLabel);
@@ -120,32 +153,41 @@ export class LiveStreamService {
     const finalUrl = res.request?.res?.responseUrl || masterUrl;
     const baseUrl = finalUrl.substring(0, finalUrl.lastIndexOf("/") + 1);
 
-    const seqMatch = res.data.match(this.sequenceRegex);
-    let currentSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
+    const record: CacheRecord = { baseUrl, lists: new Map(), offered: new Map() };
+    const text = String(res.data);
+    offer(record, variantsIn(text));
+    // The variant played when none is asked for: the first line that ends in .m3u8.
+    record.subpath = text.split("\n").map((l) => l.trim()).find((l) => !l.startsWith("#") && l.endsWith(".m3u8"));
+    this.keepSegments(record, "", text, finalUrl);
 
-    const lines = res.data.split("\n");
-    const segments = new Map<number, string>();
-    let subpath: string | undefined;
-    const offered = new Set<string>();
-
-    // Only baseUrl/segments/subpath are actually consumed by callers (they
-    // re-read this.cache after awaiting populateCache) — the modified line
-    // text itself is never used, so just populate segments/subpath here.
-    lines.forEach((line: string) => {
-      const media = /^#EXT-X-MEDIA:.*URI="([^"]+)"/.exec(line);
-      if (media) offered.add(media[1]);
-      if (line.startsWith("#") || line.trim() === "") return;
-      if (line.match(".m3u8")) offered.add(line);
-      if (line.endsWith(".m3u8")) {
-        if (!subpath) subpath = line.trim();
-        return;
-      }
-      segments.set(currentSeq, line);
-      currentSeq++;
-    });
-
-    this.cache.set(cmd, { baseUrl, segments, subpath, offered } as CacheRecord);
+    this.cache.set(cmd, record);
     return "";
+  }
+
+  /**
+   * Keeps the segments a media playlist lists under `list`, and gives the playlist's lines to
+   * `each` with the sequence number of those that are segments.
+   */
+  private keepSegments<T>(record: CacheRecord, list: string, text: string, from: string, each?: (line: string, seq: number | null) => T): T[] {
+    const seqMatch = text.match(this.sequenceRegex);
+    const first = seqMatch ? parseInt(seqMatch[1], 10) : 0;
+    const segments = record.lists.get(list) ?? new Map<number, string>();
+    let next = first;
+    const out: T[] = [];
+    for (const line of text.split("\n")) {
+      let seq: number | null = null;
+      if (line.trim() !== "" && !line.startsWith("#") && !isVariantLine(line)) {
+        seq = next++;
+        segments.set(seq, new URL(line.trim(), from).href);
+      }
+      if (each) out.push(each(line, seq));
+    }
+    if (next === first) return out;
+    pruneSegments(segments, first, next - 1);
+    record.lists.delete(list);
+    record.lists.set(list, segments);
+    if (record.lists.size > MAX_LISTS) record.lists.delete(record.lists.keys().next().value as string);
+    return out;
   }
 
   public async getPlaylist(
@@ -252,25 +294,10 @@ export class LiveStreamService {
 
           record.baseUrl = newBaseUrl;
 
-          const lines = refreshedRes.data.split("\n");
-          let newSubpath = "";
-
-          const oldFilename = subpath.split("?")[0].split("/").pop();
-
-          for (const line of lines) {
-            if (line.trim().endsWith(".m3u8")) {
-              if (!newSubpath) newSubpath = line.trim();
-              if (oldFilename && line.includes(oldFilename)) {
-                newSubpath = line.trim();
-                break;
-              }
-            }
-          }
-
-          if (!record.subpathRedirects) {
-            record.subpathRedirects = new Map();
-          }
-          if (newSubpath) offer(record, newSubpath);
+          const fresh = variantsIn(String(refreshedRes.data));
+          const newSubpath = nearest(fresh, subpath) ?? fresh.find((name) => name.endsWith(".m3u8"));
+          offer(record, fresh);
+          record.subpathRedirects ??= new Map();
           if (asked && newSubpath && asked !== newSubpath) record.subpathRedirects.set(asked, newSubpath);
 
           const subUrl = new URL(newSubpath || subpath, record.baseUrl).href;
@@ -278,31 +305,14 @@ export class LiveStreamService {
           this.cache.set(cmd, record as CacheRecord);
         }
 
-        const finalVariantUrl =
-          res.request?.res?.responseUrl || res.config?.url;
-        if (finalVariantUrl) {
-          record.variantBaseUrl = finalVariantUrl.substring(
-            0,
-            finalVariantUrl.lastIndexOf("/") + 1,
-          );
-        }
-
-        const seqMatch = (res as AxiosResponse).data.match(this.sequenceRegex);
-        let currentSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
-
+        const from = res.request?.res?.responseUrl || res.config?.url || subUrl;
         const link = (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, live: true });
-        const from = finalVariantUrl || subUrl;
-        const lines = (res as AxiosResponse).data.split("\n");
-        const modifiedLines = lines.map((line: string) => {
+        // The name the client was given, not the one it leads to now: its links stay the same.
+        const list = listOf(record, asked);
+        const modifiedLines = this.keepSegments(record, list, String(res.data), from, (line, seq) => {
+          if (seq !== null) return this.generateSignedUrl(segmentKey(cmd, seq, list), userLabel);
           if (line.trim() === "") return line;
-          if (line.startsWith("#")) return rewriteTag(line, from, link);
-          if (line.match(".m3u8")) return link(new URL(line.trim(), from).href, "playlist");
-
-          const resourceId = `${cmd}<_>${currentSeq}`;
-          record.segments.set(currentSeq, line);
-          currentSeq++;
-
-          return this.generateSignedUrl(resourceId, userLabel);
+          return line.startsWith("#") ? rewriteTag(line, from, link) : link(new URL(line.trim(), from).href, "playlist");
         });
 
         this.cache.set(cmd, record as CacheRecord);
@@ -332,34 +342,18 @@ export class LiveStreamService {
           return { error: `Upstream Error ${res.status}`, code: res.status };
         }
 
-        const seqMatch = (res as AxiosResponse).data.match(this.sequenceRegex);
-        let currentSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
-
-        const link = (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, live: true });
         const from = res.request?.res?.responseUrl || res.config?.url || masterUrl;
+        const link = (address: string, kind: LinkKind) => relayLink(address, kind, { userLabel, live: true });
+        offer(record, variantsIn(String(res.data)));
         // The link to one of the master's playlists. Its name stays in the token: it can hold
         // the provider's host or the account, or be one the server's own request check refuses.
-        const variantLink = (uri: string) => {
-          offer(record, uri);
-          return `/live.m3u8?t=${mintOrReuseStreamToken(cmd, userLabel, undefined, { variant: uri })}&play=1`;
-        };
-        const lines = (res as AxiosResponse).data.split("\n");
-        const modifiedLines = lines.map((line: string) => {
+        const variantLink = (name: string) =>
+          `/live.m3u8?t=${mintOrReuseStreamToken(cmd, userLabel, undefined, { variant: name.trim() })}&play=1`;
+        const modifiedLines = this.keepSegments(record, "", String(res.data), from, (line, seq) => {
+          if (seq !== null) return this.generateSignedUrl(segmentKey(cmd, seq), userLabel);
           if (line.trim() === "") return line;
-
-          if (line.startsWith("#EXT-X-MEDIA:")) {
-            return line.replace(/URI="([^"]+)"/, (_match, uri) => `URI="${variantLink(uri)}"`);
-          }
-
-          if (line.startsWith("#")) return rewriteTag(line, from, link);
-
-          if (line.match(".m3u8")) return variantLink(line);
-
-          const resourceId = `${cmd}<_>${currentSeq}`;
-          record.segments.set(currentSeq, line);
-          currentSeq++;
-
-          return this.generateSignedUrl(resourceId, userLabel);
+          if (line.startsWith("#EXT-X-MEDIA:")) return line.replace(/URI="([^"]+)"/, (_match, uri) => `URI="${variantLink(uri)}"`);
+          return line.startsWith("#") ? rewriteTag(line, from, link) : variantLink(line);
         });
 
         this.cache.set(cmd, record as CacheRecord);
@@ -376,40 +370,50 @@ export class LiveStreamService {
     }
   }
 
+  /**
+   * The address of a segment, and the list it is in. A resource id without a list is the channel's
+   * own playlist, or its first variant (links from before the list was part of the id).
+   */
+  private segmentOf(cmd: string, seq: number, list: string | undefined): { address: string; list: string } | undefined {
+    const record = this.cache.get<CacheRecord>(cmd);
+    if (!record) return undefined;
+    const lists = list === undefined ? ["", listOf(record, record.subpath)] : [list];
+    if (list !== undefined) {
+      // The same playlist under another id: a newer master made its path ambiguous, or unique.
+      const name = allowedSubpath(record, list);
+      if (name && pathOf(name) === pathOf(list)) lists.push(listOf(record, name));
+    }
+    for (const id of lists) {
+      const address = record.lists.get(id)?.get(seq);
+      if (address) return { address, list: id };
+    }
+    return undefined;
+  }
+
   // Called by /player/{token} once the token layer has already resolved and
-  // authorized resourceId ("cmd<_>seq") + identity — no separate signature to
-  // check here.
+  // authorized resourceId (segmentCache.ts segmentKey) + identity — no separate
+  // signature to check here.
   public async getSegmentByResourceId(
     resourceId: string,
     headers: any,
     userLabel: string,
   ): Promise<any> {
-    const [cmd, seqStr] = resourceId.split("<_>");
+    const [cmd, seqStr, ...rest] = resourceId.split("<_>");
     const seqId = Number(seqStr);
+    const list = rest.length ? rest.join("<_>") : undefined;
 
-    let record: CacheRecord | undefined = this.cache.get(cmd);
-
-    if (!record || !record.segments.has(seqId)) {
-      if (!record) {
-        await this.populateCache(cmd);
-        record = this.cache.get(cmd);
-      }
-      const subpath = record?.subpath;
+    let segment = this.segmentOf(cmd, seqId, list);
+    if (!segment) {
+      if (!this.cache.get(cmd)) await this.populateCache(cmd);
+      const name = list ?? this.cache.get<CacheRecord>(cmd)?.subpath;
       logger.info(
         `[LiveStreamService] Segment ${seqId} missing in cache. Refreshing the playlist...`,
       );
-      await this.getPlaylist(cmd, subpath ? "1" : undefined, subpath, userLabel);
-      record = this.cache.get(cmd);
-      if (!record || !record.segments.has(seqId)) {
-        throw new Error("Segment not found");
-      }
+      await this.getPlaylist(cmd, name ? "1" : undefined, name, userLabel);
+      segment = this.segmentOf(cmd, seqId, list);
+      if (!segment) throw new Error("Segment not found");
     }
-
-    const segmentPath = record.segments.get(seqId);
-    if (!segmentPath) throw new Error("Segment path invalid");
-
-    const baseUrl = record.variantBaseUrl || record.baseUrl;
-    const segmentUrl = new URL(segmentPath, baseUrl).href;
+    const segmentUrl = segment.address;
 
     // Shared cache — same reasoning as the Stalker path in src/routes/live.ts:
     // `cmd` is identical for every viewer of this channel (populateCache keys
@@ -418,7 +422,7 @@ export class LiveStreamService {
     // re-fetching identical bytes from the portal. Range requests skip this —
     // the cache only ever holds a full segment buffer, not partial ranges.
     if (!headers?.range) {
-      const key = segmentKey(cmd, seqId);
+      const key = segmentKey(cmd, seqId, segment.list);
       primeSegment(key, () => this.fetchSegmentBuffer(segmentUrl, headers));
       const seg = await readSegment(key);
       if (seg) {

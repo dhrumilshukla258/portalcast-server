@@ -1,5 +1,5 @@
 import { uploadsDir } from "@/infra/paths";
-import { maskConfig, unmaskConfig } from "@/config/providerSecrets";
+import { hasPlaceholder, maskConfig, PLACEHOLDER_MESSAGE, unmaskConfig } from "@/config/providerSecrets";
 import { ServerRoute } from "@hapi/hapi";
 import { sniffRasterImage } from "@/infra/sniffImage";
 import { recordFromRequest } from "@/services/SecurityEvents";
@@ -58,6 +58,7 @@ export const configRoutes: ServerRoute[] = [
       try {
         const activeProfile = await ConfigProfile.findOne({ where: { isActive: true } });
         const newConfig = unmaskConfig(request.payload as any, activeProfile?.config);
+        if (hasPlaceholder(newConfig)) return h.response({ error: PLACEHOLDER_MESSAGE }).code(400);
         let finalConfig = activeProfile ? { ...activeProfile.config } : newConfig;
 
         if (activeProfile) {

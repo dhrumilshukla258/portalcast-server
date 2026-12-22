@@ -556,3 +556,12 @@ guide.rs answers both guide routes from the newest epg_cache row: checked by id 
 request, read again when it changed (the old one is dropped first), kept as times, offsets and one
 compressed block per channel. 142 requests recorded from the real routes in 20 scenarios
 (gen-guide.ts). Node keeps its own copy until sports, which searches it, has moved.
+
+## Relays, links and logs, second round (2026-12-22)
+
+Upstream connections go to the checked address; variants, keys and logos are links of this server;
+log lines name hosts and reasons only; profile answers mask passwords everywhere. An independent
+review found nine faults before release, all fixed: home-network streams of a public playlist would
+have stopped (now a setting, on by default), IPv4-only containers lost slow connections, and an
+older one: on Xtream and M3U a channel's audio, video and quality playlists shared one segment list,
+so sound and picture overwrote each other. That list also grew for as long as a channel was watched.

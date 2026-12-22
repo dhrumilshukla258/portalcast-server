@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { maskConfig, unmaskConfig, PASSWORD_PLACEHOLDER as MASK } from "@/config/providerSecrets";
+import { hasPlaceholder, maskConfig, unmaskConfig, PASSWORD_PLACEHOLDER as MASK } from "@/config/providerSecrets";
 
 const secret = () => randomBytes(6).toString("hex");
 
@@ -17,6 +17,25 @@ test("the password inside a link is masked, and kept when it comes back", () => 
   assert.equal(unmaskConfig({ m3uUrl: seen.m3uUrl.replace("m3u_plus", "m3u") }, config).m3uUrl, config.m3uUrl.replace("m3u_plus", "m3u"));
   assert.equal(unmaskConfig({ m3uUrl: "http://new.example/a?password=typed" }, config).m3uUrl, "http://new.example/a?password=typed");
   assert.equal((maskConfig({ m3uUrl: "http://tv.example/list.m3u" } as any) as any).m3uUrl, "http://tv.example/list.m3u");
+});
+
+test("a masked link in the other field gets the stored password; a path is masked when it is one", () => {
+  const [a, b] = [secret(), secret()];
+  const list = `http://tv.example/get.php?username=ann&password=${a}`;
+  // Only the playlist link has a password; its masked form pasted into the guide field.
+  const seen: any = maskConfig({ m3uUrl: list, xmltvUrl: "" } as any);
+  const saved = unmaskConfig({ m3uUrl: seen.m3uUrl, xmltvUrl: seen.m3uUrl.replace("get.php", "xmltv.php") }, { m3uUrl: list, xmltvUrl: "" } as any);
+  assert.deepEqual(saved, { m3uUrl: list, xmltvUrl: list.replace("get.php", "xmltv.php") });
+  assert.equal(hasPlaceholder(saved), false);
+  assert.equal(hasPlaceholder(unmaskConfig({ m3uUrl: seen.m3uUrl }, { m3uUrl: "http://tv.example/a.m3u" } as any)), true);
+
+  const paths: any = { password: b, m3uUrl: `http://tv.example/get/ann/${b}/tv.m3u`, xmltvUrl: `http://tv.example/live/ann/${b}` };
+  const masked: any = maskConfig(paths);
+  assert.equal(masked.m3uUrl, `http://tv.example/get/ann/${MASK}/tv.m3u`);
+  assert.equal(masked.xmltvUrl, `http://tv.example/live/ann/${MASK}`);
+  assert.deepEqual(unmaskConfig(masked, paths), paths);
+  // Known from the other link instead of a field of its own.
+  assert.equal((maskConfig({ m3uUrl: list, xmltvUrl: `http://tv.example/guide/ann/${a}` } as any) as any).xmltvUrl, `http://tv.example/guide/ann/${MASK}`);
 });
 
 test("saving and copying a profile keep its password, and no answer holds it", async () => {
@@ -51,4 +70,12 @@ test("saving and copying a profile keep its password, and no answer holds it", a
   assert.equal((await stored("Other (Copy)")).password, other);
   await call("POST", "/api/profiles", { name: "New", config: { ...base, username: "someone", password: MASK } });
   assert.equal((await stored("New")).password, active);
+
+  // A hidden password nobody stored is refused, not saved as asterisks.
+  const hidden = { ...base, providerType: "m3u", m3uUrl: `http://tv.example/get.php?password=${MASK}` };
+  for (const [method, url] of [["POST", "/api/profiles"], ["PUT", `/api/profiles/${row.id}`]]) {
+    const res = await server.inject({ method, url, payload: { name: "Hidden", config: hidden }, headers: { authorization: `Bearer ${createJWT({ role: "admin" } as any)}` } });
+    assert.equal(res.statusCode, 400, res.payload);
+  }
+  assert.equal(await ConfigProfile.count({ where: { name: "Hidden" } }), 0);
 });

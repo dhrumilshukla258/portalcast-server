@@ -5,6 +5,7 @@ import { promisify } from "util";
 import NodeCache from "node-cache";
 import { logger } from "@/infra/logger";
 import { streamTokenFromRequest } from "@/services/StreamTokens";
+import { finalAddress } from "@/streaming/finalAddress";
 import { Readable } from "stream";
 import type { MediaFile } from "@/models/MediaFile";
 import { JELLYFIN_ROOT, jellyfinFetch, jellyfinIdsOf, jellyfinSubtitlePath } from "@/content/library/jellyfin";
@@ -61,16 +62,17 @@ async function probeMetadata(url: string): Promise<MediaMetadata> {
 
   // Never log the address: an upstream link can carry the portal's credentials.
   logger.info(`[Subtitles] Probing the active stream for embedded tracks`);
+  const remote = /^https?:/i.test(url);
   const { stdout } = await execFileAsync("ffprobe", [
     // The user agent is an HTTP option; a local file (library) must not get it.
-    ...(/^https?:/i.test(url) ? ["-user_agent", "VLC/3.0.16 LibVLC/3.0.16"] : []),
+    ...(remote ? ["-user_agent", "VLC/3.0.16 LibVLC/3.0.16"] : []),
     "-probesize", "5000000",
     "-analyzeduration", "2000000",
     "-v", "quiet",
     "-print_format", "json",
     "-show_format",
     "-show_streams",
-    url,
+    remote ? await finalAddress(url) : url,
   ], { timeout: 15_000 });
   const data = JSON.parse(stdout);
 
@@ -190,9 +192,10 @@ export const subtitleRoutes: ServerRoute[] = [
       if (!raw) return h.response("This stream has no file").code(400);
 
       try {
+        const remote = /^https?:/i.test(raw);
         const args = [
-          ...(/^https?:/i.test(raw) ? ["-user_agent", "VLC/3.0.16 LibVLC/3.0.16"] : []),
-          "-i", raw,
+          ...(remote ? ["-user_agent", "VLC/3.0.16 LibVLC/3.0.16"] : []),
+          "-i", remote ? await finalAddress(raw) : raw,
           "-map", `0:${idx}`,
           "-f", "webvtt",
           "pipe:1",

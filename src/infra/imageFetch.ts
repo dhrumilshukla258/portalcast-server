@@ -77,10 +77,10 @@ export async function readImageBody(response: Response): Promise<{ buf: Buffer; 
 /** One request, redirects not followed. A host that is not trusted must have a public address. */
 async function open(url: URL, trusted: boolean): Promise<{ response: Response; close: () => void }> {
   if (trusted) return { response: await fetch(url, { redirect: "manual" }), close: () => undefined };
-  const target = (await addressesOf(url.hostname)).find((a) => !isNotPublicAddress(a.address));
-  if (!target) throw new ForbiddenHostError(`Forbidden host: ${url.hostname}`);
+  const targets = (await addressesOf(url.hostname)).filter((a) => !isNotPublicAddress(a.address));
+  if (targets.length === 0) throw new ForbiddenHostError(`Forbidden host: ${url.hostname}`);
   const dispatcher = new Agent({
-    connect: { lookup: (_host, _options, callback) => callback(null, [{ ...target, ttl: -1 } as any]) },
+    connect: { lookup: (_host, _options, callback) => callback(null, targets.map((a) => ({ ...a, ttl: -1 })) as any) },
   });
   const close = () => void dispatcher.close().catch(() => undefined);
   try {

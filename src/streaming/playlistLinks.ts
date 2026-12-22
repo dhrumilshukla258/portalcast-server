@@ -48,6 +48,6 @@ export function relayLink(
 ): string {
   const part = kind === "key" || kind === "file" ? kind : live ? (kind === "playlist" ? "playlist" : "file") : undefined;
   const mint = live ? mintOrReuseStreamToken : mintStreamToken;
-  const token = mint(address, userLabel, referer, part ? { ...meta, part } : meta);
+  const token = mint(address, userLabel, referer, part ? { ...meta, part, brief: live } : meta);
   return `${kind === "playlist" ? "/api/proxy" : "/api/proxy/stream"}?t=${token}`;
 }

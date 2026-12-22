@@ -45,6 +45,9 @@ export interface StreamTokenMeta {
   // Live only (services/LiveStreamService.ts): which of the channel's own playlists this token
   // plays, as the provider's master lists it. Never inherited.
   variant?: string;
+  // Forgotten after PART_TTL_MS without use instead of TTL_MS: the parts of a live playlist,
+  // which every refresh of the playlist uses again. Never inherited.
+  brief?: boolean;
 }
 
 // The metadata a child token (segment, sub-playlist, redirect hand-off)
@@ -75,9 +78,23 @@ export interface StreamTokenEntry extends StreamTokenMeta {
 }
 
 const TTL_MS = 6 * 60 * 60 * 1000; // 6h idle timeout — covers long-running live/VOD sessions
+const PART_TTL_MS = 30 * 60 * 1000; // a paused live channel resumes within its window or not at all
 const SWEEP_INTERVAL_MS = 10 * 60 * 1000;
 
 const tokens = new Map<string, StreamTokenEntry>();
+
+const isOver = (entry: StreamTokenEntry, now = Date.now()) => now - entry.lastSeen > (entry.brief ? PART_TTL_MS : TTL_MS);
+
+// Tokens that ended by age. A player that comes back with one is not guessing links, so it is
+// not logged as an invalid token (which counts toward a ban).
+const ENDED_MAX = 20_000;
+const ended = new Set<string>();
+
+function endToken(token: string): void {
+  tokens.delete(token);
+  ended.add(token);
+  if (ended.size > ENDED_MAX) ended.delete(ended.values().next().value as string);
+}
 
 // Reverse index for mintOrReuseStreamToken: lets repeated calls for the same
 // (resource, userLabel) — e.g. a live segment reappearing across successive
@@ -93,7 +110,7 @@ function reuseKey(resource: string, userLabel: string, meta?: StreamTokenMeta): 
 setInterval(() => {
   const cutoff = Date.now() - TTL_MS;
   for (const [token, entry] of tokens.entries()) {
-    if (entry.lastSeen < cutoff) tokens.delete(token);
+    if (isOver(entry)) endToken(token);
   }
   for (const [key, entry] of reuseIndex.entries()) {
     if (entry.lastSeen < cutoff || !tokens.has(entry.token)) reuseIndex.delete(key);
@@ -128,7 +145,7 @@ export function mintOrReuseStreamToken(resource: string, userLabel: string, refe
   const existing = reuseIndex.get(key);
   if (existing) {
     const entry = tokens.get(existing.token);
-    if (entry && Date.now() - entry.lastSeen <= TTL_MS) {
+    if (entry && !isOver(entry)) {
       entry.lastSeen = Date.now();
       existing.lastSeen = Date.now();
       return existing.token;
@@ -144,8 +161,8 @@ export function resolveStreamToken(token: string | undefined | null): StreamToke
   if (!token) return null;
   const entry = tokens.get(token);
   if (!entry) return null;
-  if (Date.now() - entry.lastSeen > TTL_MS) {
-    tokens.delete(token);
+  if (isOver(entry)) {
+    endToken(token);
     return null;
   }
   entry.lastSeen = Date.now();
@@ -171,15 +188,18 @@ function tokenUsableFrom(entry: StreamTokenEntry, ip: string): boolean {
  * Resolves a token for this request, checking the network it comes from. A token used from
  * the wrong network resolves to null and is logged as `stream_token_wrong_network` (never
  * counted toward a ban: a phone moving from Wi-Fi to mobile data does this legitimately and
- * simply asks for a new link); `request.app.streamTokenWrongNetwork` tells callers not to log
- * it again as an invalid token.
+ * simply asks for a new link). `request.app.streamTokenKnown` tells callers not to log this one,
+ * or one that ended by age, as an invalid token.
  */
 export function resolveStreamTokenFor(request: any, token: string | undefined | null): StreamTokenEntry | null {
   const entry = resolveStreamToken(token);
-  if (!entry) return null;
+  if (!entry) {
+    if (token && request.app && ended.has(token)) request.app.streamTokenKnown = true;
+    return null;
+  }
   const ip = clientIp(request);
   if (tokenUsableFrom(entry, ip)) return entry;
-  if (request.app) request.app.streamTokenWrongNetwork = true;
+  if (request.app) request.app.streamTokenKnown = true;
   recordFromRequest(request, "stream_token_wrong_network", entry.kind ?? null);
   return null;
 }
@@ -212,7 +232,7 @@ export function proxyUrlFor(rawUrl: string, userLabel: string, meta?: StreamToke
 
 declare module "@hapi/hapi" {
   interface RequestApplicationState {
-    /** Set by resolveStreamTokenFor when a valid token came from the wrong network. */
-    streamTokenWrongNetwork?: boolean;
+    /** Set by resolveStreamTokenFor for a real token that is not usable: wrong network, or over. */
+    streamTokenKnown?: boolean;
   }
 }

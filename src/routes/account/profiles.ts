@@ -1,4 +1,4 @@
-import { copiedFrom, maskProfile, unmaskConfig } from "@/config/providerSecrets";
+import { copiedFrom, hasPlaceholder, maskProfile, PLACEHOLDER_MESSAGE, unmaskConfig } from "@/config/providerSecrets";
 import { ServerRoute } from "@hapi/hapi";
 import { logger } from "@/infra/logger";
 import { ConfigProfile } from "@/models/ConfigProfile";
@@ -85,11 +85,13 @@ export const profileRoutes: ServerRoute[] = [
         // placeholder: keep the password of the profile it came from.
         const stored = (await ConfigProfile.findAll({ order: [["isActive", "DESC"]] })).map((p) => ({ active: p.isActive, config: p.config }));
         const source = copiedFrom(payload.config, stored.map((p) => p.config)) ?? stored.find((p) => p.active)?.config;
+        const config = unmaskConfig(payload.config, source);
+        if (hasPlaceholder(config)) return h.response({ error: PLACEHOLDER_MESSAGE }).code(400);
 
         const profile = await saveProfileToDB({
           name: safeName,
           description: payload.description,
-          config: unmaskConfig(payload.config, source),
+          config,
           isEnabled: payload.isEnabled,
         });
 
@@ -132,7 +134,11 @@ export const profileRoutes: ServerRoute[] = [
 
         if (payload.description !== undefined)
           profile.description = payload.description;
-        if (payload.config !== undefined) profile.config = unmaskConfig(payload.config, profile.config);
+        if (payload.config !== undefined) {
+          const config = unmaskConfig(payload.config, profile.config);
+          if (hasPlaceholder(config)) return h.response({ error: PLACEHOLDER_MESSAGE }).code(400);
+          profile.config = config;
+        }
         if (payload.isEnabled !== undefined)
           profile.isEnabled = payload.isEnabled;
 

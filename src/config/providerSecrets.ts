@@ -7,8 +7,9 @@
 //
 // Over the API: the password goes out as PASSWORD_PLACEHOLDER. A form that sends the
 // placeholder back keeps the stored password; anything else replaces it. The password inside a
-// playlist or guide link (?password=..., user:password@host) goes out and comes back the same
-// way, so the rest of the link can be edited. The MAC address, device ids, serial and user name
+// playlist or guide link (?password=..., user:password@host, or a path like /get/user/password
+// when the password is known from elsewhere in the profile) goes out and comes back the same way,
+// so the rest of the link can be edited. The MAC address, device ids, serial and user name
 // stay visible to admins (they edit them), only encrypted at rest.
 
 import { encryptSecret, decryptSecret } from "@/auth/crypto";
@@ -58,28 +59,65 @@ export function hasPlainCredentials(stored: any): boolean {
 }
 
 const LINK_FIELDS = ["m3uUrl", "xmltvUrl"] as const;
-/** `link` with each password in it (a query value, or user:password@host) as `replace` gives it. */
-function replacePasswords(link: string, replace: (name: string, password: string) => string): string {
+const decoded = (text: string) => { try { return decodeURIComponent(text); } catch { return text; } };
+
+/**
+ * `link` with each password in it as `replace` gives it: a query value, user:password@host, and
+ * a part of the path when `isPassword` says so (nothing else tells it from a folder).
+ */
+function replacePasswords(link: string, isPassword: (part: string) => boolean, replace: (name: string, password: string) => string): string {
   return link
     .replace(/([?&])(password|pass|pwd)=([^&#]*)/gi, (_whole, mark: string, name: string, password: string) =>
       `${mark}${name}=${replace(name.toLowerCase(), password)}`)
-    .replace(/^([a-z]+:\/\/[^/?#@:]*:)([^/?#@]*)(?=@)/i, (_whole, before: string, password: string) => before + replace("@", password));
+    .replace(/^([a-z]+:\/\/[^/?#@:]*:)([^/?#@]*)(?=@)/i, (_whole, before: string, password: string) => before + replace("@", password))
+    .replace(/^([a-z]+:\/\/[^/?#]*)(\/[^?#]*)/i, (_whole, host: string, path: string) =>
+      host + path.split("/").map((part) => (part && isPassword(part) ? replace("/", part) : part)).join("/"));
 }
 
-const maskLink = (link: string) => replacePasswords(link, (_name, password) => password && PASSWORD_PLACEHOLDER);
-
-function unmaskLink(link: string, existing: string): string {
-  const kept = new Map<string, string>();
-  replacePasswords(existing, (name, password) => { kept.set(name, password); return password; });
-  return replacePasswords(link, (name, password) => (password === PASSWORD_PLACEHOLDER ? kept.get(name) ?? password : password));
+/** The passwords in a stored link, by where they stand. */
+function passwordsIn(link: string, isPassword: (part: string) => boolean): Map<string, string> {
+  const found = new Map<string, string>();
+  replacePasswords(link, isPassword, (name, password) => {
+    if (password && password !== PASSWORD_PLACEHOLDER) found.set(name, password);
+    return password;
+  });
+  return found;
 }
+
+/** Tells a profile's own passwords in a path: its password field, and those its links carry. */
+function ownPasswords(config: any): (part: string) => boolean {
+  const known = new Set<string>();
+  if (typeof config?.password === "string") known.add(config.password);
+  for (const f of LINK_FIELDS) for (const p of passwordsIn(String(config?.[f] ?? ""), () => false).values()) known.add(decoded(p));
+  return (part) => known.has(decoded(part));
+}
+
+/** `config`'s link in `field` with the placeholder replaced by the password stored in the same
+ *  field, else in the other link (a masked link pasted there). */
+function unmaskLink(link: string, field: string, existing: any): string {
+  const isPassword = ownPasswords(existing);
+  const stored = [field, ...LINK_FIELDS.filter((f) => f !== field)].map((f) => passwordsIn(String(existing?.[f] ?? ""), isPassword));
+  const passwordFor = (name: string) => stored.map((m) => m.get(name) ?? m.values().next().value).find(Boolean);
+  return replacePasswords(link, (part) => part === PASSWORD_PLACEHOLDER, (name, password) =>
+    password === PASSWORD_PLACEHOLDER ? passwordFor(name) ?? password : password);
+}
+
+/** True when the placeholder is still in a config about to be saved: its password is not known. */
+export function hasPlaceholder(config: any): boolean {
+  return ["password", ...LINK_FIELDS].some((f) => String(config?.[f] ?? "").includes(PASSWORD_PLACEHOLDER));
+}
+
+export const PLACEHOLDER_MESSAGE = "The password in a link is hidden and not stored under this profile: type it in.";
 
 /** A plain config as the admin page may see it: each password replaced by the placeholder. */
 export function maskConfig<T extends Partial<Config> | null | undefined>(config: T): T {
   if (!config || typeof config !== "object") return config;
   const out: any = { ...config };
   if (typeof out.password === "string" && out.password !== "") out.password = PASSWORD_PLACEHOLDER;
-  for (const f of LINK_FIELDS) if (typeof out[f] === "string") out[f] = maskLink(out[f]);
+  const isPassword = ownPasswords(config);
+  for (const f of LINK_FIELDS) {
+    if (typeof out[f] === "string") out[f] = replacePasswords(out[f], isPassword, (_name, password) => password && PASSWORD_PLACEHOLDER);
+  }
   return out;
 }
 
@@ -103,7 +141,7 @@ export function unmaskConfig(incoming: any, existing: Partial<Config> | null | u
     if (existing && typeof existing.password === "string") out.password = existing.password;
     else delete out.password;
   }
-  for (const f of LINK_FIELDS) if (typeof out[f] === "string") out[f] = unmaskLink(out[f], String(existing?.[f] ?? ""));
+  for (const f of LINK_FIELDS) if (typeof out[f] === "string") out[f] = unmaskLink(out[f], f, existing);
   return out;
 }
 

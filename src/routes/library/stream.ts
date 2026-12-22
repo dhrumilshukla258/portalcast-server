@@ -296,7 +296,7 @@ export const localStreamRoutes: ServerRoute[] = [
       const entry = streamTokenFromRequest(request);
       const target = entry ? await fileForToken(entry.resource) : null;
       if (!entry || !target) {
-        if ((request.query as any)?.t && !request.app?.streamTokenWrongNetwork) recordFromRequest(request, "stream_token_invalid");
+        if ((request.query as any)?.t && !request.app?.streamTokenKnown) recordFromRequest(request, "stream_token_invalid");
         return h.response({ error: "Invalid or expired link" }).code(403);
       }
       if (target.file.root === JELLYFIN_ROOT) {

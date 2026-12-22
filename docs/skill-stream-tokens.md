@@ -26,7 +26,7 @@ streamTokenFromRequest(request): StreamTokenEntry | null   // reads `t` off requ
 proxyUrlFor(rawUrl: string, userLabel: string, meta?: StreamTokenMeta): string  // → "/api/proxy?t=...&m3u8=1" if rawUrl looks like HLS
 ```
 
-- In-memory `Map<token, StreamTokenEntry>`, 6-hour idle TTL (long enough for a movie/live session), swept every 10 minutes.
+- In-memory `Map<token, StreamTokenEntry>`, 6-hour idle TTL (long enough for a movie/live session), swept every 10 minutes. The parts of a live playlist (`brief`) end after 30 minutes without use. A player that comes back with a token that ended by age gets the usual 401/403, but it is not logged as `stream_token_invalid`, so it never counts toward a ban.
 - `StreamTokenEntry = { resource, referer?, userLabel, kind?, label?, category?, createdAt, lastSeen }`.
 - `resolveStreamToken` refreshes `lastSeen` on every successful lookup (sliding expiry).
 - **`meta` object construction order matters**: `mintStreamToken` builds `{ ...meta, resource, referer, userLabel, createdAt, lastSeen }` — explicit params are spread *after* `meta` so they always win, specifically so a caller accidentally passing a whole `StreamTokenEntry` (which has its own `resource` field) as `meta` can never silently clobber the new token's real resource. This bit a real bug once (see "Lessons" below) — don't reorder this.
@@ -64,7 +64,7 @@ if (!userLabel) {
 | `/api/proxy`'s own m3u8 rewriter | `proxy.ts`, through `relayLink`/`rewriteTag` (`src/streaming/playlistLinks.ts`) | every segment/sub-playlist URL found in a rewritten playlist, and every `URI="..."` in its tags (keys, init segments, audio) | inherited from parent (see below) |
 | Live playlists' tags and nested playlists | `live.ts`, `LiveStreamService.ts`, through the same `playlistLinks.ts` | the address in `URI="..."` (`data:` and DRM addresses stay as they are) | inherited |
 | The master playlist of an Xtream or M3U channel | `LiveStreamService.ts` | `cmd`, with the playlist's name in `variant` (never in the link: it can hold the provider's host or the account) | none |
-| `LiveStreamService.generateSignedUrl` | `LiveStreamService.ts` | `"cmd<_>seq"` segment resourceId | inherited |
+| `LiveStreamService.generateSignedUrl` | `LiveStreamService.ts` | `"cmd<_>seq<_>list"` segment resourceId (`segmentKey`): `list` is the channel's playlist the segment is in (audio, a quality), since each numbers its own; left out for the channel's own address | inherited |
 | `live.ts`'s own `generateSignedUrl` | `live.ts` | `"cmd<_>seq"` segment resourceId | inherited |
 
 **Segment/sub-playlist tokens must inherit the parent's *metadata*, not the whole parent object** — use `inheritTokenMeta(entry)` (StreamTokens.ts), which copies `{kind, label, category}` plus the broken-stream identity `{itemType, itemId, profileId, hideable, resolve, attemptId}` (see [[skill-stream-failures]]) and never `resource` (see Lessons).
@@ -85,6 +85,8 @@ All of these call `streamTokenFromRequest(request)` (or `resolveStreamToken(toke
 - `GET /api/v2/download` (`stalkerV2.ts`) — resource is a JSON-encoded `{id, series, isSeries, cmd, path, title}` payload (`mintDownloadToken`), resolved server-side instead of trusting client `id=`/`cmd=`/`path=` query params directly. Previously **not gated at all** — a real open-proxy/SSRF gap (arbitrary `cmd=`/`path=` fetched and streamed back, zero auth) found and closed during a later audit pass. `GET /api/v2/download-link` mints the token — it's a normal JWT-gated `/api/v2/*` route (the download itself is a `window.open` plain navigation, which can't carry a Bearer header, hence the two-step mint-then-navigate flow)
 
 No exceptions remain — every stream-adjacent route requires a per-request token resolving to the exact resource being served.
+
+**Where a relay may connect** (`src/infra/upstreamGuard.ts`): the provider's own host anywhere; any other host when it is public, or on the home network while Admin › Settings › "Allow streams from the home network" is on (the default) or the provider is at home itself; this machine never. With `HTTP_PROXY`/`HTTPS_PROXY` set, the proxy makes the connections and this check only sees the proxy. ffprobe and ffmpeg (`/api/media/*`) get the address left after redirects (`src/streaming/finalAddress.ts`), but open a playlist's entries themselves, unchecked.
 
 ## Sealed upstream links (`src/infra/sealedCmd.ts`, 2026-10-20)
 

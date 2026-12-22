@@ -21,6 +21,7 @@ import { initialConfig } from "@/config/server";
 import { logger } from "@/infra/logger";
 import { hostLabel, reasonOf } from "@/infra/logSafe";
 import { dataDir } from "@/infra/paths";
+import { httpClient } from "@/streaming/httpClient";
 import { buildLibrary, M3uParser, type M3uLibrary, type M3uShow } from "./parse";
 import { XmltvReader, type Guide } from "./xmltv";
 import type { ArrayData, Channel, Data, EPG_List, Genre, MoviesApiParams, Program, Programs, Video } from "@/types/domain";
@@ -34,14 +35,27 @@ const TIMEOUT_MS = 120_000;
 // Many IPTV services answer only players they know.
 const DEFAULT_UA = "VLC/3.0.20 LibVLC/3.0.20";
 
+/** The body of a download. The playlist names its guide, so both go through the relays' check. */
+async function openDownload(url: string, signal: AbortSignal): Promise<Readable> {
+  const headers = { "User-Agent": initialConfig.userAgent || DEFAULT_UA, Accept: "*/*" };
+  if (!/^https?:/i.test(url)) { // a data: link holds its own content
+    const res = await fetch(url, { headers, signal });
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+    return Readable.fromWeb(res.body as any);
+  }
+  const res = await httpClient.get(url, { responseType: "stream", headers, signal, timeout: 0, validateStatus: () => true, skipRetry: true } as any);
+  if (res.status >= 200 && res.status < 300) return res.data;
+  res.data.on("error", () => undefined);
+  res.data.destroy();
+  throw new Error(`HTTP ${res.status}`);
+}
+
 /** Lines of a text download (gzip unpacked when the file is gzipped), streamed. */
 async function* downloadLines(url: string, maxBytes: number): AsyncGenerator<string> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(url, { headers: { "User-Agent": initialConfig.userAgent || DEFAULT_UA }, redirect: "follow", signal: ctrl.signal });
-    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-    let stream: Readable = Readable.fromWeb(res.body as any);
+    let stream = await openDownload(url, ctrl.signal);
     // A .gz file (often the XMLTV guide) is gzip whatever the headers say: peek at its magic.
     const head: Buffer = await new Promise((resolve, reject) => {
       stream.once("readable", () => { const b = stream.read(2) as Buffer | null; if (b) stream.unshift(b); resolve(b ?? Buffer.alloc(0)); });
