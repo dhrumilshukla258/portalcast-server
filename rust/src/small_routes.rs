@@ -24,7 +24,9 @@ use crate::left_to_node::watched;
 use crate::media_info;
 use crate::provider_door::{Answer, Op, ProviderDoor};
 use crate::secret::Secret;
-use crate::subtitle_accounts::{self as accounts, Account, Internet, ServerKeys, Sites, Step};
+use crate::subtitle_accounts::{
+    self as accounts, Account, Internet, Said, ServerKeys, Sites, Step,
+};
 use bytes::Bytes;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, StatusCode};
@@ -325,7 +327,7 @@ pub struct Small<S = Internet> {
 
 impl Small {
     pub fn new(path: PathBuf) -> Small {
-        Small::with(path, Internet)
+        Small::with(path, Internet::default())
     }
 }
 
@@ -456,16 +458,26 @@ impl<S: Sites> Small<S> {
                     Step::Done(outcome) => return Ok(outcome),
                     Step::Ask(ask) => ask,
                 };
-                let (status, said) = self.sites.ask(ask).await.ok_or("site")?;
+                let (status, said) = match self.sites.ask(ask).await {
+                    Said::Answer(status, said) => (status, said),
+                    Said::NotSent => return Err("site"),
+                    // The site may have the login already: Node must not send it again.
+                    Said::Lost => return wanted.login_failed().ok_or("site"),
+                };
                 if let Some(refused) = accounts::refusal(&wanted, status, &said) {
                     return Ok(refused);
                 }
+                // Node follows a redirect to where the key is checked.
+                if (300..400).contains(&status) {
+                    return Err("site");
+                }
                 let now = crate::time::now_ms();
-                self.write(
-                    move |conn| accounts::store(conn, user, &wanted, &secret, now),
-                    forget,
-                )
-                .await
+                let kept = wanted.clone();
+                let write =
+                    move |conn: &Connection| accounts::store(conn, user, &kept, &secret, now);
+                self.write(write, forget)
+                    .await
+                    .or_else(|why| wanted.login_failed().ok_or(why))
             }
         }
     }
@@ -485,12 +497,12 @@ mod tests {
     /// A site that says what the recording's stand-in said, once.
     #[derive(Default)]
     struct Site {
-        says: Mutex<Option<(u16, Vec<u8>)>>,
+        says: Mutex<Option<Said>>,
         asked: Mutex<Vec<Value>>,
     }
 
     impl Sites for Arc<Site> {
-        async fn ask(&self, ask: SiteAsk) -> Option<(u16, Vec<u8>)> {
+        async fn ask(&self, ask: SiteAsk) -> Said {
             let mut told = json!({ "method": ask.method.as_str(), "url": ask.url });
             for (name, value) in &ask.headers {
                 // Node's client says its own name where none is asked for.
@@ -504,7 +516,8 @@ mod tests {
                 told["body"] = body.into();
             }
             self.asked.lock().unwrap().push(told);
-            self.says.lock().unwrap().take()
+            let says = self.says.lock().unwrap().take();
+            says.unwrap_or(Said::NotSent)
         }
     }
 
@@ -671,7 +684,7 @@ mod tests {
             let said = &case["site"]["says"];
             *site.says.lock().unwrap() = said["status"].as_u64().map(|status| {
                 let text = said["body"].as_str().unwrap();
-                (u16::try_from(status).unwrap(), text.as_bytes().to_vec())
+                Said::Answer(u16::try_from(status).unwrap(), text.as_bytes().to_vec())
             });
             site.asked.lock().unwrap().clear();
             heard.lock().unwrap().clear();
@@ -752,6 +765,62 @@ mod tests {
             answered >= 100 && left >= 15 && gated >= 10,
             "{answered} answered, {left} left, {gated} stopped by the gate"
         );
+    }
+
+    /// The site gets a login once: what is lost after that is a failed login, not Node's to try again.
+    #[tokio::test]
+    async fn a_login_is_never_left_to_node_once_it_is_sent() {
+        let folder = std::env::temp_dir().join(format!("pc-small-login-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let database = folder.join("database.db");
+        let conn = Connection::open(&database).unwrap();
+        conn.execute_batch(include_str!("../schema/schema.sql"))
+            .unwrap();
+        fill(&conn, &json!({ "users": [{ "id": 1 }] }));
+        // Nothing can be kept.
+        conn.execute_batch(
+            "CREATE TRIGGER full BEFORE UPDATE ON users BEGIN SELECT RAISE(ABORT, 'full'); END",
+        )
+        .unwrap();
+        let site = Arc::new(Site::default());
+        let small = Small::with(database, site.clone());
+        let own = "own-key-".repeat(3);
+        let login = json!({ "username": "nils", "password": "pass word", "apiKey": own });
+        let key = json!({ "apiKey": own });
+        let taken = || Said::Answer(200, br#"{"token":"yes"}"#.to_vec());
+        let moved = || Said::Answer(302, Vec::new());
+        for (body, says, failed) in [
+            (&login, Said::Lost, None),
+            (&login, taken(), None),
+            (&login, moved(), None),
+            (&login, Said::NotSent, Some("site")),
+            (&key, Said::Lost, Some("site")),
+            (&key, moved(), Some("site")),
+            (&key, taken(), Some("odd_value")),
+        ] {
+            *site.says.lock().unwrap() = Some(says);
+            let ctx = Ctx {
+                user: 1,
+                secret: Secret::from_value("the secret of this test"),
+                iptv: "online".into(),
+                facts: Facts::default(),
+            };
+            let body = Bytes::from(body.to_string());
+            let asked = Asked::SetAccount(Account::OpenSubtitles);
+            match small.answer(asked, &body, ctx, &Door(Node(None))).await {
+                Err(why) => assert_eq!(Some(why), failed),
+                Ok(outcome) => {
+                    assert_eq!(failed, None);
+                    assert_eq!(outcome.status, StatusCode::BAD_REQUEST);
+                    assert!(outcome.json.contains("OpenSubtitles login failed"));
+                }
+            }
+        }
+        assert!(small.changes.take().is_none());
+        drop(conn);
+        *small.conn.lock().await = None;
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

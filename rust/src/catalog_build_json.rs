@@ -72,7 +72,8 @@ impl Item {
         out.push(b']');
     }
 
-    pub fn len(&self) -> usize {
+    /// How many keys it has.
+    pub fn count(&self) -> usize {
         self.members.len()
     }
 

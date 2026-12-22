@@ -738,3 +738,9 @@ Setting `catalogBuild` = `rust`, off by default. The build streams rows and puts
 place, so its memory should stay under 100 MB (an estimate; Node's build measured 433 MB and 36 s on a
 copy with 132,000 titles). Recorded: 17 small databases, 8 of them with the exact file Node makes
 (gen-catalog-build.ts). Before switching it on: compare the file on a full copy and measure the peak.
+
+Clean-up, after an independent review (nothing was found that it deletes and Node would keep): a cached
+TMDB picture is known by a name of 20 to 40 letters and digits, links are never followed and a folder
+without our own files is left alone (Node too); the clock guard holds back only what could be missed;
+expired sign-ins have 7 days of grace (Node too); a failed rule shows in Admin; a subtitle site never
+sees a login twice.

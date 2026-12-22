@@ -59,6 +59,13 @@ export function storedSize(size: string): "w500" | "w1280" {
   return LARGE_SIZES.has(size) ? "w1280" : "w500";
 }
 const STORED_DIRS = new Set(["w500", "w1280"]);
+/** What a download that broke off adds to its image's name (saveInBackground, and rust/src/image_cache.rs). */
+const PART = String.raw`(?:\.[\d-]+\.[\d-]+\.part)?`;
+/** A name as TMDB gives them, 27 letters and digits, small and capital: not a photo's (IMG_2041.jpg), a
+ *  UUID or a checksum. The nightly job touches no other file (rust/src/cleanup.rs is_tmdb_name). */
+const TMDB_NAME = new RegExp(String.raw`^(?=[^.]*[a-z])(?=[^.]*[A-Z])[A-Za-z0-9]{20,40}\.(?:jpg|jpeg|png|svg|webp)${PART}$`);
+/** The SHA-1 of a portal image's address. */
+const RELAY_NAME = new RegExp(`^[0-9a-f]{40}${PART}$`);
 
 // Speed plan step 7. Every file call here is non-blocking: the folder can be on the NAS, and
 // one blocking write to a disk waking from sleep froze the whole server (measured: 30
@@ -194,43 +201,39 @@ export async function evictImageCache(): Promise<string> {
     const { summary } = await frontDoorCall("POST", "/cleanup/images", { folder: root, gb }, 60 * 60 * 1000);
     return summary;
   }
-  const files: { p: string; size: number; mtime: number }[] = [];
-  let total = 0;
-  // Non-blocking throughout: this walks the whole folder, which can be on the NAS.
-  let sizes: string[] = [];
-  try { sizes = await fs.promises.readdir(root); } catch { /* no cache yet */ }
+  // Only this server's own files are counted and removed, and no link is followed: the setting may name
+  // a folder with someone's photos. Non-blocking throughout: the folder can be on the NAS.
+  type File = { p: string; size: number; mtime: number };
+  const isOwnFolder = async (dir: string) => (await fs.promises.lstat(dir).catch(() => null))?.isDirectory() ?? false;
+  const namesIn = async (dir: string) => ((await isOwnFolder(dir)) ? fs.promises.readdir(dir).catch(() => [] as string[]) : []);
+  // Added one by one: a cache can hold more files than a call takes arguments.
+  const filesIn = async (dir: string, ours: RegExp, found: File[] = []): Promise<File[]> => {
+    for (const n of (await namesIn(dir)).filter((n) => ours.test(n))) {
+      const st = await fs.promises.lstat(path.join(dir, n)).catch(() => null);
+      if (st?.isFile()) found.push({ p: path.join(dir, n), size: st.size, mtime: st.mtimeMs });
+    }
+    return found;
+  };
   // <size>/<file> for TMDB images; relay/<xx>/<hash> for portal images (one level deeper).
-  const dirs: string[] = [];
+  const files: File[] = [];
+  for (const size of STORED_DIRS) await filesIn(path.join(root, size), TMDB_NAME, files);
+  // A TMDB size folder no longer kept (w185, w342, w780, original...): its images are
+  // repeats of (or will be fetched again as) the w500 / w1280 copy.
+  const retired: { dir: string; old: File[] }[] = [];
+  for (const size of SIZES) if (!STORED_DIRS.has(size)) retired.push({ dir: path.join(root, size), old: await filesIn(path.join(root, size), TMDB_NAME) });
+  const relay = path.join(root, "relay");
   let repeats = 0;
-  for (const size of sizes) {
-    // A TMDB size folder no longer kept (w185, w342, w780, original...): its images are
-    // repeats of (or will be fetched again as) the w500 / w1280 copy.
-    if (size !== "relay" && SIZES.has(size) && !STORED_DIRS.has(size)) {
-      let names: string[] = [];
-      try { names = await fs.promises.readdir(path.join(root, size)); } catch { /* none */ }
-      for (const n of names) {
-        try { await fs.promises.rm(path.join(root, size, n), { force: true }); repeats++; } catch { /* gone */ }
+  // Nothing here is this server's: not even an empty folder goes.
+  if (files.length || retired.some((r) => r.old.length) || await isOwnFolder(relay)) {
+    for (const { dir, old } of retired) {
+      for (const f of old) {
+        try { await fs.promises.rm(f.p); repeats++; } catch { /* gone */ }
       }
-      await fs.promises.rmdir(path.join(root, size)).catch(() => {});
-      continue;
-    }
-    if (size !== "relay") { dirs.push(path.join(root, size)); continue; }
-    let subs: string[] = [];
-    try { subs = await fs.promises.readdir(path.join(root, size)); } catch { /* none */ }
-    for (const sub of subs) dirs.push(path.join(root, size, sub));
-  }
-  for (const dir of dirs) {
-    let names: string[] = [];
-    try { names = await fs.promises.readdir(dir); } catch { continue; }
-    for (const n of names) {
-      try {
-        const st = await fs.promises.stat(path.join(dir, n));
-        if (!st.isFile()) continue;
-        files.push({ p: path.join(dir, n), size: st.size, mtime: st.mtimeMs });
-        total += st.size;
-      } catch { /* gone */ }
+      if (await isOwnFolder(dir)) await fs.promises.rmdir(dir).catch(() => {}); // only when nothing else is in it
     }
   }
+  for (const sub of (await namesIn(relay)).filter((s) => /^[0-9a-f]{2}$/.test(s))) await filesIn(path.join(relay, sub), RELAY_NAME, files);
+  let total = files.reduce((sum, f) => sum + f.size, 0);
   const repeatNote = repeats ? `${repeats} repeated copies removed; ` : "";
   if (total <= capBytes) return `${repeatNote}${(total / 1024 ** 3).toFixed(2)} GB of ${setting<number>("imageCacheGb")} GB used`;
   files.sort((a, b) => a.mtime - b.mtime);

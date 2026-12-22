@@ -8,12 +8,14 @@
 //!
 //! **Never more than Node's own clean-up deletes**, by the same ages (`DAILY`, `PAGES`), and less when the
 //! clock may be wrong. A clock that is behind deletes less by itself. One that jumped ahead would make
-//! everything old at once, so:
-//! - Nothing is deleted unless the database says the server has been in use at this time: something was
-//!   written in the last 2 days, and on 3 different days of the last 7 (`clock_is_trusted`). After a jump
-//!   that is not so; a server that was off, or is new, has nothing pressing to delete and does it later.
-//! - A table that `keeps_some` is left alone when every row of it would go. The others hold only what is
-//!   worthless after minutes or made again when asked for.
+//! everything old at once, so a table that `keeps_some`, whose rows cannot all be made again,
+//! - waits until the database says the server was in use at this time: something was written yesterday,
+//!   and on 3 different days of the last 7 (`clock_is_trusted`). After a jump of 2 days or more there is
+//!   no yesterday, whatever is written afterwards. A server used now and then cleans up on another day.
+//! - is left alone when every row of it would go.
+//!
+//! The other tables hold only what is worthless after minutes or made again when asked for: they are
+//! cleaned whatever the clock says. A rule that fails does not stop the others, and is an error at the end.
 //!
 //! Progress, preferences and titles are not touched here: only a viewer and `sweepHiddenProgress` end
 //! progress (docs/skill-content-lifecycle.md). security_events are purged by security.rs.
@@ -36,7 +38,7 @@ struct Rule {
     past: &'static [(&'static str, u64)],
     /// Only these rows.
     only: &'static str,
-    /// Never emptied.
+    /// Waits for a clock it can believe, and is never emptied.
     keeps_some: bool,
 }
 
@@ -57,7 +59,7 @@ const DAILY: [Rule; 4] = [
     },
     Rule {
         table: "refresh_tokens",
-        past: &[("expiresAt", 0), ("revokedAt", 7 * DAY_MS)],
+        past: &[("expiresAt", 7 * DAY_MS), ("revokedAt", 7 * DAY_MS)],
         only: "1",
         keeps_some: true,
     },
@@ -107,21 +109,19 @@ const TRACES: [(&str, &str); 4] = [
 pub fn clock_is_trusted(conn: &Connection, now_ms: u64) -> rusqlite::Result<bool> {
     let now = sequelize_date(now_ms);
     let week = sequelize_date(now_ms.saturating_sub(7 * DAY_MS));
-    let recent = sequelize_date(now_ms.saturating_sub(2 * DAY_MS));
+    let yesterday = sequelize_date(now_ms.saturating_sub(DAY_MS));
     let mut days = BTreeSet::new();
-    let mut is_recent = false;
     for (table, column) in TRACES {
         let mut stmt = conn.prepare(&format!(
-            "SELECT substr({column}, 1, 10), max({column}) FROM {table} \
-             WHERE typeof({column}) = 'text' AND {column} > ?1 AND {column} <= ?2 GROUP BY 1"
+            "SELECT DISTINCT substr({column}, 1, 10) FROM {table} \
+             WHERE typeof({column}) = 'text' AND {column} > ?1 AND {column} <= ?2"
         ))?;
         let mut rows = stmt.query([&week, &now])?;
         while let Some(row) = rows.next()? {
             days.insert(row.get::<_, String>(0)?);
-            is_recent |= row.get::<_, String>(1)? > recent;
         }
     }
-    Ok(is_recent && days.len() >= 3)
+    Ok(days.contains(&yesterday[..10]) && days.len() >= 3)
 }
 
 /// What one rule did.
@@ -173,19 +173,25 @@ fn apply(conn: &mut Connection, rule: &Rule, now_ms: u64) -> rusqlite::Result<Do
     })
 }
 
-/// Applies the rules; one that fails does not stop the others. The summary says what each did.
+/// Applies the rules, all of them. The summary says what each did; it is an error when one failed.
 fn run(conn: &mut Connection, rules: &[Rule], now_ms: u64) -> Result<String, String> {
-    if !clock_is_trusted(conn, now_ms).map_err(|e| e.to_string())? {
-        crate::front::log(json!({ "event": "cleanup_waits", "reason": "clock" }));
-        return Ok(
-            "nothing removed: too little was stored in the last days to be sure of the clock"
-                .into(),
-        );
-    }
+    let is_trusted = clock_is_trusted(conn, now_ms);
+    let mut has_failed = false;
     let mut said = Vec::new();
     for rule in rules {
         let table = rule.table;
-        match apply(conn, rule, now_ms) {
+        let done = match &is_trusted {
+            Ok(false) if rule.keeps_some => {
+                crate::front::log(
+                    json!({ "event": "cleanup_waits", "table": table, "reason": "clock" }),
+                );
+                said.push(format!("{table}: waits until the clock is sure"));
+                continue;
+            }
+            Err(error) if rule.keeps_some => Err(error.to_string()),
+            _ => apply(conn, rule, now_ms).map_err(|e| e.to_string()),
+        };
+        match done {
             Ok(done) => {
                 crate::front::log(json!({
                     "event": "cleanup",
@@ -203,7 +209,7 @@ fn run(conn: &mut Connection, rules: &[Rule], now_ms: u64) -> Result<String, Str
                 said.push(format!("{table}: {}{of} removed", done.deleted));
             }
             Err(error) => {
-                let error = error.to_string();
+                has_failed = true;
                 crate::front::log(
                     json!({ "event": "cleanup_failed", "table": table, "error": error }),
                 );
@@ -211,7 +217,8 @@ fn run(conn: &mut Connection, rules: &[Rule], now_ms: u64) -> Result<String, Str
             }
         }
     }
-    Ok(said.join(", "))
+    let said = said.join(", ");
+    if has_failed { Err(said) } else { Ok(said) }
 }
 
 // ── the image folder ────────────────────────────────────────────────────────────
@@ -239,13 +246,14 @@ fn finished(name: &str) -> &str {
     broke_off().unwrap_or(name)
 }
 
-/// imageCache.ts FILE_RE: `[A-Za-z0-9_-]{4,80}\.(jpg|jpeg|png|svg|webp)`.
+/// imageCache.ts isTmdbName: TMDB's names are 27 letters and digits, small and capital. A photo's name
+/// (`IMG_2041.jpg`), a UUID or a checksum is not one.
 fn is_tmdb_name(name: &str) -> bool {
     finished(name).split_once('.').is_some_and(|(stem, kind)| {
-        (4..=80).contains(&stem.len())
-            && stem
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        (20..=40).contains(&stem.len())
+            && stem.bytes().all(|b| b.is_ascii_alphanumeric())
+            && stem.bytes().any(|b| b.is_ascii_uppercase())
+            && stem.bytes().any(|b| b.is_ascii_lowercase())
             && matches!(kind, "jpg" | "jpeg" | "png" | "svg" | "webp")
     })
 }
@@ -262,19 +270,29 @@ struct Image {
     used: SystemTime,
 }
 
-/// The names in a folder; none when it cannot be read.
+/// Whether it is a folder itself, not a link to one: what a link leads to is not this server's.
+fn is_own_folder(folder: &Path) -> bool {
+    std::fs::symlink_metadata(folder).is_ok_and(|about| about.is_dir())
+}
+
+/// The names in a folder; none when it cannot be read, or is a link.
 fn names(folder: &Path) -> Vec<String> {
+    if !is_own_folder(folder) {
+        return Vec::new();
+    }
     let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
     entries
         .filter_map(|entry| entry.file_name().into_string().ok())
         .collect()
 }
 
-fn images_in(folder: &Path, is_ours: fn(&str) -> bool, found: &mut Vec<Image>) {
+/// This server's images in a folder; links are not followed.
+fn images_in(folder: &Path, is_ours: fn(&str) -> bool) -> Vec<Image> {
+    let mut found = Vec::new();
     for name in names(folder).iter().filter(|name| is_ours(name)) {
         let path = folder.join(name);
         // Gone meanwhile: no matter.
-        let Ok(about) = std::fs::metadata(&path) else {
+        let Ok(about) = std::fs::symlink_metadata(&path) else {
             continue;
         };
         if let (true, Ok(used)) = (about.is_file(), about.modified()) {
@@ -282,12 +300,13 @@ fn images_in(folder: &Path, is_ours: fn(&str) -> bool, found: &mut Vec<Image>) {
             found.push(Image { path, size, used });
         }
     }
+    found
 }
 
 /// evictImageCache: copies in sizes no longer kept go, then the least recently used images until the
-/// folder is under 90 % of its limit. Only files with the names this server gives are counted and
-/// removed (Node takes any file in the folder's folders), so a setting that names another folder loses
-/// nothing there. It goes by size, not by age: a wrong clock changes the order at most.
+/// folder is under 90 % of its limit. Only files of its own folders with the names this server gives are
+/// counted and removed, on both sides, so a setting that names a folder of someone's photos loses nothing
+/// there. It goes by size, not by age: a wrong clock changes the order at most.
 fn trim_images(folder: &Path, gb: f64) -> Result<String, String> {
     let limit = gb * GB;
     if !(limit > 0.0 && limit.is_finite()) {
@@ -296,22 +315,35 @@ fn trim_images(folder: &Path, gb: f64) -> Result<String, String> {
     if !folder.is_absolute() {
         return Err("the image folder is not a whole path".into());
     }
-    let mut repeats = 0;
-    for size in RETIRED {
-        let folder = folder.join(size);
-        for name in names(&folder).iter().filter(|name| is_tmdb_name(name)) {
-            repeats += u64::from(std::fs::remove_file(folder.join(name)).is_ok());
-        }
-        // Only when nothing else is in it.
-        let _ = std::fs::remove_dir(&folder);
-    }
-    let mut images = Vec::new();
-    for size in KEPT {
-        images_in(&folder.join(size), is_tmdb_name, &mut images);
-    }
     let relay = folder.join("relay");
+    let retired = RETIRED.map(|size| {
+        (
+            folder.join(size),
+            images_in(&folder.join(size), is_tmdb_name),
+        )
+    });
+    let mut images: Vec<Image> = KEPT
+        .iter()
+        .flat_map(|size| images_in(&folder.join(size), is_tmdb_name))
+        .collect();
+    // Nothing here is this server's: not even an empty folder goes.
+    let is_ours = is_own_folder(&relay)
+        || !images.is_empty()
+        || retired.iter().any(|(_, old)| !old.is_empty());
+    let mut repeats = 0;
+    if is_ours {
+        for (folder, old) in &retired {
+            for image in old {
+                repeats += u64::from(std::fs::remove_file(&image.path).is_ok());
+            }
+            // Only when nothing else is in it.
+            if is_own_folder(folder) {
+                let _ = std::fs::remove_dir(folder);
+            }
+        }
+    }
     for part in names(&relay).iter().filter(|p| p.len() == 2 && is_hex(p)) {
-        images_in(&relay.join(part), is_relay_name, &mut images);
+        images.extend(images_in(&relay.join(part), is_relay_name));
     }
     let mut total: u64 = images.iter().map(|image| image.size).sum();
     let note = if repeats > 0 {
@@ -402,20 +434,77 @@ mod tests {
         assert!(again.starts_with("epg_cache: 0 removed"), "{again}");
     }
 
+    /// How many rows the tables have that wait for the clock.
+    fn kept(conn: &Connection) -> Vec<i64> {
+        let rules = DAILY.iter().filter(|rule| rule.keeps_some);
+        rules.map(|rule| count(conn, rule.table).unwrap()).collect()
+    }
+
+    fn used_at(conn: &Connection, ms: u64) {
+        conn.execute(
+            "INSERT INTO security_events (kind, ip, createdAt) VALUES ('x', '', ?1)",
+            [sequelize_date(ms)],
+        )
+        .unwrap();
+    }
+
     #[test]
-    fn a_clock_that_jumps_deletes_nothing() {
+    fn a_clock_that_jumps_deletes_nothing_that_is_missed() {
+        let data = &recorded()["cleanup"];
+        let now = data["now"].as_u64().unwrap();
+        // Ahead by days or years, or back to where an unset clock starts.
+        for clock in [2, 3, 4, 5, 40, 3650]
+            .map(|days| now + days * DAY_MS)
+            .into_iter()
+            .chain([0])
+        {
+            let mut conn = database(&data["tables"]);
+            let all = kept(&conn);
+            for is_used in [false, true] {
+                // Something was written since the jump, too.
+                if is_used {
+                    used_at(&conn, clock);
+                }
+                let said = run(&mut conn, &DAILY, clock).unwrap();
+                assert!(said.starts_with("epg_cache: waits"), "{said}");
+                assert!(said.contains("refresh_tokens: waits"), "{said}");
+                assert_eq!(kept(&conn), all);
+            }
+        }
+    }
+
+    #[test]
+    fn a_server_used_now_and_then_still_drops_what_is_worthless() {
         let data = &recorded()["cleanup"];
         let now = data["now"].as_u64().unwrap();
         let mut conn = database(&data["tables"]);
-        let all = left(&conn, &data["left"]);
-        // Ahead by days or years, or back to where an unset clock starts.
-        for clock in [now + 3 * DAY_MS, now + 40 * DAY_MS, now + 3650 * DAY_MS, 0] {
-            for rules in ALL {
-                let said = run(&mut conn, rules, clock).unwrap();
-                assert!(said.starts_with("nothing removed"), "{said}");
-            }
+        for (table, _) in TRACES {
+            conn.execute(&format!("DELETE FROM {table}"), []).unwrap();
         }
-        assert_eq!(left(&conn, &data["left"]), all);
+        assert!(!clock_is_trusted(&conn, now).unwrap());
+        run(&mut conn, &DAILY, now).unwrap();
+        run(&mut conn, &PAGES, now).unwrap();
+        let (left, want) = (left(&conn, &data["left"]), &data["left"]);
+        assert_eq!(left["content_cache"], want["content_cache"]);
+        assert_eq!(left["device_codes"], want["device_codes"]);
+    }
+
+    #[test]
+    fn a_rule_that_fails_is_an_error_after_the_others() {
+        let data = &recorded()["cleanup"];
+        let now = data["now"].as_u64().unwrap();
+        let mut conn = database(&data["tables"]);
+        conn.execute_batch("DROP TABLE device_codes").unwrap();
+        let said = run(&mut conn, &DAILY, now).unwrap_err();
+        assert!(said.contains("device_codes: failed"), "{said}");
+        assert!(said.contains("epg_cache: 2 removed"), "{said}");
+        let left = left(&conn, &json!({ "stream_failures": { "key": "id" } }));
+        assert_eq!(left["stream_failures"], data["left"]["stream_failures"]);
+        // The clock cannot be asked: what waits for it is not touched.
+        conn.execute_batch("DROP TABLE security_events").unwrap();
+        let before = kept(&conn);
+        assert!(run(&mut conn, &DAILY, now).is_err());
+        assert_eq!(kept(&conn), before);
     }
 
     /// Even when the wrong clock has been written with for days, no sign-in table is emptied.
@@ -425,17 +514,11 @@ mod tests {
         let clock = data["now"].as_u64().unwrap() + 3650 * DAY_MS;
         let mut conn = database(&data["tables"]);
         for day in 0..4 {
-            let at = sequelize_date(clock - day * DAY_MS);
-            conn.execute(
-                "INSERT INTO security_events (kind, ip, createdAt) VALUES ('x', '', ?1)",
-                [at],
-            )
-            .unwrap();
+            used_at(&conn, clock - day * DAY_MS);
         }
+        assert!(clock_is_trusted(&conn, clock).unwrap());
         run(&mut conn, &DAILY, clock).unwrap();
-        for rule in DAILY.iter().filter(|rule| rule.keeps_some) {
-            assert!(count(&conn, rule.table).unwrap() > 0, "{}", rule.table);
-        }
+        assert!(kept(&conn).iter().all(|rows| *rows > 0));
     }
 
     #[test]
@@ -465,24 +548,45 @@ mod tests {
         }
     }
 
-    #[test]
-    fn files_of_others_stay() {
-        let folder = std::env::temp_dir().join(format!("pc-trim-others-{}", std::process::id()));
+    /// A name as TMDB gives them.
+    const OURS: &str = "kqjL17yufvn9OVLyXYpvtyrFfak.jpg";
+
+    fn put(folder: &Path, name: &str) {
+        let path = folder.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![0; 4096]).unwrap();
+    }
+
+    fn fresh(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("pc-trim-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    #[test]
+    fn photos_in_the_same_folders_stay() {
+        let folder = fresh("photos");
         let theirs = [
             "holiday.jpg",
             "2019/beach.jpg",
+            "original/IMG_2041.jpg",
             "original/My Photo 1.jpg",
+            "original/3F2504E0-4F89-41D3-9A0C-0305E82C3301.jpg",
+            "w500/d41d8cd98f00b204e9800998ecf8427e.jpg",
             "w500/notes.txt",
             "relay/ab/letter",
         ];
-        for name in theirs.iter().chain(&["w500/abcdefgh.jpg"]) {
-            let path = folder.join(name);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, vec![0; 4096]).unwrap();
+        for name in theirs {
+            put(&folder, name);
         }
+        put(&folder, &format!("w500/{OURS}"));
+        put(&folder, &format!("original/{OURS}"));
         let said = trim_images(&folder, 1000.0 / GB).unwrap();
-        assert_eq!(said, "1 images removed, 0.00 GB left");
+        assert_eq!(
+            said,
+            "1 repeated copies removed; 1 images removed, 0.00 GB left"
+        );
         for name in theirs {
             assert!(folder.join(name).exists(), "{name}");
         }
@@ -492,10 +596,46 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_without_our_images_is_left_as_it_is() {
+        let folder = fresh("foreign");
+        std::fs::create_dir_all(folder.join("original")).unwrap();
+        put(&folder, "w500/IMG_2041.jpg");
+        let said = trim_images(&folder, 1.0).unwrap();
+        assert_eq!(said, "0.00 GB of 1 GB used");
+        assert!(folder.join("original").exists());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_not_followed() {
+        use std::os::unix::fs::symlink;
+        let (folder, theirs) = (fresh("links"), fresh("linked"));
+        put(&theirs, OURS);
+        put(&theirs, &"0a".repeat(20));
+        put(&folder, "relay/ab/letter");
+        std::fs::create_dir_all(folder.join("w1280")).unwrap();
+        symlink(&theirs, folder.join("w500")).unwrap();
+        symlink(&theirs, folder.join("original")).unwrap();
+        symlink(&theirs, folder.join("relay/0a")).unwrap();
+        symlink(theirs.join(OURS), folder.join("w1280").join(OURS)).unwrap();
+        let said = trim_images(&folder, 1.0 / GB).unwrap();
+        assert!(said.starts_with("0.00 GB of"), "{said}");
+        assert_eq!(names(&theirs).len(), 2);
+        for link in ["w500", "original", "relay/0a"] {
+            assert!(folder.join(link).exists(), "{link}");
+        }
+        assert!(folder.join("w1280").join(OURS).exists());
+        for folder in [folder, theirs] {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+
+    #[test]
     fn a_broken_off_download_is_known_by_its_name() {
-        assert!(is_tmdb_name("abCD_-1.jpg.12.1797933600250-3.part"));
-        assert!(is_tmdb_name("abCD_-1.webp"));
-        assert!(!is_tmdb_name("abc.jpg") && !is_tmdb_name("abcd.jpg.part"));
+        assert!(is_tmdb_name(OURS));
+        assert!(is_tmdb_name(&format!("{OURS}.12.1797933600250-3.part")));
+        assert!(!is_tmdb_name(&format!("{OURS}.part")));
         assert!(is_relay_name(&format!("{}.7.8.part", "0a".repeat(20))));
         assert!(!is_relay_name(&"0A".repeat(20)));
     }

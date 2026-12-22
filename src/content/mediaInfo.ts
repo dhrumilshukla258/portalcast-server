@@ -65,9 +65,17 @@ async function readAll(): Promise<Map<string, VideoInfo>> {
   const rows = await MediaInfo.findAll({ raw: true });
   const m = new Map<string, VideoInfo>();
   for (const r of rows as any[]) m.set(keyOf(r.profileId, r.itemType, r.itemId), toInfo(r));
+  const held = byKey;
   byKey = m;
+  // Whoever reads them again tells of what the front door changed meanwhile: its message finds them equal.
+  if (held && !sameRows(held, m)) for (const fn of changeListeners) fn();
   return m;
 }
+
+const sameInfo = (a: VideoInfo | undefined, b: VideoInfo) =>
+  !!a && a.width === b.width && a.height === b.height && a.fps === b.fps && a.codec === b.codec;
+const sameRows = (a: Map<string, VideoInfo>, b: Map<string, VideoInfo>) =>
+  a.size === b.size && [...b].every(([key, info]) => sameInfo(a.get(key), info));
 
 /** Reading all rows, and storing behind the front door, take turns: rows read before a store would undo it. */
 let turn: Promise<unknown> = Promise.resolve();
@@ -77,9 +85,14 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
   return mine;
 }
 
-/** The front door stored reports: the rows are read again, then what cards show counts as changed. */
+/** The front door stored reports: the rows are read again, and what cards show counts as changed when they
+ *  differ from those held (its message can come twice). The first time nobody can say what cards were made
+ *  from: the rows may have been read here only after the report. */
+let heardFront = false;
 export async function mediaInfoWrittenByFront(): Promise<void> {
   await inTurn(readAll);
+  if (heardFront) return;
+  heardFront = true;
   for (const fn of changeListeners) fn();
 }
 
@@ -103,13 +116,13 @@ export function validateReport(r: any): string | null {
   return null;
 }
 
-/** Store a measurement (latest wins). No-op when nothing changed. */
 const changeListeners: (() => void)[] = [];
 /** Called after a new quality report changed what cards show (answer versions, Phase 3a). */
 export function onMediaInfoChange(fn: () => void): void {
   changeListeners.push(fn);
 }
 
+/** Store a measurement (latest wins). No-op when nothing changed. */
 export async function recordMediaInfo(profileId: number, r: MediaInfoReport): Promise<VideoInfo> {
   // One the front door left to this server: compared with the row as it is now.
   if (behindFrontDoor) return inTurn(async () => store(await readAll(), profileId, r));
@@ -123,7 +136,7 @@ async function store(m: Map<string, VideoInfo>, profileId: number, r: MediaInfoR
   const info = toInfo({ width: r.width, height: r.height, fps, codec });
   const key = keyOf(profileId, r.itemType, itemId);
   const prev = m.get(key);
-  if (prev && prev.width === info.width && prev.height === info.height && prev.fps === info.fps && prev.codec === info.codec) return prev;
+  if (prev && sameInfo(prev, info)) return prev;
   await MediaInfo.upsert({ profileId, itemType: r.itemType, itemId, width: r.width, height: r.height, fps, codec });
   m.set(key, info);
   for (const fn of changeListeners) fn();

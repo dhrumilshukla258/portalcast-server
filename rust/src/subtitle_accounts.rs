@@ -6,8 +6,9 @@
 //!   set. What is asked of a site (`SiteAsk`) holds them, so it has no Debug.
 //! - The server's own keys stay in Node, which says only whether there are any: a login that needs the
 //!   server's key is Node's to try.
-//! - A site that gives no answer at all leaves the request to Node, before anything is written. A site
-//!   that answered is not asked again.
+//! - A site that was not reached leaves the request to Node, before anything is written. **A login is sent
+//!   once**: when it went out and no answer came, or it could not be kept, the viewer is told that it
+//!   failed, and Node does not try it again (sites lock accounts). Trying a key twice does no harm.
 
 use crate::api::{error, object};
 use crate::auth::{Outcome, reply};
@@ -15,11 +16,15 @@ use crate::js_json::{JsObject, falsy};
 use crate::secret::Secret;
 use crate::settings::{js_string, js_trim};
 use crate::time::sequelize_date;
+use crate::upstream::{self, Failed, Limits, Reach, Upstream};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::header::{HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, StatusCode};
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 const OPEN_SUBTITLES: &str = "https://api.opensubtitles.com/api/v1";
@@ -30,6 +35,8 @@ const MAX_ANSWER: usize = 1024 * 1024;
 /// What this server calls itself: OpenSubtitles wants the app's name, not a browser's.
 const AGENT: &str = "PortalCast v1";
 const NO_KEY: &str = "No OpenSubtitles API key: add your own key (free at opensubtitles.com/consumers) or ask the admin to set one";
+
+const LOGIN_FAILED: &str = "OpenSubtitles login failed — check username/password";
 
 /// Whether the server has keys of its own (content/subtitleKeys.ts serverSubtitleKeys).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -46,26 +53,89 @@ pub struct SiteAsk {
     pub body: Option<String>,
 }
 
-/// The subtitle sites; other ones in tests.
-pub trait Sites: Send + Sync {
-    /// The status and the body; None: no answer (or a redirect, which Node follows).
-    fn ask(&self, ask: SiteAsk) -> impl Future<Output = Option<(u16, Vec<u8>)>> + Send;
+/// What came of a request to a site.
+pub enum Said {
+    Answer(u16, Vec<u8>),
+    /// The site never got it.
+    NotSent,
+    /// It went out, and no whole answer came.
+    Lost,
 }
 
-pub struct Internet;
+/// The subtitle sites; other ones in tests.
+pub trait Sites: Send + Sync {
+    fn ask(&self, ask: SiteAsk) -> impl Future<Output = Said> + Send;
+}
+
+/// The sites themselves. No connection is kept: a request on one that has just closed could not be told
+/// from one the site got.
+pub struct Internet(Arc<Upstream>);
+
+const LIMITS: Limits = Limits {
+    idle_per_host: 0,
+    turn: LIMIT,
+    connect: LIMIT,
+    first_byte: LIMIT,
+    silent: LIMIT,
+    ..Limits::IMAGES
+};
+
+impl Default for Internet {
+    fn default() -> Self {
+        Internet(Upstream::new(Arc::default(), LIMITS))
+    }
+}
+
+/// None: it cannot be written as a request.
+fn header_map(headers: &[(&'static str, String)]) -> Option<HeaderMap> {
+    let mut map = HeaderMap::new();
+    for (name, value) in headers {
+        let name = HeaderName::from_bytes(name.as_bytes()).ok()?;
+        map.insert(name, HeaderValue::from_str(value).ok()?);
+    }
+    Some(map)
+}
+
+impl Internet {
+    async fn send(&self, ask: SiteAsk) -> Said {
+        let (Ok(url), Some(headers)) = (url::Url::parse(&ask.url), header_map(&ask.headers)) else {
+            return Said::NotSent;
+        };
+        let body = ask.body.map(|text| {
+            Full::new(bytes::Bytes::from(text))
+                .map_err(|never| match never {})
+                .boxed_unsync()
+        });
+        let request = upstream::Ask {
+            method: ask.method,
+            url: &url,
+            headers,
+            body,
+            reach: Reach::Public,
+            first_byte: None,
+        };
+        let got = match self.0.open(request, &upstream::Facts::default()).await {
+            Ok(got) => got,
+            Err(Failed::Timeout("first byte") | Failed::Http | Failed::Closed) => {
+                return Said::Lost;
+            }
+            Err(_) => return Said::NotSent,
+        };
+        let read = Limited::new(got.body, MAX_ANSWER).collect();
+        match tokio::time::timeout(LIMIT, read).await {
+            Ok(Ok(body)) => Said::Answer(got.status.as_u16(), body.to_bytes().to_vec()),
+            _ => Said::Lost,
+        }
+    }
+}
 
 impl Sites for Internet {
-    async fn ask(&self, ask: SiteAsk) -> Option<(u16, Vec<u8>)> {
+    async fn ask(&self, ask: SiteAsk) -> Said {
         // Behind an outbound proxy, or with certificates of its own, Node knows the way.
-        if !crate::upstream::environment_is_direct() {
-            return None;
+        if !upstream::environment_is_direct() {
+            return Said::NotSent;
         }
-        let headers: Vec<(&str, &str)> = ask.headers.iter().map(|(k, v)| (*k, &**v)).collect();
-        let (url, body) = (&ask.url, ask.body);
-        crate::http_out::request(url, ask.method, &headers, body, LIMIT, MAX_ANSWER)
-            .await
-            .ok()
-            .map(|answer| (answer.status, answer.body.to_vec()))
+        self.send(ask).await
     }
 }
 
@@ -194,6 +264,14 @@ pub enum Wanted {
         key: Option<String>,
     },
     Subdl(String),
+}
+
+impl Wanted {
+    /// What the viewer is told when the login went out and nothing came of it; None: no login.
+    pub fn login_failed(&self) -> Option<Outcome> {
+        let is_login = matches!(self, Wanted::OpenSubtitles { login: Some(_), .. });
+        is_login.then(|| refused(LOGIN_FAILED))
+    }
 }
 
 /// What comes before a site is asked.
@@ -349,7 +427,7 @@ pub fn refusal(wanted: &Wanted, status: u16, body: &[u8]) -> Option<Outcome> {
         Wanted::OpenSubtitles { login: Some(_), .. } => {
             let is_in =
                 (200..300).contains(&status) && of("token").is_some_and(crate::auth::truthy);
-            (!is_in).then(|| refused("OpenSubtitles login failed — check username/password"))
+            (!is_in).then(|| refused(LOGIN_FAILED))
         }
     }
 }
@@ -389,4 +467,85 @@ pub fn store(
         }
     }
     Some((done(), true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::upstream::Detour;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A site that takes a request and says this, or closes; how many requests it got.
+    async fn site(says: &'static [u8]) -> (u16, Arc<Mutex<usize>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = Arc::new(Mutex::new(0));
+        let noted = count.clone();
+        tokio::spawn(async move {
+            while let Ok((mut tcp, _)) = listener.accept().await {
+                let mut got = Vec::new();
+                while !got.ends_with(b"}") {
+                    if !matches!(tcp.read_buf(&mut got).await, Ok(1..)) {
+                        break;
+                    }
+                }
+                *noted.lock().unwrap() += 1;
+                let _ = tcp.write_all(says).await;
+            }
+        });
+        (port, count)
+    }
+
+    fn internet(port: u16, is_dead: bool) -> Internet {
+        let address: std::net::IpAddr = "203.0.113.10".parse().unwrap();
+        let names = HashMap::from([("site.invalid".to_string(), vec![address])]);
+        let detour = Detour {
+            port,
+            dead: if is_dead { vec![address] } else { Vec::new() },
+            connected: Arc::default(),
+        };
+        Internet(Upstream::detoured(names, LIMITS, detour))
+    }
+
+    fn login() -> SiteAsk {
+        SiteAsk {
+            method: Method::POST,
+            url: "http://site.invalid/login".into(),
+            headers: vec![("Content-Type", "application/json".into())],
+            body: Some(r#"{"username":"nils"}"#.into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn what_the_site_got_is_told_from_what_it_did_not() {
+        const ANSWER: &[u8] =
+            b"HTTP/1.1 401 No\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+        let (port, count) = site(ANSWER).await;
+        let said = internet(port, false).send(login()).await;
+        assert!(matches!(said, Said::Answer(401, body) if body == b"{}"));
+        assert_eq!(*count.lock().unwrap(), 1);
+
+        // It hangs up, says something else, or stops half way.
+        for says in [
+            &b""[..],
+            b"what?\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\n{",
+        ] {
+            let (port, count) = site(says).await;
+            let said = internet(port, false).send(login()).await;
+            assert!(matches!(said, Said::Lost));
+            assert_eq!(*count.lock().unwrap(), 1, "once");
+        }
+
+        let (port, count) = site(ANSWER).await;
+        let said = internet(port, true).send(login()).await;
+        assert!(matches!(said, Said::NotSent));
+        let mut nowhere = login();
+        nowhere.url = "http://other.invalid/login".into();
+        let said = internet(port, false).send(nowhere).await;
+        assert!(matches!(said, Said::NotSent));
+        assert_eq!(*count.lock().unwrap(), 0);
+    }
 }

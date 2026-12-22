@@ -107,8 +107,8 @@ export async function activeSessions(userId: number) {
   });
 }
 
-/** Drop expired and long-revoked rows (daily cleanup). */
+/** Drop rows expired or revoked for a week (daily cleanup): a clock a few days ahead ends no sign-in. */
 export async function purgeRefreshTokens(): Promise<number> {
   const old = new Date(Date.now() - 7 * 86400 * 1000);
-  return RefreshToken.destroy({ where: { [Op.or]: [{ expiresAt: { [Op.lt]: new Date() } }, { revokedAt: { [Op.lt]: old } }] } });
+  return RefreshToken.destroy({ where: { [Op.or]: [{ expiresAt: { [Op.lt]: old } }, { revokedAt: { [Op.lt]: old } }] } });
 }

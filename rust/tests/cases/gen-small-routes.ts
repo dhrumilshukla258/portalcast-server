@@ -298,7 +298,11 @@ async function main() {
   await run("UPDATE media_info SET height = 2160 WHERE profileId = 2 AND itemType = 'movie' AND itemId = '101'");
   assert.equal(mediaInfo.getVideoInfo(2, "movie", "101")?.height, 1080);
   await mediaInfo.mediaInfoWrittenByFront();
-  assert.deepEqual([mediaInfo.getVideoInfo(2, "movie", "101")?.height, changes], [2160, 1]);
+  assert.deepEqual([mediaInfo.getVideoInfo(2, "movie", "101")?.height, changes > 0], [2160, true]);
+  // The same message again changes nothing.
+  changes = 0;
+  await mediaInfo.mediaInfoWrittenByFront();
+  assert.equal(changes, 0);
   // One it is left with is compared with the row, not with what it held before.
   await run("UPDATE media_info SET height = 720 WHERE profileId = 2 AND itemType = 'movie' AND itemId = '101'");
   await mediaInfo.recordMediaInfo(2, { itemType: "movie", itemId: "101", width: 1920, height: 2160, fps: 23.976, codec: "hevc" });
@@ -325,7 +329,7 @@ async function cleaned(rows: (sql: string) => Promise<Record<string, any>[]>, ru
   for (const [i, ago] of [8 * DAY, 7 * DAY + 1000, 7 * DAY, 7 * DAY - 1000, HOUR].entries()) await run("INSERT INTO epg_cache (id, data, profileId, createdAt, updatedAt) VALUES (?, 'x', ?, ?, ?)", [i + 1, i, at(ago), at(ago)]);
   for (const [i, ago] of [30 * DAY, 1000, 0, -1000, -10 * MIN].entries()) await run("INSERT INTO device_codes (deviceCode, status, expiresAt, createdAt, updatedAt) VALUES (?, 'pending', ?, ?, ?)", [`code ${i}`, at(ago), at(ago + 10 * MIN), at(ago)]);
   await run("INSERT INTO device_codes (deviceCode, status, expiresAt, createdAt, updatedAt) VALUES ('no date', 'pending', NULL, ?, ?)", [at(0), at(0)]);
-  const signIns: [string, number, number | null, number][] = [["ended", 1000, null, 5 * DAY], ["ends now", 0, null, 4 * DAY], ["lives", -20 * DAY, null, 3 * DAY], ["lives, new", -30 * DAY, null, HOUR], ["revoked long ago", -20 * DAY, 7 * DAY + 1000, 9 * DAY], ["revoked a week ago", -20 * DAY, 7 * DAY, 9 * DAY], ["revoked lately", -20 * DAY, DAY, 2 * DAY], ["revoked and ended", DAY, DAY, 40 * DAY]];
+  const signIns: [string, number, number | null, number][] = [["ended long ago", 7 * DAY + 1000, null, 5 * DAY], ["ended a week ago", 7 * DAY, null, 5 * DAY], ["ended", 1000, null, 5 * DAY], ["ends now", 0, null, 4 * DAY], ["lives, yesterday", -29 * DAY, null, DAY], ["lives", -20 * DAY, null, 3 * DAY], ["lives, new", -30 * DAY, null, HOUR], ["revoked long ago", -20 * DAY, 7 * DAY + 1000, 9 * DAY], ["revoked a week ago", -20 * DAY, 7 * DAY, 9 * DAY], ["revoked lately", -20 * DAY, DAY, 2 * DAY], ["revoked and ended", DAY, DAY, 40 * DAY], ["revoked and ended long ago", 8 * DAY, 8 * DAY, 40 * DAY]];
   for (const [name, ends, revoked, made] of signIns) await run("INSERT INTO refresh_tokens (tokenHash, userId, family, expiresAt, revokedAt, createdAt, updatedAt) VALUES (?, 1, 'f', ?, ?, ?, ?)", [name, at(ends), revoked === null ? null : at(revoked), at(made), at(made)]);
   for (const [i, [ago, hidden]] of ([[31 * DAY, 0], [31 * DAY, 1], [30 * DAY, 0], [30 * DAY + 1, 0], [DAY, 0], [90 * DAY, null]] as const).entries()) await run("INSERT INTO stream_failures (id, profileId, itemType, itemId, autoHidden, createdAt, updatedAt) VALUES (?, 1, 'movie', ?, ?, ?, ?)", [i + 1, String(i), hidden, at(ago), at(ago)]);
   await run("DELETE FROM content_cache");
@@ -350,10 +354,12 @@ async function trimmed(saveSetting: (key: string, value: unknown) => Promise<unk
   assert.equal(frontCleansUp, false);
   const relay = (n: number) => { const hash = crypto.createHash("sha1").update(`picture ${n}`).digest("hex"); return `relay/${hash.slice(0, 2)}/${hash}`; };
   const plans: { gb: number; files: [string, number, number][] }[] = [
-    { gb: 1, files: [["w500/abcd1.jpg", 3000, 5], ["w1280/abcd2.jpg", 4000, 9], [relay(1), 100, 1]] },
-    { gb: 1, files: [["w185/abcd1.jpg", 10, 5], ["original/abcd2.png", 10, 5], ["w500/abcd1.jpg", 10, 5], ["h632/abcd3.webp", 10, 1]] },
-    { gb: 10_000 / 1024 ** 3, files: [["w500/abcd1.jpg", 3000, 50], ["w500/abcd2.jpg", 3000, 10], ["w1280/abcd3.jpg", 3000, 40], [relay(2), 2000, 60], [relay(3), 2000, 5], ["w342/abcd1.jpg", 9000, 1], ["w500/abcd4.jpg.12.1797933600250.part", 900, 30]] },
-    { gb: 1000 / 1024 ** 3, files: [["w500/abcd1.jpg", 3000, 50], [relay(4), 800, 10]] },
+    { gb: 1, files: [["w500/kqjL17yufvn9OVLyXYpvtyrFfak.jpg", 3000, 5], ["w1280/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg", 4000, 9], [relay(1), 100, 1]] },
+    { gb: 1, files: [["w185/kqjL17yufvn9OVLyXYpvtyrFfak.jpg", 10, 5], ["original/8Gxv8gSFCU0XGDykEGv7zR1n2ua.png", 10, 5], ["w500/kqjL17yufvn9OVLyXYpvtyrFfak.jpg", 10, 5], ["h632/qNBAXBIQlnOThrVvA6mA2B5ggV6.webp", 10, 1]] },
+    { gb: 10_000 / 1024 ** 3, files: [["w500/kqjL17yufvn9OVLyXYpvtyrFfak.jpg", 3000, 50], ["w500/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg", 3000, 10], ["w1280/qNBAXBIQlnOThrVvA6mA2B5ggV6.jpg", 3000, 40], [relay(2), 2000, 60], [relay(3), 2000, 5], ["w342/kqjL17yufvn9OVLyXYpvtyrFfak.jpg", 9000, 1], ["w500/rCzpDGLbOoPwLjy3OAm5NUPOTrC.jpg.12.1797933600250.part", 900, 30]] },
+    { gb: 1000 / 1024 ** 3, files: [["original/IMG_2041.jpg", 3000, 50], ["w500/d41d8cd98f00b204e9800998ecf8427e.jpg", 3000, 50], ["w500/holiday.jpg", 3000, 50], ["2019/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg", 3000, 50], ["w500/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg", 1500, 10], ["original/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg", 800, 10]] },
+    { gb: 1, files: [["original/IMG_2041.jpg", 3000, 50]] },
+    { gb: 1000 / 1024 ** 3, files: [["w500/kqjL17yufvn9OVLyXYpvtyrFfak.jpg", 3000, 50], [relay(4), 800, 10]] },
   ];
   const done = [];
   for (const [n, { gb, files }] of plans.entries()) {
