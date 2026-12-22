@@ -8,6 +8,7 @@ import type { AxiosInstance, AxiosStatic } from "axios";
 import { initialConfig } from "@/config/server";
 import { logger } from "@/infra/logger";
 import { requestMetrics } from "@/services/RequestMetrics";
+import { recordLinkTime, type LinkKind } from "@/services/linkTimings";
 
 const counts = new Map<string, number>();
 let lastHour: { at: string; total: number; byKind: Record<string, number> } | null = null;
@@ -66,8 +67,14 @@ export function addFrontOutbound(message: any): void {
   for (const { ok, status, n } of Array.isArray(message?.live) ? message.live : []) {
     for (let i = 0; i < Math.min(Number(n) || 0, 10_000); i++) requestMetrics.record("live", ok ? "success" : "error", status ?? undefined);
   }
-  const at = message?.portalAnsweredAt;
-  if (Number.isSafeInteger(at)) portalLastAnswer = Math.max(portalLastAnswer, Math.min(at, Date.now()));
+  // What it asked the provider, when it is the side that asks (rust/src/provider_counts.rs).
+  for (const { category, ok, status, n } of Array.isArray(message?.portal) ? message.portal : []) {
+    for (let i = 0; i < Math.min(Number(n) || 0, 10_000); i++) requestMetrics.record(category, ok ? "success" : "error", status ?? undefined);
+  }
+  for (const { kind, ms, ok } of Array.isArray(message?.links) ? message.links : []) recordLinkTime(kind as LinkKind, Number(ms) || 0, ok === true);
+  const seen = (at: unknown, before: number) => (Number.isSafeInteger(at) ? Math.max(before, Math.min(at as number, Date.now())) : before);
+  portalLastAnswer = seen(message?.portalAnsweredAt, portalLastAnswer);
+  portalLastFailure = seen(message?.portalFailedAt, portalLastFailure);
 }
 
 export function portalContact(): { lastAnswer: number; lastFailure: number } {

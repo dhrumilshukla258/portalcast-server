@@ -42,7 +42,19 @@ function portalBase(): string | null {
   return `${https ? "https" : "http"}://${host}${port === defaultPort ? "" : `:${port}`}/`;
 }
 
+/** The front door asks the provider but has no client for it (serverManager.ts): offline until it has. */
+let isMissing = false;
+export function providerIsMissing(missing: boolean): void {
+  if (missing === isMissing) return;
+  isMissing = missing;
+  online = !missing;
+  since = Date.now();
+  fails = 0;
+  if (!missing) void check();
+}
+
 async function check(): Promise<void> {
+  if (isMissing) return;
   const base = portalBase();
   if (!base) return; // no portal configured: nothing to report
   const now = Date.now();

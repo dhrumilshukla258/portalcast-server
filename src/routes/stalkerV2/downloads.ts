@@ -19,6 +19,7 @@ import { XtreamCache } from "@/models/XtreamCache";
 import { ContentOverride } from "@/models/ContentOverride";
 import { warmVodCache, warmSeriesCache, warmSeriesInfoCache, cleanupGenres, catchupScan, xtreamCache, getOrRefreshVodStreams, getOrRefreshSeriesList } from "@/services/xtreamCache";
 import { logger } from "@/infra/logger";
+import { portalFile, RustProvider } from "@/providers/rust";
 import { publicReason, reasonOf } from "@/infra/logSafe";
 import { relayAgents } from "@/infra/upstreamGuard";
 import { authCheck } from "@/auth/jwt";
@@ -110,6 +111,21 @@ export const downloadRoutes: ServerRoute[] = [
         };
 
         const provider = serverManager.getProvider();
+
+        // The front door asks the portal, for its files too: here they only get their name.
+        if (provider instanceof RustProvider && isPortal() && (id || path)) {
+          const isEpisode = isSeries === "1";
+          // A link of before has ended since; the portal's own command has not.
+          const internalCmd = cmd && !/^https?:\/\//i.test(cmd) ? cmd : undefined;
+          const found = await portalFile(id ? { id, series: series || "0", isSeries: isEpisode, cmd: internalCmd } : { path });
+          if (!found) return h.response({ error: "Failed to resolve stream link for download" }).code(404);
+          const answer = h.response(found.file).passThrough(false).code(found.file.statusCode ?? 200);
+          for (const name of ["content-type", "content-length", "accept-ranges", "content-range"]) {
+            const value = found.file.headers[name];
+            if (value) answer.header(name, String(value));
+          }
+          return answer.header("Content-Disposition", `attachment; filename="${buildFilename(isEpisode, found.ending)}"`);
+        }
 
         // If direct resolution parameters are provided
         if (id) {

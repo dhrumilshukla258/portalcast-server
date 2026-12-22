@@ -173,6 +173,8 @@ const init = async () => {
   // Explicitly initialize provider after loading the active profile from DB,
   // since serverManager initialized itself with default config at import time.
   serverManager.initProvider();
+  // Before anybody can ask: the front door opens the public port only when this server answers.
+  await serverManager.tellFrontDoor("start");
   // The active portal's changes to the title word lists (content/titleWords.ts), before anything
   // cleans a title; applied again when the active profile changes, re-cleaning what moved.
   onTitleWordsChanged(recleanForWords);

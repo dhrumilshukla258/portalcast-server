@@ -10,6 +10,10 @@
 // same moment are the provider client's (providers/), which every route here uses too: a question
 // from the front door costs the portal what the same question from a route here does.
 //
+//   POST /__front/date {at: milliseconds} -> the text of that day
+//     When the front door asks the provider itself: an Xtream account's end, written in this server's
+//     language and zone as ever.
+//
 // Only the front door may ask (infra/viewerSync.ts says how a call is told from a client's request).
 // `ok` holds the provider's addresses: it goes in the answer and nowhere else. The log gets the op
 // and the reason as every log line does (logSafe.ts reasonOf: no address, no account).
@@ -20,6 +24,7 @@ import { behindFrontDoor, isFrontToken } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 import { reasonOf } from "@/infra/logSafe";
 import type { IProvider } from "@/providers/Provider";
+import { dateText } from "@/providers/rust";
 import { serverManager } from "@/serverManager";
 import { xtreamCache } from "@/services/xtreamCache";
 import { isProviderDown } from "@/streaming/providerDown";
@@ -49,6 +54,18 @@ const OPS: Record<string, (provider: IProvider, args: Args) => Promise<unknown>>
 /** `provider` and `slotOf`: other ones in tests. */
 export function registerProviderDoor(server: Server, provider: () => IProvider = () => serverManager.getProvider(), slotOf: () => number = () => serverManager.providerSlot()): void {
   if (!behindFrontDoor) return;
+  server.route({
+    method: "POST",
+    path: "/__front/date",
+    handler: (request, h) => {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      const at = (request.payload as any)?.at;
+      if (typeof at !== "number") return h.response({ error: "Not a time" }).code(400);
+      return h.response(JSON.stringify(dateText(at))).type("application/json");
+    },
+  });
   server.route({
     method: "POST",
     path: "/__front/provider",

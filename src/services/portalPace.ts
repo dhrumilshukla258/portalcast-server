@@ -19,7 +19,7 @@ const background = new AsyncLocalStorage<true>();
 
 /** Runs fn with every portal request it makes (however deep) going through the background queue. */
 export const inBackground = <T>(fn: () => Promise<T>): Promise<T> => background.run(true, fn);
-const isBackground = () => background.getStore() === true;
+export const isBackground = () => background.getStore() === true;
 
 const BASE_GAP = () => setting<number>("portalBackgroundGapMs");
 const MAX_GAP_MS = 60_000;
@@ -167,8 +167,10 @@ export async function pacedRequest<T>(portal: string, send: (background: boolean
   }
 }
 
+export interface PortalPace { gapMs: number; pausedForMs: number; strikes: number }
+
 /** For the admin overview (no addresses) and tests: one entry per portal used since start. */
-export function portalPaceState() {
+export function portalPaceState(): PortalPace[] {
   return [...paces.values()].map((pace) => ({
     gapMs: gap(pace),
     pausedForMs: Math.max(0, pace.pausedUntil - monotonicMs()),

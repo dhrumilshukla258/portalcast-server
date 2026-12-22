@@ -16,7 +16,7 @@ export interface IProvider {
   getToken(refreshToken: boolean): Promise<string | null>;
   clearCache(): void;
   getExpiry(): Promise<string | null>;
-  isIdle(thresholdMs?: number): boolean;
+  isIdle(thresholdMs?: number): boolean | Promise<boolean>;
 
   getChannelGroups(): Promise<Data<Genre[]>>;
   getChannels(): Promise<Data<Programs<Channel>>>;

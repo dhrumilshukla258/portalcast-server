@@ -8,12 +8,17 @@ import { initialConfig, loadActiveProfileFromDB } from "@/config/server";
 import { logger } from "@/infra/logger";
 import { scopeProvider } from "@/providers/profileIds";
 import { activeSlot } from "@/config/profileSlots";
+import { askedByRust } from "@/providers/askedHere";
+import { isRustKind, RustProvider, takeProfile } from "@/providers/rust";
+import { providerIsMissing } from "@/services/portalHealth";
 
 class ServerManager {
   private static instance: ServerManager;
   private server: Server | null = null;
   private provider: IProvider | null = null;
   private slot = 0;
+  /** Says it again when the front door could make no client. */
+  private again: NodeJS.Timeout | null = null;
 
   private constructor() {}
 
@@ -25,7 +30,14 @@ class ServerManager {
     return ServerManager.instance;
   }
 
+  /** The client for the profile that is loaded. When the front door asks the provider, tellFrontDoor must follow. */
   initProvider() {
+    if (askedByRust && isRustKind()) {
+      this.slot = activeSlot();
+      this.provider = new RustProvider(this.slot);
+      logger.info("Initialized the provider: the front door asks it");
+      return;
+    }
     stalkerApi.stopWatchdog();
     stalkerApi.clearCache();
 
@@ -43,6 +55,23 @@ class ServerManager {
     // A profile other than the first sees its portal's ids in its own range (providers/profileIds.ts).
     this.slot = activeSlot();
     this.provider = scopeProvider(this.provider, this.slot);
+  }
+
+  /**
+   * The front door takes the active profile, when it is the side that asks. Without a client there the
+   * provider counts as offline, and the front door is told again every minute; that asks the provider
+   * nothing.
+   */
+  async tellFrontDoor(reason: "start" | "admin"): Promise<void> {
+    if (!askedByRust) return;
+    if (this.again) clearTimeout(this.again);
+    this.again = null;
+    const why = await takeProfile(reason);
+    providerIsMissing(why !== null);
+    if (why === null) return;
+    logger.error(`[provider] the front door has no client for the active profile: ${why}. Nobody asks the provider until it has; tried again in a minute`);
+    this.again = setTimeout(() => void this.tellFrontDoor("start"), 60_000);
+    this.again.unref?.();
   }
 
   /** The id range of the profile the provider was made for (config/profileSlots.ts). */
@@ -67,6 +96,7 @@ class ServerManager {
     try {
       await loadActiveProfileFromDB();
       this.initProvider();
+      await this.tellFrontDoor("admin");
       // Loaded here: answerStamp reaches back to this file.
       await import("@/infra/answerStamp").then((m) => m.sendAnswerStampNow());
       logger.info("Configuration reloaded without restarting server");
@@ -87,6 +117,7 @@ class ServerManager {
       await loadActiveProfileFromDB();
 
       this.initProvider();
+      await this.tellFrontDoor("admin");
       await this.server.start();
       logger.info("Server successfully restarted");
     } catch (error) {

@@ -1,0 +1,114 @@
+// The provider when the Rust front door asks it (its start-up value PORTALCAST_PROVIDER=rust): every
+// question goes to rust/src/provider_side.rs on the control socket, and nothing here talks to the
+// provider. One portal account is one device, so there is no way back from here to stalker.ts or
+// xtream-client.ts: what fails in Rust has failed.
+//
+// Stalker and Xtream only; an M3U playlist has no session and stays with m3u/provider.ts. The answers
+// have this profile's ids already (profileIds.ts is not put around this one).
+
+import { initialConfig, providerDefaults } from "@/config/server";
+import type { IncomingMessage } from "http";
+import { frontDoorCall, frontDoorStream } from "@/infra/frontDoor";
+import { logger } from "@/infra/logger";
+import { reasonOf } from "@/infra/logSafe";
+import { upstreamFacts } from "@/infra/upstreamGuard";
+import type { IProvider } from "@/providers/Provider";
+import { isBackground, type PortalPace } from "@/services/portalPace";
+
+/** A question can wait for hours in the background's line; Rust is the side that gives up. */
+const ASK_MS = 6 * 3600_000;
+const SWITCH_MS = 30_000;
+
+/** Which providers Rust asks, when it asks at all. */
+export const isRustKind = (): boolean => initialConfig.providerType !== "m3u";
+
+/** The profile was switched while the question was under way, or the provider refused. */
+function failure({ down, failed, paused }: { down?: boolean; failed?: number | null; paused?: boolean }, op: string): Error {
+  if (down) return Object.assign(new Error("The provider is not answering"), { providerDown: true });
+  const error = new Error(`The provider did not answer ${op}${failed ? `: status ${failed}` : ""}`);
+  return Object.assign(error, failed ? { response: { status: failed } } : {}, paused ? { signInPaused: true } : {});
+}
+
+/** The parts of a list's question; a client's own token among them is not the provider's. */
+const listArgs = ({ category, page, movieId, seasonId, episodeId, search, sort }: any) => ({ category, page, movieId, seasonId, episodeId, search, sort });
+
+export class RustProvider implements IProvider {
+  /** `slot`: the id range of the profile it is for (config/profileSlots.ts). */
+  constructor(private readonly slot: number, private readonly call: typeof frontDoorCall = frontDoorCall) {}
+
+  private async ask(op: string, args: Record<string, unknown> = {}): Promise<any> {
+    const answer = await this.call("POST", "/provider/ask", { op, args, background: isBackground() }, ASK_MS);
+    if (!answer || !("ok" in answer)) throw failure(answer ?? {}, op);
+    return answer;
+  }
+
+  /** An answer with ids in it: another profile's is none. */
+  private async list(op: string, args: Record<string, unknown> = {}): Promise<any> {
+    const { ok, slot } = await this.ask(op, args);
+    if (slot !== this.slot) throw new Error(`The profile was switched while ${op} was asked for`);
+    return ok;
+  }
+
+  private async value(op: string, args: Record<string, unknown> = {}): Promise<any> {
+    return (await this.ask(op, args)).ok;
+  }
+
+  getToken(refresh: boolean): Promise<string | null> { return this.value("token", { refresh }); }
+  /** A handshake now, by an admin's hand. Rust keeps the token. */
+  newToken(): Promise<string> { return this.value("new_token"); }
+  clearCache(): void {
+    void this.ask("forget").catch((e) => logger.warn(`[provider] could not clear the front door's cache: ${reasonOf(e)}`));
+  }
+  isIdle(ms = 30_000): Promise<boolean> { return this.value("idle", { ms }); }
+  pace(): Promise<PortalPace[]> { return this.value("pace"); }
+
+  async getExpiry(): Promise<string | null> {
+    const end = await this.value("expiry");
+    return end && typeof end === "object" ? dateText(end.at) : end;
+  }
+
+  getChannelGroups() { return this.list("channel_groups"); }
+  getChannels() { return this.list("channels"); }
+  getChannelLink(cmd: string, start?: number, end?: number) { return this.list("channel_link", { cmd, start, end }); }
+  /** streaming/cmdPlayer.ts, whose tries are in Rust: null when the portal gives no address. */
+  liveAddress(cmd: string, start?: number, end?: number): Promise<string | null> { return this.value("live_address", { cmd, start, end }); }
+  getEPG(id: string, date?: string) { return this.list("epg", { id: String(id), date }); }
+  getMoviesGroups() { return this.list("movie_groups"); }
+  getMovies(params: any) { return this.list("movies", listArgs(params)); }
+  getMovieLink({ series, id, download, cmd }: any) { return this.list("movie_link", { series, id, download, cmd }); }
+  getVodLinkByCmd(cmd: string, series?: number) { return this.list("vod_link", { cmd, series }); }
+  getSeriesGroups() { return this.list("series_groups"); }
+  getSeries(params: any) { return this.list("series", listArgs(params)); }
+  getSeriesLink({ series, id, download, cmd }: any) { return this.list("series_link", { series, id, download, cmd }); }
+}
+
+/**
+ * A portal's file, by its title's id or by a path at the portal (rust/src/provider_downloads.rs). `ending`:
+ * how its name ends. null: the portal has no such file.
+ */
+export async function portalFile(asked: { id?: string; series?: string; isSeries?: boolean; cmd?: string; path?: string }, open: typeof frontDoorStream = frontDoorStream): Promise<{ file: IncomingMessage; ending: string } | null> {
+  const file = await open("/provider/download", asked);
+  const ending = file.headers["x-portalcast-ending"];
+  if (typeof ending === "string") return { file, ending };
+  let text = "";
+  for await (const chunk of file) text += chunk;
+  if (file.statusCode === 404) return null;
+  throw new Error(`The front door could not get the file: ${JSON.parse(text || "{}").error ?? file.statusCode}`);
+}
+
+/** A day as the apps have always got it for an Xtream account (xtream-client.ts getExpiry). */
+export const dateText = (at: number): string => new Date(at).toLocaleString();
+
+/**
+ * Tells Rust which profile is active; it reads the row itself and stops the old client first. "start"
+ * changes nothing when it is said again, "admin" lifts whatever failed before. Gives why there is no
+ * client now, or null.
+ */
+export async function takeProfile(reason: "start" | "admin", call: typeof frontDoorCall = frontDoorCall): Promise<string | null> {
+  try {
+    const { ok, why } = await call("POST", "/provider/switch", { reason, defaults: providerDefaults(), direct: upstreamFacts().direct }, SWITCH_MS);
+    return ok ? null : String(why ?? "unknown");
+  } catch (e) {
+    return reasonOf(e);
+  }
+}

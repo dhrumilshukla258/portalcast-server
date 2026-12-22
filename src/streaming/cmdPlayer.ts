@@ -1,4 +1,6 @@
 import { stalkerApi } from "../providers/stalker";
+import { RustProvider } from "../providers/rust";
+import { askedByRust } from "../providers/askedHere";
 
 import { logger } from "../infra/logger";
 import { profileKey } from "../config/profileSlots";
@@ -7,6 +9,15 @@ import { hostLabel, reasonOf } from "../infra/logSafe";
 const pendingCmds = new Map<string, Promise<string | null>>();
 
 export async function cmdPlayerV2(cmd: string, startTime?: number, endTime?: number): Promise<string | null> {
+  // The front door asks the portal: the same tries, and one call for all who want the same, are there.
+  if (askedByRust) {
+    const provider = (await import("../serverManager")).serverManager.getProvider();
+    if (!(provider instanceof RustProvider)) return null; // a playlist's links are no commands
+    return provider.liveAddress(cmd, startTime, endTime).catch((err) => {
+      logger.error(`[cmdPlayerV2] No address for ${hostLabel(cmd)}: ${reasonOf(err)}`);
+      return null;
+    });
+  }
   // Per profile: another portal may use the same command.
   const cacheKey = profileKey(startTime && endTime ? `${cmd}_${startTime}_${endTime}` : cmd);
   if (pendingCmds.has(cacheKey)) {

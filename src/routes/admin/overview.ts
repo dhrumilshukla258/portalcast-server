@@ -1,5 +1,7 @@
 import { linkTimingSummary } from "@/services/linkTimings";
 import { portalPaceState } from "@/services/portalPace";
+import { RustProvider } from "@/providers/rust";
+import { serverManager } from "@/serverManager";
 import { ServerRoute } from "@hapi/hapi";
 import { Op } from "sequelize";
 import { requireAdmin } from "@/auth/jwt";
@@ -23,6 +25,12 @@ import { memoryNow } from "@/infra/memory";
 // Admin > Overview: everything the front page shows, in one small answer. The counts that
 // need the database are cached for 15 s (several open admin tabs polling cost one set of
 // queries); streams, jobs, health and traffic are in memory and always current.
+
+/** The pause between background requests, of the side that asks the provider. */
+async function portalPace() {
+  const provider = serverManager.getProvider();
+  return provider instanceof RustProvider ? provider.pace().catch(() => []) : portalPaceState();
+}
 
 /** Security events worth a look (the Security tab marks the same kinds as severe). */
 const SEVERE_KINDS = ["refresh_reuse", "image_proxy_blocked", "forbidden", "ip_banned", "suspicious_request"];
@@ -126,7 +134,7 @@ export const overviewRoutes: ServerRoute[] = [
             // How long the portal takes to give a play link, last 24 h (services/linkTimings.ts).
             linkTimes: linkTimingSummary(),
             // Background portal queue: current pause between requests, time left on a 429 pause.
-            portalPace: portalPaceState(),
+            portalPace: await portalPace(),
           },
         };
       } catch (error) {

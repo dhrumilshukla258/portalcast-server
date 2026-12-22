@@ -13,6 +13,7 @@ import axios from "axios";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { ContentCache } from "@/models/ContentCache";
 import { stalkerApi } from "@/providers/stalker";
+import { RustProvider } from "@/providers/rust";
 import { Readable } from "stream";
 import { XtreamCache } from "@/models/XtreamCache";
 import { ContentOverride } from "@/models/ContentOverride";
@@ -187,6 +188,9 @@ export const maintenanceRoutes: ServerRoute[] = [
     path: "/api/v2/get-token",
     handler: async (request, h) => {
       try {
+        const provider = serverManager.getProvider();
+        // The front door keeps its token itself.
+        if (provider instanceof RustProvider) return { success: true, token: await provider.newToken() };
         const tokenResponse = await stalkerApi.fetchNewToken();
         if (tokenResponse && tokenResponse.token) {
           stalkerApi.addToken(tokenResponse.token);

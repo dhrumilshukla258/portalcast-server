@@ -58,7 +58,7 @@ class BackgroundJobService {
       (await guideMayRefresh());
 
     if (needsUpdate) {
-      if (serverManager.getProvider().isIdle(IDLE_THRESHOLD_MS)) {
+      if (await Promise.resolve(serverManager.getProvider().isIdle(IDLE_THRESHOLD_MS)).catch(() => false)) {
         logger.info(
           "[BackgroundJobService] Server is idle and EPG needs update. Starting EPG fetch...",
         );

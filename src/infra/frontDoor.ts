@@ -204,6 +204,21 @@ export function frontDoorCall(method: "GET" | "POST", path: string, body?: unkno
 }
 
 /**
+ * The same, for an answer that is passed on as it comes: a file. Whoever stops reading destroys it, which
+ * ends the front door's own request. Its time limits are the front door's.
+ */
+export function frontDoorStream(path: string, body: unknown): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    if (!CONTROL_SOCKET && !CONTROL_PORT) return reject(new Error("no front door control socket"));
+    const payload = Buffer.from(JSON.stringify(body));
+    const headers = { "x-portalcast-front": TOKEN, "content-type": "application/json", "content-length": payload.length };
+    const req = http.request({ ...controlTarget(), method: "POST", path, headers, agent: false }, resolve);
+    req.on("error", reject);
+    req.end(payload);
+  });
+}
+
+/**
  * The front door holds our stdin open and never writes to it; when it closes (the front door
  * stopped, or crashed) we stop too, so Node never outlives it. Stopping is what SIGTERM did
  * before the front door: the process ends at once.
