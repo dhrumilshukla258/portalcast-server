@@ -25,7 +25,7 @@ pub struct Admin {
 }
 
 /// What is to be done once the change is stored (admin_desk.rs).
-#[allow(dead_code)] // some are those of areas not answered here yet
+#[allow(dead_code)] // no area says `Job` yet, and only tests read which profile it is
 pub enum After {
     /// For the security log.
     Event(Event),

@@ -323,7 +323,8 @@ async function enrichArtworkFromTmdbRaw(items: any[], kind: "movie" | "series", 
 // write to config_profiles (hooks below), with a minute's lifetime as a safety net.
 let activeProfileMemo: { id: number | undefined; at: number } | undefined;
 let activeProfileGen = 0; // a read that started before a write never stores its old answer
-const clearActiveProfileMemo = () => { activeProfileGen++; activeProfileMemo = undefined; };
+/** Also when the front door wrote config_profiles itself, which no hook here sees (infra/profileCalls.ts). */
+export const clearActiveProfileMemo = () => { activeProfileGen++; activeProfileMemo = undefined; };
 // Added on the first read, not at import (the model may not be attached to Sequelize yet).
 let activeProfileHooked = false;
 function hookActiveProfile(): void {

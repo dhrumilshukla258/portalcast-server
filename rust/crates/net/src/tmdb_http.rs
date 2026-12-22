@@ -19,11 +19,83 @@ use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, StatusCode};
 use serde_json::Value;
 use std::io::Read;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
-use url::Url;
+use url::{Host, Origin, Url};
 
+/// tmdb.ts gives Node's side the same two, by the same rule (tmdbAddress.ts).
 const BASE: &str = "https://api.themoviedb.org/3";
+/// For the rehearsals of both programs (rust/tests/both): a stand-in for TMDB on this machine.
+const TEST_ADDRESS: &str = "PORTALCAST_TEST_TMDB";
+const NOT_HERE: &str = "PORTALCAST_TEST_TMDB is for tests: it may only be http://127.0.0.1:<port> or http://[::1]:<port>";
+
+/// Where TMDB is.
+#[derive(Debug, PartialEq)]
+struct Site {
+    base: String,
+    /// The one place on this machine that may be asked. None: TMDB itself.
+    stand_in: Option<Origin>,
+}
+
+static SITE: LazyLock<Result<Site, &'static str>> = LazyLock::new(|| {
+    let site = match std::env::var(TEST_ADDRESS) {
+        Ok(given) => site_of(&given),
+        Err(std::env::VarError::NotPresent) => site_of(""),
+        Err(_) => Err(NOT_HERE),
+    };
+    if let Ok(Site {
+        stand_in: Some(origin),
+        ..
+    }) = &site
+    {
+        let at = origin.ascii_serialization();
+        crate::log(serde_json::json!({ "event": "tmdb_is_a_stand_in", "at": at }));
+    }
+    site
+});
+
+/// `given`: the variable, "" when it is not set. What is wrong with it is said without it.
+fn site_of(given: &str) -> Result<Site, &'static str> {
+    if given.is_empty() {
+        return Ok(Site {
+            base: BASE.into(),
+            stand_in: None,
+        });
+    }
+    let url = Url::parse(given).map_err(|_| NOT_HERE)?;
+    let is_here = match url.host() {
+        Some(Host::Ipv4(ip)) => ip == std::net::Ipv4Addr::LOCALHOST,
+        Some(Host::Ipv6(ip)) => ip == std::net::Ipv6Addr::LOCALHOST,
+        _ => false,
+    };
+    let is_plain = url.scheme() == "http"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none();
+    if !(is_here && is_plain) {
+        return Err(NOT_HERE);
+    }
+    Ok(Site {
+        base: url.as_str().trim_end_matches('/').to_string(),
+        stand_in: Some(url.origin()),
+    })
+}
+
+/// Before anything starts. Err: `PORTALCAST_TEST_TMDB` leads elsewhere, and the server must not start.
+pub fn address_is_right() -> Result<(), &'static str> {
+    SITE.as_ref().map(|_| ()).map_err(|why| *why)
+}
+
+/// This machine is no place to ask, but for the stand-in.
+fn reach_of(url: &Url, stand_in: Option<&Origin>) -> Reach {
+    if stand_in.is_some_and(|origin| *origin == url.origin()) {
+        Reach::Trusted
+    } else {
+        Reach::Public
+    }
+}
+
 /// tmdb.ts tmdbGet: `timeout: 5000`.
 const GET_LIMIT: Duration = Duration::from_secs(5);
 /// A TMDB page is about 40 KB; the most one is let to be.
@@ -94,13 +166,14 @@ pub async fn open(
         map.insert(HeaderName::from_static(name), value);
     }
     map.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
+    let stand_in = SITE.as_ref().ok().and_then(|site| site.stand_in.as_ref());
     for _ in 0..=redirects {
         let ask = Ask {
             method: Method::GET,
             url: &url,
             headers: map.clone(),
             body: None,
-            reach: Reach::Public,
+            reach: reach_of(&url, stand_in),
             first_byte: None,
         };
         let got = upstream
@@ -204,7 +277,11 @@ impl Tmdb {
     /// a status that is no success, or a body that is not JSON.
     pub async fn get(&self, key: Option<&Key>, path: &str) -> Option<Value> {
         let key = key?;
-        let url = format!("{BASE}{path}");
+        let site = match &*SITE {
+            Ok(site) => site,
+            Err(why) => return fail(path, why),
+        };
+        let url = format!("{}{path}", site.base);
         let bearer = format!("Bearer {}", key.0);
         let headers = [
             ("authorization", bearer.as_str()),
@@ -238,7 +315,14 @@ impl Tmdb {
         let Some(key) = key else {
             return Said::NoAnswer;
         };
-        let url = format!("{BASE}{path}");
+        let site = match &*SITE {
+            Ok(site) => site,
+            Err(why) => {
+                fail(path, why);
+                return Said::NoAnswer;
+            }
+        };
+        let url = format!("{}{path}", site.base);
         let bearer = format!("Bearer {}", key.0);
         let headers = [
             ("authorization", bearer.as_str()),
@@ -494,6 +578,43 @@ mod tests {
         assert_eq!(format!("{k:?}"), "Key(..)");
         assert_eq!(format!("{:#?}", Some(&k)), "Some(\n    Key(..),\n)");
         assert!(Key::new("").is_none());
+    }
+
+    #[test]
+    fn a_stand_in_is_on_this_machine_or_refused() {
+        let real = site_of("").unwrap();
+        assert_eq!((real.base.as_str(), &real.stand_in), (BASE, &None));
+        for (given, base) in [
+            ("http://127.0.0.1:4000/3", "http://127.0.0.1:4000/3"),
+            ("http://[::1]:4000/3/", "http://[::1]:4000/3"),
+        ] {
+            let site = site_of(given).unwrap();
+            assert_eq!(site.base, base);
+            let reach = |url: &str| reach_of(&Url::parse(url).unwrap(), site.stand_in.as_ref());
+            assert_eq!(reach(&format!("{base}/movie/1")), Reach::Trusted);
+            // Neither what else is on this machine, nor what it sends us on to.
+            assert_eq!(reach("http://127.0.0.1:4001/3"), Reach::Public);
+            assert_eq!(reach(BASE), Reach::Public);
+        }
+        let here = Url::parse("http://127.0.0.1:4000/3").unwrap();
+        assert_eq!(reach_of(&here, None), Reach::Public);
+        // test/tmdb-address.test.ts has the same list.
+        for given in [
+            "http://localhost:4000/3",
+            "http://192.168.1.5:4000/3",
+            "http://0.0.0.0:4000/3",
+            "http://127.0.0.2:4000/3",
+            "http://127.0.0.1.example.org/3",
+            "http://[::ffff:127.0.0.1]:4000/3",
+            "http://user:word@127.0.0.1:4000/3",
+            "http://127.0.0.1:4000/3?to=http://example.org",
+            "https://127.0.0.1:4000/3",
+            "https://api.themoviedb.org/3",
+            "127.0.0.1:4000",
+            " ",
+        ] {
+            assert_eq!(site_of(given), Err(NOT_HERE), "{given}");
+        }
     }
 
     #[test]

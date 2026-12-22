@@ -151,7 +151,8 @@ export async function encryptStoredCredentials() {
   }
 }
 
-export async function loadActiveProfileFromDB() {
+/** Whether the database could be read. */
+export async function loadActiveProfileFromDB(): Promise<boolean> {
   try {
     const activeProfile = await ConfigProfile.findOne({
       where: { isActive: true },
@@ -173,8 +174,10 @@ export async function loadActiveProfileFromDB() {
       Object.assign(initialConfig, ConfigDefault);
       setActiveSlot(0);
     }
+    return true;
   } catch (err) {
     logger.error({ err }, "Error loading active profile from DB");
+    return false;
   }
 }
 

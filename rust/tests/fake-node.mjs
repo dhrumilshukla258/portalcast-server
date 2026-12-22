@@ -106,11 +106,12 @@ const server = http.createServer((req, res) => {
     return;
   }
   // Node's answer stamp (src/infra/answerStamp.ts), as it sends it.
-  if (req.url === "/test/stamp" || req.url === "/test/stamp-parts") {
-    // The second carries the Home version in parts, as a Node that lets the front door write.
+  if (["/test/stamp", "/test/stamp-parts", "/test/stamp-upstream"].includes(req.url)) {
+    // The third says how the internet is reached. The second carries the Home version in parts, as a Node that lets the front door write.
     const homeParts = { profile: 1, generation: 3, load: 2, own: { 1: 5 }, watched: 0, hidden: 0, catalogGen: "1", rest: "20426.1.c" };
     control("POST", "/answers/stamp", {
       ...(req.url.endsWith("parts") ? { homeParts } : {}),
+      ...(req.url.endsWith("upstream") ? { upstream: { base: "http://portal.invalid:80", provider: null, guide: null, direct: true, slot: 0 } } : {}),
       iptv: "online",
       catalogVersion: "boot.7.0.0.1",
       homeVersion: "boot.7.0.0.1.3",
@@ -134,6 +135,21 @@ const server = http.createServer((req, res) => {
       settingSaved = JSON.parse(text);
       res.writeHead(200, { "content-type": "application/json", "content-length": 11 }).end('{"ok":true}');
     });
+    return;
+  }
+  // Another active profile (src/infra/profileCalls.ts): how often it was said, and what last.
+  if (req.url === "/__front/profile-changed") {
+    let text = "";
+    req.on("data", (c) => (text += c));
+    req.on("end", () => {
+      profileChanges.push(JSON.parse(text));
+      res.writeHead(200, { "content-type": "application/json", "content-length": 11 }).end('{"ok":true}');
+    });
+    return;
+  }
+  if (req.url === "/test/profile-changes") {
+    const out = JSON.stringify(profileChanges);
+    res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
     return;
   }
   if (req.url === "/test/setting-saved") {
@@ -218,6 +234,7 @@ const server = http.createServer((req, res) => {
 let homeStamps = null;
 let settingSaved = null;
 let overrideChanges = 0;
+const profileChanges = [];
 
 // The front door's access log, followed as src/infra/frontDoor.ts follows it.
 const accessLines = [];

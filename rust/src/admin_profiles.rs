@@ -20,8 +20,6 @@
 //! Tables: `config_profiles`, `content_cache`, and of `system_config` `profile_id_slots` and `title_words_*`. The lists
 //! (`channels`, `genres`, `epg_cache`) are dropped by list_routes.rs.
 
-#![allow(dead_code)] // wired by the lead
-
 use crate::admin::{Admin, After, Refused, Said, must_be_admin, part};
 use crate::admin_desk::Call;
 use crate::admin_security::changed;
@@ -1008,6 +1006,7 @@ pub async fn answer(asked: Asked, who: &Admin, x: &Ctx<'_>) -> Said {
 
 /// A server without a profile gets one, active, with the first id range (server.ts migrateToProfiles). Whether it was
 /// needed.
+#[allow(dead_code)] // for a start without Node
 pub fn first_profile(
     tx: &Transaction<'_>,
     config: &JsObject,
@@ -1029,6 +1028,7 @@ pub fn first_profile(
 
 /// Seals what is still stored open (encryptStoredCredentials); how many profiles had some. An older server cannot read
 /// it then: the caller makes a copy of the database first, and leaves it when that fails.
+#[allow(dead_code)] // for a start without Node
 pub fn seal_all(tx: &Transaction<'_>, key: &[u8; 32], now: u64) -> Result<usize, Refused> {
     let mut count = 0;
     for row in rows(tx, "id")? {

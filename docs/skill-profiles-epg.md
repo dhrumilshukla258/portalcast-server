@@ -1,6 +1,6 @@
 # Profiles & EPG
 
-Multi-profile support and EPG (Electronic Program Guide) handling. Node holds the profile CRUD, the provider session and the guide fetch; Rust answers the guide routes (`GET /api/v2/epg`, `/api/v2/epg/window`, `rust/src/guide.rs`) and leaves to Node what it cannot match (a Range request and the like). Source: `docs/rust-server-plan.md` "Where it stands".
+Multi-profile support and EPG (Electronic Program Guide) handling. Where Rust keeps the provider's lists (`PORTALCAST_LISTS=rust`) it also changes the profiles (`rust/src/admin_profiles.rs`, below); else Node holds the profile CRUD, the provider session and the guide fetch. Rust answers the guide routes (`GET /api/v2/epg`, `/api/v2/epg/window`, `rust/src/guide.rs`) and leaves to Node what it cannot match (a Range request and the like). Source: `docs/rust-server-plan.md` "Where it stands".
 
 Related: [[skill-stalker-provider]], [[skill-xtream-provider]], [[skill-database]]
 
@@ -57,6 +57,8 @@ profiles never share them, every profile but the first sees its portal's ids mov
 6. Broadcasts `config_changed` (`{ timestamp, hash }`, `hash` = `configStamp(config)`, `src/infra/configStamp.ts`: an HMAC-SHA256 with the server secret; clients only compare it) to signed-in sockets; clients re-initialize
 
 No server restart. The route is `src/routes/account/profiles.ts`; all profile routes need admin.
+
+Where Rust answers these routes (`rust/src/admin_desk.rs` area `profiles`; `RUST_LEAVE=profiles` leaves them to Node), it writes the row, takes the provider itself and then says `POST /__front/profile-changed {missing}` (`src/infra/profileCalls.ts`): Node loads the profile, makes its provider object anew without telling the front door to take it again, drops its copies, applies the title words, and sends the answer stamp. `config_changed` goes out after that. Until the server knows how it reaches the internet a change is answered with 503. When the provider can't be taken the change stays saved, the answer says so, and it is tried again every minute.
 
 ### Profile API
 

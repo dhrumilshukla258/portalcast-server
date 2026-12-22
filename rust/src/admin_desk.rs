@@ -6,6 +6,7 @@
 //! | `settings` | admin_settings.rs, admin_security.rs | unless `RUST_LEAVE` names it, or a variable the page shows is only in Node's `.env` file |
 //! | `users` | admin_users.rs | unless `RUST_LEAVE` names it |
 //! | `content` | admin_content.rs, override_store.rs | unless `RUST_LEAVE` names it |
+//! | `profiles` | admin_profiles.rs, profile_secrets.rs, title_words.rs | unless `RUST_LEAVE` names it, where the provider's lists (`PORTALCAST_LISTS=rust`) and the live connection are Rust's |
 //! | `failures` | stream_failures.rs (its rows: failure_rows.rs) | unless `RUST_LEAVE` names it, where the provider is Rust's, both kinds |
 //! | `titles-admin` | admin_titles.rs, admin_libraries.rs, by way of title_side.rs | where the titles are kept here (`PORTALCAST_TITLES=rust`), and then always |
 //! | `figures` | admin_overview.rs, watching.rs, portal_figures.rs, portal_health.rs, log.rs | only with `PORTALCAST_FIGURES=rust`, which needs the provider (both kinds) and the live connection to be Rust's |
@@ -21,6 +22,7 @@
 use crate::admin::{Admin, After, Refused, Said, area, part};
 use crate::admin_content;
 use crate::admin_overview::{self, CatalogFacts, CountsCache, Failed, Outside};
+use crate::admin_profiles;
 use crate::admin_settings::{
     self, Asked, Fixed, Later, NodeJobs, body_of, every_job, jobs_here, json_in,
 };
@@ -79,6 +81,15 @@ pub struct Given {
     pub failures: Option<FailuresHere>,
     /// The titles, when they are kept here.
     pub titles: Option<Arc<TitleSide>>,
+    /// The provider's profiles, when they are changed here.
+    pub profiles: Option<ProfilesHere>,
+}
+
+/// The provider and all that has to hear of a change of it.
+pub struct ProfilesHere {
+    pub outside: admin_profiles::Here,
+    /// One change after the other.
+    pub turn: admin_profiles::Turn,
 }
 
 /// What a test of a broken stream asks.
@@ -132,6 +143,9 @@ impl Desk {
         }
         if !is_left("content") {
             areas.push("content");
+        }
+        if given.profiles.is_some() {
+            areas.push("profiles");
         }
         if given.failures.is_some() {
             areas.push("failures");
@@ -238,8 +252,24 @@ impl Desk {
             }
             ("failures", _) => self.failure(asked, who).await,
             ("content", _) => self.content(asked, who).await,
+            ("profiles", _) => self.profile(asked, who).await,
             _ => self.account(asked, who).await,
         }
+    }
+
+    /// Admin › IPTV.
+    async fn profile(&self, asked: Asked, who: &Admin) -> Said {
+        let Some(here) = &self.given.profiles else {
+            return admin_settings::not_found();
+        };
+        let x = admin_profiles::Ctx {
+            db: self.given.db.clone(),
+            key: self.given.secret.encryption_key(),
+            clock: Arc::new(now_ms),
+            outside: &here.outside,
+            turn: &here.turn,
+        };
+        admin_profiles::answer(asked, who, &x).await
     }
 
     /// Admin › Content manager.
@@ -381,9 +411,17 @@ impl Desk {
                     titles.changed().await;
                 }
             }
-            // No area that is on says one of these.
-            After::Config | After::Profile(_) => {
-                crate::front::log(json!({ "event": "admin_change_not_told" }));
+            // Only `profiles` says one of these.
+            After::Profile(_) => {
+                if let Some(here) = &given.profiles {
+                    here.outside.tell_node().await;
+                }
+            }
+            After::Config => {
+                if let Some(here) = &given.profiles {
+                    let key = given.secret.encryption_key();
+                    here.outside.tell_apps(given.db.clone(), key).await;
+                }
             }
         }
     }

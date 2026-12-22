@@ -975,3 +975,15 @@ when both have the same upper case of one UTF-16 unit, and never an ASCII one's 
 The regex engine folds more, so each such letter becomes the set Node takes it for. All 1,118 sets were asked
 of Node 26.7 and are recorded with 1,130 names and 120 version labels with Turkish, Cyrillic, Greek and Arabic words. The rehearsal of the
 titles with both programs is written (`rust/tests/both/titles.test.mjs`). Not compiled or run yet when this was written.
+
+2026-12-22: "Now watching" counts Rust's own streams whether or not Admin's figures are kept here, so a library scan gives way
+while something plays. Both programs take a stand-in for TMDB on this machine in tests; any other address ends
+the start, so no setting can send the TMDB key elsewhere. The rehearsals of the lists and the titles share their portal and
+server (`rust/tests/both/install.mjs`). Not compiled or run yet when this was written.
+
+2026-12-22: Admin's profiles, the active one's configuration, clearing its lists and the title words are wired in (area
+`profiles`): on only with `PORTALCAST_LISTS=rust` and the live connection in Rust, so off today, and `RUST_LEAVE=profiles` is the way
+back. Node hears of a change by `/__front/profile-changed` and never tells the front door to take the provider again. It also drops
+its minute-long memory of which profile is active, which only its own writes cleared. Checked: types, and the Node test
+(`test/profile-from-rust.test.ts`, 4 of 4). The Rust side and its test (`rust/tests/front/admin.rs`) were not compiled or run yet
+when this was written.

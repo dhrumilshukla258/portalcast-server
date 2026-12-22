@@ -6,8 +6,6 @@
 //! from, counts as none; saving one is refused. Whoever cleans titles applies the active profile's
 //! (`After::Profile` says that they changed).
 
-#![allow(dead_code)] // wired by the lead
-
 use crate::admin::Refused;
 use crate::admin_settings::as_text;
 use crate::catalog_page::json_str;

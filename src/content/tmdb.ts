@@ -2,8 +2,9 @@ import { setting } from "@/config/settings";
 import axios from "axios";
 import { stripReleaseNoise } from "@/content/titleClean";
 import { countryLabel } from "@/content/countryNames";
+import { tmdbAddress } from "@/content/tmdbAddress";
 
-const TMDB_BASE = "https://api.themoviedb.org/3";
+const TMDB_BASE = tmdbAddress(process.env.PORTALCAST_TEST_TMDB);
 const IMG_BASE  = "https://image.tmdb.org/t/p";
 
 // Same channel-prefix/quality/language stripping normalizeTitleKey uses to group duplicate

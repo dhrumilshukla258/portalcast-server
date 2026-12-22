@@ -215,3 +215,77 @@ fn broken_streams_are_written_and_shown_here_where_the_provider_is() {
     );
     assert!(answer.contains("x-from: fake-node"), "{answer}");
 }
+
+/// The area `profiles`: a profile made and taken here, and the area where it is not on.
+#[test]
+fn profiles_are_changed_here_where_the_lists_are() {
+    let secret = random_text();
+    let lists = [
+        ("JWT_SECRET", secret.as_str()),
+        ("PORTALCAST_PROVIDER", "rust"),
+        ("PORTALCAST_M3U", "rust"),
+        ("PORTALCAST_LISTS", "rust"),
+    ];
+    let front = start_with(&lists);
+    stamped(&front);
+    with_accounts(&front);
+    let admin = as_admin(&secret, r#""userId":1,"#);
+    let own = random_text();
+    let config = serde_json::json!({
+        "providerType": "xtream", "hostname": "portal.invalid", "port": 80, "https": false,
+        "username": "anna", "password": own,
+    });
+    let body = serde_json::json!({ "name": "Second", "config": config }).to_string();
+    let (status, made) = asked_here(&front, "POST /api/profiles", &admin, &body);
+    assert_eq!(status, 201, "{made}");
+    assert!(!made.to_string().contains(&own), "a password is not shown");
+    let activate = format!("POST /api/profiles/{}/activate", made["id"]);
+
+    // Not before Node has said how the internet is reached and what a profile has by default.
+    assert_eq!(asked_here(&front, &activate, &admin, "").0, 503);
+    let get = |path: &str| {
+        json_body(&exchange(
+            front.port,
+            &format!("GET {path} HTTP/1.1\r\n"),
+            "",
+        ))
+    };
+    assert_eq!(get("/test/stamp-upstream")["status"], 204);
+    assert_eq!(get("/test/provider")["took"]["status"], 200);
+    let (status, said) = asked_here(&front, &activate, &admin, "");
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(said["profile"]["isActive"], true);
+    // Node has heard of it when the answer is there.
+    let told = get("/test/profile-changes");
+    assert_eq!(told, serde_json::json!([{ "missing": false }]));
+
+    // A body without a length is not passed on.
+    let mut stream = connect(front.port);
+    write!(stream, "POST /api/config HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{admin}Transfer-Encoding: chunked\r\n\r\n2\r\n{{}}\r\n0\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(
+        answer.starts_with("HTTP/1.1 400") && !answer.contains("x-from: fake-node"),
+        "{answer}"
+    );
+    drop(front);
+
+    // Left to Node, or without what it needs: all of it is Node's.
+    let left = [&lists[..], &[("RUST_LEAVE", "profiles")]].concat();
+    let no_connection = [&lists[..], &[("RUST_LEAVE", "sockets")]].concat();
+    for env in [&left[..], &no_connection, &lists[..3]] {
+        let front = start_with(env);
+        stamped(&front);
+        with_accounts(&front);
+        for request in [
+            "GET /api/profiles",
+            "POST /api/profiles/1/activate",
+            "GET /api/config",
+            "POST /api/clear-cache",
+            "GET /api/admin/title-words/1",
+        ] {
+            let answer = exchange(front.port, &format!("{request} HTTP/1.1\r\n{admin}"), "");
+            assert!(answer.contains("x-from: fake-node"), "{request}: {answer}");
+        }
+    }
+}

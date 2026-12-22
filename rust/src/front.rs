@@ -187,6 +187,9 @@ async fn serve() -> ExitCode {
         Some(Ok(port)) if port > 0 => port,
         _ => return fail("config", "invalid PORT"),
     };
+    if let Err(why) = crate::tmdb_http::address_is_right() {
+        return fail("config", why);
+    }
     if env("TLS_CERT_PATH").is_some() && env("TLS_KEY_PATH").is_some() {
         return node_alone().await;
     }
@@ -309,6 +312,18 @@ async fn serve() -> ExitCode {
         }
     });
     let writes_failures = failures.is_some();
+    // A change of the provider stops what keeps its lists, and every app hears of it: both must be here.
+    let profiles = lists.as_ref().zip(live_connection.as_ref());
+    let profiles = profiles.filter(|_| !left_to_node("profiles")).zip(whole);
+    let profiles = profiles.map(|((lists, live), side)| {
+        let (side, lists, stamps) = (side.clone(), lists.clone(), stamps.clone());
+        let here =
+            crate::admin_profiles::Here::new(side, lists, stamps, node.clone(), live.clone());
+        crate::admin_desk::ProfilesHere {
+            outside: here,
+            turn: crate::admin_profiles::Turn::default(),
+        }
+    });
     let desk = security.db().zip(secret.get().cloned());
     let desk = desk.map(|(db, secret)| {
         let given = crate::admin_desk::Given {
@@ -325,6 +340,7 @@ async fn serve() -> ExitCode {
             overrides,
             failures,
             titles: titles_here.clone(),
+            profiles,
         };
         let settings = settings_are_known(&security, &crate::admin_settings::variables());
         Desk::new(given, left_to_node, settings)
@@ -625,7 +641,7 @@ fn titles_kept_here(
                 catalog: catalog.clone(),
                 side: side.clone(),
                 node: calls.patient(),
-                // Known where Admin's figures are kept here too.
+                // The streams of this program.
                 is_streaming: Arc::new(move || {
                     let watching = events.watching.get();
                     watching.is_some_and(|all| all.count(crate::time::now_ms()) > 0)
@@ -1731,6 +1747,7 @@ async fn admin_answer(
         "failures" => "admin broken streams",
         "content" => "admin content",
         "titles-admin" => "admin titles",
+        "profiles" => "admin profiles",
         _ => "admin figures",
     };
     let who = admin_of(user, seen);
@@ -1765,14 +1782,15 @@ async fn admin_answer(
             parts, state, peer, route, viewer, started, made,
         ));
     }
-    let most = if area == "content" {
+    let most = if matches!(area, "content" | "profiles") {
         MAX_CONTENT_BODY
     } else {
         MAX_ANSWERED_BODY
     };
     if !admin_body_is_read_here(parts, most) {
-        if matches!(area, "users" | "titles-admin") {
-            // Not Node's: it would let the last admin go, and it does not write titles now.
+        if matches!(area, "users" | "titles-admin" | "profiles") {
+            // Not Node's: it would let the last admin go, it does not write titles now, and it does not take the
+            // provider while it is taken here.
             let message = "Send JSON, with its length";
             return Some(sent_away(
                 parts,

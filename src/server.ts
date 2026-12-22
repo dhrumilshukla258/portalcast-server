@@ -37,6 +37,7 @@ import { registerLiveCalls } from "./infra/liveCalls";
 import { registerProviderDoor } from "./infra/providerDoor";
 import { registerTitleCalls } from "./infra/titleCalls";
 import { registerListCalls } from "./infra/listCalls";
+import { registerProfileCalls } from "./infra/profileCalls";
 import { registerTitleSideCalls } from "./infra/titleSideCalls";
 import { titlesByRust, titlesHandedOver } from "./content/titlesFromRust";
 import { listsByRust, listsHandedOver } from "./content/listsFromRust";
@@ -210,6 +211,7 @@ const init = async () => {
   registerProviderDoor(server);
   registerTitleCalls(server);
   registerListCalls(server);
+  registerProfileCalls(server);
   registerTitleSideCalls(server);
   registerJobCalls(server, async () => { await closeImdbReader(); runJobNow("imdb-unmatched"); runJobNow("imdb-verify"); }, { listJobs, runJobNow });
   // The front door's gate reads the security settings: it reads them again when one changes.

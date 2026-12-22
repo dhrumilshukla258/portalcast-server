@@ -14,7 +14,7 @@
 
 use crate::security::Event;
 use crate::stream_tokens::{Entry, Found, ItemType, Kind, Token, meta_json};
-use crate::watching::Watching;
+use crate::watching::{DEFAULT_IDLE_MS, Watching};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
@@ -116,7 +116,8 @@ pub type Teller = Box<dyn Fn(Value) + Send + Sync>;
 #[derive(Default)]
 pub struct StreamEvents {
     waiting: Mutex<Waiting>,
-    /// "Now watching", when it is kept here (admin_desk.rs); Node hears of each touch all the same.
+    /// "Now watching": Admin's (admin_desk.rs), put here at the start, or else one of its own from the first touch,
+    /// for whoever waits while something plays. It knows of the streams of this program; Node hears of each touch too.
     pub watching: OnceLock<Arc<Watching>>,
     /// Where what played and failed is written, when that is Rust's; else Node is told.
     pub rows: OnceLock<Teller>,
@@ -174,15 +175,16 @@ impl StreamEvents {
     /// streamTracker.touch: `transport` is "proxy", "live" or "vod", `ip` the front door's peer (as
     /// Node's request.info.remoteAddress), `resource` the session's key text.
     pub fn touch(&self, transport: &'static str, ip: &str, resource: &str, entry: &Entry) {
-        if let Some(watching) = self.watching.get() {
-            let meta = crate::watching::Meta {
-                kind: entry.meta.kind.map(Kind::as_str),
-                label: entry.meta.label.as_deref(),
-                category: entry.meta.category.as_deref(),
-            };
-            let (user, now) = (Some(&*entry.user), crate::time::now_ms());
-            watching.touch(transport, ip, resource, user, meta, now);
-        }
+        let own = || Arc::new(Watching::new(DEFAULT_IDLE_MS));
+        let meta = crate::watching::Meta {
+            kind: entry.meta.kind.map(Kind::as_str),
+            label: entry.meta.label.as_deref(),
+            category: entry.meta.category.as_deref(),
+        };
+        let (user, now) = (Some(&*entry.user), crate::time::now_ms());
+        self.watching
+            .get_or_init(own)
+            .touch(transport, ip, resource, user, meta, now);
         let session = (transport, ip.to_string(), resource.to_string());
         let mut waiting = self.waiting();
         if waiting.touches.len() >= TOUCHES_MAX && !waiting.touches.contains_key(&session) {
@@ -410,6 +412,26 @@ mod tests {
             Found::Entry(entry) => (token, entry),
             _ => panic!("just minted"),
         }
+    }
+
+    #[test]
+    fn who_watches_is_known_whether_or_not_admin_keeps_it() {
+        let (_, entry) = stream(ItemType::Movie);
+        let count = |events: &StreamEvents| {
+            let watching = events.watching.get();
+            watching.map(|all| all.count(crate::time::now_ms()))
+        };
+        let events = StreamEvents::default();
+        assert_eq!(count(&events), None);
+        for _ in 0..2 {
+            events.touch("proxy", "10.0.0.2", "http://a.invalid", &entry);
+        }
+        assert_eq!(count(&events), Some(1));
+        // Admin's own is the one that is told.
+        let (events, admins) = (StreamEvents::default(), Arc::new(Watching::new(1000)));
+        assert!(events.watching.set(admins.clone()).is_ok());
+        events.touch("proxy", "10.0.0.2", "http://a.invalid", &entry);
+        assert_eq!(admins.count(crate::time::now_ms()), 1);
     }
 
     #[test]

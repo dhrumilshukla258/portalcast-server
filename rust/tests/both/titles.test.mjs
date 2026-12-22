@@ -10,88 +10,18 @@
 // The provider's lists are Rust's throughout: lists.test.mjs is about those.
 //
 // Run: node --test rust/tests/both/titles.test.mjs   (after `cargo build` and `npm run build`)
-// PORTALCAST_BINARY: another program than the one cargo built.
 // PORTALCAST_TEST_TMDB, which both programs take for a server on this machine only, is where the stand-in listens.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import http from "node:http";
-import net from "node:net";
-import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { after, describe, test } from "node:test";
-import zlib from "node:zlib";
+import { describe, test } from "node:test";
+import { film, listen, onNewInstall, portal, show, sleep, textOf, until } from "./install.mjs";
 
-const ROOT = path.resolve(import.meta.dirname, "../../..");
-const BINARY = process.env.PORTALCAST_BINARY ?? path.join(process.env.CARGO_TARGET_DIR ?? path.join(ROOT, "target"), "debug/portalcast");
-const NODE_ENTRY = path.join(ROOT, "dist/server.js");
-const PAGE = 3;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hex = (n) => n.toString(16).padStart(32, "0");
 
-/** Many servers run side by side here: patient, for only a fault takes so long. */
-async function until(what, get, ms = 60_000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const got = await get();
-    if (got) return got;
-    if (Date.now() > end) throw new Error(`waited ${ms} ms for ${what}`);
-    await sleep(50);
-  }
-}
-
 // ---- outside -------------------------------------------------------------------------------------
-const closers = [], folders = [], ports = new Set();
-after(() => {
-  for (const close of closers) close();
-  for (const one of folders) fs.rmSync(one, { recursive: true, force: true });
-});
-
-/** A server on this machine; its port. */
-async function listen(answer) {
-  const server = http.createServer(answer);
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  closers.push(() => { server.closeAllConnections(); server.close(); });
-  return server.address().port;
-}
 const json = (res, body, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-
-const film = (id, name) => ({ id: String(id), name, cmd: `/media/${id}.mpg`, screenshot_uri: `/art/${id}.jpg`, year: "2020", added: "2026-01-01 00:00:00", is_series: 0 });
-const show = (id, name) => ({ ...film(id, name), is_series: 1 });
-
-/** `shelves`: category id -> its titles, newest first. */
-async function portal(shelves) {
-  const me = { shelves };
-  const page = (all, p) => ({ total_items: all.length, max_page_items: PAGE, data: all.slice((p - 1) * PAGE, p * PAGE) });
-  const season = (id, number) => (number
-    ? [{ id: String(id * 100 + 1), name: "Part 1", is_episode: true, series_number: 1, date_add: "2026-01-02" }]
-    : [{ id: String(id * 10 + 1), is_season: true, season_number: 1, season_name: "Season 1", season_series: 1, date_add: "2026-01-01" }]);
-  const answers = {
-    get_profile: () => ({ id: "7", status: 1, blocked: "0", expire_billing_date: "January 1, 2030" }),
-    get_genres: () => [{ id: "1", title: "News", censored: 0 }],
-    get_all_channels: () => ({ data: [] }),
-    get_categories: (q) => (q.type === "vod" ? Object.keys(me.shelves).map((id) => ({ id, title: `Category ${id}`, censored: 0 })) : []),
-    get_ordered_list: (q) => {
-      const p = Number(q.p || 1), id = Number(q.movie_id || 0);
-      if (q.type !== "vod") return page([], p);
-      if (!id) return page(me.shelves[q.category] ?? [], p);
-      const title = Object.values(me.shelves).flat().find((one) => Number(one.id) === id);
-      return page(title?.is_series ? season(id, Number(q.season_id || 0)) : title ? [title] : [], p);
-    },
-  };
-  let token = null;
-  me.port = await listen((req, res) => {
-    const q = Object.fromEntries(new URL(req.url, "http://portal").searchParams);
-    if (!q.action) return res.writeHead(200).end();
-    if (q.action === "handshake") return json(res, { js: { token: (token = crypto.randomBytes(8).toString("hex")), random: "r" } });
-    if (String(req.headers.authorization ?? "").replace(/^Bearer ?/, "") !== token) return res.writeHead(200).end("Authorization failed.");
-    json(res, { js: answers[q.action]?.(q) ?? null });
-  });
-  me.config = { providerType: "stalker", hostname: "127.0.0.1", port: me.port, https: false, contextPath: "stalker_portal", mac: "00:1A:79:00:00:01", stbType: "MAG254", groups: [], tokens: [], playCensored: true };
-  return me;
-}
 
 /** `films`, `shows`: what it has, id -> name. A name in `refused` gets a 500, all do while `isAway`. */
 async function tmdb(films, shows = {}) {
@@ -158,90 +88,28 @@ async function jellyfin() {
 }
 
 // ---- the server ----------------------------------------------------------------------------------
-async function freePort() {
-  const probe = net.createServer();
-  await new Promise((r) => probe.listen(0, "127.0.0.1", r));
-  const { port } = probe.address();
-  await new Promise((r) => probe.close(r));
-  // Another server here may have been told the same one and not be up yet.
-  if (ports.has(port)) return freePort();
-  ports.add(port);
-  return port;
-}
-
-const textOf = (value) => (typeof value === "string" ? value : zlib.inflateSync(value).toString("utf8"));
 /** A JSON column, whichever side wrote it. */
 const read = (value) => { try { return JSON.parse(value); } catch { return value; } };
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 /** What ffprobe says of every file here: the image the tests run on need not have it. */
 const PROBED = { format: { format_name: "matroska,webm", duration: "5400.5" }, streams: [{ index: 0, codec_type: "video", codec_name: "h264", width: 1920, height: 800 }, { index: 1, codec_type: "audio", codec_name: "aac", channels: 2, tags: { language: "eng" }, disposition: { default: 1 } }] };
 
-/** A new install with a folder of its own, its server, and what is in its database. */
-function newInstall() {
-  // Its real name: the server follows links in the folders of a library.
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(fs.existsSync("/dev/shm") ? "/dev/shm" : os.tmpdir(), "pc-titles-")));
-  folders.push(folder);
-  for (const name of ["public", "data", "media", "bin"]) fs.mkdirSync(path.join(folder, name));
-  fs.writeFileSync(path.join(folder, "public/index.html"), "<!doctype html>");
-  fs.writeFileSync(path.join(folder, "ways-out.txt"), "");
+/** What this rehearsal adds to an install: films' files, a program that says what is in them, and its rows. */
+function withTitles({ folder, start: startWith, api, signUp, sql }) {
+  for (const name of ["media", "bin"]) fs.mkdirSync(path.join(folder, name));
   fs.writeFileSync(path.join(folder, "bin/ffprobe"), `#!/bin/sh\necho '${JSON.stringify(PROBED)}'\n`, { mode: 0o755 });
-  const logFile = path.join(folder, "server.log");
-  let access = "", server = null;
 
   /** `titles`: which side keeps them. */
-  async function start(titles, films, more = {}) {
-    const port = await freePort();
-    const env = {
-      PATH: `${path.join(folder, "bin")}:${process.env.PATH}`, HOME: folder, TMPDIR: folder,
-      PORT: String(port), SQLITE_DB_PATH: path.join(folder, "data"), PORTALCAST_PUBLIC: path.join(folder, "public"),
-      PORTALCAST_NODE: process.execPath, PORTALCAST_NODE_ENTRY: NODE_ENTRY,
-      PORTALCAST_PROVIDER: "rust", PORTALCAST_M3U: "rust", PORTALCAST_LISTS: "rust", PORTALCAST_TITLES: titles, PORTALCAST_TEST_TMDB: films.address,
-      NODE_OPTIONS: `--require ${path.join(import.meta.dirname, "ways-out.cjs")}`, PC_TEST_WAYS_OUT: path.join(folder, "ways-out.txt"),
-      PORTAL_BACKGROUND_GAP_MS: "0", EPG_FETCH_BATCH_DELAY_MS: "0", ...more,
-    };
-    const log = fs.openSync(logFile, "a");
-    const child = spawn(BINARY, [], { cwd: folder, env, stdio: ["ignore", log, log] });
-    fs.closeSync(log);
-    const ended = new Promise((r) => child.on("exit", (code) => r(code)).on("error", () => r(-1)));
-    let isUp = true;
-    void ended.then(() => { isUp = false; });
-    server = { child, ended, base: `http://127.0.0.1:${port}` };
-    await until("the server", async () => {
-      if (!isUp) throw new Error("the server ended while it started");
-      return fetch(`${server.base}/api/health`).then((r) => r.ok, () => false);
-    });
-  }
-
-  async function stop() {
-    const began = Date.now();
-    server.child.kill("SIGTERM");
-    const code = await Promise.race([server.ended, sleep(15_000).then(() => "late")]);
-    assert.equal(code, 0, "it ends by itself, and well");
-    server = null;
-    return Date.now() - began;
-  }
-
-  async function api(method, where, body) {
-    const isForm = body instanceof FormData;
-    const headers = { ...(access ? { authorization: `Bearer ${access}` } : {}), ...(body && !isForm ? { "content-type": "application/json" } : {}) };
-    const answer = await fetch(new URL(where, server.base), { method, headers, body: isForm ? body : body && JSON.stringify(body) });
-    const text = await answer.text();
-    assert.ok(answer.ok, `${method} ${where}: ${answer.status} ${text.slice(0, 300)}`);
-    try { return JSON.parse(text); } catch { return text; }
-  }
+  const start = (titles, films, more = {}) => startWith({
+    PATH: `${path.join(folder, "bin")}:${process.env.PATH}`, PORTALCAST_LISTS: "rust", PORTALCAST_TITLES: titles, PORTALCAST_TEST_TMDB: films.address, ...more,
+  });
   const set = (key, value) => api("PUT", `/api/admin/settings/${key}`, { value });
 
-  function sql(run) {
-    const db = new DatabaseSync(path.join(folder, "data/database.db"));
-    db.exec("PRAGMA busy_timeout = 5000");
-    try { return run(db); } finally { db.close(); }
-  }
   const all = (text) => sql((db) => db.prepare(text).all().map((row) => ({ ...row })));
 
   /** The first account, the portal, TMDB, and nothing that would ask anyone else. `words`: tags of the portal's own. */
   async function setUp(p, films, words = []) {
-    const account = { name: "Ann", email: "ann@example.invalid", password: crypto.randomBytes(12).toString("hex") };
-    access = (await api("POST", "/api/auth/setup", account)).accessToken;
+    await signUp();
     // IMDb's file of ratings was read today.
     sql((db) => db.prepare("INSERT OR REPLACE INTO system_config (key, value, createdAt, updatedAt) VALUES ('imdb_ratings_synced_at', ?, '2026-12-22 10:00:00.000 +00:00', '2026-12-22 10:00:00.000 +00:00')").run(String(Date.now())));
     await set("tvmazeEnabled", false);
@@ -249,18 +117,12 @@ function newInstall() {
     // Before any title is cleaned.
     await api("PUT", "/api/admin/title-words/1", { tags: { add: words } });
     await set("tmdbToken", films.key);
-    await api("PUT", "/api/profiles/1", { name: "one", config: p.config });
+    await api("PUT", "/api/profiles/1", { name: p.name, config: p.config });
     await api("POST", "/api/profiles/1/activate");
     await api("GET", "/api/v2/refresh-movie-groups");
     const wanted = Object.values(p.shelves).flat().length;
     await until("the lists", () => all("SELECT value FROM xtream_cache WHERE key GLOB 'vod_streams_[0-9]*' OR key GLOB 'series_list_[0-9]*'").flatMap((row) => read(textOf(row.value))).length >= wanted);
   }
-
-  /** What a viewer has of these titles, as an app would have stored it. */
-  const watched = (ids) => sql((db) => {
-    const put = db.prepare("INSERT INTO user_progress (userId, profileId, mediaId, progress, completed, createdAt, updatedAt) VALUES (1, 1, ?, 50, 0, '2026-12-22 10:00:00.000 +00:00', '2026-12-22 10:00:00.000 +00:00')");
-    for (const id of ids) put.run(id);
-  });
 
   async function upload(id) {
     const form = new FormData();
@@ -317,21 +179,7 @@ function newInstall() {
     });
   }
 
-  const log = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "");
-  const end = () => { server?.child.kill("SIGKILL"); server = null; };
-  return { folder, start, stop, api, set, setUp, sql, all, title, config, watched, upload, rows, settled, log, end };
-}
-
-async function onNewInstall(name, body) {
-  const install = newInstall();
-  try {
-    return await body(install);
-  } catch (error) {
-    console.error(`${name}:\n${install.log().slice(-20_000)}`);
-    throw error;
-  } finally {
-    install.end();
-  }
+  return { start, set, setUp, all, title, config, upload, rows, settled };
 }
 
 const isMatched = (title, id) => title?.source === "tmdb" && title.enrichedAt !== null && (id === undefined || title.tmdbId === id);
@@ -351,7 +199,7 @@ function assertKept(install, id, tmdbId) {
 /** `sides`: who keeps the titles on each of three days. Gives the rows after each, and what TMDB was asked on it. */
 async function threeDays(install, sides) {
   const { start, stop, setUp, api, set, all, title, config, watched, upload, rows, settled, log } = install;
-  const p = await portal({
+  const p = await portal("one", {
     12: [film(506, "Nobody Knows Zorblat"), film(505, "Amber Tide"), film(503, "Copper Moon sürüm"), film(502, "Glass Orchard Tamil"), film(501, "Glass Orchard Hindi 4K")],
     13: [film(510, "Lost Compass yapım"), film(508, "Night Ferry"), film(504, "Slate Harbor")],
     14: [show(601, "Lantern Bay")],
@@ -449,7 +297,7 @@ async function threeDays(install, sides) {
 
 /** The same days in three installs at once: by Node alone, handed to Rust and back, by Rust alone. */
 async function sameDays() {
-  const lived = (name, sides) => onNewInstall(`three days: ${name}`, (install) => threeDays(install, sides));
+  const lived = (name, sides) => onNewInstall("titles", `three days: ${name}`, withTitles, (install) => threeDays(install, sides));
   const [alone, both, rust] = await Promise.all([
     lived("Node", ["node", "node", "node"]), lived("Node, Rust, Node", ["node", "rust", "node"]), lived("Rust", ["rust", "rust", "rust"]),
   ]);
@@ -475,7 +323,7 @@ const manyFilms = () => tmdb(Object.fromEntries(NAMES.map((name, i) => [21000 + 
 const scenarios = {};
 
 scenarios["the server stopped in the middle of a pass"] = async ({ start, stop, setUp, api, sql, all, settled }) => {
-  const p = await portal({ 12: many });
+  const p = await portal("one", { 12: many });
   const films = await manyFilms();
   await start("rust", films);
   await setUp(p, films);
@@ -501,7 +349,7 @@ scenarios["the server stopped in the middle of a pass"] = async ({ start, stop, 
 };
 
 scenarios["TMDB away for a whole pass"] = async ({ start, stop, setUp, api, all, settled }) => {
-  const p = await portal({ 12: many.slice(0, 4) });
+  const p = await portal("one", { 12: many.slice(0, 4) });
   const films = await manyFilms();
   films.isAway = true;
   await start("rust", films);
@@ -518,7 +366,7 @@ scenarios["TMDB away for a whole pass"] = async ({ start, stop, setUp, api, all,
 
 scenarios["the daily comparison hides a title, and it comes back"] = async (install) => {
   const { start, stop, setUp, api, all, title, config, watched, upload } = install;
-  const p = await portal({ 12: many.slice(0, 3), 13: many.slice(3, 6) });
+  const p = await portal("one", { 12: many.slice(0, 3), 13: many.slice(3, 6) });
   const films = await manyFilms();
   films.films[29000] = "Another Hollow";
   const [id, name] = ["movie_1004", NAMES[4]];
@@ -560,5 +408,5 @@ scenarios["not without the provider's lists"] = async ({ start, stop, log }) => 
 // Each has its own folder, ports and stand-ins, so they all run at once.
 describe("the titles of the catalog", { concurrency: 8 }, () => {
   test("three days: whoever keeps the titles, the rows are Node's", { timeout: 240_000 }, sameDays);
-  for (const [name, body] of Object.entries(scenarios)) test(name, { timeout: 240_000 }, () => onNewInstall(name, body));
+  for (const [name, body] of Object.entries(scenarios)) test(name, { timeout: 240_000 }, () => onNewInstall("titles", name, withTitles, body));
 });

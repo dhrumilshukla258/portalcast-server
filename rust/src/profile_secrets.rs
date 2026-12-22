@@ -18,8 +18,6 @@
 //!
 //! A config holds the account: nothing here logs one.
 
-#![allow(dead_code)] // wired by the lead
-
 use crate::admin_settings::as_text;
 use crate::catalog_page::json_str;
 use crate::js_json::{JsObject, restringify};
