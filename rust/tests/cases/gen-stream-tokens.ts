@@ -334,7 +334,7 @@ async function bans() {
   const other = T.mintStreamToken("http://cdn.invalid/other", "v");
   T.resolveStreamTokenFor(request(other, "203.0.113.1"), other);
   await run("wrong", "203.0.113.52", () => other);
-  assert.equal(out[0].bannedAfter !== null, true);
+  assert.ok(out.every((one) => one.bannedAfter === null), "a link that is refused bans nobody");
   return out;
 }
 

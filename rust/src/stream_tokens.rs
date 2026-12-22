@@ -1061,7 +1061,7 @@ mod tests {
     }
 
     #[test]
-    fn only_unknown_links_count_toward_a_ban() {
+    fn refused_links_ban_nobody() {
         let cases: Value = serde_json::from_str(CASES).unwrap();
         for case in cases["bans"].as_array().unwrap() {
             let security = Security::new(Settings::defaults());
