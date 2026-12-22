@@ -97,12 +97,8 @@ needs = ["linux"]
 toolchains = ["rust", "node"]     # node: rust/tests/front.rs runs a stand-in Node server
 path = ["${toolchain.node}/bin"]
 rustc_cache = true
-build = "cargo test --locked --no-run"   # the program and its tests side by side (dev profile); the shipped binary is rust-release
-test.host = [   # tests first, then lints, then layout
-  "cargo test --locked --no-fail-fast",
-  "cargo clippy --locked --all-targets --keep-going -- -D warnings",
-  "cargo fmt --check",
-]
+build = "cargo build --locked"   # the program; the tests are built by the check
+test.host = ["node scripts/rust-check.mjs"]   # layout, lints and tests, all reported in one round
 outputs = ["target/debug/portalcast"]
 
 # The shipped binary (fat LTO, 30 s and most of the disk writes): before a release, not on every check.
