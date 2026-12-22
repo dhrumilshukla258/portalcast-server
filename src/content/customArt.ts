@@ -12,6 +12,7 @@ import path from "path";
 import axios from "axios";
 import { Op, QueryTypes } from "sequelize";
 import { ContentMeta } from "@/models/ContentMeta";
+import { SystemConfig } from "@/models/SystemConfig";
 import { dataDir } from "@/infra/paths";
 import { setting } from "@/config/settings";
 import { artMarker } from "@/content/library/art";
@@ -116,10 +117,46 @@ export async function resetCustomArt(contentId: string, kind: CustomKind): Promi
   clearDiscoverCache();
 }
 
+// What the admin chose for a title (custom art, a pinned TMDB id) survives the title being hidden
+// (removeTitle): one system_config row per title, key "kept_title:<contentId>", written only when a
+// lock or pin exists, taken back (and deleted) when the title's row is made again (upsertContent).
+// Value: {"artLocked": {...}|null, "tmdbIdLocked": number|null, "poster": string|null,
+// "backdrop": string|null, "backdropHd": string|null, "logo": string|null}. Every text is cut at
+// KEPT_TEXT_MAX and an entry over KEPT_MAX characters is not kept, so the table stays small.
+export interface KeptTitle { artLocked: ArtLock | null; tmdbIdLocked: number | null; poster: string | null; backdrop: string | null; backdropHd: string | null; logo: string | null }
+export const keptTitleKey = (contentId: string) => `kept_title:${contentId}`;
+export const KEPT_TEXT_MAX = 1000;
+export const KEPT_MAX = 4000;
+
+/** Whether the admin has locked art or pinned a TMDB id on this row. */
+export function hasAdminWork(row: { artLocked?: any; tmdbIdLocked?: any } | null | undefined): boolean {
+  const lock = lockOf(row);
+  return !!(lock.poster || lock.backdrop || lock.logo || row?.tmdbIdLocked);
+}
+
+export async function keepTitle(row: any): Promise<void> {
+  if (!hasAdminWork(row)) return;
+  const text = (v: unknown) => (typeof v === "string" && v ? v.slice(0, KEPT_TEXT_MAX) : null);
+  const lock = lockOf(row);
+  const value: KeptTitle = {
+    artLocked: Object.fromEntries(Object.entries(lock).map(([k, v]) => [k, typeof v === "string" ? v.slice(0, KEPT_TEXT_MAX) : v])) as ArtLock,
+    tmdbIdLocked: row.tmdbIdLocked ? Number(row.tmdbIdLocked) : null,
+    poster: text(row.poster), backdrop: text(row.backdrop), backdropHd: text(row.backdropHd), logo: text(row.logo),
+  };
+  if (JSON.stringify(value).length > KEPT_MAX) return;
+  await SystemConfig.upsert({ key: keptTitleKey(row.id), value });
+}
+
+export async function readKept(contentId: string, transaction?: any): Promise<KeptTitle | null> {
+  const row = await SystemConfig.findByPk(keptTitleKey(contentId), { transaction });
+  return (row?.value as KeptTitle) ?? null;
+}
+
 /** The file a "c<contentId>" art marker of `kind` names (following a group member's lock). */
 export async function customArtPath(contentId: string, kind: string): Promise<string | null> {
   const row = await ContentMeta.findByPk(contentId, { attributes: ["id", "artLocked"] });
-  const entry = (lockOf(row) as any)[kind];
+  // A hidden title's choice is kept aside: other versions still use its picture.
+  const entry = (lockOf(row ?? { artLocked: (await readKept(contentId))?.artLocked }) as any)[kind];
   if (!entry) return null;
   if (String(entry).startsWith("@")) return customArtPath(String(entry).slice(1), kind);
   if (typeof entry !== "string") return null;

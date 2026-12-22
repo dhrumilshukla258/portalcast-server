@@ -19,3 +19,8 @@ covered by a test (needs the IMDb index).
 no longer repeats the step); retry/re-clean/year fix restore the kept answer and re-clean no longer blanks descriptions on no
 answer. enrichLocalTitle stores a new pinned title open (no name search) instead of throwing; an existing matched/pinned
 title still throws. Tests changed/added in test/tmdb-no-answer.test.ts (incl. no key at all).
+
+2026-12-22, three improvements (Node only): a title matched to none loses its old tmdbId (no answer keeps it, and no longer clears
+the old title's data); hiding a title keeps art locks and the TMDB pin in system_config "kept_title:<id>" and upsertContent/
+customArtPath use it; the next version after a hide follows My Library first (4/2/1, newest, smaller id). Unused `open` counters
+removed. Tests: test/title-keep.test.ts; tmdb-no-answer, fix-match, rematch-stale pass; tsc clean.

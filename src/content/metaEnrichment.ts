@@ -1,6 +1,6 @@
 import { storePeople, titleKeyOf } from "@/content/people";
 import { withBusyRetry } from "@/infra/busyRetry";
-import { lockOf } from "@/content/customArt";
+import { lockOf, keepTitle, readKept, keptTitleKey } from "@/content/customArt";
 import type { TitleDetails } from "@/content/tmdb";
 import { setting } from "@/config/settings";
 import { enrichFromOmdb } from "@/content/omdb";
@@ -286,11 +286,14 @@ async function upsertContent(contentId: string, type: ContentType, name: string,
   // without changing what gets written.
   await ContentMeta.sequelize!.transaction(async (transaction) => {
     // Custom artwork (content/customArt.ts) survives every refresh: kept aside, put back.
-    const before = await ContentMeta.findByPk(contentId, { attributes: ["poster", "backdrop", "backdropHd", "logo", "artLocked", "tmdbId", "enrichedAt"], transaction });
+    let before: any = await ContentMeta.findByPk(contentId, { attributes: ["poster", "backdrop", "backdropHd", "logo", "artLocked", "tmdbId", "enrichedAt"], transaction });
+    // A title hidden earlier had its locks and pin kept aside (removeTitle): they come back with the row.
+    const kept = before ? null : await readKept(contentId, transaction);
+    if (kept) before = { poster: kept.poster, backdrop: kept.backdrop, backdropHd: kept.backdropHd, logo: kept.logo, artLocked: kept.artLocked };
     const lock = lockOf(before);
     // Matched to a different title (or to none): what only the old title had goes first, so
     // the new one never shows its ratings, trailer or runtime. The backfills fill them again.
-    if (before?.tmdbId && Number(before.tmdbId) !== Number(resolved.tmdbId ?? 0)) {
+    if (before?.tmdbId && !resolved.unanswered && Number(before.tmdbId) !== Number(resolved.tmdbId ?? 0)) {
       await ContentMeta.update(STALE_ON_REMATCH, { where: { id: contentId }, transaction });
     }
     await ContentMeta.upsert({
@@ -302,9 +305,11 @@ async function upsertContent(contentId: string, type: ContentType, name: string,
       backdropHd: resolved.backdropHd,
       year: resolved.year,
       originalLanguage: resolved.originalLanguage,
-      tmdbId: resolved.tmdbId,
+      // Matched to none: the old id goes (its cast and details would come back); no answer keeps it.
+      tmdbId: resolved.tmdbId ?? (resolved.unanswered ? before?.tmdbId ?? null : null),
       source: resolved.source,
       // Without an answer from TMDB the title stays open (no enrichedAt, or the one it had).
+      ...(kept ? { artLocked: kept.artLocked, tmdbIdLocked: kept.tmdbIdLocked } : {}),
       enrichedAt: resolved.unanswered ? (before?.enrichedAt ?? null) : new Date(),
       // Prefixed with `type` and `year` — a movie and a series sharing the same
       // title (e.g. two completely unrelated "Ride or Die" entries) would
@@ -336,6 +341,7 @@ async function upsertContent(contentId: string, type: ContentType, name: string,
     await replaceTags(ContentGenre, contentId, resolved.genres, { transaction });
     await replaceTags(ContentCountry, contentId, resolved.countries, { transaction });
     await replaceTags(ContentTheme, contentId, resolved.themes, { transaction });
+    if (kept) await SystemConfig.destroy({ where: { key: keptTitleKey(contentId) }, transaction });
   });
 }
 
@@ -775,6 +781,7 @@ async function removeTitle(contentId: string, portalCategoryId?: string): Promis
   const categories = new Set([portalCategoryId, existing?.portalCategoryId].filter((c): c is string => !!c));
 
   if (existing) {
+    await keepTitle(existing.get({ plain: true })); // the admin's art locks and TMDB pin outlive the row
     await removeAllTags(contentId);
     await existing.destroy();
   }
@@ -795,10 +802,13 @@ async function removeTitle(contentId: string, portalCategoryId?: string): Promis
     const siblings = (await ContentMeta.findAll({ where: { groupKey } })) as any[];
     if (siblings.length > 0) {
       const best = siblings.reduce((a: any, b: any) => {
-        const score = (r: any) => (r.source === "tmdb" ? 2 : 0) + (r.poster ? 1 : 0);
+        // As recomputeRepresentatives: TMDB 4, My Library 2, a poster 1; then the newest; then the smaller id.
+        const score = (r: any) => (r.source === "tmdb" ? 4 : 0) + (r.portalCategoryId === LOCAL_CATEGORY ? 2 : 0) + (r.poster ? 1 : 0);
         const [sa, sb] = [score(a), score(b)];
         if (sa !== sb) return sa > sb ? a : b;
-        return new Date(a.enrichedAt) > new Date(b.enrichedAt) ? a : b;
+        const [ta, tb] = [new Date(a.enrichedAt).getTime() || 0, new Date(b.enrichedAt).getTime() || 0];
+        if (ta !== tb) return ta > tb ? a : b;
+        return String(a.id) < String(b.id) ? a : b;
       });
       await best.update({ isRepresentative: true });
       await markTagsRepresentative(best.id);
@@ -1058,7 +1068,7 @@ async function fixYearMismatches(): Promise<void | false> {
     const py = portalYear(portal.get(r.id));
     return py === null || Math.abs(py - Number(r.year)) > 1;
   });
-  let rematched = 0, cleared = 0, open = 0;
+  let rematched = 0, cleared = 0;
   const ask = new AskState("year fix");
   for (const row of wrong) {
     if (ask.stopped) break;
@@ -1081,7 +1091,7 @@ async function fixYearMismatches(): Promise<void | false> {
         undefined,
         ask,
       );
-      if (resolved.unanswered) { open++; if (kept !== undefined) await xtreamCache.set(cacheKey, kept); continue; } // no answer: the title keeps the match and the kept answer
+      if (resolved.unanswered) { if (kept !== undefined) await xtreamCache.set(cacheKey, kept); continue; } // no answer: the title keeps the match and the kept answer
       if (resolved.tmdbId) rematched++; else cleared++;
       await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
     } catch (e: any) {
@@ -1694,7 +1704,7 @@ export async function retryUnmatched(): Promise<void | false> {
     raw: true,
   })) as any[];
   let tried = 0;
-  let matched = 0, open = 0;
+  let matched = 0;
   const ask = new AskState("retry of unmatched titles");
   for (const row of rows) {
     if (ask.stopped) break;
@@ -1724,7 +1734,7 @@ export async function retryUnmatched(): Promise<void | false> {
         ask,
       );
       tried++;
-      if (resolved.unanswered) { open++; if (kept !== undefined) await xtreamCache.set(cacheKey, kept); }
+      if (resolved.unanswered) { if (kept !== undefined) await xtreamCache.set(cacheKey, kept); }
       if (resolved.tmdbId) {
         matched++;
         await upsertContent(row.id, row.type, row.name, resolved, row.portalCategoryId || "");
@@ -1749,7 +1759,7 @@ async function recleanChannelNames(): Promise<void | false> {
     raw: true,
   })) as any[];
   let recleaned = 0;
-  let matched = 0, open = 0;
+  let matched = 0;
   const ask = new AskState("channel names re-cleaned");
   for (const row of rows) {
     const trimmed = displayNameOf(row.type, row.name);
@@ -1786,7 +1796,6 @@ async function recleanChannelNames(): Promise<void | false> {
       );
       if (resolved.unanswered) {
         // No answer: only the cleaned name and group change; description, poster and the kept answer stay.
-        open++;
         if (kept !== undefined) await xtreamCache.set(cacheKey, kept);
         await ContentMeta.update({ trimmedName: trimmed, groupKey: groupKeyFor(row.type, row.name, row.year, null, row.portalCategoryId) }, { where: { id: row.id } });
         continue;
