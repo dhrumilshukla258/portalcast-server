@@ -400,7 +400,7 @@ impl Images {
         let address = format!("https://image.tmdb.org/t/p/w500/{file}");
         match self.fetch(&address, Source::Tmdb, facts).await {
             Fetched::Image(bytes, _) => Ok(Some(bytes)),
-            Fetched::Missing | Fetched::Unreachable => Ok(None),
+            Fetched::Missing | Fetched::Unreachable | Fetched::Passing(_) => Ok(None),
             Fetched::Node(why) => Err(why),
         }
     }

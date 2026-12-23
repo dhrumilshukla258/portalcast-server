@@ -20,6 +20,7 @@
 
 use crate::body::Body;
 use crate::hapi_bytes::{self, Made, Payload};
+use crate::image_cache::Fetched;
 use crate::local_files::{Config, Ctx, Left, error, text_answer};
 use crate::secret::Secret;
 use crate::sniff_image::SVG_POLICY;
@@ -48,6 +49,9 @@ const LIMITS: Limits = Limits {
 /// A playlist, whole: Jellyfin starts converting first.
 const PLAYLIST_LIMIT: Duration = Duration::from_secs(60);
 const PLAYLIST_MAX: usize = 8 * 1024 * 1024;
+/// A picture, whole: Jellyfin's disk may have to start for it.
+const PICTURE_LIMIT: Duration = Duration::from_secs(60);
+const PICTURE_MAX: usize = 8 * 1024 * 1024;
 const LOGIN_LIMIT: Duration = Duration::from_secs(8);
 const ODD_FOR: Duration = Duration::from_secs(600);
 /// Names a key goes by in Jellyfin's addresses, in lower case.
@@ -524,6 +528,40 @@ impl Jellyfin {
             },
         };
         hapi_bytes::send(&ctx.request, ctx.stamp, made).await
+    }
+
+    /// A picture, whole, for the copy that is kept of it (local_images.rs).
+    pub async fn picture(&self, config: &Config, facts: &Facts, path: &str) -> Fetched {
+        let server = Server::of(config);
+        let read = async {
+            let headers = Self::admitted(server.as_ref())?;
+            let got = self
+                .open(server.as_ref(), facts, Method::GET, path, headers)
+                .await?;
+            if got.status == StatusCode::NOT_FOUND {
+                return Ok(None);
+            }
+            let kind = got.headers.get(header::CONTENT_TYPE);
+            let kind = kind.and_then(|k| k.to_str().ok()).unwrap_or("");
+            let is_picture = matches!(page_kind(kind), Page::No | Page::Drawing);
+            if !got.status.is_success() || !is_picture {
+                return Err(Lost::Unreachable("no picture".into()));
+            }
+            let body = http_body_util::Limited::new(got.body, PICTURE_MAX);
+            let bytes = body.collect().await;
+            let bytes = bytes.map_err(|_| Lost::Unreachable("broke off, or too long".into()))?;
+            Ok::<_, Lost>(Some(bytes.to_bytes().to_vec()))
+        };
+        let read = tokio::time::timeout(PICTURE_LIMIT, read).await;
+        match read.unwrap_or_else(|_| Err(Lost::Unreachable("timed out".into()))) {
+            Ok(Some(bytes)) => Fetched::Image(bytes, Vec::new()),
+            Ok(None) => Fetched::Missing,
+            Err(Lost::Node(why)) => Fetched::Node(why),
+            Err(Lost::Unreachable(why)) => {
+                crate::log(serde_json::json!({ "event": "jellyfin_picture_failed", "why": why }));
+                Fetched::Unreachable
+            }
+        }
     }
 
     /// One of Jellyfin's playlists, with its addresses leading back here, and whether there is one.

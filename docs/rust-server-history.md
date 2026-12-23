@@ -1328,3 +1328,35 @@ copy stays (a list too long to be held in memory is read from the table each tim
 short list, now at the second look. Tests: `test/list-doubts.test.ts`, `only_what_was_missing_both_times_goes`, `most_of_a_small_list_is_doubted_too`,
 `a_look_in_between_only_takes_out_of_the_doubt`, `a_doubt_is_small`; in the rehearsal Node takes over a doubt of Rust's. Type-checked and formatted; the
 generator ran Node's half, the rest was not compiled or run when this was written.
+
+## No page waits for the library's disk (2026-12-23)
+
+2026-12-23: `/api/images/local` took 11.2 to 11.8 s for several posters at once on a server whose media disk sleeps after 20 minutes. Read in the
+code, not measured there: a scaled copy was kept only for folder libraries and only when `w` was 342, 780 or 1280; every other picture (no `w`, or
+another one: logos, stills at 300) was read from the media disk each time, Jellyfin's pictures were asked of Jellyfin each time, and a first
+scaling ran in Node within the request. Nothing else in Home, details or search reads that disk; stat calls and folder listings are the scan's.
+
+Now a picture is always sent from a copy in `<image cache>/local/` (the names Node uses, so copies made before stay in use), Jellyfin's too. Only making
+one reads the original: at most two at a time, by the rules of local_files.rs, scaled by ffmpeg through pipes. A viewer waits a second at most for it,
+then gets a 503 that nobody keeps. After each scan the missing copies are made. They count in the image cache's limit and are trimmed with it; until
+now nothing removed them. Nothing is written or removed on the media disk.
+
+Different from Node on purpose: the scaling is Rust's without `PORTALCAST_LOCAL_HLS`; a page or JSON that Jellyfin sends for a picture is a 502, not
+passed on; a file above 8 MB that ffmpeg cannot scale is a 404.
+
+Tests: `few_requests_wait_for_a_disk_that_hangs`, `a_slow_jellyfin_holds_up_no_page_and_is_asked_once`, `a_changed_picture_shows_and_a_removed_copy_is_made_again`,
+`after_a_scan_every_copy_is_there`, `copies_of_the_librarys_pictures_count_and_go_too`, both in `picture_sizes.rs`.
+Formatted only; not compiled or run when this was written, and ffmpeg's pipe arguments not tried with a real ffmpeg.
+
+2026-12-23, after the review. Every app leaves a card empty for good after a 503, so a request waits up to 15 s now, eight at once; only the others get the
+503. An original that ffmpeg could not scale was kept in the small one's place for good: it is sent and not kept, and ffmpeg tried again after a pause that
+doubles. A picture replaced by an older file, or a still replaced alone, kept its address: the scan (Node's and Rust's) now keeps name, size and time of each
+picture (`local_items.art.seen`, new column `media_files.thumbSeen`), and only a changed one gets a new version; rows from before keep theirs. Pictures that
+cannot be made are noted in `local/not-made.json`, so a restart starts no disk for them. The pass works in lots of 20 in the line of heavy work, with low
+priority; without a place for ffmpeg five times in a row the lot ends, not the pass (no test). Jellyfin's pictures have turns of their own.
+
+Tests: `few_requests_wait_for_a_disk_that_hangs`, `a_disk_that_starts_in_time_gives_the_picture`, `an_original_that_was_not_scaled_is_sent_and_not_kept`,
+`a_jellyfin_that_hangs_leaves_the_folders_their_turns`, `what_cannot_be_made_starts_no_disk_again`, `copies_are_made_ahead_in_their_turn`, `picture_notes.rs`,
+`a_picture_keeps_its_version_until_it_changes`, "pictures replaced" in `library-scan.json` (recorded anew), `test/picture-versions.test.ts`. ffmpeg's words are
+tried by `scripts/smoke-media.sh` with the image's own ffmpeg and by `a_real_ffmpeg_takes_the_words` where there is one. The Node tests ran; Rust was not
+compiled when this was written.

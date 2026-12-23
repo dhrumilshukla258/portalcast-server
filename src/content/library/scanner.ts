@@ -17,7 +17,7 @@ import { storePeople, peopleCount, peopleOf, titleKeyOf } from "@/content/people
 import { withBusyRetry } from "@/infra/busyRetry";
 import { lockOf } from "@/content/customArt";
 import { parseNfoFull, type NfoData } from "@/content/library/nfo";
-import { findArt, artMarker } from "@/content/library/art";
+import { type LocalArt, findArt, artMarker, artVersion, pictureIs, seenPicture } from "@/content/library/art";
 import fs from "fs";
 import path from "path";
 import { Op } from "sequelize";
@@ -54,6 +54,8 @@ interface FoundFile {
   relPath: string; size: number; mtimeMs: number; versionLabel: string | null; sidecars: SidecarSubtitle[];
   season?: number | null; episode?: number | null; episodeEnd?: number | null; episodeTitle?: string | null;
   nfo?: MediaFile["nfo"]; thumb?: string | null;
+  /** pictureIs of `thumb`; null when it could not be looked at. */
+  thumbIs?: string | null;
 }
 interface FoundTitle { relPath: string; name: string; year: string | null; tmdbId: number | null; imdbId: string | null; files: FoundFile[]; nfo?: NfoData | null }
 
@@ -119,6 +121,14 @@ function episodeThumb(here: Set<string>, meta: Set<string>, base: string, relDir
   if (here.has(base + ".jpg")) return path.join(relDir, base + ".jpg");
   if (meta.has(base + ".png")) return path.join(relDir, "metadata", base + ".png");
   return null;
+}
+
+/** What is kept of an episode's picture (art.ts SeenPicture). One that could not be looked at stays as it was. */
+function thumbSeen(f: FoundFile, row: MediaFile | null): MediaFile["thumbSeen"] {
+  if (!f.thumb) return null;
+  if (!f.thumbIs) return row?.thumb === f.thumb ? row.thumbSeen ?? null : null;
+  // Before `thumbSeen` the version was the video's time.
+  return seenPicture(f.thumbIs, row?.thumbSeen, row?.thumb === f.thumb ? Math.floor((row.mtimeMs || 0) / 1000) : null);
 }
 
 /** Names of the files in a directory listing. */
@@ -227,6 +237,7 @@ async function walkSeries(root: string): Promise<FoundTitle[]> {
         const relDir = path.relative(root, dir);
         const epNfo = here.has(base + ".nfo") ? await readNfo(path.join(dir, base + ".nfo")) : null;
         const thumb = episodeThumb(here, meta, base, relDir);
+        const thumbSt = thumb ? await statOf(path.join(root, thumb)) : null;
         files.push({
           relPath: path.join(relDir, e.name), size: st.size, mtimeMs: st.mtimeMs, versionLabel: null,
           sidecars: subs
@@ -239,7 +250,7 @@ async function walkSeries(root: string): Promise<FoundTitle[]> {
           // The episode's NFO title beats what the file name says (often nothing useful).
           episodeTitle: epNfo?.title || ep.title,
           nfo: epNfo ? { title: epNfo.title, plot: epNfo.plot, rating: epNfo.rating, premiered: epNfo.premiered, runtime: epNfo.runtime, directors: epNfo.directors } : null,
-          thumb,
+          thumb, thumbIs: thumb && thumbSt ? pictureIs(thumb, thumbSt) : null,
         });
       }
       if (depth >= 4) return;
@@ -286,7 +297,7 @@ export async function applyFolderArt(item: LocalItem): Promise<void> {
   if (item.root !== JELLYFIN_ROOT) {
     const dir = path.join(item.root, item.relPath);
     const st = await statOf(dir);
-    art = st?.isDirectory() ? await findArt(dir) : null;
+    art = st?.isDirectory() ? await findArt(dir, item.art as LocalArt | null) : null;
     if (JSON.stringify(art ?? null) !== JSON.stringify(item.art ?? null)) {
       item.art = art;
       await item.save();
@@ -298,8 +309,8 @@ export async function applyFolderArt(item: LocalItem): Promise<void> {
   if (!meta) return;
   const lock = lockOf(meta); // custom art chosen in the admin page wins over folder art
   const want: Record<string, string> = {};
-  if (art.poster && !lock.poster) want.poster = artMarker(item.id, "poster", art.v);
-  if (art.backdrop && !lock.backdrop) want.backdrop = want.backdropHd = artMarker(item.id, "backdrop", art.v);
+  if (art.poster && !lock.poster) want.poster = artMarker(item.id, "poster", artVersion(art, "poster"));
+  if (art.backdrop && !lock.backdrop) want.backdrop = want.backdropHd = artMarker(item.id, "backdrop", artVersion(art, "backdrop"));
   const changed = Object.entries(want).some(([k, v]) => (meta as any)[k] !== v);
   if (changed) await ContentMeta.update(want, { where: { id: contentId } });
 }
@@ -336,7 +347,7 @@ export async function applyNfoMeta(item: LocalItem): Promise<void> {
   if (fill("premiered", nfo.premiered)) patch.premiered = nfo.premiered;
   if (fill("writers", nfo.writers.join(", "))) patch.writers = nfo.writers.slice(0, 6).join(", ");
   if ((locked || !meta.rating) && nfo.rating) patch.rating = nfo.rating;
-  if (item.art?.logo && !lockOf(meta).logo) patch.logo = artMarker(item.id, "logo", item.art.v);
+  if (item.art?.logo && !lockOf(meta).logo) patch.logo = artMarker(item.id, "logo", artVersion(item.art, "logo"));
   if (Object.keys(patch).length) await ContentMeta.update(patch, { where: { id: contentId } });
 
   // Cast and crew: from the NFO when TMDB gave none, or when the NFO is locked.
@@ -501,7 +512,7 @@ async function scanOne(lib: Library): Promise<ScanSummary> {
         let row = await MediaFile.findOne({ where: { libraryId: lib.id, root, relPath: f.relPath } });
         const changed = !row || row.size !== f.size || Math.abs(row.mtimeMs - f.mtimeMs) > 1;
         const episodeFields = kind === "series"
-          ? { season: f.season ?? null, episode: f.episode ?? null, episodeEnd: f.episodeEnd ?? null, episodeTitle: f.episodeTitle ?? null, nfo: f.nfo ?? null, thumb: f.thumb ?? null }
+          ? { season: f.season ?? null, episode: f.episode ?? null, episodeEnd: f.episodeEnd ?? null, episodeTitle: f.episodeTitle ?? null, nfo: f.nfo ?? null, thumb: f.thumb ?? null, thumbSeen: thumbSeen(f, row) }
           : {};
         if (!row) {
           row = await MediaFile.create({ itemId: item.id, libraryId: lib.id, root, relPath: f.relPath, size: f.size, mtimeMs: f.mtimeMs, versionLabel: f.versionLabel, sidecars: f.sidecars, missingSince: null, ...episodeFields });

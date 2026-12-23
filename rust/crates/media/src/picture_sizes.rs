@@ -1,263 +1,265 @@
-//! The first scaling of a library picture (src/content/library/artSizes.ts): `/api/images/local?w=` sends a
-//! JPEG scaled to 342, 780 or 1280 pixels, made once with ffmpeg and kept in the image cache folder under the
-//! signed address and the width (local_images.rs names it).
+//! Scales a picture of My Library (src/content/library/artSizes.ts) with ffmpeg: a JPEG of 342, 780 or 1280
+//! pixels, for the copy local_images.rs keeps.
 //!
-//! - **ffmpeg gets a path, never text from a request.** It is the one local_files.rs opened by its rules (rules
-//!   1 to 4 there); the output is a name made of a hash and the width.
-//! - **At most `TURNS` run at once**, and one picture is made by one run: those who ask for it meanwhile wait for
-//!   that run, then find the copy.
-//! - **A run ends** when nobody waits for it (its future is dropped: the program is killed with it), at
-//!   `LIMIT`, and when its place was not free for `TURN`. Nothing is made then: the original is sent, as when
-//!   ffmpeg is not there or fails.
-//! - **Temporary files** are one for each run, so at most `TURNS`; each is removed when its run ends, however.
+//! - **ffmpeg gets bytes, never a name**: the picture goes in and comes out through pipes, so it opens no file,
+//!   and the library's disk is read by local_files.rs alone. Its format is told by its first bytes.
+//! - **How many run** is limited by local_images.rs (`TURNS`) and ffmpeg_slots.rs.
+//! - **Ahead of time** (`is_ahead`) it runs with a low priority.
+//! - **A run ends** when its future is dropped (the program is killed with it) or at `LIMIT`.
 
 use crate::ffmpeg_slots::shared;
 use crate::local_hls::command;
-use std::collections::HashMap;
+use crate::sniff_image::{ImageKind, sniff_raster};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::process::Stdio;
 use std::time::Duration;
-use tokio::sync::{Mutex as Gate, Semaphore};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::process::Child;
 use tokio::time::timeout;
 
-/// artSizes.ts MAX_RUNNING.
-pub const TURNS: usize = 2;
+/// artSizes.ts ART_WIDTHS.
+pub const WIDTHS: [u32; 3] = [342, 780, 1280];
 /// How long a picture waits for its place.
 const TURN: Duration = Duration::from_secs(20);
 /// A picture of a few megabytes takes a second.
 const LIMIT: Duration = Duration::from_secs(60);
+/// The longest result read.
+const MOST: u64 = 8 * 1024 * 1024;
 
-/// artSizes.ts ART_WIDTHS.
-pub const WIDTHS: [u32; 3] = [342, 780, 1280];
+/// Why there is no scaled picture.
+#[derive(Debug, PartialEq)]
+pub enum NotMade {
+    /// No place came free.
+    Busy,
+    /// ffmpeg did not start, broke off or took too long: another time it may do.
+    Failed,
+    /// It is no picture that is scaled here.
+    Never,
+}
 
-pub struct Sizes {
-    program: Vec<OsString>,
-    turns: Arc<Semaphore>,
-    /// The pictures being made, by their copy's path.
-    gates: Mutex<HashMap<PathBuf, Arc<Gate<()>>>>,
-    turn: Duration,
+/// The picture, `width` wide at most. `is_ahead`: nobody waits for it.
+pub async fn scaled(
+    program: &[OsString],
+    original: &[u8],
+    width: u32,
+    is_ahead: bool,
+) -> Result<Vec<u8>, NotMade> {
+    let format = match sniff_raster(original) {
+        Some(ImageKind::Jpg) => "jpeg_pipe",
+        Some(ImageKind::Png) => "png_pipe",
+        Some(ImageKind::Webp) => "webp_pipe",
+        _ => return Err(NotMade::Never),
+    };
+    let place = if is_ahead {
+        shared().background(TURN).await
+    } else {
+        shared().viewer(TURN).await
+    };
+    let _place = place.ok_or(NotMade::Busy)?;
+    run(program, original, format, width, LIMIT, is_ahead)
+        .await
+        .ok_or(NotMade::Failed)
+}
+
+/// What ffmpeg is told. scripts/smoke-media.sh tries the same with the finished image's own.
+fn words(format: &str, width: u32) -> Vec<OsString> {
+    // Never wider than the original, the height kept in proportion (even).
+    let scale = format!("scale='min({width},iw)':-2");
+    let words = [
+        "-nostdin",
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "pipe",
+        "-f",
+        format,
+        "-format_whitelist",
+        format,
+        "-i",
+        "pipe:0",
+        "-vf",
+        &scale,
+        "-q:v",
+        "4",
+        "-frames:v",
+        "1",
+        "-f",
+        "image2pipe",
+        "-c:v",
+        "mjpeg",
+        "pipe:1",
+    ];
+    words.map(OsString::from).into()
+}
+
+fn start(program: &[OsString], words: &[OsString], is_quiet: bool) -> Option<Child> {
+    let spawn = |program: &[OsString]| {
+        let mut command = command(program, words)?;
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        #[cfg(windows)]
+        if is_quiet {
+            const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
+            command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS);
+        }
+        command.spawn().ok()
+    };
+    if is_quiet && cfg!(unix) {
+        let nice = ["nice", "-n", "19"].map(OsString::from);
+        // Without `nice` it runs as it does for a viewer.
+        if let Some(child) = spawn(&[&nice[..], program].concat()) {
+            return Some(child);
+        }
+    }
+    spawn(program)
+}
+
+async fn run(
+    program: &[OsString],
+    original: &[u8],
+    format: &str,
+    width: u32,
     limit: Duration,
-}
-
-/// The name of a run's temporary file; removed when the run ends, whatever became of it.
-struct Temporary(PathBuf);
-
-impl Temporary {
-    /// artSizes.ts: `<copy>.<pid>.part.jpg`.
-    fn of(copy: &Path) -> Temporary {
-        let mut name = copy.as_os_str().to_os_string();
-        name.push(format!(".{}.part.jpg", std::process::id()));
-        Temporary(PathBuf::from(name))
-    }
-}
-
-impl Drop for Temporary {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-/// A place in the map of pictures being made, given back when the call ends or is dropped.
-struct Claim<'a> {
-    sizes: &'a Sizes,
-    copy: PathBuf,
-    gate: Arc<Gate<()>>,
-}
-
-impl Drop for Claim<'_> {
-    fn drop(&mut self) {
-        let mut gates = self
-            .sizes
-            .gates
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        // The map and this claim hold one each; another holder is waiting for the same picture.
-        if Arc::strong_count(&self.gate) <= 2 {
-            gates.remove(&self.copy);
-        }
-    }
-}
-
-impl Sizes {
-    /// `program`: ffmpeg, with the first of its arguments (tests put a script there).
-    pub fn new(program: Vec<OsString>) -> Sizes {
-        Sizes {
-            program,
-            turns: Arc::new(Semaphore::new(TURNS)),
-            gates: Mutex::default(),
-            turn: TURN,
-            limit: LIMIT,
-        }
-    }
-
-    /// For tests: shorter waits.
-    pub fn within(mut self, turn: Duration, limit: Duration) -> Sizes {
-        self.turn = turn;
-        self.limit = limit;
-        self
-    }
-
-    fn claim(&self, copy: &Path) -> Claim<'_> {
-        let mut gates = self.gates.lock().unwrap_or_else(PoisonError::into_inner);
-        let gate = gates.entry(copy.to_path_buf()).or_default().clone();
-        Claim {
-            sizes: self,
-            copy: copy.to_path_buf(),
-            gate,
-        }
-    }
-
-    /// Whether `copy` is there, made from `source` (a path local_files.rs opened) if need be. False: there is
-    /// none, and the original is to be sent.
-    pub async fn make(&self, source: &Path, copy: &Path, width: u32) -> bool {
-        if !WIDTHS.contains(&width) {
-            return false;
-        }
-        if is_file(copy).await {
-            return true;
-        }
-        let claim = self.claim(copy);
-        let _own = claim.gate.lock().await;
-        // The one before this may have made it.
-        is_file(copy).await || self.run(source, copy, width).await
-    }
-
-    async fn run(&self, source: &Path, copy: &Path, width: u32) -> bool {
-        let Ok(Ok(_turn)) = timeout(self.turn, self.turns.clone().acquire_owned()).await else {
-            return false;
+    is_quiet: bool,
+) -> Option<Vec<u8>> {
+    let mut child = start(program, &words(format, width), is_quiet)?;
+    let (mut input, output) = (child.stdin.take()?, child.stdout.take()?);
+    let made = async {
+        let give = async move {
+            // It may have enough before the end: its own result says whether all went well.
+            let _ = input.write_all(original).await;
         };
-        let Some(_shared) = shared().viewer(self.turn).await else {
-            return false;
-        };
-        let Some(folder) = copy.parent() else {
-            return false;
-        };
-        if tokio::fs::create_dir_all(folder).await.is_err() {
-            return false;
-        }
-        let temporary = Temporary::of(copy);
-        // Never wider than the original, the height kept in proportion (even).
-        let scale = format!("scale='min({width},iw)':-2");
-        let mut arguments: Vec<OsString> = Vec::new();
-        for text in [
-            "-nostdin",
-            "-v",
-            "error",
-            "-y",
-            "-protocol_whitelist",
-            "file",
-        ] {
-            arguments.push(text.into());
-        }
-        // A `%d` in a name is no pattern for other files.
-        for text in [
-            "-pattern_type",
-            "none",
-            "-f",
-            "image2",
-            "-format_whitelist",
-            "image2",
-            "-i",
-        ] {
-            arguments.push(text.into());
-        }
-        arguments.push(source.as_os_str().to_os_string());
-        for text in ["-vf", &scale, "-q:v", "4", "-frames:v", "1"] {
-            arguments.push(text.into());
-        }
-        arguments.push(temporary.0.as_os_str().to_os_string());
-        let Some(mut command) = command(&self.program, &arguments) else {
-            return false;
-        };
-        let Ok(mut child) = command.spawn() else {
-            return false;
-        };
-        let done = timeout(self.limit, child.wait()).await;
-        if !matches!(done, Ok(Ok(status)) if status.success()) {
-            let _ = child.start_kill();
-            return false;
-        }
-        tokio::fs::rename(&temporary.0, copy).await.is_ok()
-    }
-}
-
-async fn is_file(path: &Path) -> bool {
-    tokio::fs::metadata(path).await.is_ok_and(|m| m.is_file())
+        let mut small = Vec::new();
+        let mut output = output.take(MOST);
+        let ((), read) = tokio::join!(give, output.read_to_end(&mut small));
+        let ended = child.wait().await;
+        let is_well = read.is_ok() && ended.is_ok_and(|status| status.success());
+        (is_well && !small.is_empty()).then_some(small)
+    };
+    timeout(limit, made).await.ok().flatten()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use portalcast_base::testing::TempFolder;
 
-    fn folder(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("pc-sizes-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        folder
-    }
-
-    /// A program that writes the last of its arguments, and says what it was given in a file beside it.
-    fn writes(folder: &Path) -> Vec<OsString> {
+    /// A program that answers with its arguments and what it was given; `fail` and `hang` in that do so.
+    fn stand_in(folder: &TempFolder) -> Vec<OsString> {
         let node = std::env::var_os("NODE").unwrap_or_else(|| "node".into());
-        let script = folder.join("fake.mjs");
+        let script = folder.0.join("fake.mjs");
         std::fs::write(
             &script,
-            "import fs from 'node:fs';const a=process.argv.slice(2);fs.appendFileSync(process.argv[1]+'.log',JSON.stringify(a)+'\\n');if(a.some(x=>x.endsWith('fail')))process.exit(1);if(a.some(x=>x.endsWith('hang')))setInterval(()=>{},1000);else fs.writeFileSync(a.at(-1),'jpeg');",
+            "const all=[];for await(const c of process.stdin)all.push(c);const t=Buffer.concat(all).toString('latin1');if(t.includes('hang'))setInterval(()=>{},1000);else if(t.includes('fail'))process.exitCode=1;else process.stdout.write(JSON.stringify([process.argv.slice(2),t.length]));",
         )
         .unwrap();
         vec![node, script.into_os_string()]
     }
 
-    fn runs(folder: &Path) -> Vec<Vec<String>> {
-        let text = std::fs::read_to_string(folder.join("fake.mjs.log")).unwrap_or_default();
-        text.lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect()
+    fn jpeg(rest: &str) -> Vec<u8> {
+        [&[0xff, 0xd8, 0xff, 0xe0][..], rest.as_bytes()].concat()
     }
 
     #[tokio::test]
-    async fn a_picture_is_made_once_and_ffmpeg_gets_checked_words_only() {
-        let folder = folder("once");
-        let sizes = Arc::new(Sizes::new(writes(&folder)));
-        let source = folder.join("poster.jpg");
-        let copy = folder.join("ab").join("abcdef.jpg");
-        let first = sizes.make(&source, &copy, 342);
-        let second = sizes.make(&source, &copy, 342);
-        let (first, second) = tokio::join!(first, second);
-        assert!(first && second);
-        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "jpeg");
-        let runs = runs(&folder);
-        assert_eq!(runs.len(), 1, "one run for both");
-        let run = &runs[0];
-        let at = run.iter().position(|a| a == "-i").unwrap();
+    async fn ffmpeg_gets_bytes_and_checked_words_only() {
+        let folder = TempFolder::new("sizes");
+        let program = stand_in(&folder);
+        let original = jpeg(&"x".repeat(300_000));
+        let made = scaled(&program, &original, 342, false).await.unwrap();
+        let (words, length): (Vec<String>, usize) = serde_json::from_slice(&made).unwrap();
+        assert_eq!(length, original.len());
+        let input = words.iter().position(|word| word == "-i").unwrap();
+        assert_eq!(words[input + 1], "pipe:0");
+        assert!(words[..input].contains(&"jpeg_pipe".to_string()));
+        assert!(words.contains(&"scale='min(342,iw)':-2".to_string()));
+        assert_eq!(words.last().unwrap(), "pipe:1");
+    }
+
+    #[tokio::test]
+    async fn what_cannot_be_scaled_is_said_and_ends() {
+        let folder = TempFolder::new("sizes-failed");
+        let program = stand_in(&folder);
+        let failed = Err(NotMade::Failed);
         assert_eq!(
-            run[at - 4..at],
-            ["-f", "image2", "-format_whitelist", "image2"]
+            scaled(&program, &jpeg("will fail"), 780, true).await,
+            failed
         );
-        assert_eq!(run[at + 1], source.to_string_lossy());
-        assert!(run.contains(&"scale='min(342,iw)':-2".to_string()));
-        let temporary = run.last().unwrap();
-        assert!(temporary.ends_with(&format!(".{}.part.jpg", std::process::id())));
-        assert!(!Path::new(temporary).exists(), "the temporary file is gone");
-        // Another width is no width.
-        assert!(!sizes.make(&source, &folder.join("x.jpg"), 500).await);
-        assert!(sizes.gates.lock().unwrap().is_empty());
-        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(
+            scaled(&program, b"no picture at all", 780, true).await,
+            Err(NotMade::Never)
+        );
+        let none = [OsString::from("no-such-program-here")];
+        assert_eq!(scaled(&none, &jpeg("a picture"), 780, false).await, failed);
+        let short = Duration::from_millis(300);
+        let hangs = jpeg("will hang");
+        assert_eq!(
+            run(&program, &hangs, "jpeg_pipe", 780, short, true).await,
+            None
+        );
+    }
+
+    /// The finished image's ffmpeg is tried with the words that are used here, not with others.
+    #[test]
+    fn the_smoke_test_says_the_same_words() {
+        let words = words("$1", 342);
+        let words = words.iter().map(|word| match word.to_str().unwrap() {
+            "$1" => "\"$1\"".to_string(),
+            word if word.starts_with("scale=") => format!("\"{word}\""),
+            word => word.to_string(),
+        });
+        let line = format!("ffmpeg {}", words.collect::<Vec<_>>().join(" "));
+        let script = include_str!("../../../../scripts/smoke-media.sh");
+        assert!(script.contains(&line), "not in smoke-media.sh: {line}");
+    }
+
+    /// A JPEG's width, from its frame header.
+    fn width_of(jpeg: &[u8]) -> Option<u32> {
+        let mut at = 2;
+        while let [0xff, kind, high, low, _, _, _, wide, narrow, ..] = jpeg.get(at..)? {
+            if matches!(kind, 0xc0..=0xc2) {
+                return Some((u32::from(*wide) << 8) | u32::from(*narrow));
+            }
+            at += 2 + ((usize::from(*high) << 8) | usize::from(*low));
+        }
+        None
+    }
+
+    /// A made picture of ffmpeg's own. None: there is no ffmpeg.
+    async fn made_picture(program: &[OsString], size: &str, codec: &str) -> Option<Vec<u8>> {
+        let source = format!("testsrc=d=1:s={size}:r=1");
+        let words = [
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            &source,
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            codec,
+            "pipe:1",
+        ];
+        let mut ffmpeg = command(program, &words.map(OsString::from))?;
+        ffmpeg.stdout(Stdio::piped());
+        Some(ffmpeg.output().await.ok()?.stdout)
     }
 
     #[tokio::test]
-    async fn a_failed_or_slow_run_leaves_nothing_behind() {
-        let folder = folder("failed");
-        let program = writes(&folder);
-        let sizes = Sizes::new(program).within(Duration::from_secs(5), Duration::from_millis(300));
-        let copy = folder.join("cd").join("cdef.jpg");
-        // The stand-in fails or hangs when its input is named so.
-        assert!(!sizes.make(&folder.join("fail"), &copy, 780).await);
-        assert!(!sizes.make(&folder.join("hang"), &copy, 780).await);
-        assert!(!copy.exists());
-        let leftovers = std::fs::read_dir(folder.join("cd")).unwrap().count();
-        assert_eq!(leftovers, 0);
-        std::fs::remove_dir_all(&folder).unwrap();
+    async fn a_real_ffmpeg_takes_the_words() {
+        let program = [OsString::from("ffmpeg")];
+        let Some(large) = made_picture(&program, "600x900", "mjpeg").await else {
+            eprintln!("SKIPPED a_real_ffmpeg_takes_the_words: no ffmpeg on this machine");
+            return;
+        };
+        let small = made_picture(&program, "100x150", "png").await.unwrap();
+        for (original, width) in [(large, 342), (small, 100)] {
+            for is_ahead in [false, true] {
+                let made = scaled(&program, &original, 342, is_ahead).await.unwrap();
+                assert_eq!(width_of(&made), Some(width));
+            }
+        }
     }
 }

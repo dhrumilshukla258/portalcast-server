@@ -253,6 +253,12 @@ fn is_relay_name(name: &str) -> bool {
     name.len() == 40 && is_hex(name)
 }
 
+/// A picture of My Library (image_cache.rs `Key::local`).
+fn is_local_name(name: &str) -> bool {
+    let hash = finished(name).strip_suffix(".jpg");
+    hash.is_some_and(|hash| hash.len() == 40 && is_hex(hash))
+}
+
 struct Image {
     path: PathBuf,
     size: u64,
@@ -297,12 +303,18 @@ fn kept_images(folder: &Path) -> Vec<Image> {
     KEPT.iter().flat_map(of).collect()
 }
 
-fn relay_images(relay: &Path) -> Vec<Image> {
-    let parts = names(relay).into_iter();
-    let parts = parts.filter(|part| part.len() == 2 && is_hex(part));
-    parts
-        .flat_map(|part| images_in(&relay.join(part), is_relay_name))
-        .collect()
+/// The images named by a hash, in folders by its first two digits.
+fn hashed_images(folder: &Path) -> Vec<Image> {
+    let kinds: [(&str, fn(&str) -> bool); 2] = [("relay", is_relay_name), ("local", is_local_name)];
+    let mut found = Vec::new();
+    for (kind, is_ours) in kinds {
+        let of_kind = folder.join(kind);
+        let parts = names(&of_kind).into_iter();
+        for part in parts.filter(|part| part.len() == 2 && is_hex(part)) {
+            found.extend(images_in(&of_kind.join(part), is_ours));
+        }
+    }
+    found
 }
 
 /// What `give_way` did.
@@ -326,7 +338,7 @@ pub fn give_way(folder: &Path, enough: u64, free: &dyn Fn() -> Option<u64>) -> G
         return gave;
     }
     let mut images = kept_images(folder);
-    images.extend(relay_images(&folder.join("relay")));
+    images.extend(hashed_images(folder));
     images.sort_by_key(|image| image.used);
     let mut images = images.iter().peekable();
     let mut before = free();
@@ -386,7 +398,7 @@ fn trim_images(folder: &Path, gb: f64) -> Result<String, String> {
             }
         }
     }
-    images.extend(relay_images(&relay));
+    images.extend(hashed_images(folder));
     let mut total: u64 = images.iter().map(|image| image.size).sum();
     let note = if repeats > 0 {
         format!("{repeats} repeated copies removed; ")
@@ -653,6 +665,29 @@ mod tests {
         }
         assert!(trim_images(Path::new("images"), 1.0).is_err());
         assert_eq!(trim_images(&folder, 0.0).unwrap(), "image cache is off");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Node leaves these; they are made again from the original.
+    #[test]
+    fn copies_of_the_librarys_pictures_count_and_go_too() {
+        let folder = fresh("library");
+        let copy = |n: &str| format!("local/{n}/{}.jpg", n.repeat(20));
+        let (old, new) = (copy("0a"), copy("0b"));
+        for (name, minutes) in [(&old, 60), (&new, 10)] {
+            put(&folder, name);
+            let file = std::fs::File::options()
+                .write(true)
+                .open(folder.join(name))
+                .unwrap();
+            let age = Duration::from_secs(60 * minutes);
+            file.set_modified(SystemTime::now() - age).unwrap();
+        }
+        put(&folder, "local/0a/holiday.jpg");
+        let said = trim_images(&folder, 6000.0 / GB).unwrap();
+        assert_eq!(said, "1 images removed, 0.00 GB left");
+        assert!(!folder.join(&old).exists() && folder.join(&new).exists());
+        assert!(folder.join("local/0a/holiday.jpg").exists());
         let _ = std::fs::remove_dir_all(&folder);
     }
 

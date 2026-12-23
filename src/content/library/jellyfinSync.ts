@@ -200,7 +200,7 @@ export async function syncJellyfinLibrary(lib: Library, kind: "movie" | "series"
           runtime: ep.RunTimeTicks ? Math.round(ep.RunTimeTicks / 6e8) : null,
           directors: (ep.People ?? []).filter((x) => x.Type === "Director").map((x) => x.Name),
         } : null,
-        thumb: still ? "jellyfin" : null,
+        thumb: still ? "jellyfin" : null, thumbSeen: null,
         sidecars: f.sidecars,
       };
       let row = p.row;

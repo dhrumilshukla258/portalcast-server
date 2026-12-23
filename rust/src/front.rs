@@ -690,6 +690,9 @@ async fn serve() -> ExitCode {
         state.catalog.clone(),
         state.sports.clone(),
     );
+    if state.library.is_some() {
+        tokio::spawn(copy_library_pictures(state.clone()));
+    }
     follow_catalog(
         state.catalog.clone(),
         state.discover.clone(),
@@ -1268,6 +1271,39 @@ fn keep_guide_ready(
             .await;
         }
     });
+}
+
+/// How often it is asked whether a library was read. Less than a disk takes to fall asleep.
+const SCAN_LOOK: Duration = Duration::from_secs(5 * 60);
+
+/// Makes the copies of My Library's pictures that are missing, after each scan and once after the start. The
+/// scan may be Node's or Rust's, by the night or by hand: the library's row says when it ended, for all of them.
+async fn copy_library_pictures(state: Arc<State>) {
+    let mut done = None;
+    loop {
+        tokio::time::sleep(SCAN_LOOK).await;
+        let Some(library) = &state.library else {
+            return;
+        };
+        let Ok(scan) = library.last_scan().await else {
+            continue;
+        };
+        let is_on = state.security.settings().number("imageCacheGb") > 0.0;
+        if !is_on || scan.is_none() || scan == done {
+            continue;
+        }
+        let facts = state.stamps.get().and_then(|stamp| stamp.upstream.clone());
+        let (Some(facts), Some(secret)) = (facts, state.secret.get()) else {
+            continue;
+        };
+        let config = library_config(&state);
+        match library.make_ahead(&config, &facts, secret).await {
+            Ok(_) => done = scan,
+            Err(why) => {
+                log(serde_json::json!({ "event": "library_pictures_not_made", "why": why }));
+            }
+        }
+    }
 }
 
 fn follow_catalog(

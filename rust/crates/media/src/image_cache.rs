@@ -3,7 +3,8 @@
 //!
 //! **The folder is shared with Node**, which may answer too, fills it with posters ahead of time and
 //! alone removes from it (its nightly job, least recently used first). So the names are Node's:
-//! `w500/<file>` and `w1280/<file>` for TMDB, `relay/<2 hex>/<sha1 of the address>` for the rest.
+//! `w500/<file>` and `w1280/<file>` for TMDB, `relay/<2 hex>/<sha1 of the address>` for the rest, and
+//! `local/<2 hex>/<sha1>.jpg` for My Library's (local_images.rs has a memory of its own for them).
 //! A file is written under a name of its own (`<name>.<pid>.<ms>-<n>.part`) and then renamed: neither
 //! side reads half a file, and two that fetch the same image leave one whole copy. A read file's
 //! time is set at most once a day, which is what the nightly job goes by. Names are made here from
@@ -92,6 +93,20 @@ impl Key {
     }
 }
 
+impl Key {
+    /// A picture of My Library, named as Node names its scaled copies (artSizes.ts scaledArt).
+    /// `address`: the signed address with the width.
+    pub fn local(folder: &Path, address: &str) -> Key {
+        let hash = crate::local_images::sha1(address);
+        let name = format!("local/{}/{hash}.jpg", &hash[..2]);
+        Key {
+            file: Some(folder.join(&name)),
+            name,
+            remember_missing: true,
+        }
+    }
+}
+
 /// The cache folder: the setting `imageCacheFolder`, else `image-cache` beside the database.
 pub fn folder(setting: &str, database: &Path) -> PathBuf {
     let configured = crate::settings::js_trim(setting);
@@ -106,6 +121,8 @@ pub fn folder(setting: &str, database: &Path) -> PathBuf {
 pub enum Fetched {
     /// The bytes, and what they hold until they are counted here.
     Image(Vec<u8>, Vec<OwnedSemaphorePermit>),
+    /// To be sent, and not kept: a better one may be had later.
+    Passing(Vec<u8>),
     /// There is no such image, or it may not be fetched.
     Missing,
     /// No answer: asked again next time.
@@ -290,6 +307,18 @@ impl ImageCache {
         }
     }
 
+    /// Whether the image is here, so that `get` does not fetch it. It does not count as used by this.
+    pub async fn has(&self, key: &Key) -> bool {
+        if self.state().images.contains_key(&key.name) {
+            return true;
+        }
+        let Some(file) = key.file.clone() else {
+            return false;
+        };
+        let look = || std::fs::metadata(file).is_ok_and(|a| a.is_file() && a.len() > 0);
+        self.on_disk(look).await.unwrap_or(false)
+    }
+
     async fn make<F, Fut>(self: Arc<Self>, key: Key, fetch: F, tell: watch::Sender<Option<Found>>)
     where
         F: FnOnce() -> Fut + Send + 'static,
@@ -315,6 +344,10 @@ impl ImageCache {
                     self.state().set_missing(&key.name);
                 }
                 return tell(Found::Missing);
+            }
+            Fetched::Passing(bytes) => {
+                let held = self.hold(bytes);
+                return tell(held.map_or(Found::Unreachable, Found::Bytes));
             }
             Fetched::Unreachable => return tell(Found::Unreachable),
             Fetched::Node(why) => return tell(Found::Node(why)),
