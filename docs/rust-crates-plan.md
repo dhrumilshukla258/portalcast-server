@@ -23,10 +23,11 @@ dependencies; this split was checked against them, and what points the wrong way
 | `catalog` | 28,504 | the other catalog_*, answer_version, cards, local_art, local_titles, episode_info, season_merge, title_details, person, people_search, similar, progress, discover_*, home, home_facts, home_themes, guide, sports*, online_lists, channel_list | titles, net |
 | `provider` | 13,930 | provider_brake, counts, downloads, http, m3u, m3u_parse, pace, profile, side, stalker, values, wire, xmltv, xtream | base, net |
 | `lists` | 8,027 | list_catchup, list_day, list_routes, list_side, list_warm, provider_lists, guide_download | provider, net, base |
+| `library` | 5,553 | library_scan, library_probe, jellyfin_sync | titles, media, net, base |
 | `media` | 19,286 | image_*, local_files, local_images, jellyfin_relay, media_probe, subtitle*, live, live_portal, live_channel, live_segments | net |
-| `portalcast` (the program, `rust/src`) | 35,600 | front, control, jobs, cleanup, poster_prefill, title_open, play_link, small_routes, admin_*, start_up, storage_steps, stream_failures, title_side, channel_logos, custom_art, library_scan, library_probe, jellyfin_sync, what joins two crates | all |
+| `portalcast` (the program, `rust/src`) | 35,600 | front, control, jobs, cleanup, poster_prefill, title_open, play_link, small_routes, admin_*, start_up, storage_steps, stream_failures, title_side, channel_logos, custom_art, what joins two crates | all |
 
-`accounts`, `titles`, `provider` and `media` do not know each other. What joins two of them stays in the program: `library_scan`, `library_probe` and `jellyfin_sync` (they use `media`: `jellyfin_relay`, `media_probe`, `local_images`, `subtitle_choices`; and `cleanup`, `local_art`), `title_side`, `channel_logos` (use `admin_*`, `list_side`, `catalog_keeper`) and `custom_art` (uses `admin`, `catalog_page`, `local_art`). `catalog` is
+`accounts`, `titles`, `provider` and `media` do not know each other; `library` (over titles and media) and `lists` (over provider) sit beside them. What joins two of them stays in the program: `title_side`, `channel_logos` (use `admin_*`, `list_side`, `catalog_keeper`) and `custom_art` (uses `admin`, `catalog_page`, `local_art`). `catalog` is
 the largest; Home, guide and sports can leave it later if its numbers ask for it.
 
 What tests of several areas share, and where `rust/tests/cases` lies, is `portalcast_base::testing`; stand-ins for providers and sites are `portalcast_net::testing`. They exist only with the

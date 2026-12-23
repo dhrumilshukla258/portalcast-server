@@ -20,10 +20,12 @@
 //! Progress, preferences and titles are not touched here: only a viewer and `sweepHiddenProgress` end
 //! progress (docs/skill-content-lifecycle.md).
 
+#[cfg(test)]
+use crate::clock_trust::TRACES;
+use crate::clock_trust::clock_is_trusted;
 use crate::time::sequelize_date;
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -109,33 +111,6 @@ impl Rule {
             .collect();
         format!("{} AND ({})", self.only, old.join(" OR "))
     }
-}
-
-/// Where the server leaves traces of the days it was used.
-const TRACES: [(&str, &str); 4] = [
-    ("refresh_tokens", "createdAt"),
-    ("user_progress", "updatedAt"),
-    ("security_events", "createdAt"),
-    ("epg_cache", "updatedAt"),
-];
-
-/// Whether the clock agrees with what the database says of the last days (see the top).
-pub fn clock_is_trusted(conn: &Connection, now_ms: u64) -> rusqlite::Result<bool> {
-    let now = sequelize_date(now_ms);
-    let week = sequelize_date(now_ms.saturating_sub(7 * DAY_MS));
-    let yesterday = sequelize_date(now_ms.saturating_sub(DAY_MS));
-    let mut days = BTreeSet::new();
-    for (table, column) in TRACES {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT DISTINCT substr({column}, 1, 10) FROM {table} \
-             WHERE typeof({column}) = 'text' AND {column} > ?1 AND {column} <= ?2"
-        ))?;
-        let mut rows = stmt.query([&week, &now])?;
-        while let Some(row) = rows.next()? {
-            days.insert(row.get::<_, String>(0)?);
-        }
-    }
-    Ok(days.contains(&yesterday[..10]) && days.len() >= 3)
 }
 
 /// What one rule did.

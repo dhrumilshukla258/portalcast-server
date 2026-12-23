@@ -2,7 +2,7 @@
 // leaves in the database (content/library/scanner.ts, naming.ts, nfo.ts, probe.ts, art.ts findArt). Each scenario
 // is a small tree of invented files and a list of steps with changes between them; per step the questions, the
 // files that were probed, the line it said and the tables that changed. Then the pure parts: names, NFO texts and
-// ffprobe's answers, with what Node reads in them. rust/src/library_scan.rs, library_names.rs, library_nfo.rs and
+// ffprobe's answers, with what Node reads in them. rust/crates/library/src/library_scan.rs, library_names.rs, library_nfo.rs and
 // library_probe.rs take the same.
 // Paths are written with "/" and folders are listed by their names' bytes, as on Linux. Nothing leaves this
 // process, ffprobe is never started, and time passes only in the pauses of src/content.

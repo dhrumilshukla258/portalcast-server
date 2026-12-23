@@ -34,11 +34,12 @@
 //! - A changed file loses its kept keyframes, which are the old one's.
 //! - One title that fails is logged, and the scan goes on.
 
-use crate::catalog_page::Kind;
-use crate::cleanup::clock_is_trusted;
+use crate::art_marker::marker;
+use crate::clock_trust::clock_is_trusted;
 use crate::enrich_run::{self, LOCAL_CATEGORY, LocalTitle, Run};
 use crate::enrich_sources::Web;
 use crate::jellyfin_relay::ROOT as JELLYFIN;
+use crate::kind::Kind;
 use crate::library_names::{
     self as names, base, extension, is_extra, is_extra_folder, is_subtitle, is_video,
     parse_episode, parse_subtitle, parse_title, season_of_folder, version_label,
@@ -46,7 +47,6 @@ use crate::library_names::{
 use crate::library_nfo::{NFO_BYTES_MAX, Nfo, is_imdb_id, parse_nfo};
 use crate::library_probe::{self, Failed, Probe, resolution_label};
 use crate::list_source::Pace;
-use crate::local_art::marker;
 use crate::time::{parse_sequelize_date, sequelize_date};
 use crate::title_people::{store_people, title_key};
 use crate::title_store::{
@@ -770,7 +770,7 @@ impl Disks {
             }
             if watch.steps.load(Ordering::Relaxed) == before {
                 watch.is_stopped.store(true, Ordering::Relaxed);
-                crate::front::log(json!({ "event": "library_disk_silent" }));
+                crate::log(json!({ "event": "library_disk_silent" }));
                 return None;
             }
         }
@@ -790,7 +790,7 @@ fn sql_date(at: Option<u64>) -> Sql {
 }
 
 /// Writes these columns of the row `id`, and `updatedAt`, when one of them differs. Whether one did.
-pub(crate) fn update_row(
+pub fn update_row(
     c: &Connection,
     table: &str,
     id: Sql,
@@ -818,7 +818,7 @@ pub(crate) fn update_row(
 }
 
 /// Makes a row; its id.
-pub(crate) fn insert_row(
+pub fn insert_row(
     c: &Connection,
     table: &str,
     columns: &[(&'static str, Sql)],
@@ -954,7 +954,7 @@ impl Item {
 }
 
 /// Titles by a condition on `local_items`, the oldest first.
-pub(crate) fn items(
+pub fn items(
     c: &Connection,
     condition: &str,
     args: impl rusqlite::Params,
@@ -1684,7 +1684,7 @@ fn is_busy(e: &rusqlite::Error) -> bool {
 
 impl<M: Matcher> ScanCtx<'_, M> {
     /// Works with the database, again when another program is writing (busyRetry.ts).
-    pub(crate) async fn with_db<T>(
+    pub async fn with_db<T>(
         &self,
         work: impl Fn(&mut Connection) -> rusqlite::Result<T>,
     ) -> Result<T, String> {
@@ -1718,9 +1718,7 @@ pub async fn decorate<M: Matcher>(
         .matched_at
         .is_none_or(|at| !item.is_matched() && x.now().saturating_sub(at) > DAY);
     if is_due && let Err(why) = match_item(x, item, None, imdb).await {
-        crate::front::log(
-            json!({ "event": "library_match_failed", "item": item.id, "error": why }),
-        );
+        crate::log(json!({ "event": "library_match_failed", "item": item.id, "error": why }));
     }
     let now = x.now();
     x.with_db(|c| dress(c, item, now)).await
@@ -1851,13 +1849,13 @@ async fn probe_files<M: Matcher>(
                 });
                 let mut columns: Columns = match read {
                     Err(Failed::NotThere) => {
-                        crate::front::log(json!({ "event": "library_probe_missing" }));
+                        crate::log(json!({ "event": "library_probe_missing" }));
                         course.is_over = true;
                         continue;
                     }
                     // Not the file's fault, as far as anyone knows.
                     Err(Failed::Slow) => {
-                        crate::front::log(json!({ "event": "library_probe_slow", "file": id }));
+                        crate::log(json!({ "event": "library_probe_slow", "file": id }));
                         course.is_over = course.slow >= SLOW_MOST;
                         continue;
                     }
@@ -1935,7 +1933,7 @@ async fn scan_folder<M: Matcher>(
         sum.skipped.push(root.to_string());
         return Ok(());
     };
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "library_folder_read", "library": library.id, "titles": walked.titles.len(),
         "files": walked.titles.iter().map(|t| t.files.len()).sum::<usize>(), "unread": walked.unread.len(),
     }));
@@ -1973,7 +1971,7 @@ async fn scan_folder<M: Matcher>(
         };
         if let Err(why) = done {
             sum.failed += 1;
-            crate::front::log(
+            crate::log(
                 json!({ "event": "library_title_failed", "library": library.id, "error": why }),
             );
         }
@@ -2047,7 +2045,7 @@ pub async fn scan<M: Matcher, J: Jellyfin>(
         ];
         let saved = x.with_db(|c| update_row(c, "libraries", library.id.into(), &columns, now));
         saved.await?;
-        crate::front::log(json!({ "event": "library_scanned", "library": library.id }));
+        crate::log(json!({ "event": "library_scanned", "library": library.id }));
         lines.push(line);
     }
     if !libraries.is_empty() {
@@ -2124,10 +2122,10 @@ impl Scans {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog_route::tests::fill;
     use crate::enrich_sources::{Got, Take};
     use crate::title_clean::Rules;
     use portalcast_base::testing::TempFolder;
+    use portalcast_base::testing::fill;
     use rusqlite::types::ValueRef;
     use serde_json::Map;
     use std::collections::{BTreeMap, VecDeque};
@@ -2485,7 +2483,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_same_folders_give_the_same_rows_as_in_node() {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/library-scan.json");
+        let file = portalcast_base::testing::cases().join("library-scan.json");
         let all: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
         let mut steps = 0;
         for (n, scenario) in all["scenarios"].as_array().unwrap().iter().enumerate() {

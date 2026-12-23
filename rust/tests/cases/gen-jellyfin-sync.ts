@@ -5,7 +5,7 @@
 // first scenario begin with the step in `fresh`, recorded once. Where a step is marked
 // `differs` Rust does otherwise on purpose: Node loses titles there, or gives one the progress of another. What
 // Rust must do is in `keeps` (files and what is in their rows), else nothing may be gone. Then the pure parts: how one item
-// is read, and which pages are asked for. rust/src/jellyfin_sync.rs takes the same.
+// is read, and which pages are asked for. rust/crates/library/src/jellyfin_sync.rs takes the same.
 // Nothing leaves this process, and time passes only in the pauses of src/content.
 // Run: npx tsx rust/tests/cases/gen-jellyfin-sync.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine

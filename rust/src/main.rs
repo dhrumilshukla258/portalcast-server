@@ -40,11 +40,8 @@ mod guide;
 mod home;
 mod home_facts;
 mod home_themes;
-mod jellyfin_sync;
 mod jobs;
 mod launch;
-mod library_probe;
-mod library_scan;
 mod local_art;
 mod local_titles;
 mod multipart;
@@ -85,10 +82,11 @@ use portalcast_base::{
     md5, password, private_address, provider_ids, provider_json, schema, sealed_cmd, secret,
     setting_list, settings, sniff_image, time, title_clean, web_app,
 };
+use portalcast_library::{jellyfin_sync, library_probe, library_scan};
 use portalcast_lists::{list_routes, list_side, provider_lists};
 use portalcast_media::{
     image_cache, image_relay, jellyfin_relay, live, live_portal, local_files, local_hls,
-    local_images, media_probe, subtitle_accounts, subtitle_choices, subtitle_search, subtitles,
+    media_probe, subtitle_accounts, subtitle_search, subtitles,
 };
 use portalcast_net::{
     api, hapi_bytes, home_version, list_source, list_store, outbound_way, provider_door,
@@ -100,9 +98,8 @@ use portalcast_provider::{
     provider_wire,
 };
 use portalcast_titles::{
-    catalog_build, enrich_fixups, enrich_run, enrich_sources, imdb_build, imdb_match,
-    library_names, library_nfo, match_fix, match_rules, people_jobs, title_people, title_store,
-    tmdb_meta,
+    catalog_build, enrich_fixups, enrich_run, enrich_sources, imdb_build, imdb_match, match_fix,
+    match_rules, people_jobs, title_store,
 };
 
 fn main() -> std::process::ExitCode {

@@ -117,7 +117,7 @@ fn either(of: &Value, names: [&str; 2]) -> Value {
 }
 
 /// A list of tracks as media_files keeps it, Jellyfin's the same.
-pub(crate) fn track(
+pub fn track(
     index: Option<Value>,
     codec: Value,
     [language, title, channels]: [Value; 3],

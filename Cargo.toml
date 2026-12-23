@@ -30,6 +30,7 @@ measure = ["portalcast-provider/measure", "portalcast-lists/measure"]
 [dependencies]
 portalcast-accounts = { path = "rust/crates/accounts" }
 portalcast-base = { path = "rust/crates/base" }
+portalcast-library = { path = "rust/crates/library" }
 portalcast-lists = { path = "rust/crates/lists" }
 portalcast-media = { path = "rust/crates/media" }
 portalcast-net = { path = "rust/crates/net" }
@@ -58,6 +59,7 @@ ring.workspace = true
 [dev-dependencies]
 portalcast-accounts = { path = "rust/crates/accounts", features = ["testing"] }
 portalcast-base = { path = "rust/crates/base", features = ["testing"] }
+portalcast-library = { path = "rust/crates/library", features = ["testing"] }
 portalcast-lists = { path = "rust/crates/lists", features = ["testing"] }
 portalcast-media = { path = "rust/crates/media", features = ["testing"] }
 portalcast-net = { path = "rust/crates/net", features = ["testing"] }
