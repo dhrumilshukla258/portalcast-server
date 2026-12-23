@@ -12,7 +12,7 @@ Some titles stay listed while their CDN file is gone: `movie-link` succeeds and 
 
 Live channels fail too (`500 {"error":"Failed to generate URL"}` from `/live.m3u8`) but intermittently (portal connection limits), so live is never auto-hidden.
 
-Who writes: where Rust asks the provider (`PORTALCAST_PROVIDER` and `PORTALCAST_M3U`), Rust alone: `rust/src/stream_failures.rs` has the rules below, `rust/src/failure_rows.rs` writes what streams did, `rust/src/admin_desk.rs` answers the admin view. Streams Node still serves call `recordFailure`/`recordSuccess` (hooks below), which pass it on (`POST /failures/told`). Rust also hides nothing while the provider is away, paused or refusing. Everywhere else, and with `RUST_LEAVE=failures`, Node does all of it (`StreamFailures.ts`), and Rust reports its streams to it (`POST /__front/stream-events`, `rust/crates/net/src/stream_events.rs`).
+Who writes: where Rust asks the provider (`PORTALCAST_PROVIDER` and `PORTALCAST_M3U`), Rust alone: `rust/crates/admin/src/stream_failures.rs` has the rules below, `rust/crates/admin/src/failure_rows.rs` writes what streams did, `rust/src/admin_desk.rs` answers the admin view. Streams Node still serves call `recordFailure`/`recordSuccess` (hooks below), which pass it on (`POST /failures/told`). Rust also hides nothing while the provider is away, paused or refusing. Everywhere else, and with `RUST_LEAVE=failures`, Node does all of it (`StreamFailures.ts`), and Rust reports its streams to it (`POST /__front/stream-events`, `rust/crates/net/src/stream_events.rs`).
 
 ---
 

@@ -9,7 +9,7 @@ const HIDDEN: &str = crate::profile_secrets::HIDDEN;
 const MAC: &str = "00:1A:79:0A:0B:4F";
 
 fn cases() -> Value {
-    serde_json::from_str(include_str!("../tests/cases/admin-profiles.json")).unwrap()
+    serde_json::from_str(include_str!("../../../tests/cases/admin-profiles.json")).unwrap()
 }
 
 /// The provider: it writes down what it is told, and looks at the database at that moment.
@@ -71,7 +71,7 @@ impl World {
     /// The tables of a recorded case.
     fn new(before: &Value, now: u64, defaults: &Value) -> World {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(include_str!("../schema/schema.sql"))
+        c.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         c.execute_batch(
             "INSERT INTO users (id, email, role, isActive, createdAt, updatedAt) VALUES \

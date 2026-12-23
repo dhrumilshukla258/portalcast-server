@@ -1,4 +1,4 @@
-// What the Rust front door says when it changed the provider's profiles itself (rust/src/admin_profiles.rs):
+// What the Rust front door says when it changed the provider's profiles itself (rust/crates/admin/src/admin_profiles.rs):
 //
 //   POST /__front/profile-changed {missing} -> {ok: true}; 500: not done, it says it again
 //     Another profile is active, the active one was edited, its lists were cleared or its title words saved. The

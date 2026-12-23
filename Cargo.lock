@@ -547,6 +547,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "portalcast-accounts",
+ "portalcast-admin",
  "portalcast-base",
  "portalcast-catalog",
  "portalcast-discover",
@@ -590,6 +591,34 @@ dependencies = [
  "sha2",
  "tokio",
  "tokio-rustls",
+ "url",
+]
+
+[[package]]
+name = "portalcast-admin"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "hmac",
+ "http-body-util",
+ "hyper",
+ "portalcast-accounts",
+ "portalcast-base",
+ "portalcast-catalog",
+ "portalcast-library",
+ "portalcast-lists",
+ "portalcast-media",
+ "portalcast-net",
+ "portalcast-provider",
+ "portalcast-titles",
+ "portalcast-tv",
+ "portalcast-upkeep",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
  "url",
 ]
 

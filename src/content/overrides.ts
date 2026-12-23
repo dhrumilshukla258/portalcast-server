@@ -337,7 +337,7 @@ export async function getHiddenContentKeySet(): Promise<Set<string>> {
   return (await loadHiddenKeys()).set;
 }
 
-/** The front door wrote an override itself (rust/src/failure_rows.rs): every copy kept here is read again. */
+/** The front door wrote an override itself (rust/crates/admin/src/failure_rows.rs): every copy kept here is read again. */
 export function overridesWrittenByFront(): void {
   overridesGen++;
   invalidateHiddenContentKeys();

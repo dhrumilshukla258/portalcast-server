@@ -6,7 +6,7 @@
 //! (src/services/StreamFailures.ts). It needs the provider asked from here, both kinds: whether it is away decides what
 //! a failure says of a title. `RUST_LEAVE=failures` is the way back.
 
-use crate::admin_desk::Call;
+use crate::admin_settings::Call;
 use crate::answer_version::Input;
 use crate::catalog_keeper::Keeper;
 use crate::provider_side::Side;
@@ -48,7 +48,7 @@ impl Overrides {
         let limit = Duration::from_secs(10);
         let told = (self.node)("/__front/overrides-changed", json!({}), limit);
         if let Err(error) = told.await {
-            crate::front::log(json!({ "event": "overrides_not_told", "error": error }));
+            crate::log(json!({ "event": "overrides_not_told", "error": error }));
         }
     }
 }
@@ -72,16 +72,16 @@ impl Rows {
                 match written.await {
                     Ok(Ok(None)) => {}
                     Ok(Ok(Some(hidden))) => {
-                        crate::front::log(json!({
+                        crate::log(json!({
                             "event": "stream_hidden", "item": hidden.key, "title": hidden.title,
                             "profile": hidden.profile_id, "attempts": hidden.attempts,
                         }));
                         overrides.changed().await;
                     }
-                    Ok(Err(error)) => crate::front::log(
+                    Ok(Err(error)) => crate::log(
                         json!({ "event": "stream_failure_not_stored", "error": error.to_string() }),
                     ),
-                    Err(_) => crate::front::log(
+                    Err(_) => crate::log(
                         json!({ "event": "stream_failure_not_stored", "error": "the work broke off" }),
                     ),
                 }
@@ -106,7 +106,7 @@ impl Rows {
         if let Some(told) = told
             && self.send.try_send(told).is_err()
         {
-            crate::front::log(json!({ "event": "stream_failure_dropped" }));
+            crate::log(json!({ "event": "stream_failure_dropped" }));
         }
     }
 

@@ -106,7 +106,7 @@ Category and item IDs come from the upstream portal and are interpolated into `r
 | `GET` | `/api/admin/channel-guides/{id}` | Which guide a channel shows (`own`, `none`, `channel`, or `gone`: that channel is not in the list any more), and the running and next programme of its own guide |
 | `PUT` | `/api/admin/channel-guides/{id}` | `{guide: "own" \| "none" \| "channel", channel}` |
 
-The three `channel-guides` routes are Rust's alone (`rust/src/admin_content.rs`); with `RUST_LEAVE=content` they are not there, and the web app leaves the choice out. In the list of channels (`GET /api/admin/items?type=channel`) one that does not show its own guide has `guide`: `channel`, `gone` or `none`.
+The three `channel-guides` routes are Rust's alone (`rust/crates/admin/src/admin_content.rs`); with `RUST_LEAVE=content` they are not there, and the web app leaves the choice out. In the list of channels (`GET /api/admin/items?type=channel`) one that does not show its own guide has `guide`: `channel`, `gone` or `none`.
 
 `type` param values: `channel`, `movie`, `series`.
 

@@ -28,7 +28,7 @@ const MOST_HOURS: f64 = 720.0;
 const MOST_EVENTS: i64 = 1000;
 
 /// The event of a change: `detail` names the thing, never its value.
-pub(crate) fn changed(who: &Admin, path: &str, kind: &str, detail: String) -> After {
+pub fn changed(who: &Admin, path: &str, kind: &str, detail: String) -> After {
     After::Event(Event {
         kind: kind.into(),
         ip: who.ip.clone(),
@@ -58,7 +58,7 @@ fn hours_of(given: Option<&str>, otherwise: f64) -> f64 {
 }
 
 /// The value of a query's first field of that name; None when it is empty.
-pub(crate) fn field(query: Option<&str>, name: &str) -> Option<String> {
+pub fn field(query: Option<&str>, name: &str) -> Option<String> {
     let mut fields = url::form_urlencoded::parse(query.unwrap_or("").as_bytes());
     let found = fields.find(|(its, _)| its == name);
     found
@@ -285,7 +285,7 @@ async fn revoke(path: &str, who: &Admin, x: &Ctx<'_>) -> Result<Said, Refused> {
             end_sign_ins(tx, user, "revoked by admin", clock()).map_err(Refused::from)
         })
         .await?;
-    crate::front::log(
+    crate::log(
         json!({ "event": "sessions_revoked", "userId": user, "count": ended, "reason": "revoked by admin" }),
     );
     let event = changed(who, path, "sessions_revoked", format!("user {user}"));
@@ -294,7 +294,7 @@ async fn revoke(path: &str, who: &Admin, x: &Ctx<'_>) -> Result<Said, Refused> {
 }
 
 /// `/api/admin/security/...`; admin_settings.rs answer passes them on.
-pub(crate) async fn answer(asked: &Asked, who: &Admin, x: &Ctx<'_>) -> Said {
+pub async fn answer(asked: &Asked, who: &Admin, x: &Ctx<'_>) -> Said {
     let (path, query) = (asked.path.as_str(), asked.query.as_deref());
     let now = (x.clock)();
     let made = match (asked.method.as_str(), path) {

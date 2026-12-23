@@ -506,7 +506,7 @@ mod tests {
     const T0: u64 = 1_800_000_000_000;
 
     fn cases() -> Value {
-        serde_json::from_str(include_str!("../tests/cases/admin-figures.json")).unwrap()
+        serde_json::from_str(include_str!("../../../tests/cases/admin-figures.json")).unwrap()
     }
 
     fn at(offset: &Value) -> u64 {

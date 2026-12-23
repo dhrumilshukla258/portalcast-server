@@ -2,8 +2,8 @@
 //! happen, whoever clicks what and when.
 
 use super::*;
-use crate::catalog_route::tests::fill;
 use crate::route_gate::is_over;
+use portalcast_base::testing::fill;
 use serde_json::{Map, json};
 use std::sync::Barrier;
 
@@ -22,7 +22,7 @@ const ADMINS: &str = "SELECT COUNT(*) FROM users WHERE role = 'admin' AND isActi
 
 fn database() -> Mutex<Connection> {
     let c = Connection::open_in_memory().unwrap();
-    c.execute_batch(include_str!("../schema/schema.sql"))
+    c.execute_batch(include_str!("../../../schema/schema.sql"))
         .unwrap();
     Mutex::new(c)
 }
@@ -142,7 +142,7 @@ fn normalise(rows: &mut Value, before: &Value, password: &str) {
 #[test]
 fn answers_and_rows_are_the_recorded_ones() {
     let data: Value =
-        serde_json::from_str(include_str!("../tests/cases/admin-users.json")).unwrap();
+        serde_json::from_str(include_str!("../../../tests/cases/admin-users.json")).unwrap();
     let secret = Secret::from_value(data["secret"].as_str().unwrap());
     let recorded_at = data["now"].as_u64().unwrap();
     let now = || recorded_at;
@@ -281,7 +281,7 @@ fn two_admins_at_once_leave_one() {
             Mutex::new(c)
         };
         let (one, two) = (open(), open());
-        run(&one, include_str!("../schema/schema.sql"));
+        run(&one, include_str!("../../../schema/schema.sql"));
         add(&one, 1, "admin", true);
         add(&one, 2, "admin", true);
         let (method, body) = match round % 3 {

@@ -58,10 +58,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
-/// A question to Node (`/__front/...`), at most this long.
-pub type Call = Arc<
-    dyn Fn(&'static str, Value, Duration) -> Later<'static, Result<Value, String>> + Send + Sync,
->;
+pub use portalcast_admin::admin_settings::Call;
 
 /// How long after a setting did not reach Node it is told again.
 const TELL_AGAIN: Duration = Duration::from_secs(30);

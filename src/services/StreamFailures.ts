@@ -23,7 +23,7 @@ import type { StreamTokenMeta } from "@/services/StreamTokens";
 // the admin a list of failed items so they can test/fix them.
 // See docs/skill-stream-failures.md.
 //
-// Behind the front door with PORTALCAST_FAILURES=rust (rust/src/failure_rows.rs) Rust alone writes these rows: what
+// Behind the front door with PORTALCAST_FAILURES=rust (rust/crates/admin/src/failure_rows.rs) Rust alone writes these rows: what
 // this server's own streams did goes there (POST /failures/told), and Admin's list is answered there but for a row
 // with an odd value. RUST_LEAVE=failures is the way back.
 export const failuresByRust = behindFrontDoor && process.env.PORTALCAST_FAILURES === "rust";

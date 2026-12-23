@@ -133,7 +133,7 @@ export function registerJobCalls(server: Server, onImdbBuilt: () => Promise<void
   }));
   // A new imdb.db is in place: the reader is closed, and the two matching passes run now.
   route("/__front/imdb-built", async () => { await onImdbBuilt(); return {}; });
-  // For Admin's list there (rust/src/admin_settings.rs), which adds its own jobs.
+  // For Admin's list there (rust/crates/admin/src/admin_settings.rs), which adds its own jobs.
   route("/__front/jobs-list", async () => ({ items: local.listJobs() }));
   route("/__front/jobs-run", async (body) => ({ started: local.runJobNow(String(body.name)) }));
   // The card's size, as posterPrefill.ts asks for it.

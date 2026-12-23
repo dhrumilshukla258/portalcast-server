@@ -88,7 +88,7 @@ function sameChannel(network: string, channel: string): boolean {
 }
 
 export async function resolveTmdbChannelLogos(): Promise<void> {
-  if (tmdbRunning || titlesByRust()) return; // the front door asks for them (rust/src/channel_logos.rs)
+  if (tmdbRunning || titlesByRust()) return; // the front door asks for them (rust/crates/admin/src/channel_logos.rs)
   tmdbRunning = true;
   try {
     tmdbLogos = (await xtreamCache.get<TmdbLogoCache>(TMDB_LOGO_KEY)) || {};

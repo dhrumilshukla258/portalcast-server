@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn the_lists_are_nodes() {
-        let cases = include_str!("../tests/cases/admin-profiles.json");
+        let cases = include_str!("../../../tests/cases/admin-profiles.json");
         let cases: Value = serde_json::from_str(cases).unwrap();
         let ours: Value = serde_json::from_str(&defaults_json()).unwrap();
         assert_eq!(ours, cases["words"]);

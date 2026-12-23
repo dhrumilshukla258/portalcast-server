@@ -1,7 +1,7 @@
 // Writes rust/tests/cases/admin-users.json: what Admin › Users and the figures about accounts
 // (src/routes/account/userManagement.ts: stats, list, add, change, delete) answer and store in each situation.
 // Per case: the rows before, the request, who asks, Node's answer and the rows after it, the letters.
-// rust/src/admin_users.rs must do the same. Where it does otherwise on purpose, `differs` says why and `answer`,
+// rust/crates/admin/src/admin_users.rs must do the same. Where it does otherwise on purpose, `differs` says why and `answer`,
 // `after` and `letters` are what Rust must give; `node` keeps what Node answered.
 //
 // An answer about one account is recorded with every allowed field: Node leaves out those a new account has not

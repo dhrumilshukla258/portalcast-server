@@ -1397,7 +1397,7 @@ pub fn answer(db: &Mutex<Connection>, asked: &Asked, who: &Admin, x: &Ctx) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog_route::tests::fill;
+    use portalcast_base::testing::fill;
 
     fn who(user: i64) -> Admin {
         Admin {
@@ -1415,7 +1415,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let shared = crate::db::for_tests(dir.join("database.db"));
         shared
-            .execute_batch(include_str!("../schema/schema.sql"))
+            .execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         let shared = Mutex::new(shared);
         let own = reader(&shared).unwrap();
@@ -1435,7 +1435,7 @@ mod tests {
     /// the lists of the cache and the figures; `before` holds the override rows.
     fn database(world: &Value, before: &Value, now: u64) -> Mutex<Connection> {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(include_str!("../schema/schema.sql"))
+        c.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         let active = world["profile"].as_i64();
         let profiles: Vec<Value> = [1, 2]
@@ -1506,7 +1506,7 @@ mod tests {
     #[test]
     fn answers_and_rows_are_the_recorded_ones() {
         let data: Value =
-            serde_json::from_str(include_str!("../tests/cases/admin-content.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/cases/admin-content.json")).unwrap();
         let recorded_at = data["now"].as_u64().unwrap();
         let now = || recorded_at;
         let guides = Guides::default();

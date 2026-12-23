@@ -1,7 +1,7 @@
 // Writes rust/tests/cases/admin-settings.json: what Admin › Settings (src/routes/admin/settings.ts over
 // src/config/settings.ts), the set-up guide (setupGuide.ts) and Admin › Security (security.ts) answer and store
 // for every setting with good, bad, too large and empty values, from the environment, saved and by default.
-// rust/src/admin_settings.rs and admin_security.rs must do the same.
+// rust/crates/admin/src/admin_settings.rs and admin_security.rs must do the same.
 // With `--list` it writes rust/crates/base/src/setting_list.in instead: the settings themselves, from Node's DEFS. That was
 // done once; the list is Rust's now, and a new setting is added there (and in DEFS while Node lives).
 // Nothing leaves this process: the network is shut before anything of src/ is loaded. Invented values only; a
