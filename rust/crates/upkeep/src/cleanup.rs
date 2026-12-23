@@ -305,7 +305,8 @@ fn kept_images(folder: &Path) -> Vec<Image> {
 
 /// The images named by a hash, in folders by its first two digits.
 fn hashed_images(folder: &Path) -> Vec<Image> {
-    let kinds: [(&str, fn(&str) -> bool); 2] = [("relay", is_relay_name), ("local", is_local_name)];
+    type IsOurs = fn(&str) -> bool;
+    let kinds: [(&str, IsOurs); 2] = [("relay", is_relay_name), ("local", is_local_name)];
     let mut found = Vec::new();
     for (kind, is_ours) in kinds {
         let of_kind = folder.join(kind);
