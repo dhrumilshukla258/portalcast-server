@@ -1,7 +1,8 @@
-# Plan: the Rust server in crates
+# The Rust server in crates
 
-Steps 0 to 6 are written: the workspace, `base`, `net`, `media`, `accounts`, `titles`, and `catalog` with `discover` and `tv` (the second half of `titles`, and step 6, not compiled yet). Goal: a change compiles and tests only its own part. While all of it was one crate, every change
-compiled 108,000 lines, tests included. Not a goal: other behaviour, a faster server, a crate for others to use.
+The split is done: fifteen crates, and the program (`rust/src`, under 12,000 lines) that joins them. A change compiles and tests only its
+own part and what uses it: 45 to 48 s for one changed line (`accounts`, `titles`), 92 s before. While all of it was one crate, every
+change compiled 108,000 lines, tests included. Not a goal: other behaviour, a faster server, a crate for others to use.
 
 ## Before the split, measured (2026-12-22, kiln job 2146, warm target folder)
 
@@ -11,8 +12,8 @@ same machine the compile time followed the size of the code: about 0.3 s for eac
 
 ## The crates
 
-Sizes are the lines of the `.rs` files with their tests, counted 2026-12-22 (after step 6); the crates not made yet show what their modules hold today. Each uses only what stands in "uses" (and what that uses). `node scripts/rust-areas.mjs` reads the same
-dependencies; this split was checked against them, and what points the wrong way is listed under "What has to move".
+Sizes are the lines of the `.rs` files with their tests, counted 2026-12-22. Each uses only what stands in "uses" (and what that uses). `node scripts/rust-areas.mjs` reads the same
+dependencies; this split was checked against them; what pointed the wrong way is listed under "What has to move".
 
 | Crate (`rust/crates/…`) | Lines | Modules | Uses |
 |---|---|---|---|
@@ -53,7 +54,7 @@ program itself is found only by a build without tests (`rust-release`, `both`).
 | `strip_id` (catalog_groups), `of_other_profile` (season_merge) | base, when `provider` is made | `titles` does not use them |
 | `list_store`, `list_source` (without `ProviderLists`, now `provider_lists` in the program), `provider_door` | `net` (done) | `titles` reads the provider's lists through them, `provider` writes them |
 | the helpers of `enrich_fixups::tests` (`Stand`, `database`, `title`, `run`, `film`, `away`) | `titles::testing` (done) | tests of Admin and the channel logos in the program use them |
-| the replay of the library's pure cases (`library_names::tests::recorded`) | `titles::testing::recorded` (done) | `library_probe`, which stays in the program, replays them too |
+| the replay of the library's pure cases (`library_names::tests::recorded`) | `titles::testing::recorded` (done) | `library_probe` (crate `library`) replays them too |
 | `LocalPlay` (play_link) | `media::local_files` (done) | it makes the link |
 | `PortalCalls` (live_portal) | stays in media | its other user, title_open, is in the program |
 | help inside `catalog_route::tests`, `subtitles::tests`, `image_cache::tests` | `base::testing`, `net::testing`, `media::testing` (done) | other areas' tests use it |
@@ -98,9 +99,9 @@ Each step is one commit, moves files with `git mv`, changes no behaviour, and is
 2. **`net`** (done), with the small types above.
 3. **`media`** (done), then **`accounts`** (done).
 4. **`provider`**, once `list_*` and `guide_download` are merged and used.
-5. **`titles`** (written 2026-12-22, the second half not compiled yet).
-10. **`play`, `upkeep`** (written 2026-12-22, not compiled yet): `title_open`, `play_link`, `downloads`; the keeper, clean-up, storage steps, poster prefill. `launch` and `control` stay: `launch` prints the program's `VERSION`, `control` holds `TitleSide`, `Jobs` and `FiguresHere`.
-6. **`catalog`, `discover`, `tv`** (written 2026-12-22, not compiled yet): one step, three crates; every `pub(crate)` of `catalog` is `pub`, as
+5. **`titles`** (done 2026-12-22).
+10. **`play`, `upkeep`** (done 2026-12-22): `title_open`, `play_link`, `downloads`; the keeper, clean-up, storage steps, poster prefill. `launch` and `control` stay: `launch` prints the program's `VERSION`, `control` holds `TitleSide`, `Jobs` and `FiguresHere`.
+6. **`catalog`, `discover`, `tv`** (done 2026-12-22): one step, three crates; every `pub(crate)` of `catalog` is `pub`, as
    `discover`, `tv` and the program name them. `discover` and `tv` have none that leaves them. The files of `guide`, `sports*` and `channel_list` changed
    only in paths (`include_str!`, `front::log`, `Clock`, `allowed`), for another branch is working on them.
 
