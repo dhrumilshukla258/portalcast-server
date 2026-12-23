@@ -1,6 +1,6 @@
 // The online lists Home uses (TMDB trending, Netflix Top 10, TMDB country lists, on-air, the
 // default chart country) and the server's time zone offset, sent to the Rust front door as one
-// JSON (POST /home/online, rust/src/home_facts.rs Online) whenever any part changes, so Rust can
+// JSON (POST /home/online, rust/crates/discover/src/home_facts.rs Online) whenever any part changes, so Rust can
 // build Home rows from the same lists. It looks every second, with the answer stamp's timer, and
 // compares small stamps (the fetch times), never the 100 KB message.
 //

@@ -2,7 +2,7 @@
 
 The whole catalog packed in memory as typed arrays, so pages are answered without the database. Code: `src/content/catalog/`. Setting `catalogSnapshot` (group Catalog, default off, applies on restart).
 
-Who reads it. Node's own readers (the "All" view, Discover's cards, details, versions, cast, person titles, people search) use it while the setting is on; with the setting off they use the database and `catalogUnion`. Behind the Rust front door Rust reads the same file (`rust/src/catalog_file.rs` and the readers listed under "Where it stands" in `docs/rust-server-plan.md`), so Node only builds it and answers what Rust leaves to it. Discover's index and the Home facts are separate structures ([[skill-discover]], [[skill-home-rows]]).
+Who reads it. Node's own readers (the "All" view, Discover's cards, details, versions, cast, person titles, people search) use it while the setting is on; with the setting off they use the database and `catalogUnion`. Behind the Rust front door Rust reads the same file (`rust/crates/catalog/src/catalog_file.rs` and the readers listed under "Where it stands" in `docs/rust-server-plan.md`), so Node only builds it and answers what Rust leaves to it. Discover's index and the Home facts are separate structures ([[skill-discover]], [[skill-home-rows]]).
 
 ## Files
 

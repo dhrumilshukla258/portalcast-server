@@ -307,7 +307,7 @@ Then a role check: **admin only** (any method) are `/api/admin/`, `/api/v2/debug
 
 ## Search
 
-`/api/v2/movies` and `/api/v2/series` with `search=` use a ranked title index, not a substring scan. Rust answers the "All" lists with its own index over the catalog snapshot (`rust/src/catalog_search.rs`); Node's (`src/content/searchIndex.ts`) gives the same answers.
+`/api/v2/movies` and `/api/v2/series` with `search=` use a ranked title index, not a substring scan. Rust answers the "All" lists with its own index over the catalog snapshot (`rust/crates/catalog/src/catalog_search.rs`); Node's (`src/content/searchIndex.ts`) gives the same answers.
 
 - Normalised: case, accents, punctuation and `&`/`and` don't matter; adjacent words are also indexed joined, so "spiderman", "spider man" and "Spider-Man" all match.
 - Every query word must match the start of a title word, in any order.
@@ -315,7 +315,7 @@ Then a role check: **admin only** (any method) are `/api/admin/`, `/api/v2/debug
 - Ranked: exact title, starts-with, contains, whole-word, prefix, typo; a year in the query boosts matching titles; shorter titles first.
 - Overrides keep the ranked order and never append moved-in items.
 
-`GET /api/v2/search/people?q=&limit=` finds actors, directors, creators and writers by name (Rust: `rust/src/people_search.rs`; Node: `src/content/peopleSearch.ts`). Data layout, ranking and the People tab: [[skill-people-tab]].
+`GET /api/v2/search/people?q=&limit=` finds actors, directors, creators and writers by name (Rust: `rust/crates/discover/src/people_search.rs`; Node: `src/content/peopleSearch.ts`). Data layout, ranking and the People tab: [[skill-people-tab]].
 
 ## API Reference
 

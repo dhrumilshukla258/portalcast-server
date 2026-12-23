@@ -1,6 +1,7 @@
 //! What every part of the server stands on: no routes, no requests to others.
 
 pub mod access_log;
+pub mod alone_switch;
 pub mod backup;
 pub mod body;
 pub mod catalog_build_json;

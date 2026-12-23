@@ -5,7 +5,7 @@
 // details and signed image addresses, the title group's rating and details, upstream fields
 // dropped, title_key / clean_name) and, for movies, content/mediaInfo.ts withVideoInfo.
 // Each case: the items as the catalog list holds them, the settings and address used, and the
-// page's data as sent. rust/src/catalog_page.rs must give the same, or leave it to Node.
+// page's data as sent. rust/crates/catalog/src/catalog_page.rs must give the same, or leave it to Node.
 // Run: npx tsx rust/tests/cases/gen-catalog-page.ts
 import fs from "fs";
 import os from "os";

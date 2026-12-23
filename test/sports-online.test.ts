@@ -1,4 +1,4 @@
-// The leagues sent to the Rust front door (infra/sportsOnline.ts, rust/src/sports.rs Leagues).
+// The leagues sent to the Rust front door (infra/sportsOnline.ts, rust/crates/tv/src/sports.rs Leagues).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sportsMessage, sportsStamp, type SportsState } from "../src/infra/sportsOnline";

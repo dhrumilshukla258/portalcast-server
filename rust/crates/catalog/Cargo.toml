@@ -1,0 +1,33 @@
+# What the catalog is read from: its packed file, its lists and pages, cards, My Library, a title's details, progress (docs/rust-crates-plan.md).
+[package]
+name = "portalcast-catalog"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+doctest = false
+
+[features]
+# What tests share, also those of other crates; never in the shipped program.
+testing = ["portalcast-base/testing", "portalcast-net/testing"]
+
+[dependencies]
+portalcast-base = { path = "../base" }
+portalcast-net = { path = "../net" }
+hyper.workspace = true
+serde_json.workspace = true
+getrandom.workspace = true
+rusqlite.workspace = true
+url.workspace = true
+regex.workspace = true
+flate2.workspace = true
+sha1.workspace = true
+
+[dev-dependencies]
+portalcast-base = { path = "../base", features = ["testing"] }
+portalcast-net = { path = "../net", features = ["testing"] }
+
+[lints]
+workspace = true

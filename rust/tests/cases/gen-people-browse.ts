@@ -8,7 +8,7 @@
 // total, counts as JSON text, genderReady). Also the boosts as viewerCastBoost makes them from
 // content ids (peopleOfTitles + the 3x recent lift), and Math.log2 of weights as exact bit
 // patterns. The tables Rust reads (people, title_people, content_meta) are dumped.
-// rust/src/people_search.rs must give the same answers.
+// rust/crates/discover/src/people_search.rs must give the same answers.
 // Run: npx tsx rust/tests/cases/gen-people-browse.ts
 import fs from "fs";
 import os from "os";

@@ -1,6 +1,6 @@
 # Profiles & EPG
 
-Multi-profile support and EPG (Electronic Program Guide) handling. Where Rust keeps the provider's lists (`PORTALCAST_LISTS=rust`) it also changes the profiles (`rust/src/admin_profiles.rs`, below); else Node holds the profile CRUD, the provider session and the guide fetch. Rust answers the guide routes (`GET /api/v2/epg`, `/api/v2/epg/window`, `rust/src/guide.rs`) and leaves to Node what it cannot match (a Range request and the like). Source: `docs/rust-server-plan.md` "Where it stands".
+Multi-profile support and EPG (Electronic Program Guide) handling. Where Rust keeps the provider's lists (`PORTALCAST_LISTS=rust`) it also changes the profiles (`rust/src/admin_profiles.rs`, below); else Node holds the profile CRUD, the provider session and the guide fetch. Rust answers the guide routes (`GET /api/v2/epg`, `/api/v2/epg/window`, `rust/crates/tv/src/guide.rs`) and leaves to Node what it cannot match (a Range request and the like). Source: `docs/rust-server-plan.md` "Where it stands".
 
 Related: [[skill-stalker-provider]], [[skill-xtream-provider]], [[skill-database]]
 
@@ -81,7 +81,7 @@ EPG data for Stalker portals is fetched per-channel, compressed with gzip, and s
 
 ### Serving: snapshot + window
 
-The guide is stored gzipped in `EpgCache` and served as `GET /api/v2/epg` (the whole guide) and `GET /api/v2/epg/window?hours=6&ids=` (`hours` 1-24, default 6; what both clients use). Behind the front door Rust answers both from a packed copy of the newest stored guide (`rust/src/guide.rs`; rebuilt when the newest row's id or time changes). Windows are hour-aligned and carry a weak ETag (`If-None-Match` gives 304).
+The guide is stored gzipped in `EpgCache` and served as `GET /api/v2/epg` (the whole guide) and `GET /api/v2/epg/window?hours=6&ids=` (`hours` 1-24, default 6; what both clients use). Behind the front door Rust answers both from a packed copy of the newest stored guide (`rust/crates/tv/src/guide.rs`; rebuilt when the newest row's id or time changes). Windows are hour-aligned and carry a weak ETag (`If-None-Match` gives 304).
 
 Node's version (`src/content/epgServe.ts`, `getEpgSnapshot()`) gives the same answers and serves what Rust leaves to it. Behind the front door it builds a snapshot only on demand and drops it after `IDLE_DROP_MS` (5 min) idle; without the front door it builds one after each refresh and each hour and keeps it. A snapshot holds the gzipped whole body plus columns of the programmes that have not ended (start, stop, prefix-max stop, byte ranges), so a window is a binary search. Null when the stored guide is missing, or over 12 h old and all of it has ended: with the provider away, what is stored is served until its last programme ends, with its own time in `timestamp`. A guide over 12 h old is due all the same (`epgGuideStamp()`). `getEpgSnapshot()` / `epgGuideStamp()` are the read path for "is the guide stale?" checks (startup, `BackgroundJobService`); avoid `getEpgCache()` (a full parse) on request paths. `ETag` is in hapi's CORS exposed headers so the cross-origin Tizen build can revalidate.
 
@@ -149,7 +149,7 @@ The web UI uses `config_changed` to reload when the active profile changes. Othe
 - `src/models/EpgCache.ts` — EPG cache model
 - `src/content/epg.ts` — EPG fetch and cache logic
 - `src/content/epgServe.ts` — Node's serving snapshot, windows, ETags
-- `rust/src/guide.rs` — the same routes in Rust
+- `rust/crates/tv/src/guide.rs` — the same routes in Rust
 - `src/config/profileSlots.ts`, `src/providers/profileIds.ts` — id ranges
 - `src/infra/storage.ts` — `writeEpgCacheParts`
 - `src/services/SocketService.ts` — WebSocket event broadcasting

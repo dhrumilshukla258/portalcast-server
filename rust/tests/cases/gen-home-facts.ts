@@ -1,8 +1,8 @@
-// Writes rust/tests/cases/home-facts.json and rust/src/home_name_fold.in: what content/homeThemes.ts
+// Writes rust/tests/cases/home-facts.json and rust/crates/discover/src/home_name_fold.in: what content/homeThemes.ts
 // titleFacts (year, rating, votes, dates, TMDB ids), justAdded, newEpisodes, trendingRanks, nameKey
 // and byName give for a database of ~150 titles, and what content/home.ts charts() (the vote-based
 // trending chart) gives at two fixed dates, all from Node's real functions. The fold table is what
-// nameKey makes of every character beyond ASCII (see rust/src/home_facts.rs FOLD).
+// nameKey makes of every character beyond ASCII (see rust/crates/discover/src/home_facts.rs FOLD).
 // Run: npx tsx rust/tests/cases/gen-home-facts.ts
 import fs from "fs";
 import os from "os";
@@ -119,7 +119,7 @@ function writeFoldTable() {
     const r = String.fromCodePoint(cp).normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
     if (r === "" || /[\x00-\x7f]/.test(r)) lines.push(`(0x${cp.toString(16)}, "${esc(r)}"),`);
   }
-  fs.writeFileSync(path.join(here, "..", "..", "src", "home_name_fold.in"), `&[\n${lines.join("\n")}\n]\n`);
+  fs.writeFileSync(path.join(here, "..", "..", "crates", "discover", "src", "home_name_fold.in"), `&[\n${lines.join("\n")}\n]\n`);
   return lines.length;
 }
 

@@ -10,7 +10,7 @@ Note: this doc covers **manual admin overrides** (rename/hide/move/reorder). For
 
 ## What It Does
 
-All changes are stored in `GenreOverride` and `ContentOverride`. Overrides are applied at read time to every `/api/v2` browse response; the portal cache is never modified. Rust applies the same overrides when it answers the "All Movies" / "All Series" lists (`rust/src/catalog_all.rs`) and leaves to Node a shape it cannot read as Node does.
+All changes are stored in `GenreOverride` and `ContentOverride`. Overrides are applied at read time to every `/api/v2` browse response; the portal cache is never modified. Rust applies the same overrides when it answers the "All Movies" / "All Series" lists (`rust/crates/catalog/src/catalog_all.rs`) and leaves to Node a shape it cannot read as Node does.
 
 Category overrides belong to the active provider profile: `GenreOverride.genre_key` is `p{profileId}:{type}_{id}` (`genreKey()` in `src/content/overrides.ts`). A category can also be marked as holding `movie`, `series` or `both` (`GenreOverride.holds`).
 

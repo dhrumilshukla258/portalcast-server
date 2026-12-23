@@ -4,7 +4,7 @@ Movies and series from folders on the NAS (or from Jellyfin), scanned, matched t
 
 ## Who answers
 
-Node scans, matches and enriches (everything under "Files", "The scan", Jellyfin sync). Rust answers the viewer side: My Library in movie and series lists, searches, seasons and episodes (`rust/src/local_titles.rs`, `local_art.rs`), and the files, pictures and Jellyfin relays (`local_files.rs`, `local_images.rs`, `jellyfin_relay.rs`, `RUST_LEAVE=library`). What needs ffmpeg stays in Node: the browser-fallback HLS, ASS/SSA subtitles, a picture's first scaling. Rust opens only files its tables name, inside the library's own folders after links are followed. Change both sides together; see `docs/rust-server-plan.md`.
+Node scans, matches and enriches (everything under "Files", "The scan", Jellyfin sync). Rust answers the viewer side: My Library in movie and series lists, searches, seasons and episodes (`rust/crates/catalog/src/local_titles.rs`, `local_art.rs`), and the files, pictures and Jellyfin relays (`local_files.rs`, `local_images.rs`, `jellyfin_relay.rs`, `RUST_LEAVE=library`). What needs ffmpeg stays in Node: the browser-fallback HLS, ASS/SSA subtitles, a picture's first scaling. Rust opens only files its tables name, inside the library's own folders after links are followed. Change both sides together; see `docs/rust-server-plan.md`.
 
 Related: [[skill-settings]], [[skill-titles-and-tmdb]], [[skill-stream-tokens]], [[skill-discover]]
 

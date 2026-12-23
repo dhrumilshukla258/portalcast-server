@@ -13,34 +13,16 @@ mod admin_settings;
 mod admin_titles;
 mod admin_users;
 mod alone;
-mod answer_version;
-mod cards;
-mod catalog_all;
-mod catalog_category;
-mod catalog_changed;
-mod catalog_file;
-mod catalog_groups;
 mod catalog_keeper;
-mod catalog_page;
-mod catalog_route;
-mod catalog_search;
 mod catalog_triggers;
-mod channel_list;
 mod channel_logos;
 mod cleanup;
 mod control;
 mod custom_art;
-mod discover_index;
-mod discover_route;
 mod downloads;
-mod episode_info;
 mod failure_rows;
 mod front;
-mod guide;
 mod guide_download;
-mod home;
-mod home_facts;
-mod home_themes;
 mod jellyfin_sync;
 mod jobs;
 mod launch;
@@ -51,19 +33,13 @@ mod list_day;
 mod list_routes;
 mod list_side;
 mod list_warm;
-mod local_art;
-mod local_titles;
 mod multipart;
-mod online_lists;
 mod override_store;
-mod people_search;
-mod person;
 mod play_link;
 mod portal_figures;
 mod portal_health;
 mod poster_prefill;
 mod profile_secrets;
-mod progress;
 mod provider_brake;
 mod provider_counts;
 mod provider_downloads;
@@ -79,18 +55,10 @@ mod provider_values;
 mod provider_wire;
 mod provider_xmltv;
 mod provider_xtream;
-mod season_merge;
-mod similar;
 mod small_routes;
-mod sports;
-mod sports_fetch;
-mod sports_leagues;
-mod sports_match;
-mod sports_skip;
 mod start_up;
 mod storage_steps;
 mod stream_failures;
-mod title_details;
 mod title_open;
 mod title_side;
 mod title_words;
@@ -106,6 +74,11 @@ use portalcast_base::{
     private_address, provider_ids, provider_json, schema, sealed_cmd, secret, setting_list,
     settings, sniff_image, time, title_clean, web_app,
 };
+use portalcast_catalog::{
+    answer_version, catalog_all, catalog_changed, catalog_groups, catalog_page, catalog_route,
+    episode_info, local_art, season_merge, title_details,
+};
+use portalcast_discover::{discover_route, home_facts, online_lists};
 use portalcast_media::{
     image_cache, image_relay, jellyfin_relay, live, live_portal, local_files, local_hls,
     local_images, media_probe, subtitle_accounts, subtitle_choices, subtitle_search, subtitles,
@@ -119,6 +92,7 @@ use portalcast_titles::{
     library_names, library_nfo, match_fix, match_rules, people_jobs, title_people, title_store,
     tmdb_meta,
 };
+use portalcast_tv::{channel_list, guide, sports, sports_fetch, sports_leagues, sports_skip};
 
 fn main() -> std::process::ExitCode {
     // Node starts this program again for one catalog build (catalog/buildProcess.ts).

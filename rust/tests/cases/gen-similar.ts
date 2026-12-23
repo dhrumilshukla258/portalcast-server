@@ -1,7 +1,7 @@
 // Writes rust/tests/cases/similar.json: "More like this" from Node's own function
 // (src/content/home.ts similarTitles) on a temp database read without the catalog snapshot.
 // Also records Discover's index as Node built it (ids, types, languages, genre postings in
-// their order), which rust/src/similar.rs's tests rebuild in memory.
+// their order), which rust/crates/discover/src/similar.rs's tests rebuild in memory.
 // Run: npx tsx rust/tests/cases/gen-similar.ts
 import fs from "fs";
 import os from "os";

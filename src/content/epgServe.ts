@@ -80,7 +80,7 @@ const snapshots = new Map<string, Snapshot>();
 const building = new Map<string, Promise<Snapshot | null>>();
 let hourTimer: NodeJS.Timeout | null = null;
 
-// Behind the Rust front door (rust/src/guide.rs) the apps' guide requests are answered there, and
+// Behind the Rust front door (rust/crates/tv/src/guide.rs) the apps' guide requests are answered there, and
 // Rust holds the columns. Node then holds a snapshot only while something in Node asks for it (a
 // request Rust left to Node, the Sports fallback, a refresh's refused channels), never builds one
 // ahead of time, and drops it after IDLE_DROP_MS without a use. Without the front door nothing
@@ -308,7 +308,7 @@ async function buildSnapshot(profileId: number | undefined, profileKey: string, 
 
 /**
  * The snapshot for the active profile's current stored guide, or null when there is none, or it is older
- * than 12 h and all of it has ended (rust/src/guide.rs `current`). Cost per call: two small indexed queries; a rebuild happens only when the
+ * than 12 h and all of it has ended (rust/crates/tv/src/guide.rs `current`). Cost per call: two small indexed queries; a rebuild happens only when the
  * stored guide changed (once per EPG refresh), shared by concurrent callers.
  */
 export async function getEpgSnapshot(): Promise<Snapshot | null> {

@@ -111,7 +111,7 @@ export const channelRoutes: ServerRoute[] = [
         const { all } = request.query as { all?: string };
         // Read each time, as the Movies and Series lists are: readGenres and the overrides are
         // memos cleared by every write, so an admin's rename shows at once (the Rust front door
-        // answers this route from the tables too, rust/src/catalog_groups.rs).
+        // answers this route from the tables too, rust/crates/catalog/src/catalog_groups.rs).
         const groups = await readGenres("channel", profileId);
 
         if (groups.length === 0) {

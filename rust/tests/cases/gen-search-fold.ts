@@ -1,6 +1,6 @@
 // Writes rust/crates/base/src/search_fold.in and rust/tests/cases/search-fold.json: what searchIndex.ts
 // normalizeText makes of each character beyond ASCII (accents off, full-width forms, ligatures),
-// and of whole names, so rust/src/catalog_search.rs normalize() gives the same.
+// and of whole names, so rust/crates/catalog/src/catalog_search.rs normalize() gives the same.
 // The table holds a character's own part of the result, before runs of spaces are joined; one that
 // only breaks a word (" ") is left out. A test of random strings covers what neighbours could do.
 // Run: npx tsx rust/tests/cases/gen-search-fold.ts

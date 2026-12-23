@@ -1,0 +1,37 @@
+# Live TV: the guide, the channel list, Sports (docs/rust-crates-plan.md).
+[package]
+name = "portalcast-tv"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+doctest = false
+
+[features]
+# What tests share, also those of other crates; never in the shipped program.
+testing = ["portalcast-base/testing", "portalcast-net/testing", "portalcast-catalog/testing"]
+
+[dependencies]
+portalcast-base = { path = "../base" }
+portalcast-net = { path = "../net" }
+portalcast-catalog = { path = "../catalog" }
+tokio.workspace = true
+hyper.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+url.workspace = true
+regex.workspace = true
+flate2.workspace = true
+sha1.workspace = true
+
+[dev-dependencies]
+portalcast-base = { path = "../base", features = ["testing"] }
+portalcast-net = { path = "../net", features = ["testing"] }
+portalcast-catalog = { path = "../catalog", features = ["testing"] }
+
+[lints]
+workspace = true

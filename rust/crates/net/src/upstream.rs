@@ -170,6 +170,15 @@ impl Facts {
     }
 }
 
+/// The time of day in ms that an area reads, in tests a made one.
+pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+/// Whether this process fetches the online lists (Home, Sports): not when `RUST_LEAVE` names the area (`left`), and not
+/// where Node reaches the internet through a proxy or with its own certificates, which this does not follow.
+pub fn allowed(left: bool) -> bool {
+    !left && environment_is_direct()
+}
+
 /// Whether this process's environment lets Node connect directly, with its usual certificates.
 pub fn environment_is_direct() -> bool {
     direct_in(|name| std::env::var(name).ok())

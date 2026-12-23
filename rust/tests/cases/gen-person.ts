@@ -4,7 +4,7 @@
 // exported: its expressions are repeated here). fetchPerson is a stub: a case that makes Node ask
 // TMDB must say so (`fetches`), and Rust leaves it to Node. The "collation" part records
 // String.prototype.localeCompare for printable ASCII (the order of single characters and the sign
-// of random pairs), from which rust/src/person.rs derives its comparison.
+// of random pairs), from which rust/crates/discover/src/person.rs derives its comparison.
 // Run: npx tsx rust/tests/cases/gen-person.ts
 import fs from "fs";
 import os from "os";

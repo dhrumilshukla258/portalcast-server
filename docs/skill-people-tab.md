@@ -1,7 +1,7 @@
 # Cast tab and people's gender
 
 The People tab in both apps: browse cast and crew with photos, filter by role, open a
-person's page (their playable titles). Rust answers these routes (`rust/src/people_search.rs`, `person.rs`); Node's (`src/routes/discover/index.ts`, `content/peopleSearch.ts`) stay for the ways back and give the same answers.
+person's page (their playable titles). Rust answers these routes (`rust/crates/discover/src/people_search.rs`, `person.rs`); Node's (`src/routes/discover/index.ts`, `content/peopleSearch.ts`) stay for the ways back and give the same answers.
 
 ## `GET /api/v2/people?role=&page=`
 

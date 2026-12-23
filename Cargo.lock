@@ -548,9 +548,12 @@ dependencies = [
  "hyper-util",
  "portalcast-accounts",
  "portalcast-base",
+ "portalcast-catalog",
+ "portalcast-discover",
  "portalcast-media",
  "portalcast-net",
  "portalcast-titles",
+ "portalcast-tv",
  "regex",
  "ring",
  "rusqlite",
@@ -607,6 +610,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "portalcast-catalog"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "getrandom 0.4.3",
+ "hyper",
+ "portalcast-base",
+ "portalcast-net",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "sha1",
+ "url",
+]
+
+[[package]]
+name = "portalcast-discover"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "http-body-util",
+ "hyper",
+ "portalcast-base",
+ "portalcast-catalog",
+ "portalcast-net",
+ "rusqlite",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "portalcast-media"
 version = "0.1.0"
 dependencies = [
@@ -659,6 +693,25 @@ dependencies = [
  "http-body-util",
  "hyper",
  "portalcast-base",
+ "portalcast-net",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "sha1",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "portalcast-tv"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "http-body-util",
+ "hyper",
+ "portalcast-base",
+ "portalcast-catalog",
  "portalcast-net",
  "regex",
  "rusqlite",

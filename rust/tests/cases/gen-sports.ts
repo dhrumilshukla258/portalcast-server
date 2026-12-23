@@ -1,4 +1,4 @@
-// Writes rust/src/sports_fold.in (what this Node's engine does for each character: NFKD without
+// Writes rust/crates/tv/src/sports_fold.in (what this Node's engine does for each character: NFKD without
 // marks, lowercase, letters and numbers, cased and case-ignorable, checked against sports.ts `norm`
 // itself) and rust/tests/cases/sports.json: the matcher inputs and outputs of content/sports.ts
 // (norm, needlesOf, liveName, programmeMatches, guideGamesFrom, sportOf, leagueName,
@@ -69,7 +69,7 @@ function foldTables() {
     `// DROPPED: NFKD leaves nothing of it once marks are removed. DECOMPOSED: what it becomes. LOWERED: its lowercase\n` +
     `// (the sigma is handled by the code). WORD: a letter or a number. CASED and CASE_IGNORABLE: for the final sigma.\n` +
     ranges("DROPPED", dropped) + pairs("DECOMPOSED", decomposed) + pairs("LOWERED", lowered) + ranges("WORD", word) + ranges("CASED", cased) + ranges("CASE_IGNORABLE", ignorable);
-  fs.writeFileSync(path.join(here, "..", "..", "src", "sports_fold.in"), text);
+  fs.writeFileSync(path.join(here, "..", "..", "crates", "tv", "src", "sports_fold.in"), text);
   return { dropped, decomposed, lowered, word, cased, ignorable };
 }
 

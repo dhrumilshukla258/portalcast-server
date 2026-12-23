@@ -1,6 +1,6 @@
 # Plan: the Rust server in crates
 
-Steps 0 to 5 are written: the workspace, `base`, `net`, `media`, `accounts` and `titles` (the second half of `titles` not compiled yet). Goal: a change compiles and tests only its own part. While all of it was one crate, every change
+Steps 0 to 6 are written: the workspace, `base`, `net`, `media`, `accounts`, `titles`, and `catalog` with `discover` and `tv` (the second half of `titles`, and step 6, not compiled yet). Goal: a change compiles and tests only its own part. While all of it was one crate, every change
 compiled 108,000 lines, tests included. Not a goal: other behaviour, a faster server, a crate for others to use.
 
 ## Before the split, measured (2026-12-22, kiln job 2146, warm target folder)
@@ -11,22 +11,24 @@ same machine the compile time followed the size of the code: about 0.3 s for eac
 
 ## The crates
 
-Sizes are the lines of the `.rs` files with their tests, counted 2026-12-22 (after step 5); the crates not made yet show what their modules hold today. Each uses only what stands in "uses" (and what that uses). `node scripts/rust-areas.mjs` reads the same
+Sizes are the lines of the `.rs` files with their tests, counted 2026-12-22 (after step 6); the crates not made yet show what their modules hold today. Each uses only what stands in "uses" (and what that uses). `node scripts/rust-areas.mjs` reads the same
 dependencies; this split was checked against them, and what points the wrong way is listed under "What has to move".
 
 | Crate (`rust/crates/…`) | Lines | Modules | Uses |
 |---|---|---|---|
-| `base` | 10,956 | time, kind, search_fold, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, language_names, js_number, query, log, setting_list, title_clean | – |
+| `base` | 10,956 | alone_switch, time, kind, search_fold, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, language_names, js_number, query, log, setting_list, title_clean | – |
 | `net` | 13,726 | http_out, list_store, list_source, provider_door, upstream, tmdb_http, api, hapi_bytes, outcome, small_facts, home_version, watching, security, route_gate, engine_polling, stream_tokens, stream_events, stream_playlist, stream_relay, viewer | base |
 | `accounts` | 9,765 | auth, account, accounts_write, mail, google, jellyfin, sign_in_page, viewer_writes, media_info, live_connection | net |
 | `titles` | 23,520 | match_rules, imdb_match, imdb_build, tmdb_meta, title_people, catalog_build, catalog_build_store, library_names, library_nfo, enrich_run, enrich_sources, enrich_fixups, title_store, match_fix, people_jobs | base, net (with `list_store`, `list_source`, `provider_door`) |
-| `catalog` | 28,504 | the other catalog_*, answer_version, cards, local_art, local_titles, episode_info, season_merge, title_details, person, people_search, similar, progress, discover_*, home, home_facts, home_themes, guide, sports*, online_lists, channel_list | titles, net |
+| `catalog` | 10,442 | catalog_all, catalog_category, catalog_changed, catalog_file, catalog_groups, catalog_page, catalog_route, catalog_search, answer_version, cards, local_art, local_titles, episode_info, season_merge, title_details, progress | base, net |
+| `discover` | 9,571 | discover_index, discover_route, person, people_search, similar, home, home_facts, home_themes, online_lists | catalog, base, net |
+| `tv` | 6,444 | guide, channel_list, sports, sports_fetch, sports_leagues, sports_match, sports_skip | catalog, base, net |
 | `provider` | 21,970 | the other provider_*, list_* (not list_store, list_source), provider_lists, guide_download | net |
 | `media` | 19,286 | image_*, local_files, local_images, jellyfin_relay, media_probe, subtitle*, live, live_portal, live_channel, live_segments | net |
 | `portalcast` (the program, `rust/src`) | 35,600 | front, control, jobs, cleanup, poster_prefill, title_open, play_link, small_routes, admin_*, start_up, storage_steps, stream_failures, title_side, channel_logos, custom_art, library_scan, library_probe, jellyfin_sync, what joins two crates | all |
 
-`accounts`, `titles`, `provider` and `media` do not know each other. What joins two of them stays in the program: `library_scan`, `library_probe` and `jellyfin_sync` (they use `media`: `jellyfin_relay`, `media_probe`, `local_images`, `subtitle_choices`; and `cleanup`, `local_art`), `title_side`, `channel_logos` (use `admin_*`, `list_side`, `catalog_keeper`) and `custom_art` (uses `admin`, `catalog_page`, `local_art`). `catalog` is
-the largest; Home, guide and sports can leave it later if its numbers ask for it.
+`accounts`, `titles`, `provider` and `media` do not know each other. What joins two of them stays in the program: `library_scan`, `library_probe` and `jellyfin_sync` (they use `media`: `jellyfin_relay`, `media_probe`, `local_images`, `subtitle_choices`; and `cleanup`, `local_art`), `title_side`, `channel_logos` (use `admin_*`, `list_side`, `catalog_keeper`) and `custom_art` (uses `admin`, `catalog_page`, `local_art`). `catalog_keeper` and `catalog_triggers` (2,061 lines) stay in the program: the keeper uses `front` and the program's own jobs. The old
+`catalog` (28,504 lines) was the largest part; it is now three crates beside each other: `discover` and `tv` use `catalog`, not each other.
 
 What tests of several areas share, and where `rust/tests/cases` lies, is `portalcast_base::testing`; stand-ins for providers and sites are `portalcast_net::testing`. They exist only with the
 feature `testing`, which each crate asks for in its `[dev-dependencies]`. Test-only functions that other crates' tests need are
@@ -52,6 +54,12 @@ program itself is found only by a build without tests (`rust-release`, `both`).
 | `PortalCalls` (live_portal) | stays in media | its other user, title_open, is in the program |
 | help inside `catalog_route::tests`, `subtitles::tests`, `image_cache::tests` | `base::testing`, `net::testing`, `media::testing` (done) | other areas' tests use it |
 | what the replay of local_files read with play_link | a test of play_link that compares the two readings (done) | it joined two crates |
+| `alone::is_on` (the one switch `PORTALCAST_ALONE` that `catalog_route` reads; `alone` passes it on) | `base::alone_switch` (done) | the catalog must not use the program's `alone` |
+| `Clock` and `allowed` (online_lists; `online_lists` passes them on) | `net::upstream` (done) | `sports_fetch` (tv) used them, and tv must not use discover |
+| `crate::front::log` in `guide`, `online_lists`, `sports_fetch` | `crate::log::log` (done) | the one place the front door was named; it is the same function |
+| `use crate::auth::{Outcome, reply}` in catalog and discover files | `crate::outcome::{Outcome, reply}` (done) | `auth` is `accounts`; `auth` only passed them on |
+| the replay of Home, Discover and the catalog's routes together (`local_titles::tests::Recorded`, 2 tests) | `discover/src/local_titles_tests.rs` (done) | it joins `catalog_route` and `discover_route`: the one place a catalog test used Discover |
+| `catalog_route::tests::{fill, difference, install}` | a `pub mod tests` of `catalog_route` behind `testing` (done; the real tests are `mod checks`) | 20 modules of the program, discover and tv name the path |
 
 ## What a change costs afterwards
 
@@ -64,11 +72,13 @@ above, plus 3 s to link; tests by their share; 1 s layout and 13 s end-to-end te
 | program | 11,000 | 6 s | 2 s | 25 s |
 | accounts | 20,000 | 9 s | 4 s | 30 s |
 | media or provider | 27,000 to 29,000 | 12 s | 5 s | 35 s |
-| catalog | 37,000 | 14 s | 7 s | 40 s |
+| catalog | 31,000 (10,400 + 9,600 + 11,000) | 12 s | 6 s | 38 s |
+| discover | 20,600 | 8 s | 4 s | 30 s |
+| tv | 17,400 | 7 s | 3 s | 28 s |
 | titles | 49,000 | 18 s | 9 s | 45 s |
 | net or base | 102,000 to 110,000, of them 58,000 to 66,000 one after the other | 20 to 33 s | 11 to 19 s | 50 to 75 s |
 
-Checked against the 135 commits since 2026-12-15: the median commit would compile 37,000 lines, a quarter at most 29,000. 55
+Checked against the 135 commits since 2026-12-15 (before step 6): the median commit would compile 37,000 lines, a quarter at most 29,000. 55
 of them (41 %) touched `base` or `net` and would gain little. So a type or helper goes down there only when two crates need
 it, and what still changes often stays above.
 
@@ -84,7 +94,10 @@ Each step is one commit, moves files with `git mv`, changes no behaviour, and is
 2. **`net`** (done), with the small types above.
 3. **`media`** (done), then **`accounts`** (done).
 4. **`provider`**, once `list_*` and `guide_download` are merged and used.
-5. **`titles`** (written 2026-12-22, the second half not compiled yet), then **`catalog`** after the catalog keeper.
+5. **`titles`** (written 2026-12-22, the second half not compiled yet).
+6. **`catalog`, `discover`, `tv`** (written 2026-12-22, not compiled yet): one step, three crates; every `pub(crate)` of `catalog` is `pub`, as
+   `discover`, `tv` and the program name them. `discover` and `tv` have none that leaves them. The files of `guide`, `sports*` and `channel_list` changed
+   only in paths (`include_str!`, `front::log`, `Clock`, `allowed`), for another branch is working on them.
 
 Measure after step 1 and after step 3. Stop there if a change in `media` does not come under 45 s.
 

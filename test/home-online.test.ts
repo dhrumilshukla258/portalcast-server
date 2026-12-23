@@ -1,4 +1,4 @@
-// The online lists sent to the Rust front door (infra/homeOnline.ts, rust/src/home_facts.rs Online).
+// The online lists sent to the Rust front door (infra/homeOnline.ts, rust/crates/discover/src/home_facts.rs Online).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRefresher, currentHomeOnline, homeOnlineStamp, wireChart, type RefreshSource } from "../src/infra/homeOnline";
