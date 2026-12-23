@@ -173,7 +173,15 @@ export function forgetLists(keys: string[]): void {
   }
 }
 
-/** A category from the front door, which refreshes one that is older than a day by itself. */
+/** The front door looks for what is new in a list that is older than a day; the list itself, which can be 25 MB, is
+ *  read here already. The next read is from the table, where its new time is. */
+function refreshInRust(series: boolean, categoryId: string): void {
+  const key = `${series ? "series_list_" : "vod_streams_"}${categoryId}`;
+  memDelete(key);
+  askLists("refresh", { series, id: categoryId }).catch((e: any) => logger.warn(`[XtreamCache] ${key} is not refreshed: ${e?.message ?? e}`));
+}
+
+/** A category nobody has opened yet, from the front door. */
 async function categoryFromRust(series: boolean, categoryId: string): Promise<any[]> {
   const list = await askLists("category", { series, id: categoryId });
   forgetLists([`${series ? "series_list_" : "vod_streams_"}${categoryId}`]);
@@ -528,7 +536,11 @@ async function getOrRefreshVodStreamsInner(categoryId: string): Promise<any[]> {
   const { value: cached, isStale } = await xtreamCache.getWithStaleness<any[]>(cacheKey);
 
   if (cached && !isStale) return cached;
-  if (listsByRust()) return categoryFromRust(false, categoryId);
+  if (listsByRust()) {
+    if (!cached) return categoryFromRust(false, categoryId);
+    refreshInRust(false, categoryId);
+    return cached;
+  }
 
   if (cached) {
     refreshVodStreamsInBackground(categoryId, cached);
@@ -597,7 +609,11 @@ async function getOrRefreshSeriesListInner(categoryId: string): Promise<any[]> {
   const isNativeSeries = await isNativeSeriesSource();
 
   if (cached && !isStale) return cached;
-  if (listsByRust()) return categoryFromRust(true, categoryId);
+  if (listsByRust()) {
+    if (!cached) return categoryFromRust(true, categoryId);
+    refreshInRust(true, categoryId);
+    return cached;
+  }
 
   if (cached) {
     refreshSeriesListInBackground(categoryId, cached, isNativeSeries);

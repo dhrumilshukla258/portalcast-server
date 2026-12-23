@@ -11,9 +11,9 @@
 //!   removes that one. Here different titles count. (It follows that nothing can be gone while the provider
 //!   has more than the list: as many new ones as the difference come first. So that way only adds.)
 //! - A total that is no number, or below one, compares nothing (Node: removes what page 1 does not show).
-//! - A list that would lose more than a tenth of its titles, and more than 20, loses them only when a second scan
-//!   says so again, 20 hours to 3 days later, with about as many titles: a provider that is being repaired gives
-//!   short lists that look whole. The day's sweep looks at such a list again, beside its own few; any scan
+//! - A list that would lose more than a tenth of its titles, and more than 20, or more than 200 of however many,
+//!   loses them only when a second scan says so again, 20 hours to 3 days later, with about as many titles: a
+//!   provider that is being repaired gives short lists that look whole. The day's sweep looks at such a list again, beside its own few; any scan
 //!   in between that says otherwise, or proves nothing, ends the doubt.
 //! - A title that a list holds twice counts once: else it hides one that was missed.
 //! - A title whose removal failed elsewhere stays in the list until the next turn.
@@ -50,6 +50,8 @@ const CURSOR: &str = "content_sweep_cursor";
 const DOUBTS: &str = "content_sweep_doubts";
 /// So many may go at once.
 const FEW: usize = 20;
+/// More are doubted, however small a part of the list they are.
+const MANY: usize = 200;
 const HOUR_MS: u64 = 60 * 60 * 1000;
 const DOUBTED_FOR_MS: u64 = 20 * HOUR_MS;
 const DOUBT_ENDS_MS: u64 = 72 * HOUR_MS;
@@ -342,7 +344,7 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
             ..Removed::default()
         };
         let count = missing.films.len() + missing.shows.len();
-        let is_much = count > FEW && count * 10 > local;
+        let is_much = count > MANY || (count > FEW && count * 10 > local);
         let key = self.kind.key(&self.genre.id);
         let now = self.x.pace.now_ms();
         let of = [self.genre.clone()];

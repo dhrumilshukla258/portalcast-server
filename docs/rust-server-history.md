@@ -1252,3 +1252,24 @@ Also checked, no fault: a person's page, the people search and the People tab fo
 all logged by triggers, and `latest_change` against the snapshot's version keeps an answer made before a person changed from being kept for a year;
 extras of another snapshot are left to Node); the version moves a look (a few seconds) after a write, as in Node. Web app types (portalcast-webui):
 `Config`, the download link and the subtitle probe/search types now state what the server answers.
+
+## The hand-over of the lists, gone through once more (2026-12-23)
+
+2026-12-23: Every write and delete of `PORTALCAST_LISTS=rust` was read beside Node's, and measured on a database copy of 2026-12-04 (61 categories,
+135,642 titles, 31,744 series, 2,072 channels with a guide). No sequence was found in which Rust takes out what Node would keep. Changed:
+- A list older than a day that Node had was asked for again and came over the control socket whole (the largest has 24.8 million characters), for
+  every page a viewer opened while the provider was away. Node serves its own now, and the front door only looks for what is new (`/lists/refresh`).
+- Which series have no episodes stored was looked up with a database connection for each: 5,000 took 11.6 s that way and 0.12 s on one
+  connection (Node's SQLite on a Windows PC; not measured in Rust). Now one for each category; just before a series is read it is looked up again.
+- More than 200 titles of a list are doubted however long it is: a tenth of the largest is 3,266 titles, which a short answer that looks whole took at once.
+
+Left as it is: the two programs' lines of heavy work do not know each other, so one of each can run at once. A category whose stored list has a title
+twice (6 lists here) is read to its end at its turn, until the title that was missed is found; Node takes it for complete.
+
+The rehearsal (`rust/tests/both/lists.test.mjs`) had Admin's pages in Rust only. New: the three days and both changes of a profile with them in Node; half
+an answer, a wrong one or none, with lists that ran out; a portal's 429 and one question at a time; a title that goes, by the comparison or by an open,
+and comes back with its row, progress and My List; and Node taking the lists back when all have run out, with one page asked per category.
+
+Tests: `a list older than a day is given as it is here` (test/lists-from-rust.test.ts), `nodes_questions`, `a_series_opened_meanwhile_is_not_read_again` (it
+guards the new look-up; the time itself has no test), `much_of_a_list_goes_only_when_it_is_said_twice`. Type-checked (Node) and formatted (Rust) only; not
+compiled or run when this was written.

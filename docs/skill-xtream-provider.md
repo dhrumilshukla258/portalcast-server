@@ -21,6 +21,9 @@ Related: [[skill-stalker-provider]], [[skill-content-lifecycle]], [[skill-conten
 | `/api/v2/refresh-*` | Node | `rust/crates/lists/src/list_routes.rs` |
 | Admin's runs by hand, a category nobody opened yet, a watched series, a hidden title, an edited profile | directly | Node asks Rust (`askLists`, `src/content/listsFromRust.ts`) |
 
+- **What else moves with it.** With `PORTALCAST_PROVIDER` and `PORTALCAST_M3U` both on, whatever the provider's kind, Broken streams is Rust's (`RUST_LEAVE=failures` leaves it); with the lists, Admin › IPTV with the profiles and title words is too (`RUST_LEAVE=profiles`). The start's line `admin_answered_here` names them.
+- A list older than a day that Node has is served from there; Rust is only asked to look for what is new (`/lists/refresh`).
+- A list that would lose more than 200 titles, or more than 20 and a tenth, loses them only when a scan 20 hours to 3 days later says so again (`list_catchup.rs`).
 - **Never both.** Every writer in Node calls `refuseListWrite`, which throws and logs while Rust has them (`test/ownership.test.ts`).
 - Node's copies in memory are dropped when Rust says what it wrote (`/__front/lists-changed`), before Rust asks for anything that reads them.
 - What Rust does otherwise than the code below, on purpose, stands at the top of each `list_*.rs`.

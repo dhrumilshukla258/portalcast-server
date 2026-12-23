@@ -163,6 +163,11 @@ async fn much_of_a_list_goes_only_when_it_is_said_twice() {
     assert_eq!(left(&a_long_list(100), 0, 79).await, 100);
     assert_eq!(left(&a_long_list(300), 0, 270).await, 270);
     assert_eq!(left(&a_long_list(300), 0, 269).await, 300);
+    // Many do not, however long the list.
+    assert_eq!(left(&a_long_list(4000), 0, 3800).await, 3800);
+    let world = a_long_list(4000);
+    assert_eq!(left(&world, 0, 3799).await, 4000);
+    assert_eq!(left(&world, 24, 3799).await, 3799);
 }
 
 /// Two outages with something else between them, or far apart, or not alike, are no confirmation.
