@@ -14,8 +14,8 @@
 //! - **An answer is made in a task of its own**: whoever asked may hang up, and what was stored is followed by
 //!   what has to follow all the same.
 //! - **A saved setting counts before the answer goes out**, here and in Node (`/__front/setting-saved`), and so does a
-//!   changed name or place (`/__front/overrides-changed`). If Node does not answer it is told once more half a minute
-//!   later; if that fails too, the row is there and it reads it at its next start.
+//!   changed name or place (`/__front/overrides-changed`). If Node does not answer it is told until
+//!   it does (node_news.rs).
 //! - **Figures, while Node lives**: its own requests and streams are counted here too (`POST /figures/noted`), and it
 //!   asks here whether the portal is there (`GET /figures/health`), so that one side alone probes it
 //!   (src/services/figuresFromRust.ts).
@@ -25,7 +25,7 @@ use crate::admin_content;
 use crate::admin_overview::{self, CatalogFacts, CountsCache, Failed, Outside};
 use crate::admin_profiles;
 use crate::admin_settings::{
-    self, Asked, Fixed, Later, NodeJobs, body_of, every_job, jobs_here, json_in, tell,
+    self, Asked, Fixed, Later, NodeJobs, body_of, every_job, jobs_here, json_in,
 };
 use crate::admin_users;
 use crate::api::Stamps;
@@ -38,6 +38,7 @@ use crate::jobs::Jobs;
 use crate::list_side::Lists;
 use crate::live_connection::LiveConnection;
 use crate::log::{self, Level};
+use crate::node_news::NodeNews;
 use crate::notices::NoticesHere;
 use crate::password::ITERATIONS;
 use crate::portal_figures::Figures;
@@ -49,6 +50,7 @@ use crate::secret::{Secret, Source};
 use crate::security::Security;
 use crate::settings::Settings;
 use crate::stream_failures;
+use crate::stream_tokens::StreamTokens;
 use crate::time::now_ms;
 use crate::title_side::TitleSide;
 use crate::upstream::Upstream;
@@ -79,6 +81,9 @@ pub struct Given {
     pub settings_changed: Arc<Notify>,
     pub built_in_key: Arc<OnceLock<String>>,
     pub node: Call,
+    pub news: Arc<NodeNews>,
+    /// The links streams are played through.
+    pub tokens: Arc<StreamTokens>,
     pub figures: Option<Arc<FiguresHere>>,
     pub overrides: Arc<Overrides>,
     pub guides: Arc<Guides>,
@@ -414,6 +419,20 @@ impl Desk {
                     tokio::spawn(async move { live.recheck().await });
                 }
             }
+            After::StreamsEnd(viewers) => {
+                let at = now_ms();
+                let (links, open) = given.tokens.end_viewer(&viewers, at);
+                crate::front::log(
+                    json!({ "event": "viewer_streams_ended", "links": links, "open": open }),
+                );
+                let message = json!({ "viewers": viewers, "at": at });
+                given
+                    .news
+                    .tell("/__front/viewer-ended", message, NODE_KNOWS)
+                    .await;
+                // What Node had made by then and only just handed over.
+                given.tokens.end_viewer(&viewers, at);
+            }
             After::HistoryGone {
                 user,
                 profiles,
@@ -479,9 +498,11 @@ impl Desk {
         }
         // What waits for a changed setting (an IMDb index to build).
         given.settings_changed.notify_one();
-        let lost = ["setting_not_passed_on", "setting_lost_on_node"];
-        let (path, limit) = ("/__front/setting-saved", Duration::from_secs(5));
-        tell(&given.node, path, json!({ "key": name }), limit, lost).await;
+        let message = json!({ "key": name });
+        given
+            .news
+            .tell("/__front/setting-saved", message, NODE_KNOWS)
+            .await;
     }
 }
 

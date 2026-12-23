@@ -187,13 +187,15 @@ function notify(key: string) {
 }
 
 /**
- * Reads every saved setting into memory: once after the database is ready. `only`: one key again,
- * after the front door saved or reset it.
+ * Reads every saved setting into memory: once after the database is ready. `only`: these again, after the front door
+ * saved or reset them. They change together: nothing runs between the first and the last, so nobody sees a new secret
+ * with the old address.
  */
-export async function loadSettings(only?: string): Promise<void> {
-  const rows = (await SystemConfig.findAll({ where: { key: only ? ROW_PREFIX + only : { [Op.like]: `${ROW_PREFIX}%` } }, raw: true })) as any[];
+export async function loadSettings(...only: string[]): Promise<void> {
+  const some = only.length > 0;
+  const rows = (await SystemConfig.findAll({ where: { key: some ? only.map((key) => ROW_PREFIX + key) : { [Op.like]: `${ROW_PREFIX}%` } }, raw: true })) as any[];
   // Reset there: nothing of it is left to find.
-  if (only) saved.delete(only);
+  for (const key of only) saved.delete(key);
   for (const row of rows) {
     const key = String(row.key).slice(ROW_PREFIX.length);
     const def = BY_KEY.get(key);
@@ -208,8 +210,8 @@ export async function loadSettings(only?: string): Promise<void> {
     const parsed = parse(def, value?.v);
     if (parsed !== undefined) saved.set(key, parsed);
   }
-  for (const key of only ? [only] : saved.keys()) notify(key);
-  if (only) return;
+  for (const key of some ? only : saved.keys()) notify(key);
+  if (some) return;
   logger.info(`[settings] ${saved.size} setting(s) saved in the admin page`);
 }
 

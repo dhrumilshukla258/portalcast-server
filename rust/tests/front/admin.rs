@@ -152,6 +152,38 @@ fn admin_areas_can_be_left_to_node() {
     }
 }
 
+/// Somebody who is switched off does not go on watching or loading what they had open, nor with the link later.
+#[test]
+fn what_is_open_ends_with_the_account() {
+    let secret = random_text();
+    let front = start_with(&[("JWT_SECRET", secret.as_str())]);
+    stamped(&front);
+    with_accounts(&front);
+    let admin = as_admin(&secret, r#""userId":1,"#);
+    let (port, gone) = super::provider::provider_of_files();
+    let link = super::provider::download_link_of("u@example.com", &front, port, "long.mp4");
+    let mut app = connect(front.port);
+    write!(app, "GET {link} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+    app.read_exact(&mut [0; 64 * 1024]).unwrap();
+    // Another name is no reason; and the app has stopped reading when it happens.
+    let user = "PUT /api/admin/users/2";
+    assert_eq!(asked_here(&front, user, &admin, r#"{"name":"B"}"#).0, 200);
+    assert!(gone.recv_timeout(Duration::from_millis(200)).is_err());
+    let (status, said) = asked_here(&front, user, &admin, r#"{"isActive":false}"#);
+    assert_eq!(status, 200, "{said}");
+    gone.recv_timeout(Duration::from_secs(10))
+        .expect("the provider's connection ends with the account");
+    let told = json_body(&exchange(
+        front.port,
+        "GET /test/viewer-ended HTTP/1.1\r\n",
+        "",
+    ));
+    let names = serde_json::json!(["u@example.com", "user:2"]);
+    assert_eq!(told["viewers"], names, "{told}");
+    let again = exchange(front.port, &format!("GET {link} HTTP/1.1\r\n"), "");
+    assert!(again.starts_with("HTTP/1.1 401"), "{again}");
+}
+
 /// The hand-overs one after the other, with the owner's settings: at each step the areas so far are answered here and the
 /// others by Node, and Node knows of a change of the new one when its answer is there.
 #[test]

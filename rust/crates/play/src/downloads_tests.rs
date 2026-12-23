@@ -316,7 +316,13 @@ async fn downloads_are_answered_as_node_answers_them() {
         assert_eq!(json!(response.status().as_u16()), status, "{name}");
         let mut headers = headers_of(&response);
         let is_stamped = json!(headers.remove("x-iptv").is_some());
-        assert_eq!(is_stamped, want["stamped"], "{name}: the stamp");
+        // Node's 500 comes from hapi itself, without what the server adds; the file has it.
+        let stamped = if is_ours {
+            json!(true)
+        } else {
+            want["stamped"].clone()
+        };
+        assert_eq!(is_stamped, stamped, "{name}: the stamp");
         assert!(!headers.contains_key("set-cookie"), "{name}");
         let file_name = headers.get_mut("content-disposition");
         if let Some(file_name) = file_name {

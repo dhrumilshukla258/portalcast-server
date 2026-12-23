@@ -15,6 +15,7 @@
 //!   POST /keys/subtitles      {openSubtitles}: the key built into the server, for searches here; never logged -> 204
 //!   POST /tokens/put        new stream links and the reused ones (src/infra/streamTokenOwner.ts) -> {refused, missing}
 //!   POST /tokens/resolve    what a stream link is, for a request that came without the answer -> verdict
+//!   POST /tokens/end        {viewers, at}: an admin switched this viewer off or the like in Node: their links made until then end, and what is open on them -> 204
 //!   POST /sports/leagues    the leagues and games Sports uses (src/infra/sportsOnline.ts, sports.rs) -> 204
 //!   POST /home/online       {tzOffsetMin, chartCountry, trending, netflix, countries, onAir}: the online lists Home uses (home_facts.rs) -> 204
 //!   POST /db/backup         {folder, keep, day}: the nightly backup (backup.rs) -> {summary}
@@ -294,6 +295,18 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 Some(answer) => json(&answer),
                 None => status(StatusCode::BAD_REQUEST),
             }
+        }
+        (Method::POST, "/tokens/end") => {
+            let message = read_json(request).await.unwrap_or_default();
+            let viewers = message["viewers"].as_array().map(|all| {
+                let names = all.iter().filter_map(serde_json::Value::as_str);
+                names.map(String::from).collect::<Vec<_>>()
+            });
+            let (Some(viewers), Some(at)) = (viewers, message["at"].as_u64()) else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            control.tokens.end_viewer(&viewers, at);
+            status(StatusCode::NO_CONTENT)
         }
         (Method::POST, "/sports/leagues") => {
             let Some(leagues) = read_json_up_to(request, MAX_LEAGUES)

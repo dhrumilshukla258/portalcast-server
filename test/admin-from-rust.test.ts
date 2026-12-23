@@ -91,6 +91,26 @@ test("a hidden title and a hidden category are gone from every copy", async () =
   assert.ok(overridesGeneration() > generation, "the version of the apps' lists moves");
 });
 
+test("a viewer's links end, whoever holds them, and only those until then", async () => {
+  const { mintStreamToken, mintOrReuseStreamToken, letTokenGo, resolveStreamToken, setTokenOwner } = await import("../src/services/StreamTokens");
+  const theirs = mintStreamToken("http://a.invalid/1", "a@b"), others = mintStreamToken("http://a.invalid/1", "c@d");
+  // Handed over: only what is needed to give it out again is left here.
+  setTokenOwner({ changed() {}, used: () => true, verdict: () => null });
+  const channel = mintOrReuseStreamToken("ch1", "a@b");
+  letTokenGo(channel);
+  assert.equal(mintOrReuseStreamToken("ch1", "a@b"), channel);
+  const at = Date.now();
+  await told("viewer-ended", { viewers: ["a@b", "user:2"], at });
+  assert.equal(resolveStreamToken(theirs), null);
+  assert.ok(resolveStreamToken(others));
+  const next = mintOrReuseStreamToken("ch1", "a@b");
+  assert.notEqual(next, channel, "a new sign-in gets a link that works");
+  // Said again, late: the new one stays.
+  await told("viewer-ended", { viewers: ["a@b", "user:2"], at: at - 1 });
+  assert.ok(resolveStreamToken(next));
+  setTokenOwner(null);
+});
+
 test("a deleted account's history leaves everybody's Home", async () => {
   const { viewerGenerationOf, viewersReady, allViewerRows } = await import("../src/content/viewers");
   await sql("INSERT INTO user_progress (userId, profileId, mediaId, progress, completed, meta, createdAt, updatedAt) VALUES (2, 1, '7', 60, 1, '{}', ?, ?)", [AT, AT]);

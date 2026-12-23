@@ -371,8 +371,9 @@ async fn serve() -> ExitCode {
     });
     let kept = titles_here.as_ref().and_then(|titles| titles.keeper());
     let keeper = shadow.clone().or(kept);
+    let news = crate::node_news::NodeNews::new(node.clone());
     let overrides = Arc::new(crate::failure_rows::Overrides {
-        node: node.clone(),
+        news: news.clone(),
         keeper: keeper.clone(),
     });
     // Name lookups of their own: logos on dead hosts must not hold up a stream.
@@ -423,6 +424,8 @@ async fn serve() -> ExitCode {
             settings_changed: settings_changed.clone(),
             built_in_key: built_in_key.clone(),
             node,
+            news,
+            tokens: tokens.clone(),
             figures: figures.clone(),
             overrides,
             guides: guides.clone(),
@@ -1594,9 +1597,22 @@ async fn answer_on<T>(stream: T, state: Arc<State>, peer: IpAddr)
 where
     T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let service = service_fn(move |request| {
+    let service = service_fn(move |request: Request<Incoming>| {
         let state = state.clone();
-        async move { Ok::<_, std::convert::Infallible>(forward(request, &state, peer).await) }
+        async move {
+            let link = crate::stream_tokens::RequestLine {
+                method: request.method(),
+                path: request.uri().path(),
+                query: request.uri().query(),
+            };
+            let link = link.token();
+            let mut response = forward(request, &state, peer).await;
+            // Whoever answered: what is open on a link ends with its viewer's links.
+            if let Some(link) = link {
+                response = state.tokens.hold(&link, response);
+            }
+            Ok::<_, std::convert::Infallible>(response)
+        }
     });
     let _ = hyper::server::conn::http1::Builder::new()
         .timer(TokioTimer::new())

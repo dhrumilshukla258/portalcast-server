@@ -44,6 +44,8 @@ pub enum After {
     Letter(Letter),
     /// This account's role changed or its sign-ins ended: the gate forgets what it knows of it.
     Forget(i64),
+    /// The links of this viewer end, with what is open on them (stream_tokens.rs `end_viewer`): all their names.
+    StreamsEnd(Vec<String>),
     /// This account is gone with what it watched, on these profiles: the versions of the Homes move, and Node's
     /// (home_version.rs `account_gone`).
     HistoryGone {

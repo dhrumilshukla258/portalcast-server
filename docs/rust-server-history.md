@@ -1284,3 +1284,17 @@ Tests: the 77 recorded downloads (7 new, resumed ones) are replayed now, until t
 `node_is_told_again_when_it_did_not_answer`; `areas_are_handed_over_one_by_one` (the four steps, with the owner's settings, against the stand-in
 Node) and `test/admin-from-rust.test.ts` (Node's side of each). A change of `downloads.rs` now runs the end-to-end tests that reach it
 (`scripts/rust-areas.mjs`). Type-checked (Node) and formatted (Rust) only; not compiled or run when this was written.
+
+2026-12-23, after the review and the first run (kiln 3535: 1243 passed, 2 failed). Both failures were the tests': a file behind a redirect is
+named by the link's ending (`php`), in Node, for the whole and the resumed file alike; and the file Rust sends where Node fails with hapi's own 500 has
+the server's headers, which that 500 has not. Three points more:
+- Node is told of a setting, a name or a hidden title until it answers, every second, one note for each thing (`node_news.rs`, in place of
+  twice; log lines `node_not_told`, `node_told`).
+- A new address and its new secret count in Node in one step (`loadSettings` reads several rows and sets them together); before, a request in
+  between sent the new key to the old server.
+- A stream or download that was open went on after its account was switched off or deleted, in both programs. A link knows its viewer (email, or
+  number), so these links end with the switch-off, the deletion or a new password an admin gives, and what is open on them breaks off, also when Node
+  sends it or the app has paused; not at a sign-out, a changed role or name, or "sign out everywhere". A viewer's kept channel list goes with its links. Left
+  as it was: an open stream of a server without the front door or with `RUST_LEAVE=tokens` runs to its end.
+Tests: `node_news.rs`, `open_streams.rs` by way of `stream_tokens.rs`, `ended_links_are_not_given_again`, `streams_end_with_the_account_or_its_password`,
+`what_is_open_ends_with_the_account`, `test/setting-secrets.test.ts`, `test/admin-from-rust.test.ts`. Type-checked and formatted only; not compiled or run when this was written.

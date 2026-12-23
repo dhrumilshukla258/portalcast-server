@@ -6,9 +6,11 @@
 //! (src/services/StreamFailures.ts). It needs the provider asked from here, both kinds: whether it is away decides what
 //! a failure says of a title. `RUST_LEAVE=failures` is the way back.
 
+#[cfg(test)]
 use crate::admin_settings::Call;
 use crate::answer_version::Input;
 use crate::catalog_keeper::Keeper;
+use crate::node_news::NodeNews;
 use crate::provider_side::Side;
 use crate::stream_failures::{Failure, Hidden, Success, failed, succeeded};
 use crate::time::now_ms;
@@ -33,7 +35,7 @@ pub struct Rows {
 
 /// What follows a change of the overrides (a title hidden, a category renamed), whoever made it here.
 pub struct Overrides {
-    pub node: Call,
+    pub news: Arc<NodeNews>,
     /// When it runs: it has to hear of what the change log does not show.
     pub keeper: Option<Keeper>,
 }
@@ -45,9 +47,8 @@ impl Overrides {
         if let Some(keeper) = &self.keeper {
             keeper.note(Input::Override);
         }
-        let lost = ["overrides_not_told", "overrides_lost_on_node"];
         let (path, limit) = ("/__front/overrides-changed", Duration::from_secs(10));
-        crate::admin_settings::tell(&self.node, path, json!({}), limit, lost).await;
+        self.news.tell(path, json!({}), limit).await;
     }
 }
 
@@ -132,38 +133,32 @@ impl Rows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    /// A Node that is too busy to answer hears of a hidden title half a minute later: its lists would show it till
-    /// its next start.
+    /// A Node that is too busy to answer hears of a hidden title as soon as it is itself again: its lists would show it
+    /// till its next start.
     #[tokio::test]
-    async fn node_is_told_again_when_it_did_not_answer() {
-        let asked: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    async fn node_is_told_until_it_answers() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let asked: Arc<AtomicUsize> = Arc::default();
         let seen = asked.clone();
         let node: Call = Arc::new(move |path, _, _| {
-            let mut asked = seen.lock().unwrap();
-            asked.push(path);
-            let is_first = asked.len() == 1;
+            assert_eq!(path, "/__front/overrides-changed");
+            let is_busy = seen.fetch_add(1, Ordering::SeqCst) < 4;
             Box::pin(async move {
-                match is_first {
+                match is_busy {
                     true => Err("busy".to_string()),
                     false => Ok(json!({})),
                 }
             })
         });
-        let overrides = Overrides { node, keeper: None };
-        overrides.changed().await;
+        let news = NodeNews::new(node);
+        Overrides { news, keeper: None }.changed().await;
         for _ in 0..500 {
-            if asked.lock().unwrap().len() > 1 {
-                break;
+            if asked.load(Ordering::SeqCst) > 4 {
+                return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert_eq!(*asked.lock().unwrap(), ["/__front/overrides-changed"; 2]);
-        // It answered: nothing more is said.
-        overrides.changed().await;
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(asked.lock().unwrap().len(), 3);
+        panic!("Node was not told: {}", asked.load(Ordering::SeqCst));
     }
 
     /// What stream_events.rs makes of a stream, and what Node says of its own.

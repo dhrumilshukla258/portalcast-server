@@ -455,6 +455,30 @@ fn a_deleted_accounts_history_is_followed_up() {
     assert_eq!(delete(&on_two), Some((2, vec![1, 4], true)));
 }
 
+/// Whose streams end, and by which changes.
+#[test]
+fn streams_end_with_the_account_or_its_password() {
+    let all = || vec!["person2@example.org".to_string(), "user:2".to_string()];
+    for (method, body, ends) in [
+        ("PUT", json!({ "isActive": false }), true),
+        ("PUT", json!({ "password": "a new one" }), true),
+        ("DELETE", Value::Null, true),
+        ("PUT", json!({ "isActive": true }), false),
+        ("PUT", json!({ "name": "Other", "role": "admin" }), false),
+    ] {
+        let db = database();
+        add(&db, 1, "admin", true);
+        add(&db, 2, "user", true);
+        let said = ask(&db, Some(1), (method, "users/2", &body));
+        assert_eq!(said.status, 200);
+        let ended = said.after.into_iter().find_map(|after| match after {
+            After::StreamsEnd(viewers) => Some(viewers),
+            _ => None,
+        });
+        assert_eq!(ended, ends.then(all), "{method} {body}");
+    }
+}
+
 #[test]
 fn preferences_of_any_kind_are_json() {
     for (stored, want) in [

@@ -140,5 +140,11 @@ pub fn viewer_label(user: &Value) -> Option<String> {
     Some(format!("user:{}", user.get("userId")?.as_i64()?))
 }
 
+/// Every name an account's links can have (`viewer_label`): by its email, or by its number.
+pub fn viewer_labels(id: i64, email: Option<&str>) -> Vec<String> {
+    let email = email.filter(|email| !email.is_empty()).map(String::from);
+    email.into_iter().chain([format!("user:{id}")]).collect()
+}
+
 /// The Live TV channels' route (GET): the lists' refresh sends the app there.
 pub const CHANNELS_PATH: &str = "/api/v2/channels";

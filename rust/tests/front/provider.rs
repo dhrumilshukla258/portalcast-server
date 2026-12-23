@@ -82,9 +82,14 @@ pub fn provider_of_files() -> (u16, std::sync::mpsc::Receiver<()>) {
 
 /// A link to a file of that provider, as Node made it, and what the app opens with it.
 pub fn download_link(front: &Front, port: u16, file: &str) -> String {
+    download_link_of("U", front, port, file)
+}
+
+/// `viewer`: whose link it is.
+pub fn download_link_of(viewer: &str, front: &Front, port: u16, file: &str) -> String {
     let id = random_text()[..32].to_string();
     let cmd = format!("http://127.0.0.1:{port}/{file}");
-    let ask = format!("GET /test/download?id={id}&cmd={cmd} HTTP/1.1\r\n");
+    let ask = format!("GET /test/download?id={id}&user={viewer}&cmd={cmd} HTTP/1.1\r\n");
     let said = json_body(&exchange(front.port, &ask, ""));
     assert_eq!(said["stamped"], 204, "{said}");
     assert_eq!(said["put"]["refused"], serde_json::json!([]), "{said}");
