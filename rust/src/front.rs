@@ -1883,21 +1883,38 @@ fn admin_of(user: &serde_json::Value, seen: &Seen) -> Option<crate::admin::Admin
     })
 }
 
-/// Whether the body of a request to an Admin route is one read here: JSON of known, small length, or none.
+/// Whether the body of a request to an Admin route may be read here, by what its headers declare: none, or JSON
+/// of at most `most` bytes. Without a length (chunked, or no body) it is read up to `most` and no further
+/// (`whole_body_within`), as Node reads it.
 fn admin_body_is_read_here(parts: &hyper::http::request::Parts, most: usize) -> bool {
     let h = &parts.headers;
-    if h.contains_key(header::TRANSFER_ENCODING) || h.contains_key(header::CONTENT_ENCODING) {
+    let identity = |name| {
+        h.get_all(name).iter().all(|v| {
+            v.to_str()
+                .is_ok_and(|v| v.trim().eq_ignore_ascii_case("identity"))
+        })
+    };
+    let chunked = h.get_all(header::TRANSFER_ENCODING).iter().count() == 1
+        && h.get(header::TRANSFER_ENCODING).is_some_and(|v| {
+            v.to_str()
+                .is_ok_and(|v| v.trim().eq_ignore_ascii_case("chunked"))
+        });
+    if !identity(header::CONTENT_ENCODING)
+        || !(chunked || !h.contains_key(header::TRANSFER_ENCODING))
+    {
         return false;
     }
     let Some(length) = h.get(header::CONTENT_LENGTH) else {
         return true;
     };
     let length = length.to_str().ok().and_then(|n| n.parse::<usize>().ok());
+    length.is_some_and(|n| n == 0 || (admin_body_is_json(h) && n <= most))
+}
+
+fn admin_body_is_json(h: &HeaderMap) -> bool {
     let kind = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
     let kind = kind.and_then(|kind| kind.split(';').next());
-    let is_json = kind.is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"));
-    let has_body = matches!(parts.method, hyper::Method::POST | hyper::Method::PUT);
-    length.is_some_and(|n| n == 0 || (has_body && is_json && n <= most))
+    kind.is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"))
 }
 
 /// An Admin route (admin_desk.rs), for an admin the route gate let through. None: left to Node, with the body as it
@@ -1960,7 +1977,7 @@ async fn admin_answer(
         if matches!(area, "users" | "titles-admin" | "profiles") {
             // Not Node's: it would let the last admin go, it does not write titles now, and it does not take the
             // provider while it is taken here.
-            let message = "Send JSON, with its length";
+            let message = "Send JSON";
             return Some(sent_away(
                 parts,
                 state,
@@ -1972,13 +1989,44 @@ async fn admin_answer(
         state.counts.left(route, "shape");
         return None;
     }
-    let Ok(read) = std::mem::replace(body, body::empty()).collect().await else {
-        let mut response = Response::new(body::empty());
-        *response.status_mut() = StatusCode::BAD_REQUEST;
-        return Some(response);
+    let taken = std::mem::replace(body, body::empty());
+    let read = match admin_body_within(taken, most, HASHED_BODY_WITHIN).await {
+        Ok(read) => read,
+        Err(status) => {
+            let message = match status {
+                StatusCode::PAYLOAD_TOO_LARGE => "Payload Too Large",
+                StatusCode::REQUEST_TIMEOUT => "Request Timeout",
+                _ => "Bad request",
+            };
+            return Some(sent_away(parts, state, peer, status, message));
+        }
     };
-    let read = read.to_bytes();
+    // A body that came without a length is judged once it is here, as one with a length is before.
+    if !read.is_empty() && !admin_body_is_json(&parts.headers) {
+        if matches!(area, "users" | "titles-admin" | "profiles") {
+            let message = "Send JSON";
+            return Some(sent_away(
+                parts,
+                state,
+                peer,
+                StatusCode::BAD_REQUEST,
+                message,
+            ));
+        }
+        state.counts.left(route, "shape");
+        *body = http_body_util::Full::new(read)
+            .map_err(|never| match never {})
+            .boxed_unsync();
+        return None;
+    }
     let viewer = who.as_ref().and_then(|who| Some(who.user?.to_string()));
+    // Node reads a body of any method as JSON before the route sees it: invalid, and nothing is done.
+    if let Err(said) = crate::admin_settings::json_in(&read) {
+        let made = (said.status, said.json);
+        return Some(admin_response(
+            parts, state, peer, route, viewer, started, made,
+        ));
+    }
     let asked = crate::admin_settings::Asked {
         method: parts.method.clone(),
         path: parts.uri.path().to_string(),
@@ -3558,13 +3606,28 @@ async fn hash_turn(
 const HASHED_BODY_WITHIN: Duration = Duration::from_secs(10);
 
 /// The whole body, at most MAX_ANSWERED_BODY of it. Err: what to answer.
-async fn whole_body(mut body: Body) -> Result<bytes::Bytes, StatusCode> {
+async fn whole_body(body: Body) -> Result<bytes::Bytes, StatusCode> {
+    whole_body_within(body, MAX_ANSWERED_BODY).await
+}
+
+/// `whole_body_within`, and 408 when it is not all here within `within` (Node gives up on a body after 10 s).
+async fn admin_body_within(
+    body: Body,
+    most: usize,
+    within: Duration,
+) -> Result<bytes::Bytes, StatusCode> {
+    let read = tokio::time::timeout(within, whole_body_within(body, most)).await;
+    read.unwrap_or(Err(StatusCode::REQUEST_TIMEOUT))
+}
+
+/// The whole body, at most `most` bytes of it: 413 beyond, whether or not it declared its length.
+async fn whole_body_within(mut body: Body, most: usize) -> Result<bytes::Bytes, StatusCode> {
     // No `Limited` and no `collect`: with them the compiler cannot tell that this may change threads.
     let mut whole = Vec::new();
     while let Some(frame) = body.frame().await {
         let frame = frame.map_err(|_| StatusCode::BAD_REQUEST)?;
         if let Ok(data) = frame.into_data() {
-            if whole.len() + data.len() > MAX_ANSWERED_BODY {
+            if whole.len() + data.len() > most {
                 return Err(StatusCode::PAYLOAD_TOO_LARGE);
             }
             whole.extend_from_slice(&data);
@@ -4374,6 +4437,78 @@ mod tests {
             );
         }
         map
+    }
+
+    fn admin_parts(method: &str, pairs: &[(&str, &str)]) -> hyper::http::request::Parts {
+        let mut request = Request::builder().method(method).uri("/api/admin/users/7");
+        for (name, value) in pairs {
+            request = request.header(*name, *value);
+        }
+        request.body(()).unwrap().into_parts().0
+    }
+
+    #[test]
+    fn an_admin_body_without_a_length_is_read_here() {
+        let most = MAX_ANSWERED_BODY;
+        let json = ("content-type", "application/json");
+        // Chunked, as Node reads it.
+        let chunked = [("transfer-encoding", "chunked"), json];
+        assert!(admin_body_is_read_here(&admin_parts("PUT", &chunked), most));
+        assert!(admin_body_is_read_here(
+            &admin_parts("DELETE", &chunked),
+            most
+        ));
+        // No body at all, or a delete that declares one.
+        assert!(admin_body_is_read_here(&admin_parts("DELETE", &[]), most));
+        assert!(admin_body_is_read_here(
+            &admin_parts("DELETE", &[("content-length", "2"), json]),
+            most
+        ));
+        // Not read here: a coding, a length beside chunked, a length over the limit.
+        let coded = [("content-encoding", "gzip"), ("content-length", "2"), json];
+        assert!(!admin_body_is_read_here(&admin_parts("PUT", &coded), most));
+        let long = [("content-length", "70000"), json];
+        assert!(!admin_body_is_read_here(&admin_parts("PUT", &long), most));
+    }
+
+    /// A body whose sender went quiet.
+    struct Stalled;
+
+    impl hyper::body::Body for Stalled {
+        type Data = bytes::Bytes;
+        type Error = BoxError;
+        fn poll_frame(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<hyper::body::Frame<bytes::Bytes>, BoxError>>> {
+            std::task::Poll::Pending
+        }
+    }
+
+    #[tokio::test]
+    async fn a_body_that_stalls_is_given_up_on() {
+        let body = Stalled.boxed_unsync();
+        let read = admin_body_within(body, MAX_ANSWERED_BODY, Duration::from_millis(50)).await;
+        assert_eq!(read.unwrap_err(), StatusCode::REQUEST_TIMEOUT);
+    }
+
+    #[test]
+    fn a_body_that_is_not_json_is_refused_whatever_the_method() {
+        let said = crate::admin_settings::json_in(&bytes::Bytes::from_static(b"{nope"));
+        assert_eq!(said.unwrap_err().status, 400);
+    }
+
+    #[tokio::test]
+    async fn a_body_without_a_length_is_held_to_the_limit() {
+        let body = |n: usize| {
+            http_body_util::Full::new(bytes::Bytes::from(vec![b'a'; n]))
+                .map_err(|never| match never {})
+                .boxed_unsync()
+        };
+        let read = whole_body_within(body(MAX_ANSWERED_BODY), MAX_ANSWERED_BODY).await;
+        assert_eq!(read.unwrap().len(), MAX_ANSWERED_BODY);
+        let over = whole_body_within(body(MAX_ANSWERED_BODY + 1), MAX_ANSWERED_BODY).await;
+        assert_eq!(over.unwrap_err(), StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     #[test]

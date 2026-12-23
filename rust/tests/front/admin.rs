@@ -86,15 +86,25 @@ fn admin_settings_and_accounts_are_answered_here() {
     );
     assert_eq!(status, 200, "{said}");
     assert!(exchange(front.port, &profile, "").contains("x-portalcast-access\":\"unauthorized"));
-    // A body without a length is not passed on: Node would let the last admin go.
-    let mut stream = connect(front.port);
-    write!(stream, "PUT /api/admin/users/1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{admin}Transfer-Encoding: chunked\r\n\r\n2\r\n{{}}\r\n0\r\n\r\n").unwrap();
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
+    // A body without a length is read here, and the last admin stays: Rust answers, not Node.
+    let chunked = |path: &str, size: &str, body: &str| {
+        let mut stream = connect(front.port);
+        write!(stream, "PUT {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{admin}Transfer-Encoding: chunked\r\n\r\n{size}\r\n{body}\r\n0\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(!answer.contains("x-from: fake-node"), "{answer}");
+        answer
+    };
+    let answer = chunked("/api/admin/users/1", "12", r#"{"isActive":false}"#);
     assert!(
-        answer.starts_with("HTTP/1.1 400") && !answer.contains("x-from: fake-node"),
+        answer.starts_with("HTTP/1.1 400") && answer.contains("last active admin"),
         "{answer}"
     );
+    let answer = chunked("/api/admin/users/2", "c", r#"{"name":"B"}"#.trim_end());
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    // A delete with a body that is not JSON does nothing, as in Node.
+    let (status, said) = asked_here(&front, "DELETE /api/admin/users/2", &admin, "{nope");
+    assert_eq!(status, 400, "{said}");
     // Titles and categories: Node drops its copies before the answer is there.
     let hide = r#"{"display_name":"A film","hidden":true}"#;
     let (status, said) = asked_here(&front, "PUT /api/admin/items/movie/7", &admin, hide);

@@ -1203,3 +1203,14 @@ four tries of the hash alone had all met a busy moment. Both are now measured in
 2026-12-22: An unknown `/api/` path is no longer held against somebody signed in (src/infra/webApp.ts): the web app asks for a channel's guide, which
 a server with `RUST_LEAVE=content` does not have, and a newer app asks an older server for more. A stranger who probes is banned as before.
 Found by the review before the release. Test: `test/image-refused.test.ts`.
+
+2026-12-23: Admin writes that come without a Content-Length (`rust/src/front.rs` `admin_body_is_read_here`, `admin_answer`). A change of users (and of
+titles and profiles) sent chunked, or a DELETE that declares a body, was answered 400 "Send JSON, with its length" where Node answers it; settings,
+content and failures were handed to Node in the same cases (so only the three strict areas showed it). Now every Admin area reads such a body here,
+up to its limit (64 KiB; 1 MiB for content and profiles; 413 beyond, also when no length was declared: `whole_body_within`), and judges the content type
+once the body is read. Reading gives up after 10 s with 408 (`admin_body_within`, also for a declared length), and a body of any method that is not JSON is 400 before the route runs, as in Node. Still refused or left to Node: a Content-Encoding other than identity, a declared length over the limit.
+Tests: `an_admin_body_without_a_length_is_read_here`, `a_body_without_a_length_is_held_to_the_limit`, `a_body_that_stalls_is_given_up_on`, `a_body_that_is_not_json_is_refused_whatever_the_method`, and in `rust/tests/front/admin.rs` a chunked PUT to users (type-checked and formatted only, not run).
+Also checked, no fault: a person's page, the people search and the People tab follow the change log (`people`, `title_people`, `content_meta` are
+all logged by triggers, and `latest_change` against the snapshot's version keeps an answer made before a person changed from being kept for a year;
+extras of another snapshot are left to Node); the version moves a look (a few seconds) after a write, as in Node. Web app types (portalcast-webui):
+`Config`, the download link and the subtitle probe/search types now state what the server answers.
