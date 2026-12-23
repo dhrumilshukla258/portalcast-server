@@ -6,7 +6,7 @@
 // from the catalog snapshot's ps.* sections. Each case: the query, the limit and what Node
 // answered (people as the JSON text of each hit, with the photo as unpacked, not yet proxied;
 // featured as {id, name}). Queries Rust leaves to Node (non-ASCII) carry `node: true`.
-// rust/src/people_search.rs must give the same hits, or None for the `node` ones.
+// rust/crates/discover/src/people_search.rs must give the same hits, or None for the `node` ones.
 // Run: npx tsx rust/tests/cases/gen-people-search.ts
 import fs from "fs";
 import os from "os";

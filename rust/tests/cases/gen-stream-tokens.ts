@@ -4,7 +4,7 @@
 // names them: "$film$" stands for the token called film.
 //
 // The same steps then run in a second process where the tokens have an owner (infra/streamTokenOwner.ts
-// with a small stand-in for rust/src/stream_tokens.rs) and must come out the same, and what happens
+// with a small stand-in for rust/crates/net/src/stream_tokens.rs) and must come out the same, and what happens
 // when the owner cannot be reached is checked. A third process checks the header, the question and
 // the stream reports through hapi, with the control socket's calls answered in memory.
 // Run: npx tsx rust/tests/cases/gen-stream-tokens.ts
@@ -65,7 +65,7 @@ function events(run: () => void): any[] {
 /** Without what Node reads as absent, so both sides compare as they are used. */
 const plain = (v: any): any => JSON.parse(JSON.stringify(v, (k, x) => (x === null && k !== "" ? undefined : (k === "brief" || k === "stable") && x === false ? undefined : x)));
 
-// ---- the owner's stand-in: the rules of rust/src/stream_tokens.rs in a few lines -----------------
+// ---- the owner's stand-in: the rules of rust/crates/net/src/stream_tokens.rs in a few lines -----------------
 function standIn() {
   const held = new Map<string, any>(), gone = new Set<string>(), stable = new Map<string, { token: string; at: number }>();
   const over = (e: any) => now - e.lastSeen > (e.brief ? 30 * MIN : 6 * HOUR);

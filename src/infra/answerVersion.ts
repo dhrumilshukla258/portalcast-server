@@ -12,6 +12,8 @@
 //   - overrides, Discover cache clears (enrichment, local library scans, edits), video quality
 //     reports and setting changes: counted here
 //   - the active IPTV profile
+// With PORTALCAST_KEEPER=rust all of it is counted by the front door (rust/crates/upkeep/src/catalog_keeper.rs), which is told
+// what only this server sees.
 // Personal answers (Home) add what that viewer's Home depends on (X-Home-Version, content/home.ts
 // homeVersionOf): their own history, what anyone has watched, the day, trending and charts.
 // Watch progress changes every 30 s during playback and must not move the catalog version, nor
@@ -21,6 +23,7 @@
 // an answer cached in those seconds after a write is stale only until the app sees the next
 // version, which comes with any response it gets (progress saves, status polls).
 
+import { noteVersion, versionByRust, versionFromRust } from "@/content/titlesFromRust";
 import crypto from "crypto";
 import { setting } from "@/config/settings";
 import { overridesGeneration } from "@/content/overrides";
@@ -32,14 +35,24 @@ import { getActiveProfileId } from "@/routes/stalkerV2/shared";
 
 const BOOT = crypto.randomBytes(4).toString("hex");
 let inputs = 0;
+let isQuiet = false;
 
-/** Something an answer depends on changed outside the change log (see the header). */
-export function bumpAnswerInputs(): void {
+/** Something an answer depends on changed outside the change log (see the header). With the version kept by the
+ *  front door it is told instead (content/titlesFromRust.ts). */
+export function bumpAnswerInputs(what: "setting" | "media" | "titles" = "titles"): void {
   inputs++;
+  if (!isQuiet) void noteVersion(what);
+}
+
+/** Runs `fn`, whose changes the front door knows of. */
+export function withoutNotes(fn: () => void): void {
+  isQuiet = true;
+  try { fn(); } finally { isQuiet = false; }
 }
 
 /** The current catalog answer version, or null when there is none (in-memory catalog off). */
 export async function catalogAnswerVersion(): Promise<string | null> {
+  if (versionByRust()) return setting<boolean>("catalogSnapshot") ? versionFromRust() : null;
   // A usable snapshot exists: a kept file (whether or not Node holds it in memory) or a loaded one
   // whose file could not be written.
   if (!setting<boolean>("catalogSnapshot") || heldCatalog() === null) return null;
@@ -71,7 +84,7 @@ export async function homeAnswerParts(catalogVersion: string): Promise<{ head: s
   return { head: `${catalogVersion}.${p.head}`, own: p.own, tail: p.tail };
 }
 
-/** The Home version's parts for the Rust front door's answer stamp (rust/src/home_version.rs
+/** The Home version's parts for the Rust front door's answer stamp (rust/crates/net/src/home_version.rs
  *  HomeParts), with this server's half of the counters only: Rust adds its own half and writes
  *  the version homeAnswerVersion gives. Present also while there is no catalog version: it tells
  *  Rust that this server can be told about Rust's writes (infra/viewerSync.ts). */

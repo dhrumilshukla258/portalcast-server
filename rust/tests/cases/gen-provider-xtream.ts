@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/provider-xtream.json: what the Xtream client asks a provider, when, and what it
-// makes of the answers, for rust/src/provider_xtream.rs. As gen-provider-stalker.ts (its header says how a
+// makes of the answers, for rust/crates/provider/src/provider_xtream.rs. As gen-provider-stalker.ts (its header says how a
 // sequence is written), with the REAL providers/xtream-client.ts, profileIds.ts and portalPace.ts, and
 // provider-stand-in.ts in place of the network.
 //

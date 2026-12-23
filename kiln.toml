@@ -60,7 +60,7 @@ toolchains = ["rust", "node", "sqlite3-napi6"]
 path = ["${toolchain.node}/bin"]
 rustc_cache = true
 build = "cargo build --locked"
-test.host = ["npm run build", "node --test rust/tests/both/two-processes.test.mjs rust/tests/both/clean-start.test.mjs"]
+test.host = ["npm run build", "node --test rust/tests/both/two-processes.test.mjs rust/tests/both/clean-start.test.mjs rust/tests/both/refresh.test.mjs rust/tests/both/lists.test.mjs rust/tests/both/titles.test.mjs"]
 [platform.both.install]
 run = [
   "npm ci --offline --ignore-scripts",
@@ -76,10 +76,10 @@ needs = ["linux"]
 toolchains = ["rust", "node", "sqlite3-napi6"]
 path = ["${toolchain.node}/bin"]
 rustc_cache = true
-build = "cargo test --locked --profile measure --features measure --bin portalcast --no-run"
+build = "cargo test --locked --profile measure -p portalcast-provider --features measure --no-run"
 test.host = [
   "node scripts/bench/m3u-files.mjs",
-  "cargo test --locked --profile measure --features measure --bin portalcast provider_m3u::measure -- --nocapture",
+  "cargo test --locked --profile measure -p portalcast-provider --features measure provider_m3u::measure -- --nocapture",
   "node --expose-gc --import tsx scripts/bench/m3u-node.ts",
 ]
 [platform.measure.install]

@@ -1,4 +1,5 @@
 import { inBackground } from "@/services/portalPace";
+import { isTitleKey, refuseTitleWrite } from "@/content/titlesFromRust";
 import { rememberEpisode } from "@/content/episodeIndex";
 import zlib from "zlib";
 import { promisify } from "util";
@@ -7,10 +8,11 @@ import { XtreamCache } from "@/models/XtreamCache";
 import { logger } from "@/infra/logger";
 import { initialConfig, seriesFlag } from "@/config/server";
 import { serverManager } from "@/serverManager";
-import { readGenres, upsertGenre, deleteGenre } from "@/infra/storage";
+import { readGenres, upsertGenre, deleteGenre, forgetGenres } from "@/infra/storage";
 import { activeSlot, profileKey } from "@/config/profileSlots";
 import { ofOtherProfile } from "@/providers/profileIds";
 import { discoverOnDemand, onHoldSweep } from "@/content/discoverHold";
+import { askLists, isListKey, listsByRust, refuseListWrite } from "@/content/listsFromRust";
 
 const TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -160,6 +162,34 @@ export function clearXtreamMem(): void {
   versionEpoch++;
 }
 
+/** The front door wrote these keys (content/listsFromRust.ts): the next read is from the table, and views built from them are old. */
+export function forgetLists(keys: string[]): void {
+  for (const key of keys) {
+    pendingWrites.delete(key);
+    memDelete(key);
+    bumpVersion(key);
+    if (key.startsWith("portal_series_source")) invalidateSeriesSourceCache();
+  }
+}
+
+/** A category from the front door, which refreshes one that is older than a day by itself. */
+async function categoryFromRust(series: boolean, categoryId: string): Promise<any[]> {
+  const list = await askLists("category", { series, id: categoryId });
+  forgetLists([`${series ? "series_list_" : "vod_streams_"}${categoryId}`]);
+  return list;
+}
+
+/** An error for a key that is the front door's to write. */
+function refuseWrite(key: string): void {
+  if (isListKey(key)) refuseListWrite(key);
+  if (isTitleKey(key)) refuseTitleWrite(key);
+}
+
+/** The front door wrote keys of titles: their copies here go. */
+export function forgetTitleKeys(): void {
+  for (const key of [...memRaw.keys()]) if (isTitleKey(key)) { memDelete(key); bumpVersion(key); }
+}
+
 export const xtreamCache = {
   async get<T>(key: string): Promise<T | undefined> {
     const hit = memGet(key);
@@ -241,12 +271,14 @@ export const xtreamCache = {
 
   /** Fire-and-forget set, batched with other deferred writes (see pendingWrites above). */
   setDeferred(key: string, value: any): void {
+    refuseWrite(key);
     pendingWrites.set(key, { value: JSON.stringify(value), expiresAt: new Date(Date.now() + TTL_MS) });
     bumpVersion(key);
     scheduleFlush();
   },
 
   async set(key: string, value: any): Promise<void> {
+    refuseWrite(key);
     const hadPending = pendingWrites.delete(key);
     const expiresAt = new Date(Date.now() + TTL_MS);
     const raw = JSON.stringify(value);
@@ -260,6 +292,7 @@ export const xtreamCache = {
   },
 
   async delete(key: string): Promise<void> {
+    refuseWrite(key);
     pendingWrites.delete(key);
     memDelete(key);
     await XtreamCache.destroy({ where: { key } });
@@ -333,6 +366,12 @@ async function fetchUntilKnown(
     page++;
   }
   return newItems;
+}
+
+/** The front door keeps the lists: it starts the work, and says itself what changed. false: nothing is known to be new yet. */
+async function startInRust(task: "films" | "series" | "info" | "catch_up"): Promise<boolean> {
+  await askLists("run", { task });
+  return false;
 }
 
 let seriesWarmRunning = false;
@@ -488,6 +527,7 @@ async function getOrRefreshVodStreamsInner(categoryId: string): Promise<any[]> {
   const { value: cached, isStale } = await xtreamCache.getWithStaleness<any[]>(cacheKey);
 
   if (cached && !isStale) return cached;
+  if (listsByRust()) return categoryFromRust(false, categoryId);
 
   if (cached) {
     refreshVodStreamsInBackground(categoryId, cached);
@@ -556,6 +596,7 @@ async function getOrRefreshSeriesListInner(categoryId: string): Promise<any[]> {
   const isNativeSeries = await isNativeSeriesSource();
 
   if (cached && !isStale) return cached;
+  if (listsByRust()) return categoryFromRust(true, categoryId);
 
   if (cached) {
     refreshSeriesListInBackground(categoryId, cached, isNativeSeries);
@@ -586,6 +627,7 @@ async function getOrRefreshSeriesListInner(categoryId: string): Promise<any[]> {
 
 // Portal requests go through the background queue (services/portalPace.ts).
 export function warmSeriesCache(): Promise<boolean> {
+  if (listsByRust()) return startInRust("series");
   return inBackground(() => warmSeriesCacheNow());
 }
 
@@ -667,6 +709,7 @@ async function warmSeriesCacheNow(): Promise<boolean> {
 
 // Portal requests go through the background queue (services/portalPace.ts).
 export function warmSeriesInfoCache(): Promise<void> {
+  if (listsByRust()) return startInRust("info").then(() => undefined);
   return inBackground(() => warmSeriesInfoCacheNow());
 }
 
@@ -676,6 +719,11 @@ export function warmSeriesInfoCache(): Promise<void> {
  * the calls; the seasons are read 300 ms apart.
  */
 export async function fetchSeriesInfo(seriesId: number): Promise<any> {
+  if (listsByRust()) {
+    const info = await askLists("series-info", { id: seriesId });
+    forgetLists([`series_info_${seriesId}`]);
+    return info;
+  }
   const provider = serverManager.getProvider();
   const cacheKey = `series_info_${seriesId}`;
   const seasonsData = await provider.getMovies({ category: "*", page: 1, movieId: seriesId });
@@ -765,7 +813,7 @@ export async function fetchSeriesInfo(seriesId: number): Promise<any> {
   };
 
   // An answer without anything in it says nothing about the series, and one without episodes takes none away
-  // (as rust/src/list_warm.rs series_info).
+  // (as rust/crates/lists/src/list_warm.rs series_info).
   if (totalEpInfo === 0 && (allItems.length === 0 || hasEpisodes(await xtreamCache.get<any>(cacheKey)))) {
     logger.warn(`[XtreamSeriesInfo] ${cacheKey}: no episodes in the answer, not stored`);
     return result;
@@ -844,6 +892,7 @@ export interface CatchupScanOptions {
 // past categories that were never actually checked.
 // Portal requests go through the background queue (services/portalPace.ts).
 export function catchupScan(options: CatchupScanOptions = {}): Promise<boolean> {
+  if (listsByRust()) return startInRust("catch_up");
   return inBackground(() => catchupScanNow(options));
 }
 
@@ -1117,6 +1166,11 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
 }
 
 export async function cleanupGenres(): Promise<void> {
+  if (listsByRust()) {
+    await askLists("run", { task: "clean" });
+    forgetGenres();
+    return;
+  }
   const movieGenres = await readGenres("movie");
   const seriesGenres = await readGenres("series");
 
@@ -1165,6 +1219,7 @@ export async function cleanupGenres(): Promise<void> {
 
 // Portal requests go through the background queue (services/portalPace.ts).
 export function warmVodCache(): Promise<boolean> {
+  if (listsByRust()) return startInRust("films");
   return inBackground(() => warmVodCacheNow());
 }
 

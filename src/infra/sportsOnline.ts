@@ -1,11 +1,11 @@
 // The leagues Sports uses, sent to the Rust front door as one JSON (POST /sports/leagues,
-// rust/src/sports.rs Leagues) whenever they change, so Rust answers GET /api/v2/sports without
+// rust/crates/tv/src/sports.rs Leagues) whenever they change, so Rust answers GET /api/v2/sports without
 // Node. Node keeps fetching and parsing the league files (content/sports.ts, hourly while Sports
 // is in use); this only sends what it holds. It looks every second and compares small stamps
 // (when the leagues were loaded, their version), never the message. While a load is running
 // nothing is sent (the partly loaded state would only be sent again), except when Rust asks.
 //
-// Rust asks back with `sports/wanted` (rust/src/sports.rs Wanted): the leagues a request is for
+// Rust asks back with `sports/wanted` (rust/crates/tv/src/sports.rs Wanted): the leagues a request is for
 // (the viewer's, else the admin's). `sportsWanted` marks them in use, waits up to 8 s for a first
 // or missing league, and sends the leagues again before it returns, so Rust's next look at them
 // has what Node loaded. Rust repeats the call every 10 minutes per league while it answers, so

@@ -1,5 +1,5 @@
 // Which file of the disk a row of the library may name. The rows are written by the scan, but what is
-// opened by a client's request is checked again here, as rust/src/local_files.rs `Place` does (change
+// opened by a client's request is checked again here, as rust/crates/media/src/local_files.rs `Place` does (change
 // one, change both; rust/tests/cases/gen-local-files.ts records this side):
 // 1. its folder is, or is below, a folder set for the library it belongs to;
 // 2. what follows is made of plain names: no "..", no root, no drive, no stream name;

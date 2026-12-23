@@ -19,17 +19,30 @@ export interface JWTPayload {
   type?: string;
   clientType?: string;
   exp?: number;
+  /** Access token from a refresh: the hash of the refresh token it came with (services/RefreshTokens.ts noteUse). */
+  rt?: string;
   [key: string]: unknown;
 }
 
+/** The key of `successorJti`: one of its own, made from the secret. */
+const SUCCESSOR_KEY = crypto.createHmac('sha256', JWT_SECRET).update('refresh-successor').digest();
+/** The `jti` of the refresh token that follows the one with this hash (rust/crates/base/src/secret.rs successor_jti). */
+export const successorJti = (hash: string): string => crypto.createHmac('sha256', SUCCESSOR_KEY).update(hash).digest('base64url');
+
 export function createJWT(payload: JWTPayload, expiresInSeconds?: number): string {
-  const head = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const expTime = expiresInSeconds !== undefined ? expiresInSeconds : (24 * 60 * 60); // Default to 1 day
-  const payloadWithExp = { ...payload, exp: Math.floor(Date.now() / 1000) + expTime };
-  const body = Buffer.from(JSON.stringify(payloadWithExp)).toString('base64url');
+  return signJWT({ ...payload, exp: Math.floor(Date.now() / 1000) + expTime });
+}
+
+/** A token of exactly these fields, its end among them. */
+export function signJWT(payload: JWTPayload & { exp: number }): string {
+  const head = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${head}.${body}`).digest('base64url');
   return `${head}.${body}.${sig}`;
 }
+
+const BASE64URL = /^[\w-]+$/;
 
 export function verifyJWT(token: string): JWTPayload | false {
   const payload = signedPayload(token);
@@ -48,7 +61,7 @@ const isExpired = (payload: JWTPayload): boolean => !!payload.exp && payload.exp
 function signedPayload(token: string): JWTPayload | false {
   try {
     const parts = token.split('.');
-    if (parts.length !== 3) return false;
+    if (parts.length !== 3 || !parts.every((part) => BASE64URL.test(part))) return false;
     const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${parts[0]}.${parts[1]}`).digest('base64url');
     const sigBuf = Buffer.from(sig);
     const providedBuf = Buffer.from(parts[2]);

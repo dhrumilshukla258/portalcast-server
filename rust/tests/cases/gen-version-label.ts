@@ -2,7 +2,7 @@
 // for a name, a category name and a measured label, with the default word lists and with one
 // portal's changes (content/titleWords.ts). Names: hand-written ones for the label's cases, then
 // names put together at random (fixed seed) from the lists' words, separators and tags. Each case
-// is [name, category, measured, label] (null: not given). rust/src/title_clean.rs must give the same.
+// is [name, category, measured, label] (null: not given). rust/crates/base/src/title_clean.rs must give the same.
 // Run: npx tsx rust/tests/cases/gen-version-label.ts
 import fs from "fs";
 import path from "path";
@@ -93,9 +93,17 @@ const EDITS: { label: string; edits: TitleWordEdits | null; count: number }[] = 
   { label: "emptied", edits: { languages: { add: [], remove: spellings }, tags: { add: [], remove: defaults.tags }, channels: { add: [], remove: defaults.channels } }, count: 300 },
 ];
 
+// Words in other scripts, in any case: which letters are the same is Node's to say ("ß" and "ẞ", "ı" and "I" are not).
+const FOREIGN = ["türkçe", "i\u0307ngilizce", "xрусx", "ελληνικός", "aßa", "xıx", "عربي", "русский"];
+const foreignPool = FOREIGN.flatMap((w) => [w, w.toUpperCase(), w.replace("ß", "ẞ").replace("ı", "I").replace("i\u0307", "İ")]).flatMap((w) => [
+  { name: `Movie - ${w}`, category: undefined, measured: undefined }, { name: `Movie (${w} Sub) hdмакс`, category: undefined, measured: undefined },
+  { name: `Movie - Hindi x${w}x HDМАКС`, category: undefined, measured: undefined }, { name: "Movie", category: `${w} | Дом`, measured: "4K" }, { name: "Movie", category: `TV ${w}HD`, measured: undefined },
+]);
+EDITS.push({ label: "other scripts", edits: { languages: { add: FOREIGN.map((spelling, i) => ({ spelling, language: `Язык ${i}` })), remove: [] }, tags: { add: ["hdмакс"], remove: [] } }, count: foreignPool.length });
+
 const sets = EDITS.map(({ label, edits, count }) => {
   setTitleWordEdits(edits);
-  const cases = pool.slice(0, count).map(({ name, category, measured }) => [
+  const cases = (label === "other scripts" ? foreignPool : pool.slice(0, count)).map(({ name, category, measured }) => [
     name, category ?? null, measured ?? null, iptvVersionLabel(name, category, measured),
   ]);
   return { label, edits, cases };

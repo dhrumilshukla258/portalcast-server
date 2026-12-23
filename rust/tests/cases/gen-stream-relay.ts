@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/stream-relay.json: the byte relays (GET and HEAD /api/proxy/stream and
 // /api/proxy) as Node answers them through hapi, with its security headers and answer stamp, for
-// rust/src/stream_relay.rs and stream_playlist.rs. Each case holds both sides: what the server
+// rust/crates/net/src/stream_relay.rs and stream_playlist.rs. Each case holds both sides: what the server
 // asked of the provider (method, address, every header) and what the app got (status, headers,
 // bytes, whether the body was whole), with what was counted ("Now watching", played or failed,
 // security events), the lines logged, and the links a playlist was given.

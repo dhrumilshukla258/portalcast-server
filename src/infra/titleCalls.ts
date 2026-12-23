@@ -1,4 +1,4 @@
-// What the Rust front door asks of this server when it opens a title itself (rust/src/title_open.rs):
+// What the Rust front door asks of this server when it opens a title itself (rust/crates/play/src/title_open.rs):
 //
 //   POST /__front/title-gone {id: "movie_123" | "series_123", category, slot, titles: 0} -> {ok: boolean}
 //     The provider was asked for this title and gave an empty list (on a portal: in every category too).

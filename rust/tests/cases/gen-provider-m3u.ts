@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/provider-m3u.json: what the REAL src/providers/m3u/parse.ts makes of playlists,
-// for rust/src/provider_m3u_parse.rs. `libraries`: a playlist, and the library as its file has it
+// for rust/crates/provider/src/provider_m3u_parse.rs. `libraries`: a playlist, and the library as its file has it
 // (`JSON.stringify`; null: no entries). `ids`: idOf of some texts. The ids carry viewers' progress, so the
 // lists try every odd thing the patterns can meet: by hand, and mixed by a counter that always runs the same.
 //

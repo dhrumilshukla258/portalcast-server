@@ -536,7 +536,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "portalcast"
-version = "0.1.0"
+version = "1.6.1"
 dependencies = [
  "bytes",
  "flate2",
@@ -546,11 +546,24 @@ dependencies = [
  "httpdate",
  "hyper",
  "hyper-util",
+ "portalcast-accounts",
+ "portalcast-admin",
+ "portalcast-base",
+ "portalcast-catalog",
+ "portalcast-discover",
+ "portalcast-library",
+ "portalcast-lists",
+ "portalcast-media",
+ "portalcast-net",
+ "portalcast-play",
+ "portalcast-provider",
+ "portalcast-titles",
+ "portalcast-tv",
+ "portalcast-upkeep",
  "regex",
  "ring",
  "rusqlite",
  "rustls",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "sha1",
@@ -558,6 +571,275 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "url",
+]
+
+[[package]]
+name = "portalcast-accounts"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "getrandom 0.4.3",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "portalcast-base",
+ "portalcast-net",
+ "ring",
+ "rusqlite",
+ "rustls",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-rustls",
+ "url",
+]
+
+[[package]]
+name = "portalcast-admin"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "hmac",
+ "http-body-util",
+ "hyper",
+ "portalcast-accounts",
+ "portalcast-base",
+ "portalcast-catalog",
+ "portalcast-library",
+ "portalcast-lists",
+ "portalcast-media",
+ "portalcast-net",
+ "portalcast-provider",
+ "portalcast-titles",
+ "portalcast-tv",
+ "portalcast-upkeep",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "portalcast-base"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "getrandom 0.4.3",
+ "hmac",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "portalcast-catalog"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "getrandom 0.4.3",
+ "hyper",
+ "portalcast-base",
+ "portalcast-net",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "sha1",
+ "url",
+]
+
+[[package]]
+name = "portalcast-discover"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "http-body-util",
+ "hyper",
+ "portalcast-base",
+ "portalcast-catalog",
+ "portalcast-net",
+ "rusqlite",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "portalcast-library"
+version = "0.1.0"
+dependencies = [
+ "http-body-util",
+ "hyper",
+ "portalcast-base",
+ "portalcast-media",
+ "portalcast-net",
+ "portalcast-titles",
+ "rusqlite",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "portalcast-lists"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hyper",
+ "portalcast-base",
+ "portalcast-net",
+ "portalcast-provider",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "portalcast-media"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "getrandom 0.4.3",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "portalcast-base",
+ "portalcast-net",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "sha1",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "portalcast-net"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "getrandom 0.4.3",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "portalcast-base",
+ "regex",
+ "rusqlite",
+ "rustls",
+ "rustls-native-certs",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "tokio",
+ "tokio-rustls",
+ "url",
+]
+
+[[package]]
+name = "portalcast-play"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "portalcast-base",
+ "portalcast-catalog",
+ "portalcast-media",
+ "portalcast-net",
+ "portalcast-provider",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "portalcast-provider"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "getrandom 0.4.3",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "portalcast-base",
+ "portalcast-net",
+ "regex",
+ "rusqlite",
+ "rustls",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-rustls",
+ "url",
+]
+
+[[package]]
+name = "portalcast-titles"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "http-body-util",
+ "hyper",
+ "portalcast-base",
+ "portalcast-net",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "sha1",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "portalcast-tv"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "http-body-util",
+ "hyper",
+ "portalcast-base",
+ "portalcast-catalog",
+ "portalcast-net",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "sha1",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "portalcast-upkeep"
+version = "0.1.0"
+dependencies = [
+ "portalcast-base",
+ "portalcast-catalog",
+ "portalcast-media",
+ "portalcast-net",
+ "portalcast-titles",
+ "rusqlite",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

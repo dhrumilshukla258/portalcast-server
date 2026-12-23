@@ -9,6 +9,7 @@ import { initialConfig } from "@/config/server";
 import { logger } from "@/infra/logger";
 import { requestMetrics } from "@/services/RequestMetrics";
 import { recordLinkTime, type LinkKind } from "@/services/linkTimings";
+import { figuresByRust, noteContact, noteOutbound } from "@/services/figuresFromRust";
 
 const counts = new Map<string, number>();
 let lastHour: { at: string; total: number; byKind: Record<string, number> } | null = null;
@@ -46,6 +47,7 @@ export function classifyOutbound(url: string, params?: Record<string, any>, labe
 
 export function countOutbound(url: string, params?: Record<string, any>, label?: string): void {
   const kind = classifyOutbound(url, params, label);
+  if (figuresByRust) return noteOutbound(kind); // counted there, with its hourly line
   counts.set(kind, (counts.get(kind) ?? 0) + 1);
 }
 
@@ -54,6 +56,7 @@ export function noteOutboundResult(url: string, answered: boolean): void {
   let host = "";
   try { host = new URL(url).hostname.toLowerCase(); } catch { return; }
   if (!host || host !== portalHost()) return;
+  if (figuresByRust) noteContact(answered);
   if (answered) portalLastAnswer = Date.now();
   else portalLastFailure = Date.now();
 }
@@ -67,7 +70,7 @@ export function addFrontOutbound(message: any): void {
   for (const { ok, status, n } of Array.isArray(message?.live) ? message.live : []) {
     for (let i = 0; i < Math.min(Number(n) || 0, 10_000); i++) requestMetrics.record("live", ok ? "success" : "error", status ?? undefined);
   }
-  // What it asked the provider, when it is the side that asks (rust/src/provider_counts.rs).
+  // What it asked the provider, when it is the side that asks (rust/crates/provider/src/provider_counts.rs).
   for (const { category, ok, status, n } of Array.isArray(message?.portal) ? message.portal : []) {
     for (let i = 0; i < Math.min(Number(n) || 0, 10_000); i++) requestMetrics.record(category, ok ? "success" : "error", status ?? undefined);
   }

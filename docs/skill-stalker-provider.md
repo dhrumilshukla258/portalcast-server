@@ -6,14 +6,14 @@ Related: [[skill-xtream-provider]], [[skill-stream-tokens]]
 
 ## Which side asks the portal
 
-One portal account is one device: exactly one process asks it. `PORTALCAST_PROVIDER` in the container's environment decides at start (`rust/src/provider_side.rs` `Asks`); both sides log it.
+One portal account is one device: exactly one process asks it. `PORTALCAST_PROVIDER` in the container's environment decides at start (`rust/crates/provider/src/provider_side.rs` `Asks`); both sides log it.
 
 | | Unset (default) | `rust` |
 |---|---|---|
-| Asks the portal | Node, `src/providers/stalker.ts` (below) | Rust, `rust/src/provider_stalker.rs` |
+| Asks the portal | Node, `src/providers/stalker.ts` (below) | Rust, `rust/crates/provider/src/provider_stalker.rs` |
 | Rust's routes | through Node (`/__front/provider`, `/__front/channel-link`) | in the same process |
 | Node's routes and jobs | directly | `src/providers/rust.ts` `RustProvider` -> `POST /provider/ask` on the control socket |
-| Downloads | Node, with the session's headers to every host | `rust/src/provider_downloads.rs`: one request per file, MAC and token to the portal's own host only |
+| Downloads | Node, with the session's headers to every host | `rust/crates/provider/src/provider_downloads.rs`: one request per file, MAC and token to the portal's own host only |
 
 With `rust`:
 

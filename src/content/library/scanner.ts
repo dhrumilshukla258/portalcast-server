@@ -12,6 +12,7 @@
 //      progress is kept). A library folder that is gone or empty while it had files is
 //      skipped instead, so an unplugged disk never empties the library.
 
+import { askTitles, titlesByRust } from "@/content/titlesFromRust";
 import { storePeople, peopleCount, peopleOf, titleKeyOf } from "@/content/people";
 import { withBusyRetry } from "@/infra/busyRetry";
 import { lockOf } from "@/content/customArt";
@@ -73,6 +74,32 @@ async function statOf(p: string): Promise<fs.Stats | null> {
     return null;
   }
 }
+
+/**
+ * Whether a folder between [root] and a known path is empty: a share that is not mounted looks like
+ * an empty folder, without an error. What was known below it is not marked missing then.
+ */
+async function belowEmptyFolder(root: string, relPath: string, memo: Map<string, boolean>): Promise<boolean> {
+  let dir = path.dirname(relPath);
+  while (dir && dir !== "." && dir !== path.dirname(dir)) {
+    const abs = path.join(root, dir);
+    let empty = memo.get(abs);
+    if (empty === undefined) {
+      empty = await fs.promises.readdir(abs).then((names) => names.length === 0, () => false);
+      memo.set(abs, empty);
+    }
+    if (empty) return true;
+    dir = path.dirname(dir);
+  }
+  return false;
+}
+
+/** The probe, replaceable in tests. */
+let probe: typeof probeFile = probeFile;
+export function setProbeForTest(fn: typeof probeFile | null): void { probe = fn ?? probeFile; }
+
+/** A probe that ran out of time says nothing about the file (a slow disk). */
+const timedOut = (e: any): boolean => !!(e?.killed || e?.signal === "SIGTERM" || e?.code === "ETIMEDOUT");
 
 /** A Kodi/Jellyfin NFO file, fully parsed (content/library/nfo.ts), or null. */
 async function readNfo(p: string): Promise<NfoData | null> {
@@ -362,6 +389,7 @@ export function isScanning(): boolean {
 
 /** Scans one library (or all enabled ones). Returns a one-line summary. */
 export async function scanLibraries(onlyId?: number): Promise<string> {
+  if (titlesByRust()) { await askTitles("scan", {}); return "started by the front door"; }
   if (scanning) {
     pending.add(onlyId ?? "all");
     return "queued: a scan is running, this one follows it";
@@ -484,12 +512,15 @@ async function scanOne(lib: Library): Promise<ScanSummary> {
         if (changed || !row.probedAt) {
           await paceWhileStreaming();
           try {
-            const p = await probeFile(path.join(root, f.relPath));
+            const p = await probe(path.join(root, f.relPath));
             Object.assign(row, { ...p, probedAt: new Date(), probeError: null });
             if (!f.versionLabel) row.versionLabel = resolutionLabel(p.width, p.height);
           } catch (e: any) {
-            row.probeError = String(e?.message ?? e).slice(0, 300);
-            row.probedAt = new Date();
+            // A timeout is left open (no probedAt, no error): the next scan tries again.
+            if (!timedOut(e)) {
+              row.probeError = String(e?.message ?? e).slice(0, 300);
+              row.probedAt = new Date();
+            }
           }
           sum.probed++;
         }
@@ -505,8 +536,10 @@ async function scanOne(lib: Library): Promise<ScanSummary> {
   if (scannedRoots.length) {
     const now = new Date();
     const gone = await MediaFile.findAll({ where: { libraryId: lib.id, root: { [Op.in]: scannedRoots }, missingSince: null } });
+    const empties = new Map<string, boolean>();
     for (const f of gone) {
       if (seenFileIds.has(f.id)) continue;
+      if (lib.source !== "jellyfin" && (await belowEmptyFolder(f.root, f.relPath, empties))) continue; // unreadable, not gone
       f.missingSince = now;
       await f.save();
       sum.missing++;
@@ -514,6 +547,7 @@ async function scanOne(lib: Library): Promise<ScanSummary> {
     const items = await LocalItem.findAll({ where: { libraryId: lib.id, root: { [Op.in]: scannedRoots } } });
     for (const it of items) {
       if (seenItemIds.has(it.id)) continue;
+      if (lib.source !== "jellyfin" && ((await belowEmptyFolder(it.root, path.join(it.relPath, "x"), empties)))) continue; // unreadable, not gone
       if (!it.missingSince) {
         it.missingSince = now;
         await it.save();

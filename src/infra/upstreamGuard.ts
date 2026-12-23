@@ -54,7 +54,7 @@ export function providerAddress(): URL | null {
 
 const placeOf = (url: URL | null) => url && { host: hostKey(url.hostname), port: Number(url.port || (url.protocol === "https:" ? 443 : 80)) };
 
-/** What the front door fetches images by (rust/src/upstream.rs Facts): never a path or an account. */
+/** What the front door fetches images by (rust/crates/net/src/upstream.rs Facts): never a path or an account. */
 export function upstreamFacts() {
   let guide: URL | null = null;
   try { if (initialConfig.providerType === "m3u" && initialConfig.xmltvUrl) guide = new URL(initialConfig.xmltvUrl); } catch { /* none */ }
@@ -64,7 +64,7 @@ export function upstreamFacts() {
     provider: placeOf(providerAddress()),
     guide: placeOf(guide),
     direct: directOutbound(),
-    // The active profile: what is kept of its channels is not another's (rust/src/live_portal.rs).
+    // The active profile: what is kept of its channels is not another's (rust/crates/media/src/live_portal.rs).
     slot: activeSlot(),
   };
 }

@@ -1,5 +1,5 @@
 // What movies.ts and series.ts share when a title of the provider is opened (a movieId): whose title it
-// is, what the provider says of it, and what an empty answer means. rust/src/title_open.rs does the same.
+// is, what the provider says of it, and what an empty answer means. rust/crates/play/src/title_open.rs does the same.
 //
 // A title is only gone when the provider gives an empty first page for the whole title and, on a portal,
 // gives one again when asked in every category: a portal answers empty for a category that is stale,

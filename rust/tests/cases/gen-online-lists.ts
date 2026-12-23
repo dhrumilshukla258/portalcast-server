@@ -1,6 +1,6 @@
-// Writes rust/src/region_names.in (Intl.DisplayNames' region names, as homeCharts.ts countryName
+// Writes rust/crates/discover/src/region_names.in (Intl.DisplayNames' region names, as homeCharts.ts countryName
 // reads them) and rust/tests/cases/online-lists.json: what Node's own code does with stand-in
-// answers for the online lists, so rust/src/online_lists.rs, sports_fetch.rs and tmdb_http.rs can
+// answers for the online lists, so rust/crates/discover/src/online_lists.rs, sports_fetch.rs and tmdb_http.rs can
 // be held to it:
 //   - Home's lists (homeCharts.ts, homeThemes.ts, infra/homeOnline.ts): the message Rust is sent,
 //     the Home version's two stamps and the requests made, with no TMDB key, with one, and while
@@ -440,7 +440,7 @@ async function main() {
     dates: dateCases(),
     sports: { files: Object.fromEntries(Object.entries(sportsFiles).map(([k, v]) => [k, v])), main: sportsMain, cut },
   };
-  fs.writeFileSync(path.join(here, "../../src/region_names.in"), regionTable());
+  fs.writeFileSync(path.join(here, "../../crates/discover/src/region_names.in"), regionTable());
   const file = path.join(here, "online-lists.json");
   fs.writeFileSync(file, JSON.stringify(out) + "\n");
   const size = fs.statSync(file).size;

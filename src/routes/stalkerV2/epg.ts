@@ -81,7 +81,7 @@ export const epgRoutes: ServerRoute[] = [
     method: "GET",
     path: "/api/v2/epg",
     // Whole guide, unchanged shape: `{ timestamp, data: { [channelId]: EPG_List[] } }`, or `[]`
-    // when there is no guide younger than 12 h. Served from a prebuilt gzip buffer (see
+    // when there is none (one older than 12 h counts until its last programme has ended). Served from a prebuilt gzip buffer (see
     // content/epgServe.ts) instead of parse + re-serialise of ~50 MB per request.
     handler: async (request, h) => {
       try {
@@ -104,7 +104,7 @@ export const epgRoutes: ServerRoute[] = [
     // hour-aligned: windowStart = start of the current hour, windowEnd = windowStart + (hours+1) h,
     // so one response covers now..now+hours for the whole hour. Channels with no programme in
     // the window are omitted. `ids=1,2,3` restricts it to those channels. ETag + If-None-Match
-    // (304) supported. No guide (or one older than 12 h) -> `{ timestamp: null, data: {} }`.
+    // (304) supported. No guide (or one older than 12 h that has ended) -> `{ timestamp: null, data: {} }`.
     handler: async (request, h) => {
       try {
         const q = request.query as { hours?: string; ids?: string };

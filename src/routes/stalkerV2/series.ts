@@ -37,6 +37,7 @@ import {
 import { mintDownloadToken, DownloadPayload } from "@/services/downloadTokens";
 import crypto from "crypto";
 import { getEpgCache, fetchAndCacheEpg } from "@/content/epg";
+import { refuseListWrite } from "@/content/listsFromRust";
 import { getPublicOrigin } from "@/infra/publicUrl";
 import { keptByFrontDoor } from "@/infra/titleCalls";
 import { channelLogoPath, proxiedLogoPath, proxiedImageUrl } from "@/providers/portalAssets";
@@ -418,6 +419,7 @@ export const seriesRoutes: ServerRoute[] = [
     path: "/api/v2/refresh-series-groups",
     handler: async (request, h) => {
       try {
+        refuseListWrite("series categories"); // before the provider is asked
         const profileId = await getActiveProfileId();
 
         // Try native series API first (Type 2 portal)

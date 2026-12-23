@@ -6,6 +6,7 @@
 import { QueryTypes } from "sequelize";
 import { XtreamCache } from "@/models/XtreamCache";
 import { logger } from "@/infra/logger";
+import { refuseListWrite } from "@/content/listsFromRust";
 
 const pending = new Map<number, [number, number]>(); // episodeId -> [seriesId, episodeNum]
 let flushing: Promise<void> | null = null;
@@ -15,6 +16,7 @@ const db = () => XtreamCache.sequelize!;
 
 /** Records an episode's series (batched; visible to episodeLocation at once). */
 export function rememberEpisode(episodeId: string | number, seriesId: string | number, episodeNum: number): void {
+  refuseListWrite("an episode's series");
   const e = Number(episodeId), s = Number(seriesId);
   if (!Number.isSafeInteger(e) || !Number.isSafeInteger(s)) return;
   pending.set(e, [s, Number.isFinite(episodeNum) ? episodeNum : 0]);

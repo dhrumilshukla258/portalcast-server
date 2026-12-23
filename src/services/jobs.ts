@@ -8,7 +8,7 @@
 // New background work registers here. The older timers in server.ts (EPG refresh,
 // catalog warm-up, enrichment) still run on their own and move here as they are touched.
 
-// Behind the front door the nightly jobs are Rust's (rust/src/jobs.rs), and those here wait for their turn
+// Behind the front door the nightly jobs are Rust's (rust/crates/upkeep/src/jobs.rs), and those here wait for their turn
 // in its queue (jobsRust.ts).
 
 import { logger } from "@/infra/logger";

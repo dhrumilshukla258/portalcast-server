@@ -1,5 +1,5 @@
 // Writes a large made-up playlist and guide to target/measure, for the two programs that measure the M3U client
-// with them: rust/src/provider_m3u_measure.rs and m3u-node.ts. 100,000 entries (10,000 channels, 60,000 films,
+// with them: rust/crates/provider/src/provider_m3u_measure.rs and m3u-node.ts. 100,000 entries (10,000 channels, 60,000 films,
 // 30,000 episodes) and 50 MB of XMLTV, programmes from two hours ago on. The same each time, but for the hours.
 //
 // Run: node scripts/bench/m3u-files.mjs   (kiln platform `measure` does)

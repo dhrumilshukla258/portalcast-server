@@ -146,6 +146,6 @@ jobs:
           docker exec pc sh -c 'find /app/node_modules -type f | wc -l'
       - name: The image's ffmpeg reads films the way the server lets it
         run: |
-          FORMATS=$(sed -n 's/^const FORMATS: &str = "\(.*\)";$/\1/p' rust/src/media_probe.rs)
+          FORMATS=$(sed -n 's/^\(pub[()a-z]* \)\{0,1\}const FORMATS: &str = "\(.*\)";$/\2/p' rust/crates/media/src/media_probe.rs)
           [ -n "$FORMATS" ] || { echo "no FORMATS in media_probe.rs"; exit 1; }
           docker exec -i pc sh -s -- "$FORMATS" < scripts/smoke-media.sh

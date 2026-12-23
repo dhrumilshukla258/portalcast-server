@@ -4,6 +4,8 @@ Setting **Match titles with IMDb first** (`imdbMatching`, Admin → Settings →
 
 ## Index (job `imdb-titles`, weekly; at once when the setting is turned on)
 
+The week counts from the index file's own time, so restarts don't put it off. A first build that failed is tried again after 6 hours (`rust/crates/upkeep/src/jobs.rs` `IMDB_AGAIN_MS`).
+
 A worker thread streams six IMDb files (about 1.9 GB to download: ratings, titles, alternative names, crew, principal cast, people) through gunzip into `imdb.db` next to the database, then swaps it in. Kept: movies and series (no episodes, shorts or adult titles) with at least one vote or from the last two years, under every name they are known by (normalized: no accents, case, apostrophes or punctuation; "&" is "and"; a leading "the" optional), with their year, votes (exact, any size) and rating, and their people: directors and the first ten cast, as 32-bit hashes of their normalized names packed into one row per title (`credits`; names are compared, never kept). Size measured once: 649,133 titles, 2.05 million names, 5.8 million credits; 167 MB; 6-8 min to build; the server process at about 375 MB meanwhile (not re-checked). Missing at start-up with the setting on: built 10 minutes after start.
 
 ## Match

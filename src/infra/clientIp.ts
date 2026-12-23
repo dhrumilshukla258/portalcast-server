@@ -58,6 +58,13 @@ function cidrMatcher(entry: string): Matcher | null {
   return null; // IPv6 CIDRs: list the exact address instead
 }
 
+/** What may be saved as trusted proxies (rust/crates/admin/src/admin_settings.rs are_proxies): each part one, and no range so wide that strangers are in it. */
+export function areProxies(text: string): boolean {
+  const isPrivate = (part: string) => part.trim().toLowerCase() === "private";
+  const isProxy = (part: string) => !isPrivate(part) && !(Number(part.split("/")[1] ?? 32) < 8) && cidrMatcher(part) !== null;
+  return isPrivate(text) || text.split(",").map((part) => part.trim()).filter(Boolean).every(isProxy);
+}
+
 // Rebuilt only when the setting's text changes (Admin → Settings, or TRUSTED_PROXIES).
 let builtFor: string | null = null;
 let matchers: Matcher[] = [];
@@ -100,7 +107,7 @@ export function clientIp(request: Request): string {
   return remote;
 }
 
-/** The address a sign-in bucket is for: whoever has one IPv6 address has the whole /64 around it (rust/src/security.rs). */
+/** The address a sign-in bucket is for: whoever has one IPv6 address has the whole /64 around it (rust/crates/net/src/security.rs). */
 export function bucketAddress(ip: string): string {
   if (!net.isIPv6(ip)) return ip;
   const [head, tail] = ip.split("%")[0].split("::");

@@ -1,4 +1,5 @@
 import axios from "axios";
+import crypto from "crypto";
 import { Op } from "sequelize";
 import { Readable } from "stream";
 import { StreamFailure } from "@/models/StreamFailure";
@@ -7,9 +8,11 @@ import { clearDiscoverCache } from "@/services/discoverCache";
 import { ContentOverride } from "@/models/ContentOverride";
 import { ContentCache } from "@/models/ContentCache";
 import { ConfigProfile } from "@/models/ConfigProfile";
+import { User } from "@/models/User";
 import { contentKey } from "@/content/overrides";
 import { logger } from "@/infra/logger";
-import { hostOf } from "@/infra/logSafe";
+import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
+import { hostOf, withoutAddresses } from "@/infra/logSafe";
 import { relayAgents } from "@/infra/upstreamGuard";
 import type { StreamTokenMeta } from "@/services/StreamTokens";
 
@@ -19,10 +22,36 @@ import type { StreamTokenMeta } from "@/services/StreamTokens";
 // covers the rest. Owner's rule: after 3 failed tries hide the movie and show
 // the admin a list of failed items so they can test/fix them.
 // See docs/skill-stream-failures.md.
+//
+// Behind the front door with PORTALCAST_FAILURES=rust (rust/crates/admin/src/failure_rows.rs) Rust alone writes these rows: what
+// this server's own streams did goes there (POST /failures/told), and Admin's list is answered there but for a row
+// with an odd value. RUST_LEAVE=failures is the way back.
+export const failuresByRust = behindFrontDoor && process.env.PORTALCAST_FAILURES === "rust";
+
+const tell = (result: object): void => {
+  frontDoorCall("POST", "/failures/told", result).catch((e) => logger.error(`[StreamFailures] not passed to the front door: ${e?.message ?? e}`));
+};
 
 export const FAILURE_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const AUTO_HIDE_THRESHOLD = 3;
+/** Strikes of how many accounts it takes to hide a title for everybody, where more than one is active. */
+const ACCOUNTS_TO_HIDE = 2;
 const MAX_ATTEMPT_TOKENS = 10;
+
+/** Who played it, as kept with a strike: enough to tell accounts apart, and no address of anybody. */
+export function accountOf(label: string): string {
+  return crypto.createHash("sha256").update(label).digest("hex").slice(0, 8);
+}
+
+// attemptTokens holds "<attempt>", or a strike: "d:<attempt>|<account>" ("d:<attempt>" from before accounts were kept).
+const attemptIn = (kept: string): string => (kept.startsWith("d:") ? kept.slice(2).split("|")[0] : kept);
+const accountsIn = (kept: string[]): number => new Set(kept.filter((a) => a.startsWith("d:")).map((a) => a.split("|")[1] ?? "")).size;
+
+/** Whether these strikes are enough: three, and of two accounts unless there is only one that could play it. */
+async function isEnoughToHide(attempts: string[]): Promise<boolean> {
+  if (attempts.filter((a) => a.startsWith("d:")).length < AUTO_HIDE_THRESHOLD) return false;
+  return accountsIn(attempts) >= ACCOUNTS_TO_HIDE || (await User.count({ where: { isActive: true } })) <= 1;
+}
 // Live tokens come from the channel list and are reused for every play of a
 // channel, so one token ≠ one attempt — bucket live failures by time instead.
 const LIVE_ATTEMPT_BUCKET_MS = 10 * 60 * 1000;
@@ -63,10 +92,10 @@ export function isDefinitiveFailure(status: number | null): boolean {
   return status === 404 || status === 410;
 }
 
-// Error strings can embed the upstream URL (DNS/connection errors) — strip
-// anything URL-shaped before it reaches the DB or the admin UI.
+// Error strings can embed the upstream URL (DNS/connection errors) — only its
+// host and what holds no secret reaches the DB or the admin UI.
 export function sanitizeError(msg: unknown): string {
-  return String(msg ?? "").replace(/https?:\/\/\S+/g, "<url>").slice(0, 300);
+  return withoutAddresses(String(msg ?? "")).slice(0, 300);
 }
 
 async function activeProfileId(): Promise<number> {
@@ -124,12 +153,15 @@ export function recordFailure(
   status: number | null,
   error: string,
   upstreamUrl?: string | null,
+  /** accountOf the token's viewer. */
+  account?: string,
 ): void {
   if (!meta?.itemType || !meta.itemId) return;
   const attempt = attemptKeyFor(meta, tokenId);
   const healthyUntil = healthy.get(attempt);
   if (meta.itemType !== "live" && healthyUntil && healthyUntil > Date.now()) return; // transient mid-play error
   healthy.delete(attempt);
+  if (failuresByRust) return tell({ ok: false, attempt, meta, status, error: sanitizeError(error), host: hostOf(upstreamUrl), account });
 
   const itemType = meta.itemType;
   const itemId = String(meta.itemId);
@@ -161,9 +193,10 @@ export function recordFailure(
     // device holds the only connection used to hide a perfectly good movie. Those
     // still count (the admin list shows them) but never hide anything.
     // Strike attempts are stored as "d:<attempt>" so no schema change is needed.
-    const definitive = isDefinitiveFailure(status);
-    const strikeKey = `d:${attempt}`;
-    const isNewAttempt = !attempts.includes(attempt) && !attempts.includes(strikeKey);
+    // So does a file that is not known to be the title's (`hideable`: content/ownFile.ts).
+    const definitive = isDefinitiveFailure(status) && meta.hideable !== false;
+    const strikeKey = `d:${attempt}${account ? `|${account}` : ""}`;
+    const isNewAttempt = !attempts.some((a) => attemptIn(a) === attempt);
     if (isNewAttempt) {
       count += 1;
       attempts.push(definitive ? strikeKey : attempt);
@@ -172,7 +205,6 @@ export function recordFailure(
     } else if (definitive && attempts.includes(attempt)) {
       attempts = attempts.map((a) => (a === attempt ? strikeKey : a)); // same attempt, now a 404
     }
-    const strikes = attempts.filter((a) => a.startsWith("d:")).length;
 
     row.failureCount = count;
     row.attemptTokens = attempts;
@@ -188,7 +220,7 @@ export function recordFailure(
     row.firstFailedAt = row.firstFailedAt ?? now;
     row.lastFailedAt = now;
 
-    if (itemType === "movie" && row.hideable && !row.autoHidden && strikes >= AUTO_HIDE_THRESHOLD) {
+    if (itemType === "movie" && row.hideable && !row.autoHidden && definitive && (await isEnoughToHide(attempts))) {
       await autoHide(row);
     }
     row.changed("attemptTokens", true);
@@ -209,6 +241,7 @@ export function recordSuccess(meta: StreamTokenMeta, tokenId?: string): void {
   const until = healthy.get(attempt);
   if (until && until > now) return;
   healthy.set(attempt, now + (meta.itemType === "live" ? HEALTHY_TTL_LIVE_MS : HEALTHY_TTL_VOD_MS));
+  if (failuresByRust) return tell({ ok: true, attempt, meta });
 
   const itemType = meta.itemType;
   const itemId = String(meta.itemId);

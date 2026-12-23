@@ -1,5 +1,5 @@
 // When the jobs of services/jobs.ts are due: after a start with a clock that was ahead, and for one that runs
-// more seldom than the server is restarted (the same in rust/src/jobs.rs).
+// more seldom than the server is restarted (the same in rust/crates/upkeep/src/jobs.rs).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";

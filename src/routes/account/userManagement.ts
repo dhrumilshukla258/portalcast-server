@@ -13,6 +13,27 @@ import { socketService } from "@/services/SocketService";
 import { streamTracker } from "@/services/StreamTracker";
 import { requestMetrics } from "@/services/RequestMetrics";
 import { SubtitleChoice } from "@/models/SubtitleChoice";
+import { deleteAllProgressOf } from "@/content/viewers";
+import { deleteAllListsOf } from "@/content/myList";
+import crypto from "crypto";
+
+/** A session as the admin page reads it: its name and who watches, never the stream's own address. */
+export function publicSession(s: ReturnType<typeof streamTracker.list>[number]) {
+  return {
+    ...s,
+    key: crypto.createHash("sha256").update(s.key).digest("hex").slice(0, 16),
+    resource: "unknown",
+  };
+}
+
+/** The user fields the admin page may have. */
+export const USER_FIELDS = ["id", "email", "name", "role", "isActive", "avatarUrl", "preferences", "lastLogin", "createdAt", "updatedAt"] as const;
+/** An account as the admin page may have it. */
+export const publicUser = (user: User): Record<string, unknown> => Object.fromEntries(USER_FIELDS.map((field) => [field, (user.toJSON() as any)[field]]));
+
+/** The shortest password an admin may give: as long as at sign-up. */
+const MIN_PASSWORD = 8;
+const SHORT_PASSWORD = `Password must be at least ${MIN_PASSWORD} characters`;
 
 export const userManagementRoutes: ServerRoute[] = [
   {
@@ -23,7 +44,7 @@ export const userManagementRoutes: ServerRoute[] = [
       if (!userPayload) {
         return h.response({ error: "Forbidden" }).code(403);
       }
-      return { count: streamTracker.count(), sessions: streamTracker.list() };
+      return { count: streamTracker.count(), sessions: streamTracker.list().map(publicSession) };
     },
   },
   {
@@ -103,6 +124,7 @@ export const userManagementRoutes: ServerRoute[] = [
 
       try {
         const users = await User.findAll({
+          attributes: [...USER_FIELDS],
           order: [["createdAt", "DESC"]]
         });
         // Same raw-model-array serialization quirk as GET /api/user/progress
@@ -113,9 +135,6 @@ export const userManagementRoutes: ServerRoute[] = [
           if (typeof plain.preferences === "string") {
             try { plain.preferences = JSON.parse(plain.preferences); } catch { /* leave as-is */ }
           }
-          delete plain.passwordHash;
-          delete plain.salt;
-          delete plain.openSubtitlesPasswordEnc;
           return plain;
         });
       } catch (error) {
@@ -149,11 +168,11 @@ export const userManagementRoutes: ServerRoute[] = [
         }
 
         let passwordFields = {};
-        if (password && password.trim().length >= 6) {
+        if (password && password.trim().length >= MIN_PASSWORD) {
           const { hash, salt } = hashPassword(password);
           passwordFields = { passwordHash: hash, salt };
         } else if (password) {
-          return h.response({ error: "Password must be at least 6 characters" }).code(400);
+          return h.response({ error: SHORT_PASSWORD }).code(400);
         }
 
         const newUser = await User.create({
@@ -170,9 +189,7 @@ export const userManagementRoutes: ServerRoute[] = [
         });
 
         // Don't return credentials fields in response
-        const resUser = newUser.toJSON() as any;
-        delete resUser.passwordHash;
-        delete resUser.salt;
+        const resUser = publicUser(newUser);
         return resUser;
       } catch (error) {
         logger.error({ err: error }, "Error creating user");
@@ -198,6 +215,10 @@ export const userManagementRoutes: ServerRoute[] = [
         if (!user) {
           return h.response({ error: "User not found" }).code(404);
         }
+        // Nothing is changed for a request that is refused.
+        if (password && password.trim().length < MIN_PASSWORD) {
+          return h.response({ error: SHORT_PASSWORD }).code(400);
+        }
 
         if (Number(user.id) === Number(userPayload.userId)) {
           if (isActive === false) {
@@ -216,15 +237,11 @@ export const userManagementRoutes: ServerRoute[] = [
         if (name !== undefined) user.name = name.trim();
         if (role !== undefined) user.role = role;
         if (isActive !== undefined) user.isActive = !!isActive;
-        forgetAccountStatus(user.id);
         if (isActive === false || (role !== undefined && role !== "admin" && user.changed("role"))) {
           await revokeAllForUser(user.id, isActive === false ? "account disabled" : "role changed");
         }
 
         if (password) {
-          if (password.trim().length < 6) {
-            return h.response({ error: "Password must be at least 6 characters" }).code(400);
-          }
           const { hash, salt } = hashPassword(password);
           user.passwordHash = hash;
           user.salt = salt;
@@ -238,10 +255,11 @@ export const userManagementRoutes: ServerRoute[] = [
             await user.save({ transaction });
             await revokeAllForUser(user.id, "password set by admin", transaction);
           });
-          forgetAccountStatus(user.id);
         } else {
           await user.save();
         }
+        // Only now: what is read again is what was saved.
+        forgetAccountStatus(user.id);
 
         // Trigger the approval email if the status changed from inactive to active
         if (isNewlyApproved) {
@@ -250,9 +268,7 @@ export const userManagementRoutes: ServerRoute[] = [
           });
         }
 
-        const resUser = user.toJSON() as any;
-        delete resUser.passwordHash;
-        delete resUser.salt;
+        const resUser = publicUser(user);
         if (password && Number(user.id) === Number(userPayload.userId)) {
           // Their own password: this sign-in ended with the others, so here is a new one.
           await user.reload();
@@ -289,9 +305,16 @@ export const userManagementRoutes: ServerRoute[] = [
 
         await revokeAllForUser(user.id, "account deleted");
         forgetAccountStatus(user.id);
-        // Their subtitle choices go too (they counted toward what everyone sees first).
-        await SubtitleChoice.destroy({ where: { userId: user.id } });
-        await user.destroy();
+        // Their progress, My List and subtitle choices (which counted toward what everyone sees first)
+        // go with the account, in one transaction; nobody else's rows are touched.
+        const forget = await User.sequelize!.transaction(async (transaction) => {
+          const done = await deleteAllProgressOf(user.id, transaction);
+          await deleteAllListsOf(user.id, transaction);
+          await SubtitleChoice.destroy({ where: { userId: user.id }, transaction });
+          await user.destroy({ transaction });
+          return done;
+        });
+        forget();
         return { success: true, message: "User deleted successfully" };
       } catch (error) {
         logger.error({ err: error }, "Error deleting user");

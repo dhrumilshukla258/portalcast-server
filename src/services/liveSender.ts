@@ -1,4 +1,4 @@
-// The live connection's Node side once the Rust front door serves it (rust/src/live_connection.rs): what
+// The live connection's Node side once the Rust front door serves it (rust/crates/accounts/src/live_connection.rs): what
 // only this server knows goes there over the control socket, and Rust decides which apps are told.
 // The methods are those of SocketService, so its callers need not know which one serves.
 //

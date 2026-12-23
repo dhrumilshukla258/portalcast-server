@@ -22,10 +22,16 @@
 //!   POST /provider/ask      {op, args, background}: a question for the provider -> {ok, slot}, {down} or {failed, paused}
 //!   POST /provider/download {id, series, isSeries, cmd} or {path}: a portal's file (provider_downloads.rs) -> its bytes, with `x-portalcast-ending`; 404 {error}, 502 {error}
 //!   (the last three: 404 when Node asks the provider itself)
+//!   POST /lists/...   {...}: the provider's lists, when they are kept here (list_side.rs `Lists::answer`): a category, a series' episodes, a title taken out, a run by hand, a profile forgotten, the lists cleared -> {ok}, {down} or {failed, paused}; 404 when Node keeps them
+//!   POST /titles/...  {...}: the titles of the catalog, when they are kept here (title_side.rs `TitleSide::answer`): one that is gone, a pass, a season's episodes to keep, a note that the version has to move -> {ok}; 500 {error}; 404 when Node keeps them
 //!   POST /live/push         {room, event, data} or a list of them: for the apps' live connection (live_connection.rs) -> 204
 //!   GET  /live/devices      -> {devices, logging, portalMetrics}
 //!   (these two: 404 when Node holds the live connection itself)
 //!   POST /home/want         {countries}: a Home Node makes needs the online lists (online_lists.rs) -> the message of /home/online; 404 when Node fetches them
+//!   GET  /figures/health    whether the portal is there (admin_desk.rs)       -> {iptv, since, checkedAt}
+//!   POST /figures/noted     {counts, portalAnsweredAt, portalFailedAt, touches}: what Node asked and streamed itself -> 204
+//!   (these two: 404 when Node keeps the figures itself)
+//!   POST /failures/told     {ok, attempt, meta, status, error, host}: a stream Node serves itself played or failed (failure_rows.rs) -> 204; 404 when Node writes these rows
 //!   POST /mail/send         {kind: "test", to} waits for the mail server -> {ok: true} or {ok: false, error}; {kind: "approved" | "approval", name, email} -> {ok: true} (mail.rs)
 //!   /jobs/hello, /jobs/list, /jobs/turn, /jobs/done, /jobs/run   the nightly jobs and the one queue (jobs.rs)
 
@@ -48,6 +54,10 @@ const MAX_BODY: usize = 64 * 1024;
 const MAX_STAMP: usize = 2 * 1024 * 1024;
 /// The online lists of Home (every country's Netflix Top 10 and TMDB lists).
 const MAX_ONLINE: usize = 8 * 1024 * 1024;
+/// What Node noted in a few seconds (src/services/figuresFromRust.ts sends 200 streams at most).
+const MAX_NOTED: usize = 1024 * 1024;
+/// A season's episodes, or a film's keyframes (title_side.rs).
+const MAX_TITLES: usize = 8 * 1024 * 1024;
 /// Every league's games (sports.rs).
 const MAX_LEAGUES: usize = 48 * 1024 * 1024;
 
@@ -70,12 +80,20 @@ pub struct Control {
     pub built_in_key: Arc<std::sync::OnceLock<String>>,
     /// The provider, when it is asked from here.
     pub provider: Option<Arc<crate::provider_side::Side>>,
+    /// The provider's lists, when they are kept here.
+    pub lists: Option<Arc<crate::list_side::Lists>>,
+    /// The titles, when they are kept here.
+    pub titles: Option<Arc<crate::title_side::TitleSide>>,
     /// The apps' live connection, when it is held here.
     pub live_connection: Option<Arc<crate::live_connection::LiveConnection>>,
     /// The online lists of Home, when they are fetched here.
     pub online_lists: Option<Arc<crate::online_lists::OnlineLists>>,
     /// The nightly jobs, when they run here.
     pub jobs: Option<Arc<crate::jobs::Jobs>>,
+    /// What streams did (stream_events.rs).
+    pub events: Arc<crate::stream_events::StreamEvents>,
+    /// Admin's figures, when they are kept here.
+    pub figures: Option<Arc<crate::admin_desk::FiguresHere>>,
 }
 
 /// Where Node reaches the control socket.
@@ -402,6 +420,9 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
             let by_hand = asked["reason"] == "admin";
             let is_direct = asked["direct"] == true;
             let defaults = asked["defaults"].take();
+            if let Some(lists) = control.lists.as_ref().filter(|_| by_hand) {
+                lists.switched();
+            }
             match side.switch(by_hand, defaults, is_direct).await {
                 Ok(now) => {
                     let now = format!("{now:?}").to_lowercase();
@@ -434,6 +455,68 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
             let mut response = json(&serde_json::json!({ "error": why }));
             *response.status_mut() = code;
             response
+        }
+        (Method::POST, path) if path.starts_with("/lists/") => {
+            let Some(lists) = &control.lists else {
+                return status(StatusCode::NOT_FOUND);
+            };
+            let Some(message) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            match lists.answer(path, &message).await {
+                Some(Ok(answer)) => json_text(answer),
+                Some(Err(why)) => {
+                    let mut response = json(&serde_json::json!({ "error": why }));
+                    *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+                    response
+                }
+                None => status(StatusCode::NOT_FOUND),
+            }
+        }
+        (Method::POST, path) if path.starts_with("/titles/") => {
+            let Some(titles) = &control.titles else {
+                return status(StatusCode::NOT_FOUND);
+            };
+            let path = path.to_string();
+            let Some(message) = read_json_up_to(request, MAX_TITLES).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            match titles.answer(&path, &message).await {
+                Some(Ok(answer)) => json_text(answer),
+                Some(Err(why)) => {
+                    let mut response = json(&serde_json::json!({ "error": why }));
+                    *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+                    response
+                }
+                None => status(StatusCode::NOT_FOUND),
+            }
+        }
+        (Method::GET, "/figures/health") => match &control.figures {
+            Some(figures) => json(&figures.health()),
+            None => status(StatusCode::NOT_FOUND),
+        },
+        (Method::POST, "/figures/noted") => {
+            let Some(figures) = &control.figures else {
+                return status(StatusCode::NOT_FOUND);
+            };
+            let Some(message) = read_json_up_to(request, MAX_NOTED).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            figures.noted(&message);
+            status(StatusCode::NO_CONTENT)
+        }
+        (Method::POST, "/failures/told") => {
+            if control.events.rows.get().is_none() {
+                return status(StatusCode::NOT_FOUND);
+            }
+            let Some(result) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            if control.events.told_by_node(result, crate::time::now_ms()) {
+                status(StatusCode::NO_CONTENT)
+            } else {
+                status(StatusCode::BAD_REQUEST)
+            }
         }
         (Method::POST, "/mail/send") => {
             let Some(message) = read_json(request).await else {

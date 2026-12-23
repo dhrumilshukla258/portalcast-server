@@ -5,7 +5,7 @@ Versions are in `Cargo.lock`; this file says why each crate is here. The toolcha
 uses it, with its reason here, and only when it replaces our own code and measurably wins.
 `cargo audit` runs when crates change and at least weekly (`setup-rust.sh` installs it).
 
-The `portalcast` binary (rust/src):
+The `portalcast` binary (rust/src) and its crates (rust/crates); versions stand once, in the root `Cargo.toml`:
 
 - **tokio:** the async runtime, child process, signals and timers of the front door.
 - **hyper, hyper-util:** the HTTP/1.1 server on the public port and the client to Node, with upgrades for socket.io's WebSocket when `RUST_LEAVE=sockets` leaves it to Node.
@@ -18,7 +18,7 @@ The `portalcast` binary (rust/src):
 - **sha1:** the web app files' ETags, the content's SHA-1 as inert makes them.
 - **httpdate:** Last-Modified and If-Modified-Since dates.
 - **hmac + sha2** (the versions Coplan's server uses): HS256 login tokens, as src/auth/jwt.ts signs them.
-- **rustls, tokio-rustls, rustls-native-certs** (the ring backend and versions Coplan's server uses, with the system's CA certificates): HTTPS out (rust/src/http_out.rs): Google's public sign-in keys and the owner's Jellyfin. rustls 0.23.48 deprecates its ring backend for lacking post-quantum key exchange, which protects secrecy; those keys are public, so certificate and signature checks are what count, and aws-lc would add a C/CMake build.
+- **rustls, tokio-rustls, rustls-native-certs** (the ring backend and versions Coplan's server uses, with the system's CA certificates): HTTPS on the public port (rust/crates/net/src/tls_listener.rs) and HTTPS out (rust/crates/net/src/http_out.rs): Google's public sign-in keys and the owner's Jellyfin. rustls 0.23.48 deprecates its ring backend for lacking post-quantum key exchange, which protects secrecy; those keys are public, so certificate and signature checks are what count, and aws-lc would add a C/CMake build.
 - **ring:** RS256 signature checks on Google ID tokens (google-auth-library's verifyIdToken), and AES-256-GCM for stored secrets as auth/crypto.ts writes them.
 - **regex** (no default features: std, perf, Unicode case and classes): request hygiene's patterns, the same as requestHygiene.ts.
 
@@ -32,12 +32,18 @@ Checks run on kiln only, never on a dev machine (shared baseline v1.1): commit, 
 `kiln submit portalcast-server rust-linux --test`. The release build is its own platform, `rust-release`.
 `scripts/rust-check.mjs` does the whole round:
 
-1. Layout (`cargo fmt --check`), then lints (Clippy; a warning fails the check). Code that does not compile ends the
-   round here, so its errors appear once and no test is built. A lint alone does not end it.
+1. Layout (`cargo fmt --all --check`), then lints of everything with its tests (Clippy; a warning fails the check). Code that
+   does not compile ends the round here, so its errors appear once and no test is built. A lint alone does not end it. The
+   program alone, as it ships, is checked while the tests run: these switch on test-only functions of the crates, which it
+   must do without.
 2. The tests are built, and those run that reach code or case files changed since they last passed. What an area's tests
-   reach is read from the sources, item by item (`scripts/rust-areas.mjs`): a changed shared function means every area
-   that uses it. `rust/tests/front.rs` runs the program itself, so it runs after any change to what the program does.
-3. What was left out is printed. A round in which no test passed has failed.
+   reach is read from the sources, item by item (`scripts/rust-areas.mjs`), in all crates: a changed shared function means every
+   area that uses it. The end-to-end tests (`rust/tests/front/*.rs`) run the program itself; which areas each file's requests go
+   to stands in `END_TO_END` in that script: **a test that asks for something new gets its area there**. `start.rs` runs after
+   any change to what the program does.
+3. What was left out is printed, and the slowest tests with their times. A round in which no test passed has failed,
+   and so has one with fewer tests than `scripts/test-counts.json` keeps per crate (`npm run test:all` does the same for Node).
+   Whoever takes a test away on purpose changes that number in the same commit.
 
 Which tests passed with which code is kept in the target folder, per build machine; a new folder means every test.
 `rust-linux-all` runs every test, before a release. `node scripts/rust-areas.mjs <area ...>` prints what a change to an area

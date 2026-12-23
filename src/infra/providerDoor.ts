@@ -1,4 +1,4 @@
-// What the Rust front door asks of the provider (rust/src/provider_door.rs):
+// What the Rust front door asks of the provider (rust/crates/net/src/provider_door.rs):
 //
 //   POST /__front/provider {op, args} -> {ok: what the provider's client gave, slot}
 //                                        `slot`: the id range of the profile the provider is for, so
@@ -18,6 +18,7 @@
 // `ok` holds the provider's addresses: it goes in the answer and nowhere else. The log gets the op
 // and the reason as every log line does (logSafe.ts reasonOf: no address, no account).
 
+import { keepSeason } from "@/content/tmdbEpisodes";
 import type { Server } from "@hapi/hapi";
 import { fetchTvSeasonAsked } from "@/content/tmdb";
 import { behindFrontDoor, isFrontToken } from "@/infra/frontDoor";
@@ -26,7 +27,6 @@ import { reasonOf } from "@/infra/logSafe";
 import type { IProvider } from "@/providers/Provider";
 import { dateText } from "@/providers/rust";
 import { serverManager } from "@/serverManager";
-import { xtreamCache } from "@/services/xtreamCache";
 import { isProviderDown } from "@/streaming/providerDown";
 
 type Args = Record<string, any>;
@@ -40,7 +40,7 @@ async function tmdbSeason({ tmdbId, season }: Args): Promise<unknown> {
   // No answer: nothing is kept (null), so the next view asks again.
   if (got.state === "unanswered") return null;
   const found = got.state === "found" && got.value.length ? got.value : null;
-  await xtreamCache.set(`tmdb_tv_season_${Number(tmdbId)}_${Number(season)}`, found ?? { _none: true });
+  await keepSeason(Number(tmdbId), Number(season), found);
   return found;
 }
 

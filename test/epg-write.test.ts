@@ -1,7 +1,7 @@
 // A guide refresh keeps each channel's programmes as JSON text and writes the row by streaming
 // gzip over those pieces (content/epg.ts GuidePieces, infra/storage.ts writeEpgCacheParts). The
 // stored row, unzipped, must be byte for byte what JSON.stringify of the whole guide gives
-// (rust/src/guide.rs reads it), and a failure on the way keeps the old row.
+// (rust/crates/tv/src/guide.rs reads it), and a failure on the way keeps the old row.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { gunzipSync } from "zlib";

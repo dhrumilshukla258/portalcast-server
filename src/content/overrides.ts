@@ -1,3 +1,4 @@
+import { noteVersion } from "@/content/titlesFromRust";
 import { Op } from "sequelize";
 import { GenreOverride } from "@/models/GenreOverride";
 import { ContentOverride } from "@/models/ContentOverride";
@@ -22,7 +23,7 @@ const OVERRIDE_HOOKS = [
 function attachHooks(): void {
   if (hooksAttached) return;
   hooksAttached = true;
-  const bump = () => { overridesGen++; };
+  const bump = () => { overridesGen++; void noteVersion("override"); };
   for (const model of [ContentOverride, GenreOverride] as any[]) {
     for (const hook of OVERRIDE_HOOKS) model.addHook(hook, `overridesGen_${hook}`, bump);
   }
@@ -334,6 +335,12 @@ export async function getHiddenContentKeys(): Promise<string[]> {
 /** Same as getHiddenContentKeys, as a Set for O(1) membership checks. Do not mutate. */
 export async function getHiddenContentKeySet(): Promise<Set<string>> {
   return (await loadHiddenKeys()).set;
+}
+
+/** The front door wrote an override itself (rust/crates/admin/src/failure_rows.rs): every copy kept here is read again. */
+export function overridesWrittenByFront(): void {
+  overridesGen++;
+  invalidateHiddenContentKeys();
 }
 
 /** Call after any hide/unhide so Discover reflects it immediately. */

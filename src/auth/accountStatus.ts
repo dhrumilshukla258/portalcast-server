@@ -15,7 +15,7 @@ export async function accountStatus(userId: number): Promise<{ isActive: boolean
 /** Call after an admin changes a user so the gate sees it at once. */
 export function forgetAccountStatus(userId: number): void {
   accountCache.delete(userId);
-  // The front door's route gate keeps its own copy (rust/src/route_gate.rs).
+  // The front door's route gate keeps its own copy (rust/crates/net/src/route_gate.rs).
   if (behindFrontDoor) frontDoorCall("POST", "/accounts/forget", { userId }).catch(() => {});
 }
 

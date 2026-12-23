@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/provider-stalker.json: what the Stalker client asks a portal, in order and to
-// the millisecond, and what it makes of the answers, for rust/src/provider_stalker.rs.
+// the millisecond, and what it makes of the answers, for rust/crates/provider/src/provider_stalker.rs.
 //
 // The REAL client (providers/stalker.ts, profileIds.ts, portalPace.ts, cmdPlayer.ts, the retries of
 // httpClient.ts) runs against a stand-in portal in this process: axios's adapter is replaced, so nothing

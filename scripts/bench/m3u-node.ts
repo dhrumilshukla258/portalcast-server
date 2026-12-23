@@ -1,5 +1,5 @@
 // Time and memory of Node's M3U client with the files of m3u-files.mjs, step by step as
-// rust/src/provider_m3u_measure.rs measures Rust's: one JSON line a step. `peak_mb`: how far memory rose above
+// rust/crates/provider/src/provider_m3u_measure.rs measures Rust's: one JSON line a step. `peak_mb`: how far memory rose above
 // what it was before the step; `rss_mb`: all of the process after it (and after collecting garbage).
 //
 // Nothing is downloaded: the two links are read from target/measure.

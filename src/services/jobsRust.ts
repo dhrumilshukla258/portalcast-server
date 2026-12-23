@@ -1,4 +1,4 @@
-// Node's side of the jobs the Rust front door runs (rust/src/jobs.rs): backup, integrity counts, image
+// Node's side of the jobs the Rust front door runs (rust/crates/upkeep/src/jobs.rs): backup, integrity counts, image
 // clean-up, poster pre-fill, page-answer clean-up. Rust keeps their schedule and the one queue; Node's
 // own jobs (services/jobs.ts) wait for their turn in it, so no two jobs of the two programs run at once.
 // Without the front door, or with RUST_LEAVE=jobs, none of this does anything and Node runs every job. The
@@ -19,7 +19,7 @@ import { mergeNameOnlyPeople } from "@/content/people";
 import { prefetchToDisk } from "@/content/imageCache";
 import { logger } from "@/infra/logger";
 import type { IntegrityReport } from "@/services/integrity";
-import type { listJobs } from "@/services/jobs";
+import type { listJobs, runJobNow } from "@/services/jobs";
 
 /** The order Admin shows the jobs in: the order server.ts registers them. */
 const ORDER = ["backup", "integrity", "library-scan", "image-cache", "poster-prefill", "people", "people-gender", "sports", "provider-dates",
@@ -27,7 +27,7 @@ const ORDER = ["backup", "integrity", "library-scan", "image-cache", "poster-pre
 
 type JobItem = ReturnType<typeof listJobs>[number];
 const rustOwns = behindFrontDoor && process.env.PORTALCAST_JOBS === "rust";
-/** Rust builds the IMDb index (job "imdb-titles", rust/src/imdb_build.rs): Node keeps only the two matching jobs. RUST_LEAVE=imdb is the way back. */
+/** Rust builds the IMDb index (job "imdb-titles", rust/crates/titles/src/imdb_build.rs): Node keeps only the two matching jobs. RUST_LEAVE=imdb is the way back. */
 export const imdbFromRust = rustOwns && process.env.PORTALCAST_IMDB === "rust";
 let snapshot: { items: JobItem[]; integrity: IntegrityReport | null } = { items: [], integrity: null };
 
@@ -115,7 +115,7 @@ export function lastIntegrityAny(local: IntegrityReport | null): IntegrityReport
 }
 
 /** Only with this start's token, which no client knows. */
-export function registerJobCalls(server: Server, onImdbBuilt: () => Promise<void>): void {
+export function registerJobCalls(server: Server, onImdbBuilt: () => Promise<void>, local: { listJobs: typeof listJobs; runJobNow: typeof runJobNow }): void {
   if (!behindFrontDoor) return;
   const route = (path: string, answer: (body: any) => Promise<object>) => server.route({
     method: "POST",
@@ -133,6 +133,9 @@ export function registerJobCalls(server: Server, onImdbBuilt: () => Promise<void
   }));
   // A new imdb.db is in place: the reader is closed, and the two matching passes run now.
   route("/__front/imdb-built", async () => { await onImdbBuilt(); return {}; });
+  // For Admin's list there (rust/crates/admin/src/admin_settings.rs), which adds its own jobs.
+  route("/__front/jobs-list", async () => ({ items: local.listJobs() }));
+  route("/__front/jobs-run", async (body) => ({ started: local.runJobNow(String(body.name)) }));
   // The card's size, as posterPrefill.ts asks for it.
   route("/__front/jobs-poster", async (body) => ({ result: await prefetchToDisk("w342", String(body.file)) }));
 }

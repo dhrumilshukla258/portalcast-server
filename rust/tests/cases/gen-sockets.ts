@@ -1,4 +1,4 @@
-// Writes rust/tests/cases/sockets.json: the live connection (rust/src/live_connection.rs,
+// Writes rust/tests/cases/sockets.json: the live connection (rust/crates/accounts/src/live_connection.rs,
 // engine_polling.rs) as src/services/SocketService.ts and the real socket.io server answer it, long
 // polling only, on a temp database and a loopback port of this process.
 //

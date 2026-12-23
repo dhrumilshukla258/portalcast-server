@@ -1,7 +1,7 @@
 // The answer stamp for the Rust front door: what every /api answer carries (infra/httpCaching.ts:
 // X-IPTV, X-Catalog-Version and the signed-out caller's X-Home-Version, and what answers carry from
 // Node's state, such as isPortal), sent to it whenever it
-// changes, so the answers it makes itself (rust/src/api.rs, the sign-in routes) carry the same.
+// changes, so the answers it makes itself (rust/crates/net/src/api.rs, the sign-in routes) carry the same.
 // It looks every second; the catalog version itself moves on a 5 s poll.
 
 import { iptvHealth } from "@/services/portalHealth";

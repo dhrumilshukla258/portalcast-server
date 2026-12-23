@@ -2,7 +2,7 @@
 // title is stored, tagged, credited, hidden, shown and merged (metaEnrichment.ts upsertContent,
 // enrichLocalTitle without an answer, storeDetails, hideTitle, recomputeRepresentatives, mergeTitles, unmergeTitle; tags.ts replaceTags;
 // people.ts storePeople). Each scenario is a small database of invented titles, a list of steps with
-// the time of each, and the tables that changed after each step. rust/src/title_store.rs and
+// the time of each, and the tables that changed after each step. rust/crates/titles/src/title_store.rs and
 // title_people.rs take the same steps and must leave the same rows.
 // The clock stands still during a step, nothing is asked from outside.
 // Run: npx tsx rust/tests/cases/gen-title-store.ts
@@ -441,13 +441,13 @@ async function main() {
 
   async function take(step: Step): Promise<any> {
     switch (step.do) {
-      case "store": await upsertContent(step.id, step.kind, step.name, { ...step.found, tmdbId: step.found.tmdbId ?? undefined }, step.category); return undefined;
+      case "store": await upsertContent(step.id, step.kind, step.name, { ...step.found, tmdbId: step.found.tmdbId ?? undefined }, step.category, Date.now()); return undefined;
       case "hand": // applyMatch
-        await upsertContent(step.id, step.kind, step.name, { ...step.found, tmdbId: step.found.tmdbId ?? undefined }, step.category, true);
+        await upsertContent(step.id, step.kind, step.name, { ...step.found, tmdbId: step.found.tmdbId ?? undefined }, step.category, Date.now(), true);
         await ContentMeta.update({ tmdbIdLocked: step.pin }, { where: { id: step.id } });
         return undefined;
       case "open":
-        if (!step.library) await upsertContent(step.id, step.kind, step.name, { ...step.found, tmdbId: undefined, unanswered: true }, step.category);
+        if (!step.library) await upsertContent(step.id, step.kind, step.name, { ...step.found, tmdbId: undefined, unanswered: true }, step.category, Date.now());
         // As the library asks: without a TMDB key there is no answer. A matched title is refused.
         else await me.enrichLocalTitle({ contentId: step.id, type: step.kind, name: step.name, year: step.found.year || null }).catch((e: any) => { if (!/does not answer/.test(e.message)) throw e; });
         return undefined;

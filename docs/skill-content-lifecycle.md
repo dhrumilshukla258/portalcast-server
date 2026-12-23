@@ -6,12 +6,14 @@ Related: [[skill-discover]] (`ContentMeta` and tag tables), [[skill-xtream-provi
 
 ## Two mechanisms
 
-1. **Old rows.** `runDbCleanup()` (`src/server.ts`, daily and at start) asks the Rust clean-up (`rust/src/cleanup.rs`, `POST /cleanup/daily`) to remove expired rows by age: guide rows, pairing codes, refresh tokens, broken-stream rows, and expired page answers (`POST /cleanup/pages`). Node does the same by the same ages only when the front door is not there. Nothing is deleted while the clock cannot be believed. Security events are purged by `rust/src/security.rs`.
+1. **Old rows.** `runDbCleanup()` (`src/server.ts`, daily and at start) asks the Rust clean-up (`rust/crates/upkeep/src/cleanup.rs`, `POST /cleanup/daily`) to remove expired rows by age: guide rows, pairing codes, refresh tokens, broken-stream rows, and expired page answers (`POST /cleanup/pages`). Node does the same by the same ages only when the front door is not there. Nothing is deleted while the clock cannot be believed. Security events are purged by `rust/crates/net/src/security.rs`.
 2. **A title the provider dropped.** There is no provider event for it, so the server notices: `hideTitle()` and `sweepStaleContent()` in `src/content/metaEnrichment.ts`.
 
 ## `hideTitle(contentId, category?)`
 
 Takes a title out of what is shown: its `content_meta` row and tags, its entry in the category lists (`vod_streams_*` / `series_list_*`), and the next variant of its group is shown instead. It never touches progress, watched marks or My List, and never a title of another profile. Opening a title is one answer and can be wrong (provider error, stale category, other profile), so a hidden title that is listed again gets its row back and keeps everything viewers had. If someone has progress of it, it is noted in `system_config` under `hidden_titles` (`{ contentId: { category, at } }`).
+
+When it was hidden is kept for a month under `hidden_at:<id>`, whoever has progress of it. An enrichment pass can hold a list for hours: `upsertContent` (`store_listed` in `rust/crates/titles/src/title_store.rs`) gets the time the list was read, and makes no row for a title hidden since. Only a list read later brings it back; passes that refresh existing rows never make one.
 
 Any new "this content is gone" path calls `hideTitle()`. Callers: the title open (`src/routes/stalkerV2/openTitle.ts`) and the sweep.
 
@@ -35,5 +37,5 @@ Write-once rows (`series_info_*`, `vod_info_*`) are never rewritten once complet
 - `src/services/xtreamCache.ts`: `catchupScan` (`CatchupScanOptions`: `genreIds`, `onRemoved`, `throttleMs`), the warm functions (additive, not part of the sweep)
 - `src/routes/stalkerV2/maintenance.ts`: manual `POST /api/v2/catchup-scan` (full catalog, no throttle, no hiding)
 - `src/server.ts`: the sweep interval and `runDbCleanup`
-- `rust/src/cleanup.rs`: the nightly clean-up
+- `rust/crates/upkeep/src/cleanup.rs`: the nightly clean-up
 - `src/models/SystemConfig.ts`: sweep cursor, `hidden_titles`

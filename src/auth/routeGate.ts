@@ -2,7 +2,7 @@
 // a valid token, an account that still exists and is active (its current role, not the one
 // in the token), and admin rights for admin paths and for changes outside the user's own data.
 //
-// Behind the Rust front door, rust/src/route_gate.rs decides the same and sends the decision
+// Behind the Rust front door, rust/crates/net/src/route_gate.rs decides the same and sends the decision
 // (x-portalcast-access); this server then only answers it. rust/tests/cases/route-gate.json
 // (made from decideAccess by gen-route-gate.ts) holds the answers both must give.
 
@@ -10,6 +10,7 @@ import type { Server } from "@hapi/hapi";
 import { authCheck, verifyBearer, isExpiredBearer, type JWTPayload } from "@/auth/jwt";
 import { isOver } from "@/auth/accessToken";
 import { accountStatus } from "@/auth/accountStatus";
+import { noteUse } from "@/services/RefreshTokens";
 import { recordFromRequest, type SecurityKind } from "@/services/SecurityEvents";
 import { frontDoorAccess } from "@/infra/frontDoor";
 
@@ -112,6 +113,8 @@ export function registerRouteGate(server: Server): void {
         recordFromRequest(request, outcome.event.kind, null, outcome.event.userId ?? null);
       } else if (outcome.access === "forbidden") {
         recordFromRequest(request, outcome.event.kind, outcome.event.detail, outcome.event.userId);
+      } else if (outcome.access === "allowed") {
+        noteUse(outcome.user);
       }
     }
     switch (outcome.access) {

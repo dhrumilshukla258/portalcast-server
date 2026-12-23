@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/live-portal.json: live channels of a Stalker portal (GET and HEAD /live.m3u8 and
-// /player/{token}.ts) as Node answers them through hapi, for rust/src/live_portal.rs.
+// /player/{token}.ts) as Node answers them through hapi, for rust/crates/media/src/live_portal.rs.
 //
 // As gen-live.ts (its header says how scenarios, links and pages are written), with a portal: it answers
 // the handshake and create_link itself, one link after the other (`links`), and a step's `linked` says

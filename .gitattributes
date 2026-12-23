@@ -4,3 +4,5 @@
 packaging/linux/* text eol=lf
 # Web app fixtures: compared byte for byte (rust/tests/cases/gen-web-app.ts).
 rust/tests/cases/public/** -text
+# Everybody appends here: both sides are kept.
+docs/rust-server-history.md merge=union

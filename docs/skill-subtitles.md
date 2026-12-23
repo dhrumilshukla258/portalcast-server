@@ -8,7 +8,7 @@ Related: [[skill-stream-tokens]], [[skill-user-system]], [[skill-video-playback]
 
 ## 0. Who answers
 
-Rust answers the subtitle routes (`rust/src/subtitles.rs`, `media_probe.rs`, `subtitle_search.rs`, `subtitle_choices.rs`, `subtitle_text.rs`, `subtitle_accounts.rs`), and leaves to Node what it can't answer the same way (ffmpeg jobs for ass subtitles, installs with an outbound proxy). `RUST_LEAVE=subtitles` leaves all to Node. The Node code below stays the reference: change both sides together, and re-record with `rust/tests/cases/` generators. Only `/api/user/opensubtitles` account linking is Node's (the viewer's own accounts list: `subtitle_accounts.rs`). Node hands Rust the built-in key (`src/infra/frontKeys.ts`).
+Rust answers the subtitle routes (`rust/crates/media/src/subtitles.rs`, `media_probe.rs`, `subtitle_search.rs`, `subtitle_choices.rs`, `subtitle_text.rs`, `subtitle_accounts.rs`), and leaves to Node what it can't answer the same way (ffmpeg jobs for ass subtitles, installs with an outbound proxy). `RUST_LEAVE=subtitles` leaves all to Node. The Node code below stays the reference: change both sides together, and re-record with `rust/tests/cases/` generators. Only `/api/user/opensubtitles` account linking is Node's (the viewer's own accounts list: `subtitle_accounts.rs`). Node hands Rust the built-in key (`src/infra/frontKeys.ts`).
 
 ## 1. Embedded-subtitle extraction (`src/routes/streaming/subtitles.ts`)
 
@@ -81,5 +81,5 @@ These are regular `fetch()` calls from an already-authenticated web UI session, 
 - `src/routes/account/user.ts` — `/api/user/opensubtitles` link/unlink/status
 - `src/routes/stalkerV2/subtitles.ts` — `/api/v2/subtitles/search`, `/download`, `/kept`
 - `src/content/subdl.ts`, `gestdown.ts`, `subtitleKeys.ts`, `subtitleText.ts`, `subtitleChoices.ts`
-- `rust/src/subtitles.rs` and the `subtitle_*.rs` / `media_probe.rs` files — Rust's side
+- `rust/crates/media/src/subtitles.rs` and the `subtitle_*.rs` / `media_probe.rs` files — Rust's side
 - `portalcast-webui/src/components/molecules/OpenSubtitlesModal.tsx` — link/unlink UI

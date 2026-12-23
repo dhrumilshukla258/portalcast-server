@@ -28,7 +28,7 @@ Every frontend rebuild produces new content-hashed filenames; never refer to a b
 
 ## How the Server Serves It
 
-Rust answers the page and files (`rust/src/web_app.rs`, GET and HEAD) and leaves to Node what it can't answer the same way (other methods, paths needing decoding, ranges, missing files). Node's side is `src/infra/webApp.ts` (`registerWebApp`, `registerSecurityHeaders`), on `@hapi/inert` (registered in `src/server.ts`). Both must give the same answers: change one, change both, and re-record with `rust/tests/cases/gen-web-app.ts` (`web-app.json`).
+Rust answers the page and files (`rust/crates/base/src/web_app.rs`, GET and HEAD) and leaves to Node what it can't answer the same way (other methods, paths needing decoding, ranges, missing files). Node's side is `src/infra/webApp.ts` (`registerWebApp`, `registerSecurityHeaders`), on `@hapi/inert` (registered in `src/server.ts`). Both must give the same answers: change one, change both, and re-record with `rust/tests/cases/gen-web-app.ts` (`web-app.json`).
 
 ### Root route
 `GET /` serves `public/index.html` with the page CSP (`CSP` in `webApp.ts`: `default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';`). Sources stay permissive for streams, TMDB art, Google sign-in and Chromecast; plugins and base-URL tricks are refused. `frame-ancestors 'self'` plus `X-Frame-Options: SAMEORIGIN` stop cross-origin framing; keep both, since `default-src *` doesn't restrict framing. `registerSecurityHeaders` adds `nosniff`, `Referrer-Policy`, `Permissions-Policy` and (on HTTPS) HSTS to every answer.
@@ -46,7 +46,7 @@ Rust answers the page and files (`rust/src/web_app.rs`, GET and HEAD) and leaves
 
 ## Auth gate and the frontend
 
-The route gate (`src/auth/routeGate.ts`, decided in Rust by `rust/src/route_gate.rs` and passed on as `x-portalcast-access`) requires a Bearer JWT on `/api/*` and `/v2/*`, except `isOpenPath`: static pages, `/api/auth/*`, `/api/health`, `/api/images/*`, `/api/proxy*`, `/api/local/*`, `/api/media/*`, `/api/v2/download*`, `/live.m3u8`, `/player/*`, `/portal/proxy`. The stream routes are secured by an opaque token instead ([[skill-stream-tokens]]). The SPA itself is never gated, only its API calls.
+The route gate (`src/auth/routeGate.ts`, decided in Rust by `rust/crates/net/src/route_gate.rs` and passed on as `x-portalcast-access`) requires a Bearer JWT on `/api/*` and `/v2/*`, except `isOpenPath`: static pages, `/api/auth/*`, `/api/health`, `/api/images/*`, `/api/proxy*`, `/api/local/*`, `/api/media/*`, `/api/v2/download*`, `/live.m3u8`, `/player/*`, `/portal/proxy`. The stream routes are secured by an opaque token instead ([[skill-stream-tokens]]). The SPA itself is never gated, only its API calls.
 
 ---
 
@@ -91,6 +91,6 @@ A deployed instance runs whatever was in `public/` before your fix: if a bug rep
 ## Key Files
 
 - `public/index.html`, `public/assets/*` — built frontend (artifacts from this repo's view)
-- `src/infra/webApp.ts`, `rust/src/web_app.rs` — page, files, caching, CSP and security headers
-- `src/auth/routeGate.ts`, `rust/src/route_gate.rs` — which routes are open
+- `src/infra/webApp.ts`, `rust/crates/base/src/web_app.rs` — page, files, caching, CSP and security headers
+- `src/auth/routeGate.ts`, `rust/crates/net/src/route_gate.rs` — which routes are open
 - `Dockerfile` — ships `public/` as part of the image

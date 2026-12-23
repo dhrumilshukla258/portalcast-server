@@ -1,4 +1,4 @@
-// Stands in for ffprobe and ffmpeg (gen-subtitles.ts, rust/src/subtitles_tests.rs, media_probe_tests.rs):
+// Stands in for ffprobe and ffmpeg (gen-subtitles.ts, rust/crates/media/src/subtitles_tests.rs, media_probe_tests.rs):
 // node stand-in-ffmpeg.mjs <ffprobe|ffmpeg> <its arguments>. It reads the file or address it is given, whose
 // first line says what to do:
 //   probe: what ffprobe prints (an object or a text; "arguments": the arguments themselves, as a track's title)

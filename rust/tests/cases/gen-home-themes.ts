@@ -1,4 +1,4 @@
-// Writes rust/tests/cases/home-themes.json and rust/src/home_names.rs from Node's own code:
+// Writes rust/tests/cases/home-themes.json and rust/crates/base/src/home_names.rs from Node's own code:
 //   - rng: 200 seeds x their first 20 draws (as the integers the draws are multiples of, 2^-32), taken
 //     from the text of the real `rng` in src/content/homeThemes.ts (private there, so it is compiled
 //     from its own source; `shuffled`, which is exported, is checked against it) ; shuffled lists
@@ -339,12 +339,12 @@ async function main() {
     "//! homeThemes.ts `languageName` gives it (the code itself when there is no name). Do not edit by hand.",
     "",
     "/// Every two-letter lower-case code, sorted.",
-    "pub(crate) const LANGUAGE_NAMES: &[(&str, &str)] = &[",
+    "pub const LANGUAGE_NAMES: &[(&str, &str)] = &[",
     ...table.map(([c, n]) => `    (${lit(c)}, ${lit(n)}),`),
     "];",
     "",
   ].join("\n");
-  fs.writeFileSync(path.join(root, "rust", "src", "home_names.rs"), rs);
+  fs.writeFileSync(path.join(root, "rust", "crates", "base", "src", "home_names.rs"), rs);
 
   const json = { rng: rngCases, shuffles, wordShuffles, days: dayCases, catalog, themes: themeCases, countries: countryCases, charts: chartCases };
   const text = JSON.stringify(json) + "\n";

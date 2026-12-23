@@ -11,6 +11,7 @@ import path from "node:path";
 import { run } from "node:test";
 import { spec } from "node:test/reporters";
 import { build } from "esbuild";
+import { enoughTests } from "./test-counts.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 process.chdir(ROOT);
@@ -74,7 +75,17 @@ const stream = run({
 });
 stream.on("test:pass", (t) => ok.add(relative(t.file)));
 stream.on("test:fail", (t) => failed.add(relative(t.file)));
+// Said once for each file, and at the end for all of them.
+let counted;
+stream.on("test:summary", (summary) => {
+  if (summary.file === undefined) counted = summary.counts;
+});
 stream.on("end", () => {
+  if (all) {
+    const n = counted && counted.tests - counted.skipped - counted.todo;
+    if (n === undefined) console.error("node did not say how many tests ran");
+    if (n === undefined || !enoughTests("node", { test: n })) process.exitCode = 1;
+  }
   if (ok.size === 0) {
     console.error("no test ran");
     process.exitCode = 1;

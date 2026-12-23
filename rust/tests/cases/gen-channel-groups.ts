@@ -2,7 +2,7 @@
 // (src/routes/stalkerV2/channels.ts): the provider's Live TV groups (genres of type channel),
 // only those the profile's config lists (initialConfig.groups, `shown`), with the admin's
 // overrides (renamed, hidden, ordered, own categories), for every kind of stored row. Status
-// and body as sent; rust/src/catalog_groups.rs channel_groups must give the same, or leave it
+// and body as sent; rust/crates/catalog/src/catalog_groups.rs channel_groups must give the same, or leave it
 // to Node. Run: npx tsx rust/tests/cases/gen-channel-groups.ts
 import fs from "fs";
 import os from "os";
@@ -75,7 +75,10 @@ async function main() {
     initialConfig.groups = (s.shown ?? []) as any;
     const res = await server.inject({ method: "GET", url: PATH });
     const answer = { status: res.statusCode, body: res.payload, ...(res.headers.location ? { location: String(res.headers.location) } : {}) };
-    cases.push({ ...s, shown: s.shown ?? [], at: AT, answer });
+    // Every group as stored, for Admin.
+    const whole = await server.inject({ method: "GET", url: `${PATH}?all=true` });
+    const all = { status: whole.statusCode, body: whole.payload, ...(whole.headers.location ? { location: String(whole.headers.location) } : {}) };
+    cases.push({ ...s, shown: s.shown ?? [], at: AT, answer, all });
   }
   fs.writeFileSync(path.join(here, "channel-groups.json"), JSON.stringify({ cases }, null, 1) + "\n");
   console.log(`${cases.length} cases`);

@@ -15,10 +15,12 @@
 //! Node answers it exactly as before. Node reports its own security events back over the
 //! control socket (control.rs).
 //!
-//! With `TLS_CERT_PATH` and `TLS_KEY_PATH` set, Node still serves HTTPS on the public port
-//! itself and this binary only starts it, until TLS moves to Rust.
+//! With `TLS_CERT_PATH` and `TLS_KEY_PATH` set, this program answers over HTTPS (tls_listener.rs) when
+//! `PORTALCAST_TLS=rust` says so, and always without Node. Otherwise Node serves HTTPS on the public port
+//! itself and this binary only starts it.
 
 use crate::access_log::{AccessLog, logged_query};
+use crate::admin_desk::{Desk, FiguresHere};
 use crate::api::Stamps;
 use crate::body::{self, Body, BoxError};
 use crate::catalog_route::Catalog;
@@ -29,6 +31,7 @@ use crate::route_gate::{Accounts, Decision};
 use crate::secret::Secret;
 use crate::security::{Gate, Security};
 use crate::settings::Settings;
+use crate::tls_listener::{self, Tls};
 use crate::web_app::{Asked, WebApp};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
@@ -36,11 +39,13 @@ use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
+pub use portalcast_base::log;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::{ExitCode, Stdio};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::process::{Child, Command};
 use tokio::sync::Notify;
@@ -60,6 +65,9 @@ const NODE_STOP_TIMEOUT_THEN: Duration = Duration::from_secs(1);
 /// line says it is still waiting.
 const NODE_WAIT_LOG: Duration = Duration::from_secs(30);
 
+/// How long a request waits for the catalog's first copy, where there is no Node.
+const CATALOG_WAIT: Duration = Duration::from_secs(20);
+
 /// How often the front door looks for a newer catalog snapshot file.
 const CATALOG_LOOK: Duration = Duration::from_secs(2);
 
@@ -71,6 +79,9 @@ const ROLE: HeaderName = HeaderName::from_static("x-portalcast-role");
 /// On a call from here to Node (viewerSync.ts), never on a client's request.
 const CALL: HeaderName = HeaderName::from_static("x-portalcast-call");
 const HOME_VERSION: HeaderName = HeaderName::from_static("x-home-version");
+
+/// The release's, as in package.json.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Where the Node server listens.
 #[derive(Clone, Debug)]
@@ -107,12 +118,18 @@ struct State {
     /// The links streams are played through (stream_tokens.rs).
     tokens: Arc<crate::stream_tokens::StreamTokens>,
     calls: NodeCalls,
+    /// The provider's lists (list_side.rs), when they are kept here; None: Node keeps them.
+    lists: Option<Arc<crate::list_side::Lists>>,
     /// The online lists of Home and the leagues of Sports, when they are fetched here.
     fetched: Option<Fetched>,
     /// Posters, logos and other pictures (image_relay.rs).
     images: Arc<crate::image_relay::Images>,
     /// Films, episodes and parts of streams (stream_relay.rs); None: left to Node.
     relays: Option<Arc<crate::stream_relay::Relays>>,
+    /// Films and episodes as files to keep (downloads.rs); None: left to Node.
+    downloads: Option<crate::downloads::Downloads>,
+    /// The provider, when it is asked from here.
+    provider: Option<Arc<crate::provider_side::Side>>,
     /// Live channels (live.rs), by way of the relays; None: left to Node.
     live: Option<crate::live::Live>,
     /// The channels of Stalker portals too (live_portal.rs).
@@ -134,6 +151,8 @@ struct State {
     live_connection: Option<Arc<LiveConnection>>,
     /// What the relays report to Node (stream_events.rs).
     events: Arc<crate::stream_events::StreamEvents>,
+    /// The Admin routes (admin_desk.rs); None: all left to Node.
+    desk: Option<Arc<Desk>>,
 }
 
 /// Where Node and the control socket listen.
@@ -146,10 +165,6 @@ struct Sockets {
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
-}
-
-pub fn log(event: serde_json::Value) {
-    eprintln!("{event}");
 }
 
 fn fail(stage: &str, error: &str) -> ExitCode {
@@ -185,8 +200,34 @@ async fn serve() -> ExitCode {
         Some(Ok(port)) if port > 0 => port,
         _ => return fail("config", "invalid PORT"),
     };
-    if env("TLS_CERT_PATH").is_some() && env("TLS_KEY_PATH").is_some() {
+    if let Err(why) = crate::tmdb_http::address_is_right() {
+        return fail("config", why);
+    }
+    if crate::alone::is_on()
+        && let Err(why) = crate::alone::may_start()
+    {
+        return fail("alone", &why);
+    }
+    let (certificate, key) = (env(tls_listener::CERTIFICATE), env(tls_listener::KEY));
+    let is_half = certificate.is_some() != key.is_some();
+    let files = certificate.zip(key);
+    if crate::alone::is_rust("PORTALCAST_TLS") {
+        // Whoever asked for HTTPS must not get a server without it.
+        let is_wanted = env("PORTALCAST_TLS").as_deref() == Some("rust");
+        if is_half || (is_wanted && files.is_none()) {
+            return fail("tls", "HTTPS needs both TLS_CERT_PATH and TLS_KEY_PATH");
+        }
+    } else if files.is_some() {
         return node_alone().await;
+    }
+    let tls =
+        match files.map(|(certificate, key)| Tls::at_start(certificate.as_ref(), key.as_ref())) {
+            None => None,
+            Some(Ok(tls)) => Some(tls),
+            Some(Err(why)) => return fail("tls", &why),
+        };
+    if tls.is_some() {
+        tls_listener::serves_https();
     }
     let token = match new_token() {
         Ok(token) => token,
@@ -196,10 +237,14 @@ async fn serve() -> ExitCode {
         Ok(value) => value,
         Err(error) => return fail("token", &error.to_string()),
     };
-    let sockets = match sockets().await {
+    let mut sockets = match sockets().await {
         Ok(sockets) => sockets,
         Err(error) => return fail("sockets", &error),
     };
+    if tls.is_some() {
+        // Node's own answers and addresses say https then (src/infra/frontDoor.ts).
+        sockets.env.push(("PORTALCAST_FRONT_TLS", "1".into()));
+    }
     // The gate starts with environment and default settings; the saved ones are read once Node
     // has the database ready. Events Node reports meanwhile wait in memory.
     let security = Arc::new(Security::new(Settings::defaults()));
@@ -213,6 +258,16 @@ async fn serve() -> ExitCode {
     let tokens: Arc<crate::stream_tokens::StreamTokens> = Arc::default();
     let catalog = Arc::new(Catalog::new(crate::db::database_path()));
     let built_in_key: Arc<OnceLock<String>> = Arc::default();
+    // Without Node: all that Node's start did to the database. It holds the data folder's lock until `serve` ends.
+    let started = if crate::alone::is_on() {
+        let work = tokio::task::spawn_blocking(|| crate::start_up::at_start(VERSION));
+        match work.await.unwrap_or_else(|error| Err(error.to_string())) {
+            Ok(started) => Some(started),
+            Err(why) => return fail("start_up", &why),
+        }
+    } else {
+        None
+    };
     // The schema before Node starts (schema.rs); then the gate reads the saved settings.
     open_database(&security, &secret).await;
     // Before Node: it says which profile there is while it starts.
@@ -233,6 +288,28 @@ async fn serve() -> ExitCode {
             asks,
         )
     });
+    // What Node would say of itself, when there is none.
+    let alone = match (&started, secret.get(), &provider) {
+        (None, ..) => None,
+        (Some(started), Some(secret), Some(side)) => {
+            let alone = crate::alone::Alone::new(crate::alone::Parts {
+                database: crate::db::database_path(),
+                key: secret.encryption_key(),
+                security: security.clone(),
+                stamps: stamps.clone(),
+                side: side.clone(),
+                defaults: started.defaults.clone(),
+            });
+            match alone {
+                Ok(alone) => {
+                    alone.take_provider().await;
+                    Some(alone)
+                }
+                Err(why) => return fail("alone", &why),
+            }
+        }
+        _ => return fail("alone", "the server's secret or the provider is missing"),
+    };
     // Without a secret nobody could sign in on it here.
     let live_connection = (!left_to_node("sockets") && secret.get().is_some()).then(|| {
         let database = security.clone();
@@ -251,16 +328,137 @@ async fn serve() -> ExitCode {
         upstream: sockets.upstream.clone(),
         token: token_value.clone(),
         provider: provider.clone(),
+        titles: Arc::default(),
+        alone: alone.clone(),
     };
+    let events: Arc<crate::stream_events::StreamEvents> = Arc::default();
+    let titles_here = {
+        let secret = secret.get().cloned();
+        let given = (&stamps, &catalog, &events);
+        titles_kept_here(&security, secret, provider.as_ref(), asks, &calls, given)
+    };
+    let lists = lists_kept_here(&security, provider.as_ref(), asks, &calls);
     let jobs = start_jobs(&security, &stamps, &images, &calls);
     let fetched = start_online(&security, &online, &sports);
+    // Asked from here whatever its kind.
+    let whole = provider.as_ref();
+    let whole = whole.filter(|_| asks.accounts && asks.playlists);
+    let problems = started
+        .as_ref()
+        .map_or_else(Vec::new, |s| s.problems.clone());
+    let live = live_connection.as_ref();
+    let figures = start_figures(&security, whole, live, &catalog, problems);
+    let node: crate::admin_desk::Call = {
+        let calls = calls.clone();
+        Arc::new(move |path, message, limit| {
+            let calls = calls.clone();
+            Box::pin(async move { calls.ask(path, message, limit).await })
+        })
+    };
+    // Compares its own catalog versions with Node's and logs where they differ; it writes nothing.
+    let is_shadow = titles_here.is_none() && env("PORTALCAST_KEEPER").as_deref() == Some("shadow");
+    let shadow = is_shadow.then(|| {
+        let database = crate::db::database_path();
+        crate::catalog_keeper::Keeper::shadow(database, stamps.clone(), catalog.clone())
+    });
+    let kept = titles_here.as_ref().and_then(|titles| titles.keeper());
+    let keeper = shadow.clone().or(kept);
+    let overrides = Arc::new(crate::failure_rows::Overrides {
+        node: node.clone(),
+        keeper: keeper.clone(),
+    });
+    // Name lookups of their own: logos on dead hosts must not hold up a stream.
+    let relays = (!left_to_node("relays")).then(|| {
+        Arc::new(crate::stream_relay::Relays::new(
+            Arc::default(),
+            !left_to_node("playlists"),
+        ))
+    });
+    let failures = whole.filter(|_| security.db().is_some() && !left_to_node("failures"));
+    let failures = failures.map(|provider| {
+        let database = crate::db::database_path();
+        let rows = crate::failure_rows::Rows::start(database, provider.clone(), overrides.clone());
+        let _ = events.rows.set(Box::new(move |result| rows.tell(result)));
+        crate::admin_desk::FailuresHere {
+            provider: provider.clone(),
+            stamps: stamps.clone(),
+            // A stream is tried the way it is played.
+            upstream: relays
+                .as_ref()
+                .map_or_else(|| images.upstream(), |relays| relays.upstream()),
+        }
+    });
+    let writes_failures = failures.is_some();
+    // A change of the provider stops what keeps its lists, and every app hears of it: both must be here.
+    let profiles = lists.as_ref().zip(live_connection.as_ref());
+    let profiles = profiles.filter(|_| !left_to_node("profiles")).zip(whole);
+    let profiles = profiles.map(|((lists, live), side)| {
+        let (side, lists, stamps) = (side.clone(), lists.clone(), stamps.clone());
+        let here =
+            crate::admin_profiles::Here::new(side, lists, stamps, node.clone(), live.clone());
+        crate::admin_desk::ProfilesHere {
+            outside: here,
+            turn: crate::admin_profiles::Turn::default(),
+        }
+    });
+    let guides: Arc<crate::guide::Guides> = Arc::default();
+    let desk = security.db().zip(secret.get().cloned());
+    let desk = desk.map(|(db, secret)| {
+        let given = crate::admin_desk::Given {
+            db,
+            secret,
+            security: security.clone(),
+            accounts: accounts.clone(),
+            live: live_connection.clone(),
+            jobs: jobs.clone(),
+            settings_changed: settings_changed.clone(),
+            built_in_key: built_in_key.clone(),
+            node,
+            figures: figures.clone(),
+            overrides,
+            guides: guides.clone(),
+            lists: lists.clone(),
+            failures,
+            titles: titles_here.clone(),
+            profiles,
+        };
+        let settings = settings_are_known(&security, &crate::admin_settings::variables());
+        Desk::new(given, left_to_node, settings)
+    });
     // What this start does itself; Node is told, and does the rest.
     let here = Here {
+        figures: figures.is_some(),
+        failures: writes_failures,
         live: live_connection.is_some(),
         jobs: jobs.is_some(),
         imdb: jobs.is_some() && !left_to_node("imdb"),
         online: fetched.is_some(),
+        lists: lists.is_some(),
+        titles: titles_here.is_some(),
+        keeper: titles_here
+            .as_ref()
+            .is_some_and(|titles| titles.has_keeper()),
     };
+    if let Some(alone) = &alone {
+        let titles = titles_here.as_ref().zip(lists.as_ref());
+        let all = titles.zip(figures.as_ref()).zip(fetched.as_ref());
+        let is_whole = here.live && here.jobs && here.failures && desk.is_some();
+        let Some(((_, figures), fetched)) = all.filter(|_| is_whole) else {
+            return fail(
+                "alone",
+                "a part of the server did not start (the lines before say which)",
+            );
+        };
+        alone.set(crate::alone::Later {
+            figures: figures.clone(),
+            keeper: keeper.clone(),
+            online: fetched.lists.clone(),
+        });
+        tokens.go_alone();
+        alone.renew().await;
+        tokio::spawn(alone.clone().keep());
+        tokio::spawn(crate::alone::print_requests(access_log.clone()));
+    }
     let control = Arc::new(Control {
         security: security.clone(),
         token: token_value.clone(),
@@ -275,20 +473,28 @@ async fn serve() -> ExitCode {
         catalog: catalog.clone(),
         built_in_key: built_in_key.clone(),
         provider: provider.clone(),
+        lists: lists.clone(),
+        titles: titles_here.clone(),
         live_connection: live_connection.clone(),
         online_lists: fetched.as_ref().map(|fetched| fetched.lists.clone()),
         jobs: jobs.clone(),
+        events: events.clone(),
+        figures: figures.clone(),
     });
-    tokio::spawn(sockets.control.serve(control));
-
-    let mut child = match start_node(&token, &sockets.env, asks, here) {
-        Ok(child) => child,
-        Err(error) => return fail("node_start", &error),
-    };
     let upstream = sockets.upstream;
+    let mut child = None;
+    if alone.is_none() {
+        tokio::spawn(sockets.control.serve(control));
+        child = match start_node(&token, &sockets.env, asks, here) {
+            Ok(child) => Some(child),
+            Err(error) => return fail("node_start", &error),
+        };
+    }
     // Held here: tokio's `wait` closes a child's stdin, and Node stops when this pipe closes.
-    let pipe = child.stdin.take();
-    if let Err(error) = wait_healthy(&upstream, &mut child).await {
+    let pipe = child.as_mut().and_then(|child| child.stdin.take());
+    if let Some(child) = &mut child
+        && let Err(error) = wait_healthy(&upstream, child).await
+    {
         let _ = child.kill().await;
         return fail("node_health", &error);
     }
@@ -301,28 +507,41 @@ async fn serve() -> ExitCode {
     let listener = match TcpListener::bind(("0.0.0.0", port)).await {
         Ok(listener) => listener,
         Err(error) => {
-            let _ = child.kill().await;
+            if let Some(child) = &mut child {
+                let _ = child.kill().await;
+            }
             return fail("listen", &error.to_string());
         }
     };
-    log(serde_json::json!({ "event": "front_listening", "port": port }));
+    log(serde_json::json!({ "event": "front_listening", "port": port, "https": tls.is_some() }));
+    if let Some(tls) = &tls {
+        tokio::spawn(tls.clone().watch());
+    }
 
     let counts = Arc::new(crate::left_to_node::Counts::default());
     count_hourly(counts.clone());
     tell_node(calls.clone(), &stamps);
-    // Compares its own catalog versions with Node's and logs where they differ; it writes nothing.
-    if env("PORTALCAST_KEEPER").as_deref() == Some("shadow") {
-        let database = crate::db::database_path();
-        let keeper =
-            crate::catalog_keeper::Keeper::shadow(database, stamps.clone(), catalog.clone());
-        tokio::spawn(keeper.run());
+    // Before the lists, which ask it to go on.
+    if let Some(titles) = &titles_here {
+        if let Some(lists) = &lists {
+            titles.set_lists(lists.clone());
+        }
+        titles.start();
+    }
+    if let Some(lists) = &lists {
+        lists.start();
+    }
+    if let Some(shadow) = shadow {
+        tokio::spawn(shadow.run());
     }
     if let Some(fetched) = &fetched {
         tokio::spawn(tell_home_stamps(fetched.lists.clone(), calls.clone()));
     }
     let writer =
         crate::viewer_writes::Writer::new(crate::db::database_path(), stamps.counters.clone());
-    let events: Arc<crate::stream_events::StreamEvents> = Arc::default();
+    if let Some(figures) = &figures {
+        let _ = events.watching.set(figures.watching.clone());
+    }
     {
         let calls = calls.clone();
         let call = move |message: serde_json::Value| {
@@ -334,18 +553,12 @@ async fn serve() -> ExitCode {
         };
         tokio::spawn(crate::stream_events::tell_node(events.clone(), call));
     }
-    // Name lookups of their own: logos on dead hosts must not hold up a stream.
-    let relays = (!left_to_node("relays")).then(|| {
-        Arc::new(crate::stream_relay::Relays::new(
-            Arc::default(),
-            !left_to_node("playlists"),
-        ))
-    });
     tell_outbound(
         calls.clone(),
         images.clone(),
         relays.clone(),
         provider.clone(),
+        figures,
     );
     let small = (!left_to_node("small"))
         .then(|| Arc::new(crate::small_routes::Small::new(crate::db::database_path())));
@@ -361,6 +574,29 @@ async fn serve() -> ExitCode {
         tokio::spawn(crate::small_routes::tell_node(small.changes.clone(), call));
     }
     let library = crate::local_files::Library::new(crate::db::database_path(), Arc::default());
+    // Off unless asked for (`PORTALCAST_LOCAL_HLS=rust`) until its tests have run on kiln.
+    if !left_to_node("local-hls")
+        && std::env::var("PORTALCAST_LOCAL_HLS").is_ok_and(|v| v == "rust")
+    {
+        // Without the titles here nobody here may write a row: Node reads and stores keyframes then.
+        let store = titles_here
+            .clone()
+            .map(|titles| -> crate::local_hls::Store {
+                Arc::new(move |read| {
+                    let titles = titles.clone();
+                    tokio::spawn(async move {
+                        let stored = titles.answer("/titles/keyframes", &read).await;
+                        if let Some(Err(why)) = stored {
+                            log(serde_json::json!({ "event": "keyframes_not_stored", "why": why }));
+                        }
+                    });
+                })
+            });
+        let _ = library.use_tools(crate::local_hls::Tools::new(
+            crate::media_probe::Programs::default(),
+            store,
+        ));
+    }
     let titles = (!left_to_node("titles"))
         .then(|| crate::title_open::Titles::new(crate::db::database_path(), catalog.clone()));
     let state = Arc::new(State {
@@ -378,15 +614,18 @@ async fn serve() -> ExitCode {
         online,
         counts: counts.clone(),
         writer,
-        guides: Arc::default(),
+        guides,
         sports,
         tokens: tokens.clone(),
         calls,
+        lists: lists.clone(),
         fetched,
         images,
         live_portal: !left_to_node("portal-live"),
         live: (relays.is_some() && !left_to_node("live")).then(crate::live::Live::default),
         relays,
+        downloads: (!left_to_node("downloads")).then(crate::downloads::Downloads::new),
+        provider: provider.clone(),
         channels: (!left_to_node("channels")).then(|| {
             Arc::new(crate::channel_list::Channels::new(
                 crate::db::database_path(),
@@ -402,6 +641,7 @@ async fn serve() -> ExitCode {
             .then(|| Arc::new(crate::play_link::PlayLinks::new(crate::db::database_path()))),
         events: events.clone(),
         live_connection,
+        desk,
     });
     let channels = state.channels.clone();
     tokio::spawn(async move {
@@ -443,10 +683,10 @@ async fn serve() -> ExitCode {
     );
     let answers = async {
         wait_for_facts(&state).await;
-        accept_loop(listener, state.clone()).await;
+        accept_loop(listener, tls, state.clone()).await;
     };
     let code = tokio::select! {
-        status = child.wait() => {
+        status = ended(&mut child) => {
             log(serde_json::json!({ "event": "node_exited", "status": status.ok().and_then(|s| s.code()) }));
             if provider.is_none() {
                 return ExitCode::FAILURE;
@@ -455,6 +695,7 @@ async fn serve() -> ExitCode {
         }
         () = answers => ExitCode::FAILURE,
         () = shutdown_signal() => ExitCode::SUCCESS,
+        () = crate::launch::stop_asked() => ExitCode::SUCCESS,
     };
     let last = security.clone();
     let last = move || last.flush();
@@ -463,8 +704,18 @@ async fn serve() -> ExitCode {
         // Before Node goes, whose questions to the provider fail from here on: the provider's session and
         // the last events.
         let last = tokio::task::spawn_blocking(last);
-        let both = async { tokio::join!(provider.stop(), last) };
-        let _ = tokio::time::timeout(LAST_WORDS, both).await;
+        let lists = async {
+            if let Some(lists) = &lists {
+                lists.stop().await;
+            }
+        };
+        let titles = async {
+            if let Some(titles) = &titles_here {
+                titles.stop().await;
+            }
+        };
+        let all = async { tokio::join!(titles, lists, provider.stop(), last) };
+        let _ = tokio::time::timeout(LAST_WORDS, all).await;
         drop(pipe);
         NODE_STOP_TIMEOUT_THEN
     } else {
@@ -475,7 +726,9 @@ async fn serve() -> ExitCode {
     if let Some(event) = counts.take() {
         log(event);
     }
-    if tokio::time::timeout(node_has, child.wait()).await.is_err() {
+    if let Some(child) = &mut child
+        && tokio::time::timeout(node_has, child.wait()).await.is_err()
+    {
         let _ = child.kill().await;
     }
     #[cfg(unix)]
@@ -486,7 +739,145 @@ async fn serve() -> ExitCode {
             let _ = std::fs::remove_file(dir.join("control.sock"));
         }
     }
+    // The lock of the data folder goes last.
+    drop(started);
     code
+}
+
+/// Node's end; without Node it never comes.
+async fn ended(child: &mut Option<Child>) -> std::io::Result<std::process::ExitStatus> {
+    match child {
+        Some(child) => child.wait().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The titles of the catalog, when this start keeps them (title_side.rs). None: they are Node's; it is said when
+/// they were to be kept here, and what is missing for it.
+fn titles_kept_here(
+    security: &Arc<Security>,
+    secret: Option<Secret>,
+    provider: Option<&Arc<crate::provider_side::Side>>,
+    asks: crate::provider_side::Asks,
+    calls: &NodeCalls,
+    (stamps, catalog, events): (
+        &Arc<Stamps>,
+        &Arc<Catalog>,
+        &Arc<crate::stream_events::StreamEvents>,
+    ),
+) -> Option<Arc<crate::title_side::TitleSide>> {
+    use crate::title_side::{Given, TitleSide, is_wanted};
+    let wanted = is_wanted(asks, left_to_node).and_then(|is_wanted| {
+        if is_wanted {
+            settings_are_known(security, &crate::list_side::FROM_ENV)?;
+            settings_are_known(security, &crate::env_file::ZONE)?;
+            settings_are_known(security, &crate::admin_settings::variables())?;
+        }
+        Ok(is_wanted)
+    });
+    let made = match (wanted, secret, provider) {
+        (Ok(false), ..) => Ok(None),
+        (Err(why), ..) => Err(why),
+        (Ok(true), Some(secret), Some(side)) => {
+            let events = events.clone();
+            let titles = TitleSide::new(Given {
+                database: crate::db::database_path(),
+                security: security.clone(),
+                secret,
+                stamps: stamps.clone(),
+                catalog: catalog.clone(),
+                side: side.clone(),
+                node: calls.patient(),
+                // The streams of this program.
+                is_streaming: Arc::new(move || {
+                    let watching = events.watching.get();
+                    watching.is_some_and(|all| all.count(crate::time::now_ms()) > 0)
+                }),
+            });
+            titles
+                .map(Some)
+                .ok_or_else(|| "the server's time zone is not known".into())
+        }
+        (Ok(true), ..) => Err("the server's secret or the provider is missing".into()),
+    };
+    let (titles, why) = match made {
+        Ok(titles) => (titles, None),
+        Err(why) => (None, Some(why)),
+    };
+    let side = if titles.is_some() { "rust" } else { "node" };
+    log(serde_json::json!({ "event": "titles_kept_by", "side": side, "why": why }));
+    if let Some(titles) = &titles {
+        let _ = calls.titles.set(titles.clone());
+    }
+    titles
+}
+
+/// The provider's lists, when this start keeps them (list_side.rs). None: they are Node's; it is said when they were
+/// to be kept here.
+fn lists_kept_here(
+    security: &Arc<Security>,
+    provider: Option<&Arc<crate::provider_side::Side>>,
+    asks: crate::provider_side::Asks,
+    calls: &NodeCalls,
+) -> Option<Arc<crate::list_side::Lists>> {
+    use crate::list_side::{FROM_ENV, Lists, is_wanted};
+    let wanted = is_wanted(asks).and_then(|is_wanted| {
+        if is_wanted {
+            settings_are_known(security, &FROM_ENV)?;
+        }
+        Ok(is_wanted)
+    });
+    let (is_here, why) = match wanted {
+        Ok(is_wanted) => (is_wanted, None),
+        Err(why) => (false, Some(why)),
+    };
+    let side = if is_here { "rust" } else { "node" };
+    log(serde_json::json!({ "event": "lists_kept_by", "side": side, "why": why }));
+    let provider = provider.filter(|_| is_here)?;
+    let node = match calls.titles.get() {
+        Some(titles) => titles.for_lists(),
+        None => calls.patient(),
+    };
+    let database = crate::db::database_path();
+    Some(Lists::new(
+        provider.clone(),
+        database,
+        security.clone(),
+        node,
+    ))
+}
+
+/// Admin's figures kept here (admin_desk.rs). None: they are Node's.
+fn start_figures(
+    security: &Arc<Security>,
+    provider: Option<&Arc<crate::provider_side::Side>>,
+    live: Option<&Arc<LiveConnection>>,
+    catalog: &Arc<Catalog>,
+    problems: Vec<String>,
+) -> Option<Arc<FiguresHere>> {
+    let wanted = FiguresHere::is_wanted(provider.is_some(), live.is_some());
+    let wanted = wanted.and_then(|is_wanted| {
+        if is_wanted {
+            settings_are_known(security, &["STREAM_IDLE_TIMEOUT_MS", "LOG_LEVEL"])?;
+        }
+        Ok(is_wanted && !left_to_node("figures"))
+    });
+    match wanted {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(why) => {
+            log(serde_json::json!({ "event": "figures_left_to_node", "why": why }));
+            return None;
+        }
+    }
+    let (security, catalog) = (security.clone(), catalog.clone());
+    Some(FiguresHere::start(
+        security,
+        provider?.clone(),
+        catalog,
+        live?.clone(),
+        problems,
+    ))
 }
 
 /// What is fetched here for Home and Sports, in place of Node.
@@ -655,6 +1046,10 @@ fn start_jobs(
             }
         })
     };
+    let titles = calls.titles.get().map(|titles| -> crate::jobs::TitleJobs {
+        let (titles, runtime) = (titles.clone(), runtime.clone());
+        Box::new(move |name| titles.job(name, &runtime))
+    });
     let (imdb_node, imdb_waits) = (calls.clone(), runtime.clone());
     let imdb = move |year: i64| -> Result<String, String> {
         let database = crate::db::database_path();
@@ -683,6 +1078,9 @@ fn start_jobs(
     };
     let node = calls.clone();
     let repair = move |wanted: Repair| -> Result<Repaired, String> {
+        if let Some(titles) = node.titles.get() {
+            return titles.repair(&wanted, &runtime);
+        }
         let message = serde_json::json!({
             "orphanTags": wanted.orphan_tags,
             "nameOnlyDuplicates": wanted.name_only_duplicates,
@@ -703,6 +1101,7 @@ fn start_jobs(
         repair: Box::new(repair),
         imdb: Box::new(imdb),
         imdb_here: !left_to_node("imdb"),
+        titles,
     })
 }
 
@@ -772,7 +1171,7 @@ async fn open_database(security: &Arc<Security>, secret_slot: &Arc<OnceLock<Secr
 }
 
 /// Background upkeep: events written every 2 s, counters swept every minute, settings read
-/// again when Node says they changed (and every 30 s), old events purged daily.
+/// again when Node says they changed (and every 30 s).
 fn spawn_upkeep(
     security: Arc<Security>,
     settings_changed: Arc<Notify>,
@@ -803,7 +1202,7 @@ fn spawn_upkeep(
             s.sweep();
         }
     });
-    let s = security.clone();
+    let s = security;
     tokio::spawn(async move {
         loop {
             let _ =
@@ -823,14 +1222,6 @@ fn spawn_upkeep(
             if let Some(jobs) = jobs.clone() {
                 let _ = tokio::task::spawn_blocking(move || jobs.imdb_wanted()).await;
             }
-        }
-    });
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(24 * 3600));
-        loop {
-            tick.tick().await;
-            let s = security.clone();
-            let _ = tokio::task::spawn_blocking(move || s.purge_old()).await;
         }
     });
 }
@@ -908,9 +1299,22 @@ struct NodeCalls {
     token: HeaderValue,
     /// The provider, when it is asked from here and not by Node.
     provider: Option<Arc<crate::provider_side::Side>>,
+    /// The titles, when they are kept here: what is asked about them is not Node's to answer.
+    titles: Arc<OnceLock<Arc<crate::title_side::TitleSide>>>,
+    /// There is no Node (alone.rs): what it would have answered.
+    alone: Option<Arc<crate::alone::Alone>>,
 }
 
 impl NodeCalls {
+    /// For what waits for the database in Node.
+    fn patient(&self) -> crate::list_side::Call {
+        let calls = self.clone();
+        Arc::new(move |path, message| {
+            let calls = calls.clone();
+            Box::pin(async move { calls.ask(path, message, Duration::from_secs(60)).await })
+        })
+    }
+
     /// The way to the provider.
     fn door(&self) -> crate::provider_side::Doors<NodeCalls> {
         crate::provider_side::Doors {
@@ -948,6 +1352,12 @@ impl NodeCalls {
         limit: Duration,
         most: usize,
     ) -> Result<String, String> {
+        if let Some(alone) = &self.alone {
+            return alone
+                .answer(path, &message)
+                .await
+                .map(|said| said.to_string());
+        }
         let text = message.to_string();
         let request = Request::post(path)
             .header(header::HOST, "localhost")
@@ -985,6 +1395,13 @@ impl crate::live_portal::PortalCalls for NodeCalls {
         message: serde_json::Value,
         limit: Duration,
     ) -> Result<serde_json::Value, String> {
+        if let Some(titles) = self.titles.get()
+            && path == "/__front/title-gone"
+        {
+            // As Node takes it: only for an answer that held nothing (src/infra/titleCalls.ts).
+            let is_hidden = message["titles"] == 0 && titles.gone(&message, false).await;
+            return Ok(serde_json::json!({ "ok": is_hidden }));
+        }
         if let Some(provider) = &self.provider {
             let here = tokio::time::timeout(limit, provider.live_call(path, &message)).await;
             if let Some(answer) = here.map_err(|_| "no answer in time".to_string())? {
@@ -1031,13 +1448,14 @@ fn left_to_node(area: &str) -> bool {
 /// The images kept in memory and being sent, together.
 const IMAGES_IN_MEMORY: usize = 64 * 1024 * 1024;
 
-/// What images and streams asked of the provider and others, for Node's counts and its portal check
+/// What images and streams asked of the provider and others, for the counts and the portal check: ours, or Node's
 /// (services/outboundTraffic.ts).
 fn tell_outbound(
     calls: NodeCalls,
     images: Arc<crate::image_relay::Images>,
     relays: Option<Arc<crate::stream_relay::Relays>>,
     provider: Option<Arc<crate::provider_side::Side>>,
+    figures: Option<Arc<FiguresHere>>,
 ) {
     tokio::spawn(async move {
         loop {
@@ -1051,6 +1469,10 @@ fn tell_outbound(
                 .chain(asked)
                 .collect();
             for message in messages {
+                if let Some(figures) = &figures {
+                    figures.noted(&message);
+                    continue;
+                }
                 let limit = Duration::from_secs(5);
                 let _ = calls.call("/__front/outbound", message, limit).await;
             }
@@ -1086,7 +1508,8 @@ fn count_hourly(counts: Arc<crate::left_to_node::Counts>) {
     });
 }
 
-/// HTTPS installs: Node keeps the public port and serves TLS itself, as before the front door.
+/// HTTPS installs without `PORTALCAST_TLS=rust`: Node keeps the public port and serves TLS itself, as before the
+/// front door.
 async fn node_alone() -> ExitCode {
     log(
         serde_json::json!({ "event": "front_skipped", "reason": "TLS_CERT_PATH is set: Node serves HTTPS itself" }),
@@ -1120,7 +1543,7 @@ fn new_token() -> Result<String, String> {
     Ok(raw.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-async fn accept_loop(listener: TcpListener, state: Arc<State>) {
+async fn accept_loop(listener: TcpListener, tls: Option<Arc<Tls>>, state: Arc<State>) {
     loop {
         let (stream, address) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -1132,22 +1555,37 @@ async fn accept_loop(listener: TcpListener, state: Arc<State>) {
         };
         let _ = stream.set_nodelay(true);
         let peer = address.ip().to_canonical();
-        let state = state.clone();
+        let (state, tls) = (state.clone(), tls.clone());
         tokio::spawn(async move {
-            let service = service_fn(move |request| {
-                let state = state.clone();
-                async move { Ok::<_, std::convert::Infallible>(forward(request, &state, peer).await) }
-            });
-            let _ = hyper::server::conn::http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(HEADER_TIMEOUT)
-                .max_buf_size(MAX_HEADER_BYTES)
-                .keep_alive(true)
-                .serve_connection(TokioIo::new(stream), service)
-                .with_upgrades()
-                .await;
+            match tls {
+                None => answer_on(stream, state, peer).await,
+                Some(tls) => {
+                    if let Some(stream) = tls.accept(stream, peer).await {
+                        answer_on(stream, state, peer).await;
+                    }
+                }
+            }
         });
     }
+}
+
+/// Answers the requests of one connection until it ends.
+async fn answer_on<T>(stream: T, state: Arc<State>, peer: IpAddr)
+where
+    T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let service = service_fn(move |request| {
+        let state = state.clone();
+        async move { Ok::<_, std::convert::Infallible>(forward(request, &state, peer).await) }
+    });
+    let _ = hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEADER_TIMEOUT)
+        .max_buf_size(MAX_HEADER_BYTES)
+        .keep_alive(true)
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades()
+        .await;
 }
 
 async fn shutdown_signal() {
@@ -1328,7 +1766,7 @@ async fn route_access(request: &Request<Incoming>, seen: &Seen, state: &State) -
         Some(id) => match state.accounts.cached(id, now) {
             Some(account) => account,
             None => {
-                let accounts = state.accounts.clone();
+                let (accounts, db) = (state.accounts.clone(), db.clone());
                 tokio::task::spawn_blocking(move || {
                     let conn = db.lock().unwrap_or_else(|e| e.into_inner());
                     accounts.load(&conn, id, now)
@@ -1364,6 +1802,8 @@ async fn route_access(request: &Request<Incoming>, seen: &Seen, state: &State) -
                 .security
                 .record(event("forbidden", *user_id, Some(detail.clone())))
         }
+        // The app has the answer its tokens came in.
+        Decision::Allowed { user } => state.accounts.note_use(user, db),
         _ => {}
     }
     Some(decision)
@@ -1393,6 +1833,199 @@ async fn live_answer(
         .map_err(|e: hyper::Error| -> BoxError { Box::new(e) })
         .boxed_unsync();
     live.answer(&parts, body, from).await
+}
+
+/// The provider's lists fetched again (list_routes.rs), for whom the route gate let through. None: the server ends.
+async fn lists_answer(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    lists: &Arc<crate::list_side::Lists>,
+    peer: IpAddr,
+    asked: crate::list_routes::Asked,
+) -> Option<Response<Body>> {
+    let said = lists.route(asked).await?;
+    let proto = parts
+        .headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    let asked = crate::api::Asked {
+        method: &parts.method,
+        headers: &parts.headers,
+        secure: state.security.secure_request(&peer.to_string(), proto),
+    };
+    let status = StatusCode::from_u16(said.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let stamp = state.stamps.get();
+    Some(if status.is_redirection() {
+        crate::api::moved(&asked, stamp.as_ref(), &said.body)
+    } else {
+        crate::api::answer(&asked, stamp.as_ref(), status, said.body)
+    })
+}
+
+/// Who asks an Admin route. The recovery password's token is an admin's that names no user; one that names
+/// something else than an account's number is nobody's (None), and never passes for it.
+fn admin_of(user: &serde_json::Value, seen: &Seen) -> Option<crate::admin::Admin> {
+    let id = match user.get("userId") {
+        None if user["role"] == "admin" => None,
+        named => Some(named?.as_i64()?),
+    };
+    Some(crate::admin::Admin {
+        user: id,
+        ip: seen.ip.clone(),
+        agent: seen.agent.clone(),
+    })
+}
+
+/// Whether the body of a request to an Admin route is one read here: JSON of known, small length, or none.
+fn admin_body_is_read_here(parts: &hyper::http::request::Parts, most: usize) -> bool {
+    let h = &parts.headers;
+    if h.contains_key(header::TRANSFER_ENCODING) || h.contains_key(header::CONTENT_ENCODING) {
+        return false;
+    }
+    let Some(length) = h.get(header::CONTENT_LENGTH) else {
+        return true;
+    };
+    let length = length.to_str().ok().and_then(|n| n.parse::<usize>().ok());
+    let kind = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
+    let kind = kind.and_then(|kind| kind.split(';').next());
+    let is_json = kind.is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"));
+    let has_body = matches!(parts.method, hyper::Method::POST | hyper::Method::PUT);
+    length.is_some_and(|n| n == 0 || (has_body && is_json && n <= most))
+}
+
+/// An Admin route (admin_desk.rs), for an admin the route gate let through. None: left to Node, with the body as it
+/// was.
+async fn admin_answer(
+    parts: &hyper::http::request::Parts,
+    body: &mut Body,
+    state: &State,
+    peer: IpAddr,
+    (seen, user): (&Seen, &serde_json::Value),
+    (desk, area): (&Arc<Desk>, &'static str),
+) -> Option<Response<Body>> {
+    let route = match area {
+        "settings" => "admin settings",
+        "users" => "admin users",
+        "failures" => "admin broken streams",
+        "content" => "admin content",
+        "titles-admin" => "admin titles",
+        "profiles" => "admin profiles",
+        _ => "admin figures",
+    };
+    let who = admin_of(user, seen);
+    let settings = state.security.settings();
+    let origin = crate::catalog_route::origin(settings.text("publicBaseUrl"), &parts.headers);
+    // Only what is stored about titles shows it.
+    if area == "titles-admin" && origin.is_none() {
+        let message = "Bad request";
+        return Some(sent_away(
+            parts,
+            state,
+            peer,
+            StatusCode::BAD_REQUEST,
+            message,
+        ));
+    }
+    let origin = origin.unwrap_or_default();
+    let started = std::time::Instant::now();
+    if crate::admin_titles::is_upload(&parts.method, parts.uri.path()) && area == "titles-admin" {
+        let (path, kind) = (
+            parts.uri.path().to_string(),
+            parts.headers.get(header::CONTENT_TYPE),
+        );
+        let kind = kind.and_then(|kind| kind.to_str().ok()).map(String::from);
+        let body = std::mem::replace(body, body::empty());
+        let viewer = who.as_ref().and_then(|who| Some(who.user?.to_string()));
+        let made = match who {
+            Some(who) => desk.upload(path, kind, body, who, origin).await,
+            None => (403, crate::api::error("Forbidden")),
+        };
+        return Some(admin_response(
+            parts, state, peer, route, viewer, started, made,
+        ));
+    }
+    let most = if matches!(area, "content" | "profiles") {
+        MAX_CONTENT_BODY
+    } else {
+        MAX_ANSWERED_BODY
+    };
+    if !admin_body_is_read_here(parts, most) {
+        if matches!(area, "users" | "titles-admin" | "profiles") {
+            // Not Node's: it would let the last admin go, it does not write titles now, and it does not take the
+            // provider while it is taken here.
+            let message = "Send JSON, with its length";
+            return Some(sent_away(
+                parts,
+                state,
+                peer,
+                StatusCode::BAD_REQUEST,
+                message,
+            ));
+        }
+        state.counts.left(route, "shape");
+        return None;
+    }
+    let Ok(read) = std::mem::replace(body, body::empty()).collect().await else {
+        let mut response = Response::new(body::empty());
+        *response.status_mut() = StatusCode::BAD_REQUEST;
+        return Some(response);
+    };
+    let read = read.to_bytes();
+    let viewer = who.as_ref().and_then(|who| Some(who.user?.to_string()));
+    let asked = crate::admin_settings::Asked {
+        method: parts.method.clone(),
+        path: parts.uri.path().to_string(),
+        query: parts.uri.query().map(String::from),
+        body: read.clone(),
+    };
+    let (status, json) = match who {
+        Some(who) => desk.answer(area, asked, who, origin).await,
+        None => (403, crate::api::error("Forbidden")),
+    };
+    if status == crate::stream_failures::NOT_HERE {
+        state.counts.left(route, "odd_value");
+        *body = http_body_util::Full::new(read)
+            .map_err(|never| match never {})
+            .boxed_unsync();
+        return None;
+    }
+    let made = (status, json);
+    Some(admin_response(
+        parts, state, peer, route, viewer, started, made,
+    ))
+}
+
+/// An Admin answer as it goes out, with its line in the access log.
+fn admin_response(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    peer: IpAddr,
+    route: &'static str,
+    viewer: Option<String>,
+    started: std::time::Instant,
+    (status, json): (u16, String),
+) -> Response<Body> {
+    let proto = parts.headers.get("x-forwarded-proto");
+    let asked = crate::api::Asked {
+        method: &parts.method,
+        headers: &parts.headers,
+        secure: state
+            .security
+            .secure_request(&peer.to_string(), proto.and_then(|v| v.to_str().ok())),
+    };
+    let stamp = state.stamps.get().map(|s| s.for_viewer(viewer.as_deref()));
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let response = crate::api::answer(&asked, stamp.as_ref(), status, json);
+    let took = started.elapsed().as_millis();
+    state.access_log.line(format!(
+        "{peer}: {} {}{} --> {} ({took} ms)",
+        parts.method,
+        parts.uri.path(),
+        logged_query(parts.uri.query()),
+        response.status().as_u16(),
+    ));
+    state.counts.answered(route, took);
+    response
 }
 
 /// A step of `forward` whose type says that it may change threads: the compiler cannot work that out for
@@ -1665,13 +2298,73 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         let route = if live.is_some() { "live" } else { "relays" };
         let started = std::time::Instant::now();
         // They write their own access line, when the stream ends.
-        match relay_answer(&parts, state, relays, live, peer, seen).await {
+        let from = match live {
+            Some(live) => FromProvider::Live(relays, live),
+            None => FromProvider::Relays(relays),
+        };
+        match relay_answer(&parts, state, from, peer, seen).await {
             Ok(response) => {
                 let took = started.elapsed().as_millis();
                 state.counts.answered(route, took);
                 return response;
             }
             Err(reason) => state.counts.left(route, reason),
+        }
+    }
+    // The link is all it needs: a browser opens it as a page, without a header.
+    if let (Some(downloads), Some(seen)) = (&state.downloads, &seen)
+        && gate == Gate::Pass
+        && matches!(access, Some(Decision::Open))
+        && crate::downloads::is_asked(method, path)
+    {
+        let started = std::time::Instant::now();
+        let from = FromProvider::Download(downloads);
+        let answer: Sendable<_> = Box::pin(relay_answer(&parts, state, from, peer, seen));
+        match answer.await {
+            Ok(response) => {
+                let took = started.elapsed().as_millis();
+                state.counts.answered("downloads", took);
+                return response;
+            }
+            Err(reason) => state.counts.left("downloads", reason),
+        }
+    }
+    if let (Some(desk), Some(Decision::Allowed { user }), Some(seen)) =
+        (&state.desk, &access, &seen)
+        && gate == Gate::Pass
+        && let Some(area) = desk.takes(&parts.method, parts.uri.path())
+    {
+        let body = &mut outgoing_body;
+        let answer: Sendable<_> = Box::pin(admin_answer(
+            &parts,
+            body,
+            state,
+            peer,
+            (seen, user),
+            (desk, area),
+        ));
+        if let Some(response) = answer.await {
+            return response;
+        }
+    }
+    if let (Some(lists), Some(Decision::Allowed { .. })) = (&state.lists, &access)
+        && gate == Gate::Pass
+        && let Some(asked) =
+            crate::list_routes::read(&parts.method, parts.uri.path(), parts.uri.query())
+    {
+        let started = std::time::Instant::now();
+        let answered: Sendable<_> = Box::pin(lists_answer(&parts, state, lists, peer, asked));
+        if let Some(response) = answered.await {
+            let took = started.elapsed().as_millis();
+            state.access_log.line(format!(
+                "{peer}: {} {}{} --> {} ({took} ms)",
+                parts.method,
+                parts.uri.path(),
+                logged_query(parts.uri.query()),
+                response.status().as_u16(),
+            ));
+            state.counts.answered("lists", took);
+            return response;
         }
     }
     if let (Some(channels), Some(Decision::Allowed { user }), Some(seen)) =
@@ -1792,6 +2485,9 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 return response;
             }
         };
+        if state.calls.alone.is_some() && is_of_catalog(&parts) {
+            wait_for_catalog(state).await;
+        }
         let wanted = Wanted::default();
         let answer = || answer_here(&parts, &bytes, seen, state, peer, signed_in_as, &wanted);
         let mut answered = answer().await;
@@ -1836,6 +2532,37 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         outgoing_body = http_body_util::Full::new(bytes)
             .map_err(|never| match never {})
             .boxed_unsync();
+    }
+    if gate == Gate::Pass
+        && parts.method == hyper::Method::OPTIONS
+        && parts.uri.path().starts_with("/api/")
+        && let Some(stamp) = state.stamps.envelope()
+    {
+        let proto = parts.headers.get("x-forwarded-proto");
+        let proto = proto.and_then(|v| v.to_str().ok());
+        let asked = crate::api::Asked {
+            method: &parts.method,
+            headers: &parts.headers,
+            secure: state.security.secure_request(&peer.to_string(), proto),
+        };
+        let started = std::time::Instant::now();
+        let response = crate::api::preflight(&asked, Some(&stamp.for_viewer(None)));
+        state.access_log.line(format!(
+            "{peer}: OPTIONS {}{} --> {}",
+            parts.uri.path(),
+            logged_query(parts.uri.query()),
+            response.status().as_u16(),
+        ));
+        let took = started.elapsed().as_millis();
+        state.counts.answered("preflight", took);
+        return response;
+    }
+    if let Some(alone) = &state.calls.alone {
+        let access = access.as_ref();
+        let answer: Sendable<_> = Box::pin(without_node(
+            &parts, state, alone, peer, gate, &seen, access,
+        ));
+        return answer.await;
     }
     let mut turn = None;
     if let Some(seen) = &seen
@@ -1948,6 +2675,109 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
     Response::from_parts(parts, incoming.map_err(BoxError::from).boxed_unsync())
 }
 
+/// What Node would have answered, where there is none: what the gates decided, a stream link that is none, /api/health,
+/// and 501 for all that nobody answers yet.
+async fn without_node(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    alone: &crate::alone::Alone,
+    peer: IpAddr,
+    gate: Gate,
+    seen: &Option<Seen>,
+    access: Option<&Decision>,
+) -> Response<Body> {
+    let (path, query) = (parts.uri.path(), parts.uri.query());
+    let say = |status, message: &str| sent_away(parts, state, peer, status, message);
+    let refused = match (gate, access) {
+        (Gate::Suspicious, _) => Some((StatusCode::BAD_REQUEST, "Bad Request")),
+        (Gate::Banned | Gate::Throttled, _) => {
+            Some((StatusCode::TOO_MANY_REQUESTS, "Too Many Requests"))
+        }
+        (_, Some(Decision::Unauthorized { .. })) => {
+            Some((StatusCode::UNAUTHORIZED, "Unauthorized"))
+        }
+        (_, Some(Decision::Forbidden { .. })) => Some((StatusCode::FORBIDDEN, "Forbidden")),
+        _ => None,
+    };
+    let is_read = matches!(parts.method, hyper::Method::GET | hyper::Method::HEAD);
+    let bad_link = crate::alone::refusal_of(path).filter(|_| {
+        let line = crate::stream_tokens::RequestLine {
+            method: &parts.method,
+            path,
+            query,
+        };
+        let ip = seen.as_ref().map_or("", |seen| &seen.ip);
+        let now = crate::time::now_ms();
+        let found = line
+            .token()
+            .map(|token| state.tokens.resolve(&token, ip, now));
+        is_read && matches!(found, None | Some(crate::stream_tokens::Found::Unknown))
+    });
+    let proto = parts.headers.get("x-forwarded-proto");
+    let proto = proto.and_then(|v| v.to_str().ok());
+    let asked = crate::api::Asked {
+        method: &parts.method,
+        headers: &parts.headers,
+        secure: state.security.secure_request(&peer.to_string(), proto),
+    };
+    let stamp = state.stamps.envelope().map(|s| s.for_viewer(None));
+    let response = if let Some((status, message)) = refused {
+        say(status, message)
+    } else if let Some(refusal) = bad_link {
+        if refusal.is_noted && crate::alone::names_a_link(query) {
+            let (ip, agent) = seen
+                .as_ref()
+                .map_or(("", None), |s| (&*s.ip, s.agent.as_deref()));
+            let unknown = crate::stream_tokens::Found::Unknown;
+            if let Some(event) = crate::stream_events::refusal(&unknown, path, ip, agent) {
+                state.security.record(event);
+            }
+        }
+        // The live routes are no /api routes.
+        let stamp = stamp.as_ref().filter(|_| path.starts_with("/api/"));
+        let status = StatusCode::from_u16(refusal.status).unwrap_or(StatusCode::UNAUTHORIZED);
+        if refusal.is_json {
+            let json = crate::api::error(refusal.message);
+            crate::api::answer(&asked, stamp, status, json)
+        } else {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html"));
+            let text = bytes::Bytes::from_static(refusal.message.as_bytes());
+            let made = crate::hapi_bytes::Made {
+                status,
+                fixed: true,
+                headers,
+                payload: crate::hapi_bytes::Payload::Bytes(text),
+            };
+            let sent = crate::hapi_bytes::send(&asked, stamp, made).await;
+            sent.unwrap_or_else(|_| say(status, refusal.message))
+        }
+    } else if is_read && path == "/api/health" {
+        let authorization = parts.headers.get(header::AUTHORIZATION);
+        let authorization = authorization.and_then(|v| v.to_str().ok());
+        let now = crate::time::now_ms() / 1000;
+        let secret = state.secret.get();
+        let user = secret.and_then(|secret| secret.check_bearer(authorization, now));
+        let json = alone.health(user.is_some());
+        crate::api::answer(&asked, stamp.as_ref(), StatusCode::OK, json)
+    } else {
+        let route = crate::left_to_node::route(path, query).unwrap_or("others");
+        state.counts.left(route, "no_node");
+        alone.missing(parts.method.as_str(), path);
+        say(
+            StatusCode::NOT_IMPLEMENTED,
+            "This server runs without Node, and cannot answer this yet",
+        )
+    };
+    state.access_log.line(format!(
+        "{peer}: {} {path}{} --> {}",
+        parts.method,
+        logged_query(query),
+        response.status().as_u16(),
+    ));
+    response
+}
+
 /// The answer stamp for a route open to everyone: a signed-in caller's carries their Home version.
 fn open_stamp(
     parts: &hyper::http::request::Parts,
@@ -1964,12 +2794,21 @@ fn open_stamp(
     Ok(stamp.for_viewer(user.map(|id| id.to_string()).as_deref()))
 }
 
-/// A stream passed on from the provider (stream_relay.rs), or with `live` a channel (live.rs). Err: why it is left to Node.
+/// What of the provider a request is for.
+enum FromProvider<'a> {
+    /// A stream passed on (stream_relay.rs).
+    Relays(&'a Arc<crate::stream_relay::Relays>),
+    /// A channel (live.rs).
+    Live(&'a Arc<crate::stream_relay::Relays>, &'a crate::live::Live),
+    /// A file to keep (downloads.rs).
+    Download(&'a crate::downloads::Downloads),
+}
+
+/// A film, a channel or a file from the provider. Err: why it is left to Node.
 async fn relay_answer(
     parts: &hyper::http::request::Parts,
     state: &State,
-    relays: &Arc<crate::stream_relay::Relays>,
-    live: Option<&crate::live::Live>,
+    from: FromProvider<'_>,
     peer: IpAddr,
     seen: &Seen,
 ) -> Result<Response<Body>, &'static str> {
@@ -1994,7 +2833,7 @@ async fn relay_answer(
         ip: &seen.ip,
         agent: seen.agent.as_deref(),
         // The live routes are no /api routes.
-        stamp: live.is_none().then_some(&stamp),
+        stamp: (!matches!(from, FromProvider::Live(..))).then_some(&stamp),
         facts: &facts,
         direct_links: !is_portal,
         home_network: settings.flag("homeNetworkStreams"),
@@ -2004,9 +2843,12 @@ async fn relay_answer(
         events: &state.events,
         access_log: &state.access_log,
     };
-    let answered = match live {
-        None => relays.answer(&ctx).await?,
-        Some(live) => {
+    let answered = match from {
+        FromProvider::Relays(relays) => relays.answer(&ctx).await?,
+        FromProvider::Download(downloads) => {
+            downloads.answer(&ctx, state.provider.as_deref()).await?
+        }
+        FromProvider::Live(relays, live) => {
             let direct = settings.flag("allowDirectStreams");
             if !is_portal {
                 let answer: Sendable<_> = Box::pin(live.answer(relays, &ctx, direct));
@@ -2478,7 +3320,14 @@ async fn channels_answer(
             headers: &headers,
             secure,
         };
-        channels.answer(&request, Some(&stamp), &ctx, &tokens)
+        match channels.answer(&request, Some(&stamp), &ctx, &tokens) {
+            // An install without channels, as channels.ts: to the refresh.
+            Err("no_channels") => {
+                let place = "/api/v2/refresh-channels";
+                Ok(crate::api::moved(&request, Some(&stamp), place))
+            }
+            made => made,
+        }
     })
     .await
     .map_err(|_| "failed")?
@@ -2572,6 +3421,8 @@ fn written(
 /// The largest body a route answered here reads (the sign-in routes' bodies are small); a
 /// bigger one goes to Node untouched.
 const MAX_ANSWERED_BODY: usize = 64 * 1024;
+/// A new order of a category's titles: hapi's own limit.
+const MAX_CONTENT_BODY: usize = 1024 * 1024;
 const ANSWERED: [&str; 8] = [
     "/api/auth/login",
     "/api/auth/device/authorize",
@@ -2693,7 +3544,7 @@ async fn hash_turn(
         });
         asked.await.unwrap_or(false)
     });
-    crate::accounts_write::hash_turn(path, is_known).await.ok()
+    crate::accounts_write::hash_turn(path, is_known).await
 }
 
 /// How long the body of a request that will hash a password may take: it has no turn before it is here.
@@ -2800,6 +3651,36 @@ fn groups_version<'a>(path: &str, query: Option<&'a str>) -> Option<&'a str> {
     .filter(is_plain)
 }
 
+/// Whether the answer comes from the catalog's packed copy.
+fn is_of_catalog(parts: &hyper::http::request::Parts) -> bool {
+    let (path, query) = (parts.uri.path(), parts.uri.query());
+    discover_asked(parts).is_some()
+        || crate::catalog_route::Asked::read(path, query).is_some()
+        || crate::title_details::Asked::read(path, query).is_some()
+}
+
+/// Without Node nobody else answers while the copy is made: after the first start, or for another profile.
+async fn wait_for_catalog(state: &State) {
+    let is_ready = || {
+        let words = state.stamps.get().and_then(|stamp| stamp.title_words);
+        let (catalog, discover) = (state.catalog.clone(), state.discover.clone());
+        tokio::task::spawn_blocking(move || {
+            words.is_some_and(|words| discover.is_ready(&catalog, words.as_ref()))
+        })
+    };
+    let wait = async {
+        while !is_ready().await.unwrap_or(true) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    let _ = tokio::time::timeout(CATALOG_WAIT, wait).await;
+}
+
+/// Every Live TV group, as Admin asks for them.
+fn is_every_group(path: &str, query: Option<&str>) -> bool {
+    path == "/api/v2/groups" && query == Some("all=true")
+}
+
 fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
     if discover_asked(parts).is_some() {
         let h = &parts.headers;
@@ -2831,7 +3712,11 @@ fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
                 crate::catalog_route::Asked::read(path, query).is_some()
             }
             "/api/v2/discover/details" => crate::title_details::Asked::read(path, query).is_some(),
-            _ => query.is_none() || groups_version(path, query).is_some(),
+            _ => {
+                query.is_none()
+                    || groups_version(path, query).is_some()
+                    || is_every_group(path, query)
+            }
         };
         return caller
             && asks
@@ -2925,6 +3810,7 @@ async fn answer_here(
     let made_at = state.stamps.get()?;
     let is_portal = made_at.is_portal;
     let channel_groups = made_at.channel_groups.clone();
+    let is_every_group = is_every_group(&path, parts.uri.query());
     let all_page = match crate::catalog_route::Asked::read(&path, parts.uri.query()) {
         None => None,
         Some(asked) => {
@@ -3131,7 +4017,9 @@ async fn answer_here(
             } {
                 crate::catalog_groups::groups(&conn, kind, is_portal?)
             } else if path == "/api/v2/groups" {
-                crate::catalog_groups::channel_groups(&conn, channel_groups.as_deref()?)
+                let shown = channel_groups.as_deref()?;
+                let shown = (!is_every_group).then_some(shown);
+                crate::catalog_groups::channel_groups(&conn, shown)
             } else if path == "/api/auth/setup/status" {
                 crate::sign_in_page::setup_status(&conn, admin_password_set)
             } else if path == "/api/user/profile" {
@@ -3220,6 +4108,10 @@ async fn answer_here(
             outcome.json,
             year,
         ));
+    }
+    // An install without categories: to the refresh.
+    if outcome.status.is_redirection() {
+        return Some(crate::api::moved(&asked, stamp.as_ref(), &outcome.json));
     }
     Some(match max_age {
         Some(max_age) if outcome.status == StatusCode::OK => {
@@ -3379,6 +4271,11 @@ struct Here {
     jobs: bool,
     imdb: bool,
     online: bool,
+    lists: bool,
+    titles: bool,
+    keeper: bool,
+    figures: bool,
+    failures: bool,
 }
 
 fn start_node(
@@ -3402,6 +4299,15 @@ fn start_node(
         .env("PORTALCAST_IMDB", side(here.imdb))
         // Who fetches the online lists of Home and Sports (src/content/onlineFromRust.ts).
         .env("PORTALCAST_ONLINE", side(here.online))
+        // Who keeps the provider's lists (src/content/listsFromRust.ts).
+        .env("PORTALCAST_LISTS", side(here.lists))
+        // Who keeps the titles, and the catalog's version and file (src/content/titlesFromRust.ts).
+        .env("PORTALCAST_TITLES", side(here.titles))
+        .env("PORTALCAST_KEEPER", side(here.keeper))
+        // Who keeps Admin's figures (src/services/figuresFromRust.ts).
+        .env("PORTALCAST_FIGURES", side(here.figures))
+        // Who writes the broken streams' rows (src/services/StreamFailures.ts).
+        .env("PORTALCAST_FAILURES", side(here.failures))
         // The program Node may start for a catalog build (setting catalogBuild = rust).
         .envs(
             std::env::current_exe()

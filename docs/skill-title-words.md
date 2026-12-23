@@ -20,5 +20,7 @@ The active profile's changes are applied at start-up (before anything cleans a t
 
 ## API (admin only)
 
+Answered by `rust/crates/admin/src/title_words.rs` where the profiles are Rust's ([[skill-profiles-epg]]); Node then applies them on `/__front/profile-changed`.
+
 - `GET /api/admin/title-words/{profileId}`: `{ profileId, active, defaults: { languages, tags, channels }, edits }`
 - `PUT /api/admin/title-words/{profileId}` with the edits: saved, applied when active, security-logged; 400 with a message for words that do not check out.

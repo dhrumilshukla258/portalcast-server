@@ -1,0 +1,34 @@
+# What keeps the server tidy: the nightly jobs, the catalog keeper, clean-up, storage steps, poster prefill (docs/rust-crates-plan.md).
+[package]
+name = "portalcast-upkeep"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+doctest = false
+
+[features]
+# What tests share, also those of other crates; never in the shipped program.
+testing = ["portalcast-base/testing", "portalcast-net/testing", "portalcast-media/testing", "portalcast-catalog/testing", "portalcast-titles/testing"]
+
+[dependencies]
+portalcast-base = { path = "../base" }
+portalcast-net = { path = "../net" }
+portalcast-media = { path = "../media" }
+portalcast-catalog = { path = "../catalog" }
+portalcast-titles = { path = "../titles" }
+tokio.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+
+[dev-dependencies]
+portalcast-base = { path = "../base", features = ["testing"] }
+portalcast-net = { path = "../net", features = ["testing"] }
+portalcast-media = { path = "../media", features = ["testing"] }
+portalcast-catalog = { path = "../catalog", features = ["testing"] }
+portalcast-titles = { path = "../titles", features = ["testing"] }
+
+[lints]
+workspace = true

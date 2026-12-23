@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/auth-pairing.json: what pairing does (src/routes/account/auth.ts
 // POST /api/auth/device/code and /poll, the TV's side; /authorize, the signed-in side): answers,
-// device_codes and refresh_tokens rows afterwards. rust/src/auth.rs device_code() and poll()
+// device_codes and refresh_tokens rows afterwards. rust/crates/accounts/src/auth.rs device_code() and poll()
 // must do the same; cases marked leftToNode are ones Rust hands to Node.
 // Run: npx tsx rust/tests/cases/gen-auth-pairing.ts
 // Random parts (device code, user code, tokens) are written by their shape.

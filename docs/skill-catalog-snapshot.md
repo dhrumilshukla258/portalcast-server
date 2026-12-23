@@ -2,7 +2,7 @@
 
 The whole catalog packed in memory as typed arrays, so pages are answered without the database. Code: `src/content/catalog/`. Setting `catalogSnapshot` (group Catalog, default off, applies on restart).
 
-Who reads it. Node's own readers (the "All" view, Discover's cards, details, versions, cast, person titles, people search) use it while the setting is on; with the setting off they use the database and `catalogUnion`. Behind the Rust front door Rust reads the same file (`rust/src/catalog_file.rs` and the readers listed under "Where it stands" in `docs/rust-server-plan.md`), so Node only builds it and answers what Rust leaves to it. Discover's index and the Home facts are separate structures ([[skill-discover]], [[skill-home-rows]]).
+Who reads it. Node's own readers (the "All" view, Discover's cards, details, versions, cast, person titles, people search) use it while the setting is on; with the setting off they use the database and `catalogUnion`. Behind the Rust front door Rust reads the same file (`rust/crates/catalog/src/catalog_file.rs` and the readers listed under "Where it stands" in `docs/rust-server-plan.md`), so Node only builds it and answers what Rust leaves to it. Discover's index and the Home facts are separate structures ([[skill-discover]], [[skill-home-rows]]).
 
 ## Files
 
@@ -102,7 +102,7 @@ Memory with the snapshot held: about 320 MB steady, about 680 MB at the peak of 
 Three settings (group Catalog) decide where the build runs and how long the copy stays in memory.
 
 - `catalogBuild`: `worker`, or `process`: a child Node process builds the file, writes it and exits (`buildProcess.ts`), so the build's memory never belongs to the server. Same bytes as the worker's file. It gets no secrets in its environment; after two failures in a row the worker is used until the restart.
-- `catalogBuild` = `rust`: the server's own Rust program builds the file (`portalcast catalog-build`, rust/src/catalog_build*.rs), byte for byte the same, reading row by row. Only behind the front door, which names itself in `PORTALCAST_FRONT_PROGRAM`; without it, or when it fails, the `process` build runs in the same turn, and after two failures in a row Rust is left alone until a restart. It refuses values it cannot read exactly as Node does (odd dates, numbers past JavaScript's range).
+- `catalogBuild` = `rust`: the server's own Rust program builds the file (`portalcast catalog-build`, rust/crates/titles/src/catalog_build*.rs), byte for byte the same, reading row by row. Only behind the front door, which names itself in `PORTALCAST_FRONT_PROGRAM`; without it, or when it fails, the `process` build runs in the same turn, and after two failures in a row Rust is left alone until a restart. It refuses values it cannot read exactly as Node does (odd dates, numbers past JavaScript's range).
 - `catalogHold`: `always`, or `onDemand` (only behind the Rust front door without TLS in Node; otherwise `always`): the server keeps the file's version and header. Cards, details, cast and category lookups read the database; the "All" pages and people search load the snapshot when asked and drop it after 5 idle minutes. Builds, loads and index builds take turns (`withHeavyLock`).
 
 The answer version and the rebuild poll go by the newest usable copy, the file's or the one in memory (`heldCatalog`), never by whether one is loaded.

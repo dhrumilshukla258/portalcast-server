@@ -7,7 +7,7 @@
 // written after the snapshot was built (Node's "extra" entries, a negative raw ref: item -1 - ref of
 // the changed lists in order, recorded as `changed` list texts; a list the snapshot lacks among
 // them); one has a changed title that is not ASCII (`nonAscii`: Rust leaves every query to Node).
-// rust/src/catalog_search.rs must give the same positions, or None for the `node` ones.
+// rust/crates/catalog/src/catalog_search.rs must give the same positions, or None for the `node` ones.
 // Run: npx tsx rust/tests/cases/gen-catalog-search.ts
 import fs from "fs";
 import os from "os";

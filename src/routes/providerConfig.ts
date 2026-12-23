@@ -1,6 +1,6 @@
 import { forgetGuideWaits } from "@/content/guideWait";
 import { uploadsDir } from "@/infra/paths";
-import { hasPlaceholder, maskConfig, PLACEHOLDER_MESSAGE, unmaskConfig } from "@/config/providerSecrets";
+import { maskConfig, restorePart } from "@/config/providerSecrets";
 import { ServerRoute } from "@hapi/hapi";
 import { sniffRasterImage } from "@/infra/sniffImage";
 import { recordFromRequest } from "@/services/SecurityEvents";
@@ -12,13 +12,12 @@ import { serverManager } from "../serverManager";
 import { initialConfig, providerKey } from "@/config/server";
 import { stalkerApi } from "@/providers/stalker";
 import { ConfigProfile } from "@/models/ConfigProfile";
+import { configStamp } from "@/infra/configStamp";
 import crypto from "crypto";
 import { socketService } from "@/services/SocketService";
 import { createJWT, requireAdmin, secureCompare } from "@/auth/jwt";
 import { SystemConfig } from "../models/SystemConfig";
-import { Channel } from "@/models/Channel";
-import { Genre } from "@/models/Genre";
-import { EpgCache } from "@/models/EpgCache";
+import { forgetProfileLists } from "@/config/profileLists";
 import { ContentCache } from "@/models/ContentCache";
 
 // Uploads live in the data folder, beside the database, so they survive redeployments.
@@ -56,8 +55,8 @@ export const configRoutes: ServerRoute[] = [
       if (!requireAdmin(request)) return h.response({ error: "Forbidden" }).code(403);
       try {
         const activeProfile = await ConfigProfile.findOne({ where: { isActive: true } });
-        const newConfig = unmaskConfig(request.payload as any, activeProfile?.config);
-        if (hasPlaceholder(newConfig)) return h.response({ error: PLACEHOLDER_MESSAGE }).code(400);
+        const { config: newConfig, why } = restorePart(request.payload, activeProfile?.config);
+        if (why) return h.response({ error: why }).code(400);
         let finalConfig = activeProfile ? { ...activeProfile.config } : newConfig;
 
         if (activeProfile) {
@@ -67,21 +66,23 @@ export const configRoutes: ServerRoute[] = [
           activeProfile.config = updatedConfig;
           finalConfig = updatedConfig;
           await activeProfile.save();
-
-          const profileId = activeProfile.id;
-          await Channel.destroy({ where: { profileId } });
-          await Genre.destroy({ where: { profileId } });
-          await EpgCache.destroy({ where: { profileId } });
-          await ContentCache.destroy({ where: { profileId } }); // Flush ContentCache as configuration profile changes
-          logger.info(`Cleared cached database and content records for profile: ${activeProfile.name}`);
         } else {
           return h.response({ error: "No active profile found to update." }).code(404);
         }
 
         try {
-          await serverManager.reloadConfig();
+          try {
+            await serverManager.reloadConfig();
+          } finally {
+            // After the switch, so that nothing still being fetched for the old configuration is stored after this;
+            // before the apps hear of it and fetch again.
+            const profileId = activeProfile.id;
+            await forgetProfileLists(profileId);
+            await ContentCache.destroy({ where: { profileId } }); // Flush ContentCache as configuration profile changes
+            logger.info(`Cleared cached database and content records for profile: ${activeProfile.name}`);
+          }
           stalkerApi.clearCache();
-          const hash = crypto.createHash("md5").update(JSON.stringify(finalConfig)).digest("hex");
+          const hash = configStamp(finalConfig);
           socketService.broadcastConfigChange(hash);
 
           return { message: "Configuration updated and reloaded successfully.", hash };
@@ -133,9 +134,7 @@ export const configRoutes: ServerRoute[] = [
         const activeProfile = await ConfigProfile.findOne({ where: { isActive: true } });
         if (activeProfile) {
           const profileId = activeProfile.id;
-          await Channel.destroy({ where: { profileId } });
-          await Genre.destroy({ where: { profileId } });
-          await EpgCache.destroy({ where: { profileId } });
+          await forgetProfileLists(profileId);
           await ContentCache.destroy({ where: { profileId } }); // Manual purge removes persistent entries instantly!
           logger.info(`Cleared cached database and video content records for profile: ${activeProfile.name}`);
         }

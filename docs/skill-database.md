@@ -1,6 +1,6 @@
 # Database Schema — Skill Reference
 
-SQLite via Sequelize-TypeScript. DB path resolved by `src/infra/paths.ts` (`databasePath`, re-exported by `src/db/index.ts`). All models are registered in `initDB()`'s model list. Behind the Rust front door Rust creates and updates the schema before Node starts (`rust/src/schema.rs`, from `rust/schema/schema.sql`, which `gen-schema.ts` records from Node's own result); Node's `initDB()` then finds nothing to do. A schema change therefore needs both: the Node step and a regenerated `schema.sql`.
+SQLite via Sequelize-TypeScript. DB path resolved by `src/infra/paths.ts` (`databasePath`, re-exported by `src/db/index.ts`). All models are registered in `initDB()`'s model list. Behind the Rust front door Rust creates and updates the schema before Node starts (`rust/crates/base/src/schema.rs`, from `rust/schema/schema.sql`, which `gen-schema.ts` records from Node's own result); Node's `initDB()` then finds nothing to do. A schema change therefore needs both: the Node step and a regenerated `schema.sql`.
 
 Related: [[skill-discover]], [[skill-user-system]], [[skill-profiles-epg]], [[skill-content-lifecycle]] (scheduled cleanup + content pruning)
 
@@ -42,7 +42,7 @@ Export: `databasePath`. The data folder is its folder (`dataDir`).
 | `StreamFailure` | `stream_failures` | Broken-stream tracking, unique on `(profileId, itemType, itemId)` — see [[skill-stream-failures]] |
 | `MediaInfo` | `media_info` | Measured resolution/frame rate per title, reported by players |
 | `SubtitleFile` | `subtitle_files` | Downloaded subtitles as WebVTT, keyed by source + id — see [[skill-subtitles]] |
-| `SecurityEvent` | `security_events` | Security log (failed sign-ins, bad tokens, hostile requests), 30-day retention. Behind the Rust front door, Rust writes and purges these rows (rust/src/security.rs); Node only reads them for Admin › Security |
+| `SecurityEvent` | `security_events` | Security log (failed sign-ins, bad tokens, hostile requests), 30-day retention. Behind the Rust front door, Rust writes these rows (rust/crates/net/src/security.rs) and the nightly clean-up purges them (rust/crates/upkeep/src/cleanup.rs); Node only reads them for Admin › Security |
 | `RefreshToken` | `refresh_tokens` | Issued refresh tokens (hashed), rotation and revocation — see [[skill-auth-system]] |
 | `SubtitleChoice` | `subtitle_choices` | The subtitle a viewer picked per title — see [[skill-subtitles]] |
 | `Library`, `LocalItem`, `MediaFile` | `libraries`, `local_items`, `media_files` | My Library — see [[skill-local-library]] |
@@ -117,7 +117,7 @@ Startup order in `initDB()`:
 
 ## Scheduled Cleanup (`runDbCleanup`, `src/server.ts`)
 
-Separate from the startup migrations above: a recurring job (every 24 h, plus once at startup) that purges rows nothing else deletes. Behind the Rust front door Rust does it by the same ages, and refuses while the clock cannot be believed (`rust/src/cleanup.rs`; Node's job asks it over the control socket). Without the front door Node does it in `runDbCleanup`.
+Separate from the startup migrations above: a recurring job (every 24 h, plus once at startup) that purges rows nothing else deletes. Behind the Rust front door Rust does it by the same ages, and refuses while the clock cannot be believed (`rust/crates/upkeep/src/cleanup.rs`; Node's job asks it over the control socket). Without the front door Node does it in `runDbCleanup`.
 
 | Table | Rule |
 |-------|------|
@@ -139,7 +139,7 @@ Content removed by the provider (pruning `ContentMeta`, tags and `UserProgress`)
 
 - `src/db/index.ts` — Sequelize setup, model registration, `initDB()`, migrations
 - `src/db/storageMigrations.ts` — one-time storage steps ([[skill-storage]])
-- `rust/src/schema.rs`, `rust/schema/schema.sql` — the schema Rust sets up before Node starts
+- `rust/crates/base/src/schema.rs`, `rust/schema/schema.sql` — the schema Rust sets up before Node starts
 - `src/server.ts` — `runDbCleanup()` (scheduled purges, see above)
 - `src/models/` — All model files
 - `SQLITE_DB_PATH` env var — override DB location (useful for Docker volumes)

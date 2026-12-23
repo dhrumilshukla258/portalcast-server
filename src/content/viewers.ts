@@ -8,7 +8,7 @@
 // (a pruned title, merged duplicates, sealing old stream links) reload the store: the table is
 // small (78 rows for 5 viewers on the live data, ~37 KB).
 //
-// Behind the Rust front door Rust writes most rows itself (rust/src/viewer_writes.rs), so memory
+// Behind the Rust front door Rust writes most rows itself (rust/crates/accounts/src/viewer_writes.rs), so memory
 // would go stale: the table is read whenever someone asks, and nothing is trusted from before. The
 // counters below are then two halves: what this server changed and what the front door reported
 // (addFrontCounts, infra/viewerSync.ts). Each half only grows and the versions use the sum, so
@@ -104,6 +104,9 @@ export function viewersReady(): Promise<void> {
   if (!loaded) loaded = loadAll().catch((e) => { loaded = null; throw e; });
   return loaded;
 }
+
+/** The front door changed rows (it ended what a hidden title had, or sealed links). */
+export const reloadViewers = (): Promise<void> => reload();
 
 /** Reloads everything from the table (after a bulk change). */
 async function reload(changedViewers?: { userId: number; profileId: number }[]): Promise<void> {
@@ -295,6 +298,23 @@ export async function deleteProgress(userId: number | undefined, profileId: numb
   ownGeneration.set(key, (ownGeneration.get(key) ?? 0) + 1);
   if (removed.some((r) => r && isWatched(r))) watchedGeneration++;
   for (const fn of listeners) fn(userId!, profileId!);
+}
+
+/** An account that goes: its rows on every profile, in the caller's transaction. What this returns is called
+ *  once that is committed: only then does the store forget them. */
+export async function deleteAllProgressOf(userId: number, transaction: Transaction): Promise<() => void> {
+  const removed = await stored({ userId }, transaction);
+  await UserProgress.destroy({ where: { userId }, transaction });
+  return () => {
+    for (const profileId of new Set(removed.map((r) => r.profileId))) {
+      const key = viewerKey(userId, profileId);
+      viewers.delete(key);
+      ownGeneration.set(key, (ownGeneration.get(key) ?? 0) + 1);
+      for (const fn of listeners) fn(userId, profileId);
+    }
+    if (removed.length) generation++;
+    if (removed.some(isWatched)) watchedGeneration++;
+  };
 }
 
 /** A title removed from the catalog: its rows go for every viewer. Returns how many. */

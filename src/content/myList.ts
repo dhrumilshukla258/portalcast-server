@@ -3,7 +3,7 @@
 // never in a list twice; newest first. This module is the only writer of user_list
 // (test/ownership.test.ts).
 
-import { QueryTypes } from "sequelize";
+import { QueryTypes, type Transaction } from "sequelize";
 import { sequelize } from "@/db";
 
 /** At most this many titles per viewer: a list, not a second catalog. */
@@ -42,4 +42,9 @@ export async function removeFromList(userId: number, profileId: number, contentI
   if (!have) return false;
   await sequelize.query("DELETE FROM user_list WHERE userId = ? AND profileId = ? AND contentId = ?", { replacements: [userId, profileId, contentId] });
   return true;
+}
+
+/** An account that goes: its lists on every profile, in the caller's transaction. */
+export async function deleteAllListsOf(userId: number, transaction: Transaction): Promise<void> {
+  await sequelize.query("DELETE FROM user_list WHERE userId = ?", { replacements: [userId], transaction });
 }

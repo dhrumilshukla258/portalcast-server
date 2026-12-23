@@ -1,4 +1,4 @@
-// A database set up by the Rust server (rust/src/schema.rs creates schema.sql's statements)
+// A database set up by the Rust server (rust/crates/base/src/schema.rs creates schema.sql's statements)
 // leaves Node's initDB nothing to change: no table rebuilt, no column added, no index made.
 import { test } from "node:test";
 import assert from "node:assert/strict";

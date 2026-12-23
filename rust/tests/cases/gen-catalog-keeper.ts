@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/catalog-keeper.json: what Node's catalog keeper does (src/content/catalog/store.ts,
 // changes.ts, src/infra/answerVersion.ts), on small databases with invented titles and a clock of its own.
-// rust/src/catalog_keeper.rs, catalog_triggers.rs and answer_version.rs replay it.
+// rust/crates/upkeep/src/catalog_keeper.rs, catalog_triggers.rs and answer_version.rs replay it.
 //   triggers, logTable   the texts in the database after setChangeCapture
 //   copyColumns          store.ts COPY_COLUMNS
 //   writes               one write after another: the change log and the version's parts after each poll.

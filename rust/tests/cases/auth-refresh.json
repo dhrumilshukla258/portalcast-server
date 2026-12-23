@@ -2,6 +2,39 @@
  "secret": "test-secret-for-the-parity-cases-only-0123456789",
  "ip": "127.0.0.1",
  "rowIp": "198.51.100.7",
+ "successors": [
+  {
+   "userId": 1,
+   "clientType": "tv",
+   "family": "famA",
+   "exp": 1900000000,
+   "hash": "5985e1752c7ca6cae56d5d1ef2d8412b28b0768e71d271dc2ee955a44e99459a",
+   "sha256": "b972090aa35747680cb4f08af2c80201ae6619d143d3b0e5d24ec81f637e0cf4"
+  },
+  {
+   "userId": 1,
+   "clientType": "web",
+   "family": "famA",
+   "exp": 1900000000,
+   "hash": "00903b35b33dc80d9058e53bea6d93acca59e2dbd81e4dd47a346422c51729f2",
+   "sha256": "6f338c07fb7e24702db59c356d5c0ad3567a7e0fd34d8aaad56634ff65e68841"
+  },
+  {
+   "userId": 42,
+   "family": "100e2b13-efdd-41d2-8a87-f82233000379",
+   "exp": 1800000001,
+   "hash": "17b9639c99eebb8bf27dc599a4ae762accf05843cd8d926270098df9403f6c83",
+   "sha256": "9792fb6aaf57ac9a554740e60581923772b2495dc777079d3779d4197ff40241"
+  },
+  {
+   "userId": 7,
+   "clientType": "odd \"é\"\n",
+   "family": "famB",
+   "exp": 4000000000,
+   "hash": "52300c648d7bf3be9967637971f2df7210fc207355efc3cffdd86324cc972f20",
+   "sha256": "a35b26c62363e36a5422abc25e658a9c322cc890238b8e22e58a7217d5e43600"
+  }
+ ],
  "cases": [
   {
    "name": "no token",
@@ -439,15 +472,18 @@
        "userId",
        "email",
        "role",
+       "rt",
        "exp"
       ],
       "payload": {
        "userId": 1,
        "email": "anna@example.org",
-       "role": "user"
+       "role": "user",
+       "rt": "new"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3600,
+      "is": "new"
      },
      "refreshToken": {
       "signed": true,
@@ -464,7 +500,8 @@
        "fam": "famA"
       },
       "jti": "string",
-      "expiresIn": 1727999
+      "expiresIn": 1728000,
+      "is": "new"
      }
     }
    },
@@ -575,15 +612,18 @@
        "userId",
        "email",
        "role",
+       "rt",
        "exp"
       ],
       "payload": {
        "userId": 1,
        "email": "anna@example.org",
-       "role": "user"
+       "role": "user",
+       "rt": "new"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3600,
+      "is": "new"
      },
      "refreshToken": {
       "signed": true,
@@ -602,7 +642,8 @@
        "fam": "famA"
       },
       "jti": "string",
-      "expiresIn": 12959999
+      "expiresIn": 12960000,
+      "is": "new"
      }
     }
    },
@@ -695,15 +736,18 @@
        "userId",
        "email",
        "role",
+       "rt",
        "exp"
       ],
       "payload": {
        "userId": 1,
        "email": "anna@example.org",
-       "role": "user"
+       "role": "user",
+       "rt": "new"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3600,
+      "is": "new"
      },
      "refreshToken": {
       "signed": true,
@@ -720,7 +764,8 @@
        "fam": "famA"
       },
       "jti": "string",
-      "expiresIn": 60
+      "expiresIn": 30,
+      "is": "new"
      }
     }
    },
@@ -918,6 +963,1467 @@
    ]
   },
   {
+   "name": "asked again at once: the same answer",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$old"
+   },
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "tv"
+      ],
+      [
+       "jti",
+       "j-old"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 7776000
+    },
+    "next": {
+     "successorOf": "old"
+    },
+    "last": {
+     "successorOf": "next"
+    },
+    "other": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "web"
+      ],
+      [
+       "jti",
+       "j-other"
+      ],
+      [
+       "fam",
+       "famB"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "revokedReason": "rotated",
+     "revokedAgo": 1,
+     "createdAgo": 3600,
+     "usedAgo": 1
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "createdAgo": 1
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "rt",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user",
+       "rt": "next"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600,
+      "is": "new"
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "tv",
+       "fam": "famA"
+      },
+      "jti": "string",
+      "expiresIn": 7776000,
+      "is": "next"
+     }
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": "now",
+     "revokedAt": "now",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "now",
+     "updatedAt": "before"
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "events": [
+    {
+     "kind": "refresh_repeated",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": "first answered to 198.51.100.7"
+    }
+   ]
+  },
+  {
+   "name": "asked again at once, the answer used already",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$old"
+   },
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "tv"
+      ],
+      [
+       "jti",
+       "j-old"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 7776000
+    },
+    "next": {
+     "successorOf": "old"
+    },
+    "last": {
+     "successorOf": "next"
+    },
+    "other": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "web"
+      ],
+      [
+       "jti",
+       "j-other"
+      ],
+      [
+       "fam",
+       "famB"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "revokedReason": "rotated",
+     "revokedAgo": 20,
+     "createdAgo": 3600,
+     "usedAgo": 20
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "createdAgo": 20,
+     "usedAgo": 10
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "rt",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user",
+       "rt": "next"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600,
+      "is": "new"
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "tv",
+       "fam": "famA"
+      },
+      "jti": "string",
+      "expiresIn": 7776000,
+      "is": "next"
+     }
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": "before",
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": "before",
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "events": [
+    {
+     "kind": "refresh_repeated",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": "first answered to 198.51.100.7"
+    }
+   ]
+  },
+  {
+   "name": "the answer was lost, asked again hours later",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$old"
+   },
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "tv"
+      ],
+      [
+       "jti",
+       "j-old"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 7776000
+    },
+    "next": {
+     "successorOf": "old"
+    },
+    "last": {
+     "successorOf": "next"
+    },
+    "other": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "web"
+      ],
+      [
+       "jti",
+       "j-other"
+      ],
+      [
+       "fam",
+       "famB"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "revokedReason": "rotated",
+     "revokedAgo": 18000,
+     "createdAgo": 3600,
+     "usedAgo": 18000
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "createdAgo": 18000
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "rt",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user",
+       "rt": "next"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600,
+      "is": "new"
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "tv",
+       "fam": "famA"
+      },
+      "jti": "string",
+      "expiresIn": 7776000,
+      "is": "next"
+     }
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": "before",
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "events": [
+    {
+     "kind": "refresh_repeated",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": "first answered to 198.51.100.7"
+    }
+   ]
+  },
+  {
+   "name": "the answer was used, the old one after 31 s",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$old"
+   },
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "tv"
+      ],
+      [
+       "jti",
+       "j-old"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 7776000
+    },
+    "next": {
+     "successorOf": "old"
+    },
+    "last": {
+     "successorOf": "next"
+    },
+    "other": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "web"
+      ],
+      [
+       "jti",
+       "j-other"
+      ],
+      [
+       "fam",
+       "famB"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "revokedReason": "rotated",
+     "revokedAgo": 31,
+     "createdAgo": 3600,
+     "usedAgo": 31
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "createdAgo": 31,
+     "usedAgo": 20
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000
+    }
+   ],
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": "before",
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": "before",
+     "revokedAt": "now",
+     "revokedReason": "reuse detected",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "events": [
+    {
+     "kind": "refresh_reuse",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": "reuse"
+    }
+   ]
+  },
+  {
+   "name": "the successor rotates",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$next"
+   },
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "tv"
+      ],
+      [
+       "jti",
+       "j-old"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 7776000
+    },
+    "next": {
+     "successorOf": "old"
+    },
+    "last": {
+     "successorOf": "next"
+    },
+    "other": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "web"
+      ],
+      [
+       "jti",
+       "j-other"
+      ],
+      [
+       "fam",
+       "famB"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "revokedReason": "rotated",
+     "revokedAgo": 3600,
+     "createdAgo": 3600,
+     "usedAgo": 3600
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "createdAgo": 3600,
+     "usedAgo": 3000
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000
+    }
+   ],
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "accessToken",
+      "refreshToken"
+     ],
+     "accessToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "email",
+       "role",
+       "rt",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "email": "anna@example.org",
+       "role": "user",
+       "rt": "last"
+      },
+      "jti": "undefined",
+      "expiresIn": 3600,
+      "is": "new"
+     },
+     "refreshToken": {
+      "signed": true,
+      "keys": [
+       "userId",
+       "type",
+       "clientType",
+       "jti",
+       "fam",
+       "exp"
+      ],
+      "payload": {
+       "userId": 1,
+       "type": "refresh",
+       "clientType": "tv",
+       "fam": "famA"
+      },
+      "jti": "string",
+      "expiresIn": 7776000,
+      "is": "last"
+     }
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": "before",
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": "now",
+     "revokedAt": "now",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "last",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "127.0.0.1",
+     "createdAt": "now",
+     "updatedAt": "now"
+    }
+   ],
+   "events": []
+  },
+  {
+   "name": "the successor was rotated",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$old"
+   },
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "tv"
+      ],
+      [
+       "jti",
+       "j-old"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 7776000
+    },
+    "next": {
+     "successorOf": "old"
+    },
+    "last": {
+     "successorOf": "next"
+    },
+    "other": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "web"
+      ],
+      [
+       "jti",
+       "j-other"
+      ],
+      [
+       "fam",
+       "famB"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "revokedReason": "rotated",
+     "revokedAgo": 20,
+     "createdAgo": 3600,
+     "usedAgo": 20
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "createdAgo": 20,
+     "revokedReason": "rotated",
+     "revokedAgo": 5,
+     "usedAgo": 5
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000
+    },
+    {
+     "token": "last",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000
+    }
+   ],
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": "before",
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": "before",
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "last",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "reuse detected",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "events": [
+    {
+     "kind": "refresh_reuse",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": "reuse"
+    }
+   ]
+  },
+  {
+   "name": "the successor was signed out",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": true
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$old"
+   },
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "tv"
+      ],
+      [
+       "jti",
+       "j-old"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 7776000
+    },
+    "next": {
+     "successorOf": "old"
+    },
+    "last": {
+     "successorOf": "next"
+    },
+    "other": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "web"
+      ],
+      [
+       "jti",
+       "j-other"
+      ],
+      [
+       "fam",
+       "famB"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "revokedReason": "rotated",
+     "revokedAgo": 20,
+     "createdAgo": 3600,
+     "usedAgo": 20
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "createdAgo": 20,
+     "revokedReason": "signed out"
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000
+    }
+   ],
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Invalid or expired refresh token"
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": "before",
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": null,
+     "revokedAt": "before",
+     "revokedReason": "signed out",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": null,
+     "revokedReason": null,
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "events": [
+    {
+     "kind": "refresh_reuse",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": "reuse"
+    }
+   ]
+  },
+  {
+   "name": "asked again, the account switched off",
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "role": "user",
+     "isActive": false
+    }
+   ],
+   "path": "/api/auth/refresh",
+   "body": {
+    "refreshToken": "$old"
+   },
+   "tokens": {
+    "old": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "tv"
+      ],
+      [
+       "jti",
+       "j-old"
+      ],
+      [
+       "fam",
+       "famA"
+      ]
+     ],
+     "expiresIn": 7776000
+    },
+    "next": {
+     "successorOf": "old"
+    },
+    "last": {
+     "successorOf": "next"
+    },
+    "other": {
+     "fields": [
+      [
+       "userId",
+       1
+      ],
+      [
+       "type",
+       "refresh"
+      ],
+      [
+       "clientType",
+       "web"
+      ],
+      [
+       "jti",
+       "j-other"
+      ],
+      [
+       "fam",
+       "famB"
+      ]
+     ],
+     "expiresIn": 1728000
+    }
+   },
+   "rows": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "revokedReason": "rotated",
+     "revokedAgo": 20,
+     "createdAgo": 3600,
+     "usedAgo": 20
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "createdAgo": 20
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000
+    }
+   ],
+   "answer": {
+    "status": 401,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "User is disabled or does not exist"
+    }
+   },
+   "after": [
+    {
+     "token": "old",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": "before",
+     "revokedAt": "before",
+     "revokedReason": "rotated",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "before"
+    },
+    {
+     "token": "next",
+     "userId": 1,
+     "family": "famA",
+     "clientType": "tv",
+     "expiresIn": 7776000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "account disabled",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    },
+    {
+     "token": "other",
+     "userId": 1,
+     "family": "famB",
+     "clientType": "web",
+     "expiresIn": 1728000,
+     "lastUsedAt": null,
+     "revokedAt": "now",
+     "revokedReason": "account disabled",
+     "ip": "198.51.100.7",
+     "createdAt": "before",
+     "updatedAt": "now"
+    }
+   ],
+   "events": [
+    {
+     "kind": "refresh_repeated",
+     "userId": 1,
+     "path": "/api/auth/refresh",
+     "detail": "first answered to 198.51.100.7"
+    }
+   ]
+  },
+  {
    "name": "a second tab, just after the rotation",
    "users": [
     {
@@ -1007,15 +2513,18 @@
        "userId",
        "email",
        "role",
+       "rt",
        "exp"
       ],
       "payload": {
        "userId": 1,
        "email": "anna@example.org",
-       "role": "user"
+       "role": "user",
+       "rt": "new"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3600,
+      "is": "new"
      },
      "refreshToken": {
       "signed": true,
@@ -1032,7 +2541,8 @@
        "fam": "famA"
       },
       "jti": "string",
-      "expiresIn": 1727999
+      "expiresIn": 1728000,
+      "is": "new"
      }
     }
    },
@@ -1069,7 +2579,7 @@
      "family": "famA",
      "clientType": null,
      "expiresIn": 1728000,
-     "lastUsedAt": null,
+     "lastUsedAt": "now",
      "revokedAt": null,
      "revokedReason": null,
      "ip": "127.0.0.1",
@@ -1082,7 +2592,7 @@
      "kind": "refresh_repeated",
      "userId": 1,
      "path": "/api/auth/refresh",
-     "detail": null
+     "detail": "first answered to 198.51.100.7"
     }
    ]
   },
@@ -1232,15 +2742,18 @@
        "userId",
        "email",
        "role",
+       "rt",
        "exp"
       ],
       "payload": {
        "userId": 1,
        "email": "anna@example.org",
-       "role": "user"
+       "role": "user",
+       "rt": "new"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3600,
+      "is": "new"
      },
      "refreshToken": {
       "signed": true,
@@ -1257,7 +2770,8 @@
        "fam": "famA"
       },
       "jti": "string",
-      "expiresIn": 1727999
+      "expiresIn": 1728000,
+      "is": "new"
      }
     }
    },
@@ -1320,7 +2834,7 @@
      "family": "famA",
      "clientType": null,
      "expiresIn": 1728000,
-     "lastUsedAt": null,
+     "lastUsedAt": "now",
      "revokedAt": null,
      "revokedReason": null,
      "ip": "127.0.0.1",
@@ -1333,7 +2847,7 @@
      "kind": "refresh_repeated",
      "userId": 1,
      "path": "/api/auth/refresh",
-     "detail": null
+     "detail": "first answered to 198.51.100.7"
     }
    ]
   },
@@ -1789,15 +3303,18 @@
        "userId",
        "email",
        "role",
+       "rt",
        "exp"
       ],
       "payload": {
        "userId": 1,
        "email": "anna@example.org",
-       "role": "user"
+       "role": "user",
+       "rt": "new"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3600,
+      "is": "new"
      },
      "refreshToken": {
       "signed": true,
@@ -1814,7 +3331,8 @@
        "fam": "famA"
       },
       "jti": "string",
-      "expiresIn": 1727999
+      "expiresIn": 1728000,
+      "is": "new"
      }
     }
    },
@@ -1903,7 +3421,7 @@
      "family": "famA",
      "clientType": null,
      "expiresIn": 1728000,
-     "lastUsedAt": null,
+     "lastUsedAt": "now",
      "revokedAt": null,
      "revokedReason": null,
      "ip": "127.0.0.1",
@@ -1916,7 +3434,7 @@
      "kind": "refresh_repeated",
      "userId": 1,
      "path": "/api/auth/refresh",
-     "detail": null
+     "detail": "first answered to 198.51.100.7"
     }
    ]
   },
@@ -2206,7 +3724,7 @@
      "family": "famA",
      "clientType": null,
      "expiresIn": 1728000,
-     "lastUsedAt": null,
+     "lastUsedAt": "now",
      "revokedAt": "now",
      "revokedReason": "account disabled",
      "ip": "127.0.0.1",
@@ -2219,7 +3737,7 @@
      "kind": "refresh_repeated",
      "userId": 1,
      "path": "/api/auth/refresh",
-     "detail": null
+     "detail": "first answered to 198.51.100.7"
     }
    ]
   },
@@ -2341,15 +3859,18 @@
        "userId",
        "email",
        "role",
+       "rt",
        "exp"
       ],
       "payload": {
        "userId": 1,
        "email": "anna@example.org",
-       "role": "user"
+       "role": "user",
+       "rt": "new"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3600,
+      "is": "new"
      },
      "refreshToken": {
       "signed": true,
@@ -2366,7 +3887,8 @@
        "fam": "famA"
       },
       "jti": "string",
-      "expiresIn": 1727999
+      "expiresIn": 1728000,
+      "is": "new"
      }
     }
    },
@@ -2575,15 +4097,18 @@
        "userId",
        "email",
        "role",
+       "rt",
        "exp"
       ],
       "payload": {
        "userId": 1,
        "email": "anna@example.org",
-       "role": "user"
+       "role": "user",
+       "rt": "new"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3600,
+      "is": "new"
      },
      "refreshToken": {
       "signed": true,
@@ -2600,7 +4125,8 @@
        "fam": "famA"
       },
       "jti": "string",
-      "expiresIn": 1727999
+      "expiresIn": 1728000,
+      "is": "new"
      }
     }
    },
@@ -2793,15 +4319,18 @@
        "userId",
        "email",
        "role",
+       "rt",
        "exp"
       ],
       "payload": {
        "userId": 1,
        "email": "anna@example.org",
-       "role": "user"
+       "role": "user",
+       "rt": "new"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3600,
+      "is": "new"
      },
      "refreshToken": {
       "signed": true,
@@ -2818,7 +4347,8 @@
        "fam": "famA"
       },
       "jti": "string",
-      "expiresIn": 1727999
+      "expiresIn": 1728000,
+      "is": "new"
      }
     }
    },
@@ -3592,15 +5122,18 @@
        "userId",
        "email",
        "role",
+       "rt",
        "exp"
       ],
       "payload": {
        "userId": 1,
        "email": "anna@example.org",
-       "role": "user"
+       "role": "user",
+       "rt": "new"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3600,
+      "is": "new"
      },
      "refreshToken": {
       "signed": true,
@@ -3619,7 +5152,8 @@
        "fam": "new"
       },
       "jti": "string",
-      "expiresIn": 1727999
+      "expiresIn": 1728000,
+      "is": "new"
      }
     }
    },
@@ -3970,15 +5504,18 @@
        "userId",
        "email",
        "role",
+       "rt",
        "exp"
       ],
       "payload": {
        "userId": 3,
        "email": null,
-       "role": null
+       "role": null,
+       "rt": "new"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3600,
+      "is": "new"
      },
      "refreshToken": {
       "signed": true,
@@ -3995,7 +5532,8 @@
        "fam": "famA"
       },
       "jti": "string",
-      "expiresIn": 1727999
+      "expiresIn": 1728000,
+      "is": "new"
      }
     }
    },

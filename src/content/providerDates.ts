@@ -4,6 +4,7 @@
 // lists one category at a time (memory stays flat), one transaction per category. Used by Home
 // (content/homeThemes.ts): "Just added" by the provider's date, "New episodes" of watched series.
 
+import { refuseTitleWrite } from "@/content/titlesFromRust";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "@/db";
 import { readGenres } from "@/infra/storage";
@@ -35,6 +36,7 @@ export function notifyProviderDatesChanged(): void {
 }
 
 export async function fillProviderDates(): Promise<string> {
+  refuseTitleWrite("the provider's dates");
   // 1. Every title's date from the cached lists, one category at a time. A title listed in more
   //    than one category keeps the earliest date for a movie (when it first arrived) and the
   //    latest for a series (its newest episodes): one value per title, so runs do not flip it.

@@ -1,4 +1,4 @@
-// Mails Node asks the Rust front door for (auth/email.ts, rust/src/mail.rs), and the setting the first
+// Mails Node asks the Rust front door for (auth/email.ts, rust/crates/accounts/src/mail.rs), and the setting the first
 // set-up saves there (infra/viewerSync.ts).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";

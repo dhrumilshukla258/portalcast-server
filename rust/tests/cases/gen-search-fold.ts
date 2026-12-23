@@ -1,6 +1,6 @@
-// Writes rust/src/search_fold.in and rust/tests/cases/search-fold.json: what searchIndex.ts
+// Writes rust/crates/base/src/search_fold.in and rust/tests/cases/search-fold.json: what searchIndex.ts
 // normalizeText makes of each character beyond ASCII (accents off, full-width forms, ligatures),
-// and of whole names, so rust/src/catalog_search.rs normalize() gives the same.
+// and of whole names, so rust/crates/catalog/src/catalog_search.rs normalize() gives the same.
 // The table holds a character's own part of the result, before runs of spaces are joined; one that
 // only breaks a word (" ") is left out. A test of random strings covers what neighbours could do.
 // Run: npx tsx rust/tests/cases/gen-search-fold.ts
@@ -20,7 +20,7 @@ for (let cp = 0x80; cp <= 0x10ffff; cp++) {
   lines.push(`(0x${cp.toString(16)}, ${rust(part)}),`);
   kept.push(cp);
 }
-fs.writeFileSync(path.join(here, "..", "..", "src", "search_fold.in"), `&[\n${lines.join("\n")}\n]\n`);
+fs.writeFileSync(path.join(here, "..", "..", "crates", "base", "src", "search_fold.in"), `&[\n${lines.join("\n")}\n]\n`);
 
 let seed = 0x5eed2026;
 const rand = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };

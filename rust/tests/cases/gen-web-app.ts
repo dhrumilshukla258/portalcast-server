@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/web-app.json: requests for the web app's page and files and the
 // answers Node gives them (src/infra/webApp.ts on hapi + inert, with the server's CORS
-// settings), which the Rust front door (rust/src/web_app.rs) must give too.
+// settings), which the Rust front door (rust/crates/base/src/web_app.rs) must give too.
 // Run: npx tsx rust/tests/cases/gen-web-app.ts
 //
 // The fixture files in ./public are written here. Last-Modified depends on the checkout, so it

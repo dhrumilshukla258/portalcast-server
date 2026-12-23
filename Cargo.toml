@@ -5,7 +5,8 @@
 # code uses it (Cargo warns about unused ones).
 [package]
 name = "portalcast"
-version = "0.1.0"
+# The release's, as in package.json (a test compares them).
+version = "1.6.1"
 edition = "2024"
 rust-version = "1.100"
 publish = false
@@ -24,9 +25,68 @@ path = "rust/tests/front.rs"
 
 [features]
 # Tests that print time and memory with large made-up files (kiln platform `measure`); nothing in the program.
-measure = []
+measure = ["portalcast-provider/measure", "portalcast-lists/measure"]
 
 [dependencies]
+portalcast-accounts = { path = "rust/crates/accounts" }
+portalcast-admin = { path = "rust/crates/admin" }
+portalcast-base = { path = "rust/crates/base" }
+portalcast-catalog = { path = "rust/crates/catalog" }
+portalcast-discover = { path = "rust/crates/discover" }
+portalcast-library = { path = "rust/crates/library" }
+portalcast-lists = { path = "rust/crates/lists" }
+portalcast-media = { path = "rust/crates/media" }
+portalcast-net = { path = "rust/crates/net" }
+portalcast-play = { path = "rust/crates/play" }
+portalcast-provider = { path = "rust/crates/provider" }
+portalcast-titles = { path = "rust/crates/titles" }
+portalcast-upkeep = { path = "rust/crates/upkeep" }
+portalcast-tv = { path = "rust/crates/tv" }
+tokio.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+getrandom.workspace = true
+rusqlite.workspace = true
+url.workspace = true
+regex.workspace = true
+flate2.workspace = true
+sha1.workspace = true
+httpdate.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+ring.workspace = true
+
+[dev-dependencies]
+portalcast-accounts = { path = "rust/crates/accounts", features = ["testing"] }
+portalcast-admin = { path = "rust/crates/admin", features = ["testing"] }
+portalcast-base = { path = "rust/crates/base", features = ["testing"] }
+portalcast-catalog = { path = "rust/crates/catalog", features = ["testing"] }
+portalcast-discover = { path = "rust/crates/discover", features = ["testing"] }
+portalcast-library = { path = "rust/crates/library", features = ["testing"] }
+portalcast-lists = { path = "rust/crates/lists", features = ["testing"] }
+portalcast-media = { path = "rust/crates/media", features = ["testing"] }
+portalcast-net = { path = "rust/crates/net", features = ["testing"] }
+portalcast-play = { path = "rust/crates/play", features = ["testing"] }
+portalcast-provider = { path = "rust/crates/provider", features = ["testing"] }
+portalcast-titles = { path = "rust/crates/titles", features = ["testing"] }
+portalcast-upkeep = { path = "rust/crates/upkeep", features = ["testing"] }
+portalcast-tv = { path = "rust/crates/tv", features = ["testing"] }
+
+[lints]
+workspace = true
+
+# The program is this package; its parts are the crates in rust/crates (docs/rust-crates-plan.md). A crate's
+# versions and lints come from here.
+[workspace]
+members = ["rust/crates/*"]
+
+[workspace.dependencies]
 tokio = { version = "1.54", features = [
   "rt-multi-thread",
   "net",
@@ -57,7 +117,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 rustls-native-certs = "0.8.5"
 ring = "0.17.14"
 
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
 # Baseline v1 release profile (owner, 2026-12-15): maximum optimisation for the shipped binary.
@@ -82,6 +142,10 @@ debug = false
 [profile.dev.package."*"]
 debug = false
 opt-level = 2
+
+# Rarely changed, and every test runs it (password hashes, JSON, title words): seconds of test time for one of compiling.
+[profile.dev.package.portalcast-base]
+opt-level = 1
 
 # As fast as the shipped program, but for what makes that build slow: for the measuring tests.
 [profile.measure]

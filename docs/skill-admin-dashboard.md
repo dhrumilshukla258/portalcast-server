@@ -8,7 +8,7 @@ Related: [[skill-stream-tokens]], [[skill-content-manager]], [[skill-auth-system
 
 ## Who answers
 
-The Admin API handlers are Node's. Rust gates every `/api/admin/*` path (admin role needed, `rust/src/route_gate.rs`) and does the request gate, bans and `security_events` recording (`rust/src/security.rs`) before Node sees the request. Source: `docs/rust-server-plan.md` "Where it stands".
+Settings, jobs, the set-up guide, Security and Users are answered by Rust (`rust/src/admin_desk.rs` says which area is on; the profiles only with `PORTALCAST_LISTS=rust`, the figures below only with `PORTALCAST_FIGURES=rust`), the rest and every area left to it by Node. Rust gates every `/api/admin/*` path (admin role needed, `rust/crates/net/src/route_gate.rs`) and does the request gate, bans and `security_events` recording (`rust/crates/net/src/security.rs`) before Node sees the request. Source: `docs/rust-server-plan.md` "Where it stands".
 
 `/contentmanager` (the standalone page, [[skill-content-manager]]) is a second UI on the same genre/item endpoints as the panel's Content tab. Keep its routes.
 
@@ -33,11 +33,11 @@ Admin-only (`requireAdmin`). Returns:
 }
 ```
 
-`loggedInLast24h`/`loggedInLast7d` and `recentLogins` depend on `User.lastLogin`, set on every successful login path (Google, admin-bootstrap, email/password — see `src/routes/account/auth.ts`, `rust/src/auth.rs`).
+`loggedInLast24h`/`loggedInLast7d` and `recentLogins` depend on `User.lastLogin`, set on every successful login path (Google, admin-bootstrap, email/password — see `src/routes/account/auth.ts`, `rust/crates/accounts/src/auth.rs`).
 
 ### `GET /api/admin/streams` (`src/routes/account/userManagement.ts`)
 
-Admin-only. Returns `{ count, sessions: StreamSession[] }` straight from `streamTracker.list()`. See [[skill-stream-tokens]] for the `StreamSession` shape (`type`, `kind`, `label`, `category`, `user`, `ip`, `resource`, `startedAt`, `lastSeen`).
+Admin-only. Returns `{ count, sessions }`, each session from `streamTracker.list()` through `publicSession()`: the shape of [[skill-stream-tokens]] (`type`, `kind`, `label`, `category`, `user`, `ip`, `startedAt`, `lastSeen`) with `resource` always `"unknown"` and `key` a short digest, so no stream address or key leaves the server; the page shows the `label`.
 
 ### `GET /api/admin/portal-metrics` (`src/routes/account/userManagement.ts`)
 
@@ -65,7 +65,7 @@ Two admin-only live streams, same pattern for both: client emits a `start_*` eve
 
 Route table and guards: [[skill-user-system]]. Specific here:
 
-Backs the Users tab (approve pending signups, change role, disable, reset password, delete). `POST` creates an active user by default (`isActive` true, `role` `"user"`), so admin-created users skip approval. Rows never carry `passwordHash`, `salt` or `openSubtitlesPasswordEnc`.
+Backs the Users tab (approve pending signups, change role, disable, reset password, delete). `POST` creates an active user by default (`isActive` true, `role` `"user"`), so admin-created users skip approval. The list holds only `USER_FIELDS` (`id`, `email`, `name`, `role`, `isActive`, `avatarUrl`, `preferences`, `lastLogin`, `createdAt`, `updatedAt`). Deleting an account removes its progress, My List and subtitle choices in the same transaction, and no other user's rows.
 
 ### Broken streams — `/api/admin/stream-failures` (`src/routes/streaming/streamFailures.ts`)
 
@@ -79,9 +79,9 @@ Part of the Discover feature ([[skill-discover]]), surfaced here because it's a 
 
 ## Who may use the live connection
 
-**Which side holds it.** Rust, behind the front door (`rust/src/live_connection.rs`, whose header says who is told what and what limits apply; `engine_polling.rs` is the protocol). It speaks socket.io over long polling only: the handshake offers no upgrade and a WebSocket gets a 400. `socketService` is then `src/services/liveSender.ts`, which passes Node's messages on. `SocketService.ts` with the socket.io package serves installs without the front door and `RUST_LEAVE=sockets`. A change to an event, a payload or who is told goes into both; `rust/tests/cases/gen-sockets.ts` records what Node does.
+**Which side holds it.** Rust, behind the front door (`rust/crates/accounts/src/live_connection.rs`, whose header says who is told what and what limits apply; `engine_polling.rs` is the protocol). It speaks socket.io over long polling only: the handshake offers no upgrade and a WebSocket gets a 400. `socketService` is then `src/services/liveSender.ts`, which passes Node's messages on. `SocketService.ts` with the socket.io package serves installs without the front door and `RUST_LEAVE=sockets`. A change to an event, a payload or who is told goes into both; `rust/tests/cases/gen-sockets.ts` records what Node does.
 
-Every socket starts as a stranger: it is told nothing (device lists, counts, `config_changed`) and does nothing (cast, register). `join_user_room {token}` signs it in, which every web app version sends right after connecting; a `register` that came before waits for it. Accounts are looked at again every minute, so one that is switched off or loses its admin role loses what it had. Only admins get devices' addresses. Tests: test/socket-sign-in.test.ts, `rust/src/live_connection_tests.rs`, `rust/tests/front.rs`.
+Every socket starts as a stranger: it is told nothing (device lists, counts, `config_changed`) and does nothing (cast, register). `join_user_room {token}` signs it in, which every web app version sends right after connecting; a `register` that came before waits for it. Accounts are looked at again every minute, so one that is switched off or loses its admin role loses what it had. Only admins get devices' addresses. Tests: test/socket-sign-in.test.ts, `rust/crates/accounts/src/live_connection_tests.rs`, `rust/tests/front.rs`.
 
 Rust only: changes of the devices are told together, a second later; a device's id can only be taken over by the same account or from the same address; what the admin password opened ends with its token (an account's goes on). Casts are limited (256 KB, 20 in 10 s). When all places are taken (2,000, or 200 from one address) the oldest app that has not signed in goes. A banned address opens no new session.
 
@@ -103,7 +103,7 @@ How many devices there are (behind the front door: as Rust said within the last 
 
 - `src/routes/account/userManagement.ts` — `/api/admin/stats`, `/api/admin/streams`, `/api/admin/portal-metrics`, user CRUD
 - `src/services/RequestMetrics.ts` — portal request-volume tracking backing `/api/admin/portal-metrics` and the `portal_request` socket feed
-- `rust/src/live_connection.rs`, `src/services/liveSender.ts` — the live connection behind the front door
+- `rust/crates/accounts/src/live_connection.rs`, `src/services/liveSender.ts` — the live connection behind the front door
 - `src/services/SocketService.ts` — the same in Node, without the front door: `getActiveDeviceCount()`, live logs (`start_logging`/`server_log`) and live portal-metrics (`start_portal_metrics`/`portal_request`) rooms, `identify()`
 - `src/infra/logger.ts` — wraps `logger.*` calls to also broadcast over the `"logging"` socket room
 - `src/models/User.ts` — `lastLogin` column

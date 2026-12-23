@@ -1,0 +1,2144 @@
+{
+ "preflights": [
+  {
+   "name": "GET",
+   "path": "/api/test/get",
+   "headers": {
+    "origin": "https://app.example.org",
+    "access-control-request-method": "GET"
+   },
+   "answer": {
+    "status": 200,
+    "body": "",
+    "headers": {
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-allow-methods": "GET",
+     "access-control-allow-headers": "Accept,Authorization,Content-Type,If-None-Match",
+     "access-control-max-age": "86400",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "GET with a token",
+   "path": "/api/test/get?x=1",
+   "headers": {
+    "origin": "https://app.example.org",
+    "access-control-request-method": "GET",
+    "access-control-request-headers": "authorization"
+   },
+   "answer": {
+    "status": 200,
+    "body": "",
+    "headers": {
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-allow-methods": "GET",
+     "access-control-allow-headers": "Accept,Authorization,Content-Type,If-None-Match",
+     "access-control-max-age": "86400",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "HEAD",
+   "path": "/api/test/get",
+   "headers": {
+    "origin": "https://app.example.org",
+    "access-control-request-method": "HEAD"
+   },
+   "answer": {
+    "status": 200,
+    "body": "",
+    "headers": {
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-allow-methods": "HEAD",
+     "access-control-allow-headers": "Accept,Authorization,Content-Type,If-None-Match",
+     "access-control-max-age": "86400",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "POST with JSON",
+   "path": "/api/test/post",
+   "headers": {
+    "origin": "https://app.example.org",
+    "access-control-request-method": "POST",
+    "access-control-request-headers": "authorization,content-type"
+   },
+   "answer": {
+    "status": 200,
+    "body": "",
+    "headers": {
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-allow-methods": "POST",
+     "access-control-allow-headers": "Accept,Authorization,Content-Type,If-None-Match",
+     "access-control-max-age": "86400",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "PUT",
+   "path": "/api/test/put",
+   "headers": {
+    "origin": "https://app.example.org",
+    "access-control-request-method": "PUT",
+    "access-control-request-headers": "Authorization, Content-Type"
+   },
+   "answer": {
+    "status": 200,
+    "body": "",
+    "headers": {
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-allow-methods": "PUT",
+     "access-control-allow-headers": "Accept,Authorization,Content-Type,If-None-Match",
+     "access-control-max-age": "86400",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "DELETE",
+   "path": "/api/test/delete",
+   "headers": {
+    "origin": "https://app.example.org",
+    "access-control-request-method": "DELETE",
+    "access-control-request-headers": "authorization"
+   },
+   "answer": {
+    "status": 200,
+    "body": "",
+    "headers": {
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-allow-methods": "DELETE",
+     "access-control-allow-headers": "Accept,Authorization,Content-Type,If-None-Match",
+     "access-control-max-age": "86400",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "every header there may be",
+   "path": "/api/test/post",
+   "headers": {
+    "origin": "https://app.example.org",
+    "access-control-request-method": "POST",
+    "access-control-request-headers": "accept , authorization,content-type,if-none-match,origin"
+   },
+   "answer": {
+    "status": 200,
+    "body": "",
+    "headers": {
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-allow-methods": "POST",
+     "access-control-allow-headers": "Accept,Authorization,Content-Type,If-None-Match",
+     "access-control-max-age": "86400",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "a header that may not be",
+   "path": "/api/test/post",
+   "headers": {
+    "origin": "https://app.example.org",
+    "access-control-request-method": "POST",
+    "access-control-request-headers": "content-type,x-own"
+   },
+   "answer": {
+    "status": 200,
+    "body": "{\"message\":\"CORS error: Some headers are not allowed\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "no-cache",
+     "content-length": "54",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "a range",
+   "path": "/api/test/get",
+   "headers": {
+    "origin": "https://app.example.org",
+    "access-control-request-method": "GET",
+    "access-control-request-headers": "range"
+   },
+   "answer": {
+    "status": 200,
+    "body": "{\"message\":\"CORS error: Some headers are not allowed\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "no-cache",
+     "content-length": "54",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "no header named",
+   "path": "/api/test/get",
+   "headers": {
+    "origin": "https://app.example.org",
+    "access-control-request-method": "GET",
+    "access-control-request-headers": ""
+   },
+   "answer": {
+    "status": 200,
+    "body": "",
+    "headers": {
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-allow-methods": "GET",
+     "access-control-allow-headers": "Accept,Authorization,Content-Type,If-None-Match",
+     "access-control-max-age": "86400",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "an empty name among them",
+   "path": "/api/test/get",
+   "headers": {
+    "origin": "https://app.example.org",
+    "access-control-request-method": "GET",
+    "access-control-request-headers": "authorization,"
+   },
+   "answer": {
+    "status": 200,
+    "body": "{\"message\":\"CORS error: Some headers are not allowed\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "no-cache",
+     "content-length": "54",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "from a file",
+   "path": "/api/test/get",
+   "headers": {
+    "origin": "null",
+    "access-control-request-method": "GET"
+   },
+   "answer": {
+    "status": 200,
+    "body": "",
+    "headers": {
+     "access-control-allow-origin": "null",
+     "access-control-allow-methods": "GET",
+     "access-control-allow-headers": "Accept,Authorization,Content-Type,If-None-Match",
+     "access-control-max-age": "86400",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "without an origin",
+   "path": "/api/test/get",
+   "headers": {
+    "access-control-request-method": "GET"
+   },
+   "answer": {
+    "status": 404,
+    "body": "{\"statusCode\":404,\"error\":\"Not Found\",\"message\":\"CORS error: Missing Origin header\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "no-cache",
+     "content-length": "84",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "without a method",
+   "path": "/api/test/get",
+   "headers": {
+    "origin": "https://app.example.org"
+   },
+   "answer": {
+    "status": 404,
+    "body": "{\"statusCode\":404,\"error\":\"Not Found\",\"message\":\"CORS error: Missing Access-Control-Request-Method header\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "no-cache",
+     "content-length": "107",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "neither",
+   "path": "/api/test/get",
+   "headers": {},
+   "answer": {
+    "status": 404,
+    "body": "{\"statusCode\":404,\"error\":\"Not Found\",\"message\":\"CORS error: Missing Access-Control-Request-Method header\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "no-cache",
+     "content-length": "107",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "packed",
+   "path": "/api/test/get",
+   "headers": {
+    "origin": "https://app.example.org",
+    "access-control-request-method": "GET",
+    "accept-encoding": "gzip"
+   },
+   "answer": {
+    "status": 200,
+    "body": "",
+    "headers": {
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-allow-methods": "GET",
+     "access-control-allow-headers": "Accept,Authorization,Content-Type,If-None-Match",
+     "access-control-max-age": "86400",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "name": "a route that is not there",
+   "path": "/api/test/none",
+   "headers": {
+    "origin": "https://app.example.org",
+    "access-control-request-method": "POST"
+   },
+   "rust": "Rust has no list of Node's routes: it lets the request come, which gets the 404",
+   "answer": {
+    "status": 404,
+    "body": "{\"statusCode\":404,\"error\":\"Not Found\",\"message\":\"Not Found\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "cache-control": "no-cache",
+     "content-length": "60",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  }
+ ],
+ "moves": [
+  {
+   "url": "/api/v2/channels",
+   "answer": {
+    "status": 302,
+    "body": "",
+    "headers": {
+     "location": "/api/v2/refresh-channels",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "url": "/api/v2/groups",
+   "answer": {
+    "status": 302,
+    "body": "",
+    "headers": {
+     "location": "/api/v2/refresh-groups",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "url": "/api/v2/groups?all=true",
+   "answer": {
+    "status": 302,
+    "body": "",
+    "headers": {
+     "location": "/api/v2/refresh-groups",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "url": "/api/v2/movie-groups",
+   "answer": {
+    "status": 302,
+    "body": "",
+    "headers": {
+     "location": "/api/v2/refresh-movie-groups",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  },
+  {
+   "url": "/api/v2/series-groups",
+   "answer": {
+    "status": 302,
+    "body": "",
+    "headers": {
+     "location": "/api/v2/refresh-series-groups",
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "0",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   }
+  }
+ ],
+ "links": [
+  {
+   "route": "/api/proxy",
+   "how": "none",
+   "url": "/api/proxy",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/proxy",
+   "how": "empty",
+   "url": "/api/proxy?t=",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/proxy",
+   "how": "no link",
+   "url": "/api/proxy?t=abc",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": [
+    "stream_token_invalid"
+   ]
+  },
+  {
+   "route": "/api/proxy",
+   "how": "nobody's",
+   "url": "/api/proxy?t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": [
+    "stream_token_invalid"
+   ]
+  },
+  {
+   "route": "/api/proxy",
+   "how": "twice",
+   "url": "/api/proxy?t=ffffffffffffffffffffffffffffffff&t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": [
+    "stream_token_invalid"
+   ]
+  },
+  {
+   "route": "/api/proxy/stream",
+   "how": "none",
+   "url": "/api/proxy/stream",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/proxy/stream",
+   "how": "empty",
+   "url": "/api/proxy/stream?t=",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/proxy/stream",
+   "how": "no link",
+   "url": "/api/proxy/stream?t=abc",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": [
+    "stream_token_invalid"
+   ]
+  },
+  {
+   "route": "/api/proxy/stream",
+   "how": "nobody's",
+   "url": "/api/proxy/stream?t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": [
+    "stream_token_invalid"
+   ]
+  },
+  {
+   "route": "/api/proxy/stream",
+   "how": "twice",
+   "url": "/api/proxy/stream?t=ffffffffffffffffffffffffffffffff&t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": [
+    "stream_token_invalid"
+   ]
+  },
+  {
+   "route": "/live.m3u8",
+   "how": "none",
+   "url": "/live.m3u8",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": []
+  },
+  {
+   "route": "/live.m3u8",
+   "how": "empty",
+   "url": "/live.m3u8?t=",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": []
+  },
+  {
+   "route": "/live.m3u8",
+   "how": "no link",
+   "url": "/live.m3u8?t=abc",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": [
+    "stream_token_invalid"
+   ]
+  },
+  {
+   "route": "/live.m3u8",
+   "how": "nobody's",
+   "url": "/live.m3u8?t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": [
+    "stream_token_invalid"
+   ]
+  },
+  {
+   "route": "/live.m3u8",
+   "how": "twice",
+   "url": "/live.m3u8?t=ffffffffffffffffffffffffffffffff&t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": [
+    "stream_token_invalid"
+   ]
+  },
+  {
+   "route": "/player/",
+   "how": "none",
+   "url": "/player/.ts",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired token",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": []
+  },
+  {
+   "route": "/player/",
+   "how": "empty",
+   "url": "/player/.ts",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired token",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": []
+  },
+  {
+   "route": "/player/",
+   "how": "no link",
+   "url": "/player/abc",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired token",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": []
+  },
+  {
+   "route": "/player/",
+   "how": "nobody's",
+   "url": "/player/ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired token",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": []
+  },
+  {
+   "route": "/portal/proxy",
+   "how": "none",
+   "url": "/portal/proxy",
+   "answer": {
+    "status": 401,
+    "body": "Unauthorized",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "12",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": []
+  },
+  {
+   "route": "/portal/proxy",
+   "how": "empty",
+   "url": "/portal/proxy?t=",
+   "answer": {
+    "status": 401,
+    "body": "Unauthorized",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "12",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": []
+  },
+  {
+   "route": "/portal/proxy",
+   "how": "no link",
+   "url": "/portal/proxy?t=abc",
+   "answer": {
+    "status": 401,
+    "body": "Unauthorized",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "12",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": []
+  },
+  {
+   "route": "/portal/proxy",
+   "how": "nobody's",
+   "url": "/portal/proxy?t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "Unauthorized",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "12",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": []
+  },
+  {
+   "route": "/portal/proxy",
+   "how": "twice",
+   "url": "/portal/proxy?t=ffffffffffffffffffffffffffffffff&t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "Unauthorized",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "12",
+     "connection": "keep-alive"
+    },
+    "stamped": false
+   },
+   "events": []
+  },
+  {
+   "route": "/api/v2/download",
+   "how": "none",
+   "url": "/api/v2/download",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/v2/download",
+   "how": "empty",
+   "url": "/api/v2/download?t=",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/v2/download",
+   "how": "no link",
+   "url": "/api/v2/download?t=abc",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/v2/download",
+   "how": "nobody's",
+   "url": "/api/v2/download?t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/v2/download",
+   "how": "twice",
+   "url": "/api/v2/download?t=ffffffffffffffffffffffffffffffff&t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/media/info",
+   "how": "none",
+   "url": "/api/media/info",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/media/info",
+   "how": "empty",
+   "url": "/api/media/info?t=",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/media/info",
+   "how": "no link",
+   "url": "/api/media/info?t=abc",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/media/info",
+   "how": "nobody's",
+   "url": "/api/media/info?t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/media/info",
+   "how": "twice",
+   "url": "/api/media/info?t=ffffffffffffffffffffffffffffffff&t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "{\"error\":\"Unauthorized\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "24",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/media/subtitle",
+   "how": "none",
+   "url": "/api/media/subtitle",
+   "answer": {
+    "status": 401,
+    "body": "Unauthorized",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "12",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/media/subtitle",
+   "how": "empty",
+   "url": "/api/media/subtitle?t=",
+   "answer": {
+    "status": 401,
+    "body": "Unauthorized",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "12",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/media/subtitle",
+   "how": "no link",
+   "url": "/api/media/subtitle?t=abc",
+   "answer": {
+    "status": 401,
+    "body": "Unauthorized",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "12",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/media/subtitle",
+   "how": "nobody's",
+   "url": "/api/media/subtitle?t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "Unauthorized",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "12",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/media/subtitle",
+   "how": "twice",
+   "url": "/api/media/subtitle?t=ffffffffffffffffffffffffffffffff&t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 401,
+    "body": "Unauthorized",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "12",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/stream",
+   "how": "none",
+   "url": "/api/local/stream",
+   "answer": {
+    "status": 403,
+    "body": "{\"error\":\"Invalid or expired link\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "35",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/stream",
+   "how": "empty",
+   "url": "/api/local/stream?t=",
+   "answer": {
+    "status": 403,
+    "body": "{\"error\":\"Invalid or expired link\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "35",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/stream",
+   "how": "no link",
+   "url": "/api/local/stream?t=abc",
+   "answer": {
+    "status": 403,
+    "body": "{\"error\":\"Invalid or expired link\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "35",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": [
+    "stream_token_invalid"
+   ]
+  },
+  {
+   "route": "/api/local/stream",
+   "how": "nobody's",
+   "url": "/api/local/stream?t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 403,
+    "body": "{\"error\":\"Invalid or expired link\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "35",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": [
+    "stream_token_invalid"
+   ]
+  },
+  {
+   "route": "/api/local/stream",
+   "how": "twice",
+   "url": "/api/local/stream?t=ffffffffffffffffffffffffffffffff&t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 403,
+    "body": "{\"error\":\"Invalid or expired link\"}",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "application/json; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "35",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": [
+    "stream_token_invalid"
+   ]
+  },
+  {
+   "route": "/api/local/subtitle",
+   "how": "none",
+   "url": "/api/local/subtitle",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/subtitle",
+   "how": "empty",
+   "url": "/api/local/subtitle?t=",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/subtitle",
+   "how": "no link",
+   "url": "/api/local/subtitle?t=abc",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/subtitle",
+   "how": "nobody's",
+   "url": "/api/local/subtitle?t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/subtitle",
+   "how": "twice",
+   "url": "/api/local/subtitle?t=ffffffffffffffffffffffffffffffff&t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/hls/index.m3u8",
+   "how": "none",
+   "url": "/api/local/hls/index.m3u8",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/hls/index.m3u8",
+   "how": "empty",
+   "url": "/api/local/hls/index.m3u8?t=",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/hls/index.m3u8",
+   "how": "no link",
+   "url": "/api/local/hls/index.m3u8?t=abc",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/hls/index.m3u8",
+   "how": "nobody's",
+   "url": "/api/local/hls/index.m3u8?t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/hls/index.m3u8",
+   "how": "twice",
+   "url": "/api/local/hls/index.m3u8?t=ffffffffffffffffffffffffffffffff&t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/hls/seg.ts",
+   "how": "none",
+   "url": "/api/local/hls/seg.ts",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/hls/seg.ts",
+   "how": "empty",
+   "url": "/api/local/hls/seg.ts?t=",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/hls/seg.ts",
+   "how": "no link",
+   "url": "/api/local/hls/seg.ts?t=abc",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/hls/seg.ts",
+   "how": "nobody's",
+   "url": "/api/local/hls/seg.ts?t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/hls/seg.ts",
+   "how": "twice",
+   "url": "/api/local/hls/seg.ts?t=ffffffffffffffffffffffffffffffff&t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/jf/master.m3u8",
+   "how": "none",
+   "url": "/api/local/jf/master.m3u8",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/jf/master.m3u8",
+   "how": "empty",
+   "url": "/api/local/jf/master.m3u8?t=",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/jf/master.m3u8",
+   "how": "no link",
+   "url": "/api/local/jf/master.m3u8?t=abc",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/jf/master.m3u8",
+   "how": "nobody's",
+   "url": "/api/local/jf/master.m3u8?t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/jf/master.m3u8",
+   "how": "twice",
+   "url": "/api/local/jf/master.m3u8?t=ffffffffffffffffffffffffffffffff&t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/jf/part",
+   "how": "none",
+   "url": "/api/local/jf/part",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/jf/part",
+   "how": "empty",
+   "url": "/api/local/jf/part?t=",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/jf/part",
+   "how": "no link",
+   "url": "/api/local/jf/part?t=abc",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/jf/part",
+   "how": "nobody's",
+   "url": "/api/local/jf/part?t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  },
+  {
+   "route": "/api/local/jf/part",
+   "how": "twice",
+   "url": "/api/local/jf/part?t=ffffffffffffffffffffffffffffffff&t=ffffffffffffffffffffffffffffffff",
+   "answer": {
+    "status": 403,
+    "body": "Invalid or expired link",
+    "headers": {
+     "x-content-type-options": "nosniff",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+     "content-type": "text/html; charset=utf-8",
+     "vary": "origin",
+     "access-control-allow-origin": "https://app.example.org",
+     "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+     "cache-control": "no-cache",
+     "content-length": "23",
+     "connection": "keep-alive"
+    },
+    "stamped": true
+   },
+   "events": []
+  }
+ ]
+}

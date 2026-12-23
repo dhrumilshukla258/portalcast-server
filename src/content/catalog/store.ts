@@ -14,6 +14,7 @@
 // rebuilds, readers check each category list against the cache version the snapshot matches
 // (listMatchesSnapshot) and read a changed list from the cache instead (catalog/views.ts).
 
+import { noteVersion, versionByRust } from "@/content/titlesFromRust";
 import path from "path";
 import { sequelize } from "@/db";
 import { dataDir, databasePath } from "@/infra/paths";
@@ -247,6 +248,7 @@ function dropCurrent(): void {
  * One build at a time; the work runs under the heavy lock.
  */
 export function rebuildCatalogSnapshot(reason: string): Promise<void> {
+  if (versionByRust()) return Promise.resolve(); // the front door builds (rust/crates/upkeep/src/catalog_keeper.rs)
   if (building) return inflight ?? Promise.resolve();
   building = true;
   buildReason = reason;
@@ -491,7 +493,7 @@ export async function loadCatalog(): Promise<CatalogSnapshot | null> {
       const bad = kept?.file;
       kept = null;
       logger.warn(`[catalog] kept snapshot not usable (${e?.message ?? e}); building a new one`);
-      if (bad) await import("fs").then((fs) => fs.promises.rm(bad, { force: true })).catch(() => undefined);
+      if (bad && !versionByRust()) await import("fs").then((fs) => fs.promises.rm(bad, { force: true })).catch(() => undefined);
       if (attempt === 0) await rebuildCatalogSnapshot("file unusable");
     }
   }
@@ -527,6 +529,7 @@ onSettingChange((key) => { if (key === "catalogHold") applyHold(); });
  * the active profile (the snapshot holds the active profile's categories).
  */
 export function rebuildCatalogSoon(reason: string): void {
+  if (versionByRust()) { void noteVersion("profile"); return; }
   if (!setting<boolean>("catalogSnapshot") || !heldCatalog()) return;
   if (building) { again = reason; return; }
   void rebuildCatalogSnapshot(reason);
@@ -537,6 +540,7 @@ async function poll(): Promise<void> {
   let v: number;
   try { v = await latestChange(sequelize); } catch { return; }
   if (knownChange === null || v > knownChange) knownChange = v;
+  if (versionByRust()) return;
   const held = heldCatalog();
   if (held && v <= held.version) { pendingSince = 0; return; }
   const now = Date.now();
@@ -579,9 +583,41 @@ export async function checkHeldByFront(ask: () => Promise<HeldByFront | null> = 
   await rebuildCatalogSnapshot("file unusable");
 }
 
+/** The front door made a new file (or has none): the one that is read from here on. Held always, it is loaded. */
+export async function keptByFront(file: string | null): Promise<void> {
+  try { await takeFromFront(file); } finally { markReady(); }
+}
+
+async function takeFromFront(file: string | null): Promise<void> {
+  if (!file) { kept = null; return; }
+  if (kept?.file === file) return;
+  try {
+    await setKept(await readSnapshotHeader(file), file);
+  } catch (e: any) {
+    logger.warn(`[catalog] the front door's file is not readable here: ${e?.message ?? e}`);
+    return;
+  }
+  if (current && current.version !== kept?.version) {
+    // Held always, the new one takes its place; else it goes, and the next reader loads it.
+    if (holdOnDemand()) dropCurrent();
+    else await withHeavyLock(async () => { await installFromFile(file, false); });
+  } else applyHold();
+}
+
 /** Called once after start. Off: removes the change log and its triggers. */
 export async function startCatalogSnapshot(): Promise<void> {
   const on = !!setting<boolean>("catalogSnapshot");
+  if (versionByRust()) {
+    // The log, the triggers and the files are the front door's (`keptByFront`); here they are read.
+    if (!on) { markReady(); return; }
+    started = true;
+    applyHold();
+    idleTimer = setInterval(checkCatalogIdle, IDLE_CHECK_MS);
+    idleTimer.unref?.();
+    pollTimer = setInterval(() => void poll(), POLL_MS);
+    pollTimer.unref?.();
+    return;
+  }
   try {
     await setChangeCapture(sequelize, on);
     if (on) await loadOrBuild();

@@ -106,24 +106,47 @@ const server = http.createServer((req, res) => {
     return;
   }
   // Node's answer stamp (src/infra/answerStamp.ts), as it sends it.
-  if (req.url === "/test/stamp" || req.url === "/test/stamp-parts") {
-    // The second carries the Home version in parts, as a Node that lets the front door write.
+  if (["/test/stamp", "/test/stamp-parts", "/test/stamp-upstream", "/test/stamp-words"].includes(req.url)) {
+    // The last has as many title words as Admin takes, each as long as it may be.
+    const words = (kind) => Array.from({ length: 300 }, (_, i) => `${kind} ${i} `.padEnd(60, "x"));
+    const titleWords = {
+      languages: { add: words("spelling").map((spelling) => ({ spelling, language: "Klingon" })), remove: words("language") },
+      tags: { add: words("tag"), remove: words("old tag") },
+      channels: { add: words("channel"), remove: words("old channel") },
+    };
+    // The third says how the internet is reached. The second carries the Home version in parts, as a Node that lets the front door write.
     const homeParts = { profile: 1, generation: 3, load: 2, own: { 1: 5 }, watched: 0, hidden: 0, catalogGen: "1", rest: "20426.1.c" };
     control("POST", "/answers/stamp", {
       ...(req.url.endsWith("parts") ? { homeParts } : {}),
+      ...(req.url.endsWith("upstream") ? { upstream: { base: "http://portal.invalid:80", provider: null, guide: null, direct: true, slot: 0 } } : {}),
       iptv: "online",
       catalogVersion: "boot.7.0.0.1",
       homeVersion: "boot.7.0.0.1.3",
       viewers: { head: "boot.7.0.0.1.2.", own: { 1: 5 }, tail: ".0.1.0.20426.1.c" },
       isPortal: true,
       channelGroups: [],
-      titleWords: null,
+      titleWords: req.url.endsWith("words") ? titleWords : null,
       channelLogos: {},
       liveChannels: [],
     }).then((r) => {
       const out = JSON.stringify({ status: r.status });
       res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
     });
+    return;
+  }
+  // A profile whose links play directly, from this machine, and a link to one of its files (src/services/downloadTokens.ts).
+  if (req.url?.startsWith("/test/download?")) {
+    const [cmd, id] = ["cmd", "id"].map((name) => new URL(req.url, "http://x").searchParams.get(name));
+    const host = new URL(cmd);
+    const upstream = { base: host.origin, provider: { host: host.hostname, port: Number(host.port) }, guide: null, direct: true, slot: 0 };
+    const stamp = { iptv: "online", catalogVersion: "boot.7.0.0.1", homeVersion: "boot.7.0.0.1.3", isPortal: false, channelGroups: [], titleWords: null, channelLogos: {}, liveChannels: [], upstream };
+    const link = { id, resource: JSON.stringify({ id: "7", isSeries: false, cmd, title: "A film: 100%" }), userLabel: "U", createdAt: Date.now(), lastSeen: Date.now() };
+    control("POST", "/answers/stamp", stamp)
+      .then((stamped) => control("POST", "/tokens/put", { tokens: [link], seen: {} }).then((put) => [stamped, put]))
+      .then(([stamped, put]) => {
+        const out = JSON.stringify({ stamped: stamped.status, put: put.text ? JSON.parse(put.text) : null });
+        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+      });
     return;
   }
   // A setting the first set-up saved (src/infra/viewerSync.ts), and a mail Node asks for (src/auth/email.ts).
@@ -134,6 +157,21 @@ const server = http.createServer((req, res) => {
       settingSaved = JSON.parse(text);
       res.writeHead(200, { "content-type": "application/json", "content-length": 11 }).end('{"ok":true}');
     });
+    return;
+  }
+  // Another active profile (src/infra/profileCalls.ts): how often it was said, and what last.
+  if (req.url === "/__front/profile-changed") {
+    let text = "";
+    req.on("data", (c) => (text += c));
+    req.on("end", () => {
+      profileChanges.push(JSON.parse(text));
+      res.writeHead(200, { "content-type": "application/json", "content-length": 11 }).end('{"ok":true}');
+    });
+    return;
+  }
+  if (req.url === "/test/profile-changes") {
+    const out = JSON.stringify(profileChanges);
+    res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
     return;
   }
   if (req.url === "/test/setting-saved") {
@@ -161,6 +199,38 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  // Node's own jobs, for Admin's list (src/services/jobsRust.ts registerJobCalls).
+  if (req.url === "/__front/jobs-list") {
+    const out = JSON.stringify({ items: [{ name: "sports", label: "Sports", running: false, lastError: null }] });
+    res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    return;
+  }
+  // A film Node serves itself failed (src/services/StreamFailures.ts), and overrides the front door wrote.
+  if (req.url === "/test/failure") {
+    const film = { ok: false, attempt: "a1", meta: { itemType: "movie", itemId: "7", label: "A film", profileId: 1 }, status: 404, error: "gone", host: "cdn.invalid" };
+    control("POST", "/failures/told", film).then((told) => {
+      const out = JSON.stringify({ side: process.env.PORTALCAST_FAILURES, told: told.status });
+      res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    });
+    return;
+  }
+  if (req.url === "/__front/overrides-changed" || req.url === "/test/overrides") {
+    if (req.url.startsWith("/__front")) overrideChanges++;
+    const out = JSON.stringify({ changes: overrideChanges });
+    res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    return;
+  }
+  // Admin's figures (src/services/figuresFromRust.ts): one stream of Node's own, and the portal's health.
+  if (req.url === "/test/figures") {
+    const film = { type: "vod", ip: "10.0.0.9", resource: "local:1", user: "U", meta: { kind: "movie", label: "A film" } };
+    control("POST", "/figures/noted", { counts: {}, touches: [film] })
+      .then((noted) => control("GET", "/figures/health").then((health) => [noted, health]))
+      .then(([noted, health]) => {
+        const out = JSON.stringify({ side: process.env.PORTALCAST_FIGURES, noted: noted.status, health: health.text ? JSON.parse(health.text) : null });
+        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+      });
+    return;
+  }
   if (req.url === "/test/bans") {
     control("GET", "/security/bans").then((r) => res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(r.text) }).end(r.text));
     return;
@@ -185,6 +255,8 @@ const server = http.createServer((req, res) => {
 
 let homeStamps = null;
 let settingSaved = null;
+let overrideChanges = 0;
+const profileChanges = [];
 
 // The front door's access log, followed as src/infra/frontDoor.ts follows it.
 const accessLines = [];

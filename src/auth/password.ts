@@ -21,7 +21,7 @@ export function hashPassword(password: string): { hash: string; salt: string } {
 
 /**
  * verifyPassword that takes as long whatever is stored (undefined: nothing): an old hash with few rounds, a
- * damaged one, no account at all (rust/src/password.rs verify_evenly).
+ * damaged one, no account at all (rust/crates/base/src/password.rs verify_evenly).
  */
 export function verifyPasswordEvenly(password: string, hash: string | null | undefined, salt: string | null | undefined): boolean {
   const isRight = hash && salt ? verifyPassword(password, hash, salt) : false;

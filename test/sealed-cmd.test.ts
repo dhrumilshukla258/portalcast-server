@@ -1,5 +1,5 @@
 // A provider's address never goes out readable (infra/sealedCmd.ts), whatever word stands before it.
-// rust/src/sealed_cmd.rs has the same list.
+// rust/crates/base/src/sealed_cmd.rs has the same list.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isUpstreamLink, sealCmd, unsealCmd } from "../src/infra/sealedCmd";

@@ -1,8 +1,8 @@
 // Writes rust/tests/cases/accounts.json: what sign-up, a forgotten and a new password
 // (src/routes/account/auth.ts), the first set-up (setup.ts) and the admin password sign-in
 // (providerConfig.ts) do in each situation: the answer, the users, refresh_tokens and settings
-// rows afterwards, the security events and the mails. rust/src/accounts_write.rs must do the same;
-// the mails' words are rust/src/mail.rs's.
+// rows afterwards, the security events and the mails. rust/crates/accounts/src/accounts_write.rs must do the same;
+// the mails' words are rust/crates/accounts/src/mail.rs's.
 // Run: npx tsx rust/tests/cases/gen-accounts.ts
 //
 // No mail is sent: the transport is replaced by one that only keeps what it is given. Tokens and

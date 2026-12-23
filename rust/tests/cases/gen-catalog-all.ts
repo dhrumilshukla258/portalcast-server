@@ -5,7 +5,7 @@
 // in, ordered), for the active profile, and lists written after the snapshot was built (the same
 // list written again; lists that really changed, a visible category the snapshot has no list for,
 // items moved in from a changed list, overrides over a changed list's items). Each case: the
-// tables Rust reads, then the list's length and pages as JSON text. rust/src/catalog_all.rs must
+// tables Rust reads, then the list's length and pages as JSON text. rust/crates/catalog/src/catalog_all.rs must
 // give the same (`rustNone`: Node answers but Rust leaves it to Node; a null length: Node has no
 // list).
 // Run: npx tsx rust/tests/cases/gen-catalog-all.ts

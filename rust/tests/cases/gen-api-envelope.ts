@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/api-envelope.json: how hapi wraps a JSON answer of an /api route
 // (status, headers, compression) with the server's CORS settings and security headers, which
-// the Rust front door's own API answers (rust/src/api.rs) must match. The X-IPTV /
+// the Rust front door's own API answers (rust/crates/net/src/api.rs) must match. The X-IPTV /
 // X-Catalog-Version / X-Home-Version headers are left out here: they come from the answer stamp
 // (Node's values, sent to Rust) and are tested with it.
 // Run: npx tsx rust/tests/cases/gen-api-envelope.ts

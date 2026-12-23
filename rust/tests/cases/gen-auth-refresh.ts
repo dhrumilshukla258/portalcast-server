@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/auth-refresh.json: what POST /api/auth/refresh and /api/auth/logout
 // (src/routes/account/auth.ts, services/RefreshTokens.ts) do in each situation: the answer, the
-// refresh_tokens rows afterwards, and the security events. rust/src/auth.rs must do the same.
+// refresh_tokens rows afterwards, and the security events. rust/crates/accounts/src/auth.rs must do the same.
 // Run: npx tsx rust/tests/cases/gen-auth-refresh.ts
 //
 // No token is stored (they would read as leaked secrets): tokens are recipes (fields + lifetime)
@@ -18,10 +18,12 @@ const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z
 
 type Fields = [string, unknown][];
 /** A token: these fields, signed to expire `expiresIn` seconds from now (negative: expired). */
-type Recipe = { fields: Fields; expiresIn: number };
+type Recipe = { fields: Fields; expiresIn: number } | { /** What this version makes of that token. */ successorOf: string };
 type Row = { token: string; userId: number; family: string; clientType: string | null; expiresIn: number; revokedReason?: string;
   /** Seconds before the request (5 when not given). */
   revokedAgo?: number; createdAgo?: number;
+  /** Its access token was accepted, or it was rotated. */
+  usedAgo?: number;
 };
 type User = { id: number; email: string | null; role: string | null; isActive: boolean | null };
 type Scenario = {
@@ -56,6 +58,21 @@ const repeat = (revoked: Row[], live: string[], earlier: string[] = []): Omit<Sc
     tokens: Object.fromEntries(rows.map((r) => [r.token, { fields: refresh(1, `j-${r.token}`, "famA"), expiresIn: 20 * DAY }])),
   };
 };
+
+/** `old`, rotated by this version `ago` seconds ago; `its`: what became of its successor `next`. */
+const answered = (ago: number, its: Partial<Row> = {}, token = "$old"): Omit<Scenario, "name"> => ({
+  users: [anna], path: "/api/auth/refresh", body: { refreshToken: token },
+  tokens: {
+    old: { fields: refresh(1, "j-old", "famA", "tv"), expiresIn: 90 * DAY }, next: { successorOf: "old" }, last: { successorOf: "next" },
+    other: { fields: refresh(1, "j-other", "famB", "web"), expiresIn: 20 * DAY },
+  },
+  rows: [
+    { ...rotated("old", ago), clientType: "tv", expiresIn: 90 * DAY, usedAgo: ago },
+    { token: "next", userId: 1, family: "famA", clientType: "tv", expiresIn: 90 * DAY, createdAgo: ago, ...its },
+    { token: "other", userId: 1, family: "famB", clientType: "web", expiresIn: 20 * DAY },
+  ],
+});
+const lastRow: Row = { token: "last", userId: 1, family: "famA", clientType: "tv", expiresIn: 90 * DAY };
 
 const scenarios: Scenario[] = [
   { name: "no token", users: [anna], tokens: {}, rows: [], path: "/api/auth/refresh", body: {} },
@@ -101,6 +118,16 @@ const scenarios: Scenario[] = [
       { token: "other", userId: 1, family: "famB", clientType: null, expiresIn: 20 * DAY },
     ],
   },
+  // The token just rotated, its successor made by this version.
+  { name: "asked again at once: the same answer", ...answered(1) },
+  { name: "asked again at once, the answer used already", ...answered(20, { usedAgo: 10 }) },
+  { name: "the answer was lost, asked again hours later", ...answered(5 * 3600) },
+  { name: "the answer was used, the old one after 31 s", ...answered(31, { usedAgo: 20 }) },
+  { name: "the successor rotates", ...answered(3600, { usedAgo: 3000 }, "$next") },
+  { name: "the successor was rotated", ...((a) => ({ ...a, rows: [...a.rows, lastRow] }))(answered(20, { revokedReason: "rotated", revokedAgo: 5, usedAgo: 5 })) },
+  { name: "the successor was signed out", ...answered(20, { revokedReason: "signed out" }) },
+  { name: "asked again, the account switched off", ...answered(20), users: [{ ...anna, isActive: false }] },
+  // Successors an older version made: 30 s, 3 times.
   { name: "a second tab, just after the rotation", ...repeat([rotated("old", 20)], ["now"]) },
   { name: "a third repeat", ...repeat([rotated("old", 20)], ["now", "second", "third"]) },
   { name: "a fourth repeat", ...repeat([rotated("old", 20)], ["now", "second", "third", "fourth"]) },
@@ -181,7 +208,7 @@ const scenarios: Scenario[] = [
 ];
 
 const b64 = (s: string) => Buffer.from(s).toString("base64url");
-function sign(recipe: Recipe, nowS: number): string {
+function sign(recipe: { fields: Fields; expiresIn: number }, nowS: number): string {
   const payload: Record<string, unknown> = {};
   for (const [k, v] of recipe.fields) payload[k] = v;
   payload.exp = nowS + recipe.expiresIn;
@@ -197,6 +224,11 @@ async function main() {
   await loadSettings();
   const { sequelize } = await import("../../../src/db");
   const Hapi = await import("@hapi/hapi");
+  const { successorOf } = await import("../../../src/services/RefreshTokens");
+  const successor = (before: string) => {
+    const { userId, clientType, fam: family, exp } = JSON.parse(Buffer.from(before.split(".")[1], "base64url").toString());
+    return successorOf(sha(before), { userId, clientType, family, exp });
+  };
   const { authRoutes } = await import("../../../src/routes/account/auth");
   const server = Hapi.server();
   server.route(authRoutes.filter((r) => r.path === "/api/auth/refresh" || r.path === "/api/auth/logout"));
@@ -215,12 +247,12 @@ async function main() {
       await run("INSERT INTO users (id, email, role, isActive, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)", [u.id, u.email, u.role, u.isActive === null ? null : u.isActive ? 1 : 0, at, at]);
     }
     const tokens: Record<string, string> = {};
-    for (const [name, r] of Object.entries(s.tokens)) tokens[name] = sign(r, nowS);
+    for (const [name, r] of Object.entries(s.tokens)) tokens[name] = "successorOf" in r ? successor(tokens[r.successorOf]) : sign(r, nowS);
     for (const r of s.rows) {
       const exp = new Date((nowS + r.expiresIn) * 1000).toISOString().replace("T", " ").replace("Z", " +00:00");
       await run(
-        "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, revokedAt, revokedReason, ip, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [sha(tokens[r.token]), r.userId, r.family, r.clientType, exp, r.revokedReason ? ago(r.revokedAgo ?? 5) : null, r.revokedReason ?? null, "198.51.100.7", ago(r.createdAgo ?? 5), at],
+        "INSERT INTO refresh_tokens (tokenHash, userId, family, clientType, expiresAt, revokedAt, revokedReason, ip, createdAt, updatedAt, lastUsedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [sha(tokens[r.token]), r.userId, r.family, r.clientType, exp, r.revokedReason ? ago(r.revokedAgo ?? 5) : null, r.revokedReason ?? null, "198.51.100.7", ago(r.createdAgo ?? 5), at, r.usedAgo === undefined ? null : ago(r.usedAgo)],
       );
     }
     const fill = (v: unknown): unknown =>
@@ -233,13 +265,19 @@ async function main() {
   await new Promise((r) => setTimeout(r, 2500));
   const events = await q("SELECT kind, ip, userId, path, detail, userAgent FROM security_events ORDER BY id");
 
+  // To the byte, with a fixed end; only what they hash to is written.
+  const successors = [
+    { userId: 1, clientType: "tv", family: "famA", exp: 1_900_000_000 }, { userId: 1, clientType: "web", family: "famA", exp: 1_900_000_000 },
+    { userId: 42, clientType: undefined, family: crypto.randomUUID(), exp: 1_800_000_001 }, { userId: 7, clientType: 'odd "é"\n', family: "famB", exp: 4_000_000_000 },
+  ].map((of, i) => { const hash = sha(`token ${i}`); return { ...of, hash, sha256: sha(successorOf(hash, of)) }; });
+
   const out = cases.map((c, i) => ({
     ...c.scenario,
     answer: { status: c.status, body: normalizeBody(c.body, c.tokens, c.nowS) },
     after: c.rows.map((r: any) => normalizeRow(r, c.tokens, c.nowS, c.at)),
     events: events.filter((e) => e.userAgent === `case-${i}`).map((e) => ({ kind: e.kind, userId: e.userId, path: e.path, detail: e.detail })),
   }));
-  fs.writeFileSync(path.join(here, "auth-refresh.json"), JSON.stringify({ secret: SECRET, ip: "127.0.0.1", rowIp: "198.51.100.7", cases: out }, null, 1) + "\n");
+  fs.writeFileSync(path.join(here, "auth-refresh.json"), JSON.stringify({ secret: SECRET, ip: "127.0.0.1", rowIp: "198.51.100.7", successors, cases: out }, null, 1) + "\n");
   console.log(`${out.length} cases`);
 }
 
@@ -253,9 +291,14 @@ function normalizeToken(token: string, nowS: number): unknown {
   if (typeof rest.fam === "string" && !/^fam[A-Z]$/.test(rest.fam)) rest.fam = "new";
   return { signed: good, keys: Object.keys(payload), payload: rest, jti: typeof jti, expiresIn: exp - nowS };
 }
+/** With the names of this token, and of the refresh token an access token names. */
+function named(token: string, normal: any, tokens: Record<string, string>): unknown {
+  const nameOf = (hash: string) => Object.entries(tokens).find(([, t]) => sha(t) === hash)?.[0] ?? "new";
+  return { ...normal, is: nameOf(sha(token)), ...(normal.payload.rt ? { payload: { ...normal.payload, rt: nameOf(normal.payload.rt) } } : {}) };
+}
 function normalizeBody(body: any, tokens: Record<string, string>, nowS: number): unknown {
   const out: any = {};
-  for (const [k, v] of Object.entries(body)) out[k] = typeof v === "string" && v.split(".").length === 3 && k.endsWith("Token") ? normalizeToken(v, nowS) : v;
+  for (const [k, v] of Object.entries(body)) out[k] = typeof v === "string" && v.split(".").length === 3 && k.endsWith("Token") ? named(v, normalizeToken(v, nowS), tokens) : v;
   return { keys: Object.keys(body), ...out };
 }
 function normalizeRow(r: any, tokens: Record<string, string>, nowS: number, at: string): unknown {

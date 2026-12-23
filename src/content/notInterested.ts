@@ -5,10 +5,11 @@
 // rebuilt. Different from the admin's hidden titles (content/overrides.ts), which hide a
 // title from everyone everywhere.
 //
-// Behind the Rust front door Rust writes the list too (rust/src/viewer_writes.rs): it is read from
+// Behind the Rust front door Rust writes the list too (rust/crates/accounts/src/viewer_writes.rs): it is read from
 // the table each time, and `notInterestedGen` adds the edits Rust reports (infra/viewerSync.ts).
 
 import { User } from "@/models/User";
+import { changePreferences } from "@/content/preferences";
 import { behindFrontDoor } from "@/infra/frontDoor";
 
 export const MAX_HIDDEN = 1000;
@@ -43,14 +44,13 @@ export async function hiddenFor(userId: number): Promise<Set<string>> {
 
 /** Adds (`hidden`) or removes a title; returns the list, newest first. */
 export async function setNotInterested(userId: number, contentId: string, hidden: boolean): Promise<string[]> {
-  const user = await User.findByPk(userId);
-  if (!user) return [];
-  const list = listOf(user.preferences).filter((id) => id !== contentId);
-  if (hidden) list.unshift(contentId);
-  const next = list.slice(0, MAX_HIDDEN);
-  user.preferences = { ...(user.preferences || {}), hiddenTitles: next } as any;
-  user.changed("preferences", true);
-  await user.save();
+  const saved = await changePreferences(userId, (now) => {
+    const list = listOf(now).filter((id) => id !== contentId);
+    if (hidden) list.unshift(contentId);
+    return { hiddenTitles: list.slice(0, MAX_HIDDEN) };
+  });
+  if (!saved) return [];
+  const next = listOf(saved);
   cache.set(userId, new Set(next));
   gen++;
   return next;

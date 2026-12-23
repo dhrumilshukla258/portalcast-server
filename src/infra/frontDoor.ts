@@ -41,7 +41,7 @@ const CONTROL_SOCKET = (behindFrontDoor && process.env.PORTALCAST_CONTROL_SOCKET
 const CONTROL_PORT = behindFrontDoor ? Number(process.env.PORTALCAST_CONTROL_PORT) || null : null;
 
 /**
- * What the front door's request gate decided (rust/src/security.rs). It owns bans, request
+ * What the front door's request gate decided (rust/crates/net/src/security.rs). It owns bans, request
  * hygiene and rate limits now; a refused request still comes here so the answer stays the one
  * clients always got, and this server neither checks nor records it again.
  */
@@ -49,7 +49,7 @@ export type FrontDoorGate = "banned" | "suspicious" | "throttled";
 const GATES: ReadonlySet<string> = new Set(["banned", "suspicious", "throttled"]);
 
 /**
- * The front door's route-gate decision (rust/src/route_gate.rs): the account's current role
+ * The front door's route-gate decision (rust/crates/net/src/route_gate.rs): the account's current role
  * for an allowed request (percent-encoded in x-portalcast-role).
  */
 export type FrontDoorAccess = { access: "open" | "unauthorized" | "forbidden" | "allowed"; role?: string };
@@ -123,7 +123,7 @@ const controlTarget = () =>
 
 /**
  * Follows the front door's access log: one line per request it answered itself (the web app's
- * files, rust/src/web_app.rs), in the form this server's own request log uses. Reconnects
+ * files, rust/crates/base/src/web_app.rs), in the form this server's own request log uses. Reconnects
  * after a second whenever the stream ends.
  */
 export function followFrontDoorLog(log: (line: string) => void): void {

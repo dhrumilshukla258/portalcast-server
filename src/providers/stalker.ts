@@ -689,7 +689,7 @@ export class StalkerAPI implements IProvider {
     void this.noteSession(token, device);
   }
 
-  /** The device this client is for the portal (rust/src/provider_profile.rs `device`: the same text). */
+  /** The device this client is for the portal (rust/crates/provider/src/provider_profile.rs `device`: the same text). */
   private device(): string {
     const { mac, deviceId1, deviceId2, serialNumber, stbType } = initialConfig;
     const parts = [this.getBaseUrl(), mac, deviceId1, deviceId2, serialNumber, stbType].map((part) => String(part ?? ""));

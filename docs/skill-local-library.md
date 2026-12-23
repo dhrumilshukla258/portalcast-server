@@ -4,7 +4,7 @@ Movies and series from folders on the NAS (or from Jellyfin), scanned, matched t
 
 ## Who answers
 
-Node scans, matches and enriches (everything under "Files", "The scan", Jellyfin sync). Rust answers the viewer side: My Library in movie and series lists, searches, seasons and episodes (`rust/src/local_titles.rs`, `local_art.rs`), and the files, pictures and Jellyfin relays (`local_files.rs`, `local_images.rs`, `jellyfin_relay.rs`, `RUST_LEAVE=library`). What needs ffmpeg stays in Node: the browser-fallback HLS, ASS/SSA subtitles, a picture's first scaling. Rust opens only files its tables name, inside the library's own folders after links are followed. Change both sides together; see `docs/rust-server-plan.md`.
+Node scans, matches and enriches (everything under "Files", "The scan", Jellyfin sync). Rust answers the viewer side: My Library in movie and series lists, searches, seasons and episodes (`rust/crates/catalog/src/local_titles.rs`, `local_art.rs`), and the files, pictures and Jellyfin relays (`local_files.rs`, `local_images.rs`, `jellyfin_relay.rs`, `RUST_LEAVE=library`). What needs ffmpeg stays in Node: the browser-fallback HLS, ASS/SSA subtitles, a picture's first scaling. Rust opens only files its tables name, inside the library's own folders after links are followed. Change both sides together; see `docs/rust-server-plan.md`.
 
 Related: [[skill-settings]], [[skill-titles-and-tmdb]], [[skill-stream-tokens]], [[skill-discover]]
 
@@ -50,7 +50,7 @@ The NAS is mounted read-only into the container (for example `/srv/mergerfs/data
 1. Walk each folder (depth 6). A folder whose videos share its name is one title with versions; otherwise each video is its own title. Extras folders (`Featurettes`, `Trailers`, ...) and files (`trailer.mp4`, `-sample`) are skipped. `movie.nfo` / `<file>.nfo` give the title, year, TMDB or IMDb id.
 2. A file is probed only when it is new or its size or modified time changed. Between files the scan waits while someone is watching.
 3. A title is matched when new, renamed, or unmatched (retried at most daily): the pinned "Fix match" id, else the id from the folder name or NFO (an IMDb id is looked up on TMDB), else a TMDB search with the parsed name and year. `enrichLocalTitle()` (`content/metaEnrichment.ts`) stores it as `content_meta` `movie_L<itemId>` with `portalCategoryId = "local"`, so it groups with IPTV versions of the same title (same `groupKey`), and `recomputeRepresentatives()` prefers a matched local version as the card.
-4. Files not seen get `missingSince`; titles missing for 7 days are removed with their catalog row (watch progress is kept). A library folder that is missing or empty while it had files is skipped for that scan, so an offline disk never empties the library.
+4. Files not seen get `missingSince`; titles missing for 7 days are removed with their catalog row (watch progress is kept). A library folder that is missing or empty while it had files is skipped for that scan, so an offline disk never empties the library. The same holds below the library folder: a file or title whose folder (any level above it, under the library folder) is now empty counts as unreadable, and nothing under it is marked missing. A probe that times out (slow disk) is not stored: no `probedAt`, no `probeError`, so the next scan probes the file again.
 
 ## Series libraries
 

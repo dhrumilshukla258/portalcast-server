@@ -10,7 +10,7 @@ import { streamTracker } from "@/services/StreamTracker";
 import { hostLabel, reasonOf } from "@/infra/logSafe";
 import { lineKind, relayLink, rewriteTag, type LinkKind } from "@/streaming/playlistLinks";
 import { mintStreamToken, streamTokenFromRequest, inheritTokenMeta, type StreamTokenMeta } from "@/services/StreamTokens";
-import { recordFailure, recordSuccess } from "@/services/StreamFailures";
+import { accountOf, recordFailure, recordSuccess } from "@/services/StreamFailures";
 
 // HLS segment files sit alongside each other in the same directory (e.g.
 // .../seg-00001.ts, seg-00002.ts) — dropping the filename gives a stable
@@ -71,7 +71,7 @@ export async function handleProxyStream(
   if (meta) {
     const tokenId = (request.query as any)?.t;
     if (response.status >= 400) {
-      recordFailure(meta, tokenId, response.status, `Upstream returned HTTP ${response.status}`, decodedUrl);
+      recordFailure(meta, tokenId, response.status, `Upstream returned HTTP ${response.status}`, decodedUrl, accountOf(userLabel));
     } else if (!part) {
       recordSuccess(meta, tokenId);
     }
@@ -128,7 +128,7 @@ export const proxy: ServerRoute[] = [
         return await handleProxyStream(request, h, entry.resource, entry.referer, entry.userLabel, entry);
       } catch (error: any) {
         logger.error(`[/proxy/stream] ${hostLabel(entry.resource)} failed: ${reasonOf(error)}`);
-        recordFailure(entry, (request.query as any)?.t, error?.response?.status ?? null, error?.message ?? String(error), entry.resource);
+        recordFailure(entry, (request.query as any)?.t, error?.response?.status ?? null, error?.message ?? String(error), entry.resource, accountOf(entry.userLabel));
         if (error.response) {
           return h
             .response({ error: "Failed to fetch upstream content" })
@@ -217,7 +217,7 @@ export const proxy: ServerRoute[] = [
         });
 
         if (resp.status < 200 || resp.status >= 300) {
-          recordFailure(entry, (request.query as any)?.t, resp.status, "Failed to fetch stream", playlistUrl);
+          recordFailure(entry, (request.query as any)?.t, resp.status, "Failed to fetch stream", playlistUrl, accountOf(entry.userLabel));
           return h
             .response({ error: "Failed to fetch stream" })
             .code(resp.status);
@@ -249,7 +249,7 @@ export const proxy: ServerRoute[] = [
           .header("Cache-Control", "no-cache");
       } catch (err: any) {
         logger.error(`[/proxy] ${hostLabel(entry.resource)} failed: ${reasonOf(err)}`);
-        recordFailure(entry, (request.query as any)?.t, err?.response?.status ?? null, err?.message ?? String(err), entry.resource);
+        recordFailure(entry, (request.query as any)?.t, err?.response?.status ?? null, err?.message ?? String(err), entry.resource, accountOf(entry.userLabel));
         return h.response({ error: "Failed to proxy playlist" }).code(500);
       }
     },

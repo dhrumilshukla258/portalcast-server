@@ -1,4 +1,4 @@
-// The online lists when the Rust front door fetches them (rust/src/online_lists.rs, sports_fetch.rs): TMDB's
+// The online lists when the Rust front door fetches them (rust/crates/discover/src/online_lists.rs, sports_fetch.rs): TMDB's
 // trending, the countries' charts and Netflix's Top 10 for Home, the league files for Sports. It says so at each
 // start (PORTALCAST_ONLINE, rust/src/front.rs start_node); then nothing here fetches ahead or keeps them fresh.
 //

@@ -918,6 +918,111 @@ runs. The catalog keeper can run beside Node and only compare (`PORTALCAST_KEEPE
 faults Node had too; corrected in both: a title that came and went could end a viewer's progress early, a match
 made by hand could be overwritten by a pass, and a TMDB that did not answer counted as "not found".
 
+2026-12-22, the M3U client measured (kiln job 2166, platform `measure`, at 8876303; both programs in one run):
+a playlist of 100,000 entries: Rust 160 ms and 22 MB more at the most, Node 669 ms and 156 MB. A guide of 50 MB:
+97 ms and 7 MB, Node 1190 ms and 67 MB. The process with everything held: 66 MB, Node 308 MB. Only a restart
+from the saved library is slower: 81 ms, Node 61 ms.
+
+2026-12-22: With `PORTALCAST_M3U=rust` the guide stayed empty for every profile but the first (kiln job 2231, the
+two-process test): the M3U client gave its guide and links out as id range 0, and Node takes no answer of another
+range than its profile's. They carry the profile's range now, and the replay checks it for every answer.
+
+2026-12-22: The provider's lists can be kept by Rust, off by default (`PORTALCAST_LISTS=rust`, with both ways to a
+provider on). Rust then does the day's work on them and downloads the guide; Node asks for what it needs,
+refuses to write them, and drops its copies when told. What was begun for a profile ends when an admin
+switches or edits it. A rehearsal with both programs (`rust/tests/both/lists.test.mjs`) lives three days with Node,
+Rust and Node on one data folder and compares the rows and the questions with Node alone.
+
+2026-12-22: Admin's settings, jobs, set-up guide, security page and users are answered by Rust, each with a way
+back (`RUST_LEAVE=settings`, `users`); the figures and the overview are wired in, off by default
+(`PORTALCAST_FIGURES=rust`). Recorded from Node: 412 saves (every setting with good, bad, too large and empty values),
+the whole page in three situations, 59 answers of Admin › Security. Different from Node on purpose: an empty number is
+refused (it was saved as 0, which turned backups off), a secret under eight signs is shown as dots alone, trusted
+proxies must name one and none wider than /8 (Node refuses these too now), nobody bans the address they ask from.
+The settings Rust reads and those Admin shows are one list. A review found that the log let passwords through in JSON,
+in plain words, in percent-encoded addresses and after a quote; both programs clean by the same new rules, and the
+recording covers each. Not compiled or run yet when this was written.
+
+2026-12-22: Broken streams are written and shown by Rust where it asks the provider, both kinds
+(`RUST_LEAVE=failures`): one queue takes what Rust's and Node's streams did, so one side alone writes the rows. A failure
+while the provider is away, paused or refusing says nothing about a title and hides none. The enrichment's log
+lines name their pass as `run` (a field called `pass` is masked as a password). A Node test started by hand without
+a data folder of its own stops before it opens a database. Not compiled or run yet when this was written.
+
+2026-12-22: Admin's content manager is answered by Rust (`RUST_LEAVE=content`). A review of the log's cleaning: long texts
+of many addresses took seconds and held Node's only thread, so a text is cut to 4,000 signs first and every rule looks at a
+place a bounded number of times (a test gives the worst texts 20 ms each). It also covers now: line breaks and
+no-break spaces after a name, lists and objects of secrets, `user:password@host` without a scheme, a space
+in an address's password, doubly encoded names, lists of headers, address objects and class instances. An account
+route whose body has no length is refused instead of passed to Node, which would let the last admin go. A setting that
+does not reach Node is told again half a minute later. Not compiled or run yet when this was written.
+
+2026-12-22: A failed play counts toward hiding a film only when the file is known to be the film's, and hiding takes strikes of
+at least two accounts where more than one is active; both servers alike. What the details of the film name decides, not
+what the app sends. Error texts are cleaned like log lines. The log also leaves out an account in a stream's path
+without a host, and what stands in a tag named like a secret. Not compiled or run yet when this was written.
+
+2026-12-22: The titles can be kept by Rust, off by default (`PORTALCAST_TITLES=rust`): one runner (`title_side.rs`) for the pass, the
+scans, seven jobs, hidden titles and the logos; the catalog keeper leaves its shadow then. The version still goes out in one
+place, Node's answer stamp: Rust counts it, Node drops its copies, takes it and sends it back, so no old answer is kept
+under a new version. Node refuses every write of these tables, by hooks on the models and a line in each writer in SQL, and
+asks Rust for what it needs. The switch stays off as a whole when anything would be left without a writer. Not
+compiled or run yet when this was written; the rehearsal of both programs follows.
+
+2026-12-22: Changed title words in any script are applied by Rust; until now a word outside ASCII left cleaning to Node, which
+the titles' hand-over does not allow. Node's patterns ignore case without the `u` flag: a letter is another's
+when both have the same upper case of one UTF-16 unit, and never an ASCII one's ("ß" is not "ẞ", "ı" is not "I", "İ" is not "i").
+The regex engine folds more, so each such letter becomes the set Node takes it for. All 1,118 sets were asked
+of Node 26.7 and are recorded with 1,130 names and 120 version labels with Turkish, Cyrillic, Greek and Arabic words. The rehearsal of the
+titles with both programs is written (`rust/tests/both/titles.test.mjs`). Not compiled or run yet when this was written.
+
+2026-12-22: "Now watching" counts Rust's own streams whether or not Admin's figures are kept here, so a library scan gives way
+while something plays. Both programs take a stand-in for TMDB on this machine in tests; any other address ends
+the start, so no setting can send the TMDB key elsewhere. The rehearsals of the lists and the titles share their portal and
+server (`rust/tests/both/install.mjs`). Not compiled or run yet when this was written.
+
+2026-12-22: Admin's profiles, the active one's configuration, clearing its lists and the title words are wired in (area
+`profiles`): on only with `PORTALCAST_LISTS=rust` and the live connection in Rust, so off today, and `RUST_LEAVE=profiles` is the way
+back. Node hears of a change by `/__front/profile-changed` and never tells the front door to take the provider again. It also drops
+its minute-long memory of which profile is active, which only its own writes cleared. Checked: types, and the Node test
+(`test/profile-from-rust.test.ts`, 4 of 4). The Rust side and its test (`rust/tests/front/admin.rs`) were not compiled or run yet
+when this was written.
+
+2026-12-22: A new address for mail or Jellyfin empties the stored password or key, in both programs; until now it stayed and would
+have gone to the new address (found in the security review of Admin's wiring). Node loads the secret before the address when
+the front door names one. Checked: types and Node tests (`test/setting-secrets.test.ts`, 3 of 3). The Rust tests of the same steps were not
+compiled or run yet when this was written.
+
+2026-12-22: Old stream links and expired sign-ins of ours count toward no ban, in both programs. After a restart every link an app has
+kept is unknown, and an app that slept for a day sends its expired sign-in with each of its first requests: twenty of either
+banned a viewer outside the home for an hour. An unknown link is still recorded, a forged sign-in still counts
+(`route-gate.json`, 1,560 decisions; `security.rs` `old_stream_links_ban_nobody`).
+
+2026-12-22: Downloads and what My Library needs ffmpeg for are wired in and on (`RUST_LEAVE=downloads`, `local-hls`). Changed in the
+review before: the path a program gets is the one that was checked, not a second look at the name; a picture's name with `%d` is no
+pattern; a broken-off download ends the provider's connection at once, also while the provider is silent; keyframes are left to Node where
+nobody here may store them. Not compiled or run yet when this was written.
+
+2026-12-22: The server can start without Node (`PORTALCAST_ALONE=1`, off). `alone.rs` makes the answer stamp Node sent, answers
+what was said to Node, and gives 501 for the rest. The crate has the release's version now. Known to be missing: Home, Discover and the
+"All" lists while the setting `catalogSnapshot` is off (its default), and the OpenSubtitles key built into Node. Not compiled or run yet
+when this was written.
+
+2026-12-22: Since Rust asks the provider, a title that an open found gone was not hidden: the question to Node ended in the
+answers for live channels, as an error nobody saw. It stayed in the lists until the daily comparison; no progress
+was lost. Found by the titles' rehearsal. Only the two questions about live are answered there now, and one
+that does not reach Node is logged (`title_gone_not_told`). Not compiled or run yet when this was written.
+
+2026-12-22: Review of My Library's ffmpeg work, fixed and **`local-hls` now off by default** (`PORTALCAST_LOCAL_HLS=rust` turns it on; downloads stay on). Two slow viewers held both places of a kind until the app had taken a whole segment: a segment is now read whole into bounded memory (96 MB each, 192 MB all together), its place is free when ffmpeg ends, there are 4 places in all and one per link. A segment that failed, was empty or was cut went out as 200 with `max-age=3600`: only a whole one is answered now (else 500). `-format_whitelist` is on segments, keyframes, ass subtitles and pictures. The 8 MB limit also holds for ass/ssa. One limit for all ffmpeg and ffprobe of the program (`ffmpeg_slots.rs`, cores clamped to 2..6, viewers before background; media_probe.rs takes part). A resumed download asks the provider for the range (`bytes=N-`, `bytes=N-M`); a 416 or a part that starts elsewhere is asked for again whole. A download's body has a `Leash`: a stalled app lets the provider's connection go. Not compiled or run when this was written.
+
+2026-12-22: Rust answers a browser that asks first (OPTIONS under /api/), as hapi does but for a route that is not there, and cleans
+titles with "ſ" or the Kelvin sign for the subtitle search as Node does. An unknown stream link is refused here only without Node: with
+it, Node may hold links it has not handed over. Without Node the catalog's copy is always kept, and /api/health says uptime and provider to
+those signed in. Links to My Library's files needed nothing: they were Rust's already. Recorded from Node: `refusals.json`,
+`title-clean.json` (`odd`), one case of `subtitles.json`. Not compiled or run yet when this was written.
+
+2026-12-22: Second look at local-hls (still off by default). Stream conversions (hours long) no longer take the shared ffmpeg places: they keep their own limit, so a few cannot block segments, pictures and probes. A segment is held as the list of pieces ffmpeg gave (not a growing buffer that took twice what was counted) and goes out in those pieces; its memory is counted until the last one is taken. A segment over 96 MB or past the memory left is sent as it comes with its places held, and for no cache. Not compiled or run when this was written.
+
 2026-12-22: Small release on d4f2069. A title that is gone at the provider is told to Node again (`provider_side.rs` `live_call` answered every
 question of the front door, not only those about live), so an opened one leaves the lists at once; found by the rehearsal of the
 titles' hand-over. Old stream links and expired sign-ins of ours count toward no ban, and an unknown link is noted once a minute per
@@ -927,8 +1032,106 @@ before (`test/switch-profile.test.ts`).
 The web app with it (portalcast-webui 6522bdd, kiln job 2486; its 74 screens and 6 stories in job 2438): a film starts on devices set to less
 motion, Continue Watching on LG and Samsung starts with the title watched last, Home's picture has its text at the left.
 
-Before it went live the release also got what a read through the server's life over days found (2026-12-22): a progress save that fails (a busy
-database, a full disk) is told to the app and no longer ends the process (`viewers.ts`); a clock that was ahead at the start puts no
-nightly job off; an IMDb index that could not be built is tried again after six hours, not every 30 seconds, and its week counts
-from the index; an answer about a series without episodes takes away none that are stored; a long word list no longer keeps the
-answer stamp from the front door.
+2026-12-22: Faults that show over time, looked for from end to end in both programs. A position Node could not store (database busy, disk full) also
+rejected a second promise that nobody took, which ends Node and with it the server and every stream: only the caller hears of it now
+(`test/progress-write-fails.test.ts`). A clock that was ahead at the start put the nightly jobs off until that day: due times are
+counted again from the clock as it is, in both programs (`test/jobs-clock.test.ts`, `jobs.rs`). A first IMDb index that could not be built
+was tried again every 30 s, 1.9 GB each: every 6 hours now; and its week counts from the file, not from the start, which a server restarted
+each week never reached. The answer stamp may be 2 MB (was 64 KB, less than the title words Admin takes). An empty answer about a
+series no longer replaces its stored episodes in Node, nor takes its category out of the list, as in Rust (`test/series-info-kept.test.ts`).
+Checked: types and rustfmt. The tests were not run and the Rust side was not compiled yet when this was written.
+
+2026-12-22: On an install without categories or channels Rust sends the app to the refresh itself (302), as Node does; until now that
+was left to Node, and without Node it was a 501. `/api/v2/groups?all=true` is answered too. Without Node, what comes from the catalog's
+copy waits for the first one, 20 s at most. Recorded: `refusals.json` (`moves`), `channel-groups.json` (`all`). Not compiled or run yet.
+
+2026-12-22: Five more of the faults that show over time. A guide refresh whose every answer is empty keeps the stored guide in Node too, and is
+tried again after the 6 hours of any refresh in both programs (Rust: was 30 minutes to 3 hours), so the provider is not asked more
+often. A guide over 12 hours old is served until its last programme has ended. A refresh whose answer got lost is
+answered again, also hours later, as long as what it gave was never used: the successor of a token is signed from it, so both programs always
+give the same one (it was random, and counted for 30 seconds and 3 times); what Node does is one transaction, as in Rust. Preferences are read
+again inside the transaction that changes them in Node, as in Rust. Old security events go with the nightly clean-up, once the clock is sure
+(`cleanup.rs`), and not at every start. Admin's content lists are read on a connection of their own, so that the
+sign-in gate does not wait for them. Recorded anew: `auth-refresh.json` (47, and 4 successors to the byte), `guide.json` (146), `guide-download.json` (31). Node tests:
+`refresh-tokens`, `epg-empty`, `preferences-both-write`; both programs at once: `rust/tests/both/refresh.test.mjs`. Checked: types and rustfmt. The tests were not run and the Rust side was not compiled
+yet when this was written.
+
+## Crates, step 4: accounts (2026-12-22)
+
+2026-12-22: The accounts' modules went to `rust/crates/accounts` with `git mv`, behaviour unchanged: `auth`, `account`, `accounts_write`, `mail`, `google`, `jellyfin`, `sign_in_page`, `viewer_writes`, `media_info`, `live_connection` and their tests (75 that run, 1 ignored: the network one of `google`). Admin's users (`admin_users`) stay in the program. The program keeps the old names through `use portalcast_accounts::{...}` in `main.rs`. Borders: `crate::front::log` is `crate::log` (the same function, from base); `catalog_groups::active_profile` is `db::active_profile` and `catalog_route::tests::fill` is `portalcast_base::testing::fill` (both already moved down); recorded cases through `testing::cases()`; `include_str!` of the schema from `../../../schema`. `pub(crate)` became `pub` for what `admin_users` uses: `issue_refresh_token`, `made_at`, `PREFERENCES`, `hashed`, `log_ended`. `scripts/test-counts.json`: accounts 75, portalcast 701 to 626 (the sum is the same). Checked by reading only (paths, visibility, module lines, rustfmt). It was not compiled or run yet when this was written.
+
+## The guide an admin chose for a channel (2026-12-22)
+
+2026-12-22: The provider's guide is wrong for some channels: it is another channel's, or two in one, which also gives wrong matches in Sports. Admin › Content has "Its own / Another channel's / None" per channel now, with what is on in the chosen guide. One list of who shows whose programmes lies over the stored guide (`guide_choice.rs`, used by `guide.rs`), so Live TV, the guide window, now and next, the search and Sports follow it without a change in any app. Chosen over copying programmes in the stored guide: taking the choice back needs no download. It is a row of its own kind in `content_overrides` and no new column: the table stays as it is, a version before reads only the kinds it knows, and what it writes about the channel (a reset deletes that row) leaves the choice alone.
+A channel whose own guide nobody sees is not asked for, and keeps what it had. New routes, only in Rust: `/api/admin/channel-guides` (3). Recorded from Node: `guide.json` (30 requests more, 176), `guide-download.json` (2 cases more, 33); the older cases came out as before but for their write times. Tests: 3 in `guide_choice.rs`, 2 in `guide.rs`, 1 in `admin_content.rs`, `rust/tests/front/channel_guide.rs`, `test/guide-choice.test.ts`; web: the screen `channel-guide`. Checked: types and rustfmt. The tests were not run and the Rust side was not compiled yet when this was written.
+
+2026-12-22: HTTPS on the public port, the outbound proxy and own certificates in Rust. `tls_listener.rs` answers over TLS 1.2 and 1.3 (HTTP/1.1)
+with the files of `TLS_CERT_PATH` and `TLS_KEY_PATH`, takes a renewed pair within a minute and never half of one, gives a handshake 10 s, and keeps
+at most 32 unfinished ones of an address (IPv6: of a /64) and 256 in all: one more ends the oldest of whoever has the most. Used with
+`PORTALCAST_TLS=rust` or without Node; otherwise Node serves such an install alone, as before. Unlike Node, a certificate that cannot be used
+ends the start (Node went on over plain HTTP), and plain HTTP on the port gets a 400. Without Node, `outbound_way.rs` follows `HTTP_PROXY`,
+`HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` as Node's two clients do: axios (TMDB, subtitles, sports, Stalker and Xtream, streams) always, fetch
+(Jellyfin, playlists, the provider's images) with `NODE_USE_ENV_PROXY=1` only, mail never. Where a request may lead is checked before the
+proxy is asked, too: by the addresses a name has here, or by the name alone when it has none. Unlike Node, a user name and password with
+`%40` in it are decoded for axios's requests as well, a refusal of the proxy is an error of its own and not the site's answer, and a proxy address that is
+not http or https ends the start. `NODE_EXTRA_CA_CERTS` adds to the system's certificates; `NODE_TLS_REJECT_UNAUTHORIZED=0` is not followed, and a
+line says so. With Node behind, an install with a proxy or own certificates stays Node's as before. Tests: `tls_listener_tests.rs`,
+`outbound_way_tests.rs`, `rust/tests/front/https.rs`, with certificates made for each run. Not compiled or run yet when this was written.
+
+2026-12-22: What a review of the outbound proxy and of HTTPS found, before anyone uses either. To an https address the proxy is asked to connect to the
+address that was looked up and checked here, not to the name, which stays for the certificate and the request inside; so a name that leads elsewhere for the
+proxy no longer gets there. A name that has no address here is refused, but for the provider's own host and its guide's;
+`PORTALCAST_PROXY_RESOLVES=1` leaves such names to the proxy, for an install without a name server. Too many lookups at once is an answer of its own and
+never decides about a name. All dots at a name's end go before it is judged. When there is no room for another TLS handshake, those older than 2 s end
+first. `PORTALCAST_TLS=rust` without both files, or one file without the other where there is no Node, ends the start.
+Tests in `outbound_way_tests.rs`, `tls_listener_tests.rs`, `rust/tests/front/https.rs`; not run yet when this was written.
+
+2026-12-22: Checks: the program alone is linted beside the tests, no longer before everything. Measured on a busy worker before it (kiln
+2679, one changed line in `accounts`): 92 s, of them 14 s for that pass, 22 s lints with tests, 39 s building the tests, 21 of
+1,123 tests run; without the split and on a worker that did not know it (2667) the same change took 157 s. The selection
+found the same 7 failures as a full run on a fault made on purpose (2537 against 2568).
+
+## Crates, step 5: titles, the half that needs no provider (2026-12-22)
+
+2026-12-22: `rust/crates/titles` holds `match_rules`, `imdb_match`, `imdb_build`, `tmdb_meta`, `title_people`, `catalog_build`, `catalog_build_store`, `library_names` and `library_nfo` (12,568 lines, 41 tests), moved with `git mv`, behaviour unchanged. The program keeps their names through `use portalcast_titles::{...}` in `main.rs` (`catalog_build_store` is used by nobody outside, so it has none); `imdb-build` and `catalog-build` are still started by `main.rs` as before. Moved down: `Kind` to `base::kind`, `normalize` with `search_fold.in` to `base::search_fold`, `json_str` to `base::js_json` (the old modules pass them on). `pub(crate)` became `pub` for what the program uses (13 items of `match_rules`, 2 of `title_people`, 4 of `library_names`, 2 of `library_nfo`, `ImdbIndex::credits_of`). `Default` is implemented for `Paged`, `Dict` and `WordIndex` (clippy asks it of public types with `new()`). The replay of the library's pure cases is `titles::testing::recorded` (the program's `library_probe` uses it). Not moved, because it would join crates: `enrich_run`, `enrich_sources`, `enrich_fixups` and what uses them (`title_store`, `match_fix`, `people_jobs`, `library_scan`, `jellyfin_sync`) read the provider's lists through `list_store`, `list_source` and `provider_door`, and `library_probe` uses `media_probe`; the smallest cut is in the plan. `scripts/test-counts.json`: titles 41, portalcast 626 to 585 (the sum is the same). Checked by reading only (paths, visibility, module lines, rustfmt). It was not compiled or run yet when this was written.
+
+2026-12-22: Step 5, second half. The smallest cut was made: `list_store`, `provider_door` and the traits of `list_source` (`ListSource`, `Reply`, `Pace`, `RealPace`, `NO_SLOT`) went to `rust/crates/net`; `ProviderLists`, which needs the provider's side, stays in the program as `provider_lists.rs` (module names are one per workspace). Then `enrich_run`, `enrich_sources`, `enrich_fixups`, `title_store`, `match_fix` and `people_jobs` (10,925 lines, 71 tests) went to `titles` (23,520 lines, 112 tests). `library_scan`, `library_probe` and `jellyfin_sync` stay: they use `media` (`jellyfin_relay`, `media_probe`, `local_images`, `subtitle_choices`), `cleanup` and `local_art`. `custom_art`, `title_side` and `channel_logos` stay: they use `admin*`, `list_side`, `catalog_keeper`. The helpers of `enrich_fixups::tests` that Admin's and the channel logos' tests use are `titles::testing` now, their fields public. `pack`, `is_packed` (list_store) and `provider_door::read` became `pub`. `scripts/test-counts.json`: net 86 to 96, titles 41 to 112, portalcast 585 to 504 (the sum is the same). Checked by reading only. It was not compiled or run yet when this was written.
+
+## Crates, step 6: catalog, discover, tv (2026-12-22)
+
+2026-12-22: The old plan's `catalog` (28,504 lines, a change compiled about 37,000) is three crates beside each other, moved with `git mv`, behaviour unchanged: `rust/crates/catalog` (`catalog_all`, `catalog_category`, `catalog_changed`, `catalog_file`, `catalog_groups`, `catalog_page`, `catalog_route`, `catalog_search`, `answer_version`, `cards`, `local_art`, `local_titles`, `episode_info`, `season_merge`, `title_details`, `progress`: 10,442 lines, 55 tests that run, 1 ignored), `rust/crates/discover` (`discover_index`, `discover_route`, `person`, `people_search`, `similar`, `home`, `home_facts`, `home_themes`, `online_lists`: 9,571 lines, 44 tests) and `rust/crates/tv` (`guide`, `channel_list`, `sports`, `sports_fetch`, `sports_leagues`, `sports_match`, `sports_skip`: 6,444 lines, 38 tests, 1 ignored). `catalog_keeper` and `catalog_triggers` stay in the program. Borders: `alone::is_on` went to `base::alone_switch` (the catalog read it; `alone` passes it on), `Clock` and `allowed` of `online_lists` to `net::upstream` (so that `sports_fetch` does not use Discover), `crate::front::log` is `crate::log::log`, `crate::auth::{Outcome, reply}` is `crate::outcome::{...}`, the two tests that replay the catalog's and Discover's routes together (`local_titles::tests::Recorded`) went to `discover/src/local_titles_tests.rs`, and the helpers of `catalog_route::tests` (`fill`, `difference`, `install`) are a `pub mod tests` behind `testing`, so that the 20 modules naming them keep their path. Every `pub(crate)` of the catalog's files is `pub` (discover, tv and the program name them); discover and tv had none that leaves them. The files of `guide`, `sports*` and `channel_list` changed only in `include_str!` paths, `front::log`, `Clock` and `allowed` (another branch works on them). `scripts/test-counts.json`: the program's 504 became 367 with catalog 55, discover 44, tv 38 (same sum; the real numbers are printed by the first round). `gen-home-facts.ts`, `gen-online-lists.ts` and `gen-sports.ts` write their `.in` tables to the new places. Checked: rustfmt and `node scripts/rust-areas.mjs`. Not compiled, not linted, not run yet.
+
+2026-12-22: Step 6, `provider`: provider_brake, counts, downloads, http, m3u, m3u_parse, pace, profile, side, stalker, values, wire, xmltv and xtream (13,930 lines, 88 tests that run) went to `rust/crates/provider` (uses base and net). Borders: `front::log` is `crate::log`; `alone::is_on` and `is_rust` went to `base::rust_switch` (alone passes them on); `impl From<Got> for provider_door::Answer` is the function `provider_stalker::door_answer` (a foreign trait for a foreign type); every `pub(crate)` of the crate is `pub` (the program uses most of them), `Default` for `provider_values::Object`. The `measure` feature is the crate's too (the program's forwards it; kiln's `measure` platform runs `-p portalcast-provider`). Not compiled or run yet when this was written.
+2026-12-22: Review of the guide an admin chooses for a channel, four points, in both programs. With a group filter the guide of a channel outside it was never fetched, and Admin did not say why: it is asked for now when a channel inside shows it. Each choice moved the catalog's version, on two ways (the change log's triggers, and what the front door tells Node of every override), so that every app fetched its screens again: neither now. The choices were read once per refresh, which can take hours: again at its end. A guide that is seen again after it ran out waited for the next refresh: that channel alone is asked for at once. Recorded anew: `guide-download.json` (2 cases more, 35), `catalog-keeper.json` (the three triggers of `content_overrides`). Tests: `guide_choice.rs`, `guide_download.rs`, `catalog_triggers.rs`, `test/guide-choice.test.ts`, `test/catalog-changes.test.ts`. Checked: types and rustfmt; neither compiled nor run when this was written.
+
+2026-12-22: A guide that is due was asked for again right after a refresh and after each choice, though the provider had just refused it or had none, and also while a refused refresh is waited out; a second empty answer left the channel out for 72 hours. Now that wait comes first, half an hour lies between a due question and the channel's last one (in memory), and an empty answer to it does not count (`guide_download.rs`, `guideWait.ts`, a test each). Checked: types and rustfmt; not compiled or run when this was written.
+
+2026-12-22: Through the outbound proxy http addresses go by `CONNECT` to the checked address as well, no longer by name; a name that leads elsewhere for
+the proxy does not get there. A proxy that opens no connection to such a port gives an error that names `PORTALCAST_PROXY_RESOLVES=1`, with
+which http goes by name, as in Node. The server's own fixed addresses and Jellyfin go by name as before. Not compiled or run yet when
+this was written.
+
+2026-12-22: Step 7, `lists`: list_catchup, list_day, list_routes, list_side, list_warm, provider_lists and guide_download (8,027 lines, 74 tests) went to `rust/crates/lists` (uses provider, net, base). Borders: `front::log` is `crate::log`; `alone::is_rust` is `rust_switch::is_rust`; `season_merge::of_other_profile` went to `base::provider_ids` (season_merge passes it on); `channel_list::PATH` is `net::outcome::CHANNELS_PATH` (channel_list passes it on); a test of list_side used `auth::random_uuid`, now `outcome::random_uuid`. `guide_download.rs` changed only in what a move needs (the path of the recorded cases, of the schema, and `fill`). `pub(crate)` is `pub` in the crate's other files; `Stored::is_empty` was added (clippy asks for it beside the public `len`). `measure` is the crate's too (the program forwards it). Not compiled or run yet when this was written.
+
+2026-12-22: Step 8, `library`: library_scan, library_probe and jellyfin_sync (5,553 lines, 37 tests) went to `rust/crates/library` (uses base, net, media, titles). Borders: `clock_is_trusted` and its `TRACES` went from cleanup.rs to `base::clock_trust` (cleanup.rs uses it from there), the library's `marker` went from local_art.rs to `base::art_marker` (local_art.rs re-exports it with `PREFIX`). admin_libraries and title_side stay in the program and name the three modules through `portalcast_library` in main.rs. The program no longer names library_names, library_nfo, title_people, tmdb_meta, local_images and subtitle_choices (only the moved files used them). The 5 `pub(crate)` became `pub`; paths of the recorded cases are `testing::cases()`. Test counts: library 37, portalcast 342 -> 305, sum unchanged. Not compiled yet when this was written; likeliest to fail: an unused import in lib.rs or main.rs, a test-only import.
+
+## Crates, step 10: play, upkeep (2026-12-22)
+
+2026-12-22: `rust/crates/play` (`title_open`, `play_link`, `downloads` with its tests: 3,783 lines, 23 tests) and `rust/crates/upkeep` (`catalog_keeper`, `catalog_triggers`, `cleanup`, `storage_steps`, `poster_prefill`: 3,671 lines, 34 tests) moved with `git mv`, behaviour unchanged. The program went from 37,285 to 29,864 lines. Changed in the files: `crate::front::log` is `crate::log::log`, `crate::auth::{Outcome, reply}` is `crate::outcome::{...}`, `channel_list::viewer_label` in a test is `outcome::viewer_label`, cases and schema paths. `launch` stays (it prints `front::VERSION`, the program's own version) and `control` stays (it holds `TitleSide`, `Jobs`, `FiguresHere`). `scripts/test-counts.json`: portalcast 168 became 111 with play 23 and upkeep 34. Checked: rustfmt. Not compiled yet.
+2026-12-22: Step 10, `admin`: admin, admin_content, admin_titles, admin_settings, admin_profiles (+tests), admin_libraries, admin_users (+tests), admin_overview, admin_security, profile_secrets, custom_art, portal_figures, portal_health, multipart, title_words, failure_rows, channel_logos and stream_failures (16,780 lines, 121 tests) went to `rust/crates/admin`. It uses every other crate, and `upkeep` for `jobs`, `poster_prefill` and `catalog_keeper` (admin_settings holds the Jobs, failure_rows the catalog Keeper). admin_desk, title_side, start_up, control and alone stay in the program and name the modules through `portalcast_admin` in main.rs. Borders: the type `Call` (a question to Node) moved from admin_desk to admin_settings (admin_desk re-exports it); `play_link::values` is `base::query::values`; the unused `front::log` is `base::log`. Every non-test `pub(crate)` became `pub`. Test counts: admin 121, portalcast 168 -> 47, sum unchanged. Main.rs drops the imports only the moved modules used (channel_order, client_ip, guide_choice, setting_list, sniff_image, md5, local_art, jellyfin_relay, enrich_fixups, match_fix, match_rules; crypto is test-only now). Not compiled yet when this was written (and the tree lacks the `upkeep` crate, which the wt-library branch adds).
+
+## The split server, measured (2026-12-22)
+
+The program went from about 116,000 lines to 11,793; fifteen crates beside it, the largest `titles` with 23,525 lines. The names of all
+1,175 tests of before are still there (compared from the sources), with 11 new ones of the guide choice. Measured on kiln, each with one
+changed number and what was built before still there: `accounts` 48.4 s and 326 MB written (job 2840; before the split 92.1 s and 456 MB,
+job 2679), `titles` 44.6 s and 428 MB (job 2842). The two programs of the main crate: 12 and 7 s after a move of code (job 2826), 34 and
+46 s before (job 2782). What is left of the time: the end-to-end tests that a change of a lower crate reaches (10.5 s for the slowest),
+the lints twice, linking.
+
+The full run once counted a test as not run that had passed (job 2844): the launcher's test passes on a child's last line without its
+end, and the result was written behind it in the same line. `rust-check.mjs` now finds a result anywhere in a line, but only of a test it chose.
+
+An end-to-end test failed after 0.001 s with a reset connection (job 2888, `the_first_set_up_is_answered_here`): to find a free port the
+tests listened on it for a moment, and a program that another test started just then kept that listening port until it ran, so the test
+took it for its own server. The port is now only asked for an answer. Read from the code and the time; it can't be repeated on purpose.

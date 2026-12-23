@@ -7,6 +7,7 @@
 // seasonId), so it is remembered from the season list the client fetched just before
 // (rememberSeasonNumbers) or sent explicitly as `seasonNumber`.
 
+import { askTitles, titlesByRust } from "@/content/titlesFromRust";
 import { Op } from "sequelize";
 import { ContentMeta } from "@/models/ContentMeta";
 import { xtreamCache } from "@/services/xtreamCache";
@@ -163,6 +164,15 @@ async function tmdbIdForSeries(seriesId: string | number): Promise<number | null
 
 type SeasonCacheValue = TmdbEpisode[] | { _none: true };
 
+/** Keeps what TMDB said of a season; null: that it has none. */
+export async function keepSeason(tmdbId: number, season: number, episodes: TmdbEpisode[] | null): Promise<void> {
+  const key = `tmdb_tv_season_${tmdbId}_${season}`, value: SeasonCacheValue = episodes ?? { _none: true };
+  if (titlesByRust()) {
+    // Not kept, it is asked for again at the next view.
+    await askTitles("season", { key, value }).catch((e) => logger.warn(`[tmdb] a season was not kept: ${e?.message ?? e}`));
+  } else await xtreamCache.set(key, value);
+}
+
 async function seasonEpisodes(tmdbId: number, season: number): Promise<TmdbEpisode[] | null> {
   const key = `tmdb_tv_season_${tmdbId}_${season}`;
   const cached = await xtreamCache.get<SeasonCacheValue>(key);
@@ -171,7 +181,7 @@ async function seasonEpisodes(tmdbId: number, season: number): Promise<TmdbEpiso
   // No answer (no key, timeout, 429...): nothing is kept, the next page view asks again.
   if (got.state === "unanswered") return null;
   const episodes = got.state === "found" && got.value.length > 0 ? got.value : null;
-  await xtreamCache.set(key, episodes ?? { _none: true });
+  await keepSeason(tmdbId, season, episodes);
   return episodes;
 }
 

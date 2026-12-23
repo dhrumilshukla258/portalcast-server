@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/http-caching.json: how Node's caching of stable GET answers
 // (src/infra/httpCaching.ts) wraps an answer on top of hapi's envelope: the ETag, Cache-Control
-// and Vary, and the 304 for an If-None-Match that matches. rust/src/api.rs cached() must give
+// and Vary, and the 304 for an If-None-Match that matches. rust/crates/net/src/api.rs cached() must give
 // the same. The stamp headers (X-IPTV, X-Catalog-Version, X-Home-Version) are left out here:
 // they are tested with the stamp; only whether each is present is kept.
 // Run: npx tsx rust/tests/cases/gen-http-caching.ts

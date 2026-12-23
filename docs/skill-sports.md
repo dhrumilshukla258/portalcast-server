@@ -15,7 +15,7 @@ Only the server calls the source; nothing about the server or its users is sent 
 
 ## Server
 
-Rust answers `GET /api/v2/sports` and `/api/v2/sports/leagues` (`rust/src/sports.rs`, `sports_match.rs`, `sports_leagues.rs`); Rust fetches and parses the league files too (`rust/src/sports_fetch.rs`: 15 s after the start, then hourly while Sports is in use, and when a league is asked for that it has not). With `RUST_LEAVE=online`, an outbound proxy, own certificates or a time zone Rust cannot read, Node does and sends them (`POST /sports/leagues`, `src/infra/sportsOnline.ts`), and Rust tells it which leagues are wanted. The parsing exists on both sides: change both together (`rust/tests/cases/gen-online-lists.ts`). The matching code exists on both sides: change both together (`rust/tests/cases/sports.json` is recorded from Node).
+Rust answers `GET /api/v2/sports` and `/api/v2/sports/leagues` (`rust/crates/tv/src/sports.rs`, `sports_match.rs`, `sports_leagues.rs`); Rust fetches and parses the league files too (`rust/crates/tv/src/sports_fetch.rs`: 15 s after the start, then hourly while Sports is in use, and when a league is asked for that it has not). With `RUST_LEAVE=online`, an outbound proxy, own certificates or a time zone Rust cannot read, Node does and sends them (`POST /sports/leagues`, `src/infra/sportsOnline.ts`), and Rust tells it which leagues are wanted. The parsing exists on both sides: change both together (`rust/tests/cases/gen-online-lists.ts`). The matching code exists on both sides: change both together (`rust/tests/cases/sports.json` is recorded from Node).
 
 - `src/content/sports.ts` (route: `src/routes/sports.ts`): fetch, parse (defensive: sizes and lengths capped, links only to the
   source site), keep games from a day ago to 120 days ahead in memory (no database table).
@@ -46,6 +46,8 @@ Loose matching is ruled out as buggy. A channel is listed only when:
 
 Teams under 3 letters and one-word events are never matched. Examples that match: "Live-Liverpool vs. Villarreal CF-UEFA Champions League", "Boston Celtics at Detroit Pistons"; "UCL HL 26/27: Lille v Galatasaray" is highlights, hence "HL" in `NOT_LIVE`. The match is computed once per
 guide, schedule version and hour, and logged (`[sports] guide match: …`). Channels listed in the setting `sportsExcludedChannels` (Admin › Settings › Sports) are never used.
+
+The guide is the one each channel shows: where an admin chose another channel's or none ([[skill-profiles-epg]]), that counts. Two channels with one guide both carry the game: it is one game with both channels, as when the provider lists it on two.
 
 Answers carry channel ids only; the apps take names and logos from their own channel list, so
 hidden and renamed channels follow the admin's overrides. No match: the apps show the

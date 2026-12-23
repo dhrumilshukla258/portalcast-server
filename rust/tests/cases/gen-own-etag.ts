@@ -1,7 +1,7 @@
 // Writes rust/tests/cases/own-etag.json: an answer that sets its own ETag (Home, routes/discover
 // index.ts h.response(body).etag(..)) as hapi sends it: the tag with the encoding in it, and the 304
 // for an If-None-Match that matches. `year`: as httpCaching.ts marks a Home asked at its current
-// version (that branch, copied here: it needs a catalog version). rust/src/api.rs tagged() must give
+// version (that branch, copied here: it needs a catalog version). rust/crates/net/src/api.rs tagged() must give
 // the same. The stamp headers are left out, as in gen-http-caching.ts.
 // Run: npx tsx rust/tests/cases/gen-own-etag.ts
 import fs from "fs";

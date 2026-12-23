@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/hygiene.json: inputs and requestHygiene.ts's own answers, which the
-// Rust port (rust/src/hygiene.rs) must reproduce. Run: npx tsx rust/tests/cases/gen-hygiene.ts
+// Rust port (rust/crates/base/src/hygiene.rs) must reproduce. Run: npx tsx rust/tests/cases/gen-hygiene.ts
 import fs from "fs";
 import { suspiciousRequestReason } from "../../../src/infra/requestHygiene";
 

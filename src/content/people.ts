@@ -11,6 +11,7 @@
 //
 // TMDB w185 photos are stored as their file path ("/abc.jpg") and expanded when read.
 
+import { askTitles, refuseTitleWrite, titlesByRust } from "@/content/titlesFromRust";
 import { QueryTypes, Transaction } from "sequelize";
 import { ContentMeta } from "@/models/ContentMeta";
 
@@ -58,6 +59,7 @@ async function uniqueTmdbPersonByName(name: string, transaction?: Transaction): 
  * Used once by the "merge-name-only-people" storage step and nightly by the integrity job.
  */
 export async function mergeNameOnlyPeople(): Promise<number> {
+  refuseTitleWrite("people");
   const q = (sql: string, r: any[] = []) => db().query(sql, { replacements: r, type: QueryTypes.SELECT }) as Promise<any[]>;
   const nameOnly = await q("SELECT id, name FROM people WHERE tmdbPersonId IS NULL");
   let merged = 0;
@@ -76,6 +78,7 @@ export async function mergeNameOnlyPeople(): Promise<number> {
 
 /** Replaces the people of `titleKey` (one transaction when given). */
 export async function storePeople(titleKey: string, people: PersonEntry[], transaction?: Transaction): Promise<void> {
+  refuseTitleWrite("people");
   const q = (sql: string, replacements: any[] = [], select = false) =>
     db().query(sql, { replacements, transaction, ...(select ? { type: QueryTypes.SELECT } : {}) });
   await q("DELETE FROM title_people WHERE titleKey = ?", [titleKey]);
@@ -171,6 +174,7 @@ export interface PersonDetails {
  * view). Null for an unknown id.
  */
 export async function personDetails(id: number, fetchPerson: (tmdbId: number) => Promise<any | null>): Promise<PersonDetails | null> {
+  if (titlesByRust()) return askTitles("person", { id });
   const q = (sql: string, r: any[]) => db().query(sql, { replacements: r, type: QueryTypes.SELECT }) as Promise<any[]>;
   const [row] = await q("SELECT * FROM people WHERE id = ?", [id]);
   if (!row) return null;
@@ -265,6 +269,7 @@ export async function peopleCount(titleKey: string): Promise<number> {
 
 /** Nightly: lists of titles no longer in the catalog, then persons in no list. */
 export async function tidyPeople(): Promise<string> {
+  refuseTitleWrite("people");
   await db().query(`
     DELETE FROM title_people WHERE titleKey NOT IN (
       SELECT id FROM content_meta
@@ -306,6 +311,7 @@ export async function genderCounts(): Promise<{ unknown: number; known: number }
  * gender is never replaced by 0. Returns how many people got a known gender.
  */
 export async function storeTitleGenders(titleKey: string, genders: Map<number, number>): Promise<number> {
+  refuseTitleWrite("people");
   let known = 0;
   await db().transaction(async (transaction) => {
     const entries = [...genders.entries()];

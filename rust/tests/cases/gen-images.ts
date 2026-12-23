@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/images.json: the image routes (GET /api/images/tmdb/{size}/{file},
 // /api/images/proxy and /api/images/{slug*}) as Node answers them through hapi, with its security
-// headers and GET caching (the same wrappers as gen-guide.ts), for rust/src/image_relay.rs.
+// headers and GET caching (the same wrappers as gen-guide.ts), for rust/crates/media/src/image_relay.rs.
 //
 // The network is a stand-in: names come from NAMES, and every connection Node makes, whatever
 // address it checked, ends at one small HTTP server on this machine (this generator's own detour: the
@@ -9,7 +9,7 @@
 // reads the same pages. A page's body is `b64` and then `zeros` zero bytes.
 //
 // Also recorded: privateAddress.ts for every spelling its tests use and more (`addresses`), and
-// upstreamGuard.ts allowedAddresses for several providers (`hosts`), both for rust/src/upstream.rs
+// upstreamGuard.ts allowedAddresses for several providers (`hosts`), both for rust/crates/net/src/upstream.rs
 // and private_address.rs. `left: true` marks a request Rust leaves to Node. A right signature is
 // recorded as `SIGNED` (the secret is new in every run).
 // Run: npx tsx rust/tests/cases/gen-images.ts

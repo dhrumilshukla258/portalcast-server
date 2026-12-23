@@ -1,7 +1,7 @@
 // Writes rust/tests/cases/guide.json: the TV guide routes (GET /api/v2/epg and /api/v2/epg/window,
 // src/routes/stalkerV2/epg.ts on src/content/epgServe.ts) as Node answers them through hapi, with its
 // security headers and GET caching (the same wrappers as gen-own-etag.ts). The tables Rust reads
-// (epg_cache, config_profiles) are dumped as {table: rows} for each stored guide; every request is
+// (epg_cache, config_profiles, and for the guides an admin chose channels and content_overrides) are dumped as {table: rows} for each stored guide; every request is
 // recorded with a fixed clock (Date.now is replaced: the windows, the 12 h rule and the dropping of
 // ended programmes all read it) and its status, headers and body (unpacked: Node's and Rust's gzip
 // writers differ). `left: true` marks a request or a guide Rust must leave to Node.
@@ -119,7 +119,9 @@ const dstGuide: Data = { eu: dst(MAR_NIGHT), "us:night": dst(NOV_NIGHT), midnigh
 
 interface Ask { name: string; url: string; headers?: Record<string, string>; at?: number; left?: boolean; keep?: string }
 type Row = { profileId: number | null; ts: number; data: Data | string; kind?: "gzip" | "legacy" | "text" };
-interface Set { name: string; at: number; profiles: { id: number; active: boolean }[]; rows: Row[] }
+interface Set { name: string; at: number; profiles: { id: number; active: boolean }[]; rows: Row[];
+  /** The list of the active profile, and which guide an admin chose: channel -> another channel, null: none. */
+  channels?: string[]; choices?: Record<string, string | null> }
 type Step = { set: Set } | { ask: Ask };
 
 const A = (name: string, url: string, headers: Record<string, string> = {}, extra: Partial<Ask> = {}): { ask: Ask } => ({ ask: { name, url, headers, ...extra } });
@@ -199,8 +201,10 @@ const mainAsks = (): Step[] => [
   A("four hours on", "/api/v2/epg/window?hours=1", GZ, { at: Date.UTC(2026, 11, 22, 14, 5, 0) }),
   A("a day on, the guide ended", "/api/v2/epg/window?hours=24", GZ, { at: Date.UTC(2026, 11, 22, 21, 59, 0) }),
   A("just inside 12 hours", "/api/v2/epg/window", GZ, { at: T0 - 5 * 60_000 + 12 * HOUR_MS }),
-  A("just past 12 hours: no guide", "/api/v2/epg/window", GZ, { at: T0 - 5 * 60_000 + 12 * HOUR_MS + 1 }),
-  A("just past 12 hours: no guide, full", "/api/v2/epg", GZ, { at: T0 - 5 * 60_000 + 12 * HOUR_MS + 1 }),
+  A("just past 12 hours, programmes left", "/api/v2/epg/window", GZ, { at: T0 - 5 * 60_000 + 12 * HOUR_MS + 1 }),
+  A("just past 12 hours, programmes left, full", "/api/v2/epg", GZ, { at: T0 - 5 * 60_000 + 12 * HOUR_MS + 1 }),
+  A("three days on, all has ended: no guide", "/api/v2/epg/window", GZ, { at: T0 + 72 * HOUR_MS }),
+  A("three days on, full", "/api/v2/epg", GZ, { at: T0 + 72 * HOUR_MS }),
 ];
 
 async function main() {
@@ -226,8 +230,17 @@ async function main() {
   async function store(set: Set) {
     await sql("DELETE FROM epg_cache");
     await sql("DELETE FROM config_profiles");
+    await sql("DELETE FROM channels");
+    await sql("DELETE FROM content_overrides");
     for (const p of set.profiles) {
       await sql("INSERT INTO config_profiles (id, name, isActive, isEnabled, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)", [p.id, `profile ${p.id}`, p.active ? 1 : 0, dateText(T0), dateText(T0)]);
+    }
+    const active = set.profiles.find((p) => p.active)?.id;
+    for (const id of set.channels ?? []) {
+      await sql("INSERT INTO channels (id, name, profileId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)", [active === undefined ? id : `${active}_${id}`, `Channel ${id}`, active ?? null, dateText(T0), dateText(T0)]);
+    }
+    for (const [id, other] of Object.entries(set.choices ?? {})) {
+      await sql("INSERT INTO content_overrides (item_key, item_type, hidden, target_category_id, createdAt, updatedAt) VALUES (?, 'guide', 0, ?, ?, ?)", [`guide_${id}`, other, dateText(T0), dateText(T0)]);
     }
     for (const r of set.rows) {
       if (r.kind === undefined || r.kind === "gzip") {
@@ -243,7 +256,8 @@ async function main() {
         await sql("INSERT INTO epg_cache (timestamp, data, profileId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)", [dateText(r.ts), text, r.profileId, dateText(T0), dateText(T0)]);
       }
     }
-    return { epg_cache: await rows("SELECT * FROM epg_cache ORDER BY id"), config_profiles: await rows("SELECT * FROM config_profiles ORDER BY id") };
+    return { epg_cache: await rows("SELECT * FROM epg_cache ORDER BY id"), config_profiles: await rows("SELECT * FROM config_profiles ORDER BY id"),
+      ...(set.choices ? { channels: await rows("SELECT * FROM channels ORDER BY rowid"), content_overrides: await rows("SELECT * FROM content_overrides ORDER BY rowid") } : {}) };
   }
 
   const sizeCheck: number[] = [];
@@ -318,6 +332,8 @@ async function main() {
   await play("a stale guide", [
     goodSet("13 hours old", { "1": run("Old", 0, 3) }, { rows: [{ profileId: 1, ts: T0 - 13 * HOUR_MS, data: { "1": run("Old", 0, 3) } }] }),
     A("full", "/api/v2/epg", GZ), A("window", "/api/v2/epg/window", GZ), A("window, ids", "/api/v2/epg/window?ids=1", GZ),
+    goodSet("13 hours old and over", { "1": run("Over", -3, 3) }, { rows: [{ profileId: 1, ts: T0 - 13 * HOUR_MS, data: { "1": run("Over", -3, 3) } }] }),
+    A("over: full", "/api/v2/epg", GZ), A("over: window", "/api/v2/epg/window", GZ),
   ]);
 
   // 3. Which stored guide: the active profile's, any when none is active, the newest.
@@ -409,6 +425,25 @@ async function main() {
     goodSet("edge", { ...edge, ...{ justin: [prog("Ends on the hour", h(-1), h(0)), prog("A second later", h(-1), h(0) + 1)] } }),
     A("window", "/api/v2/epg/window?hours=1", GZ), A("window at 10:59", "/api/v2/epg/window?hours=1", GZ, { at: Date.UTC(2026, 11, 22, 10, 59, 59) }),
     A("window at 11:00", "/api/v2/epg/window?hours=1", GZ, { at: Date.UTC(2026, 11, 22, 11, 0, 0) }),
+  ]);
+
+  // 9. What an admin chose: the guide of another channel, or none (content/guideChoice.ts).
+  const own: Data = { "1": run("One", -2, 5), "2": run("Two", 0, 3), "10": run("Ten", 0, 2), "news-a": run("News A", 0, 3), "ÜberTV": run("Über", 0, 2) };
+  const list = [...Object.keys(own), "7", "new", "odd\"id"];
+  const asks = (): Step[] => [
+    A("window", "/api/v2/epg/window", GZ), A("window, plain", "/api/v2/epg/window?hours=2"), A("full", "/api/v2/epg", GZ), A("full, plain", "/api/v2/epg"),
+    A("window, ids", "/api/v2/epg/window?ids=1,7,new,10", GZ),
+    A("window, 304", "/api/v2/epg/window", { ...GZ, "if-none-match": "TAG:window" }), A("full, 304", "/api/v2/epg", { "if-none-match": "TAG:full" }),
+  ];
+  const chosen = (name: string, choices: Record<string, string | null>, channels = list): { set: Set } => goodSet(name, own, { channels, choices });
+  await play("guides an admin chose", [
+    chosen("nothing chosen", {}), A("window before", "/api/v2/epg/window", GZ, { keep: "before" }),
+    // Swapped; channels the stored guide does not have; none; one of each kind of id.
+    chosen("chosen", { "1": "2", "2": "1", "10": null, "7": "news-a", new: "ÜberTV", 'odd"id': "2" }), ...asks(),
+    A("window, the tag from before", "/api/v2/epg/window", { ...GZ, "if-none-match": "KEPT:before" }),
+    chosen("gone, itself, one without a guide", { "1": "gone", "2": "2", "news-a": "7" }), ...asks(),
+    chosen("all of them none", Object.fromEntries(list.map((id) => [id, null]))), ...asks(),
+    { set: { name: "without a profile", at: T0, profiles: [], rows: [{ profileId: null, ts: T0 - 60_000, data: own }], channels: list, choices: { "1": "2" } } }, ...asks(),
   ]);
 
   const total = scenarios.reduce((n, s) => n + s.steps.filter((x) => (x as { ask?: unknown }).ask).length, 0);

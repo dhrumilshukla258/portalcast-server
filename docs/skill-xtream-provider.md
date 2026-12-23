@@ -6,9 +6,25 @@ Related: [[skill-stalker-provider]], [[skill-content-lifecycle]], [[skill-conten
 
 > **Scope.** This server does not emulate the Xtream Codes API towards players, export M3U/XMLTV playlists or generate `.strm` files. Every client logs in through the server's own user system and uses `/api/v2/*`. This doc covers only the **upstream provider** and its **cache**.
 >
-> **Which side asks.** Node (`xtream-client.ts`), or Rust (`rust/src/provider_xtream.rs`) with `PORTALCAST_PROVIDER=rust`: see "Which side asks the portal" in [[skill-stalker-provider]]. Downloads stay in Node; the account's end is asked by Rust and written as text by Node. `rust/tests/cases/provider-xtream.json` records what Node asks: change both together. Rust's title opening reads `portal_series_source` (`title_open.rs`).
+> **Which side asks.** Node (`xtream-client.ts`), or Rust (`rust/crates/provider/src/provider_xtream.rs`) with `PORTALCAST_PROVIDER=rust`: see "Which side asks the portal" in [[skill-stalker-provider]]. Downloads stay in Node; the account's end is asked by Rust and written as text by Node. `rust/tests/cases/provider-xtream.json` records what Node asks: change both together. Rust's title opening reads `portal_series_source` (`title_open.rs`).
 
 ---
+
+## Which side keeps the lists
+
+`PORTALCAST_LISTS` in the container's environment decides at start; `rust` works only with `PORTALCAST_PROVIDER=rust` and `PORTALCAST_M3U=rust` (else the lists stay Node's, log line `lists_kept_by`). It covers `channels`, `genres`, `epg_cache`, `episode_index`, and in `xtream_cache` `vod_streams_*`, `series_list_*`, `series_info_*`, `portal_series_source*`, `vod_cats`, `series_cats`.
+
+| | Unset (default) | `rust` |
+|---|---|---|
+| Daily warm-up, clean-up, series info, comparison | `server.ts` timers, the code below | `rust/crates/lists/src/list_side.rs` in the order of `list_day.rs`; then it asks Node to enrich and to hide what is gone (`src/infra/listCalls.ts`) |
+| The guide | `src/content/epg.ts` | `rust/crates/lists/src/guide_download.rs` |
+| `/api/v2/refresh-*` | Node | `rust/crates/lists/src/list_routes.rs` |
+| Admin's runs by hand, a category nobody opened yet, a watched series, a hidden title, an edited profile | directly | Node asks Rust (`askLists`, `src/content/listsFromRust.ts`) |
+
+- **Never both.** Every writer in Node calls `refuseListWrite`, which throws and logs while Rust has them (`test/ownership.test.ts`).
+- Node's copies in memory are dropped when Rust says what it wrote (`/__front/lists-changed`), before Rust asks for anything that reads them.
+- What Rust does otherwise than the code below, on purpose, stands at the top of each `list_*.rs`.
+- **Back:** unset it and restart; the rows are the same. Rehearsed in `rust/tests/both/lists.test.mjs`.
 
 ## XtreamClient (`src/providers/xtream-client.ts`)
 
@@ -116,7 +132,7 @@ Use after a long offline period. The incremental warm stops at the first known i
 
 ### XtreamCache is never purged by age
 
-`XtreamCache` is deliberately excluded from the nightly clean-up (Node `runDbCleanup` in `src/server.ts`, Rust `rust/src/cleanup.rs`). Write-once rows such as `series_info_*` are filled once by `warmSeriesInfoCache()` and never rewritten, so their `expiresAt` freezes at creation time and crosses any age threshold while the row is still read; deleting them forces a full catalog rebuild on the next warm cycle. See [[skill-database#Scheduled Cleanup]]. The nightly clean-up does purge expired `device_codes` rows and stale `EpgCache` rows.
+`XtreamCache` is deliberately excluded from the nightly clean-up (Node `runDbCleanup` in `src/server.ts`, Rust `rust/crates/upkeep/src/cleanup.rs`). Write-once rows such as `series_info_*` are filled once by `warmSeriesInfoCache()` and never rewritten, so their `expiresAt` freezes at creation time and crosses any age threshold while the row is still read; deleting them forces a full catalog rebuild on the next warm cycle. See [[skill-database#Scheduled Cleanup]]. The nightly clean-up does purge expired `device_codes` rows and stale `EpgCache` rows.
 
 ### `catchupScan()` — also used by the automatic stale-content sweep
 
@@ -139,4 +155,4 @@ Manual (`POST /api/v2/catchup-scan`, `src/routes/stalkerV2/maintenance.ts`) and 
 - `src/models/XtreamCache.ts` — Sequelize model
 - `src/routes/stalkerV2/movies.ts`, `series.ts`, `maintenance.ts` — the `/api/v2` consumers of the cache (browse, warm/catchup/clear endpoints)
 - `src/streaming/circuitBreaker.ts` — Reusable `CircuitBreaker` class (configurable via `CB_*` env vars)
-- `rust/src/provider_xtream.rs` — Rust's client; `src/providers/rust.ts` — the way there from Node
+- `rust/crates/provider/src/provider_xtream.rs` — Rust's client; `src/providers/rust.ts` — the way there from Node

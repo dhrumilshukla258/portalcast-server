@@ -7,6 +7,7 @@
 // The keyframe list is read once per file (ffprobe reads the packet headers, ~20-60 s for a
 // large file) and kept on the MediaFile row.
 
+import { askTitles, titlesByRust } from "@/content/titlesFromRust";
 import { execFile, spawn, ChildProcess } from "child_process";
 import { promisify } from "util";
 import path from "path";
@@ -64,7 +65,8 @@ export function keyframesFor(f: MediaFile, abs: string): Promise<number[] | null
       }
       times.sort((a, b) => a - b);
       if (!times.length) return null;
-      await MediaFile.update({ keyframes: times } as any, { where: { id: f.id } });
+      if (titlesByRust()) await askTitles("keyframes", { file: Number(f.id), size: Number(f.size), times });
+      else await MediaFile.update({ keyframes: times } as any, { where: { id: f.id } });
       (f as any).keyframes = times; // the stream route reuses this row for a few seconds
       return times;
     } catch (e: any) {

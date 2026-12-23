@@ -1,0 +1,35 @@
+# My Library's disks and Jellyfin, read into titles: the scan, the file probe, the Jellyfin sync (docs/rust-crates-plan.md).
+[package]
+name = "portalcast-library"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+doctest = false
+
+[features]
+# What tests share, also those of other crates; never in the shipped program.
+testing = ["portalcast-base/testing", "portalcast-net/testing", "portalcast-media/testing", "portalcast-titles/testing"]
+
+[dependencies]
+portalcast-base = { path = "../base" }
+portalcast-net = { path = "../net" }
+portalcast-media = { path = "../media" }
+portalcast-titles = { path = "../titles" }
+tokio.workspace = true
+hyper.workspace = true
+http-body-util.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+portalcast-base = { path = "../base", features = ["testing"] }
+portalcast-net = { path = "../net", features = ["testing"] }
+portalcast-media = { path = "../media", features = ["testing"] }
+portalcast-titles = { path = "../titles", features = ["testing"] }
+
+[lints]
+workspace = true

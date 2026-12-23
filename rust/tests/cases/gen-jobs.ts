@@ -1,10 +1,10 @@
 // Writes rust/tests/cases/jobs.json: what Node's own code gives for the jobs Rust has taken over
-// (rust/src/local_time.rs, jobs.rs, integrity.rs, poster_prefill.rs):
+// (rust/crates/base/src/local_time.rs, jobs.rs, integrity.rs, poster_prefill.rs):
 //  - zones: the next due time of a daily job (src/services/jobs.ts registerJob / nextDueFor, through the
 //    process's TZ) for 13 zones, around both clock changes of 2025-2028, in half-hour and 45-minute zones,
 //    and for a wrong zone name (UTC). Each zone is given as the changes ICU has for it (seconds, offset),
 //    so Rust rebuilds the zone from them; where the system has the zone file, Rust checks that too.
-//  - list: what listJobs shows for the five jobs (names, labels and hours read from src/server.ts), fresh,
+//  - list: what listJobs shows for the seven daily jobs (names, labels and hours read from src/server.ts), fresh,
 //    after one that said something and after one that failed.
 //  - integrity: the real runIntegrityCheck on temp databases: rows before and after, summary, report.
 //  - prefill: the real prefillCardPosters with a stand-in for TMDB: what was asked, what is in the folder.
@@ -37,12 +37,12 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function main() {
   const { registerJob, listJobs, runJobNow } = await import("../../../src/services/jobs");
 
-  // ---- the five jobs as server.ts registers them ---------------------------------------------
+  // ---- the seven daily jobs as server.ts registers them ---------------------------------------------
   const source = fs.readFileSync(path.join(here, "../../../src/server.ts"), "utf8");
   const defs = [...source.matchAll(/registerJob\(\{\s*name: "([^"]+)",\s*label: "([^"]+)",\s*dailyAtHour: (\d+)/g)]
     .map((m) => ({ name: m[1], label: m[2], hour: Number(m[3]) }))
-    .filter((d) => ["backup", "integrity", "image-cache", "poster-prefill", "page-cache"].includes(d.name));
-  if (defs.length !== 5) throw new Error(`found ${defs.length} of the five jobs in server.ts`);
+    .filter((d) => ["backup", "integrity", "library-scan", "image-cache", "poster-prefill", "people", "page-cache"].includes(d.name));
+  if (defs.length !== 7) throw new Error(`found ${defs.length} of the seven jobs in server.ts`);
 
   // ---- list ----------------------------------------------------------------------------------
   process.env.TZ = "UTC";

@@ -1,5 +1,7 @@
 // Which code each test of the Rust server can reach, read from the sources. rust-check.mjs runs the tests of an
-// area (a module of rust/src/main.rs) again when anything they reach has changed.
+// area (a module of the program, rust/src/main.rs, or of a crate, rust/crates/*/src/lib.rs) again when anything they
+// reach has changed. A module's name is its own in all crates, and a crate brings the modules it uses into its root, so
+// `crate::time` is the same area wherever it is written.
 //
 // The code is cut into its items (a function, a type, a constant). An item reaches what it names, what that names,
 // and so on; a type reaches every `impl` for it, wherever that stands. What cannot be told apart counts as
@@ -11,12 +13,32 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-const SRC = "rust/src";
+const CRATES = "rust/crates";
 const CASES = "rust/tests/cases";
-/** What every test depends on, beside the crate's own attributes in main.rs. */
+/** What every test depends on, beside the attributes in the roots of the crates. */
 const COMMON = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/rust-areas.mjs", "scripts/rust-check.mjs"];
-/** The end-to-end tests (rust/tests/front.rs) run the program itself, so they reach all it can do. */
-export const WHOLE = "front (end to end)";
+/** How tests find their case files. */
+const FINDS_CASES = /\bCARGO_MANIFEST_DIR\b|\btesting\s*::\s*cases\b/;
+/** The end-to-end tests (rust/tests/front/*.rs) run the program itself. Each file is an area of its own, "door (end to end)". */
+export const endToEnd = (file) => `${file} (end to end)`;
+/**
+ * The program names everything, so what such a file reaches is written here: the areas its requests go to, with all that
+ * these reach, beside the start and the dispatch (DISPATCH). `null`, or no line: the whole program. `name*`: all that begin so.
+ */
+const END_TO_END = {
+  start: null,
+  alone: null,
+  env_file: ["alone", "db", "env_file", "secret", "start_up", "storage_steps"],
+  door: ["access_log", "api", "body", "client_ip", "db", "engine_polling", "env_file", "hygiene", "live_connection", "route_gate", "schema", "secret", "security", "settings", "web_app"],
+  https: ["alone", "api", "db", "env_file", "http_out", "outbound_way", "secret", "security", "settings", "start_up", "tls_listener"],
+  jobs: ["backup", "cleanup", "env_file", "home_facts", "integrity", "jobs", "online_lists", "poster_prefill", "schema", "sports", "sports_fetch"],
+  provider: ["provider_*"],
+  admin: ["account", "accounts_write", "admin*", "auth", "db", "failure_rows", "jobs", "live_connection", "log", "mail", "override_store", "portal_figures", "portal_health", "route_gate", "schema", "secret", "security", "settings", "stream_failures", "watching"],
+  channel_guide: ["admin", "admin_content", "admin_desk", "auth", "db", "failure_rows", "guide", "guide_choice", "override_store", "route_gate", "schema", "secret", "security"],
+  accounts: ["account", "accounts_write", "api", "auth", "google", "jellyfin", "mail", "route_gate", "schema", "secret", "security", "settings", "sign_in_page"],
+  pages: ["account", "auth", "catalog_groups", "catalog_route", "discover_route", "home_version", "route_gate", "schema", "title_details", "viewer", "viewer_writes"],
+};
+const DISPATCH = ["main", "front", "control"];
 
 const digest = (text) => createHash("sha256").update(text).digest("hex");
 
@@ -166,6 +188,7 @@ export function readAreas() {
       for (const s of strings) if (s.at >= from && s.at < to) n.strings.push(s.text);
       return n;
     };
+    const isRoot = roots.includes(area);
     for (const item of isTest ? [{ from: 0, to: code.length, whole: true }] : itemsOf(code)) {
       const text = code.slice(item.from, item.to);
       if (item.whole || (item.keyword === "mod" && /\bcfg\s*\(\s*(?:all\s*\(\s*)?test\b/.test(item.attributes))) {
@@ -173,11 +196,12 @@ export function readAreas() {
         for (const [name, paths] of importsOf(text)) scope.testImports.set(name, [...(scope.testImports.get(name) ?? []), ...paths]);
       } else {
         for (const [name, paths] of importsOf(text)) scope.imports.set(name, [...(scope.imports.get(name) ?? []), ...paths]);
-        if (item.keyword === "use") continue;
+        if (item.keyword === "use" || (isRoot && isModule(code, item))) continue;
         const named = item.name && !item.keyword.endsWith("!") && item.keyword !== "impl" && item.keyword !== "?" && item.name !== "_";
         const id = named ? `${area}::${item.name}` : item.keyword === "impl" ? `${area}::impl@${item.at}` : `${area}::*`;
         put(id, item.from, item.to);
         if (named) scope.items.set(item.name, id);
+        if (item.keyword === "mod" && isModule(code, item)) files.add(id);
         if (item.keyword === "trait") scope.traits.add(id);
         if (item.keyword === "impl") {
           const head = code.slice(item.at, code.indexOf("{", item.at)).replace(/\bwhere\b[\s\S]*/, "");
@@ -185,25 +209,61 @@ export function readAreas() {
           scope.impls.push({ id, target: forType?.[1] ?? head.replace(/^.*?\bimpl\b/s, ""), trait: forType ? head.slice(0, forType.index) : "" });
         }
       }
+      if (isRoot) continue;
       // `mod x;` in here: another file of this area. Its name is a string, so it is read from `strings`.
       for (const m of text.matchAll(/((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?\bmod\s+(\w+)\s*;/g)) {
         const at = item.from + m.index;
         const named = /#\[path\b/.test(m[1]) && strings.find((s) => s.at >= at && s.at < at + m[0].length && s.text.endsWith(".rs"));
-        load(area, `${SRC}/${named ? named.text : `${path.basename(file, ".rs")}/${m[2]}.rs`}`, isTest || /\bcfg\s*\(\s*(?:all\s*\(\s*)?test\b/.test(m[1]));
+        load(area, `${path.posix.dirname(file)}/${named ? named.text : `${path.basename(file, ".rs")}/${m[2]}.rs`}`, isTest || /\bcfg\s*\(\s*(?:all\s*\(\s*)?test\b/.test(m[1]));
       }
     }
   };
 
-  const main = lex(read(`${SRC}/main.rs`));
+  const crates = fs.existsSync(CRATES) ? fs.readdirSync(CRATES).filter((f) => fs.existsSync(`${CRATES}/${f}/src/lib.rs`)).sort() : [];
+  const modules = [];
+  const crateOf = new Map();
+  const testingOf = (name) => `${name} testing`;
+  const files = new Set(); // "area::x" where `mod x;` is another file of the area: its items are the area's
+  const roots = []; // the area of what stands in a crate's root itself: "base (root)"
+  const rests = []; // attributes of whole crates
+  const emptyScope = () => ({ items: new Map(), traits: new Set(), impls: [], imports: new Map(), testImports: new Map() });
+  const isModule = (code, i) => i.keyword === "mod" && code[i.to - 1] === ";";
+  const main = lex(read("rust/src/main.rs"));
   const mainItems = itemsOf(main.code);
-  const modules = mainItems.filter((i) => i.keyword === "mod" && main.code[i.to - 1] === ";").map((i) => i.name);
-  for (const area of ["main", ...modules]) areas.set(area, { items: new Map(), traits: new Set(), impls: [], imports: new Map(), testImports: new Map() });
-  for (const area of modules) load(area, `${SRC}/${area}.rs`, false);
+  areas.set("main", emptyScope());
+  const loads = [];
+  const root = (name, file, { code }, items) => {
+    rests.push(...(code.match(/#!\[[^\]]*\]/g) ?? []));
+    for (const i of items.filter((x) => isModule(code, x))) {
+      const area = i.name === "testing" ? testingOf(name) : i.name; // the one name every crate has
+      if (areas.has(area)) throw new Error(`two modules are named ${area}`);
+      modules.push(area);
+      crateOf.set(area, name);
+      areas.set(area, emptyScope());
+      loads.push([area, `${path.posix.dirname(file)}/${i.name}.rs`]);
+    }
+  };
+  root("portalcast", "rust/src/main.rs", main, mainItems);
+  for (const c of crates) {
+    const file = `${CRATES}/${c}/src/lib.rs`;
+    const lib = lex(read(file));
+    root(c, file, lib, itemsOf(lib.code));
+    areas.set(`${c} (root)`, emptyScope());
+    crateOf.set(`${c} (root)`, c);
+    roots.push(`${c} (root)`);
+    loads.push([`${c} (root)`, file]);
+  }
+  for (const [area, file] of loads) load(area, file, false);
   const mainFn = mainItems.find((i) => i.keyword === "fn" && i.name === "main");
   node("main::main", "main").text = main.code.slice(mainFn.from, mainFn.to);
   areas.get("main").items.set("main", "main::main");
-  const end = lex(read("rust/tests/front.rs"));
-  Object.assign(node(WHOLE, "main"), { text: end.code, strings: end.strings.map((s) => s.text), uses: new Set(["main::main"]) });
+  const shared = lex(read("rust/tests/front.rs"));
+  Object.assign(node("front.rs (end to end)", "main"), { text: shared.code, strings: shared.strings.map((s) => s.text) });
+  const wholes = [...shared.code.matchAll(/^\s*mod\s+(\w+)\s*;/gm)].map((m) => m[1]);
+  for (const file of wholes) {
+    const { code, strings } = lex(read(`rust/tests/front/${file}.rs`));
+    Object.assign(node(endToEnd(file), "main"), { text: code, strings: strings.map((s) => s.text), uses: new Set(["front.rs (end to end)", "main::main"]) });
+  }
 
   const whole = (area) => [...areas.get(area).items.values(), ...areas.get(area).impls.map((i) => i.id), `${area}::*`];
   /** The nodes a path from `area` leads to; empty when it is not ours. */
@@ -211,24 +271,33 @@ export function readAreas() {
     const scope = areas.get(area);
     if (depth > 8) return whole(area);
     let [first, ...rest] = steps;
+    let crate = crateOf.get(area);
+    if (/^portalcast_\w+$/.test(first)) {
+      crate = first.slice("portalcast_".length);
+      first = "crate";
+    }
+    if (first === "crate" && rest[0] === "testing") rest = [testingOf(crate), ...rest.slice(1)];
     if (first === "self") return rest.length ? resolve(area, rest, inTests, depth + 1) : [];
     if (first === "crate" || first === "super") {
       while (rest[0] === "super") rest = rest.slice(1);
       if (rest[0] === "*") return first === "super" && inTests ? [] : modules.flatMap(whole);
       if (first === "super" && rest.length && !areas.has(rest[0])) return resolve(area, rest, inTests, depth + 1); // from an inline module
-      if (!areas.has(rest[0])) return [];
-      if (rest.length === 1) return []; // the module itself: what is taken from it says more
+      if (!areas.has(rest[0])) return roots.flatMap((r) => (areas.get(r).items.has(rest[0]) ? [areas.get(r).items.get(rest[0])] : [])); // a crate's root
+      // The module itself, of which what is taken says more; or what a crate's root brings of the same name (`log`).
+      if (rest.length === 1) return areas.get(rest[0]).items.has(rest[0]) ? inArea(rest[0], rest, depth) : [];
       return inArea(rest[0], rest.slice(1), depth);
     }
     const paths = [...(inTests ? (scope.testImports.get(first) ?? []) : []), ...(scope.imports.get(first) ?? [])];
+    if (files.has(scope.items.get(first)) && rest.length) return inArea(area, rest, depth + 1);
     if (scope.items.has(first)) return [scope.items.get(first)];
-    return paths.filter((p) => p[0] !== first || p.length > 1).flatMap((p) => (["crate", "super", "self"].includes(p[0]) || scope.items.has(p[0]) || scope.imports.has(p[0]) ? resolve(area, [...p, ...rest], inTests, depth + 1) : []));
+    return paths.filter((p) => p[0] !== first || p.length > 1).flatMap((p) => (["crate", "super", "self"].includes(p[0]) || /^portalcast_/.test(p[0]) || scope.items.has(p[0]) || scope.imports.has(p[0]) ? resolve(area, [...p, ...rest], inTests, depth + 1) : []));
   };
   const inArea = (area, steps, depth) => {
     const scope = areas.get(area);
     const [first] = steps;
     if (first === "*") return whole(area);
     if (first === "tests" || first === "memory" || first === "measure") return nodes.has(`${area} tests`) ? [`${area} tests`] : whole(area);
+    if (files.has(scope.items.get(first))) return steps.length > 1 && depth < 8 ? inArea(area, steps.slice(1), depth + 1) : whole(area);
     if (scope.items.has(first)) return [scope.items.get(first)];
     if (scope.imports.has(first)) return resolve(area, steps, false, depth + 1);
     return whole(area);
@@ -275,12 +344,12 @@ export function readAreas() {
       if (/\{\w*\}/.test(w) && w.replace(/\{\w*\}/g, "").length > 5) patterns.push([new RegExp(`^${w.split(/\{\w*\}/).map((x) => x.replaceAll(".", "\\.")).join(".*")}$`), id]);
     }
   }
-  const finders = [...nodes].filter(([, n]) => n.strings.includes("CARGO_MANIFEST_DIR")).map(([id]) => id);
+  const finders = [...nodes].filter(([, n]) => FINDS_CASES.test(n.text) || n.strings.includes("CARGO_MANIFEST_DIR")).map(([id]) => id);
   const unclaimed = [];
   const data = [...filesUnder("rust/schema"), ...filesUnder(CASES), ...fs.readdirSync("rust/tests").map((f) => `rust/tests/${f}`).filter((f) => /\.(m?js|json|txt)$/.test(f)),
-    ...fs.readdirSync(SRC).filter((f) => !f.endsWith(".rs")).map((f) => `${SRC}/${f}`)].filter((f) => !/\/gen-[^/]*\.ts$/.test(f));
+    ...["rust/src", ...crates.map((c) => `${CRATES}/${c}/src`)].flatMap((d) => fs.readdirSync(d, { withFileTypes: true }).filter((f) => f.isFile() && !f.name.endsWith(".rs")).map((f) => `${d}/${f.name}`))].filter((f) => !/\/gen-[^/]*\.ts$/.test(f));
   for (const file of data.sort()) {
-    const steps = file.replace(/^rust\/(?:tests\/cases|tests|schema|src)\//, "").split("/");
+    const steps = file.replace(/^rust\/(?:tests\/cases|tests|schema|src|crates\/\w+\/src)\//, "").split("/");
     const owners = new Set(steps.flatMap((s) => [...(byWord.get(s) ?? []), ...(byWord.get(s.replace(/\.\w+$/, "")) ?? []), ...patterns.filter(([r]) => r.test(s)).map(([, id]) => id)]));
     if (owners.size === 0) unclaimed.push(file);
     for (const id of owners.size ? owners : finders) nodes.get(id).files.push(file);
@@ -291,27 +360,42 @@ export function readAreas() {
     if (!fileDigests.has(file)) fileDigests.set(file, digest(fs.readFileSync(file)));
     return fileDigests.get(file);
   };
-  const rest = mainItems.filter((i) => i !== mainFn && !(i.keyword === "mod" && main.code[i.to - 1] === ";")).map((i) => main.code.slice(i.from, i.to));
-  const attributes = main.code.match(/#!\[[^\]]*\]/g) ?? [];
-  const common = digest([...attributes, ...rest, ...COMMON.map(digestOf)].join("\n"));
+  const common = digest([...rests, ...[...COMMON, ...crates.map((c) => `${CRATES}/${c}/Cargo.toml`)].map(digestOf)].join("\n"));
   const own = new Map([...nodes].map(([id, n]) => [id, digest([n.text.replace(/\s+/g, " "), ...n.strings, ...n.files.map((f) => `${f} ${digestOf(f)}`)].join("\n"))]));
 
+  // For the end-to-end tests with a list: the areas it names, whole.
+  const listed = new Map();
+  for (const file of wholes) {
+    if (!END_TO_END[file]) continue;
+    const allowed = new Set(DISPATCH);
+    for (const name of END_TO_END[file]) {
+      const found = name.endsWith("*") ? modules.filter((m) => m.startsWith(name.slice(0, -1))) : modules.filter((m) => m === name);
+      if (found.length === 0) throw new Error(`END_TO_END names ${name}, which is no module any more`);
+      for (const m of found) allowed.add(m);
+    }
+    listed.set(endToEnd(file), allowed);
+  }
   const reach = (id) => {
+    const allowed = listed.get(id);
     const seen = new Set([id]);
-    for (const n of seen) for (const next of nodes.get(n)?.uses ?? []) if (nodes.has(next)) seen.add(next);
+    if (allowed) for (const [n, { area }] of nodes) if (allowed.has(area) && !n.endsWith(" tests") && !n.endsWith(" (end to end)")) seen.add(n);
+    for (const n of seen) {
+      const stops = allowed && DISPATCH.includes(nodes.get(n).area);
+      for (const next of nodes.get(n).uses) if (nodes.has(next) && !(stops && !allowed.has(nodes.get(next).area) && !next.endsWith(" (end to end)"))) seen.add(next);
+    }
     return seen;
   };
   // Without the names: a moved item is the same code (`impl`s are named by their place).
   const keyOf = (id) => digest([common, ...[...reach(id)].map((n) => own.get(n)).sort()].join("\n"));
-  return { modules, nodes, areas, unclaimed, reach, keyOf };
+  return { modules, crateOf, nodes, areas, unclaimed, reach, keyOf };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   process.chdir(path.resolve(import.meta.dirname, ".."));
   const { modules, nodes, reach, unclaimed } = readAreas();
-  const tested = modules.map((m) => `${m} tests`).filter((id) => nodes.has(id));
+  const tested = [...modules.map((m) => `${m} tests`), ...nodes.keys()].filter((id, i, ids) => nodes.has(id) && (/ tests$/.test(id) || (/ \(end to end\)$/.test(id) && id !== "front.rs (end to end)")) && ids.indexOf(id) === i);
   const reached = new Map(tested.map((id) => [id, new Set([...reach(id)].map((n) => nodes.get(n).area))]));
-  const users = (area) => tested.filter((id) => reached.get(id).has(area)).map((id) => id.slice(0, -" tests".length));
+  const users = (area) => tested.filter((id) => reached.get(id).has(area)).map((id) => id.replace(/ tests$/, ""));
   const asked = process.argv.slice(2);
   for (const area of asked.length ? asked : [...modules].sort((a, b) => users(b).length - users(a).length)) {
     const list = users(area);

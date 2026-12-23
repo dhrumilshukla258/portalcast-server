@@ -17,7 +17,7 @@ import { relayLink, rewriteTag, type LinkKind } from "@/streaming/playlistLinks"
 import { clientIp } from "@/infra/clientIp";
 import { streamTracker } from "@/services/StreamTracker";
 import { mintOrReuseStreamToken, streamTokenFromRequest, resolveStreamTokenFor, inheritTokenMeta, type StreamTokenMeta } from "@/services/StreamTokens";
-import { recordFailure, recordSuccess } from "@/services/StreamFailures";
+import { accountOf, recordFailure, recordSuccess } from "@/services/StreamFailures";
 import { pruneSegments, segmentKey, primeSegment, readSegment, type CachedSegment } from "@/services/segmentCache";
 import { portalId } from "@/providers/profileIds";
 import { activeSlot, profileKey } from "@/config/profileSlots";
@@ -359,7 +359,7 @@ export const liveRoutes: ServerRoute[] = [
       const tokenId = (request.query as any)?.t;
       if (status >= 400) {
         const err = typeof res?.source === "object" && res.source?.error ? res.source.error : `HTTP ${status}`;
-        recordFailure(entry, tokenId, status, String(err));
+        recordFailure(entry, tokenId, status, String(err), null, accountOf(entry.userLabel));
       } else if (entry.itemType === "live") {
         recordSuccess(entry, tokenId);
       }
@@ -445,7 +445,7 @@ async function serveLivePlaylist(request: any, h: any, entry: NonNullable<Return
     }
   }
 
-  // The front door's link for an audio track beside the channel (rust/src/live_portal.rs): the address it had.
+  // The front door's link for an audio track beside the channel (rust/crates/media/src/live_portal.rs): the address it had.
   if (entry.variant) return h.redirect(relayLink(entry.variant, "playlist", { userLabel, meta, live: true, ip: clientIp(request) })).code(302);
 
   const useProxy = forceProxy || (initialConfig.proxy && proxyParam !== "0");

@@ -8,6 +8,7 @@
 // franchises ("Star Wars : ...", "Avatar : ...", "Batman : ...") and real titles
 // ("Jack Carr Investigates: ..."). Aliases are the spellings seen on real portals.
 
+import { titlesByRust } from "@/content/titlesFromRust";
 import { channelOf } from "@/content/titleClean";
 import { fetchTvNetworks } from "@/content/tmdb";
 import { xtreamCache } from "@/services/xtreamCache";
@@ -87,7 +88,7 @@ function sameChannel(network: string, channel: string): boolean {
 }
 
 export async function resolveTmdbChannelLogos(): Promise<void> {
-  if (tmdbRunning) return;
+  if (tmdbRunning || titlesByRust()) return; // the front door asks for them (rust/crates/admin/src/channel_logos.rs)
   tmdbRunning = true;
   try {
     tmdbLogos = (await xtreamCache.get<TmdbLogoCache>(TMDB_LOGO_KEY)) || {};

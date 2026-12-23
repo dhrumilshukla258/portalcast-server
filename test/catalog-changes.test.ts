@@ -79,6 +79,16 @@ test("UPDATE OR IGNORE, plain UPDATE, DELETE and a key rename are logged", async
   assert.deepEqual(keys, ["person:1", "person:2", "person:3", "title:movie_1"]);
 });
 
+test("the guide an admin chose for a channel is not logged; another change to the channel is", async () => {
+  const db = await makeDb();
+  await db.query("INSERT INTO content_overrides (item_key, hidden) VALUES ('guide_1', 0)");
+  await db.query("UPDATE content_overrides SET hidden = 1 WHERE item_key = 'guide_1'");
+  await db.query("DELETE FROM content_overrides WHERE item_key = 'guide_1'");
+  assert.deepEqual(await log(db), []);
+  await db.query("INSERT INTO content_overrides (item_key, hidden) VALUES ('channel_1', 1)");
+  assert.deepEqual((await log(db)).map((r) => r.key), ["channel_1"]);
+});
+
 test("a NULL key never fails the write", async () => {
   const db = await makeDb();
   await db.query("INSERT INTO content_overrides (item_key, hidden) VALUES (NULL, 1)");

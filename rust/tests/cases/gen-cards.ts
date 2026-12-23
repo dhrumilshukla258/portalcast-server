@@ -5,7 +5,7 @@
 // audioLanguageOf, languageCodeOfName). The tables Rust reads are dumped once; each request is
 // recorded with the settings it ran under. Channel logos are Node state: the pre-origin values
 // the answer stamp carries (channels.ts channelStampState) are recorded with them.
-// rust/src/cards.rs and title_clean.rs must give the same bytes, or leave it to Node (want null).
+// rust/crates/catalog/src/cards.rs and title_clean.rs must give the same bytes, or leave it to Node (want null).
 // Run: npx tsx rust/tests/cases/gen-cards.ts
 import fs from "fs";
 import os from "os";

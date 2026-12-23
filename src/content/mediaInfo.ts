@@ -8,7 +8,7 @@
 // All rows are held in memory (one small object per played title) so decorating a page is
 // an O(page) map lookup; writes go to SQLite and update the map.
 //
-// Behind the Rust front door the reports are stored there (rust/src/media_info.rs). It says so after
+// Behind the Rust front door the reports are stored there (rust/crates/accounts/src/media_info.rs). It says so after
 // each one that changed something (mediaInfoWrittenByFront), and the rows are read again then.
 
 import { MediaInfo } from "@/models/MediaInfo";

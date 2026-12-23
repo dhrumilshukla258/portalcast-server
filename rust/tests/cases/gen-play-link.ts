@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/play-link.json: GET /api/v2/movie-link and /api/v2/download-link as Node
-// answers them, for rust/src/play_link.rs, with a stand-in portal (Stalker, Xtream or an M3U playlist).
+// answers them, for rust/crates/play/src/play_link.rs, with a stand-in portal (Stalker, Xtream or an M3U playlist).
 //
 // Each case is asked twice, from the same start: at Node's own route, and as the front door asks it
 // (`door`: the op, its arguments, and what src/infra/providerDoor.ts answered). What the portal was asked
@@ -116,6 +116,8 @@ function cases(m3u: { movie: string; episode: string }): Case[] {
     S("series=0", `${film}&series=0`), S("series=false", `${film}&series=false`), S("series empty", `${film}&series=`), S("series is a word", `${film}&series=x`),
     S("itemType and series disagree", "id=7&series=2&title=T&category=C&itemId=5001&itemType=movie"), S("itemType of a channel", "id=7&title=T&category=C&itemId=5001&itemType=live"),
     S("itemType movie, an episode without itemId", "id=5001&series=2&title=T&category=C&itemType=movie"), S("itemType episode, without itemId", "id=7&title=T&category=C&itemType=episode"),
+    S("a file its details do not name", "id=8&title=T&category=C&itemId=5001"), S("a film nobody opened", "id=7&title=T&category=C&itemId=5011"), S("a film nobody opened, its own id", "id=5011&title=T&category=C&itemId=5011"), S("a film nobody opened, its own id and a command", "id=5011&title=T&category=C&itemId=5011", { cmd: "/media/file_5011.mpg" }),
+    S("its file and that file's command", film, { cmd: "/media/file_7.mpg" }), S("its file and another command", film, { cmd: "/media/file_8.mpg" }), S("its file and that file's address", "id=9&title=T&category=C&itemId=5001", { cmd: "http://cdn.invalid/9.mkv", seal: true }), S("its file, but an episode of it", "id=7&series=3&title=T&category=C&itemId=5001&itemType=movie"), S("a film that is a word", "id=x1&title=T&category=C&itemId=x1"),
     S("itemId empty", "id=5001&title=T&category=C&itemId="), S("title empty", "id=5001&title=&category=C&itemId=5001"), S("both empty, an episode", "id=902&series=2&title=&category=&itemId=902"),
     S("no id", "title=T&category=C&itemId=5001"), S("no id, no title", "category="), S("nothing", ""), S("an id that is a word", "id=abc&title=T&category=C&itemId=5001"), S("a number of another form", "id=1e3&title=T&category=C&itemId=5001"), S("an id with a space", "id=%207&title=T&category=C&itemId=5001"),
     S("an episode known, under another number", "id=903&series=4"), S("an episode known", "id=903&series=3", { left: "episode_label" }), S("an episode known, with a title", "id=903&series=3&title=T", { left: "episode_label" }), S("an episode known, all given", "id=903&series=3&title=T&category=C"), S("an episode, the id a word", "id=abc&series=3"), S("an episode, the id in another form", "id=0x1&series=3", { left: "odd_id" }),
@@ -197,6 +199,7 @@ async function main() {
   const { Genre } = await import("../../../src/models/Genre");
   const { GenreOverride } = await import("../../../src/models/GenreOverride");
   const { XtreamCache } = await import("../../../src/models/XtreamCache");
+  const { ContentCache } = await import("../../../src/models/ContentCache");
   const db = XtreamCache.sequelize!;
 
   // A title is looked up in the database, as on a server that holds the catalog on demand.
@@ -226,6 +229,10 @@ async function main() {
   for (const [id, cat] of [[5005, "10"], [5006, "10"], [5007, "12"], [5008, "13"]] as const) await row(id, cat);
   await xtreamCache.set("vod_streams_10", listed);
   await xtreamCache.set("vod_streams_11", [{ stream_id: 5002, name: "Hidden" }]);
+  // Film 5001 was opened: its details name its files, one by a command and one by a sealed address.
+  const files = [{ id: "7", cmd: "/media/file_7.mpg" }, { id: 9, cmd: sealCmd("http://cdn.invalid/9.mkv") }, { id: "5001", cmd: null }];
+  await ContentCache.create({ profileId: 3, cacheKey: "movie-detail-v2:5001:0:1", response: { origin: "http://tv.example.invalid", whole: true, response: { data: files } }, expiresAt: new Date(0) } as any);
+  await ContentCache.create({ profileId: 3, cacheKey: "movie-detail-v2:50011:0:1", response: { response: { data: [{ id: "8" }] } }, expiresAt: new Date(0) } as any);
   await db.query("INSERT INTO episode_index (episodeId, seriesId, episode) VALUES (903, 31, 3)");
 
   const server = Hapi.server({ routes: serverConfig.routes });
@@ -238,9 +245,13 @@ async function main() {
   const start = async (c: Case) => {
     setActiveSlot(c.slot ?? 0);
     Object.assign(initialConfig, { providerType: c.provider ?? "stalker", hostname: "127.0.0.1", port, https: false, contextPath: "stalker_portal", ...account });
+    // The portal's session is kept over a restart: what is stored of it goes too.
+    await db.query("DELETE FROM tokens");
+    await db.query("DELETE FROM system_config WHERE key = 'stalker_session'");
     serverManager.initProvider();
     await new Promise((r) => later(r, 5));
     (stalkerApi as any).cache.flushAll();
+    (stalkerApi as any).lastKnown = null;
     (stalkerApi as any).breaker.recordSuccess();
     pages = [...(c.pages ?? [])];
     asked = [];
@@ -323,6 +334,7 @@ async function main() {
     genres: await rows("genres", "id, type, profileId"),
     genre_overrides: await rows("genre_overrides", "genre_key, hidden"),
     xtream_cache: await rows("xtream_cache", "key, value"),
+    content_cache: await rows("content_cache", "cacheKey, profileId, response"),
     episode_index: await rows("episode_index", "episodeId, seriesId, episode"),
   };
   fs.writeFileSync(path.join(here, "play-link.json"), `{"sealedWith":${JSON.stringify(SECRET)},\n"tables":${JSON.stringify(tables)},\n"cases":[\n${out.join(",\n")}\n]}\n`);

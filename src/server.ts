@@ -18,7 +18,7 @@ import { localStreamRoutes } from "./routes/library/stream";
 import { scanLibraries } from "./content/library/scanner";
 import { setupRoutes, needsSetup, noteSetup } from "./routes/account/setup";
 import { setupGuideRoutes } from "./routes/admin/setupGuide";
-import { registerJob, startJobs, runJobNow } from "./services/jobs";
+import { registerJob, startJobs, runJobNow, listJobs } from "./services/jobs";
 import { registerJobCalls, rustJobsOn, imdbFromRust } from "./services/jobsRust";
 import { prefillCardPosters } from "./content/posterPrefill";
 import { runIntegrityCheck } from "./services/integrity";
@@ -36,6 +36,11 @@ import { registerStreamTokens } from "./infra/streamTokenOwner";
 import { registerLiveCalls } from "./infra/liveCalls";
 import { registerProviderDoor } from "./infra/providerDoor";
 import { registerTitleCalls } from "./infra/titleCalls";
+import { registerListCalls } from "./infra/listCalls";
+import { registerProfileCalls } from "./infra/profileCalls";
+import { registerTitleSideCalls } from "./infra/titleSideCalls";
+import { titlesByRust, titlesHandedOver } from "./content/titlesFromRust";
+import { listsByRust, listsHandedOver } from "./content/listsFromRust";
 import { registerViewerSync } from "./infra/viewerSync";
 import { suspiciousRequestReason } from "./infra/requestHygiene";
 import { recordFromRequest, isBanned, purgeOld as purgeOldSecurityEvents } from "./services/SecurityEvents";
@@ -138,25 +143,27 @@ const init = async () => {
     registerJob({ name: "backup", label: "Back up the database", dailyAtHour: 4, run: backupDatabase });
     registerJob({ name: "integrity", label: "Check stored data for repeats", dailyAtHour: 5, run: runIntegrityCheck });
   }
-  registerJob({ name: "library-scan", label: "Scan local libraries", dailyAtHour: 3, run: () => scanLibraries() });
+  // The titles' jobs are the front door's when it keeps them (rust/crates/upkeep/src/jobs.rs TITLE_JOBS).
+  const titlesHere = !titlesByRust();
+  if (titlesHere) registerJob({ name: "library-scan", label: "Scan local libraries", dailyAtHour: 3, run: () => scanLibraries() });
   if (nightlyHere) {
     registerJob({ name: "image-cache", label: "Trim the image cache", dailyAtHour: 5, run: evictImageCache });
     registerJob({ name: "poster-prefill", label: "Fetch card posters ahead (w342)", dailyAtHour: 2, run: prefillCardPosters });
   }
-  registerJob({
+  if (titlesHere) registerJob({
     name: "people", label: "Remove unused cast lists", dailyAtHour: 5,
     run: async () => { const r = await tidyPeople(); markPeopleChanged(); return r; },
   });
-  registerJob({ name: "people-gender", label: "Fill in people's gender from TMDB (Cast tab)", everyMs: 10 * 60 * 1000, run: fillPeopleGenders });
+  if (titlesHere) registerJob({ name: "people-gender", label: "Fill in people's gender from TMDB (Cast tab)", everyMs: 10 * 60 * 1000, run: fillPeopleGenders });
   if (!onlineFromRust) registerJob({ name: "sports", label: "Fetch the sports schedule", everyMs: 60 * 60 * 1000, run: refreshSports });
-  registerJob({ name: "provider-dates", label: "Read the provider's dates (Just added, New episodes)", everyMs: 6 * 60 * 60 * 1000, run: fillProviderDates });
+  if (titlesHere) registerJob({ name: "provider-dates", label: "Read the provider's dates (Just added, New episodes)", everyMs: 6 * 60 * 60 * 1000, run: fillProviderDates });
   // Each watched series at most once a day (content/episodeWatch.ts); a run every 6 h picks up
   // what a restart or a busy portal left.
-  registerJob({ name: "new-episodes", label: "Check the series viewers follow for new episodes", everyMs: 6 * 60 * 60 * 1000, run: checkWatchedSeries });
+  if (titlesHere) registerJob({ name: "new-episodes", label: "Check the series viewers follow for new episodes", everyMs: 6 * 60 * 60 * 1000, run: checkWatchedSeries });
   // IMDb matching (setting imdbMatching, off by default; content/imdbIndex.ts): the files are
   // downloaded and indexed weekly, and at once when the setting is turned on (or the index is
   // missing at start-up); titles TMDB never matched are tried against it a few hundred at a time.
-  // With the front door building it (rust/src/imdb_build.rs, job in rust/src/jobs.rs) Node registers neither the job nor its triggers.
+  // With the front door building it (rust/crates/titles/src/imdb_build.rs, job in rust/crates/upkeep/src/jobs.rs) Node registers neither the job nor its triggers.
   if (!imdbFromRust) registerJob({
     name: "imdb-titles", label: "Download IMDb titles and build the match index (when IMDb matching is on)", everyMs: 7 * 24 * 60 * 60 * 1000, lastMade: imdbIndexMadeAt,
     run: async () => {
@@ -169,8 +176,8 @@ const init = async () => {
       return built;
     },
   });
-  registerJob({ name: "imdb-unmatched", label: "Try titles TMDB never matched against IMDb", everyMs: 6 * 60 * 60 * 1000, run: () => imdbRetryUnmatched() });
-  registerJob({ name: "imdb-verify", label: "Correct matches the portal's own people or year contradict (IMDb)", everyMs: 6 * 60 * 60 * 1000, run: () => imdbCorrectMatches() });
+  if (titlesHere) registerJob({ name: "imdb-unmatched", label: "Try titles TMDB never matched against IMDb", everyMs: 6 * 60 * 60 * 1000, run: () => imdbRetryUnmatched() });
+  if (titlesHere) registerJob({ name: "imdb-verify", label: "Correct matches the portal's own people or year contradict (IMDb)", everyMs: 6 * 60 * 60 * 1000, run: () => imdbCorrectMatches() });
   if (!imdbFromRust) onSettingChange((key) => { if (key === "imdbMatching" && setting<boolean>("imdbMatching") && !imdbIndexReady()) runJobNow("imdb-titles"); });
   // Missing at start-up: built after the start-up warm-ups, not on top of them.
   if (!imdbFromRust) setTimeout(() => { if (setting<boolean>("imdbMatching") && !imdbIndexReady()) runJobNow("imdb-titles"); }, 10 * 60_000).unref?.();
@@ -203,7 +210,10 @@ const init = async () => {
   registerLiveCalls(server);
   registerProviderDoor(server);
   registerTitleCalls(server);
-  registerJobCalls(server, async () => { await closeImdbReader(); runJobNow("imdb-unmatched"); runJobNow("imdb-verify"); });
+  registerListCalls(server);
+  registerProfileCalls(server);
+  registerTitleSideCalls(server);
+  registerJobCalls(server, async () => { await closeImdbReader(); runJobNow("imdb-unmatched"); runJobNow("imdb-verify"); }, { listJobs, runJobNow });
   // The front door's gate reads the security settings: it reads them again when one changes.
   if (behindFrontDoor) onSettingChange(() => { frontDoorCall("POST", "/settings/changed").catch(() => {}); });
 
@@ -283,7 +293,7 @@ const init = async () => {
     const p = request.path;
 
     // Behind the Rust front door its gate has already decided (bans, hygiene, rate limits) and
-    // recorded what it refused (rust/src/security.rs): answer as before, check nothing again.
+    // recorded what it refused (rust/crates/net/src/security.rs): answer as before, check nothing again.
     if (behindFrontDoor) {
       const gate = frontDoorGate(request);
       if (gate === "suspicious") return h.response({ error: "Bad Request" }).code(400).takeover();
@@ -430,6 +440,9 @@ const init = async () => {
     );
   });
 
+  // From here on only the front door writes the provider's lists, when it keeps them.
+  listsHandedOver();
+  titlesHandedOver();
   await server.start();
   stopWithFrontDoor();
   // Requests the front door answered itself (the web app's files) are logged here too.
@@ -492,9 +505,9 @@ const init = async () => {
   // Catalog changed (enrichment, edits): Home rows are rebuilt on the next open (content/home.ts).
   onDiscoverCacheClear(markHomeStale);
   // Inputs of catalog answers outside the change log (infra/answerVersion.ts, Phase 3a).
-  onDiscoverCacheClear(bumpAnswerInputs);
-  onMediaInfoChange(bumpAnswerInputs);
-  onSettingChange(bumpAnswerInputs);
+  onDiscoverCacheClear(() => bumpAnswerInputs("titles"));
+  onMediaInfoChange(() => bumpAnswerInputs("media"));
+  onSettingChange(() => bumpAnswerInputs("setting"));
   // Channel logos for Discover (content/channels.ts): portal logos now, TMDB network logos
   // a minute later in the background (one-time, cached; retried weekly for misses).
   refreshChannelLogos();
@@ -502,7 +515,9 @@ const init = async () => {
 
   // Warm the XtreamCache catalog in the background on startup (every /api/v2
   // movie/series route reads from it), then cleanup stale genres.
-  (async () => {
+  // When the front door keeps the lists it does all of this in its own order, the guide and the next days
+  // too, and asks for the enrichment (rust/crates/lists/src/list_day.rs, infra/listCalls.ts).
+  if (!listsByRust()) (async () => {
     await Promise.all([
       warmVodCache().catch((e) => { logger.error(`[warmVodCache] ${e}`); return false; }),
       warmSeriesCache().catch((e) => { logger.error(`[warmSeriesCache] ${e}`); return false; }),
@@ -524,14 +539,14 @@ const init = async () => {
   // epgGuideStamp() is null when the guide is missing or > 12 h old (same rule as getEpgCache).
   // Without the front door it builds the served snapshot now instead of on the first request;
   // behind it only the stored row's time is read.
-  epgGuideStamp().then((cache) => {
+  if (!listsByRust()) epgGuideStamp().then((cache) => {
     if (!cache) {
       fetchAndCacheEpg().catch((e) => logger.error(`[EPG startup] ${e}`));
     }
   }).catch((e) => logger.error(`[EPG startup check] ${e}`));
 
   // Re-warm the XtreamCache catalog every 24 hours
-  setInterval(() => {
+  if (!listsByRust()) setInterval(() => {
     (async () => {
       await Promise.all([
         warmVodCache().catch((e) => { logger.error(`[warmVodCache interval] ${e}`); }),
@@ -557,7 +572,7 @@ const init = async () => {
   // delete is safe with no edge cases to worry about.
   const runDbCleanup = async () => {
     // Behind the front door Rust cleans up, by the same ages; what could be missed waits while the clock
-    // cannot be believed (rust/src/cleanup.rs). Its refusal is not a reason to do it here.
+    // cannot be believed (rust/crates/upkeep/src/cleanup.rs). Its refusal is not a reason to do it here.
     if (frontCleansUp) {
       const { summary } = await frontDoorCall("POST", "/cleanup/daily", {}, 3_600_000);
       logger.info(`[cleanup] ${summary}`);

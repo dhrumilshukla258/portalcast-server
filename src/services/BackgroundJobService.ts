@@ -1,9 +1,11 @@
 import { memoryNow } from "@/infra/memory";
-import { fetchAndCacheEpg, guideMayRefresh } from "@/content/epg";
+import { fetchAndCacheEpg, fetchDueGuides, guideMayRefresh } from "@/content/epg";
 import { epgGuideStamp } from "@/content/epgServe";
 import { serverManager } from "@/serverManager";
 import { logger } from "@/infra/logger";
+import { listsByRust } from "@/content/listsFromRust";
 
+// guideWait.ts EMPTY_MS is the same.
 const EPG_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const IDLE_THRESHOLD_MS = 2 * 60 * 1000;
 const CHECK_INTERVAL_MS = 30 * 60 * 1000;
@@ -42,6 +44,7 @@ class BackgroundJobService {
   }
 
   private async checkAndUpdateEpg() {
+    if (listsByRust()) return; // the front door looks after the guide (rust/crates/lists/src/list_side.rs)
     if (this.isUpdatingEpg) {
       logger.warn("[BackgroundJobService] Previous EPG fetch still in progress. Skipping...");
       return;
@@ -78,6 +81,8 @@ class BackgroundJobService {
           "[BackgroundJobService] EPG needs update but server is busy. Skipping for now.",
         );
       }
+    } else if (await guideMayRefresh()) {
+      await fetchDueGuides();
     }
   }
 }

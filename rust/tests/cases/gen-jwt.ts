@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/jwt.json: how each test token is built and the answer
-// src/auth/jwt.ts verifyBearer gives it, which rust/src/secret.rs must give too. No token is stored (they
+// src/auth/jwt.ts verifyBearer gives it, which rust/crates/base/src/secret.rs must give too. No token is stored (they
 // would read as leaked secrets): the Rust test builds each one from its recipe, and signing is
 // checked against the SHA-256 of the token createJWT made.
 // Run: npx tsx rust/tests/cases/gen-jwt.ts
@@ -14,7 +14,7 @@ Date.now = () => NOW * 1000;
 
 type Recipe = { body: string; other?: boolean; tamper?: "sig" | "body" | "two" | "four" | "empty"; header: string | null };
 
-/** The token a recipe describes (rust/src/secret.rs builds the same). */
+/** The token a recipe describes (rust/crates/base/src/secret.rs builds the same). */
 function build(r: Recipe): string {
   const b64 = (s: string) => Buffer.from(s).toString("base64url");
   const head = b64(JSON.stringify({ alg: "HS256", typ: "JWT" }));

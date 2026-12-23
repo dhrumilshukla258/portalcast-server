@@ -2,7 +2,7 @@
 // /api/v2/series-groups give (src/routes/stalkerV2/movies.ts, series.ts): the provider's
 // categories (genres) with the admin's overrides (renamed, hidden, ordered, own categories, what
 // a category holds) and "My Library" first, for every kind of stored row. Status and body as
-// sent; rust/src/catalog_groups.rs must give the same, or leave it to Node.
+// sent; rust/crates/catalog/src/catalog_groups.rs must give the same, or leave it to Node.
 // Run: npx tsx rust/tests/cases/gen-catalog-groups.ts
 import fs from "fs";
 import os from "os";

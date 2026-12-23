@@ -1,5 +1,5 @@
 // What the Rust front door asks of this server for a Stalker portal's live channels
-// (rust/src/live_portal.rs). The portal's session, its token and its watchdog stay here; the
+// (rust/crates/media/src/live_portal.rs). The portal's session, its token and its watchdog stay here; the
 // playlists and segments behind a link are asked for there.
 //
 //   POST /__front/channel-link {cmd, start?, end?} -> {url: string | null}

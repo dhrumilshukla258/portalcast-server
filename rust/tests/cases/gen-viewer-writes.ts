@@ -2,7 +2,7 @@
 // (routes/account/user.ts: progress, watched, hidden, preferences, clear-history), one after
 // another on a temp database with a set clock. After each: the answer, the viewer's rows, their
 // stored preferences (both only when they changed), how many rows there are in all, and the Home versions of three viewers and of
-// a caller without a token. rust/src/viewer_writes.rs must do the same; `left` marks requests it
+// a caller without a token. rust/crates/accounts/src/viewer_writes.rs must do the same; `left` marks requests it
 // must leave to Node (the test then carries on from Node's rows, with Node's half of the counters).
 //
 // The same requests then run in a second process as Node does them behind the front door

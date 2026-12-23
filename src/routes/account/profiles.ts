@@ -1,4 +1,4 @@
-import { copiedFrom, hasPlaceholder, maskProfile, PLACEHOLDER_MESSAGE, unmaskConfig } from "@/config/providerSecrets";
+import { copiedFrom, maskProfile, restoreConfig } from "@/config/providerSecrets";
 import { ServerRoute } from "@hapi/hapi";
 import { logger } from "@/infra/logger";
 import { ConfigProfile } from "@/models/ConfigProfile";
@@ -10,9 +10,8 @@ import {
 } from "@/config/server";
 import { serverManager } from "@/serverManager";
 import { stalkerApi } from "@/providers/stalker";
-import { Channel } from "@/models/Channel";
-import { Genre } from "@/models/Genre";
-import { EpgCache } from "@/models/EpgCache";
+import { forgetProfileLists } from "@/config/profileLists";
+import { configStamp } from "@/infra/configStamp";
 import crypto from "crypto";
 import { socketService } from "@/services/SocketService";
 import { requireAdmin } from "@/auth/jwt";
@@ -85,8 +84,8 @@ export const profileRoutes: ServerRoute[] = [
         // placeholder: keep the password of the profile it came from.
         const stored = (await ConfigProfile.findAll({ order: [["isActive", "DESC"]] })).map((p) => ({ active: p.isActive, config: p.config }));
         const source = copiedFrom(payload.config, stored.map((p) => p.config)) ?? stored.find((p) => p.active)?.config;
-        const config = unmaskConfig(payload.config, source);
-        if (hasPlaceholder(config)) return h.response({ error: PLACEHOLDER_MESSAGE }).code(400);
+        const { config, why } = restoreConfig(payload.config, source);
+        if (why) return h.response({ error: why }).code(400);
 
         const profile = await saveProfileToDB({
           name: safeName,
@@ -135,8 +134,8 @@ export const profileRoutes: ServerRoute[] = [
         if (payload.description !== undefined)
           profile.description = payload.description;
         if (payload.config !== undefined) {
-          const config = unmaskConfig(payload.config, profile.config);
-          if (hasPlaceholder(config)) return h.response({ error: PLACEHOLDER_MESSAGE }).code(400);
+          const { config, why } = restoreConfig(payload.config, profile.config);
+          if (why) return h.response({ error: why }).code(400);
           profile.config = config;
         }
         if (payload.isEnabled !== undefined)
@@ -153,12 +152,10 @@ export const profileRoutes: ServerRoute[] = [
           stalkerApi.clearCache();
 
           // Clear database channels, genres and epgCache for this active profile
-          await Channel.destroy({ where: { profileId } });
-          await Genre.destroy({ where: { profileId } });
-          await EpgCache.destroy({ where: { profileId } });
+          await forgetProfileLists(profileId);
           logger.info(`Cleared cached database records for profile: ${profile.name}`);
 
-          const hash = crypto.createHash("md5").update(JSON.stringify(payload.config)).digest("hex");
+          const hash = configStamp(payload.config);
           socketService.broadcastConfigChange(hash);
         }
 
@@ -193,9 +190,7 @@ export const profileRoutes: ServerRoute[] = [
         }
 
         logger.info(`Deleting associated data for profile ${profileId}...`);
-        await Channel.destroy({ where: { profileId } });
-        await Genre.destroy({ where: { profileId } });
-        await EpgCache.destroy({ where: { profileId } });
+        await forgetProfileLists(profileId);
 
         await profile.destroy();
 
@@ -224,7 +219,7 @@ export const profileRoutes: ServerRoute[] = [
         // The catalog snapshot holds the active profile's categories.
         void import("@/content/catalog/store").then((m) => m.rebuildCatalogSoon("profile switch")).catch(() => undefined);
 
-        const hash = crypto.createHash("md5").update(JSON.stringify(profile.config)).digest("hex");
+        const hash = configStamp(profile.config);
         socketService.broadcastConfigChange(hash);
 
         return {

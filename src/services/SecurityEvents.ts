@@ -9,7 +9,7 @@
 // every request shares the proxy's address, so auto-bans are disabled in that case (they
 // would lock everyone out); events are still recorded.
 //
-// Behind the Rust front door (infra/frontDoor.ts) it owns all of this (rust/src/security.rs):
+// Behind the Rust front door (infra/frontDoor.ts) it owns all of this (rust/crates/net/src/security.rs):
 // events, failure counts and bans go to it over its control socket, its gate refuses banned
 // addresses, and it writes and purges the security_events rows. This module then only
 // forwards; Admin › Security still reads the rows from the database here.
@@ -32,7 +32,7 @@ export type SecurityKind =
   | "forbidden"              // non-admin tried an admin route / mutation
   | "refresh_invalid"        // unknown, expired or revoked refresh token
   | "refresh_reuse"          // a rotated-away refresh token was replayed (stolen token)
-  | "refresh_repeated"       // the token just rotated was asked for again and answered: two tabs (never counts toward a ban)
+  | "refresh_repeated"       // the token just rotated came again and got the same answer: detail says who got it first (never counts toward a ban)
   | "pairing_code_invalid"   // wrong TV pairing code
   | "stream_token_invalid"   // bad/expired stream token on a media route
   | "stream_token_wrong_network" // a valid stream link used from another network (not bannable)
@@ -44,7 +44,11 @@ export type SecurityKind =
   | "unknown_api_path"       // probing for routes that do not exist
   | "ip_banned"
   | "ip_unbanned"
-  | "setting_changed";       // an admin saved or reset a setting (never counts toward a ban)
+  | "setting_changed"        // an admin saved or reset a setting (never counts toward a ban)
+  | "account_changed"        // an admin made, changed or deleted an account (rust/crates/admin/src/admin_users.rs)
+  | "content_changed"        // an admin renamed, hid, moved or ordered titles or categories (rust/crates/admin/src/admin_content.rs)
+  | "stream_failure_changed" // an admin tested, showed or set aside a broken stream (rust/crates/admin/src/stream_failures.rs)
+  | "sessions_revoked";      // an admin signed somebody out everywhere (rust/crates/admin/src/admin_security.rs)
 
 export interface SecurityEventInput {
   kind: SecurityKind;
@@ -64,7 +68,7 @@ const FLUSH_MS = 2000;
 const MEMORY_RECENT = 500;
 
 /** Failures that count toward a ban (noise like throttling itself does not; nor does an unknown stream link: after a
- *  restart every link an app has kept is one). rust/src/security.rs has the same list. */
+ *  restart every link an app has kept is one). rust/crates/net/src/security.rs has the same list. */
 const BANNABLE: ReadonlySet<SecurityKind> = new Set([
   "login_failed", "login_disabled", "google_token_invalid", "token_invalid", "forbidden",
   "refresh_invalid", "refresh_reuse", "pairing_code_invalid",
@@ -193,7 +197,6 @@ export async function summary(hours = 24) {
 }
 
 export async function purgeOld(): Promise<number> {
-  if (behindFrontDoor) return 0; // the front door purges the rows it writes
   return SecurityEvent.destroy({ where: { createdAt: { [Op.lt]: new Date(Date.now() - RETENTION_DAYS * 86400 * 1000) } } });
 }
 

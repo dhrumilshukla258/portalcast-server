@@ -84,6 +84,24 @@ class ServerManager {
     this.again.unref?.();
   }
 
+  /**
+   * The front door changed the active profile itself and has taken its provider already (infra/profileCalls.ts): only
+   * this side is made anew, and nothing is said to it. `missing`: nobody can ask that provider now; the front door
+   * tries on and says so when it can. False: the profile could not be read.
+   */
+  async profileTaken(missing: boolean): Promise<boolean> {
+    if (this.again) clearTimeout(this.again);
+    this.again = null;
+    // An answer to what was said to it before counts no more.
+    this.told++;
+    forgetGuideWaits();
+    if (!(await loadActiveProfileFromDB())) return false;
+    this.initProvider();
+    this.missing = missing && isRustKind() ? "there is no client for the active profile (the front door's log says why)" : null;
+    providerIsMissing(this.missing !== null);
+    return true;
+  }
+
   /** The id range of the profile the provider was made for (config/profileSlots.ts). */
   providerSlot(): number {
     if (!this.provider) this.initProvider();

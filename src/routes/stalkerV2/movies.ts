@@ -2,6 +2,7 @@
 import { allPage, allCategoryOf, allItem } from "@/content/catalog/all";
 import { withArtUrls } from "@/content/library/art";
 import { withVersionLabels } from "@/content/versionLabel";
+import { isOwnFile } from "@/content/ownFile";
 import { localEpisodeFile } from "@/content/library/catalog";
 import { isLocalTitleId, isLocalFileId, localMovieCategory, localMoviesPage, localTitleFiles, localPlayLink, localFileAsTitle } from "@/content/library/catalog";
 import { LOCAL_CATEGORY } from "@/content/metaEnrichment";
@@ -41,6 +42,7 @@ import {
 import { mintDownloadToken, DownloadPayload } from "@/services/downloadTokens";
 import crypto from "crypto";
 import { getEpgCache, fetchAndCacheEpg } from "@/content/epg";
+import { refuseListWrite } from "@/content/listsFromRust";
 import { getPublicOrigin } from "@/infra/publicUrl";
 import { keptByFrontDoor } from "@/infra/titleCalls";
 import { channelLogoPath, proxiedLogoPath } from "@/providers/portalAssets";
@@ -66,6 +68,7 @@ export const movieRoutes: ServerRoute[] = [
     path: "/api/v2/refresh-movie-groups",
     handler: async (request, h) => {
       try {
+        refuseListWrite("movie categories"); // before the provider is asked
         const profileId = await getActiveProfileId();
         const groups = await serverManager.getProvider().getMoviesGroups();
         const allCats = (Array.isArray(groups.js) ? groups.js : []).filter(
@@ -594,9 +597,9 @@ export const movieRoutes: ServerRoute[] = [
           // Broken-stream identity (src/services/StreamFailures.ts). `id` here
           // is the FILE id; newer clients also send the LIST item id they
           // browse by (`itemId`) + `itemType`, which is what an auto-hide
-          // must key on. Older clients don't — fall back to the file id, and
-          // only allow auto-hide when that fallback is verifiably a real
-          // movie list id (vod_info_<id> is cached per list item by the warm).
+          // must key on. Older clients don't: then it is the file id, if that is
+          // a movie of the lists. Whoever sends it, a failure only counts toward hiding
+          // a film when the file is one of the film's (content/ownFile.ts).
           const { itemId: qItemId, itemType: qItemType } = request.query as { itemId?: string; itemType?: string };
           const itemType: "movie" | "episode" =
             qItemType === "movie" || qItemType === "episode" ? qItemType : isSeries ? "episode" : "movie";
@@ -604,6 +607,9 @@ export const movieRoutes: ServerRoute[] = [
           let hideable = !!qItemId;
           if (!qItemId && itemType === "movie" && id) {
             hideable = !!(await allItem("movie", String(id), await getActiveProfileId()).catch(() => null));
+          }
+          if (hideable && itemType === "movie") {
+            hideable = !isSeries && (await isOwnFile(await getActiveProfileId(), itemId, String(id), cmd).catch(() => false));
           }
           const tokenizedUrl = proxyUrlFor(rawUrl, userLabel, {
             kind: isSeries ? "series" : "movie",

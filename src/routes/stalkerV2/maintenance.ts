@@ -1,4 +1,5 @@
 ﻿import { ServerRoute } from "@hapi/hapi";
+import { TITLE_KEY_STARTS, askTitles, titlesByRust } from "@/content/titlesFromRust";
 import {
   writeJSON,
   readChannels,
@@ -29,6 +30,7 @@ import {
 import { mintDownloadToken, DownloadPayload } from "@/services/downloadTokens";
 import crypto from "crypto";
 import { getEpgCache, fetchAndCacheEpg } from "@/content/epg";
+import { askLists, LIST_KEY_LIKES, listsByRust } from "@/content/listsFromRust";
 import { getPublicOrigin } from "@/infra/publicUrl";
 import { channelLogoPath, proxiedLogoPath } from "@/providers/portalAssets";
 import { fetchMovieMeta, fetchTVMeta } from "@/content/tmdb";
@@ -273,9 +275,13 @@ export const maintenanceRoutes: ServerRoute[] = [
       try {
         const { prefix } = request.query as { prefix?: string };
         const { Op } = await import("sequelize");
-        const count = await XtreamCache.destroy({
-          where: prefix ? { key: { [Op.like]: `${prefix}%` } } : {},
-        });
+        const wanted = prefix ? [{ key: { [Op.like]: `${prefix}%` } }] : [];
+        // The front door deletes its lists itself, and the rest is deleted here.
+        const inRust: number = listsByRust() ? await askLists("clear", { prefix: prefix ?? "" }) : 0;
+        const ofTitles: number = titlesByRust() ? await askTitles("clear", { prefix: prefix ?? "" }) : 0;
+        const notTitles = titlesByRust() ? TITLE_KEY_STARTS.map((start) => ({ key: { [Op.notLike]: `${start}%` } })) : [];
+        const notLists = listsByRust() ? LIST_KEY_LIKES.map((like) => ({ key: { [Op.notLike]: like } })) : [];
+        const count = inRust + ofTitles + await XtreamCache.destroy({ where: { [Op.and]: [...wanted, ...notLists, ...notTitles] } });
         // Rows were deleted behind xtreamCache's back: drop its 30 s read cache and invalidate
         // views built from it (the in-memory "*" catalog), or they would keep serving them.
         clearXtreamMem();

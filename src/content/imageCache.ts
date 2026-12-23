@@ -29,7 +29,7 @@ const SIZES = new Set(["w45", "w92", "w154", "w185", "w300", "w342", "w500", "w7
 const FILE_RE = /^[A-Za-z0-9_-]{4,80}\.(jpg|jpeg|png|svg|webp)$/;
 const TMDB_RE = /^https?:\/\/image\.tmdb\.org\/t\/p\/([a-z0-9]+)\/([A-Za-z0-9_-]+\.[a-z]+)$/i;
 
-/** The nightly clean-up is done by the Rust front door (rust/src/cleanup.rs), unless RUST_LEAVE names `small`. */
+/** The nightly clean-up is done by the Rust front door (rust/crates/upkeep/src/cleanup.rs), unless RUST_LEAVE names `small`. */
 export const frontCleansUp = behindFrontDoor && !(process.env.RUST_LEAVE || "").split(",").some((a) => a.trim() === "small");
 
 export function imageCacheEnabled(): boolean {
@@ -59,10 +59,10 @@ export function storedSize(size: string): "w500" | "w1280" {
   return LARGE_SIZES.has(size) ? "w1280" : "w500";
 }
 const STORED_DIRS = new Set(["w500", "w1280"]);
-/** What a download that broke off adds to its image's name (saveInBackground, and rust/src/image_cache.rs). */
+/** What a download that broke off adds to its image's name (saveInBackground, and rust/crates/media/src/image_cache.rs). */
 const PART = String.raw`(?:\.[\d-]+\.[\d-]+\.part)?`;
 /** A name as TMDB gives them, 27 letters and digits, small and capital: not a photo's (IMG_2041.jpg), a
- *  UUID or a checksum. The nightly job touches no other file (rust/src/cleanup.rs is_tmdb_name). */
+ *  UUID or a checksum. The nightly job touches no other file (rust/crates/upkeep/src/cleanup.rs is_tmdb_name). */
 const TMDB_NAME = new RegExp(String.raw`^(?=[^.]*[a-z])(?=[^.]*[A-Z])[A-Za-z0-9]{20,40}\.(?:jpg|jpeg|png|svg|webp)${PART}$`);
 /** The SHA-1 of a portal image's address. */
 const RELAY_NAME = new RegExp(`^[0-9a-f]{40}${PART}$`);

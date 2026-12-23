@@ -1,4 +1,4 @@
-// How the Rust front door tells this server what it wrote for a viewer (rust/src/home_version.rs):
+// How the Rust front door tells this server what it wrote for a viewer (rust/crates/net/src/home_version.rs):
 //
 //   POST /__front/viewer-changed
 //   {generation, watched, hidden, own: {"userId:profileId": n}, preferences: [userId]}
@@ -13,6 +13,8 @@
 // header does not tell a call from a client's request. A call also carries this start's token in
 // x-portalcast-call, which no client knows; without it the path is not found.
 
+import { noteVersion } from "@/content/titlesFromRust";
+import { withoutNotes } from "@/infra/answerVersion";
 import { sportsWanted } from "@/infra/sportsOnline";
 import { homeWanted } from "@/infra/homeOnline";
 import { trendingSent } from "@/content/homeThemes";
@@ -26,9 +28,12 @@ import { mediaInfoWrittenByFront } from "@/content/mediaInfo";
 import { forgetSubtitleKeys } from "@/content/subtitleKeys";
 import { forgetOpenSubtitlesSession } from "@/content/opensubtitles";
 import { sendAnswerStampNow } from "@/infra/answerStamp";
+import { overridesWrittenByFront } from "@/content/overrides";
+import { fetchDueGuides } from "@/content/epg";
+import { clearDiscoverCache } from "@/services/discoverCache";
 import { User } from "@/models/User";
 import { socketService } from "@/services/SocketService";
-import { loadSettings, settingDef } from "@/config/settings";
+import { loadSettings, secretSentTo, settingDef } from "@/config/settings";
 
 const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
 
@@ -45,7 +50,7 @@ export function registerViewerSync(server: Server): void {
       return { ok: true };
     },
   });
-  // The first set-up, answered by the front door (rust/src/accounts_write.rs), saved a setting.
+  // The first set-up, answered by the front door (rust/crates/accounts/src/accounts_write.rs), saved a setting.
   server.route({
     method: "POST",
     path: "/__front/setting-saved",
@@ -55,7 +60,38 @@ export function registerViewerSync(server: Server): void {
       }
       const key = (request.payload as any)?.key;
       if (typeof key !== "string" || !settingDef(key)) return h.response({ error: "Unknown setting" }).code(400);
+      // First the secret a new address emptied: never the new address with the old secret.
+      const secret = secretSentTo(key);
+      if (secret) await loadSettings(secret);
       await loadSettings(key);
+      return { ok: true };
+    },
+  });
+  // The front door hid a broken film or showed one again (rust/crates/admin/src/failure_rows.rs); answered once the lists' versions moved.
+  server.route({
+    method: "POST",
+    path: "/__front/overrides-changed",
+    handler: async (request, h) => {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      overridesWrittenByFront();
+      withoutNotes(clearDiscoverCache);
+      // The version moved with the write; it is known here before the stamp goes.
+      await noteVersion("override");
+      await sendAnswerStampNow();
+      return { ok: true };
+    },
+  });
+  // An admin chose which guide a channel shows (rust/crates/admin/src/admin_content.rs): one that is seen again may have run out.
+  server.route({
+    method: "POST",
+    path: "/__front/guide-chosen",
+    handler: async (request, h) => {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      void fetchDueGuides();
       return { ok: true };
     },
   });

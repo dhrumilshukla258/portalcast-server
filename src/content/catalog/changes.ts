@@ -34,7 +34,8 @@ const SOURCES: Source[] = [
   { table: "content_themes", tbl: "tags", key: (r) => `${r}.contentId` },
   { table: "people", tbl: "person", key: (r) => `CAST(${r}.id AS TEXT)` },
   { table: "title_people", tbl: "credits", key: (r) => `${r}.titleKey` },
-  { table: "content_overrides", tbl: "override", key: (r) => `${r}.item_key` },
+  // Which guide a channel shows (content/guideChoice.ts) is in no catalog answer.
+  { table: "content_overrides", tbl: "override", key: (r) => `${r}.item_key`, when: (r) => `${r}.item_key NOT GLOB 'guide_*'` },
   { table: "genre_overrides", tbl: "genre_override", key: (r) => `${r}.genre_key` },
   { table: "genres", tbl: "genres", key: (r) => `${r}.id` },
   // Only the category lists, not every cached portal answer.

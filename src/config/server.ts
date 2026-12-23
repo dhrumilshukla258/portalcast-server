@@ -62,10 +62,10 @@ const ConfigDefault: Config = {
   password: "password",
 };
 
-/** What a profile leaves out has these values (rust/src/provider_profile.rs Defaults), but for the MAC. */
+/** What a profile leaves out has these values (rust/crates/provider/src/provider_profile.rs Defaults), but for the MAC. */
 export function providerDefaults() {
-  const { hostname, port, https, contextPath, stbType, username, password } = ConfigDefault;
-  return { hostname, port, https, contextPath, stbType, username, password };
+  const { hostname, port, https, contextPath, stbType, username, password, groups, playCensored } = ConfigDefault;
+  return { hostname, port, https, contextPath, stbType, username, password, groups, playCensored };
 }
 
 const AppConfigDefault: AppConfig = {
@@ -159,7 +159,8 @@ function useConfig(config: Partial<Config>) {
   Object.assign(initialConfig, ConfigDefault, config);
 }
 
-export async function loadActiveProfileFromDB() {
+/** Whether the database could be read. */
+export async function loadActiveProfileFromDB(): Promise<boolean> {
   try {
     const activeProfile = await ConfigProfile.findOne({
       where: { isActive: true },
@@ -181,8 +182,10 @@ export async function loadActiveProfileFromDB() {
       useConfig({});
       setActiveSlot(0);
     }
+    return true;
   } catch (err) {
     logger.error({ err }, "Error loading active profile from DB");
+    return false;
   }
 }
 
