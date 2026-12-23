@@ -9,8 +9,8 @@
 
 use crate::catalog_page::{ImageCtx, cached_tmdb_url, json_str, raw_str};
 use crate::js_json::JsObject;
+use portalcast_base::art_marker::PREFIX;
 
-const PREFIX: &str = "local-art:";
 /// art.ts withArtUrls: the fields of a list item that hold a picture.
 const FIELDS: [&str; 5] = [
     "screenshot_uri",
@@ -26,9 +26,7 @@ pub fn is_marker(url: &str) -> bool {
 }
 
 /// art.ts artMarker.
-pub fn marker(id: &str, kind: &str, version: i64) -> String {
-    format!("{PREFIX}{id}:{kind}:{version}")
-}
+pub use portalcast_base::art_marker::marker;
 
 /// art.ts artUrl of a marker.
 pub fn art_url(marker: &str, ctx: &ImageCtx) -> String {

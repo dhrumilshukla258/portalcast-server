@@ -1,11 +1,13 @@
 //! What every part of the server stands on: no routes, no requests to others.
 
 pub mod access_log;
+pub mod art_marker;
 pub mod backup;
 pub mod body;
 pub mod catalog_build_json;
 pub mod channel_order;
 pub mod client_ip;
+pub mod clock_trust;
 pub mod crypto;
 pub mod db;
 pub mod disk;

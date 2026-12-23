@@ -34,8 +34,8 @@
 //! - An item that is named twice counts once.
 
 use crate::api::object;
-use crate::catalog_page::Kind;
 use crate::jellyfin_relay::{ROOT, Server as Address, is_id};
+use crate::kind::Kind;
 use crate::library_nfo::{Actor, Nfo, is_imdb_id};
 use crate::library_probe::resolution_label;
 use crate::library_scan::{
@@ -1264,7 +1264,7 @@ pub async fn ensure_libraries<M: Matcher, S: Server>(
     let remote = match remote {
         Ok(remote) => remote,
         Err(why) => {
-            crate::front::log(json!({ "event": "jellyfin_libraries_unread", "error": why }));
+            crate::log(json!({ "event": "jellyfin_libraries_unread", "error": why }));
             let note = format!("Jellyfin: not reachable ({why}); nothing changed");
             return Ok(Some(note));
         }
@@ -1291,7 +1291,7 @@ pub async fn sync<M: Matcher, S: Server>(
 ) -> Synced {
     let mut seen = Synced::default();
     if let Err(why) = sync_into(x, library, sum, &mut seen).await {
-        crate::front::log(
+        crate::log(
             json!({ "event": "jellyfin_library_unread", "library": library.id, "error": why }),
         );
         sum.skipped.push(format!("Jellyfin ({why})"));
@@ -1329,7 +1329,7 @@ async fn sync_into<M: Matcher, S: Server>(
     is_named(x.server, id).await?;
     let content = Content::read(x.server, id, library.kind).await?;
     let known = x.scan.with_db(|c| Known::read(c, library)).await?;
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "jellyfin_library_read", "library": library.id, "titles": content.titles.len(),
         "episodes": content.episodes.len(), "is_whole": content.is_whole,
     }));
@@ -1347,7 +1347,7 @@ async fn sync_into<M: Matcher, S: Server>(
     if !content.is_whole {
         static TOLD: LazyLock<Mutex<HashMap<i64, u64>>> = LazyLock::new(Mutex::default);
         if is_news(&TOLD, library.id, x.scan.matcher.now_ms()) {
-            crate::front::log(json!({
+            crate::log(json!({
                 "event": "jellyfin_list_short", "library": library.id, "came_and_counted": content.short,
                 "effect": "nothing of this library is marked missing until its list is whole",
             }));
@@ -1395,7 +1395,7 @@ async fn sync_into<M: Matcher, S: Server>(
         };
         if let Err(why) = done {
             sum.failed += 1;
-            crate::front::log(
+            crate::log(
                 json!({ "event": "library_title_failed", "library": library.id, "error": why }),
             );
         }
@@ -1433,7 +1433,6 @@ impl<M: Matcher, S: Server> Jellyfin for JfCtx<'_, M, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog_route::tests::fill;
     use crate::enrich_run::Run;
     use crate::enrich_sources::{Got, Take, Web};
     use crate::library_probe::{Failed, Probe};
@@ -1441,10 +1440,10 @@ mod tests {
     use crate::list_source::Pace;
     use crate::title_clean::Rules;
     use crate::tmdb_http::{Said, stand_in_with};
+    use portalcast_base::testing::fill;
     use rusqlite::types::ValueRef;
     use serde_json::Map;
     use std::collections::{BTreeMap, VecDeque};
-    use std::path::Path;
     use std::sync::atomic::{AtomicU64, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -1463,8 +1462,7 @@ mod tests {
 
     fn recorded() -> &'static Value {
         static ALL: LazyLock<Value> = LazyLock::new(|| {
-            let file = "rust/tests/cases/jellyfin-sync.json";
-            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+            let file = portalcast_base::testing::cases().join("jellyfin-sync.json");
             serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
         });
         &ALL

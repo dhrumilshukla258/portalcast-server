@@ -220,6 +220,7 @@ pub mod tests {
         c
     }
 
+    #[cfg(test)]
     fn ids(list: &[&str]) -> Vec<String> {
         list.iter().map(|id| id.to_string()).collect()
     }
