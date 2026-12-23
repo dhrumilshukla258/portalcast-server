@@ -143,7 +143,7 @@ const init = async () => {
     registerJob({ name: "backup", label: "Back up the database", dailyAtHour: 4, run: backupDatabase });
     registerJob({ name: "integrity", label: "Check stored data for repeats", dailyAtHour: 5, run: runIntegrityCheck });
   }
-  // The titles' jobs are the front door's when it keeps them (rust/src/jobs.rs TITLE_JOBS).
+  // The titles' jobs are the front door's when it keeps them (rust/crates/upkeep/src/jobs.rs TITLE_JOBS).
   const titlesHere = !titlesByRust();
   if (titlesHere) registerJob({ name: "library-scan", label: "Scan local libraries", dailyAtHour: 3, run: () => scanLibraries() });
   if (nightlyHere) {
@@ -163,7 +163,7 @@ const init = async () => {
   // IMDb matching (setting imdbMatching, off by default; content/imdbIndex.ts): the files are
   // downloaded and indexed weekly, and at once when the setting is turned on (or the index is
   // missing at start-up); titles TMDB never matched are tried against it a few hundred at a time.
-  // With the front door building it (rust/crates/titles/src/imdb_build.rs, job in rust/src/jobs.rs) Node registers neither the job nor its triggers.
+  // With the front door building it (rust/crates/titles/src/imdb_build.rs, job in rust/crates/upkeep/src/jobs.rs) Node registers neither the job nor its triggers.
   if (!imdbFromRust) registerJob({
     name: "imdb-titles", label: "Download IMDb titles and build the match index (when IMDb matching is on)", everyMs: 7 * 24 * 60 * 60 * 1000, lastMade: imdbIndexMadeAt,
     run: async () => {

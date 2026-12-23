@@ -28,8 +28,8 @@ dependencies; this split was checked against them, and what points the wrong way
 | `library` | 5,553 | library_scan, library_probe, jellyfin_sync | titles, media, net, base |
 | `media` | 19,286 | image_*, local_files, local_images, jellyfin_relay, media_probe, subtitle*, live, live_portal, live_channel, live_segments | net |
 | `play` | 3,783 | title_open, play_link, downloads | catalog, media, provider, net, base |
-| `upkeep` | 3,671 | catalog_keeper, catalog_triggers, cleanup, poster_prefill, storage_steps | catalog, titles, net, base |
-| `portalcast` (the program, `rust/src`) | 35,600 | front, control, jobs, small_routes, admin_*, start_up, stream_failures, title_side, channel_logos, custom_art, what joins two crates | all |
+| `upkeep` | 5,002 | catalog_keeper, catalog_triggers, cleanup, poster_prefill, storage_steps, jobs | catalog, titles, media, net, base |
+| `portalcast` (the program, `rust/src`) | 35,600 | front, control, small_routes, admin_*, start_up, stream_failures, title_side, channel_logos, custom_art, what joins two crates | all |
 
 `accounts`, `titles`, `provider` and `media` do not know each other; `library` (over titles and media) and `lists` (over provider) sit beside them. What joins two of them stays in the program (`title_side`, `channel_logos`, Admin). `catalog` was the largest part; it is now three crates: `discover` and `tv` use `catalog`, not each other.
 

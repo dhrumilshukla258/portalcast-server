@@ -507,7 +507,7 @@ impl Jobs {
         let zone = match Zone::system() {
             Ok(zone) => zone,
             Err(why) => {
-                crate::front::log(json!({ "event": "jobs_left_to_node", "why": why }));
+                crate::log::log(json!({ "event": "jobs_left_to_node", "why": why }));
                 return None;
             }
         };
@@ -588,7 +588,7 @@ impl Jobs {
         let done =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.job(name, by_hand)));
         let result = done.unwrap_or_else(|_| Err("the job broke off".into()));
-        crate::front::log(match &result {
+        crate::log::log(match &result {
             Ok(summary) => json!({ "event": "job", "name": name, "summary": summary }),
             Err(error) => json!({ "event": "job_failed", "name": name, "error": error }),
         });
@@ -1124,8 +1124,7 @@ mod tests {
 
     #[test]
     fn the_list_equals_nodes() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/jobs.json");
+        let path = portalcast_base::testing::cases().join("jobs.json");
         let recorded: Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         // The names, labels and hours are server.ts's own.

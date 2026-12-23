@@ -805,6 +805,7 @@ version = "0.1.0"
 dependencies = [
  "portalcast-base",
  "portalcast-catalog",
+ "portalcast-media",
  "portalcast-net",
  "portalcast-titles",
  "rusqlite",

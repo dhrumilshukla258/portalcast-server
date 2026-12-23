@@ -18,7 +18,6 @@ mod control;
 mod custom_art;
 mod failure_rows;
 mod front;
-mod jobs;
 mod launch;
 mod multipart;
 mod portal_figures;
@@ -65,7 +64,7 @@ use portalcast_titles::{
     match_rules, people_jobs, title_store,
 };
 use portalcast_tv::{channel_list, guide, sports, sports_fetch, sports_leagues, sports_skip};
-use portalcast_upkeep::{catalog_keeper, cleanup, poster_prefill, storage_steps};
+use portalcast_upkeep::{catalog_keeper, cleanup, jobs, poster_prefill, storage_steps};
 
 fn main() -> std::process::ExitCode {
     // Node starts this program again for one catalog build (catalog/buildProcess.ts).

@@ -1,4 +1,4 @@
-// Node's side of the jobs the Rust front door runs (rust/src/jobs.rs): backup, integrity counts, image
+// Node's side of the jobs the Rust front door runs (rust/crates/upkeep/src/jobs.rs): backup, integrity counts, image
 // clean-up, poster pre-fill, page-answer clean-up. Rust keeps their schedule and the one queue; Node's
 // own jobs (services/jobs.ts) wait for their turn in it, so no two jobs of the two programs run at once.
 // Without the front door, or with RUST_LEAVE=jobs, none of this does anything and Node runs every job. The

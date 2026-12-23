@@ -13,7 +13,7 @@ Related: [[skill-admin-dashboard]], [[skill-auth-system]], [[skill-database]], [
 | `src/config/providerSecrets.ts` | Encryption and masking of IPTV provider credentials |
 | `src/infra/serverSecret.ts` | The server secret: `JWT_SECRET`, else a generated `secret.key` |
 | `src/infra/paths.ts` | The data folder: database, key file, uploads, backups |
-| `src/services/jobs.ts` | The background job runner; the nightly jobs run in Rust behind the front door (`rust/src/jobs.rs`, Node's side `src/services/jobsRust.ts`) |
+| `src/services/jobs.ts` | The background job runner; the nightly jobs run in Rust behind the front door (`rust/crates/upkeep/src/jobs.rs`, Node's side `src/services/jobsRust.ts`) |
 | `src/services/backup.ts` | The database backup where Node runs the nightly jobs; the copy is made and checked by `rust/crates/base/src/backup.rs` |
 | `rust/crates/base/src/settings.rs` | The settings Rust reads |
 
@@ -68,7 +68,7 @@ The IPTV profile's password, user name, MAC, device ids and serial are stored as
 
 `registerJob({ name, label, dailyAtHour | everyMs, run })`, then `startJobs()` after the server is listening.
 
-- Jobs run one at a time, Rust's and Node's together: one queue, held by Rust (`rust/src/jobs.rs` says how a turn is taken and given back).
+- Jobs run one at a time, Rust's and Node's together: one queue, held by Rust (`rust/crates/upkeep/src/jobs.rs` says how a turn is taken and given back).
 - Rust runs backup, integrity check, image folder, poster pre-fill and page answers, at the server's local hour (`TZ`). Without the front door, with `RUST_LEAVE=jobs`, when the saved settings cannot be read at the start, or with a time zone Rust cannot read, Node runs them (`registerJob` in `server.ts`).
 - Only Node reads a `.env` file. Where such a file alone sets `TZ` (jobs and online lists) or the TMDB key, the chart country or an outbound proxy (online lists), that area stays with Node (`rust/crates/base/src/env_file.rs`; log lines `jobs_left_to_node`, `online_left_to_node`).
 - When a job is due is counted from the clock as it is now: one that was ahead at the start puts nothing off. A job with a period and `lastMade` (the IMDb index) counts from what was last made, not from the start; overdue, it waits 10 minutes after the start.
