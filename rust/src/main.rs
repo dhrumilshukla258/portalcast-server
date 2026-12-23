@@ -33,9 +33,6 @@ mod custom_art;
 mod discover_index;
 mod discover_route;
 mod downloads;
-mod enrich_fixups;
-mod enrich_run;
-mod enrich_sources;
 mod episode_info;
 mod failure_rows;
 mod front;
@@ -53,16 +50,12 @@ mod list_catchup;
 mod list_day;
 mod list_routes;
 mod list_side;
-mod list_source;
-mod list_store;
 mod list_warm;
 mod local_art;
 mod local_titles;
-mod match_fix;
 mod multipart;
 mod online_lists;
 mod override_store;
-mod people_jobs;
 mod people_search;
 mod person;
 mod play_link;
@@ -73,9 +66,9 @@ mod profile_secrets;
 mod progress;
 mod provider_brake;
 mod provider_counts;
-mod provider_door;
 mod provider_downloads;
 mod provider_http;
+mod provider_lists;
 mod provider_m3u;
 mod provider_m3u_parse;
 mod provider_pace;
@@ -100,7 +93,6 @@ mod stream_failures;
 mod title_details;
 mod title_open;
 mod title_side;
-mod title_store;
 mod title_words;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
@@ -119,11 +111,12 @@ use portalcast_media::{
     local_images, media_probe, subtitle_accounts, subtitle_choices, subtitle_search, subtitles,
 };
 use portalcast_net::{
-    api, hapi_bytes, home_version, http_out, route_gate, security, stream_events, stream_relay,
-    stream_tokens, tmdb_http, upstream, viewer, watching,
+    api, hapi_bytes, home_version, http_out, list_source, list_store, provider_door, route_gate,
+    security, stream_events, stream_relay, stream_tokens, tmdb_http, upstream, viewer, watching,
 };
 use portalcast_titles::{
-    catalog_build, imdb_build, imdb_match, library_names, library_nfo, match_rules, title_people,
+    catalog_build, enrich_fixups, enrich_run, enrich_sources, imdb_build, imdb_match,
+    library_names, library_nfo, match_fix, match_rules, people_jobs, title_people, title_store,
     tmdb_meta,
 };
 

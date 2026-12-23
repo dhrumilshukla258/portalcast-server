@@ -88,7 +88,7 @@ pub struct Held {
     pub stale: bool,
 }
 
-pub(crate) fn pack(raw: &str) -> Vec<u8> {
+pub fn pack(raw: &str) -> Vec<u8> {
     let mut z = ZlibEncoder::new(Vec::new(), Compression::new(6));
     // Writing to a Vec cannot fail.
     let _ = z.write_all(raw.as_bytes());
@@ -102,7 +102,7 @@ fn unpack(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// `raw.length >= COMPRESS_MIN`: JavaScript counts UTF-16 units.
-pub(crate) fn is_packed(raw: &str) -> bool {
+pub fn is_packed(raw: &str) -> bool {
     raw.encode_utf16().nth(COMPRESS_MIN - 1).is_some()
 }
 
@@ -603,14 +603,14 @@ mod tests {
     use serde_json::json;
 
     fn recorded() -> Value {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let text = std::fs::read_to_string(dir.join("list-store.json")).unwrap();
         serde_json::from_str(&text).unwrap()
     }
 
     fn database(recording: &Value) -> Connection {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         conn.execute_batch(recording["changesTable"].as_str().unwrap())
             .unwrap();

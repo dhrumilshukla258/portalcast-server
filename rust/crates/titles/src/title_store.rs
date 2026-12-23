@@ -29,8 +29,8 @@
 //! - `hide` notes the title for its viewers and removes it in one transaction; `merge` and `unmerge`
 //!   write the list of merges, the groups and which copy is shown in one, and rank only those groups.
 
-use crate::catalog_page::Kind;
 use crate::js_json::{JsObject, restringify};
+use crate::kind::Kind;
 use crate::match_rules::{
     KeyInput, display_name_of, group_key, len16, natural_group_key, resolve_merges, truthy,
 };
@@ -1437,8 +1437,8 @@ pub fn unmerge(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog_route::tests::fill;
     use crate::tmdb_meta::Person;
+    use portalcast_base::testing::fill;
     use rusqlite::types::ValueRef;
     use serde_json::{Map, json};
     use std::collections::BTreeMap;
@@ -1761,7 +1761,11 @@ mod tests {
     }
 
     fn recorded() -> Value {
-        serde_json::from_str(include_str!("../tests/cases/title-store.json")).unwrap()
+        serde_json::from_str(
+            &std::fs::read_to_string(portalcast_base::testing::cases().join("title-store.json"))
+                .unwrap(),
+        )
+        .unwrap()
     }
 
     /// Takes the recorded steps and compares after each that has rows; how many were compared.

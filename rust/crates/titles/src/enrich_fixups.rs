@@ -29,13 +29,13 @@
 //!   fix while a title is in no list. Node takes that title's poster and description.
 //! - Only what differs is written.
 
-use crate::catalog_page::Kind;
 use crate::enrich_run::{
     LOCAL_CATEGORY, Match, Run, THROTTLE_MS, Trouble, by_id, by_name, get_config, kept_key,
     set_config,
 };
 use crate::enrich_sources::Web;
 use crate::js_json::{JsObject, restringify};
+use crate::kind::Kind;
 use crate::list_store;
 use crate::match_fix::{
     By, FREE, Own, Pass, Portal, ROW, Row, answers, items_anywhere, own_of, patiently,
@@ -147,7 +147,7 @@ pub async fn fixups<W: Web>(x: &Run<'_, W>, secret: &Secret) -> Result<Fixups, T
         if known.iter().any(|n| n == name) {
             continue;
         }
-        crate::front::log(json!({ "event": "fixup_step", "step": name }));
+        crate::log(json!({ "event": "fixup_step", "step": name }));
         let ended = match take(x, secret, name, &mut told).await {
             Ok(true) => {
                 let now = x.web.now_ms();
@@ -162,7 +162,7 @@ pub async fn fixups<W: Web>(x: &Run<'_, W>, secret: &Secret) -> Result<Fixups, T
             continue;
         }
         told.unfinished.push(name);
-        crate::front::log(json!({
+        crate::log(json!({
             "event": "fixup_step_not_finished", "step": name, "error": ended.err().map(|e| e.to_string())
         }));
     }
@@ -361,7 +361,7 @@ async fn regroup_all<W: Web>(x: &Run<'_, W>, also: Option<&str>) -> Result<usize
     })
     .await?;
     show_the_best(x).await?;
-    crate::front::log(json!({ "event": "titles_regrouped", "changed": changed }));
+    crate::log(json!({ "event": "titles_regrouped", "changed": changed }));
     Ok(changed)
 }
 
@@ -574,7 +574,7 @@ async fn season_parts<W: Web>(x: &Run<'_, W>) -> Result<bool, Trouble> {
     if moved > 0 {
         show_the_best(x).await?;
     }
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "season_parts_matched", "of": moves.len(), "matched": moved
     }));
     Ok(pass.is_finished(x).await)
@@ -654,7 +654,7 @@ async fn one_word_names<W: Web>(x: &Run<'_, W>) -> Result<bool, Trouble> {
             Err(trouble) => pass.note(&row.id, &trouble),
         }
     }
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "one_word_names_matched", "of": titles.len(), "moved": moved, "cleared": cleared
     }));
     Ok(pass.is_finished(x).await)
@@ -788,7 +788,7 @@ async fn fill_credits<W: Web>(x: &Run<'_, W>) -> Result<usize, Trouble> {
         let now = sequelize_date(x.web.now_ms());
         written += patiently(x, || x.with_db(|c| write_credits(c, &ready, &now))).await?;
     }
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "credits_filled", "of": titles.len(), "filled": written
     }));
     Ok(written)
@@ -937,7 +937,7 @@ async fn fill_by_id<W: Web>(
         }
         x.web.wait(BY_ID_PAUSE_MS).await;
     }
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "titles_filled", "run": name, "of": titles.len(), "filled": filled, "odd": pass.odd, "failed": pass.failed
     }));
     Ok(pass.is_finished(x).await)
@@ -1049,7 +1049,7 @@ async fn fix_years<W: Web>(x: &Run<'_, W>) -> Result<bool, Trouble> {
             Err(trouble) => pass.note(&row.id, &trouble),
         }
     }
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "year_mismatches_fixed", "of": suspects.len(), "matched": rematched, "cleared": cleared, "unlisted": unlisted, "odd": pass.odd
     }));
     Ok(unlisted == 0 && pass.is_finished(x).await)
@@ -1110,7 +1110,7 @@ async fn retry_unmatched<W: Web>(x: &Run<'_, W>) -> Result<bool, Trouble> {
             Err(trouble) => pass.note(&row.id, &trouble),
         }
     }
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "unmatched_retried", "of": titles.len(), "tried": tried, "matched": matched, "odd": pass.odd
     }));
     Ok(pass.is_finished(x).await)
@@ -1182,7 +1182,7 @@ async fn reclean_channels<W: Web>(x: &Run<'_, W>) -> Result<bool, Trouble> {
             Err(trouble) => pass.note(&row.id, &trouble),
         }
     }
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "channel_names_recleaned", "titles": renamed.len(), "matched": matched, "odd": pass.odd
     }));
     Ok(pass.is_finished(x).await)
@@ -1221,118 +1221,25 @@ fn write_names(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::catalog_route::tests::fill;
     use crate::enrich_run::NO_ANSWER_LIMIT;
-    use crate::enrich_sources::{Got, Take};
     use crate::imdb_match::ImdbIndex;
-    use crate::list_source::Pace;
     use crate::match_fix::{fix_match, imdb_unmatched, imdb_verify};
     use crate::match_rules::search_path;
-    use crate::tmdb_http::Said;
+    use portalcast_base::testing::fill;
     use rusqlite::types::ValueRef;
     use serde_json::Map;
-    use std::collections::{BTreeMap, VecDeque};
+    use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{Mutex, MutexGuard};
 
-    pub(crate) const NOW: u64 = 1_798_000_000_000;
-
-    fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-        mutex.lock().unwrap()
-    }
-
-    // ── what is outside ────────────────────────────────────────────────────────
-
-    /// TMDB of a test: what was recorded for a question, else `other`; with neither it is a question Node
-    /// did not ask.
-    pub(crate) struct Stand {
-        now: AtomicU64,
-        begun: u64,
-        answers: Mutex<HashMap<String, VecDeque<Value>>>,
-        other: Option<Value>,
-        asked: Mutex<Vec<(u64, String)>>,
-    }
-
-    pub(crate) fn away() -> Value {
-        json!({ "away": true })
-    }
-
-    /// The question for a film by its id (enrich_run.rs `by_id`), and for a title by its name.
-    pub(crate) fn film(id: i64) -> String {
-        format!(
-            "/movie/{id}?append_to_response=credits,videos,keywords,images,external_ids,release_dates&include_image_language=null,en"
-        )
-    }
+    pub(crate) use crate::testing::{BEFORE, NOW, Stand, away, database, film, held, run, title};
 
     pub(crate) fn search(kind: &str, name: &str) -> String {
         search_path(kind == "movie", name, None)
     }
 
-    impl Stand {
-        pub fn new(now: u64, asks: &[Value], other: Option<Value>) -> Stand {
-            let mut answers: HashMap<String, VecDeque<Value>> = HashMap::new();
-            for a in asks {
-                let question = a["ask"].as_str().unwrap().to_string();
-                answers.entry(question).or_default().push_back(a.clone());
-            }
-            Stand {
-                now: now.into(),
-                begun: now,
-                answers: answers.into(),
-                other,
-                asked: Mutex::default(),
-            }
-        }
-
-        pub fn asked(&self) -> Vec<String> {
-            let asked = held(&self.asked);
-            asked.iter().map(|(_, question)| question.clone()).collect()
-        }
-    }
-
-    impl Pace for Stand {
-        fn now_ms(&self) -> u64 {
-            self.now.load(Ordering::SeqCst)
-        }
-
-        async fn wait(&self, ms: u64) {
-            self.now.fetch_add(ms, Ordering::SeqCst);
-        }
-    }
-
-    impl Web for Stand {
-        async fn tmdb(&self, path: &str) -> Said {
-            let at = self.now_ms() - self.begun;
-            held(&self.asked).push((at, path.to_string()));
-            let recorded = held(&self.answers)
-                .get_mut(path)
-                .and_then(VecDeque::pop_front);
-            let answer = recorded.or_else(|| self.other.clone());
-            let answer = answer.unwrap_or_else(|| panic!("Node did not ask {path}"));
-            match answer.get("json") {
-                Some(json) => Said::Json(json.clone()),
-                None if answer["status"] == 404 => Said::Missing,
-                None => Said::NoAnswer,
-            }
-        }
-
-        fn omdb_keys(&self) -> usize {
-            0
-        }
-
-        async fn omdb(&self, _: usize, _: &str) -> Got {
-            unreachable!("no repair asks OMDb")
-        }
-
-        async fn tvmaze(&self, _: &str) -> Got {
-            unreachable!("no repair asks TVmaze")
-        }
-
-        async fn ratings_file(&self, _: Take<'_>) -> Result<(), String> {
-            unreachable!("no repair reads the ratings file")
-        }
-    }
+    // ── what is outside ────────────────────────────────────────────────────────
 
     /// An index of recorded statements in a file of its own, gone at the end.
     pub(crate) struct Index(PathBuf);
@@ -1379,43 +1286,6 @@ pub(crate) mod tests {
         ("user_progress", "userId, mediaId"),
         ("xtream_cache", "key"),
     ];
-
-    pub(crate) fn database(tables: &Value) -> Mutex<Connection> {
-        let conn = Connection::open_in_memory().unwrap();
-        assert!(crate::schema::prepare(&conn).failures.is_empty());
-        fill(&conn, tables);
-        conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
-        Mutex::new(conn)
-    }
-
-    const BEFORE: &str = "2026-12-01 08:00:00.000 +00:00";
-
-    pub(crate) fn title(id: &str, more: Value) -> Value {
-        let kind = id.split('_').next().unwrap();
-        let mut row = json!({
-            "id": id, "type": kind, "name": id, "year": "2019", "source": "none", "groupKey": format!("g:{id}"),
-            "trimmedName": id, "portalCategoryId": "1", "isRepresentative": 1,
-            "enrichedAt": BEFORE, "createdAt": BEFORE, "updatedAt": BEFORE,
-        });
-        let more = more.as_object().unwrap().clone();
-        row.as_object_mut().unwrap().extend(more);
-        row
-    }
-
-    pub(crate) fn run<'a>(
-        web: &'a Stand,
-        db: &'a Mutex<Connection>,
-        rules: &'a Rules,
-    ) -> Run<'a, Stand> {
-        Run {
-            web,
-            db,
-            rules,
-            imdb: None,
-            is_tvmaze_on: false,
-            omdb_a_key: 0,
-        }
-    }
 
     fn rows_in(conn: &Connection, table: &str, order: &str) -> Vec<Fields> {
         let mut read = conn
@@ -1552,8 +1422,10 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn repairs_ask_and_store_what_node_does() {
-        let data = include_str!("../tests/cases/enrich-fixups.json");
-        let data: Value = serde_json::from_str(data).unwrap();
+        let data =
+            std::fs::read_to_string(portalcast_base::testing::cases().join("enrich-fixups.json"))
+                .unwrap();
+        let data: Value = serde_json::from_str(&data).unwrap();
         let secret = Secret::from_value(data["sealedWith"].as_str().unwrap());
         let rules = Rules::new(None);
         let (mut steps, mut questions) = (0, 0);

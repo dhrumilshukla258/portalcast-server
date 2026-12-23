@@ -1192,10 +1192,10 @@ fn candidate(id: i64, title: &Json) -> String {
 mod tests {
     use super::*;
     use crate::custom_art::tests::{Folder, PNG};
-    use crate::enrich_fixups::tests::{Stand, away, database, film, title};
     use crate::multipart::tests::whole;
     use crate::tmdb_http::component;
     use bytes::Bytes;
+    use portalcast_titles::testing::{Stand, away, database, film, title};
     use rusqlite::types::ValueRef;
     use std::collections::BTreeMap;
     use std::fs;

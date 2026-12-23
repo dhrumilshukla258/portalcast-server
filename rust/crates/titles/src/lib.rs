@@ -3,21 +3,29 @@
 
 pub mod catalog_build;
 pub mod catalog_build_store;
+pub mod enrich_fixups;
+pub mod enrich_run;
+pub mod enrich_sources;
 pub mod imdb_build;
 pub mod imdb_match;
 pub mod library_names;
 pub mod library_nfo;
+pub mod match_fix;
 pub mod match_rules;
+pub mod people_jobs;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod title_people;
+pub mod title_store;
 pub mod tmdb_meta;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
 #[cfg(test)]
-use portalcast_base::db;
+use portalcast_base::schema;
 use portalcast_base::{
-    catalog_build_json, js_json, js_number, kind, left_to_node, search_fold, settings, time,
-    title_clean,
+    catalog_build_json, db, js_json, js_number, kind, left_to_node, local_time, log, provider_json,
+    sealed_cmd, search_fold, secret, settings, time, title_clean,
 };
-use portalcast_net::upstream;
+#[cfg(test)]
+use portalcast_net::provider_door;
+use portalcast_net::{list_source, list_store, tmdb_http, upstream};

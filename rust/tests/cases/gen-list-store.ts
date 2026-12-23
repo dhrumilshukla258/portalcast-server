@@ -3,7 +3,7 @@
 // upsertGenre/deleteGenre/readGenres/writeChannels, content/episodeIndex.ts rememberEpisode) on a
 // temp database with the catalog change log on and a set clock. After each step: every row of the
 // tables the functions touch (list text decoded, with whether it is stored packed), and the change
-// log. rust/src/list_store.rs must give the same rows; its packed bytes differ from Node's, so the
+// log. rust/crates/net/src/list_store.rs must give the same rows; its packed bytes differ from Node's, so the
 // text is compared, not the bytes. `same` marks a write that left the stored value as it was.
 // `left` marks a step Rust refuses on purpose (an empty list, which Node would take as "delete
 // everything"): those come last, since Node's rows are no longer Rust's after them.

@@ -3,7 +3,7 @@
 // enrichMovies, enrichSeries, enrichLocalTitle, enrichContentMeta, sweepHiddenProgress; omdb.ts; tvmaze.ts;
 // imdbRatings.ts; providerDates.ts; episodeWatch.ts). Each scenario is a small database of invented titles
 // and a list of steps; per step the questions with their answers and the tables that changed.
-// rust/src/enrich_run.rs and enrich_sources.rs take the same steps: they may ask nothing else, and must
+// rust/crates/titles/src/enrich_run.rs and enrich_sources.rs take the same steps: they may ask nothing else, and must
 // leave the same rows. Nothing leaves this process, and time passes only in the pauses of src/content.
 // Run: npx tsx rust/tests/cases/gen-enrich-run.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine

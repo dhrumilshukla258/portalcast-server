@@ -109,7 +109,7 @@ impl Online {
             Ok(Err(why)) => why,
             Err(_) => "no answer in time".to_string(),
         };
-        crate::front::log(serde_json::json!({
+        crate::log(serde_json::json!({
             "event": "enrich_request_failed", "source": what, "error": why
         }));
         Got::NoAnswer
@@ -251,7 +251,7 @@ pub(crate) async fn omdb<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
                 Got::Json(_) | Got::Unreadable => break None,
                 Got::Refused(status) => format!("status {status}"),
             };
-            crate::front::log(serde_json::json!({
+            crate::log(serde_json::json!({
                 "event": "omdb_key_refused", "key": key + 1, "error": why
             }));
             (key, used) = (key + 1, 0);
@@ -705,7 +705,7 @@ pub(crate) async fn imdb_ratings<W: Web>(x: &Run<'_, W>) -> Result<Filled, Troub
     let found = match read_ratings(x.web, &wanted).await {
         Ok(found) => found,
         Err(why) => {
-            crate::front::log(serde_json::json!({ "event": "imdb_ratings_failed", "error": why }));
+            crate::log(serde_json::json!({ "event": "imdb_ratings_failed", "error": why }));
             done.stopped = true;
             return Ok(done);
         }

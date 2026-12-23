@@ -3,7 +3,7 @@
 // people.ts titlesNeedingGender, storeTitleGenders; content/tags.ts removeOrphanTags; content/tmdb.ts fetchPerson,
 // fetchCreditGenders). Each scenario is a small database of invented people and titles and a list of steps; per
 // step the questions with their answers (and when, counted from the step's start) and the rows that changed.
-// rust/src/people_jobs.rs takes the same steps: it may ask nothing else, and must leave the same rows.
+// rust/crates/titles/src/people_jobs.rs takes the same steps: it may ask nothing else, and must leave the same rows.
 // Nothing leaves this process: the network is closed before anything of src/ is loaded, TMDB is a table in
 // this file, and time passes only in the pauses of src/content.
 // Run: npx tsx rust/tests/cases/gen-people-jobs.ts

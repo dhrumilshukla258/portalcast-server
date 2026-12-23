@@ -279,8 +279,8 @@ pub async fn find_new<W: Web>(x: &Run<'_, W>) -> Result<Found, Trouble> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::enrich_fixups::tests::{Stand, away, database, run, title};
     use crate::title_clean::Rules;
+    use portalcast_titles::testing::{Stand, away, database, run, title};
 
     #[tokio::test]
     async fn logos_are_found_and_shown_as_node_does() {

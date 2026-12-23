@@ -21,7 +21,6 @@
 //!   answer. Node's passes those without one, which then wait for the next index.
 //! - After titles were matched, which copy is shown is chosen at once.
 
-use crate::catalog_page::Kind;
 use crate::enrich_run::{
     Asks, Match, Run, THROTTLE_MS, TitleFacts, Trouble, by_id, by_name, categories, get_config,
     id_in, kept_key, list_of, set_config, via_imdb,
@@ -31,6 +30,7 @@ use crate::imdb_match::{
     Evidence, ImdbIndex, ImdbMatch, PortalPeople, parse_year, people_evidence,
     portal_people_hashes, year_decides,
 };
+use crate::kind::Kind;
 use crate::left_to_node::watched;
 use crate::match_rules::{
     extract_year, first_four_units, get, odd, portal_plot, split_list, title_year_of, truthy,
@@ -395,7 +395,7 @@ impl Pass {
             Trouble::NoAnswer => {}
             Trouble::Database(e) => {
                 self.failed += 1;
-                crate::front::log(json!({
+                crate::log(json!({
                     "event": "rematch_failed", "run": self.name, "id": id, "error": e.to_string()
                 }));
             }
@@ -1052,7 +1052,7 @@ async fn try_verify<W: Web>(
     if !put(x, row, &answer, Some(&basis.with(&answer)), By::Pass).await? {
         return Ok(Outcome::Same);
     }
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "imdb_corrected", "id": row.id, "was": imdb_id, "now": better.imdb_id, "why": why
     }));
     Ok(Outcome::Matched)

@@ -142,14 +142,14 @@ fn decide(c: &Connection, now: u64, share: &Share) -> rusqlite::Result<Option<i6
                 return Ok(None);
             }
             write_record(c, Some(titles), None)?;
-            crate::front::log(json!({
+            crate::log(json!({
                 "event": "people_tidy_accepted", "titles": titles, "was": record.titles, "refusedAt": at
             }));
             Ok(Some(titles))
         }
         _ => {
             write_record(c, record.titles, Some((now, titles)))?;
-            crate::front::log(json!({
+            crate::log(json!({
                 "event": "people_tidy_refused", "titles": titles, "was": record.titles,
                 "going": share.going, "of": share.total
             }));
@@ -757,8 +757,8 @@ pub async fn person_details<W: Web>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog_route::tests::fill;
     use crate::enrich_sources::{Got, Take};
+    use portalcast_base::testing::fill;
     use serde_json::Map;
     use std::collections::{BTreeMap, VecDeque};
     use std::path::PathBuf;
@@ -962,7 +962,11 @@ mod tests {
     // ── the steps ──────────────────────────────────────────────────────────────
 
     fn recorded() -> Value {
-        serde_json::from_str(include_str!("../tests/cases/people-jobs.json")).unwrap()
+        serde_json::from_str(
+            &std::fs::read_to_string(portalcast_base::testing::cases().join("people-jobs.json"))
+                .unwrap(),
+        )
+        .unwrap()
     }
 
     fn asked_of(step: &Value) -> Vec<(u64, String)> {

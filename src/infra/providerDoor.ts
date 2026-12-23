@@ -1,4 +1,4 @@
-// What the Rust front door asks of the provider (rust/src/provider_door.rs):
+// What the Rust front door asks of the provider (rust/crates/net/src/provider_door.rs):
 //
 //   POST /__front/provider {op, args} -> {ok: what the provider's client gave, slot}
 //                                        `slot`: the id range of the profile the provider is for, so

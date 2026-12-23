@@ -26,10 +26,10 @@
 //! - Hidden titles: an empty answer must be of the title's own profile and say itself that it counts
 //!   none (`total_items` 0), and the title is looked for again in the moment its progress ends.
 
-use crate::catalog_page::Kind;
 use crate::enrich_sources::{self, Filled, Web};
 use crate::imdb_match::{ImdbIndex, PortalPeople, parse_year, portal_people_hashes};
 use crate::js_json::{JsObject, restringify};
+use crate::kind::Kind;
 use crate::list_source::{ListSource, NO_SLOT, Reply};
 use crate::list_store;
 use crate::local_time::{Local, Zone};
@@ -170,7 +170,7 @@ impl Asks {
             return;
         }
         self.is_stopped = true;
-        crate::front::log(json!({
+        crate::log(json!({
             "event": "enrich_pass_stopped", "run": self.pass, "titles_without_answer": NO_ANSWER_LIMIT
         }));
     }
@@ -920,7 +920,7 @@ pub async fn new_titles<W: Web>(x: &Run<'_, W>) -> Count {
     for kind in [Kind::Movie, Kind::Series] {
         if let Err(trouble) = new_of(x, &mut asks, kind, &mut count).await {
             count.failed += 1;
-            crate::front::log(json!({
+            crate::log(json!({
                 "event": "enrich_lists_failed", "kind": word(kind), "error": trouble.to_string()
             }));
         }
@@ -961,7 +961,7 @@ async fn new_of<W: Web>(
                 Err(Trouble::Odd) => count.odd += 1,
                 Err(Trouble::Database(e)) => {
                     count.failed += 1;
-                    crate::front::log(json!({
+                    crate::log(json!({
                         "event": "enrich_title_failed", "id": title, "error": e.to_string()
                     }));
                 }
@@ -1191,7 +1191,7 @@ async fn backdrops<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
 
 fn told<T>(part: &'static str, done: Result<T, Trouble>) -> Option<T> {
     done.map_err(|trouble| {
-        crate::front::log(json!({
+        crate::log(json!({
             "event": "enrich_part_failed", "part": part, "error": trouble.to_string()
         }));
     })
@@ -1214,7 +1214,7 @@ pub async fn whole_pass<W: Web>(x: &Run<'_, W>, with_backdrops: bool) -> Summary
         done.backdrops = told("backdrops", backdrops(x).await);
     }
     done.shown = told("shown", x.with_db(title_store::choose_shown));
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "enrich_pass_done", "looked": done.titles.looked, "stored": done.titles.stored,
         "open": done.titles.open, "odd": done.titles.odd, "failed": done.titles.failed,
         "stopped": done.titles.is_stopped
@@ -1822,7 +1822,7 @@ pub async fn end_hidden<S: ListSource>(
             Some((false, rows)) => {
                 done.ended += 1;
                 done.rows += rows;
-                crate::front::log(json!({
+                crate::log(json!({
                     "event": "hidden_title_ended", "id": note.id, "progress_rows": rows
                 }));
             }
@@ -1834,12 +1834,12 @@ pub async fn end_hidden<S: ListSource>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog_route::tests::fill;
     use crate::enrich_sources::{Got, Take};
     use crate::list_source::Pace;
     use crate::provider_door::Given;
     use flate2::Compression;
     use flate2::write::GzEncoder;
+    use portalcast_base::testing::fill;
     use rusqlite::types::ValueRef;
     use serde_json::Map;
     use std::collections::{BTreeMap, VecDeque};
@@ -2302,8 +2302,10 @@ mod tests {
 
     #[tokio::test]
     async fn passes_ask_and_store_what_node_does() {
-        let data = include_str!("../tests/cases/enrich-run.json");
-        let data: Value = serde_json::from_str(data).unwrap();
+        let data =
+            std::fs::read_to_string(portalcast_base::testing::cases().join("enrich-run.json"))
+                .unwrap();
+        let data: Value = serde_json::from_str(&data).unwrap();
         let rules = Rules::new(None);
         let zone = Zone::from_changes(19_800, &[]);
         let (mut steps, mut questions) = (0, 0);

@@ -2,7 +2,7 @@
 // the IMDb index as Node does them (metaEnrichment.ts runFixups and its steps, recleanForWords, fixPortalMatch,
 // imdbRetryUnmatched, imdbCorrectMatches). Each scenario is a small database of invented titles and a list of
 // steps; per step what TMDB was asked, when and with which answer, and the tables that changed.
-// rust/src/enrich_fixups.rs and match_fix.rs take the same steps: they may ask nothing else, and must leave the
+// rust/crates/titles/src/enrich_fixups.rs and match_fix.rs take the same steps: they may ask nothing else, and must leave the
 // same rows. Which copy of a title is shown is chosen after each step, as at the end of a pass.
 // Not recorded: TMDB away in the middle of an IMDb job, where the cursor stands elsewhere on purpose (match_fix.rs).
 // Nor is a title in no list whose year is looked at: Node takes its poster and description (enrich_fixups.rs).

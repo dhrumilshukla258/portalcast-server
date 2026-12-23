@@ -2,7 +2,7 @@
 // title is stored, tagged, credited, hidden, shown and merged (metaEnrichment.ts upsertContent,
 // enrichLocalTitle without an answer, storeDetails, hideTitle, recomputeRepresentatives, mergeTitles, unmergeTitle; tags.ts replaceTags;
 // people.ts storePeople). Each scenario is a small database of invented titles, a list of steps with
-// the time of each, and the tables that changed after each step. rust/src/title_store.rs and
+// the time of each, and the tables that changed after each step. rust/crates/titles/src/title_store.rs and
 // title_people.rs take the same steps and must leave the same rows.
 // The clock stands still during a step, nothing is asked from outside.
 // Run: npx tsx rust/tests/cases/gen-title-store.ts
