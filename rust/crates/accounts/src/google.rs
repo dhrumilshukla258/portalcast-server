@@ -215,7 +215,7 @@ impl GoogleKeys {
                 Some(keys)
             }
             Err(error) => {
-                crate::front::log(
+                crate::log(
                     serde_json::json!({ "event": "google_keys_unavailable", "error": error }),
                 );
                 *held = Held::Failed {
@@ -232,7 +232,7 @@ mod tests {
     use super::*;
 
     fn data() -> Value {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         serde_json::from_str(&std::fs::read_to_string(dir.join("auth-google.json")).unwrap())
             .unwrap()
     }

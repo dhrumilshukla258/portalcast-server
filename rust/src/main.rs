@@ -2,8 +2,6 @@
 //! the public port and forwards every request to the Node server it starts as a child; areas
 //! move from Node to Rust one at a time behind it.
 
-mod account;
-mod accounts_write;
 mod admin;
 mod admin_content;
 mod admin_desk;
@@ -16,7 +14,6 @@ mod admin_titles;
 mod admin_users;
 mod alone;
 mod answer_version;
-mod auth;
 mod cards;
 mod catalog_all;
 mod catalog_build;
@@ -44,7 +41,6 @@ mod enrich_sources;
 mod episode_info;
 mod failure_rows;
 mod front;
-mod google;
 mod guide;
 mod guide_download;
 mod home;
@@ -52,7 +48,6 @@ mod home_facts;
 mod home_themes;
 mod imdb_build;
 mod imdb_match;
-mod jellyfin;
 mod jellyfin_sync;
 mod jobs;
 mod library_names;
@@ -66,13 +61,10 @@ mod list_side;
 mod list_source;
 mod list_store;
 mod list_warm;
-mod live_connection;
 mod local_art;
 mod local_titles;
-mod mail;
 mod match_fix;
 mod match_rules;
-mod media_info;
 mod multipart;
 mod online_lists;
 mod override_store;
@@ -101,7 +93,6 @@ mod provider_wire;
 mod provider_xmltv;
 mod provider_xtream;
 mod season_merge;
-mod sign_in_page;
 mod similar;
 mod small_routes;
 mod sports;
@@ -119,9 +110,12 @@ mod title_side;
 mod title_store;
 mod title_words;
 mod tmdb_meta;
-mod viewer_writes;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
+use portalcast_accounts::{
+    account, accounts_write, auth, google, jellyfin, live_connection, mail, media_info,
+    sign_in_page, viewer_writes,
+};
 use portalcast_base::{
     access_log, backup, body, catalog_build_json, channel_order, client_ip, crypto, db, env_file,
     home_names, hygiene, integrity, js_json, js_math, left_to_node, local_time, log, md5, password,
@@ -133,9 +127,8 @@ use portalcast_media::{
     local_images, media_probe, subtitle_accounts, subtitle_choices, subtitle_search, subtitles,
 };
 use portalcast_net::{
-    api, engine_polling, hapi_bytes, home_version, http_out, outbound_way, route_gate, security,
-    stream_events, stream_relay, stream_tokens, tls_listener, tmdb_http, upstream, viewer,
-    watching,
+    api, hapi_bytes, home_version, http_out, outbound_way, route_gate, security, stream_events,
+    stream_relay, stream_tokens, tls_listener, tmdb_http, upstream, viewer, watching,
 };
 
 fn main() -> std::process::ExitCode {

@@ -197,11 +197,21 @@ fn through(port: u16) -> Arc<Ways> {
 
 /// `far.invalid` is on the internet, `nas.invalid` and `provider.invalid` are at home; other names have no address.
 fn client(port: u16) -> Arc<Upstream> {
-    let resolver = Resolver::with(Arc::new(|name: &str| match name {
+    client_that(port, false)
+}
+
+fn client_that(port: u16, proxy_resolves: bool) -> Arc<Upstream> {
+    let mut resolver = Resolver::with(Arc::new(|name: &str| match name {
         "far.invalid" => Ok(vec!["203.0.113.10".parse().unwrap()]),
+        "two.invalid" => Ok(vec![
+            "2001:db9::7".parse().unwrap(),
+            "192.168.1.6".parse().unwrap(),
+            "203.0.113.11".parse().unwrap(),
+        ]),
         "nas.invalid" | "provider.invalid" => Ok(vec!["192.168.1.5".parse().unwrap()]),
         _ => Err(std::io::Error::other("no such name")),
     }));
+    resolver.proxy_resolves = proxy_resolves;
     Upstream::by_ways(Arc::new(resolver), Limits::IMAGES, By::Axios, through(port))
 }
 
@@ -262,6 +272,14 @@ async fn where_a_request_may_lead_is_checked_with_a_proxy_too() {
     let nobody = Facts::default();
     let home = || Err(Failed::Refused { home: true });
     let here = || Err(Failed::Refused { home: false });
+    let none = || Err(Failed::Lookup);
+    let gone = Facts {
+        provider: Some(Place {
+            host: "gone.invalid".into(),
+            port: 80,
+        }),
+        ..Facts::default()
+    };
     let far = || Ok("far".to_string());
     for (address, reach, facts, wanted) in [
         // It leads home as seen from here.
@@ -269,22 +287,97 @@ async fn where_a_request_may_lead_is_checked_with_a_proxy_too() {
         ("http://nas.invalid/", RELAY, &nobody, home()),
         ("http://192.168.1.9/", Reach::Public, &nobody, home()),
         ("http://127.0.0.1/", RELAY, &nobody, here()),
-        // No address here: judged by the name.
-        ("http://unknown.invalid/", Reach::Public, &nobody, far()),
-        ("http://localhost/", Reach::Public, &nobody, here()),
-        ("http://nas.lan/", Reach::Public, &nobody, home()),
-        ("http://nas.lan/", RELAY, &nobody, home()),
-        // The provider's own, and what is at home beside it.
+        ("http://127.0.0.1../", RELAY, &nobody, here()),
+        // No address here.
+        ("http://unknown.invalid/", Reach::Public, &nobody, none()),
+        ("http://unknown.invalid/", RELAY, &facts, none()),
+        ("https://unknown.invalid/", RELAY, &facts, none()),
+        ("http://nas.lan../", RELAY, &facts, none()),
+        // The provider's own.
         ("http://provider.invalid/", RELAY, &facts, far()),
-        ("http://nas.lan/", RELAY, &facts, far()),
+        ("http://gone.invalid/", RELAY, &gone, far()),
+        ("http://gone.invalid/", Reach::Public, &gone, none()),
     ] {
         let got = asked(&client, address, reach, facts).await;
         assert_eq!(got, wanted, "{address} {reach:?}");
     }
-    assert_eq!(heard.lock().unwrap().len(), 3);
+    assert_eq!(heard.lock().unwrap().len(), 2);
 }
 
-/// A name server that never answers does not hold a request up for long: the proxy has one of its own.
+/// `PORTALCAST_PROXY_RESOLVES=1`: names without an address here are the proxy's to look up, but for those that say
+/// themselves where they are.
+#[tokio::test]
+async fn the_proxy_may_be_left_to_resolve() {
+    let (port, heard) = stand_in("").await;
+    let client = client_that(port, true);
+    let facts = Facts::default();
+    let home = || Err(Failed::Refused { home: true });
+    for (address, reach, wanted) in [
+        (
+            "http://unknown.invalid../",
+            Reach::Public,
+            Ok("far".to_string()),
+        ),
+        (
+            "http://localhost../",
+            Reach::Public,
+            Err(Failed::Refused { home: false }),
+        ),
+        ("http://nas.lan../", RELAY, home()),
+        ("http://nas.lan/", Reach::Public, home()),
+        // What has an address here is still checked.
+        ("http://nas.invalid/", RELAY, home()),
+    ] {
+        let got = asked(&client, address, reach, &facts).await;
+        assert_eq!(got, wanted, "{address}");
+    }
+    // The name as it was judged.
+    let wanted = format!("GET http://unknown.invalid/ HTTP/1.1 | {ACCOUNT}");
+    assert_eq!(*heard.lock().unwrap(), [wanted]);
+}
+
+/// The proxy never hears the name of an https address, and only addresses that passed the check.
+#[tokio::test]
+async fn the_proxy_connects_to_the_address_that_was_checked() {
+    let (port, heard) = stand_in("HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+    let facts = Facts::default();
+    let client = client(port);
+    let got = asked(&client, "https://two.invalid/", Reach::Public, &facts).await;
+    assert_eq!(got, Err(refused(502)));
+    let connect = |to: &str| format!("CONNECT {to}:443 HTTP/1.1 | {ACCOUNT}");
+    let wanted = [connect("203.0.113.11"), connect("[2001:db9::7]")];
+    assert_eq!(*heard.lock().unwrap(), wanted);
+}
+
+/// Names whose lookups hang take every place: another name is not let through for that, whoever resolves.
+#[tokio::test]
+async fn too_many_lookups_decide_nothing() {
+    let (port, heard) = stand_in("").await;
+    let mut resolver = Resolver::with(Arc::new(|_: &str| {
+        std::thread::sleep(Duration::from_secs(2));
+        Err(std::io::Error::other("nobody there"))
+    }));
+    resolver.proxied_limit = Duration::from_millis(100);
+    resolver.proxy_resolves = true;
+    let ways = through(port);
+    let client = Upstream::by_ways(Arc::new(resolver), Limits::IMAGES, By::Axios, ways);
+    let facts = Facts::default();
+    let mut hanging = tokio::task::JoinSet::new();
+    for i in 0..4 {
+        let client = client.clone();
+        hanging.spawn(async move {
+            let address = format!("http://slow{i}.invalid/");
+            asked(&client, &address, Reach::Public, &Facts::default()).await
+        });
+    }
+    while hanging.join_next().await.is_some() {}
+    let before = heard.lock().unwrap().len();
+    let got = asked(&client, "http://next.invalid/", Reach::Public, &facts).await;
+    assert_eq!(got, Err(Failed::Busy));
+    assert_eq!(heard.lock().unwrap().len(), before);
+}
+
+/// A name server that never answers does not hold a request up for long, where the proxy has one of its own.
 #[tokio::test]
 async fn a_silent_name_server_is_waited_for_once() {
     let (port, _) = stand_in("").await;
@@ -296,6 +389,7 @@ async fn a_silent_name_server_is_waited_for_once() {
         Err(std::io::Error::other("nobody there"))
     }));
     resolver.proxied_limit = Duration::from_millis(100);
+    resolver.proxy_resolves = true;
     let ways = through(port);
     let client = Upstream::by_ways(Arc::new(resolver), Limits::IMAGES, By::Axios, ways);
     for _ in 0..3 {
@@ -323,7 +417,7 @@ async fn a_proxy_that_refuses_says_so() {
         let facts = Facts::default();
         let got = asked(&client, "https://far.invalid/a", Reach::Public, &facts).await;
         assert_eq!(got, Err(wanted), "{answer:?}");
-        let line = format!("CONNECT far.invalid:443 HTTP/1.1 | {ACCOUNT}");
+        let line = format!("CONNECT 203.0.113.10:443 HTTP/1.1 | {ACCOUNT}");
         assert_eq!(*heard.lock().unwrap(), [line]);
     }
     // Nobody there.
@@ -343,7 +437,7 @@ async fn an_opened_connection_leads_through() {
     let (port, heard) = stand_in("HTTP/1.1 200 Connection established\r\n\r\n").await;
     let proxy = through(port).to(By::Axios, true, "[2001:db8::1]", 8443);
     let opened = proxy.unwrap().open(Some(("2001:db8::1", 8443))).await;
-    let mut wire = opened.ok().expect("a connection");
+    let mut wire = opened.expect("a connection");
     wire.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
     let mut answer = [0_u8; 15];
     wire.read_exact(&mut answer).await.unwrap();

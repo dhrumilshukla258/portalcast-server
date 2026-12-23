@@ -697,7 +697,10 @@ fn bodies_are_quoted_printable_and_dots_stuffed() {
 /// The words are Node's (accounts.json): accounts_write.rs compares the others.
 #[test]
 fn the_approval_letter_is_nodes() {
-    let data: Value = serde_json::from_str(include_str!("../tests/cases/accounts.json")).unwrap();
+    let data: Value = serde_json::from_str(
+        &std::fs::read_to_string(portalcast_base::testing::cases().join("accounts.json")).unwrap(),
+    )
+    .unwrap();
     assert_same(
         &account_approved("Anna", "anna@example.org"),
         &data["approved"],
@@ -734,7 +737,7 @@ pub(crate) fn words(letter: &Letter) -> String {
 #[tokio::test]
 async fn the_control_call() {
     let conn = rusqlite::Connection::open_in_memory().unwrap();
-    conn.execute_batch(include_str!("../schema/schema.sql"))
+    conn.execute_batch(include_str!("../../../schema/schema.sql"))
         .unwrap();
     let settings = Settings::load(&conn, None).unwrap();
     // Nothing is set up, so nothing is sent.
@@ -758,7 +761,7 @@ async fn the_control_call() {
 #[test]
 fn settings_are_read() {
     let conn = rusqlite::Connection::open_in_memory().unwrap();
-    conn.execute_batch(include_str!("../schema/schema.sql"))
+    conn.execute_batch(include_str!("../../../schema/schema.sql"))
         .unwrap();
     let key = [7u8; 32];
     let save = |name: &str, value: Value| {

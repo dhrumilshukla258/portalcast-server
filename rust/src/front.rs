@@ -212,10 +212,10 @@ async fn serve() -> ExitCode {
     let is_half = certificate.is_some() != key.is_some();
     let files = certificate.zip(key);
     if crate::alone::is_rust("PORTALCAST_TLS") {
-        if is_half {
-            log(serde_json::json!({
-                "event": "https_not_used", "why": "TLS_CERT_PATH and TLS_KEY_PATH belong together, and only one is set",
-            }));
+        // Whoever asked for HTTPS must not get a server without it.
+        let is_wanted = env("PORTALCAST_TLS").as_deref() == Some("rust");
+        if is_half || (is_wanted && files.is_none()) {
+            return fail("tls", "HTTPS needs both TLS_CERT_PATH and TLS_KEY_PATH");
         }
     } else if files.is_some() {
         return node_alone().await;
@@ -3540,7 +3540,7 @@ async fn hash_turn(
         });
         asked.await.unwrap_or(false)
     });
-    crate::accounts_write::hash_turn(path, is_known).await.ok()
+    crate::accounts_write::hash_turn(path, is_known).await
 }
 
 /// How long the body of a request that will hash a password may take: it has no turn before it is here.

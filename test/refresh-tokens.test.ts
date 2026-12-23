@@ -1,4 +1,4 @@
-// Which refresh token still counts (services/RefreshTokens.ts; rust/src/auth.rs does the same, auth-refresh.json): the one
+// Which refresh token still counts (services/RefreshTokens.ts; rust/crates/accounts/src/auth.rs does the same, auth-refresh.json): the one
 // just rotated gets the very same successor again, for 30 s, and later as long as that one was never used.
 import { test, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";

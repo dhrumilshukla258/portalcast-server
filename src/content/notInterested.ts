@@ -5,7 +5,7 @@
 // rebuilt. Different from the admin's hidden titles (content/overrides.ts), which hide a
 // title from everyone everywhere.
 //
-// Behind the Rust front door Rust writes the list too (rust/src/viewer_writes.rs): it is read from
+// Behind the Rust front door Rust writes the list too (rust/crates/accounts/src/viewer_writes.rs): it is read from
 // the table each time, and `notInterestedGen` adds the edits Rust reports (infra/viewerSync.ts).
 
 import { User } from "@/models/User";

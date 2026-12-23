@@ -1,6 +1,6 @@
 # Plan: the Rust server in crates
 
-Steps 0 to 2 and the first half of 3 are written: the workspace, `base`, `net` and `media`. Goal: a change compiles and tests only its own part. While all of it was one crate, every change
+Steps 0 to 4 are written: the workspace, `base`, `net`, `media` and `accounts` (the last one not compiled yet). Goal: a change compiles and tests only its own part. While all of it was one crate, every change
 compiled 108,000 lines, tests included. Not a goal: other behaviour, a faster server, a crate for others to use.
 
 ## Before the split, measured (2026-12-22, kiln job 2146, warm target folder)
@@ -78,7 +78,7 @@ Each step is one commit, moves files with `git mv`, changes no behaviour, and is
    tests every crate, `rust-areas.mjs` reads every crate.
 1. **`base`** (done).
 2. **`net`** (done), with the small types above.
-3. **`media`** (done), then **`accounts`**: nobody writes new files there now.
+3. **`media`** (done), then **`accounts`** (written 2026-12-22, not compiled yet).
 4. **`provider`**, once `list_*` and `guide_download` are merged and used.
 5. **`titles`**, once the title store and the IMDb build are; then **`catalog`** after the catalog keeper.
 

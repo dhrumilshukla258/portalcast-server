@@ -1056,6 +1056,10 @@ sign-in gate does not wait for them. Recorded anew: `auth-refresh.json` (47, and
 `refresh-tokens`, `epg-empty`, `preferences-both-write`; both programs at once: `rust/tests/both/refresh.test.mjs`. Checked: types and rustfmt. The tests were not run and the Rust side was not compiled
 yet when this was written.
 
+## Crates, step 4: accounts (2026-12-22)
+
+2026-12-22: The accounts' modules went to `rust/crates/accounts` with `git mv`, behaviour unchanged: `auth`, `account`, `accounts_write`, `mail`, `google`, `jellyfin`, `sign_in_page`, `viewer_writes`, `media_info`, `live_connection` and their tests (75 that run, 1 ignored: the network one of `google`). Admin's users (`admin_users`) stay in the program. The program keeps the old names through `use portalcast_accounts::{...}` in `main.rs`. Borders: `crate::front::log` is `crate::log` (the same function, from base); `catalog_groups::active_profile` is `db::active_profile` and `catalog_route::tests::fill` is `portalcast_base::testing::fill` (both already moved down); recorded cases through `testing::cases()`; `include_str!` of the schema from `../../../schema`. `pub(crate)` became `pub` for what `admin_users` uses: `issue_refresh_token`, `made_at`, `PREFERENCES`, `hashed`, `log_ended`. `scripts/test-counts.json`: accounts 75, portalcast 701 to 626 (the sum is the same). Checked by reading only (paths, visibility, module lines, rustfmt). It was not compiled or run yet when this was written.
+
 2026-12-22: HTTPS on the public port, the outbound proxy and own certificates in Rust. `tls_listener.rs` answers over TLS 1.2 and 1.3 (HTTP/1.1)
 with the files of `TLS_CERT_PATH` and `TLS_KEY_PATH`, takes a renewed pair within a minute and never half of one, gives a handshake 10 s, and keeps
 at most 32 unfinished ones of an address (IPv6: of a /64) and 256 in all: one more ends the oldest of whoever has the most. Used with
@@ -1068,3 +1072,11 @@ proxy is asked, too: by the addresses a name has here, or by the name alone when
 not http or https ends the start. `NODE_EXTRA_CA_CERTS` adds to the system's certificates; `NODE_TLS_REJECT_UNAUTHORIZED=0` is not followed, and a
 line says so. With Node behind, an install with a proxy or own certificates stays Node's as before. Tests: `tls_listener_tests.rs`,
 `outbound_way_tests.rs`, `rust/tests/front/https.rs`, with certificates made for each run. Not compiled or run yet when this was written.
+
+2026-12-22: What a review of the outbound proxy and of HTTPS found, before anyone uses either. To an https address the proxy is asked to connect to the
+address that was looked up and checked here, not to the name, which stays for the certificate and the request inside; so a name that leads elsewhere for the
+proxy no longer gets there. A name that has no address here is refused, but for the provider's own host and its guide's;
+`PORTALCAST_PROXY_RESOLVES=1` leaves such names to the proxy, for an install without a name server. Too many lookups at once is an answer of its own and
+never decides about a name. All dots at a name's end go before it is judged. When there is no room for another TLS handshake, those older than 2 s end
+first. `PORTALCAST_TLS=rust` without both files, or one file without the other where there is no Node, ends the start.
+Tests in `outbound_way_tests.rs`, `tls_listener_tests.rs`, `rust/tests/front/https.rs`; not run yet when this was written.

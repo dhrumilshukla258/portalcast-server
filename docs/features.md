@@ -56,8 +56,9 @@ Every variable below except the server-start ones (`PORT`, `TLS_*`, `SQLITE_DB_P
 | `GOOGLE_CLIENT_ID` | — | Google OAuth client ID — enables Google sign-in for users and TV pairing |
 | `TLS_CERT_PATH` | — | TLS certificate path, PEM with the whole chain (with `TLS_KEY_PATH`: HTTPS on the server's own port) |
 | `TLS_KEY_PATH` | — | TLS key path, PEM without a password |
-| `PORTALCAST_TLS` | — | `rust`: the Rust server answers over HTTPS and Node stays behind it. A renewed certificate is then taken within a minute, without a restart; a file that cannot be used ends the start. Unset: Node serves HTTPS alone. Without Node (`PORTALCAST_ALONE=1`) always as `rust` |
+| `PORTALCAST_TLS` | — | `rust`: the Rust server answers over HTTPS and Node stays behind it. A renewed certificate is then taken within a minute, without a restart; a file that is missing or cannot be used ends the start. Unset: Node serves HTTPS alone. Without Node (`PORTALCAST_ALONE=1`) always as `rust` |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` | — | Outbound proxy for http and https addresses, `http://user:password@host:port` or `https://...`. Jellyfin, M3U playlists and the provider's images go through it only with `NODE_USE_ENV_PROXY=1`; mail never does |
+| `PORTALCAST_PROXY_RESOLVES` | — | With an outbound proxy, names are looked up and checked by this server, and one without an address here is refused (the provider's own host and its guide's are not). To an https address the proxy is told the checked address; an http address it is given by name, so its own name server counts there: keep a proxy that others share from reaching your home network. `1`, for a server without a name server or with a proxy that has another one: names without an address here are left to the proxy, whose name server then decides where they lead |
 | `NO_PROXY` | — | What is reached without the proxy, separated by commas: `example.org`, `.example.org`, `*.example.org`, `host:8080`, `10.0.0.0/8`, `*` |
 | `NODE_EXTRA_CA_CERTS` | — | A PEM file with certificates to trust besides the usual ones |
 

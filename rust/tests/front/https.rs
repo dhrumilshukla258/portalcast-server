@@ -121,6 +121,9 @@ fn refused(env: &[(&str, &str)]) -> String {
         .env("PORT", free_port().to_string())
         .env("PORTALCAST_NODE", "there-is-no-node")
         .env("SQLITE_DB_PATH", &data.0)
+        .env_remove("TLS_CERT_PATH")
+        .env_remove("TLS_KEY_PATH")
+        .env_remove("RUST_LEAVE")
         .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -153,6 +156,18 @@ fn what_cannot_be_used_ends_the_start_with_its_name() {
         ("TLS_KEY_PATH", &none),
     ]);
     assert!(said.contains("the file of TLS_KEY_PATH"), "{said}");
+    // Asked for, and not possible with what is there.
+    for env in [
+        &[("PORTALCAST_TLS", "rust")][..],
+        &[
+            ("PORTALCAST_TLS", "rust"),
+            ("TLS_CERT_PATH", chain.as_str()),
+        ],
+        &[("PORTALCAST_ALONE", "1"), ("TLS_CERT_PATH", chain.as_str())],
+    ] {
+        let said = refused(env);
+        assert!(said.contains("needs both TLS_CERT_PATH and"), "{said}");
+    }
     let said = refused(&[
         ("PORTALCAST_ALONE", "1"),
         ("RUST_LEAVE", ""),

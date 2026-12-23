@@ -201,7 +201,7 @@ fn report_of(body: &JsObject) -> Option<Report> {
 
 /// `(await getActiveProfileId()) ?? 0`.
 fn profile(conn: &Connection) -> Option<i64> {
-    Some(crate::catalog_groups::active_profile(conn)?.unwrap_or(0))
+    Some(crate::db::active_profile(conn)?.unwrap_or(0))
 }
 
 /// The stored measurement; Some(None): there is none. None: a row Node did not write this way.

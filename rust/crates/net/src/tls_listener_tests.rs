@@ -2,7 +2,6 @@
 
 use super::*;
 use portalcast_base::testing::{TempFolder, certificate, pem};
-use std::time::Instant;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsConnector;
 
@@ -259,10 +258,11 @@ fn whoever_has_the_most_gives_way() {
         list.1.iter().filter(|e| e.network == network).count()
     };
     // One waits quietly; others come with as many as they may.
-    let (quiet, mut quiet_ended) = all.enter(four(0));
+    let now = Instant::now();
+    let (quiet, mut quiet_ended) = all.enter(four(0), now);
     let mut flood = Vec::new();
     for i in 0..IN_ALL * 2 {
-        flood.push(all.enter(four(1 + i % 20)));
+        flood.push(all.enter(four(1 + i % 20), now));
     }
     assert_eq!(locked(&all.0).1.len(), IN_ALL);
     assert_eq!(count(four(0)), 1);
@@ -278,10 +278,29 @@ fn whoever_has_the_most_gives_way() {
     drop((quiet, flood));
     assert!(locked(&all.0).1.is_empty());
     // One address alone.
-    let held: Vec<_> = (0..PER_NETWORK + 5).map(|_| all.enter(four(1))).collect();
+    let held: Vec<_> = (0..PER_NETWORK + 5)
+        .map(|_| all.enter(four(1), now))
+        .collect();
     assert_eq!(count(four(1)), PER_NETWORK);
     drop(held);
     assert_eq!(count(four(1)), 0);
+}
+
+/// Many addresses with one silent connection each: they go before anyone who has just come.
+#[test]
+fn the_old_ones_go_first_when_there_is_no_room() {
+    let one = |n: usize| IpAddr::from([198, 51, 100, u8::try_from(n).unwrap()]);
+    let all: Arc<Unfinished> = Arc::default();
+    let start = Instant::now();
+    let later = start + OLD + Duration::from_millis(1);
+    let silent: Vec<_> = (0..IN_ALL - 2).map(|i| all.enter(one(i), start)).collect();
+    // Two from one address, just now: the most anyone has.
+    let new = [all.enter(one(255), later), all.enter(one(255), later)];
+    assert_eq!(locked(&all.0).1.len(), IN_ALL);
+    let next = all.enter(one(254), later);
+    assert_eq!(locked(&all.0).1.len(), 3);
+    drop((silent, new, next));
+    assert!(locked(&all.0).1.is_empty());
 }
 
 #[test]

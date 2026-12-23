@@ -10,11 +10,17 @@
 //! - The proxy's own address may be http or https, with a user name and a password in it. Those go to the proxy only, and
 //!   never into a log or an error.
 //!
-//! **Where a request may lead, with a proxy between** (`Resolver::allowed_through`): the name is looked up here too, and one
-//! that leads home as seen from here is refused as without a proxy. But it is the proxy that connects, by the name and its
-//! own name server. So a name that has no address here is judged by how it is written alone (`near`), and one that says
-//! something else to the proxy than to us is not noticed: what the proxy may reach is then for its own rules to say. An
-//! address written in numbers is always judged.
+//! **Where a request may lead, with a proxy between** (`Resolver::allowed_through`): the name is looked up and its addresses are
+//! checked here, as without a proxy.
+//!
+//! - https: the proxy is asked to connect to an address that was checked (`open_to`). The name is only in the certificate's
+//!   check and inside the encrypted connection, so it does not matter where it leads for the proxy.
+//! - http: the proxy is given the name, for not every one takes an address there. Its own name server counts then: what it says
+//!   other than ours is not noticed, and what the proxy may reach is for its own rules to say.
+//! - A name that has no address here is refused, but for the provider's own host and its guide's, which the proxy is given
+//!   by name. `PORTALCAST_PROXY_RESOLVES=1`, for an install without a name server, leaves all such names to the
+//!   proxy, but for those that say themselves that they are at home or this machine (`near`).
+//! - What this server's own settings name (`Reach::Trusted`, http_out.rs) is not looked up.
 
 use crate::upstream::{Failed, host_key};
 use hyper::header::HeaderValue;
@@ -26,8 +32,9 @@ use tokio::net::TcpStream;
 use url::{Host, Url};
 
 /// All that says how others are reached, for a program started from here.
-pub const VARIABLES: [&str; 12] = [
+pub const VARIABLES: [&str; 13] = [
     "PORTALCAST_ALONE",
+    PROXY_RESOLVES,
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "ALL_PROXY",
@@ -40,12 +47,15 @@ pub const VARIABLES: [&str; 12] = [
     EXTRA_CERTIFICATES,
     REJECT_UNAUTHORIZED,
 ];
+const PROXY_RESOLVES: &str = "PORTALCAST_PROXY_RESOLVES";
 const USE_ENV_PROXY: &str = "NODE_USE_ENV_PROXY";
 pub const EXTRA_CERTIFICATES: &str = "NODE_EXTRA_CA_CERTS";
 const REJECT_UNAUTHORIZED: &str = "NODE_TLS_REJECT_UNAUTHORIZED";
 
 /// Reaching the proxy and its answer to CONNECT. Most callers have a shorter time of their own.
 const WITHIN: Duration = Duration::from_secs(30);
+/// Addresses of one host that are tried.
+const TRIES: usize = 3;
 /// The most a proxy's answer to CONNECT may be.
 const ANSWER_MAX: usize = 16 * 1024;
 
@@ -115,6 +125,29 @@ impl Proxy {
         self.authorization.as_ref()
     }
 
+    /// A connection that the proxy has opened to one of these addresses, and which; without any, to the name.
+    pub async fn open_to(
+        &self,
+        name: &str,
+        addresses: &[IpAddr],
+        port: u16,
+    ) -> Result<(Box<dyn Wire>, Option<IpAddr>), Failed> {
+        if addresses.is_empty() {
+            return Ok((self.open(Some((name, port))).await?, None));
+        }
+        // IPv4 first: many a proxy has nothing else.
+        let mut addresses = addresses.to_vec();
+        addresses.sort_by_key(IpAddr::is_ipv6);
+        let mut why = Failed::Lookup;
+        for address in addresses.into_iter().take(TRIES) {
+            match self.open(Some((&address.to_string(), port))).await {
+                Ok(wire) => return Ok((wire, Some(address))),
+                Err(failed) => why = failed,
+            }
+        }
+        Err(why)
+    }
+
     /// A connection to the proxy. `target`: one that it has opened to there.
     pub async fn open(&self, target: Option<(&str, u16)>) -> Result<Box<dyn Wire>, Failed> {
         let opened = async {
@@ -176,6 +209,19 @@ impl Proxy {
             Some(200..=299) | None => Err(Failed::Proxy("its answer is not one of a proxy".into())),
             Some(status) => Err(refused(status)),
         }
+    }
+}
+
+/// `http://host:port` for a proxy to read; `host` as `host_key` gives it.
+pub fn origin(host: &str, port: u16) -> String {
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    };
+    match port {
+        80 => format!("http://{host}"),
+        port => format!("http://{host}:{port}"),
     }
 }
 
@@ -342,6 +388,11 @@ fn environment(name: &str) -> Option<String> {
     std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
 }
 
+/// Whether a name without an address here is left to the proxy's name server.
+pub fn proxy_resolves() -> bool {
+    environment(PROXY_RESOLVES).as_deref() == Some("1")
+}
+
 impl Ways {
     /// This server's.
     pub fn here() -> Arc<Ways> {
@@ -411,6 +462,7 @@ pub fn at_start() -> Result<(), String> {
             "https": ways.axios[1].is_some(),
             "jellyfin_and_playlists": ways.fetch.iter().any(Option::is_some),
             "exceptions": ways.exceptions.len(),
+            "proxy_resolves": proxy_resolves(),
         }));
     }
     if environment(REJECT_UNAUTHORIZED).as_deref() == Some("0") {
@@ -422,7 +474,7 @@ pub fn at_start() -> Result<(), String> {
     Ok(())
 }
 
-/// Where a name leads that has no address here.
+/// Where a name leads that has no address here, when the proxy is to resolve it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Near {
     ThisMachine,

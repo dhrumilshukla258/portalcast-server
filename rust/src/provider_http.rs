@@ -319,12 +319,12 @@ impl Client {
             return start(tcp, place, Some(allowed[0]), None).await;
         }
         if let Some(proxy) = way {
-            let peer = allowed.first().copied();
             if !https {
+                let peer = allowed.first().copied();
                 let wire = proxy.open(None).await?;
                 return start(wire, place, peer, Some(proxy)).await;
             }
-            let wire = proxy.open(Some((host, *port))).await?;
+            let (wire, peer) = proxy.open_to(host, allowed, *port).await?;
             return start(encrypted(host, wire).await?, place, peer, None).await;
         }
         let mut why = Failed::Lookup;
@@ -361,15 +361,7 @@ where
 
 /// The same head for a proxy that asks for an http address itself: with the whole address, and who asks the proxy.
 fn for_reader(head: &[u8], (_, host, port): &Place, account: Option<&[u8]>) -> Vec<u8> {
-    let host = if host.contains(':') {
-        format!("[{host}]")
-    } else {
-        host.clone()
-    };
-    let origin = match port {
-        80 => format!("http://{host}"),
-        port => format!("http://{host}:{port}"),
-    };
+    let origin = crate::outbound_way::origin(host, *port);
     // After the method.
     let at = head.iter().position(|b| *b == b' ').map_or(0, |at| at + 1);
     let mut out = [&head[..at], origin.as_bytes(), &head[at..]].concat();

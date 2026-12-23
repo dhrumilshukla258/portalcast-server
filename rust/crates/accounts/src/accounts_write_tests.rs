@@ -15,7 +15,7 @@ const GOOD: &str = "Right-horse9";
 
 fn database() -> Mutex<Connection> {
     let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(include_str!("../schema/schema.sql"))
+    conn.execute_batch(include_str!("../../../schema/schema.sql"))
         .unwrap();
     Mutex::new(conn)
 }
@@ -104,7 +104,10 @@ fn plain_body(text: &str, secret: &Secret, now_s: u64) -> Value {
 
 #[test]
 fn accounts_match_node() {
-    let data: Value = serde_json::from_str(include_str!("../tests/cases/accounts.json")).unwrap();
+    let data: Value = serde_json::from_str(
+        &std::fs::read_to_string(portalcast_base::testing::cases().join("accounts.json")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(data["iterations"], ITERATIONS);
     let secret = Secret::from_value(data["secret"].as_str().unwrap());
     let mut answered = 0;
@@ -277,7 +280,7 @@ fn two_first_set_ups_give_one_admin() {
         Mutex::new(conn)
     };
     lock(&open())
-        .execute_batch(include_str!("../schema/schema.sql"))
+        .execute_batch(include_str!("../../../schema/schema.sql"))
         .unwrap();
     let start = std::sync::Barrier::new(4);
     let run = |i: i32| {

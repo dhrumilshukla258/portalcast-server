@@ -7,7 +7,8 @@
 //!   together, or is only half written, is not taken: the one before stays, with one line in the log.
 //! - TLS 1.2 and 1.3, HTTP/1.1.
 //! - **A handshake** has ten seconds. Of those under way there are at most `PER_NETWORK` from one address (IPv6: one /64)
-//!   and `IN_ALL` together. One more ends the oldest of whoever has the most, so a flood ends its own, and a client
+//!   and `IN_ALL` together. With no room left in all, those older than `OLD` end first; one more than that ends the
+//!   oldest of whoever has the most. So a flood ends its own, and a client
 //!   that is done in a moment gets through.
 //! - Plain HTTP on this port is answered with a short 400.
 
@@ -21,7 +22,7 @@ use std::net::{IpAddr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
@@ -38,6 +39,8 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 const PER_NETWORK: usize = 32;
 /// Each may hold some 64 KB: 16 MB at the worst.
 const IN_ALL: usize = 256;
+/// A client that means it is done sooner, also from far away.
+const OLD: Duration = Duration::from_secs(2);
 /// A chain of certificates is a few KB.
 const FILE_MAX: u64 = 1024 * 1024;
 /// The first byte of a TLS connection: a handshake record.
@@ -137,7 +140,7 @@ impl Tls {
 
     /// The encrypted connection. None: there is none, and nothing more to do.
     pub async fn accept(&self, tcp: TcpStream, peer: IpAddr) -> Option<TlsStream<TcpStream>> {
-        let (_place, pushed_out) = self.unfinished.enter(network_of(peer));
+        let (_place, pushed_out) = self.unfinished.enter(network_of(peer), Instant::now());
         tokio::select! {
             done = timeout(self.handshake, self.shake_hands(tcp)) => done.ok().flatten(),
             _ = pushed_out => None,
@@ -248,6 +251,7 @@ fn network_of(peer: IpAddr) -> IpAddr {
 struct Entry {
     id: u64,
     network: IpAddr,
+    since: Instant,
     /// Dropped, it ends the handshake.
     _end: oneshot::Sender<()>,
 }
@@ -274,10 +278,13 @@ impl Drop for Place {
 
 impl Unfinished {
     /// A place, and what ends when another needs it more.
-    fn enter(self: &Arc<Self>, network: IpAddr) -> (Place, oneshot::Receiver<()>) {
+    fn enter(self: &Arc<Self>, network: IpAddr, now: Instant) -> (Place, oneshot::Receiver<()>) {
         let (end, ended) = oneshot::channel();
         let mut all = locked(&self.0);
         let (next, list) = &mut *all;
+        if list.len() >= IN_ALL {
+            list.retain(|entry| now.saturating_duration_since(entry.since) <= OLD);
+        }
         let own = list.iter().filter(|entry| entry.network == network).count();
         let who = if own >= PER_NETWORK {
             Some(network)
@@ -294,6 +301,7 @@ impl Unfinished {
         list.push_back(Entry {
             id,
             network,
+            since: now,
             _end: end,
         });
         let place = Place {

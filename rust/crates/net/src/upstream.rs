@@ -55,8 +55,8 @@ const LOOKUPS: usize = 4;
 const LOOKUP_LIMIT: Duration = Duration::from_secs(15);
 /// The wait for one of those places, before that.
 const LOOKUP_TURN: Duration = Duration::from_secs(5);
-/// Behind an outbound proxy a name that is not answered for in this time counts as one without an address:
-/// the proxy has a name server of its own.
+/// Behind an outbound proxy a name that is not answered for in this time counts as one without an address. As long at
+/// most is the wait for a turn before that.
 const PROXIED_LOOKUP: Duration = Duration::from_secs(3);
 /// The next address is tried after this long without a connection; the first try goes on.
 const HEAD_START: Duration = Duration::from_millis(250);
@@ -113,12 +113,12 @@ impl std::fmt::Display for Failed {
 
 impl std::error::Error for Failed {}
 
-/// A host name as compared (upstreamGuard.ts hostKey): lower case, no brackets, no trailing dot.
+/// A host name as compared (upstreamGuard.ts hostKey): lower case, no brackets, no dots at its end (Node takes one away).
 pub fn host_key(host: &str) -> String {
     let lower = host.to_lowercase();
     let name = lower.strip_prefix('[').unwrap_or(&lower);
     let name = name.strip_suffix(']').unwrap_or(name);
-    name.strip_suffix('.').unwrap_or(name).to_string()
+    name.trim_end_matches('.').to_string()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,6 +228,8 @@ pub struct Resolver {
     lookup_limit: Duration,
     lookup_turn: Duration,
     pub(crate) proxied_limit: Duration,
+    /// Names without an address here are left to the proxy.
+    pub(crate) proxy_resolves: bool,
 }
 
 impl Default for Resolver {
@@ -248,6 +250,7 @@ impl Resolver {
             lookup_limit: LOOKUP_LIMIT,
             lookup_turn: LOOKUP_TURN,
             proxied_limit: PROXIED_LOOKUP,
+            proxy_resolves: crate::outbound_way::proxy_resolves(),
         }
     }
 
@@ -259,6 +262,17 @@ impl Resolver {
 
     /// `keeps_failures`: a stream's next try must not fail for a name server that is back.
     async fn find(&self, host: &str, keeps_failures: bool) -> Found {
+        let limits = (self.lookup_turn, self.lookup_limit);
+        self.find_within(host, keeps_failures, limits).await
+    }
+
+    /// `limits`: for the wait for a turn, and for the lookup itself.
+    async fn find_within(
+        &self,
+        host: &str,
+        keeps_failures: bool,
+        limits: (Duration, Duration),
+    ) -> Found {
         let name = host_key(host);
         if let Some(address) = crate::private_address::parse(&name) {
             return Ok(Arc::from([address]));
@@ -285,7 +299,7 @@ impl Resolver {
             }
         };
         let found = cell
-            .get_or_init(|| self.look_up(name.clone()))
+            .get_or_init(|| self.look_up(name.clone(), limits))
             .await
             .clone();
         // Busy: it was never asked for.
@@ -301,8 +315,8 @@ impl Resolver {
         found
     }
 
-    async fn look_up(&self, name: String) -> Found {
-        let turn = timeout(self.lookup_turn, self.turns.clone().acquire_owned()).await;
+    async fn look_up(&self, name: String, (turn, limit): (Duration, Duration)) -> Found {
+        let turn = timeout(turn, self.turns.clone().acquire_owned()).await;
         let Ok(Ok(turn)) = turn else {
             return Err(Failed::Busy);
         };
@@ -312,7 +326,7 @@ impl Resolver {
             let _turn = turn;
             lookup(&asked)
         });
-        let mut addresses = match timeout(self.lookup_limit, found).await {
+        let mut addresses = match timeout(limit, found).await {
             Ok(Ok(Ok(addresses))) => addresses,
             _ => Vec::new(),
         };
@@ -356,9 +370,9 @@ impl Resolver {
         })
     }
 
-    /// The same for a request that an outbound proxy sends on. Nothing in the list: the name has no address here and was
-    /// judged by how it is written, or it was not looked up at all (`Reach::Trusted`). What that does and does not
-    /// keep away: outbound_way.rs.
+    /// The same for a request that an outbound proxy sends on. A name without an address here is refused, but for the
+    /// provider's own and its guide's, or where the proxy's name server is to decide (`proxy_resolves`): then, and for
+    /// `Reach::Trusted`, there is nothing in the list, and the proxy is given the name. More: outbound_way.rs.
     pub async fn allowed_through(&self, url: &Url, reach: Reach, facts: &Facts) -> Found {
         let (_, host, port) = place_of(url)?;
         let home_network = match reach {
@@ -366,44 +380,24 @@ impl Resolver {
             Reach::Public => None,
             Reach::Relay { home_network } => Some(home_network),
         };
-        match timeout(self.proxied_limit, self.find(&host, true)).await {
-            Ok(Ok(_)) => return self.allowed(url, reach, facts).await,
-            Ok(Err(Failed::Lookup)) => {}
-            Ok(Err(failed)) => return Err(failed),
-            Err(_) => self.give_up(&host),
+        let limits = (self.proxied_limit, self.proxied_limit);
+        match self.find_within(&host, true, limits).await {
+            Ok(_) => return self.allowed(url, reach, facts).await,
+            Err(Failed::Lookup) => {}
+            // Too many lookups at once says nothing about the name.
+            Err(failed) => return Err(failed),
         }
-        let provider = facts.provider.as_ref().filter(|_| home_network.is_some());
-        let is_asked_for = home_network.is_some()
-            && (facts.is_provider_host(&host) || facts.is_guide(&host, port));
-        let is_allowed = is_asked_for
-            || match near(&host) {
-                None => true,
-                Some(Near::ThisMachine) => false,
-                Some(Near::Home) => match provider {
-                    _ if home_network == Some(true) => true,
-                    None => false,
-                    Some(provider) => {
-                        let own = self.find(&provider.host, true);
-                        match timeout(self.proxied_limit, own).await {
-                            Ok(Ok(own)) => own.iter().any(|a| is_not_public(*a)),
-                            _ => near(&provider.host).is_some(),
-                        }
-                    }
-                },
-            };
-        if is_allowed {
+        if home_network.is_some() && (facts.is_provider_host(&host) || facts.is_guide(&host, port))
+        {
             return Ok(Arc::from([]));
         }
-        Err(Failed::Refused {
-            home: near(&host) == Some(Near::Home),
-        })
-    }
-
-    /// A name whose lookup was given up is one without an address, for as long as any other.
-    fn give_up(&self, host: &str) {
-        if let Some(answer) = locked(&self.answers).get_mut(host) {
-            answer.at = Instant::now();
-            let _ = answer.found.set(Err(Failed::Lookup));
+        if !self.proxy_resolves {
+            return Err(Failed::Lookup);
+        }
+        match near(&host) {
+            Some(Near::ThisMachine) => Err(Failed::Refused { home: false }),
+            Some(Near::Home) if home_network != Some(true) => Err(Failed::Refused { home: true }),
+            _ => Ok(Arc::from([])),
         }
     }
 
@@ -820,11 +814,11 @@ impl Upstream {
             return self.start(tcp, Some(peer)).await;
         }
         if let Some(proxy) = way {
-            let peer = addresses.first().copied();
             if !https {
+                let peer = addresses.first().copied();
                 return self.start(proxy.open(None).await?, peer).await;
             }
-            let wire = proxy.open(Some((host, *port))).await?;
+            let (wire, peer) = proxy.open_to(host, addresses, *port).await?;
             return self.start(secured(host, wire).await?, peer).await;
         }
         let (tcp, peer) = first_to_answer(addresses, *port).await?;
@@ -929,7 +923,11 @@ impl Head {
             (None, _) => return Err(Failed::Address("host")),
         };
         let target = match reader {
-            Some(_) => format!("http://{host}{path}"),
+            // The name as it was judged.
+            Some(_) => {
+                let (_, name, port) = place_of(url)?;
+                format!("{}{path}", crate::outbound_way::origin(&name, port))
+            }
             None => path,
         };
         let host = HeaderValue::from_str(&host).map_err(|_| Failed::Address("host"))?;

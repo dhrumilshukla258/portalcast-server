@@ -33,7 +33,7 @@ Admin-only (`requireAdmin`). Returns:
 }
 ```
 
-`loggedInLast24h`/`loggedInLast7d` and `recentLogins` depend on `User.lastLogin`, set on every successful login path (Google, admin-bootstrap, email/password — see `src/routes/account/auth.ts`, `rust/src/auth.rs`).
+`loggedInLast24h`/`loggedInLast7d` and `recentLogins` depend on `User.lastLogin`, set on every successful login path (Google, admin-bootstrap, email/password — see `src/routes/account/auth.ts`, `rust/crates/accounts/src/auth.rs`).
 
 ### `GET /api/admin/streams` (`src/routes/account/userManagement.ts`)
 
@@ -79,9 +79,9 @@ Part of the Discover feature ([[skill-discover]]), surfaced here because it's a 
 
 ## Who may use the live connection
 
-**Which side holds it.** Rust, behind the front door (`rust/src/live_connection.rs`, whose header says who is told what and what limits apply; `engine_polling.rs` is the protocol). It speaks socket.io over long polling only: the handshake offers no upgrade and a WebSocket gets a 400. `socketService` is then `src/services/liveSender.ts`, which passes Node's messages on. `SocketService.ts` with the socket.io package serves installs without the front door and `RUST_LEAVE=sockets`. A change to an event, a payload or who is told goes into both; `rust/tests/cases/gen-sockets.ts` records what Node does.
+**Which side holds it.** Rust, behind the front door (`rust/crates/accounts/src/live_connection.rs`, whose header says who is told what and what limits apply; `engine_polling.rs` is the protocol). It speaks socket.io over long polling only: the handshake offers no upgrade and a WebSocket gets a 400. `socketService` is then `src/services/liveSender.ts`, which passes Node's messages on. `SocketService.ts` with the socket.io package serves installs without the front door and `RUST_LEAVE=sockets`. A change to an event, a payload or who is told goes into both; `rust/tests/cases/gen-sockets.ts` records what Node does.
 
-Every socket starts as a stranger: it is told nothing (device lists, counts, `config_changed`) and does nothing (cast, register). `join_user_room {token}` signs it in, which every web app version sends right after connecting; a `register` that came before waits for it. Accounts are looked at again every minute, so one that is switched off or loses its admin role loses what it had. Only admins get devices' addresses. Tests: test/socket-sign-in.test.ts, `rust/src/live_connection_tests.rs`, `rust/tests/front.rs`.
+Every socket starts as a stranger: it is told nothing (device lists, counts, `config_changed`) and does nothing (cast, register). `join_user_room {token}` signs it in, which every web app version sends right after connecting; a `register` that came before waits for it. Accounts are looked at again every minute, so one that is switched off or loses its admin role loses what it had. Only admins get devices' addresses. Tests: test/socket-sign-in.test.ts, `rust/crates/accounts/src/live_connection_tests.rs`, `rust/tests/front.rs`.
 
 Rust only: changes of the devices are told together, a second later; a device's id can only be taken over by the same account or from the same address; what the admin password opened ends with its token (an account's goes on). Casts are limited (256 KB, 20 in 10 s). When all places are taken (2,000, or 200 from one address) the oldest app that has not signed in goes. A banned address opens no new session.
 
@@ -103,7 +103,7 @@ How many devices there are (behind the front door: as Rust said within the last 
 
 - `src/routes/account/userManagement.ts` — `/api/admin/stats`, `/api/admin/streams`, `/api/admin/portal-metrics`, user CRUD
 - `src/services/RequestMetrics.ts` — portal request-volume tracking backing `/api/admin/portal-metrics` and the `portal_request` socket feed
-- `rust/src/live_connection.rs`, `src/services/liveSender.ts` — the live connection behind the front door
+- `rust/crates/accounts/src/live_connection.rs`, `src/services/liveSender.ts` — the live connection behind the front door
 - `src/services/SocketService.ts` — the same in Node, without the front door: `getActiveDeviceCount()`, live logs (`start_logging`/`server_log`) and live portal-metrics (`start_portal_metrics`/`portal_request`) rooms, `identify()`
 - `src/infra/logger.ts` — wraps `logger.*` calls to also broadcast over the `"logging"` socket room
 - `src/models/User.ts` — `lastLogin` column

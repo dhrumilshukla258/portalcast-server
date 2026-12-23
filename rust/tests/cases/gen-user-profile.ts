@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/user-profile.json: what GET /api/user/profile gives
 // (src/routes/account/user.ts) for accounts and stored preferences of every kind: the status
-// and the body as sent. rust/src/account.rs profile() must give the same, or leave it to Node.
+// and the body as sent. rust/crates/accounts/src/account.rs profile() must give the same, or leave it to Node.
 // Run: npx tsx rust/tests/cases/gen-user-profile.ts
 import fs from "fs";
 import os from "os";

@@ -1,0 +1,39 @@
+# Who may come in: sign-in, Google and Jellyfin sign-in, pairing, refresh tokens, accounts and their writes, mail,
+# the viewer's own writes, the live connection (docs/rust-crates-plan.md).
+[package]
+name = "portalcast-accounts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+doctest = false
+
+[features]
+# What tests share, also those of other crates; never in the shipped program.
+testing = ["portalcast-base/testing", "portalcast-net/testing"]
+
+[dependencies]
+portalcast-base = { path = "../base" }
+portalcast-net = { path = "../net" }
+tokio.workspace = true
+hyper.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+serde_json.workspace = true
+getrandom.workspace = true
+rusqlite.workspace = true
+url.workspace = true
+httpdate.workspace = true
+sha2.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+ring.workspace = true
+
+[dev-dependencies]
+portalcast-base = { path = "../base", features = ["testing"] }
+portalcast-net = { path = "../net", features = ["testing"] }
+
+[lints]
+workspace = true
