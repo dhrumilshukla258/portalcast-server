@@ -1,7 +1,7 @@
 // Writes rust/tests/cases/small-routes.json: the small reads and writes of rust/src/small_routes.rs as
 // Node's own routes answer them (health, provider key, expiry, measured quality, subtitle accounts), one
 // after another on a temp database with a set clock, the route gate in front; and what Node's nightly
-// clean-up leaves of a database and of an image folder (rust/src/cleanup.rs).
+// clean-up leaves of a database and of an image folder (rust/crates/upkeep/src/cleanup.rs).
 //
 // After each request: the answer, what a subtitle site was asked and said (a stand-in for all of them;
 // nothing leaves this machine), the rows when they changed (what is encrypted, in the clear after

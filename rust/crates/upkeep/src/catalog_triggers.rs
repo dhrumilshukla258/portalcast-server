@@ -218,7 +218,7 @@ mod tests {
     }
 
     fn recorded() -> Value {
-        serde_json::from_str(include_str!("../tests/cases/catalog-keeper.json")).unwrap()
+        serde_json::from_str(include_str!("../../../tests/cases/catalog-keeper.json")).unwrap()
     }
 
     fn triggers(conn: &Connection) -> Vec<(String, String)> {

@@ -255,7 +255,7 @@ mod tests {
     fn the_budget_and_the_pause() {
         let dir = scratch("budget");
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         let rows: Vec<Value> = (0..6)
             .map(|n| {
@@ -317,13 +317,13 @@ mod tests {
     /// Node's own pass (rust/tests/cases/jobs.json "prefill"): same summary, same files, same asks in order.
     #[test]
     fn the_pass_equals_nodes() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/jobs.json");
+        let path = portalcast_base::testing::cases().join("jobs.json");
         let recorded: Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let case = &recorded["prefill"];
         let dir = scratch("node");
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         fill(&conn, &case["tables"]);
         for file in case["before"].as_array().unwrap() {

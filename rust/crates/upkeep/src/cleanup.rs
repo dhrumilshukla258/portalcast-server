@@ -171,7 +171,7 @@ fn run(conn: &mut Connection, rules: &[Rule], now_ms: u64) -> Result<String, Str
         let table = rule.table;
         let done = match &is_trusted {
             Ok(false) if rule.keeps_some => {
-                crate::front::log(
+                crate::log::log(
                     json!({ "event": "cleanup_waits", "table": table, "reason": "clock" }),
                 );
                 said.push(format!("{table}: waits until the clock is sure"));
@@ -182,7 +182,7 @@ fn run(conn: &mut Connection, rules: &[Rule], now_ms: u64) -> Result<String, Str
         };
         match done {
             Ok(done) => {
-                crate::front::log(json!({
+                crate::log::log(json!({
                     "event": "cleanup",
                     "table": table,
                     "before": done.before,
@@ -199,7 +199,7 @@ fn run(conn: &mut Connection, rules: &[Rule], now_ms: u64) -> Result<String, Str
             }
             Err(error) => {
                 has_failed = true;
-                crate::front::log(
+                crate::log::log(
                     json!({ "event": "cleanup_failed", "table": table, "error": error }),
                 );
                 said.push(format!("{table}: failed"));
@@ -381,14 +381,14 @@ mod tests {
     use crate::catalog_route::tests::fill;
 
     fn recorded() -> Value {
-        let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let cases = portalcast_base::testing::cases();
         let text = std::fs::read_to_string(cases.join("small-routes.json")).unwrap();
         serde_json::from_str(&text).unwrap()
     }
 
     fn database(tables: &Value) -> Connection {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         fill(&conn, tables);
         conn

@@ -12,7 +12,7 @@
 //   - overrides, Discover cache clears (enrichment, local library scans, edits), video quality
 //     reports and setting changes: counted here
 //   - the active IPTV profile
-// With PORTALCAST_KEEPER=rust all of it is counted by the front door (rust/src/catalog_keeper.rs), which is told
+// With PORTALCAST_KEEPER=rust all of it is counted by the front door (rust/crates/upkeep/src/catalog_keeper.rs), which is told
 // what only this server sees.
 // Personal answers (Home) add what that viewer's Home depends on (X-Home-Version, content/home.ts
 // homeVersionOf): their own history, what anyone has watched, the day, trending and charts.

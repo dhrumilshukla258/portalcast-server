@@ -13,28 +13,20 @@ mod admin_settings;
 mod admin_titles;
 mod admin_users;
 mod alone;
-mod catalog_keeper;
-mod catalog_triggers;
 mod channel_logos;
-mod cleanup;
 mod control;
 mod custom_art;
-mod downloads;
 mod failure_rows;
 mod front;
 mod jobs;
 mod launch;
 mod multipart;
-mod play_link;
 mod portal_figures;
 mod portal_health;
-mod poster_prefill;
 mod profile_secrets;
 mod small_routes;
 mod start_up;
-mod storage_steps;
 mod stream_failures;
-mod title_open;
 mod title_side;
 mod title_words;
 
@@ -64,6 +56,7 @@ use portalcast_net::{
     route_gate, security, stream_events, stream_relay, stream_tokens, tls_listener, tmdb_http,
     upstream, watching,
 };
+use portalcast_play::{downloads, play_link, title_open};
 use portalcast_provider::{
     provider_downloads, provider_pace, provider_side, provider_stalker, provider_wire,
 };
@@ -72,6 +65,7 @@ use portalcast_titles::{
     match_rules, people_jobs, title_store,
 };
 use portalcast_tv::{channel_list, guide, sports, sports_fetch, sports_leagues, sports_skip};
+use portalcast_upkeep::{catalog_keeper, cleanup, poster_prefill, storage_steps};
 
 fn main() -> std::process::ExitCode {
     // Node starts this program again for one catalog build (catalog/buildProcess.ts).

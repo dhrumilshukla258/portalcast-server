@@ -27,7 +27,9 @@ dependencies; this split was checked against them, and what points the wrong way
 | `lists` | 8,027 | list_catchup, list_day, list_routes, list_side, list_warm, provider_lists, guide_download | provider, net, base |
 | `library` | 5,553 | library_scan, library_probe, jellyfin_sync | titles, media, net, base |
 | `media` | 19,286 | image_*, local_files, local_images, jellyfin_relay, media_probe, subtitle*, live, live_portal, live_channel, live_segments | net |
-| `portalcast` (the program, `rust/src`) | 35,600 | front, control, jobs, cleanup, poster_prefill, title_open, play_link, small_routes, admin_*, start_up, storage_steps, stream_failures, title_side, channel_logos, custom_art, what joins two crates | all |
+| `play` | 3,783 | title_open, play_link, downloads | catalog, media, provider, net, base |
+| `upkeep` | 3,671 | catalog_keeper, catalog_triggers, cleanup, poster_prefill, storage_steps | catalog, titles, net, base |
+| `portalcast` (the program, `rust/src`) | 35,600 | front, control, jobs, small_routes, admin_*, start_up, stream_failures, title_side, channel_logos, custom_art, what joins two crates | all |
 
 `accounts`, `titles`, `provider` and `media` do not know each other; `library` (over titles and media) and `lists` (over provider) sit beside them. What joins two of them stays in the program (`title_side`, `channel_logos`, Admin). `catalog` was the largest part; it is now three crates: `discover` and `tv` use `catalog`, not each other.
 
@@ -96,6 +98,7 @@ Each step is one commit, moves files with `git mv`, changes no behaviour, and is
 3. **`media`** (done), then **`accounts`** (done).
 4. **`provider`**, once `list_*` and `guide_download` are merged and used.
 5. **`titles`** (written 2026-12-22, the second half not compiled yet).
+10. **`play`, `upkeep`** (written 2026-12-22, not compiled yet): `title_open`, `play_link`, `downloads`; the keeper, clean-up, storage steps, poster prefill. `launch` and `control` stay: `launch` prints the program's `VERSION`, `control` holds `TitleSide`, `Jobs` and `FiguresHere`.
 6. **`catalog`, `discover`, `tv`** (written 2026-12-22, not compiled yet): one step, three crates; every `pub(crate)` of `catalog` is `pub`, as
    `discover`, `tv` and the program name them. `discover` and `tv` have none that leaves them. The files of `guide`, `sports*` and `channel_list` changed
    only in paths (`include_str!`, `front::log`, `Clock`, `allowed`), for another branch is working on them.

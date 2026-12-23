@@ -1,4 +1,4 @@
-// Whether what an app asks to play is a file of the film it names (rust/src/play_link.rs is_own_file). Only then can a
+// Whether what an app asks to play is a file of the film it names (rust/crates/play/src/play_link.rs is_own_file). Only then can a
 // failure of it say something about the film: an app sends the file's id, the film's id and a command as it likes.
 
 import { Op } from "sequelize";

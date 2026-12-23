@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/leftovers.json: what Node's own code answers where Rust has still left a request to
-// Node, for rust/src/downloads.rs and rust/crates/media/src/local_hls.rs.
+// Node, for rust/crates/play/src/downloads.rs and rust/crates/media/src/local_hls.rs.
 //
 //  - `downloads`: GET and HEAD /api/v2/download (src/routes/stalkerV2/downloads.ts) for an Xtream provider, through
 //    hapi on a real connection, with every provider a stand-in on this machine (as gen-stream-relay.ts: names

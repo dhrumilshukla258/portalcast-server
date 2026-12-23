@@ -572,7 +572,7 @@ const init = async () => {
   // delete is safe with no edge cases to worry about.
   const runDbCleanup = async () => {
     // Behind the front door Rust cleans up, by the same ages; what could be missed waits while the clock
-    // cannot be believed (rust/src/cleanup.rs). Its refusal is not a reason to do it here.
+    // cannot be believed (rust/crates/upkeep/src/cleanup.rs). Its refusal is not a reason to do it here.
     if (frontCleansUp) {
       const { summary } = await frontDoorCall("POST", "/cleanup/daily", {}, 3_600_000);
       logger.info(`[cleanup] ${summary}`);

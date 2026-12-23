@@ -160,7 +160,7 @@ pub fn run_steps(c: &mut Connection, copy: &Result<(), String>, now: u64) -> Rep
         match ran {
             Ok(what) => {
                 let ms = begun.elapsed().as_millis() as u64;
-                crate::front::log(json!({
+                crate::log::log(json!({
                     "event": "storage_step", "step": step.name, "did": what, "ms": ms,
                 }));
                 report.done.push(step.name);

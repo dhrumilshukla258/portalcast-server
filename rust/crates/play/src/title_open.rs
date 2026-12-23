@@ -35,7 +35,6 @@
 //! depend on TMDB's season count (`season_count`: Node remembers it), and whatever the modules
 //! this uses leave to it.
 
-use crate::auth::{Outcome, reply};
 use crate::catalog_changed::{cached_text, js_string};
 use crate::catalog_groups::strip_id;
 use crate::catalog_page::{
@@ -49,6 +48,7 @@ use crate::episode_info::{
 use crate::js_json::{JsObject, falsy};
 use crate::left_to_node::{watched, why};
 use crate::live_portal::PortalCalls;
+use crate::outcome::{Outcome, reply};
 use crate::provider_door::{Answer, Op, ProviderDoor};
 use crate::sealed_cmd::seal;
 use crate::season_merge::{
@@ -1118,7 +1118,7 @@ where
                 .ask_node("/__front/title-gone", message, GONE_LIMIT);
             // The next one to open it says so again.
             if let Err(why) = told.await {
-                crate::front::log(json!({ "event": "title_gone_not_told", "id": id, "why": why }));
+                crate::log::log(json!({ "event": "title_gone_not_told", "id": id, "why": why }));
             }
         });
     }
@@ -1732,7 +1732,7 @@ mod tests {
         let path = folder.join("database.db");
         let conn = crate::db::for_tests(&path);
         conn.execute_batch("PRAGMA journal_mode=WAL").unwrap();
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         for tables in tables {
             let mut tables = (*tables).clone();
@@ -1753,7 +1753,7 @@ mod tests {
     }
 
     fn recorded(kind: &str) -> Value {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let text = std::fs::read_to_string(dir.join(format!("title-open-{kind}.json"))).unwrap();
         serde_json::from_str(&text).unwrap()
     }

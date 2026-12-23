@@ -38,7 +38,7 @@ use crate::secret::Secret;
 use crate::stream_tokens::{ItemType, Kind, Meta, Own, Resolve, StreamTokens};
 use hyper::header;
 use hyper::{Method, Response, StatusCode};
-pub(crate) use portalcast_base::query::values;
+pub use portalcast_base::query::values;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
@@ -581,12 +581,11 @@ impl Download {
 mod tests {
     use super::*;
     use crate::catalog_route::tests::fill;
-    use crate::channel_list::viewer_label;
+    use crate::outcome::viewer_label;
     use crate::provider_door::{AskText, Door};
     use crate::stream_tokens::{Entry, Found, Token};
     use http_body_util::BodyExt;
     use hyper::HeaderMap;
-    use std::path::Path;
     use std::time::Duration;
 
     /// Node, for one request: what its door says, and what it was asked.
@@ -683,7 +682,7 @@ mod tests {
 
     #[tokio::test]
     async fn answers_are_nodes() {
-        let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let cases = portalcast_base::testing::cases();
         let text = std::fs::read_to_string(cases.join("play-link.json")).unwrap();
         let data: Value = serde_json::from_str(&text).unwrap();
         let folder = crate::db::test_folder().join(format!("pc-play-link-{}", std::process::id()));
@@ -691,7 +690,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let database = folder.join("database.db");
         let conn = crate::db::for_tests(&database);
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         fill(&conn, &data["tables"]);
         drop(conn);

@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/play-link.json: GET /api/v2/movie-link and /api/v2/download-link as Node
-// answers them, for rust/src/play_link.rs, with a stand-in portal (Stalker, Xtream or an M3U playlist).
+// answers them, for rust/crates/play/src/play_link.rs, with a stand-in portal (Stalker, Xtream or an M3U playlist).
 //
 // Each case is asked twice, from the same start: at Node's own route, and as the front door asks it
 // (`door`: the op, its arguments, and what src/infra/providerDoor.ts answered). What the portal was asked

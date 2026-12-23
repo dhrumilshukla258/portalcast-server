@@ -33,7 +33,7 @@ All are in `src/config/settings.ts` (Rust reads the same list, `rust/crates/base
 1. `POST /api/auth/device/code` gives `{ deviceCode, userCode, verificationUrl, expiresIn: 300 }`. `userCode` is `ABC-DEF` (readable alphabet); `verificationUrl` is `<public origin>/#/verify?code=ABC-DEF`.
 2. The user opens it on a phone or PC and authorizes with `POST /api/auth/device/authorize` from a logged-in session.
 3. The TV polls `POST /api/auth/device/poll` with `{ deviceCode }`; `status` is `pending`, `authorized` (with tokens, 6-month TV refresh) or `expired`.
-4. Expired `DeviceCode` rows are removed by the nightly clean-up (`rust/src/cleanup.rs`, [[skill-database]]).
+4. Expired `DeviceCode` rows are removed by the nightly clean-up (`rust/crates/upkeep/src/cleanup.rs`, [[skill-database]]).
 
 The web side of this (`Verify.tsx`, `Login.tsx`) is in the webui repo's auth skill.
 

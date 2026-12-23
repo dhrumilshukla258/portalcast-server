@@ -132,7 +132,7 @@ Use after a long offline period. The incremental warm stops at the first known i
 
 ### XtreamCache is never purged by age
 
-`XtreamCache` is deliberately excluded from the nightly clean-up (Node `runDbCleanup` in `src/server.ts`, Rust `rust/src/cleanup.rs`). Write-once rows such as `series_info_*` are filled once by `warmSeriesInfoCache()` and never rewritten, so their `expiresAt` freezes at creation time and crosses any age threshold while the row is still read; deleting them forces a full catalog rebuild on the next warm cycle. See [[skill-database#Scheduled Cleanup]]. The nightly clean-up does purge expired `device_codes` rows and stale `EpgCache` rows.
+`XtreamCache` is deliberately excluded from the nightly clean-up (Node `runDbCleanup` in `src/server.ts`, Rust `rust/crates/upkeep/src/cleanup.rs`). Write-once rows such as `series_info_*` are filled once by `warmSeriesInfoCache()` and never rewritten, so their `expiresAt` freezes at creation time and crosses any age threshold while the row is still read; deleting them forces a full catalog rebuild on the next warm cycle. See [[skill-database#Scheduled Cleanup]]. The nightly clean-up does purge expired `device_codes` rows and stale `EpgCache` rows.
 
 ### `catchupScan()` — also used by the automatic stale-content sweep
 

@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/title-open-{stalker,xtream,m3u}.json: titles of the provider opened through
 // Node's own routes (GET /api/v2/movies and /api/v2/series with a movieId, season parts merged), for
-// rust/src/title_open.rs. The provider clients are the real ones; what they ask a portal or TMDB is
+// rust/crates/play/src/title_open.rs. The provider clients are the real ones; what they ask a portal or TMDB is
 // answered here (an axios adapter; the playlist is a data: link). Every name is invented.
 //
 // `tables` is the database all scenarios start from, a scenario's own rows come on top. A step:

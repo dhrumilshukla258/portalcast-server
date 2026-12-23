@@ -36,8 +36,10 @@ portalcast-library = { path = "rust/crates/library" }
 portalcast-lists = { path = "rust/crates/lists" }
 portalcast-media = { path = "rust/crates/media" }
 portalcast-net = { path = "rust/crates/net" }
+portalcast-play = { path = "rust/crates/play" }
 portalcast-provider = { path = "rust/crates/provider" }
 portalcast-titles = { path = "rust/crates/titles" }
+portalcast-upkeep = { path = "rust/crates/upkeep" }
 portalcast-tv = { path = "rust/crates/tv" }
 tokio.workspace = true
 hyper.workspace = true
@@ -68,8 +70,10 @@ portalcast-library = { path = "rust/crates/library", features = ["testing"] }
 portalcast-lists = { path = "rust/crates/lists", features = ["testing"] }
 portalcast-media = { path = "rust/crates/media", features = ["testing"] }
 portalcast-net = { path = "rust/crates/net", features = ["testing"] }
+portalcast-play = { path = "rust/crates/play", features = ["testing"] }
 portalcast-provider = { path = "rust/crates/provider", features = ["testing"] }
 portalcast-titles = { path = "rust/crates/titles", features = ["testing"] }
+portalcast-upkeep = { path = "rust/crates/upkeep", features = ["testing"] }
 portalcast-tv = { path = "rust/crates/tv", features = ["testing"] }
 
 [lints]

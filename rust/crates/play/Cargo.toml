@@ -1,0 +1,39 @@
+# A title opened and played: the title's files and links, play links, downloads (docs/rust-crates-plan.md).
+[package]
+name = "portalcast-play"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+doctest = false
+
+[features]
+# What tests share, also those of other crates; never in the shipped program.
+testing = ["portalcast-base/testing", "portalcast-net/testing", "portalcast-catalog/testing", "portalcast-media/testing", "portalcast-provider/testing"]
+
+[dependencies]
+portalcast-base = { path = "../base" }
+portalcast-net = { path = "../net" }
+portalcast-catalog = { path = "../catalog" }
+portalcast-media = { path = "../media" }
+portalcast-provider = { path = "../provider" }
+tokio.workspace = true
+hyper.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+url.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+portalcast-base = { path = "../base", features = ["testing"] }
+portalcast-net = { path = "../net", features = ["testing"] }
+portalcast-catalog = { path = "../catalog", features = ["testing"] }
+portalcast-media = { path = "../media", features = ["testing"] }
+portalcast-provider = { path = "../provider", features = ["testing"] }
+
+[lints]
+workspace = true

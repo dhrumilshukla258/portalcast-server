@@ -554,9 +554,11 @@ dependencies = [
  "portalcast-lists",
  "portalcast-media",
  "portalcast-net",
+ "portalcast-play",
  "portalcast-provider",
  "portalcast-titles",
  "portalcast-tv",
+ "portalcast-upkeep",
  "regex",
  "ring",
  "rusqlite",
@@ -719,6 +721,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "portalcast-play"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "portalcast-base",
+ "portalcast-catalog",
+ "portalcast-media",
+ "portalcast-net",
+ "portalcast-provider",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "portalcast-provider"
 version = "0.1.0"
 dependencies = [
@@ -776,6 +797,19 @@ dependencies = [
  "sha1",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "portalcast-upkeep"
+version = "0.1.0"
+dependencies = [
+ "portalcast-base",
+ "portalcast-catalog",
+ "portalcast-net",
+ "portalcast-titles",
+ "rusqlite",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -719,7 +719,7 @@ impl Keeper {
             program: Box::new(|_| {
                 Box::pin(async { Err::<String, String>("the shadow builds nothing".into()) })
             }),
-            log: Box::new(crate::front::log),
+            log: Box::new(crate::log::log),
             clock: Box::new(move || started.elapsed().as_millis() as u64),
         })
     }
@@ -1177,7 +1177,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     fn recorded() -> Value {
-        serde_json::from_str(include_str!("../tests/cases/catalog-keeper.json")).unwrap()
+        serde_json::from_str(include_str!("../../../tests/cases/catalog-keeper.json")).unwrap()
     }
 
     /// Base64 as Node's Buffer writes it.

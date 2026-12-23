@@ -69,7 +69,7 @@ Node hooks: `proxy.ts` (`handleProxyStream` status, `/api/proxy` playlist non-2x
 | `POST` | `/api/admin/stream-failures/{id}/unhide` | Only when `autoHidden` (else 409). Removes the override (or just clears `hidden` if it also carries a rename/move/sort), resets the count, invalidates movie list cache |
 | `DELETE` | `/api/admin/stream-failures/{id}` | `dismissed = true` + count reset; a new failed attempt re-opens it |
 
-Cleanup: the nightly clean-up deletes non-`autoHidden` rows with `updatedAt` older than 30 days (Node: `purgeStaleFailures` in `runDbCleanup`, `src/server.ts`; Rust: `rust/src/cleanup.rs`, table `stream_failures`).
+Cleanup: the nightly clean-up deletes non-`autoHidden` rows with `updatedAt` older than 30 days (Node: `purgeStaleFailures` in `runDbCleanup`, `src/server.ts`; Rust: `rust/crates/upkeep/src/cleanup.rs`, table `stream_failures`).
 
 ---
 

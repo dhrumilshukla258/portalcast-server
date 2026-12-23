@@ -193,7 +193,7 @@ export async function activeSessions(userId: number) {
 }
 
 /** Drop rows expired or revoked for a week (daily cleanup): a clock a few days ahead ends no sign-in. A rotated one stays
- *  60 days: an app that lost the answer and was off so long still gets it (rust/src/cleanup.rs). */
+ *  60 days: an app that lost the answer and was off so long still gets it (rust/crates/upkeep/src/cleanup.rs). */
 export async function purgeRefreshTokens(): Promise<number> {
   const before = (days: number) => ({ [Op.lt]: new Date(Date.now() - days * 86400 * 1000) });
   return RefreshToken.destroy({ where: { [Op.or]: [{ expiresAt: before(7) }, { revokedAt: before(60) }, { revokedAt: before(7), revokedReason: { [Op.or]: [{ [Op.ne]: "rotated" }, { [Op.is]: null }] } }] } });

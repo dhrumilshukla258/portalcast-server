@@ -248,7 +248,7 @@ function dropCurrent(): void {
  * One build at a time; the work runs under the heavy lock.
  */
 export function rebuildCatalogSnapshot(reason: string): Promise<void> {
-  if (versionByRust()) return Promise.resolve(); // the front door builds (rust/src/catalog_keeper.rs)
+  if (versionByRust()) return Promise.resolve(); // the front door builds (rust/crates/upkeep/src/catalog_keeper.rs)
   if (building) return inflight ?? Promise.resolve();
   building = true;
   buildReason = reason;
