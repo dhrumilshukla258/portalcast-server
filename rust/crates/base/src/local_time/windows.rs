@@ -4,29 +4,49 @@
 //! - the zone's rule (`TZI`), and one for each year in which it was another (`Dynamic DST`). The first year's holds
 //!   before it, the last year's after it, as Windows has it.
 //!
-//! `reg.exe` prints names, types and numbers the same in every language. Windows keeps the rules up to date.
+//! `reg.exe` prints names, types and numbers the same in every language. Windows keeps the rules up to date. It gets
+//! `LIMIT`; without the rules `Bias` says how far from UTC the PC is in winter (`by_bias`).
 
 use super::{Change, DAY_S, Day, Posix, Summer, Zone, days_from_civil};
 use std::collections::BTreeMap;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 const CLOCK: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation";
 #[cfg(windows)]
 const ZONES: &str = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones";
 
+#[cfg(windows)]
+const LIMIT: Duration = Duration::from_secs(5);
+
+/// What Windows says of its clock, asked once.
+#[cfg(windows)]
+fn clock() -> Result<&'static str, String> {
+    static SAID: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
+    let said = SAID.get_or_init(|| ask(&[CLOCK]));
+    said.as_deref().map_err(Clone::clone)
+}
+
 /// This PC's zone, read once: a zone chosen later holds from the next start, as elsewhere.
 #[cfg(windows)]
 pub(super) fn of_this_pc() -> Result<Zone, String> {
-    static KNOWN: std::sync::OnceLock<Zone> = std::sync::OnceLock::new();
-    if let Some(zone) = KNOWN.get() {
-        return Ok(zone.clone());
-    }
-    let clock = ask(&[CLOCK])?;
-    let name = key_name(&clock).ok_or("Windows does not say which time zone it is in")?;
-    let rules = ask(&[&format!(r"{ZONES}\{name}"), "/s"])?;
-    let zone = zone_from(&clock, &rules)
-        .ok_or_else(|| format!("the rules of the time zone {name} cannot be read"))?;
-    Ok(KNOWN.get_or_init(|| zone).clone())
+    static KNOWN: std::sync::OnceLock<Result<Zone, String>> = std::sync::OnceLock::new();
+    let read = || -> Result<Zone, String> {
+        let clock = clock()?;
+        let name = key_name(clock).ok_or("Windows does not say which time zone it is in")?;
+        let rules = ask(&[&format!(r"{ZONES}\{name}"), "/s"])?;
+        zone_from(clock, &rules)
+            .ok_or_else(|| format!("the rules of the time zone {name} cannot be read"))
+    };
+    KNOWN.get_or_init(read).clone()
+}
+
+/// The nearest to it when that fails; None: not even that is known.
+#[cfg(windows)]
+pub(super) fn by_bias_of_this_pc() -> Option<Zone> {
+    by_bias(clock().ok()?)
 }
 
 #[cfg(windows)]
@@ -34,18 +54,49 @@ fn ask(what: &[&str]) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let program = std::path::Path::new(&root).join(r"System32\reg.exe");
-    let out = std::process::Command::new(&program)
+    let mut command = Command::new(std::path::Path::new(&root).join(r"System32\reg.exe"));
+    command
         .arg("query")
         .args(what)
-        .stdin(std::process::Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|error| format!("{}: {error}", program.display()))?;
-    if !out.status.success() {
-        return Err(format!("the registry has no {}", what[0]));
+        .creation_flags(CREATE_NO_WINDOW);
+    output_within(command, LIMIT).map_err(|why| format!("the registry's {}: {why}", what[0]))
+}
+
+/// What a program prints, if it ends well in this time. Else it is ended.
+fn output_within(mut command: Command, limit: Duration) -> Result<String, String> {
+    let until = Instant::now() + limit;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    let mut from = child.stdout.take().ok_or("no output")?;
+    let (tell, told) = std::sync::mpsc::channel();
+    // Read beside the wait: a full pipe would hold the program up.
+    std::thread::spawn(move || {
+        let mut all = Vec::new();
+        let read = from.read_to_end(&mut all).map(|_| all);
+        let _ = tell.send(read);
+    });
+    let mut ended = None;
+    while ended.is_none() && Instant::now() < until {
+        ended = child.try_wait().map_err(|e| e.to_string())?;
+        if ended.is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    let Some(status) = ended else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("no answer in {} s", limit.as_secs()));
+    };
+    if !status.success() {
+        return Err(status.to_string());
+    }
+    let left = until.saturating_duration_since(Instant::now());
+    let all = told.recv_timeout(left.max(Duration::from_millis(100)));
+    let all = all.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&all).into_owned())
 }
 
 /// `    name    type    value`, each line that is one. A key's own line begins at the edge.
@@ -66,6 +117,24 @@ fn value<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 /// The zone's key in the registry: English on every PC.
 fn key_name(clock: &str) -> Option<&str> {
     value(clock, "TimeZoneKeyName").filter(|name| !name.is_empty() && !name.contains(['\\', '/']))
+}
+
+/// A number as `reg.exe` prints it.
+fn number(value: &str) -> Option<u32> {
+    u32::from_str_radix(value.strip_prefix("0x")?, 16).ok()
+}
+
+/// The clock without summer time: `Bias`, minutes west of UTC.
+fn by_bias(clock: &str) -> Option<Zone> {
+    let west = i64::from(number(value(clock, "Bias")?)?.cast_signed());
+    let is_right = west.abs() <= 24 * 60;
+    is_right.then(|| {
+        let rule = Posix {
+            offset: -west * 60,
+            summer: None,
+        };
+        by_year(&BTreeMap::new(), rule)
+    })
 }
 
 fn bytes(hex: &str) -> Option<Vec<u8>> {
@@ -121,7 +190,7 @@ fn rule(hex: &str) -> Option<Posix> {
 fn zone_from(clock: &str, rules: &str) -> Option<Zone> {
     let own = rule(value(rules, "TZI")?)?;
     let is_always_winter = value(clock, "DynamicDaylightTimeDisabled")
-        .and_then(|value| u32::from_str_radix(value.strip_prefix("0x")?, 16).ok())
+        .and_then(number)
         .is_some_and(|value| value != 0);
     if is_always_winter {
         let offset = own.offset;
@@ -354,6 +423,38 @@ HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Easte
             assert!(zone_from("", &only(wrong)).is_none(), "{wrong}");
         }
         assert!(zone_from("", "").is_none());
+    }
+
+    #[test]
+    fn without_a_name_the_bias_counts() {
+        let nameless = EASTERN_CLOCK.replace("Eastern Standard Time", "");
+        assert_eq!(key_name(&nameless), None);
+        assert_eq!(by_bias(&nameless).unwrap().offset(1_797_897_600), -18_000);
+        let of = |bias: &str| by_bias(&format!("    Bias    REG_DWORD    {bias}\r\n"));
+        assert_eq!(of("0xfffffeb6").unwrap().offset(0), 19_800);
+        assert!(of("0x7fffffff").is_none() && of("x").is_none());
+        assert!(by_bias("").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_does_not_answer_is_ended() {
+        let shell = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            command
+        };
+        let begun = Instant::now();
+        let limit = Duration::from_millis(50);
+        assert!(output_within(shell("exec sleep 30"), limit).is_err());
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        let limit = Duration::from_secs(20);
+        assert_eq!(output_within(shell("echo a"), limit), Ok("a\n".into()));
+        assert!(output_within(shell("echo a; exit 1"), limit).is_err());
+        // More than a pipe holds.
+        let long = output_within(shell("head -c 300000 /dev/zero"), limit);
+        assert_eq!(long.unwrap().len(), 300_000);
+        assert!(output_within(Command::new("/not/there"), limit).is_err());
     }
 
     #[cfg(windows)]

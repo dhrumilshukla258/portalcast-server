@@ -12,6 +12,8 @@
 //!   zone that is not UTC: a container without `tzdata`, where Node's own ICU still knows the zone, and
 //!   Windows with `TZ` set, which needs the folder of an IANA zone database in `ZONEINFO` (for example
 //!   from the `tzdata` of any Linux, or the `tzdata` Python package).
+//! - **Without Node** there is nobody to leave it to: what is not known is the PC's own zone on Windows, else its
+//!   distance from UTC, else UTC. A line in the log says so once (`nearest`); a zone never keeps the server from starting.
 //!
 //! A zone file is TZif (version 1 to 4): its transitions, then the POSIX rule in its footer for the
 //! years after the last one (modern files hold only a few transitions and rely on it).
@@ -424,9 +426,40 @@ impl Zone {
         })
     }
 
-    /// Where Node's zone comes from (see the top). Err: Rust cannot tell what Node's time is.
+    /// Where Node's zone comes from (see the top). Err: Rust cannot tell what Node's time is; never without Node.
     pub fn system() -> Result<Zone, String> {
-        Zone::of(std::env::var("TZ").ok().as_deref(), &zone_folders())
+        let found = Zone::of(std::env::var("TZ").ok().as_deref(), &zone_folders());
+        Zone::or_nearest(found, crate::env_file::is_alone(), |why| {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                let event = serde_json::json!({ "event": "time_zone_unknown", "why": why });
+                crate::log::say(crate::log::Level::Warn, event);
+            });
+            Zone::nearest()
+        })
+    }
+
+    fn or_nearest(
+        found: Result<Zone, String>,
+        is_alone: bool,
+        nearest: impl FnOnce(&str) -> Zone,
+    ) -> Result<Zone, String> {
+        match found {
+            Err(why) if is_alone => Ok(nearest(&why)),
+            found => found,
+        }
+    }
+
+    /// The zone to go by when the right one is not known.
+    pub fn nearest() -> Zone {
+        #[cfg(windows)]
+        if let Some(zone) = windows::of_this_pc()
+            .ok()
+            .or_else(windows::by_bias_of_this_pc)
+        {
+            return zone;
+        }
+        Zone::utc()
     }
 
     /// The same with another `TZ` than this program's, and other folders.
@@ -805,6 +838,23 @@ mod tests {
         assert!(Zone::from_environment(Some("Asia/Kolkata"), &none, &nowhere).is_err());
         assert!(Zone::from_environment(Some("UTC"), &none, &nowhere).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_node_there_is_always_a_zone() {
+        let wrong = || Zone::from_environment(Some("IST-5:30"), &[], Path::new("none"));
+        let near = |why: &str| {
+            assert!(why.contains("IST-5:30"), "{why}");
+            Zone::from_changes(3600, &[])
+        };
+        assert_eq!(
+            Zone::or_nearest(wrong(), true, near).unwrap().offset(0),
+            3600
+        );
+        assert!(Zone::or_nearest(wrong(), false, near).is_err());
+        let found = Zone::or_nearest(Ok(Zone::utc()), true, near);
+        assert_eq!(found.unwrap().offset(0), 0);
+        let _ = Zone::nearest();
     }
 
     /// What Node's own `registerJob` / `nextDueFor` gave (rust/tests/cases/jobs.json), zone by zone: the

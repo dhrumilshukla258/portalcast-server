@@ -1,5 +1,5 @@
 //! The program as an installed package starts it: options for the settings file, the data folder and the log.
-//! Without one of them (`OPTIONS`) nothing here happens.
+//! Without an argument that begins with `--` nothing here happens; one that is no option ends the start.
 //!
 //! - **First run.** The settings file is made with a secret of its own, and FIRST-RUN.txt beside it. A file that is
 //!   there is never written.
@@ -22,7 +22,8 @@
 //! | every other setting | the settings file | the environment | – |
 //!
 //! So a database the file names is used whatever `--data` says, and the log says so. A relative path of one counted from
-//! the folder `app` in packages before: a database that is there is used (`database_before`).
+//! the folder `app` in packages before: a database that is there is used (`database_before`). When there is none where the
+//! file says, the log says that too. On Windows the case of a name does not count (`without_case`).
 //!
 //! No value of the settings file is printed but the port and where the database is.
 
@@ -69,19 +70,10 @@ Usage: portalcast [options]
   --version              the version
   --help                 this text
 
+A path may also follow an equals sign: --data=<folder>.
+
 With any of these, PORTALCAST_CONFIG, PORTALCAST_DATA and PORTALCAST_LOG_FILE are read too.
 Without: the settings come from the environment, and the data is in the working folder.";
-
-const OPTIONS: [&str; 8] = [
-    "--config",
-    "--data",
-    "--init-config",
-    "--log-file",
-    "--keep",
-    "--stop-on-stdin-end",
-    "--version",
-    "--help",
-];
 
 #[derive(Debug, Default, PartialEq)]
 struct Options {
@@ -96,10 +88,11 @@ struct Options {
 }
 
 impl Options {
-    /// None: none of them is there. Err: what is wrong with them.
+    /// None: there is no option. Err: what is wrong with them.
     fn read(arguments: &[OsString]) -> Option<Result<Options, String>> {
-        let is_option = |argument: &OsString| OPTIONS.iter().any(|known| argument == known);
-        let has_any = arguments.iter().any(is_option);
+        let has_any = arguments
+            .iter()
+            .any(|argument| argument.to_string_lossy().starts_with("--"));
         has_any.then(|| Options::all(arguments))
     }
 
@@ -107,23 +100,35 @@ impl Options {
         let mut options = Options::default();
         let mut rest = arguments.iter();
         while let Some(argument) = rest.next() {
-            let name = argument.to_string_lossy();
-            let mut path = || {
-                rest.next()
-                    .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with("--"))
-                    .map(|value| Some(PathBuf::from(value)))
-                    .ok_or_else(|| format!("{name} needs a path"))
+            let whole = argument.to_string_lossy();
+            let (name, given) = match whole.split_once('=') {
+                Some((name, given)) => (name, Some(given)),
+                None => (&*whole, None),
             };
-            match &*name {
-                "--config" => options.config = path()?,
-                "--data" => options.data = path()?,
-                "--log-file" => options.log_file = path()?,
-                "--init-config" => options.init_config = true,
-                "--keep" => options.keep = true,
-                "--stop-on-stdin-end" => options.stop_on_stdin_end = true,
-                "--version" => options.version = true,
-                "--help" => options.help = true,
-                _ => return Err(format!("{name} is not an option")),
+            if given.is_some() && argument.to_str().is_none() {
+                return Err(format!("{name} needs a space before this path, not \"=\""));
+            }
+            let mut path = || {
+                let path = match given {
+                    Some(given) => Some(PathBuf::from(given)),
+                    None => rest
+                        .next()
+                        .filter(|next| !next.to_string_lossy().starts_with("--"))
+                        .map(PathBuf::from),
+                };
+                let path = path.filter(|path| !path.as_os_str().is_empty());
+                path.map(Some).ok_or_else(|| format!("{name} needs a path"))
+            };
+            match (name, given) {
+                ("--config", _) => options.config = path()?,
+                ("--data", _) => options.data = path()?,
+                ("--log-file", _) => options.log_file = path()?,
+                ("--init-config", None) => options.init_config = true,
+                ("--keep", None) => options.keep = true,
+                ("--stop-on-stdin-end", None) => options.stop_on_stdin_end = true,
+                ("--version", None) => options.version = true,
+                ("--help", None) => options.help = true,
+                _ => return Err(format!("{whole} is not an option of this program")),
             }
         }
         Ok(options)
@@ -297,18 +302,42 @@ fn environment(file: Vec<(String, String)>, database: &Path) -> BTreeMap<String,
     all
 }
 
+/// On Windows `Port` and `PORT` are one variable. Of names that differ only in case the first in the order of their
+/// letters counts, capitals before small ones, as Node did it for the server: a preset stays, and so does what the
+/// environment has under such a name.
+fn without_case(
+    all: BTreeMap<String, OsString>,
+    environment: &[String],
+) -> BTreeMap<String, OsString> {
+    let mut one: BTreeMap<String, OsString> = BTreeMap::new();
+    for (name, value) in all {
+        let capitals = name.to_uppercase();
+        let is_later = environment
+            .iter()
+            .any(|known| *known < name && known.to_uppercase() == capitals);
+        if !is_later {
+            one.entry(capitals).or_insert(value);
+        }
+    }
+    one
+}
+
 /// Where a relative path (or none) of the settings file led when the server ran in `app`, if a database is there.
 fn database_before(set: &OsStr, folder: &Path) -> Option<PathBuf> {
-    let set = Path::new(if set.is_empty() {
-        OsStr::new("database.db")
-    } else {
-        set
-    });
+    let app = folder.join("app");
+    if set.is_empty() {
+        let names = ["database.db", "database.sqlite"];
+        return names
+            .map(|name| app.join(name))
+            .into_iter()
+            .find(|path| path.exists());
+    }
+    let set = Path::new(set);
     if set.is_absolute() {
         return None;
     }
     // Step by step: `app` itself may be gone, and `..` could not leave it then.
-    let mut path = folder.join("app");
+    let mut path = app;
     for part in set.components() {
         match part {
             Component::ParentDir => {
@@ -319,6 +348,18 @@ fn database_before(set: &OsStr, folder: &Path) -> Option<PathBuf> {
         }
     }
     path.exists().then_some(path)
+}
+
+/// The database a server in `folder` would open for this path (db.rs), when it is not there.
+fn missing_database(set: &OsStr, folder: &Path) -> Option<PathBuf> {
+    let mut path = folder.join(set);
+    if set.is_empty() && folder.join("database.sqlite").exists() {
+        return None;
+    }
+    if path.is_dir() {
+        path.push("database.db");
+    }
+    (!path.exists()).then_some(path)
 }
 
 // ── the start ───────────────────────────────────────────────────────────────────
@@ -363,6 +404,10 @@ fn launch(options: &Options) -> Result<ExitCode, String> {
     let folder = folder_of(&program);
     let usual_database = places.data.join("database.db");
     let mut set = environment(file, &usual_database);
+    if cfg!(windows) {
+        let names = std::env::vars_os().map(|(name, _)| name.to_string_lossy().into_owned());
+        set = without_case(set, &names.collect::<Vec<_>>());
+    }
     let before = folder
         .as_deref()
         .and_then(|folder| database_before(&set[DATABASE], folder));
@@ -370,6 +415,10 @@ fn launch(options: &Options) -> Result<ExitCode, String> {
         set.insert(DATABASE.into(), before.into());
     }
     let is_database_named = set[DATABASE] != usual_database;
+    let missing = folder.clone().or_else(|| std::env::current_dir().ok());
+    let missing = missing
+        .filter(|_| is_database_named)
+        .and_then(|folder| missing_database(&set[DATABASE], &folder));
 
     let given = |name: &str| set.get(name).cloned().or_else(|| env(name));
     let shown = |name: &str| given(name).map(|value| value.to_string_lossy().into_owned());
@@ -384,12 +433,12 @@ fn launch(options: &Options) -> Result<ExitCode, String> {
     let is_zone_unread = cfg!(windows) && tz.is_some() && zone.is_err();
     if is_zone_unread {
         set.remove("TZ");
-        zone = Zone::of(None, &folders);
+        zone = Ok(Zone::nearest());
     }
 
     let output = Output::new(
         places.log_file.clone(),
-        zone.unwrap_or_else(|_| Zone::utc()),
+        zone.unwrap_or_else(|_| Zone::nearest()),
     );
     if is_new {
         let note = places.first_run();
@@ -405,6 +454,13 @@ fn launch(options: &Options) -> Result<ExitCode, String> {
         let data = places.data.display();
         output.say(&format!(
             "The database is the one SQLITE_DB_PATH in the settings file names, not the one in {data}"
+        ));
+    }
+    if let Some(missing) = missing {
+        let missing = missing.display();
+        output.say(&format!(
+            "No database is at {missing}, where SQLITE_DB_PATH in the settings file leads: a new one is made there. \
+             If yours is elsewhere, stop the server and write its whole path there"
         ));
     }
     output.say(&format!(
@@ -764,6 +820,17 @@ async fn signal() -> &'static str {
 mod tests {
     use super::*;
 
+    const OPTIONS: [&str; 8] = [
+        "--config",
+        "--data",
+        "--init-config",
+        "--log-file",
+        "--keep",
+        "--stop-on-stdin-end",
+        "--version",
+        "--help",
+    ];
+
     fn options(words: &[&str]) -> Option<Result<Options, String>> {
         Options::read(&words.iter().map(OsString::from).collect::<Vec<_>>())
     }
@@ -791,11 +858,18 @@ mod tests {
             ..Options::default()
         };
         assert_eq!(got, Some(Ok(want)));
+        let got = options(&["--data=/x=y"]).unwrap().unwrap();
+        assert_eq!(got.data, Some("/x=y".into()));
         for wrong in [
             &["--config"][..],
             &["--data", "--keep"],
             &["--log-file", ""],
             &["--keep", "--kep"],
+            &["--dta=/x"],
+            &["--dta", "/x"],
+            &["--data="],
+            &["--keep=1"],
+            &["--keep", "x"],
         ] {
             assert!(options(wrong).unwrap().is_err(), "{wrong:?}");
         }
@@ -911,6 +985,9 @@ mod tests {
         std::fs::create_dir_all(folder.join("app")).unwrap();
         let before = |set: &str| database_before(OsStr::new(set), &folder);
         assert_eq!(before(""), None);
+        let sqlite = folder.join("app").join("database.sqlite");
+        std::fs::write(&sqlite, "").unwrap();
+        assert_eq!(before(""), Some(sqlite));
         assert_eq!(before("my.db"), None);
         for name in ["app/database.db", "app/my.db", "other.db"] {
             std::fs::write(folder.join(name), "").unwrap();
@@ -921,6 +998,35 @@ mod tests {
         let whole = folder.join("other.db");
         assert_eq!(database_before(whole.as_os_str(), &folder), None);
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_database_that_is_not_where_it_should_be_is_said() {
+        let folder = own_folder("missing");
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        let missing = |set: &str| missing_database(OsStr::new(set), &folder);
+        assert_eq!(missing("my.db"), Some(folder.join("my.db")));
+        assert_eq!(missing("sub"), Some(folder.join("sub").join("database.db")));
+        assert_eq!(missing(""), Some(folder.join("").join("database.db")));
+        std::fs::write(folder.join("database.sqlite"), "").unwrap();
+        std::fs::write(folder.join("my.db"), "").unwrap();
+        assert_eq!(missing(""), None);
+        assert_eq!(missing("my.db"), None);
+        let whole = folder.join("my.db");
+        assert_eq!(missing_database(whole.as_os_str(), Path::new("x")), None);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn on_windows_the_case_of_a_name_does_not_count() {
+        let file = parse("sqlite_db_path=/other.db\nport=1\nhome=x\nTz=UTC");
+        let known = ["PORT".to_string(), "Home".into(), "tz".into()];
+        let all = without_case(environment(file, Path::new("own.db")), &known);
+        // The preset, and what the environment has in capitals, stay; the file's `Tz` comes before its `tz`.
+        assert_eq!(all[DATABASE], "own.db");
+        assert!(!all.contains_key("PORT") && !all.contains_key("HOME"));
+        assert_eq!(all["TZ"], "UTC");
+        assert_eq!(all.len(), 4);
     }
 
     #[test]

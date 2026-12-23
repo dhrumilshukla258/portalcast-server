@@ -33,6 +33,14 @@ pub const ONLINE: [&str; 12] = [
     "NODE_TLS_REJECT_UNAUTHORIZED",
 ];
 
+/// `1`: the server runs without Node.
+const ALONE: &str = "PORTALCAST_ALONE";
+
+/// Whether this process's environment says so.
+pub fn is_alone() -> bool {
+    std::env::var_os(ALONE).is_some_and(|value| value == "1")
+}
+
 fn text() -> Option<String> {
     let file = std::env::var_os("DOTENV_CONFIG_PATH")
         .filter(|path| !path.is_empty())
@@ -84,7 +92,6 @@ fn again(
     text: &str,
     environment: impl Fn(&str) -> Option<OsString>,
 ) -> Option<Command> {
-    const ALONE: &str = "PORTALCAST_ALONE";
     let missing = missing(text, |name| environment(name).is_some());
     let is_alone = match environment(ALONE) {
         Some(value) => value == "1",

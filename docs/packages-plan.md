@@ -128,7 +128,7 @@ first start brings the database up to date and makes a copy of it before (`rust/
 | `.rpm` | first of its kind: nothing old | – |
 | Windows | `PrepareToInstall`, in this order: the app, the start-up task, then `node` and `portalcast` processes whose path is in the install folder, and waits up to 10 s until they are gone. No other Node.js program is touched | `[InstallDelete]`, below |
 | macOS | the new app unloads the old agent (`launchctl bootout`), which ends its Node | the old app is replaced as a whole |
-| Archives | by hand | unpack into a new folder; settings and data are found where they were |
+| Archives | by hand | unpack into a new folder. Settings and data are found where they were, but for a database with a relative `SQLITE_DB_PATH`: it lies in the old folder's `app`, and its whole path belongs into the settings file first. The log says at the start when no database is where the file leads |
 
 **Windows, what is deleted**, and only when `launcher.js` is in the install folder:
 
