@@ -121,3 +121,12 @@ toolchains = ["rust"]
 rustc_cache = true
 build = "cargo build --release --locked"
 outputs = ["target/release/portalcast", "target/release/portalcast.dwp"]
+
+# The program on Windows: whether the code only Windows compiles still does, and a program to compare its work with Node's
+# on a copy of a real database (docs/skill-catalog-snapshot.md). Not for every check, and not what is shipped.
+[platform.rust-windows]
+needs = ["windows"]
+toolchains = ["rust"]
+rustc_cache = true
+build = "cargo build --locked --profile measure"
+outputs = ["target/measure/portalcast.exe"]
