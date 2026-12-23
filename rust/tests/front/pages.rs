@@ -168,7 +168,7 @@ fn a_tv_gets_its_pairing_code_here() {
         none.contains("location: /api/v2/refresh-series-groups"),
         "{none}"
     );
-    // The Live TV groups: a bare list, cached the same way; `?all=true` stays with Node.
+    // The Live TV groups: a bare list, cached the same way, with `?all=true` too.
     conn.execute_batch(
         "INSERT INTO genres (id, title, number, alias, censored, type, profileId, createdAt, updatedAt) VALUES ('1_channel_3', 'News', 2, 'news', 0, 'channel', 1, 'c', 'u');",
     )
@@ -195,7 +195,10 @@ fn a_tv_gets_its_pairing_code_here() {
         &format!("GET /api/v2/groups?all=true HTTP/1.1\r\nAuthorization: Bearer {access}\r\n"),
         "",
     );
-    assert!(all.contains("x-from: fake-node"), "{all}");
+    assert!(
+        all.starts_with("HTTP/1.1 200") && !all.contains("x-from: fake-node"),
+        "{all}"
+    );
     // "All Series": from Node's snapshot file once it is there; a search stays with Node.
     conn.execute_batch(
         "CREATE TABLE catalog_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, UNIQUE (tbl, key));

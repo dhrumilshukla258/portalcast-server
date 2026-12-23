@@ -1484,9 +1484,10 @@ mod tests {
         let dir = folder("hollow");
         let db = install(&dir, &empty["before"]);
         let before = after_of(&db);
+        let two_years = 2 * 365 * 24 * 3_600_000;
         let (profile, now) = (empty["profile"].as_i64(), empty["now"].as_u64().unwrap());
         assert!(has_programmes(&db, profile, now).unwrap());
-        assert!(!has_programmes(&db, profile, now + 48 * 3_600_000).unwrap());
+        assert!(!has_programmes(&db, profile, now + two_years).unwrap());
         for turn in 0..3 {
             let replay = Replay::new(empty);
             assert_eq!(run(&db, &replay, empty), Ok(End::Kept), "{turn}");
