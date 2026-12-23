@@ -1420,3 +1420,8 @@ compiled or run when this was written.
 
 Tests: `only_an_answer_about_the_title_counts_for_omdb`, `another_title_under_an_old_id_does_not_get_the_old_answer`, one each in
 `test/omdb-keys.test.ts` and `test/title-keep.test.ts`; `title-store.json` recorded again (the note). Node's tests and type check ran; Rust was only formatted.
+
+2026-12-23, second look, in both programs: with TMDB away a title under a reused id keeps the old details only when its name is the same and just the year differs, and
+is asked for again until there is an answer; with another name they go at once. The notes `title_was:<id>` go in the daily clean-up. The log line of a reused id
+names all of the admin's that hangs on it. Tests: `with_tmdb_away_only_the_same_name_keeps_the_old_details`, `a_name_goes_with_what_is_kept_for_its_id_or_after_a_year`,
+two in `test/title-keep.test.ts`. Node's tests and type check ran; Rust was only formatted.

@@ -88,7 +88,7 @@ import { onTitleWordsChanged, watchActiveProfile, applyActiveProfileWords } from
 import { overviewRoutes } from "./routes/admin/overview";
 import { migrateToProfiles, loadActiveProfileFromDB, encryptStoredCredentials } from "./config/server";
 import { warmVodCache, warmSeriesCache, warmSeriesInfoCache, cleanupGenres } from "./services/xtreamCache";
-import { enrichContentMeta, sweepStaleContent, recleanForWords, imdbRetryUnmatched, imdbCorrectMatches } from "./content/metaEnrichment";
+import { enrichContentMeta, sweepStaleContent, recleanForWords, imdbRetryUnmatched, imdbCorrectMatches, purgeWas } from "./content/metaEnrichment";
 import { buildImdbIndex, imdbIndexMadeAt, imdbIndexReady, closeImdbReader } from "./content/imdbIndex";
 import { fetchAndCacheEpg } from "./content/epg";
 import { epgGuideStamp } from "./content/epgServe";
@@ -614,6 +614,7 @@ const init = async () => {
       const failuresDeleted = await purgeStaleFailures();
       if (failuresDeleted > 0) logger.info(`[cleanup] Purged ${failuresDeleted} stale stream_failures row(s).`);
     } catch (e) { logger.error(`[cleanup] stream_failures purge failed: ${e}`); }
+    await purgeWas().catch((e) => logger.error(`[cleanup] title_was purge failed: ${e}`));
   };
 
   runDbCleanup().catch((e) => logger.error(`[cleanup startup] ${e}`));

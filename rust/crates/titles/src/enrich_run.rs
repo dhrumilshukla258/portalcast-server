@@ -491,6 +491,15 @@ impl<W: Web> Run<'_, W> {
         })
     }
 
+    /// Lists a new title nobody answered for with what is kept for its name (title_store.rs `store_old_listed`).
+    fn store_old(&self, title: &Title<'_>, read_at: u64) -> Result<bool, Trouble> {
+        let now = self.web.now_ms();
+        self.with_db(|c| {
+            let merges = Merges::read(c)?;
+            title_store::store_old_listed(c, self.rules, &merges, title, (read_at, now))
+        })
+    }
+
     /// Lists a new title nobody answered for (title_store.rs `store_open`). Whether anything was stored.
     pub fn store_open(&self, title: &Title<'_>, read_at: u64) -> Result<bool, Trouble> {
         let now = self.web.now_ms();
@@ -704,6 +713,16 @@ pub async fn resolve<W: Web>(
     } else {
         Kept::Nothing
     };
+    resolve_with(x, ask, asks, kept).await
+}
+
+/// `resolve`, with `kept` for what is kept.
+async fn resolve_with<W: Web>(
+    x: &Run<'_, W>,
+    ask: &TitleFacts<'_>,
+    asks: Option<&mut Asks>,
+    kept: Kept,
+) -> Result<Option<Resolved>, Trouble> {
     match kept {
         Kept::Found(meta, has_details) => {
             let mut found = ask.with(Some(&meta));
@@ -869,9 +888,18 @@ fn forget_other(c: &Connection, title: &Title<'_>) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Whether a title of the list, `(name, year)`, is another one than what was hidden under its id: another name by the
-/// rules, or a year more than one away. A name that is not read exactly is taken for the same.
-fn is_another(rules: &Rules, kind: Kind, was: &Was, (name, year): (&str, &str)) -> bool {
+/// What a title of a list is to the one that went under its id.
+#[derive(Clone, Copy, PartialEq)]
+enum Is {
+    Same,
+    /// The same name by the rules, and a year more than one away: another film of the name, or a wrong year.
+    AnotherYear,
+    /// Another name: another title.
+    Another,
+}
+
+/// `(name, year)`: as the list has it. A name that is not read exactly is taken for the same.
+fn compared(rules: &Rules, kind: Kind, was: &Was, (name, year): (&str, &str)) -> Is {
     let cleaned = |name: &str| {
         let input = KeyInput {
             kind: word(kind),
@@ -885,7 +913,7 @@ fn is_another(rules: &Rules, kind: Kind, was: &Was, (name, year): (&str, &str)) 
     if let (Some(was), Some(is)) = (cleaned(&was.name), cleaned(name))
         && was != is
     {
-        return true;
+        return Is::Another;
     }
     let year = year.parse().ok();
     let year: Option<i64> = year.or_else(|| title_year_of(rules, name).flatten());
@@ -893,37 +921,47 @@ fn is_another(rules: &Rules, kind: Kind, was: &Was, (name, year): (&str, &str)) 
         .year
         .as_deref()
         .and_then(|year| year.parse::<i64>().ok());
-    matches!((before, year), (Some(a), Some(b)) if (a - b).abs() > 1)
+    match (before, year) {
+        (Some(a), Some(b)) if (a - b).abs() > 1 => Is::AnotherYear,
+        _ => Is::Same,
+    }
 }
 
 /// metaEnrichment.ts forgetIfAnother: the provider has given the id of a title that went to another one. What was kept
-/// for the old one is not the new one's; but the admin's match stays, and the log says so.
+/// for the old one is not the new one's, but the admin's match stays; the log says so, with what else of the admin's
+/// hangs on the id. With another name it goes at once: no details are better than another title's. With only another
+/// year it goes when there is a new answer. True: that is so, ask anew.
 fn forget_if_another(
     c: &Connection,
     rules: &Rules,
     facts: &TitleFacts<'_>,
     year: &str,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<bool> {
     let Some(was) = title_store::was(c, facts.id)? else {
-        return Ok(());
+        return Ok(false);
     };
-    if !is_another(rules, facts.kind, &was, (facts.name, year)) {
-        return Ok(());
+    let is = compared(rules, facts.kind, &was, (facts.name, year));
+    if is == Is::Same {
+        return Ok(false);
     }
+    let mut is_old_kept = false;
     if facts.pin().is_none() {
-        let others = [
-            facts.kept_as.to_string(),
-            odd_key(facts.kept_as),
-            format!("tvmaze_series_{}", facts.id),
-        ];
-        for key in others {
-            list_store::remove(c, &key)?;
+        let kept = list_store::read(c, facts.kept_as)?.and_then(|held| read_kept(&held.json));
+        is_old_kept = is == Is::AnotherYear && matches!(kept, Some(Kept::Found(..)));
+        if !is_old_kept {
+            list_store::remove(c, facts.kept_as)?;
         }
+        list_store::remove(c, &odd_key(facts.kept_as))?;
+        list_store::remove(c, &format!("tvmaze_series_{}", facts.id))?;
     }
-    crate::log(json!({
-        "event": "title_id_reused", "id": facts.id, "was": was.name, "is": facts.name, "pinned": facts.pin(),
-    }));
-    Ok(())
+    // Once: the title has a row when it is asked for again.
+    if is_answered(c, facts.id)?.is_none() {
+        crate::log(json!({
+            "event": "title_id_reused", "id": facts.id, "was": was.name, "was_year": was.year, "is": facts.name,
+            "pinned": facts.pin(), "admins": title_store::admins_on(c, facts.id)?,
+        }));
+    }
+    Ok(is_old_kept)
 }
 
 /// One title of a list that is new or open.
@@ -951,12 +989,22 @@ async fn new_title<W: Web>(
         people: Some(&its.people),
         pinned: x.with_db(|c| pin_of(c, &title_id))?,
     };
-    x.with_db(|c| forget_if_another(c, x.rules, &facts, &its.own_year))?;
-    let (found, is_odd) = match resolve(x, &facts, Some(asks)).await {
+    let is_anew = x.with_db(|c| forget_if_another(c, x.rules, &facts, &its.own_year))?;
+    let found = if is_anew {
+        resolve_with(x, &facts, Some(asks), Kept::Nothing).await
+    } else {
+        resolve(x, &facts, Some(asks)).await
+    };
+    let (mut found, is_odd) = match found {
         Err(Trouble::Odd) => (None, true),
         found => (found?, false),
     };
     let is_found = found.is_some();
+    let is_old = is_anew && !is_found;
+    if is_old {
+        // What is kept, which asks nothing.
+        found = resolve(x, &facts, None).await?;
+    }
     let title = Title {
         id: &title_id,
         kind,
@@ -969,7 +1017,11 @@ async fn new_title<W: Web>(
             count.stored += 1;
         }
     } else {
-        x.store_open(&title, read_at)?;
+        if is_old {
+            x.store_old(&title, read_at)?;
+        } else {
+            x.store_open(&title, read_at)?;
+        }
         if is_odd {
             count.odd += 1;
         } else {
@@ -2874,6 +2926,50 @@ mod tests {
                     .all(|r| !r["key"].as_str().unwrap().starts_with("title_was:")),
                 "{label}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn with_tmdb_away_only_the_same_name_keeps_the_old_details() {
+        let rules = Rules::new(None);
+        let answer = json!({
+            "poster": null, "overview": "Old.", "rating": null, "imdbId": null, "cast": null, "director": null, "tmdbId": 5,
+            "genres": [], "originalLanguage": null, "countries": [], "keywordIds": [], "releaseYear": "1975", "details": null,
+        });
+        for (was, is_kept) in [("Glass Orchard", true), ("Copper Moon", false)] {
+            let row = title(
+                "movie_5",
+                json!({ "name": was, "year": "1975", "tmdbId": 5, "source": "tmdb" }),
+            );
+            let tables = json!({ "content_meta": [row], "kept": kept_row(&answer.to_string()) });
+            let mut conn = one_film(tables);
+            let list = json!({ "vod_streams_1": [{ "stream_id": 5, "name": "Glass Orchard", "year": "2001" }] });
+            put_lists(&conn, &list);
+            title_store::hide(&mut conn, "movie_5", None, 0, NOW - 1).unwrap();
+            let db = Mutex::new(conn);
+            // Two days without an answer: open, and asked for on both.
+            for _ in 0..2 {
+                let web = Stand::away(NOW);
+                new_titles(&run(&web, &db, &rules)).await;
+                assert_eq!(web.asked().len(), 1, "{was}");
+                let after = dump(&locked(&db));
+                let row = &after["content_meta"][0];
+                assert_eq!(row.get("overview").is_some(), is_kept, "{was}");
+                assert_eq!(row.get("tmdbId").is_some(), is_kept, "{was}");
+                assert!(!row.contains_key("enrichedAt"), "{was}");
+                assert_eq!(after["kept"].len(), usize::from(is_kept), "{was}");
+                assert_eq!(after["system_config"].len(), usize::from(is_kept), "{was}");
+            }
+            let web = Stand::new(NOW, &[], Some(json!({ "json": { "results": [] } })));
+            new_titles(&run(&web, &db, &rules)).await;
+            let after = dump(&locked(&db));
+            let row = &after["content_meta"][0];
+            assert!(
+                row.contains_key("enrichedAt") && !row.contains_key("overview"),
+                "{was}"
+            );
+            assert_eq!(after["kept"][0]["value"], NOT_FOUND, "{was}");
+            assert!(after["system_config"].is_empty(), "{was}");
         }
     }
 

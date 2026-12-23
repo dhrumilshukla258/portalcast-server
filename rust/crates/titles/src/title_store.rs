@@ -465,6 +465,31 @@ pub fn was(c: &Connection, id: &str) -> rusqlite::Result<Option<Was>> {
     }))
 }
 
+/// What else of the admin's hangs on the id of a title that went: its name, place or hiding, and own pictures.
+pub fn admins_on(c: &Connection, id: &str) -> rusqlite::Result<Vec<&'static str>> {
+    let own = c
+        .prepare_cached(
+            "SELECT IFNULL(display_name, '') != '', IFNULL(target_category_id, '') != '', IFNULL(hidden, 0) != 0
+             FROM content_overrides WHERE item_key = ?1",
+        )?
+        .query_row([id], |r| {
+            Ok([("name", r.get::<_, bool>(0)?), ("category", r.get(1)?), ("hidden", r.get(2)?)])
+        })
+        .optional()?;
+    let own = own.into_iter().flatten().filter(|(_, is_there)| *is_there);
+    let mut all: Vec<&str> = own.map(|(what, _)| what).collect();
+    let kept = read_config(c, &kept_key(id))?;
+    let kept = kept.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    if kept.is_some_and(|kept| {
+        ["poster", "backdrop", "logo"]
+            .iter()
+            .any(|kind| truthy(&kept["artLocked"][*kind]))
+    }) {
+        all.push("pictures");
+    }
+    Ok(all)
+}
+
 // ── tags ───────────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -748,6 +773,18 @@ pub fn store_open_listed(
     write_title(c, rules, merges, t, (read_at, now), How::Open)
 }
 
+/// The same with what was kept for the title that had its id before (enrich_run.rs `forget_if_another`): only a new
+/// row, open, and what that one was called stays noted until there is an answer.
+pub fn store_old_listed(
+    c: &mut Connection,
+    rules: &Rules,
+    merges: &Merges,
+    t: &Title,
+    (read_at, now): (u64, u64),
+) -> rusqlite::Result<bool> {
+    write_title(c, rules, merges, t, (read_at, now), How::Old)
+}
+
 /// The admin's own "Fix match" (metaEnrichment.ts applyMatch): stored whatever was chosen before, with its
 /// new pin in the same transaction. None: a title may be matched by itself again.
 pub fn store_by_hand(
@@ -796,6 +833,8 @@ enum How {
     Certain,
     /// There was no answer.
     Open,
+    /// The same: what is stored was found for another year of the name.
+    Old,
     /// The admin chose it, with this pin.
     ByHand(Option<i64>),
 }
@@ -808,7 +847,7 @@ fn write_title(
     (read_at, now): (u64, u64),
     how: How,
 ) -> rusqlite::Result<bool> {
-    let is_answered = !matches!(how, How::Open);
+    let is_answered = !matches!(how, How::Open | How::Old);
     let Title {
         id,
         kind,
@@ -863,7 +902,7 @@ fn write_title(
     match how {
         How::ByHand(pin) => patch.set("tmdbIdLocked", pin),
         How::Certain => patch.set("tmdbIdLocked", found.tmdb_id),
-        How::Found | How::Open => {}
+        How::Found | How::Open | How::Old => {}
     }
     let known_id = before.as_ref().and_then(|b| b.tmdb_id).filter(|n| *n != 0);
     let lock = before.as_ref().map_or(Lock::default(), |b| b.lock);
@@ -927,9 +966,12 @@ fn write_title(
     if is_new {
         forget_hidden(&t, id, now)?;
         t.execute(
-            "DELETE FROM system_config WHERE key IN (?1, ?2)",
-            [hidden_at_key(id), was_key(id)],
+            "DELETE FROM system_config WHERE key = ?1",
+            [hidden_at_key(id)],
         )?;
+    }
+    if !matches!(how, How::Old) {
+        t.execute("DELETE FROM system_config WHERE key = ?1", [was_key(id)])?;
     }
     if is_back {
         t.execute("DELETE FROM system_config WHERE key = ?1", [kept_key(id)])?;

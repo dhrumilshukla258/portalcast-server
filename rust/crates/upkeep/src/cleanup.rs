@@ -17,7 +17,8 @@
 //! The other tables hold only what is worthless after minutes or made again when asked for: they are
 //! cleaned whatever the clock says. A rule that fails does not stop the others, and is an error at the end.
 //!
-//! Progress, preferences and titles are not touched here: only a viewer and `sweepHiddenProgress` end
+//! Of titles only the notes go what one that went was called (`title_was:<id>`, title_store.rs `note_was`): with what is kept for
+//! the id, or after a year. Progress, preferences and titles are not touched here: only a viewer and `sweepHiddenProgress` end
 //! progress (docs/skill-content-lifecycle.md).
 
 #[cfg(test)]
@@ -45,7 +46,7 @@ struct Rule {
 }
 
 /// server.ts runDbCleanup, RefreshTokens.ts purgeRefreshTokens, StreamFailures.ts purgeStaleFailures.
-const DAILY: [Rule; 6] = [
+const DAILY: [Rule; 8] = [
     Rule {
         table: "epg_cache",
         past: &[("updatedAt", 7 * DAY_MS)],
@@ -84,6 +85,21 @@ const DAILY: [Rule; 6] = [
         table: "security_events",
         past: &[("createdAt", 30 * DAY_MS)],
         only: "1",
+        keeps_some: true,
+    },
+    // metaEnrichment.ts purgeWas: nothing is kept for the id any more, or the title went a year ago.
+    Rule {
+        table: "system_config",
+        past: &[("updatedAt", 0)],
+        only: "key GLOB 'title_was:*' AND NOT EXISTS (SELECT 1 FROM system_config k WHERE k.key = 'kept_title:' || substr(system_config.key, 11))
+            AND NOT EXISTS (SELECT 1 FROM xtream_cache x WHERE x.key = CASE WHEN system_config.key GLOB 'title_was:series_*'
+                THEN 'tmdb_tv_' || substr(system_config.key, 18) ELSE 'tmdb_movie_' || substr(system_config.key, 17) END)",
+        keeps_some: false,
+    },
+    Rule {
+        table: "system_config",
+        past: &[("updatedAt", 365 * DAY_MS)],
+        only: "key GLOB 'title_was:*'",
         keeps_some: true,
     },
 ];
@@ -546,6 +562,45 @@ mod tests {
     }
 
     #[test]
+    fn a_name_goes_with_what_is_kept_for_its_id_or_after_a_year() {
+        let data = &recorded()["cleanup"];
+        let now = data["now"].as_u64().unwrap();
+        let mut conn = database(&data["tables"]);
+        conn.execute_batch("DELETE FROM system_config; DELETE FROM xtream_cache")
+            .unwrap();
+        for (key, days) in [
+            ("title_was:movie_1", 1),
+            ("title_was:series_1", 1),
+            ("title_was:movie_2", 1),
+            ("title_was:movie_3", 1),
+            ("title_was:movie_4", 366),
+            ("kept_title:movie_3", 400),
+            ("title_merges", 400),
+        ] {
+            let sql = "INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES (?1, '{}', ?2, ?2)";
+            conn.execute(sql, [key, &sequelize_date(now - days * DAY_MS)])
+                .unwrap();
+        }
+        for key in ["tmdb_movie_1", "tmdb_tv_1", "tmdb_tv_2", "tmdb_movie_4"] {
+            conn.execute(
+                "INSERT INTO xtream_cache (key, value, expiresAt) VALUES (?1, '{}', '')",
+                [key],
+            )
+            .unwrap();
+        }
+        run(&mut conn, &DAILY, now).unwrap();
+        let left = left(&conn, &json!({ "system_config": { "key": "key" } }));
+        let want = [
+            "kept_title:movie_3",
+            "title_merges",
+            "title_was:movie_1",
+            "title_was:movie_3",
+            "title_was:series_1",
+        ];
+        assert_eq!(left["system_config"]["rows"], json!(want));
+    }
+
+    #[test]
     fn a_server_used_now_and_then_still_drops_what_is_worthless() {
         let data = &recorded()["cleanup"];
         let now = data["now"].as_u64().unwrap();
@@ -589,6 +644,8 @@ mod tests {
             used_at(&conn, clock - day * DAY_MS);
         }
         assert!(clock_is_trusted(&conn, clock).unwrap());
+        let row = "INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES ('title_merges', '[]', '', '')";
+        conn.execute(row, []).unwrap();
         run(&mut conn, &DAILY, clock).unwrap();
         assert!(kept(&conn).iter().all(|rows| *rows > 0));
     }

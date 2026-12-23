@@ -46,7 +46,7 @@ Both the name **and** the TMDB id must agree. Grouping by TMDB id alone merges d
 
 ## An id the provider uses again
 
-TMDB's answer is kept by the provider's id. When a title goes, its name and year are noted (`title_was:<id>` in `system_config`, only while an answer or an admin's match is kept for the id). A title that comes under that id with another name (as the group key cleans it) or a year more than one away is another title: the kept answer and the marks "not found" go, and it is looked up anew. An admin's match stays, and the log says so (`title_id_reused` in Rust). A title whose row is still there is not compared.
+TMDB's answer is kept by the provider's id. When a title goes, its name and year are noted (`title_was:<id>` in `system_config`; the daily clean-up removes it when neither an answer nor an admin's choice is kept for the id any more, or after a year). A title that comes under that id with another name (as the group key cleans it) or a year more than one away is looked up anew. With another name the kept answer goes at once: no details are better than another title's. With the same name and another year it goes when there is a new answer; until then the title shows the old details and stays open. An admin's match stays. The log has one line for the title, with what else of the admin's hangs on the id: name, category, hiding, pictures (`title_id_reused` in Rust). A title whose row is still there is not compared.
 
 ## Matching TMDB
 
