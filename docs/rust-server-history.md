@@ -1131,3 +1131,7 @@ the lints twice, linking.
 
 The full run once counted a test as not run that had passed (job 2844): the launcher's test passes on a child's last line without its
 end, and the result was written behind it in the same line. `rust-check.mjs` now finds a result anywhere in a line, but only of a test it chose.
+
+An end-to-end test failed after 0.001 s with a reset connection (job 2888, `the_first_set_up_is_answered_here`): to find a free port the
+tests listened on it for a moment, and a program that another test started just then kept that listening port until it ran, so the test
+took it for its own server. The port is now only asked for an answer. Read from the code and the time; it can't be repeated on purpose.
