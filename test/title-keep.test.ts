@@ -113,3 +113,21 @@ test("a hidden title that comes back with a pin is looked up by the pin, never b
   assert.equal(Number(back.tmdbId), 333);
   assert.ok(back.enrichedAt);
 });
+
+test("another film under the id of one that went is looked up anew, the same one is not, and the admin's match stays", async () => {
+  found = true;
+  const comesBackAs = async (id: number, was: Record<string, unknown>, now: Record<string, unknown>) => {
+    await ContentMeta.upsert({ id: `movie_${id}`, ...base, tmdbId: 444, source: "tmdb", ...was } as any);
+    await xtreamCache.set(`tmdb_movie_${id}`, { tmdbId: 444, poster: null, genres: [], countries: [], keywordIds: [], releaseYear: "2001", originalLanguage: "en", rating: null, imdbId: null, details: null });
+    await hideTitle(`movie_${id}`);
+    await xtreamCache.set("vod_streams_5", [{ stream_id: id, genres_str: "Drama", ...now }]);
+    searched = 0;
+    await enrichMovies(new AskState("t"));
+    assert.equal(await SystemConfig.findByPk(`title_was:movie_${id}`), null);
+    return [Number((await row(`movie_${id}`)).tmdbId), searched > 0];
+  };
+  assert.deepEqual(await comesBackAs(940, { name: "Quixel Old" }, { name: "Quixel Old 4K", year: "2002" }), [444, false]);
+  assert.deepEqual(await comesBackAs(941, { name: "Quixel Old" }, { name: "Quixel New" }), [700, true]);
+  assert.deepEqual(await comesBackAs(942, { name: "Quixel Old", year: "1975" }, { name: "Quixel Old", year: "2001" }), [700, true]);
+  assert.deepEqual(await comesBackAs(943, { name: "Quixel Old", tmdbIdLocked: 444 }, { name: "Quixel New" }), [444, false]);
+});

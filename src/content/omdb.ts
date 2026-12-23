@@ -25,6 +25,16 @@ export function omdbKeyTrouble(data: any): "limit" | "invalid" | null {
   return /key/i.test(error) ? "invalid" : null;
 }
 
+/**
+ * OMDb has the title, or says that it has not. Anything else ("Error getting data.", a page) says nothing about it: such a
+ * title is not marked, and asked for again in the next pass.
+ */
+export const isOmdbAnswer = (data: any): boolean =>
+  data?.Response === "True" || (data?.Response === "False" && /not found|(incorrect|invalid) imdb id/i.test(String(data.Error)));
+/** Answers in a row that say nothing, after which OMDb is asked for a title it has: else it is out of order. */
+const UNCLEAR_LIMIT = 10;
+const KNOWN = "tt0111161";
+
 export async function enrichFromOmdb(): Promise<void> {
   const omdbApiKeys = setting<string[]>("omdbKeys");
   const omdbDailyLimit = setting<number>("omdbDailyLimit");
@@ -41,7 +51,9 @@ export async function enrichFromOmdb(): Promise<void> {
     limit: omdbDailyLimit * omdbApiKeys.length,
     raw: true,
   })) as any[];
-  let checked = 0, filled = 0;
+  let checked = 0, filled = 0, unclear = 0;
+  const pause = () => new Promise((res) => setTimeout(res, 200));
+  const ask = async (id: string) => (await axios.get("https://www.omdbapi.com/", { params: { i: id, apikey: omdbApiKeys[k] }, timeout: 10000 })).data;
   let k = 0, used = 0; // current key (by position; logs name it "key 2", never its value)
   /** Logs why key k is done for this pass (never the key, nor OMDb's text), and takes the next. */
   const nextKey = (trouble: "limit" | "invalid" | null, status: number) => {
@@ -59,7 +71,7 @@ export async function enrichFromOmdb(): Promise<void> {
       if (used >= omdbDailyLimit) { k++; used = 0; continue; }
       try {
         used++;
-        ({ data } = await axios.get("https://www.omdbapi.com/", { params: { i: r.imdbId, apikey: omdbApiKeys[k] }, timeout: 10000 }));
+        data = await ask(r.imdbId);
       } catch (e: any) {
         const status = e?.response?.status;
         if (!status) { logger.warn(`[OMDb] stopped at ${r.imdbId}: network error`); break rowLoop; }
@@ -71,6 +83,17 @@ export async function enrichFromOmdb(): Promise<void> {
       noteKey("omdb", omdbApiKeys[k], false);
       break;
     }
+    if (!isOmdbAnswer(data)) {
+      if (++unclear >= UNCLEAR_LIMIT) {
+        // Such titles come first in every pass: they must not end it when only they are the trouble.
+        used++;
+        if (!isOmdbAnswer(await ask(KNOWN).catch(() => null))) { logger.warn(`[OMDb] stopped: ${unclear} answers in a row that say nothing`); break; }
+        unclear = 0;
+      }
+      await pause();
+      continue;
+    }
+    unclear = 0;
     checked++;
     const rt = (data?.Ratings || []).find((x: any) => x?.Source === "Rotten Tomatoes")?.Value;
     const meta = Number(data?.Metascore);
@@ -80,7 +103,7 @@ export async function enrichFromOmdb(): Promise<void> {
     // A title's other versions share the IMDb id: update them all.
     await ContentMeta.update(patch, { where: { imdbId: r.imdbId } });
     if (patch.rtRating || patch.metascore) filled++;
-    await new Promise((res) => setTimeout(res, 200));
+    await pause();
   }
   if (checked) logger.info(`[OMDb] ${checked} titles checked, ${filled} with Rotten Tomatoes/Metacritic scores`);
 }

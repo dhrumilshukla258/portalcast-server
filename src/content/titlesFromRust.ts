@@ -59,7 +59,7 @@ export function setTitlesForTest(ask: typeof frontDoorCall | null): void {
 export const TITLE_KEY_STARTS = ["tmdb_movie_", "tmdb_tv_", "tmdb_local_", "tmdb_odd:", "tvmaze_series_", "channel_logos_tmdb"];
 export const isTitleKey = (key: string): boolean => TITLE_KEY_STARTS.some((start) => key.startsWith(start));
 /** Those of system_config. */
-const CONFIG_KEY_STARTS = ["hidden_titles", "hidden_at:", "kept_title:", "meta_fixup_", "imdb_ratings_", "imdb_unmatched_", "imdb_verify_", "episode_watch", "title_merges", "people_tidy_"];
+const CONFIG_KEY_STARTS = ["hidden_titles", "hidden_at:", "kept_title:", "title_was:", "meta_fixup_", "imdb_ratings_", "imdb_unmatched_", "imdb_verify_", "episode_watch", "title_merges", "people_tidy_"];
 const isTitleConfig = (key: unknown): boolean => typeof key === "string" && CONFIG_KEY_STARTS.some((start) => key.startsWith(start));
 
 /** Before every write of titles: an error when they are the front door's. */

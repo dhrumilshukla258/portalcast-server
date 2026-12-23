@@ -44,6 +44,10 @@ needs much memory takes its turn (`rust/crates/base/src/heavy_turn.rs`): a categ
 
 Both the name **and** the TMDB id must agree. Grouping by TMDB id alone merges different titles that searches gave the same id, and one card per group would hide the rest.
 
+## An id the provider uses again
+
+TMDB's answer is kept by the provider's id. When a title goes, its name and year are noted (`title_was:<id>` in `system_config`, only while an answer or an admin's match is kept for the id). A title that comes under that id with another name (as the group key cleans it) or a year more than one away is another title: the kept answer and the marks "not found" go, and it is looked up anew. An admin's match stays, and the log says so (`title_id_reused` in Rust). A title whose row is still there is not compared.
+
 ## Matching TMDB
 
 `tmdbQueries(name, year)` tries, most specific first: the cleaned name; without a trailing year; without a `: Season 40 To Current` tail; the part before a colon (exact-name only). `pickResult()` scores by name match, year distance and popularity, and enforces:
@@ -65,7 +69,7 @@ Every title shows **one** rating, chosen by the server (`bestRating()` in `conte
 2. **TMDB** (5+ votes), when IMDb has none.
 3. **TVmaze**, for a series TMDB does not know.
 
-Detail pages add the critics' scores **Rotten Tomatoes** and **Metacritic** (`rt_rating`, `metascore`) when OMDb has them (`content/omdb.ts`, by IMDb id only). This needs `OMDB_API_KEY`: one key or several comma-separated (`key1,key2`). A free key allows 1,000 calls a day; each key is used up to `OMDB_DAILY_LIMIT` (default 900) or until OMDb refuses it, then the next. Logs name keys by position, never by value, with the reason: OMDb answers 401 both for a used-up daily limit and for an invalid key, and its own text tells which (`omdbKeyTrouble`, Rust `key_trouble`). An invalid key has a line of its own ("key 2 is invalid", Rust event `omdb_key_invalid`). Never-checked titles go first, newest year first; scores are re-checked after 90 days. Without a key nothing runs.
+Detail pages add the critics' scores **Rotten Tomatoes** and **Metacritic** (`rt_rating`, `metascore`) when OMDb has them (`content/omdb.ts`, by IMDb id only). This needs `OMDB_API_KEY`: one key or several comma-separated (`key1,key2`). A free key allows 1,000 calls a day; each key is used up to `OMDB_DAILY_LIMIT` (default 900) or until OMDb refuses it, then the next. Logs name keys by position, never by value, with the reason: OMDb answers 401 both for a used-up daily limit and for an invalid key, and its own text tells which (`omdbKeyTrouble`, Rust `key_trouble`). An invalid key has a line of its own ("key 2 is invalid", Rust event `omdb_key_invalid`). Never-checked titles go first, newest year first; scores are re-checked after 90 days. Only a title OMDb has, or says it has not ("Movie not found!", "Incorrect IMDb ID."), counts as checked; any other answer ("Error getting data.", a page) marks nothing. After ten of those in a row OMDb is asked for a title it has, and the pass ends when that has no answer either. Without a key nothing runs.
 
 ## TVmaze (series TMDB does not know)
 

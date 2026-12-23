@@ -10,8 +10,6 @@
 //! - TVmaze that gave no answer says nothing about a series: it is asked again next time, and after
 //!   `NO_ANSWER_LIMIT` in a row no more in this pass. Node keeps "not found" for good, or the show without
 //!   its cast.
-//! - An answer of OMDb that is no JSON object marks its title as looked at, as in Node, but some in a row
-//!   end the scores for this pass.
 //! - A ratings file without a single line is no file. A rating that is the same is not written again.
 
 use crate::enrich_run::{NO_ANSWER_LIMIT, NOT_FOUND, Run, Trouble, set_config};
@@ -210,8 +208,10 @@ pub struct Filled {
 pub const OMDB: &str = "omdb";
 const OMDB_AGAIN_MS: u64 = 90 * 24 * 60 * 60 * 1000;
 const OMDB_PAUSE_MS: u64 = 200;
-/// Answers in a row that are no JSON object, after which OMDb is taken to be broken.
-const OMDB_UNREADABLE: u32 = 3;
+/// Answers in a row that say nothing of their title, after which OMDb is asked for `OMDB_KNOWN`.
+const OMDB_UNCLEAR: u32 = 10;
+/// A title OMDb has: without a clear answer for that one either, it is out of order.
+const OMDB_KNOWN: &str = "tt0111161";
 
 /// `^\d{1,3}%$`.
 fn is_percent(text: &str) -> bool {
@@ -237,6 +237,20 @@ fn key_trouble(answer: &Value) -> Option<KeyTrouble> {
     error.contains("key").then_some(KeyTrouble::Invalid)
 }
 
+/// omdb.ts isOmdbAnswer: OMDb has the title, or says that it has not. Anything else ("Error getting data.", a page)
+/// says nothing about it.
+fn is_answer(answer: &Value) -> bool {
+    if answer["Response"] == "True" {
+        return true;
+    }
+    let error = answer["Error"].as_str().unwrap_or_default();
+    let error = error.to_ascii_lowercase();
+    answer["Response"] == "False"
+        && ["not found", "incorrect imdb id", "invalid imdb id"]
+            .iter()
+            .any(|known| error.contains(known))
+}
+
 /// The log's line for a key that is done for this pass: its place and why, never the key or OMDb's text.
 fn key_line(key: usize, trouble: Option<KeyTrouble>, status: u16) -> Value {
     let (event, error) = match trouble {
@@ -254,7 +268,8 @@ fn key_line(key: usize, trouble: Option<KeyTrouble>, status: u16) -> Value {
 }
 
 /// omdb.ts enrichFromOmdb: each key for up to `Run::omdb_a_key` titles, or until it is refused, then the
-/// next: never checked first, then those checked 90 days ago, newest year first.
+/// next: never checked first, then those checked 90 days ago, newest year first. A title without a clear answer is
+/// not marked, and asked for again in the next pass.
 pub(crate) async fn omdb<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
     let mut done = Filled::default();
     let (keys, a_key) = (x.web.omdb_keys(), x.omdb_a_key);
@@ -272,7 +287,7 @@ pub(crate) async fn omdb<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
         .query_map(params![before, most], |r| r.get(0))?
         .collect()
     })?;
-    let (mut key, mut used, mut unreadable) = (0, 0, 0);
+    let (mut key, mut used, mut unclear) = (0, 0, 0);
     'titles: for imdb_id in titles {
         let answer = loop {
             if key >= keys {
@@ -292,8 +307,7 @@ pub(crate) async fn omdb<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
                 Got::Json(answer) if key_trouble(&answer).is_some() => {
                     key_line(key, key_trouble(&answer), 200)
                 }
-                Got::Json(answer) if answer.is_object() => break Some(answer),
-                // Marked all the same: those never looked at come first, and it would hold up each pass.
+                Got::Json(answer) if is_answer(&answer) => break Some(answer),
                 Got::Json(_) | Got::Unreadable => break None,
                 Got::Refused(status) => key_line(key, None, status),
             };
@@ -301,13 +315,26 @@ pub(crate) async fn omdb<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
             (key, used) = (key + 1, 0);
         };
         done.looked += 1;
-        if answer.is_some() {
-            done.answered += 1;
-            unreadable = 0;
-        } else {
-            unreadable += 1;
-        }
-        let answer = answer.unwrap_or_default();
+        let Some(answer) = answer else {
+            unclear += 1;
+            if unclear >= OMDB_UNCLEAR {
+                // Such titles come first in every pass: they must not end it when only they are the trouble.
+                used += 1;
+                let known = x.web.omdb(key, OMDB_KNOWN).await;
+                if !matches!(&known, Got::Json(answer) if is_answer(answer)) {
+                    crate::log(
+                        serde_json::json!({ "event": "omdb_out_of_order", "titles_without_answer": unclear }),
+                    );
+                    done.stopped = true;
+                    break;
+                }
+                unclear = 0;
+            }
+            x.web.wait(OMDB_PAUSE_MS).await;
+            continue;
+        };
+        done.answered += 1;
+        unclear = 0;
         let mut ratings = answer["Ratings"].as_array().into_iter().flatten();
         let tomatoes = ratings
             .find(|r| r["Source"] == "Rotten Tomatoes")
@@ -324,10 +351,6 @@ pub(crate) async fn omdb<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
             .execute(params![imdb_id, now, tomatoes, metascore])
         })?;
         done.filled += usize::from(tomatoes.is_some() || metascore.is_some());
-        if unreadable >= OMDB_UNREADABLE {
-            done.stopped = true;
-            break;
-        }
         x.web.wait(OMDB_PAUSE_MS).await;
     }
     Ok(done)

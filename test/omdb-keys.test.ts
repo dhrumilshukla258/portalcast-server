@@ -42,3 +42,22 @@ test("each key's own reason is logged, and the next key is used", async () => {
   for (const key of keys) assert.ok(!lines.join().includes(key), "no key in the log");
   assert.equal((await ContentMeta.findByPk("movie_1"))!.metascore, 77, "the fifth key answered");
 });
+
+test("only an answer about the title counts: anything else marks nothing", async () => {
+  await ContentMeta.destroy({ where: {} });
+  await saveSetting("omdbKeys", ["made-up"]);
+  await saveSetting("omdbDailyLimit", 100);
+  for (let n = 1; n <= 12; n++) await ContentMeta.create({ id: `movie_${n}`, type: "movie", name: "Invented", imdbId: `tt${n}`, year: String(2030 - n), isRepresentative: true } as any);
+  const checked = async () => ((await ContentMeta.findAll({ raw: true })) as any[]).filter((r) => r.omdbCheckedAt).map((r) => r.imdbId).sort();
+  let asked: string[] = [];
+  const answer = (says: Record<string, any>, other: any) => { asked = []; (axios as any).get = async (_url: string, { params }: any) => { asked.push(params.i); return { data: says[params.i] ?? other }; }; };
+  for (const other of [{ Response: "False", Error: "Error getting data." }, "<html>", {}, null]) {
+    answer({}, other);
+    await enrichFromOmdb();
+    assert.equal(asked.length, 11, "ten titles, and one OMDb has");
+    assert.deepEqual(await checked(), []);
+  }
+  answer({ tt1: { Response: "False", Error: "Movie not found!" }, tt12: { Response: "True", Metascore: "50" }, tt0111161: { Response: "True" } }, { Response: "False", Error: "Error getting data." });
+  await enrichFromOmdb();
+  assert.deepEqual(await checked(), ["tt1", "tt12"]);
+});

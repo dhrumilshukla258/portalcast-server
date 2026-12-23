@@ -1408,3 +1408,15 @@ until it is said again a day later.
 Tests: `what_was_found_for_a_title_hidden_meanwhile_is_not_asked_for_again`, `all_titles_are_regrouped_in_their_turn`,
 `the_providers_dates_are_read_in_their_turn`, `with_every_gender_asked_no_cast_list_is_read`. Formatted, and the rehearsal's syntax checked, only; nothing was
 compiled or run when this was written.
+
+2026-12-23, after the review (both in Node and in Rust, by the same rules):
+- OMDb's "Error getting data." and other answers that say nothing of a title marked it as checked for 90 days, up to 900 titles in one pass. Only a
+  title OMDb has or says it has not is marked now. After ten unclear answers in a row OMDb is asked for a title it has: unclear titles come first in every
+  pass, and must not end it for good.
+- TMDB's kept answer went by the provider's id alone, so another film under an old id got the old one's details. What a title was called is noted when it
+  goes (`title_was:<id>`), and another name or year has it looked up anew. An admin's match stays and is logged. Titles hidden before this have no note and keep
+  their answer. On the copy of 2026-12-04 no title of a list had another name than its row in the same category; 1,546 have a year more than one from TMDB's,
+  and are looked up again if they go and come back.
+
+Tests: `only_an_answer_about_the_title_counts_for_omdb`, `another_title_under_an_old_id_does_not_get_the_old_answer`, one each in
+`test/omdb-keys.test.ts` and `test/title-keep.test.ts`; `title-store.json` recorded again (the note). Node's tests and type check ran; Rust was only formatted.

@@ -315,6 +315,7 @@ async function upsertContent(contentId: string, type: ContentType, name: string,
       const gone = await SystemConfig.findByPk(hiddenAtKey(contentId), { transaction });
       if (gone && Number(gone.value) > readAt) return;
       if (gone) await gone.destroy({ transaction });
+      await SystemConfig.destroy({ where: { key: wasKey(contentId) }, transaction });
     }
     isNewRow = !before;
     // A title hidden earlier had its locks and pin kept aside (removeTitle): they come back with the row.
@@ -505,6 +506,30 @@ async function pinnedFirst(contentId: string, kind: "movie" | "tv", cacheKey: st
   return null;
 }
 
+/** What a title was called when it went, as long as an answer of TMDB's or the admin's match is kept for its id. */
+const wasKey = (contentId: string) => `title_was:${contentId}`;
+const tmdbKeyOf = (contentId: string) => contentId.replace(/^movie_/, "tmdb_movie_").replace(/^series_/, "tmdb_tv_");
+async function noteWas(row: ContentMeta): Promise<void> {
+  if (!row.name || !(Number(row.tmdbIdLocked) || (await xtreamCache.get(tmdbKeyOf(row.id))))) return;
+  await SystemConfig.upsert({ key: wasKey(row.id), value: { name: row.name, year: row.year || null } });
+}
+
+/**
+ * The provider may give the id of a title that went to another one: another name by the rules, or a year ([year], else the one
+ * in the name) more than one away. What was kept for the old one is not the new one's; but the admin's match stays, and the
+ * log says so. Rust: enrich_run.rs forget_if_another.
+ */
+async function forgetIfAnother(contentId: string, type: ContentType, name: string, year: string): Promise<void> {
+  const was = (await SystemConfig.findByPk(wasKey(contentId)))?.value as { name?: string; year?: string | null } | undefined;
+  if (!was?.name) return;
+  const cleaned = (n: string) => naturalGroupKeyFor(type, n, null, 1);
+  const [before, now] = [Number(was.year) || 0, Number(year) || titleYearOf(name) || 0];
+  if (cleaned(was.name) === cleaned(name) && !(before && now && Math.abs(before - now) > 1)) return;
+  const pin = (await readKept(contentId))?.tmdbIdLocked;
+  if (!pin) for (const key of [tmdbKeyOf(contentId), `tmdb_odd:${tmdbKeyOf(contentId)}`, `tvmaze_series_${contentId}`]) await xtreamCache.delete(key);
+  logger.warn(`[MetaEnrich] ${contentId} was "${was.name}" and is "${name}" now${pin ? `; it keeps the admin's match (TMDB ${pin})` : ": looked up anew"}`);
+}
+
 export async function enrichMovies(ask: AskState): Promise<void> {
   const genres = await readGenres("movie");
   const seen = new Set<string>();
@@ -531,6 +556,7 @@ export async function enrichMovies(ask: AskState): Promise<void> {
         const year = extractYear(m.year || m.added || "");
 
         try {
+          if (!existing) await forgetIfAnother(contentId, "movie", name, extractYear(m.year));
           const resolved = await resolveMeta(
             "movie",
             `tmdb_movie_${id}`,
@@ -584,6 +610,7 @@ async function enrichSeries(ask: AskState): Promise<void> {
         const year = extractYear(s.releaseDate || "");
 
         try {
+          if (!existing) await forgetIfAnother(contentId, "series", name, year);
           const resolved = await resolveMeta(
             "tv",
             `tmdb_tv_${seriesId}`,
@@ -869,6 +896,7 @@ async function removeTitle(contentId: string, portalCategoryId?: string, notFrom
 
   if (existing) {
     await keepTitle(existing.get({ plain: true })); // the admin's art locks and TMDB pin outlive the row
+    await noteWas(existing);
     await removeAllTags(contentId);
     await existing.destroy();
   }

@@ -17,6 +17,9 @@
 //! When a title was hidden is kept under `hidden_at:<id>`, whoever has progress of it: a pass that read its list
 //! before that does not make it again (`store_listed`), only one that finds it in a list read later.
 //!
+//! What a title was called when it went is kept under `title_was:<id>`, as long as an answer of TMDB's or the admin's match
+//! is kept for its id: the provider may give the id to another title (enrich_run.rs `forget_if_another`).
+//!
 //! Left alone (`is_odd`), nothing written: a name the rules cannot read exactly (match_rules.rs), and a
 //! stored lock, merge list or list of hidden titles that is not the JSON it should be.
 //!
@@ -413,6 +416,52 @@ fn read_work(t: &Transaction, id: &str) -> rusqlite::Result<Option<Kept>> {
             pin: None,
         },
         art_locked,
+    }))
+}
+
+fn was_key(id: &str) -> String {
+    format!("title_was:{id}")
+}
+
+/// A title that went.
+pub struct Was {
+    pub name: String,
+    pub year: Option<String>,
+}
+
+/// metaEnrichment.ts noteWas: before the title's row goes. Only where something is kept for its id.
+fn note_was(t: &Transaction, id: &str, now: u64) -> rusqlite::Result<()> {
+    let (kind, raw) = match id.split_once('_') {
+        Some(("series", raw)) => ("tv", raw),
+        Some((_, raw)) => ("movie", raw),
+        None => return Ok(()),
+    };
+    let was = t
+        .prepare_cached(
+            "SELECT name, year FROM content_meta WHERE id = ?1
+             AND (IFNULL(tmdbIdLocked, 0) != 0 OR EXISTS (SELECT 1 FROM xtream_cache WHERE key = ?2))",
+        )?
+        .query_row(params![id, format!("tmdb_{kind}_{raw}")], |r| {
+            Ok((r.get::<_, Option<String>>(0)?, filled(r.get(1)?)))
+        })
+        .optional()?;
+    let Some((Some(name), year)) = was else {
+        return Ok(());
+    };
+    let year = year.map_or("null".to_string(), |year| quoted(&year));
+    let note = format!("{{\"name\":{},\"year\":{year}}}", quoted(&name));
+    write_config(t, &was_key(id), &note, now)
+}
+
+/// What the title `id` was called when it went. None: that is not known, or it is back.
+pub fn was(c: &Connection, id: &str) -> rusqlite::Result<Option<Was>> {
+    let note = read_config(c, &was_key(id))?;
+    let note = note.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    Ok(note.and_then(|note| {
+        Some(Was {
+            name: note["name"].as_str()?.to_string(),
+            year: note["year"].as_str().map(String::from),
+        })
     }))
 }
 
@@ -878,8 +927,8 @@ fn write_title(
     if is_new {
         forget_hidden(&t, id, now)?;
         t.execute(
-            "DELETE FROM system_config WHERE key = ?1",
-            [hidden_at_key(id)],
+            "DELETE FROM system_config WHERE key IN (?1, ?2)",
+            [hidden_at_key(id), was_key(id)],
         )?;
     }
     if is_back {
@@ -1087,6 +1136,7 @@ fn hide_until(
     }
     if let Some((_, group, is_shown)) = row {
         keep_work(&t, id, now)?;
+        note_was(&t, id, now)?;
         remove_tags(&t, id)?;
         t.execute("DELETE FROM content_meta WHERE id = ?1", [id])?;
         if let (Some(group), Some(true)) = (group, is_shown) {

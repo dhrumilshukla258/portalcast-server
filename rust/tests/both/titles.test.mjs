@@ -159,6 +159,7 @@ function withTitles({ folder, start: startWith, api, signUp, sql }) {
       answers: Object.fromEntries(all(`SELECT key, value FROM xtream_cache WHERE ${isTitles} ORDER BY key`).map((row) => [row.key, read(textOf(row.value))])),
       merges: config("title_merges")?.map(({ at, ...merge }) => merge), steps: config("meta_fixup_steps"),
       kept: Object.fromEntries(all("SELECT key, value FROM system_config WHERE key GLOB 'kept_title:*' ORDER BY key").map((row) => [row.key, read(row.value)])),
+      was: Object.fromEntries(all("SELECT key, value FROM system_config WHERE key GLOB 'title_was:*' ORDER BY key").map((row) => [row.key, read(row.value)])),
       hidden: Object.keys(config("hidden_titles") ?? {}).sort(),
       hiddenAt: all("SELECT key FROM system_config WHERE key GLOB 'hidden_at:*' ORDER BY key").map((row) => row.key),
       list: all("SELECT userId, profileId, contentId FROM user_list ORDER BY contentId"),
