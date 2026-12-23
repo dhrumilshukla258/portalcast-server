@@ -70,7 +70,8 @@ import { discoverRoutes, discoverDetailsRoute, personRoute, peopleSearchRoute, p
 import { fillPeopleGenders } from "./content/peopleGender";
 import { buildPeopleIndex, markPeopleChanged } from "./content/peopleSearch";
 import { inHeavyTurn } from "./infra/heavyTurn";
-import { startCatalogSnapshot } from "./content/catalog/store";
+import { catalogHeldText, startCatalogSnapshot } from "./content/catalog/store";
+import { memoryNow } from "./infra/memory";
 import { viewersReady } from "./content/viewers";
 import { markHomeStale, primeHomeFacts } from "./content/home";
 import { checkWatchedSeries } from "./content/episodeWatch";
@@ -518,12 +519,19 @@ const init = async () => {
   // movie/series route reads from it), then cleanup stale genres.
   // When the front door keeps the lists it does all of this in its own order, the guide and the next days
   // too, and asks for the enrichment (rust/crates/lists/src/list_day.rs, infra/listCalls.ts).
+  // Once, when the lists are read (the largest work of the start): where the memory stands.
+  const logMemoryAfterStart = () => {
+    const m = memoryNow();
+    logger.info(`[memory] after the start: resident ${m.residentMb} MB (in use ${m.inUseMb}), JS heap ${m.heapUsedMb} of ${m.heapTotalMb} MB, external ${m.externalMb} MB; ${catalogHeldText()}`);
+  };
+  if (listsByRust()) setTimeout(logMemoryAfterStart, 60_000).unref?.();
   if (!listsByRust()) (async () => {
     await Promise.all([
       warmVodCache().catch((e) => { logger.error(`[warmVodCache] ${e}`); return false; }),
       warmSeriesCache().catch((e) => { logger.error(`[warmSeriesCache] ${e}`); return false; }),
     ]);
     await cleanupGenres().catch((e) => logger.error(`[cleanupGenres] ${e}`));
+    logMemoryAfterStart();
     await warmSeriesInfoCache().catch((e) => logger.error(`[warmSeriesInfoCache] ${e}`));
     // enrichMovies/enrichSeries (inside enrichContentMeta) skip any row that
     // already has enrichedAt set, so running this after every warm cycle only

@@ -74,7 +74,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (req.url === "/test/online") {
-    const out = JSON.stringify({ online: process.env.PORTALCAST_ONLINE, stamps: homeStamps });
+    const out = JSON.stringify({ online: process.env.PORTALCAST_ONLINE, stamps: homeStamps, options: process.execArgv });
     res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
     return;
   }

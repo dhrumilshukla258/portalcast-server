@@ -196,12 +196,12 @@ database (2026-12-14, a script, no server; not re-checked since the settings bel
 
 Built, all behind settings (group Catalog) that keep today's behaviour unless noted: Rust reads the snapshot file in
 three tiers and answers the catalog, Discover, Home, people and viewer routes; `catalogBuild` (`worker`, `process`,
-`rust`), `catalogHold` (`always`, `onDemand`), `discoverHold` (`onDemand` by default behind the front door); the
+`rust`), `catalogHold` and `discoverHold` (`onDemand` by default behind the front door); the
 `routes` counts that show what Rust leaves to Node. How they work: `skill-catalog-snapshot.md`.
 
 Open:
 
-1. **Switch the defaults.** `catalogBuild` and `catalogHold` go on for the owner's server only after 7 days that include a provider update, a restart and a day of enrichment, with the `routes` reasons `list_changed`, `online_expired` and `not_ready` at 0 and every other heavy reason under 10 a day. Measure Node's `RssAnon`, RSS, heap and buffers at 10 min, 1 h and 24 h after start and during a build; change `catalogHold` and `discoverHold` in separate releases so each number has one cause.
+1. **The defaults, watched.** `catalogHold` = `onDemand` and `catalogBuild` = `rust` are the defaults since 2026-12-23. Over 7 days with a provider update, a restart and a day of enrichment: the `routes` reasons `list_changed`, `online_expired` and `not_ready` at 0, every other heavy reason under 10 a day; Node's memory from the log lines `[memory] after the start` and `[BackgroundJobService]`.
 2. **The Rust build** (`catalogBuild` = `rust`): compare its file with Node's on a full copy of the data and measure its peak (estimate under 100 MB; Node's build was 433 MB and 36 s on 132,000 titles).
 3. **Smaller Node caches:** a setting for SQLite's `mmap_size` (256 MB today, `src/db/index.ts`) and a smaller portal text cache. Not built; done when play link, guide and admin p95 are not slower beyond noise.
 4. **Checks not yet run for real:** memory comes back after loading and dropping the snapshot and the index 20 times in the Alpine image; profile switch plus an accented search plus a build at once in a 1 GB container; a provider update on a copy while paging "All Movies"; a restart under load; a truncated catalog file (one rebuild, no loop); the Rust child killed half-way (no half file under the real name).

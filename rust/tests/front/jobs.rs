@@ -62,6 +62,8 @@ fn the_online_lists_can_be_left_to_node() {
     let front = start_with(&[("RUST_LEAVE", "online")]);
     let told = json_body(&exchange(front.port, "GET /test/online HTTP/1.1\r\n", ""));
     assert_eq!(told["online"], "node");
+    // How Node is started.
+    assert_eq!(told["options"][0], "--max-semi-space-size=4", "{told}");
     let want = jobs_call(&front, "POST", "/home/want", r#"{"countries":["US"]}"#);
     assert_eq!(want["status"], 404);
 }

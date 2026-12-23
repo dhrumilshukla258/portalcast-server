@@ -622,8 +622,9 @@ export function markPeopleChanged(): void {
  * peopleIndexReady.
  */
 export async function loadPeopleSource(): Promise<void> {
-  if (!catalogHoldsPeople()) return;
-  await loadCatalog().catch((e) => logger.warn(`[people] the snapshot could not be loaded: ${e?.message ?? e}`));
+  if (catalogHoldsPeople()) await loadCatalog().catch((e) => logger.warn(`[people] the snapshot could not be loaded: ${e?.message ?? e}`));
+  // No snapshot and no file of one (it could not be made): the index of its own, as without the snapshot.
+  if (setting<boolean>("catalogSnapshot") && !catalogHoldsPeople() && !index) await buildPeopleIndex();
 }
 
 /** Ranked people for `query` (cached); empty until the first build finishes. */

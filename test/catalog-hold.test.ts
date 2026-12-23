@@ -93,12 +93,12 @@ test("a broken file is refused and rebuilt once, not in a loop; a read error is 
   dropIdle();
   fail = true;
   cut();
-  await assert.rejects(loadCatalog(), /not available/);
+  assert.equal(await loadCatalog(), null);
   assert.equal(builds, 2);
   assert.equal(heldCatalog(), null, "no usable file, no version");
   assert.equal(await catalogAnswerVersion(), null);
-  await assert.rejects(loadCatalog(), /not available/);
-  assert.equal(builds, 2, "no second build within the retry gap");
+  assert.equal(await loadCatalog(), null);
+  assert.equal(builds, 2, "a reader starts no second build");
   fail = false;
   await saveSetting("catalogBuild", "worker");
   await rebuildCatalogSnapshot("recover");

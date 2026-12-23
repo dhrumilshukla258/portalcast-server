@@ -6,7 +6,7 @@ import fs from "fs";
  * size. Resident also counts the program's files the system can take back (about 240 MB on
  * the NAS), so it reads high and barely moves. Buffers hold the in-memory catalog.
  */
-export function memoryNow(): { inUseMb: number; residentMb: number; heapUsedMb: number; heapTotalMb: number; buffersMb: number; nativeMb: number } {
+export function memoryNow(): { inUseMb: number; residentMb: number; heapUsedMb: number; heapTotalMb: number; buffersMb: number; nativeMb: number; externalMb: number } {
   const m = process.memoryUsage();
   const mb = (n: number) => Math.round(n / 1048576);
   let own: number | null = null;
@@ -23,5 +23,6 @@ export function memoryNow(): { inUseMb: number; residentMb: number; heapUsedMb: 
     heapTotalMb: mb(m.heapTotal),
     buffersMb: mb(m.arrayBuffers),
     nativeMb: mb(Math.max(0, m.external - m.arrayBuffers)),
+    externalMb: mb(m.external),
   };
 }

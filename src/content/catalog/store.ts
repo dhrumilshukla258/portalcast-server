@@ -19,7 +19,7 @@ import path from "path";
 import { sequelize } from "@/db";
 import { dataDir, databasePath } from "@/infra/paths";
 import { logger } from "@/infra/logger";
-import { setting, onSettingChange } from "@/config/settings";
+import { setting, settingSource, onSettingChange } from "@/config/settings";
 import { behindFrontDoor, frontDoorCall, frontDoorTls } from "@/infra/frontDoor";
 import { readGenres } from "@/infra/storage";
 import { buildSnapshot, type BuildInput, type ColumnSpec } from "./builder";
@@ -74,6 +74,8 @@ let saidNoRust = false;
 /** The newest usable file: set only once it is complete on disk, so a version never exists without it. */
 export interface KeptCatalog { version: number; builtAt: string; file: string; counts: Record<string, number>; bytes: number }
 let kept: KeptCatalog | null = null;
+/** Held on demand, with no usable file, and the last build made none. */
+let noFile = false;
 export const keptCatalog = (): KeptCatalog | null => kept;
 export const keptCatalogVersion = (): number | null => kept?.version ?? null;
 /** The newer of the kept file and the loaded snapshot (a loaded one whose file could not be written still counts). */
@@ -84,6 +86,7 @@ export function heldCatalog(): { version: number; bytes: number } | null {
 async function setKept(header: Pick<FileHeader, "version" | "builtAt" | "counts">, file: string): Promise<void> {
   const bytes = await import("fs").then((fs) => fs.promises.stat(file)).then((st) => st.size, () => 0);
   kept = { version: header.version, builtAt: header.builtAt, file, counts: header.counts, bytes };
+  noFile = false;
 }
 
 let holdAllowedOverride: boolean | null = null;
@@ -238,6 +241,19 @@ async function removeOtherSnapshots(keep: string): Promise<void> {
   for (const old of await listSnapshotFiles(DIR())) if (path.basename(old.file) !== path.basename(keep)) await fsp.rm(old.file, { force: true });
 }
 
+/** Setting `catalogBuild`. Its default is the Rust program; an install without one builds in the worker. */
+function buildMode(): string {
+  if (settingSource("catalogBuild") === "default" && !rustBuildProgram()) return "worker";
+  return setting<string>("catalogBuild");
+}
+
+/** For the log: whether the snapshot is held. Its buffer came from a worker, so node's own figures leave it out. */
+export function catalogHeldText(): string {
+  if (!setting<boolean>("catalogSnapshot")) return "catalog copy off";
+  const how = holdOnDemand() ? "on demand" : "always";
+  return `catalog copy held ${how}, ${current ? `loaded (${Math.round(current.bytes / 1048576)} MB, not in these figures but the resident one)` : "not loaded"}`;
+}
+
 /** Lets go of the loaded snapshot (and, through the swap listeners, everything made from it). */
 function dropCurrent(): void {
   current = null;
@@ -267,6 +283,10 @@ export function rebuildCatalogSnapshot(reason: string): Promise<void> {
     if (!lastRunStopped) stoppedOnce = false;
     lastRunStopped = false;
     stoppedForRead = false;
+    if (!noFile && holdOnDemand() && !kept && !current) {
+      noFile = true;
+      logger.warn("[catalog] there is no catalog file and none could be made; requests are answered from the lists until there is one");
+    }
     applyHold();
     if (again) { const r = again; again = null; void rebuildCatalogSnapshot(r); }
   });
@@ -289,7 +309,7 @@ async function runBuild(reason: string): Promise<void> {
     // cache until the next rebuild.
     const versions = new Map<string, string>();
     for (const type of ["movie", "series"] as const) for (const id of genres[type]) versions.set(listKeyOf(type, id), xtreamCacheKeyVersion(listKeyOf(type, id)));
-    if (setting<string>("catalogBuild") !== "worker" && !childDisabled) {
+    if (buildMode() !== "worker" && !childDisabled) {
       await rebuildInChild(reason, genres, versions, t0, () => Math.round((peak - rss0) / 1048576), onDemand);
       return;
     }
@@ -340,7 +360,7 @@ async function runBuild(reason: string): Promise<void> {
  * builds now, in the same turn). Throws only when it was stopped for a reader.
  */
 async function rustBuild(reason: string, input: BuildInput): Promise<ProcessBuildOutput | null> {
-  if (setting<string>("catalogBuild") !== "rust" || rustFailures >= 2) return null;
+  if (buildMode() !== "rust" || rustFailures >= 2) return null;
   if (!rustBuildProgram()) {
     if (!saidNoRust) logger.info("[catalog] no Rust server in front here; Node builds the snapshot, in its own process");
     saidNoRust = true;
@@ -467,8 +487,8 @@ async function installFromFile(file: string, atStart: boolean): Promise<FileHead
  * loaded one. Held on demand: loaded now if it is not (one shared load, under the heavy lock) and
  * dropped after 5 idle minutes; a first build or a profile switch in progress is waited for, and a
  * routine build is stopped once. A file that fails its checks is removed and rebuilt once, then
- * the load is tried again. Null only when the snapshot is off or (held always) could not be built;
- * held on demand it throws instead, so no caller falls back to building the union.
+ * the load is tried again. Null when the snapshot is off, or there is none and none could be made (a
+ * full disk): the caller then answers without it (the union, the people index); the poll tries again.
  */
 export async function loadCatalog(): Promise<CatalogSnapshot | null> {
   await ready;
@@ -476,6 +496,7 @@ export async function loadCatalog(): Promise<CatalogSnapshot | null> {
   if (!setting<boolean>("catalogSnapshot") || !started) return null;
   lastUsed = clock();
   if (current) return current;
+  if (noFile && holdOnDemand()) return null; // a viewer does not wait for the next try
   stopRoutineBuildForRead();
   const onDemand = holdOnDemand();
   if (inflight && (onDemand || kept)) await inflight;
@@ -503,9 +524,7 @@ export async function loadCatalog(): Promise<CatalogSnapshot | null> {
       if (attempt === 0) await rebuildCatalogSnapshot("file unusable");
     }
   }
-  if (current) return current;
-  if (onDemand) throw new Error("the catalog snapshot is not available");
-  return null;
+  return current;
 }
 
 /** Errors that mean the snapshot file itself is bad (see readSnapshotFile / readSnapshotHeader). */
@@ -513,7 +532,7 @@ const BAD_FILE = /ENOENT|not a snapshot file|snapshot format|checksum mismatch|c
 
 /** Held on demand and unused for 5 minutes: lets the loaded snapshot go. Called by a timer. */
 export function checkCatalogIdle(): void {
-  if (!current || !holdOnDemand() || building || heavy > 0) return;
+  if (!current || !kept || !holdOnDemand() || building || heavy > 0) return; // without a file it could not come back
   if (clock() - lastUsed < IDLE_MS) return;
   dropCurrent();
   logger.info("[catalog] snapshot not used for 5 minutes; dropped from memory (the file stays)");
@@ -523,7 +542,7 @@ export function checkCatalogIdle(): void {
 function applyHold(): void {
   if (!started || building || !setting<boolean>("catalogSnapshot")) return;
   if (holdOnDemand()) {
-    if (current) { dropCurrent(); logger.info("[catalog] snapshot held on demand now; dropped from memory"); }
+    if (current && kept) { dropCurrent(); logger.info("[catalog] snapshot held on demand now; dropped from memory"); }
   } else if (!current && kept) {
     void loadCatalog().catch((e) => logger.warn(`[catalog] loading the snapshot failed: ${e?.message ?? e}`));
   }
