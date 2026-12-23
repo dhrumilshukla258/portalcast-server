@@ -4430,7 +4430,7 @@ fn start_node(
     let side = |is_here: bool| if is_here { "rust" } else { "node" };
     let mut command = Command::new(node_binary());
     command
-        .args(young_space(env("NODE_OPTIONS").as_deref()))
+        .args(young_space(self::env("NODE_OPTIONS").as_deref()))
         .arg(node_entry())
         .env("PORTALCAST_FRONT_TOKEN", token)
         // Always spelled out: Node's .env file adds what is missing, and must not decide this.
