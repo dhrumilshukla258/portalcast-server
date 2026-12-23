@@ -119,18 +119,25 @@ fn admin_settings_and_accounts_are_answered_here() {
 #[test]
 fn admin_areas_can_be_left_to_node() {
     let secret = random_text();
-    let leave = ("RUST_LEAVE", "settings,users,content");
-    let front = start_with(&[("JWT_SECRET", secret.as_str()), leave]);
-    stamped(&front);
-    with_accounts(&front);
-    let admin = as_admin(&secret, r#""userId":1,"#);
-    for path in ["settings", "jobs", "users", "genres"] {
-        let answer = exchange(
-            front.port,
-            &format!("GET /api/admin/{path} HTTP/1.1\r\n{admin}"),
-            "",
-        );
-        assert!(answer.contains("x-from: fake-node"), "{path}: {answer}");
+    let leave = ("RUST_LEAVE", "settings,users,content,downloads");
+    // Also where Rust asks the provider: that takes no Admin page along.
+    for side in ["node", "rust"] {
+        let provider = ("PORTALCAST_PROVIDER", side);
+        let front = start_with(&[("JWT_SECRET", secret.as_str()), leave, provider]);
+        stamped(&front);
+        with_accounts(&front);
+        let admin = as_admin(&secret, r#""userId":1,"#);
+        for path in ["settings", "jobs", "users", "genres", "stream-failures"] {
+            let answer = exchange(
+                front.port,
+                &format!("GET /api/admin/{path} HTTP/1.1\r\n{admin}"),
+                "",
+            );
+            assert!(
+                answer.contains("x-from: fake-node"),
+                "{side}, {path}: {answer}"
+            );
+        }
     }
 }
 
