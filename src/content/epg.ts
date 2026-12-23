@@ -14,6 +14,7 @@ import { logger } from "@/infra/logger";
 import { primeEpgSnapshot, getEpgSnapshot, guideEnd, guideParts, isNewestGuide, programmesOf, dropEpgSnapshots } from "@/content/epgServe";
 import { dueGuides, forgetDueGuide, guideChoices, guideSources, unseenGuides, type GuideChoice } from "@/content/guideChoice";
 import { inBackground } from "@/services/portalPace";
+import { inHeavyTurn } from "@/infra/heavyTurn";
 import { SystemConfig } from "@/models/SystemConfig";
 import { askedLately, forgetOldQuestions, guideAsked, guideRefreshed, guideEmpty, guideRefused, guideWaitOver } from "@/content/guideWait";
 import { isProviderDown } from "@/streaming/providerDown";
@@ -339,91 +340,94 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
     }
   }
 
-  let kept = 0;
-  let away = 0; // of those: the provider could not be asked
-  if (refused.length > 0) {
-    // The served guide holds each channel's running and upcoming programmes in compact columns;
-    // reading one channel back costs only its own programmes.
-    const served = await getEpgSnapshot().catch(() => null);
-    for (const id of refused) {
+  // From here the stored guide may be read back whole and the new one is packed and written.
+  return inHeavyTurn("the guide", async () => {
+    let kept = 0;
+    let away = 0; // of those: the provider could not be asked
+    if (refused.length > 0) {
+      // The served guide holds each channel's running and upcoming programmes in compact columns;
+      // reading one channel back costs only its own programmes.
+      const served = await getEpgSnapshot().catch(() => null);
+      for (const id of refused) {
+        try {
+          const programmes = (await askGuide(profileId, id)).js || [];
+          epgData.set(id, programmes);
+          noteAnswer(String(id), programmes);
+        } catch (error) {
+          epgData.set(id, served ? programmesOf(served, id) : []);
+          kept++;
+          if (isProviderDown(error) || (error as any)?.signInPaused) away++;
+        }
+      }
+    }
+
+    // What an admin chose meanwhile: a refresh takes long.
+    const last = guidePlan(channels, genres, await guideChoices(profileId).catch(() => choices));
+    const wasListed = new Set(filteredChannels.map((c) => String(c.id)));
+    const wasAsked = new Set(toFetch.map((c) => String(c.id)));
+    const notShown: string[] = [];
+    let asked = toFetch.length;
+    for (const channel of last.listed) {
+      const id = String(channel.id);
+      if (wasAsked.has(id)) continue;
+      if (last.unseen.has(id)) { epgData.set(id, []); notShown.push(id); continue; }
+      if (wasListed.has(id) && !unseen.has(id)) continue; // left out as one without a guide
+      epgData.set(id, []);
+      if (!options.full && skipEmpty(empty, id, recheckMs, fetchNow)) continue;
+      asked++;
       try {
         const programmes = (await askGuide(profileId, id)).js || [];
         epgData.set(id, programmes);
-        noteAnswer(String(id), programmes);
+        noteAnswer(id, programmes);
       } catch (error) {
+        why ||= String(error);
+        refused.push(id);
+        const served = await getEpgSnapshot().catch(() => null);
         epgData.set(id, served ? programmesOf(served, id) : []);
         kept++;
         if (isProviderDown(error) || (error as any)?.signInPaused) away++;
       }
     }
-  }
 
-  // What an admin chose meanwhile: a refresh takes long.
-  const last = guidePlan(channels, genres, await guideChoices(profileId).catch(() => choices));
-  const wasListed = new Set(filteredChannels.map((c) => String(c.id)));
-  const wasAsked = new Set(toFetch.map((c) => String(c.id)));
-  const notShown: string[] = [];
-  let asked = toFetch.length;
-  for (const channel of last.listed) {
-    const id = String(channel.id);
-    if (wasAsked.has(id)) continue;
-    if (last.unseen.has(id)) { epgData.set(id, []); notShown.push(id); continue; }
-    if (wasListed.has(id) && !unseen.has(id)) continue; // left out as one without a guide
-    epgData.set(id, []);
-    if (!options.full && skipEmpty(empty, id, recheckMs, fetchNow)) continue;
-    asked++;
-    try {
-      const programmes = (await askGuide(profileId, id)).js || [];
-      epgData.set(id, programmes);
-      noteAnswer(id, programmes);
-    } catch (error) {
-      why ||= String(error);
-      refused.push(id);
+    if (notShown.length > 0) {
+      // So that taking the choice back shows a guide at once.
       const served = await getEpgSnapshot().catch(() => null);
-      epgData.set(id, served ? programmesOf(served, id) : []);
-      kept++;
-      if (isProviderDown(error) || (error as any)?.signInPaused) away++;
+      for (const id of notShown) epgData.set(id, served ? programmesOf(served, id) : []);
     }
-  }
 
-  if (notShown.length > 0) {
-    // So that taking the choice back shows a guide at once.
-    const served = await getEpgSnapshot().catch(() => null);
-    for (const id of notShown) epgData.set(id, served ? programmesOf(served, id) : []);
-  }
+    // Answers, and not one programme in them (or nobody was asked): more likely the provider's trouble than the end of a
+    // guide there was. It stays, and no channel counts as one without a guide: after two such rounds all would be left
+    // out for days (rust/crates/lists/src/guide_download.rs `is_hollow`).
+    if (withProgrammes === 0 && (kept < asked || asked === 0) && (await hasProgrammesLeft(profileId))) {
+      dropEpgSnapshots();
+      if (mostRefused(kept, asked)) guideRefused(profileId, mostRefused(away, kept));
+      else guideEmpty(profileId);
+      logger.warn(`EPG: no programmes in any answer (${asked} channels asked, ${kept} refused): the stored guide stays`);
+      const stored = await StoredGuide.findOne({ where: { profileId: profileId ?? null }, order: [["timestamp", "DESC"]], attributes: ["timestamp"] });
+      return { timestamp: stored ? new Date(stored.timestamp) : new Date() };
+    }
 
-  // Answers, and not one programme in them (or nobody was asked): more likely the provider's trouble than the end of a
-  // guide there was. It stays, and no channel counts as one without a guide: after two such rounds all would be left
-  // out for days (rust/crates/lists/src/guide_download.rs `is_hollow`).
-  if (withProgrammes === 0 && (kept < asked || asked === 0) && (await hasProgrammesLeft(profileId))) {
+    // Behind the front door the held guide (built only to read refused channels back) goes now: it
+    // is the old guide, and memory is highest while the new one is written.
     dropEpgSnapshots();
-    if (mostRefused(kept, asked)) guideRefused(profileId, mostRefused(away, kept));
-    else guideEmpty(profileId);
-    logger.warn(`EPG: no programmes in any answer (${asked} channels asked, ${kept} refused): the stored guide stays`);
-    const stored = await StoredGuide.findOne({ where: { profileId: profileId ?? null }, order: [["timestamp", "DESC"]], attributes: ["timestamp"] });
-    return { timestamp: stored ? new Date(stored.timestamp) : new Date() };
-  }
+    // Streamed through gzip into one transaction: a failure on the way keeps the stored guide.
+    const failed = mostRefused(kept, asked);
+    const old = failed ? await StoredGuide.findOne({ where: { profileId: profileId ?? null }, order: [["timestamp", "DESC"]], attributes: ["timestamp"] }) : null;
+    const cache: EpgRefreshed = { timestamp: failed ? new Date(Math.max(old ? new Date(old.timestamp).getTime() : 0, Date.now() - REFUSED_AGE_MS)) : new Date() };
+    if (failed) guideRefused(profileId, mostRefused(away, kept));
+    else guideRefreshed(profileId);
+    // Not one answer: the stored guide stays as it is.
+    if (kept < asked || !failed) await writeEpgCacheParts(cache.timestamp, epgData.parts(), profileId);
+    // Channels no longer listed are forgotten.
+    const listed = new Set([...filteredChannels, ...last.listed].map((c) => String(c.id)));
+    for (const id of Object.keys(empty)) if (!listed.has(id)) delete empty[id];
+    await SystemConfig.upsert({ key: EMPTY_KEY(profileId), value: empty }).catch((e) => logger.warn(`EPG: could not keep the channels without a guide: ${e?.message ?? e}`));
 
-  // Behind the front door the held guide (built only to read refused channels back) goes now: it
-  // is the old guide, and memory is highest while the new one is written.
-  dropEpgSnapshots();
-  // Streamed through gzip into one transaction: a failure on the way keeps the stored guide.
-  const failed = mostRefused(kept, asked);
-  const old = failed ? await StoredGuide.findOne({ where: { profileId: profileId ?? null }, order: [["timestamp", "DESC"]], attributes: ["timestamp"] }) : null;
-  const cache: EpgRefreshed = { timestamp: failed ? new Date(Math.max(old ? new Date(old.timestamp).getTime() : 0, Date.now() - REFUSED_AGE_MS)) : new Date() };
-  if (failed) guideRefused(profileId, mostRefused(away, kept));
-  else guideRefreshed(profileId);
-  // Not one answer: the stored guide stays as it is.
-  if (kept < asked || !failed) await writeEpgCacheParts(cache.timestamp, epgData.parts(), profileId);
-  // Channels no longer listed are forgotten.
-  const listed = new Set([...filteredChannels, ...last.listed].map((c) => String(c.id)));
-  for (const id of Object.keys(empty)) if (!listed.has(id)) delete empty[id];
-  await SystemConfig.upsert({ key: EMPTY_KEY(profileId), value: empty }).catch((e) => logger.warn(`EPG: could not keep the channels without a guide: ${e?.message ?? e}`));
-
-  if (refused.length > 0) logger.warn(`EPG: ${refused.length} of ${asked} channels were refused (the first: ${why}), ${kept} of them twice${failed ? ": the guide counts as not refreshed, and is asked for again" : ", which keep their previous programmes"}.`);
-  logger.info(`EPG cache updated: ${filteredChannels.length} channels${skipped ? ` (${skipped} without a guide not asked)` : ""} in ${Math.round((Date.now() - startedAt) / 60000)} min${refused.length ? `; ${refused.length - kept} refused at first and fetched again, ${kept} kept their previous programmes` : ""}.`);
-  // Rebuild the served snapshot (full-guide gzip + programme windows) now, not on the first
-  // client request after the refresh.
-  primeEpgSnapshot();
-  return cache;
+    if (refused.length > 0) logger.warn(`EPG: ${refused.length} of ${asked} channels were refused (the first: ${why}), ${kept} of them twice${failed ? ": the guide counts as not refreshed, and is asked for again" : ", which keep their previous programmes"}.`);
+    logger.info(`EPG cache updated: ${filteredChannels.length} channels${skipped ? ` (${skipped} without a guide not asked)` : ""} in ${Math.round((Date.now() - startedAt) / 60000)} min${refused.length ? `; ${refused.length - kept} refused at first and fetched again, ${kept} kept their previous programmes` : ""}.`);
+    // Rebuild the served snapshot (full-guide gzip + programme windows) now, not on the first
+    // client request after the refresh.
+    primeEpgSnapshot();
+    return cache;
+  });
 }

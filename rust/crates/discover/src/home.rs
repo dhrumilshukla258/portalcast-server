@@ -29,8 +29,8 @@
 
 use crate::discover_index::DiscoverIndex;
 use crate::home_facts::{
-    ChartList, Facts, Kind, Online, Trending, just_added, names_to_ranks, new_episodes,
-    trending_ranks, vote_charts,
+    ChartList, Facts, Kind, Named, Online, Trending, just_added, new_episodes, trending_ranks,
+    vote_charts,
 };
 use crate::home_themes::{
     ThemeArgs, charts_for, daily_themes, day_number, shuffled, viewer_countries, year_of,
@@ -65,6 +65,9 @@ pub struct HomeRow {
 pub struct HomeRows {
     pub rows: Vec<HomeRow>,
     pub genre_order: Vec<String>,
+    /// Every title a chart gives by name was looked up. Else those are left out, and the rows are not to
+    /// be kept.
+    pub is_whole: bool,
 }
 
 // ── Math.pow(0.5, x) ────────────────────────────────────────────────────────────────────
@@ -410,19 +413,23 @@ pub fn build(
     kind: Option<&str>,
     now_ms: u64,
 ) -> Option<HomeRows> {
-    match make(conn, idx, facts, online, user, profile, kind, now_ms)? {
+    let known = Named::build(conn, idx, facts, online);
+    let known = known.as_ref();
+    match make(conn, idx, facts, known, online, user, profile, kind, now_ms)? {
         Made::Rows(rows) => Some(rows),
         Made::Wanted(_) => None,
     }
 }
 
 /// content/home.ts `buildHomeRows`. `kind`: "movie" or "series", anything else is all. None:
-/// left to Node (see the top of this file).
+/// left to Node (see the top of this file). `known`: the lists' names, looked up in the background; here
+/// nothing reads all titles.
 #[allow(clippy::too_many_arguments)]
 pub fn make(
     conn: &Connection,
     idx: &DiscoverIndex,
     facts: &Facts,
+    known: Option<&Named>,
     online: &Online,
     user: i64,
     profile: i64,
@@ -556,17 +563,7 @@ pub fn make(
     }
     let trending: Option<&Trending> = online.trending(now)?;
     let country_charts: Vec<ChartList> = charts_for(online, &countries, now_ms)?;
-    // Charts that list titles by name (Netflix's Top 10) are matched in one scan.
-    let asked: Vec<(Kind, &str)> = country_charts
-        .iter()
-        .flat_map(|c| c.names.iter().map(|(k, name)| (*k, name.as_str())))
-        .collect();
-    let named: Vec<Option<u32>> = if asked.is_empty() {
-        Vec::new()
-    } else {
-        names_to_ranks(conn, idx, facts, &asked)?
-    };
-    let mut next_name = 0usize;
+    let mut is_whole = true;
     let resolved: Vec<Vec<u32>> = country_charts
         .iter()
         .map(|c| {
@@ -584,9 +581,11 @@ pub fn make(
             for (kind, id) in &c.tmdb {
                 add(facts.rank_of_tmdb(*kind, *id));
             }
-            for _ in &c.names {
-                add(named[next_name]);
-                next_name += 1;
+            // Charts that list titles by name (Netflix's Top 10).
+            for (kind, name) in &c.names {
+                let rank = known.and_then(|known| known.rank(idx, *kind, name));
+                is_whole &= rank.is_some();
+                add(rank.flatten());
             }
             out
         })
@@ -889,6 +888,7 @@ pub fn make(
             theme_rows,
         ),
         genre_order,
+        is_whole,
     }))
 }
 
@@ -1070,6 +1070,8 @@ mod tests {
         }
         let facts = Facts::build(&conn, &idx).expect("facts");
         let (mut answered, mut left, mut wanted) = (0, 0, 0);
+        // Homes that have a title of a chart that gives names.
+        let mut by_name = 0;
         for phase in data["phases"].as_array().unwrap() {
             let mut message = data["onlines"][phase["online"].as_u64().unwrap() as usize].clone();
             // A source taken out of the message: not fetched yet.
@@ -1105,6 +1107,7 @@ mod tests {
                             &conn,
                             &idx,
                             &facts,
+                            None,
                             &online,
                             user,
                             profile,
@@ -1151,12 +1154,22 @@ mod tests {
                             assert_eq!(g, w, "{label}");
                         }
                         assert_eq!(got.genre_order, genres, "{label}");
+                        assert!(got.is_whole, "{label}");
+                        // Nothing looked up yet: never a read of all titles, and it says so.
+                        let kind = case["type"].as_str();
+                        let bare =
+                            make(&conn, &idx, &facts, None, &online, user, profile, kind, now);
+                        let Some(Made::Rows(bare)) = bare else {
+                            panic!("{label}: nothing without the names");
+                        };
+                        by_name += usize::from(!bare.is_whole && bare.rows != got.rows);
                         answered += 1;
                     }
                 }
             }
         }
         assert!(answered >= 40, "{answered} answered");
+        assert!(by_name > 0, "no recorded Home shows a title given by name");
         assert!(left >= 6, "{left} left to Node");
         assert_eq!(wanted, left, "each names the viewer's countries");
     }
@@ -1194,7 +1207,12 @@ mod tests {
                 .iter()
                 .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
                 .collect();
-            let got = body(&HomeRows { rows, genre_order }, &cards);
+            let home = HomeRows {
+                rows,
+                genre_order,
+                is_whole: true,
+            };
+            let got = body(&home, &cards);
             assert_eq!(got, case["body"].as_str().unwrap());
             checked += 1;
         }

@@ -25,6 +25,7 @@
 
 use crate::answer_version::{Counted, Input, Look, Parts, new_boot};
 use crate::catalog_triggers::{install_triggers, wrong_triggers};
+use crate::heavy_turn;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -32,6 +33,7 @@ use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -668,6 +670,8 @@ struct Inside {
 }
 
 struct Shared {
+    /// A routine build waits for its turn.
+    is_in_line: AtomicBool,
     setup: Setup,
     folder: PathBuf,
     conn: Mutex<Option<Connection>>,
@@ -685,6 +689,7 @@ impl Keeper {
         let folder = folder.join("catalog");
         Keeper {
             shared: Arc::new(Shared {
+                is_in_line: AtomicBool::new(false),
                 setup,
                 folder,
                 conn: Mutex::default(),
@@ -776,10 +781,21 @@ impl Keeper {
             match step {
                 Step::Nothing => {}
                 Step::Prune => self.prune().await,
+                // A routine build stands in line with other heavy work; until it is its turn a build that
+                // cannot wait (a profile switch, no file) goes ahead.
+                Step::Build(CHANGES) => {
+                    if !self.shared.is_in_line.swap(true, Ordering::Relaxed) {
+                        let keeper = self.clone();
+                        tokio::spawn(async move { keeper.build_in_turn().await });
+                    }
+                }
                 Step::Build(why) => {
                     // Not waited for: the version must move while it runs.
                     let keeper = self.clone();
-                    tokio::spawn(async move { keeper.build(why).await });
+                    tokio::spawn(async move {
+                        let _turn = heavy_turn::beside("catalog");
+                        keeper.build(why).await
+                    });
                 }
             }
         }
@@ -906,6 +922,17 @@ impl Keeper {
         install_triggers(&mut writer, true)?;
         self.log(json!({ "event": "keeper_triggers_made", "were_wrong": wrong.len() }));
         Ok((read(conn)?, wrong_triggers(conn)?))
+    }
+
+    /// A routine build, when its turn comes; none when another was made while it stood in line.
+    async fn build_in_turn(&self) -> Result<(), String> {
+        let seen = self.inside().state.last_build;
+        let _turn = heavy_turn::take("catalog").await;
+        self.shared.is_in_line.store(false, Ordering::Relaxed);
+        if self.inside().state.last_build != seen {
+            return Ok(());
+        }
+        self.build(CHANGES).await
     }
 
     /// Has a new file built and takes it into use. In the shadow: refused.
@@ -1199,7 +1226,7 @@ async fn run_program(line: String) -> Result<String, String> {
 mod tests {
     use super::*;
     use std::collections::HashSet;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::AtomicU64;
 
     fn recorded() -> Value {
         serde_json::from_str(include_str!("../../../tests/cases/catalog-keeper.json")).unwrap()
@@ -1661,6 +1688,40 @@ mod tests {
             world.pass(700).await.first().map(|(_, step)| *step),
             Some(Step::Build(CHANGES))
         );
+        world.end();
+    }
+
+    #[tokio::test]
+    async fn a_routine_build_waits_its_turn_and_is_left_out_when_another_came() {
+        let world = World::new("turn", Mode::Live);
+        world.keeper.look().await;
+        world.keeper.build(START).await.unwrap();
+        world.title(1);
+        let version = || world.keeper.inside().kept.as_ref().map(|k| k.version);
+        let before = version();
+        // A version for the answers is there all the time.
+        let viewer = async { assert!(world.keeper.look().await != Step::Build(START)) };
+        let built = heavy_turn::waits_its_turn(
+            world.keeper.build_in_turn(),
+            || version() != before,
+            viewer,
+        );
+        built.await.unwrap();
+
+        world.title(2);
+        world.clock.fetch_add(5000, Ordering::Relaxed);
+        let other = heavy_turn::beside("another");
+        let late = world.keeper.build_in_turn();
+        let at_once = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            world.keeper.build(PROFILE).await.unwrap();
+            world.title(3);
+            drop(other);
+            version()
+        };
+        let (late, made) = tokio::join!(late, at_once);
+        late.unwrap();
+        assert_eq!(version(), made, "nothing built a second time");
         world.end();
     }
 

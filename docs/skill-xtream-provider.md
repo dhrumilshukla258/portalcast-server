@@ -113,7 +113,7 @@ Clearing the cache forces re-detection. `isNativeSeriesSource()` memoizes the ro
 
 ## Cache Warming
 
-`warmVodCache()` and `warmSeriesCache()` run in parallel on startup and every 24 hours (`src/server.ts`), followed by `cleanupGenres()`, `warmSeriesInfoCache()`, `enrichContentMeta()` and `sweepStaleContent()`:
+`warmVodCache()` and `warmSeriesCache()` run beside each other on startup and every 24 hours (`src/server.ts`), one category at a time between them and all other memory-heavy background work (`src/infra/heavyTurn.ts`: a turn per category, given on after 10 minutes at the latest; a warm-up waits 3 minutes in all, then no more; requests never wait for one), followed by `cleanupGenres()`, `warmSeriesInfoCache()`, `enrichContentMeta()` and `sweepStaleContent()`:
 1. Fetch portal pages until a known item is found (incremental — stops early)
 2. Insert only new items; both functions return `true` when they found something new
 3. Upsert genres from actual content; `cleanupGenres()` removes empty genres

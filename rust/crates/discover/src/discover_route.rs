@@ -14,7 +14,7 @@ use crate::catalog_page::{ImageCtx, proxied_image_url};
 use crate::catalog_route::{Catalog, decoded};
 use crate::discover_index::{Browse, DiscoverIndex, Facet, TagKind};
 use crate::home::HomeRows;
-use crate::home_facts::{Facts, Online};
+use crate::home_facts::{Facts, Named, Online};
 use crate::js_json::JsObject;
 use crate::left_to_node::why;
 use crate::outcome::{Outcome, reply};
@@ -49,6 +49,10 @@ const PLATFORMS: [&str; 7] = [
 /// The index is not made again sooner than this after the last time (enrichment writes titles
 /// all the time while it runs).
 const INDEX_REST: Duration = Duration::from_secs(60);
+/// The online lists' titles are looked up this far apart at the least, and after a look-up that failed
+/// from the first of these to the second.
+const NAMES_REST: Duration = Duration::from_secs(600);
+const NAMES_AGAIN: (Duration, Duration) = (Duration::from_secs(30), Duration::from_secs(3600));
 
 #[derive(Clone, Debug, PartialEq)]
 enum What {
@@ -361,6 +365,39 @@ struct Index {
     /// What Home's rows read of every title; None: Home stays with Node.
     facts: Option<Arc<Facts>>,
     from: MadeFrom,
+    /// The latest change to a title then.
+    titles: i64,
+}
+
+/// The titles the online lists give by name. They outlive the index: Home uses the old ones until new
+/// ones are looked up.
+#[derive(Default)]
+struct Names {
+    named: Option<Arc<Named>>,
+    /// Moves when a look-up gave something else than the one before: Homes made with those are old.
+    version: u64,
+    /// The lists they cover, and the latest change to a title when they were looked up.
+    of: Option<Arc<Online>>,
+    titles: i64,
+    /// When they were last looked up, or could not be; how often in a row they could not.
+    at: Option<Instant>,
+    failures: u32,
+}
+
+impl Names {
+    /// No new look-up before this has passed since the last.
+    fn rest(&self) -> Duration {
+        let (first, most) = NAMES_AGAIN;
+        match self.failures {
+            0 => NAMES_REST,
+            n => (first * 2u32.pow((n - 1).min(10))).min(most),
+        }
+    }
+
+    fn covers(&self, online: &Arc<Online>) -> bool {
+        self.of.as_ref().is_some_and(|of| Arc::ptr_eq(of, online))
+            || self.named.as_ref().is_some_and(|n| n.covers(online))
+    }
 }
 
 struct People {
@@ -370,10 +407,11 @@ struct People {
     at: Instant,
 }
 
-/// A viewer's Home rows: made for this Home version and index change.
+/// A viewer's Home rows: made for this Home version and index change, with these names (`Names::version`).
 struct HomeKept {
     version: String,
     change: i64,
+    names: u64,
     rows: Arc<HomeRows>,
 }
 
@@ -388,6 +426,7 @@ pub struct Discover {
     people: RwLock<Option<People>>,
     /// When the index was last made, or could not be.
     tried: RwLock<Option<(Instant, MadeFrom)>>,
+    names: RwLock<Names>,
 }
 
 fn latest_change(conn: &Connection, tables: &str) -> Option<i64> {
@@ -410,12 +449,21 @@ fn active_profile(conn: &Connection) -> Option<Option<i64>> {
 }
 
 impl Discover {
-    /// Makes the index and the People columns again when what they come from changed; gives
-    /// what was made, for the log. Runs in the background, on connections of its own.
-    pub fn refresh(&self, catalog: &Catalog, words: Option<&Edits>) -> Vec<(&'static str, usize)> {
+    /// Makes the index and the People columns again when what they come from changed, and looks up the
+    /// online lists' titles; gives what was made, for the log. Runs in the background, on connections of
+    /// its own.
+    pub fn refresh(
+        &self,
+        catalog: &Catalog,
+        words: Option<&Edits>,
+        online: Option<&Arc<Online>>,
+    ) -> Vec<(&'static str, usize)> {
         let mut made = Vec::new();
         if let Some(bytes) = self.refresh_index(catalog, words) {
             made.push(("discover_index", bytes));
+        }
+        if let Some(bytes) = online.and_then(|online| self.refresh_names(catalog, online)) {
+            made.push(("home_names", bytes));
         }
         if let Some(bytes) = self.refresh_people(catalog) {
             made.push(("people", bytes));
@@ -439,6 +487,69 @@ impl Discover {
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
         *self.tried.write().unwrap_or_else(PoisonError::into_inner) = None;
+        let mut names = self.names.write().unwrap_or_else(PoisonError::into_inner);
+        *names = Names {
+            version: names.version + 1,
+            ..Names::default()
+        };
+    }
+
+    /// Looks the lists' titles up when a list has a new name or a title changed, and not before the rest
+    /// is over: it reads all titles. Lists without names (not fetched yet) are no reason, and start no rest.
+    fn refresh_names(&self, catalog: &Catalog, online: &Arc<Online>) -> Option<usize> {
+        if !online.has_names() {
+            return None;
+        }
+        let (index, facts, titles) = {
+            let held = self.index.read().unwrap_or_else(PoisonError::into_inner);
+            let i = held.as_ref()?;
+            (i.index.clone(), i.facts.clone()?, i.titles)
+        };
+        {
+            let names = self.names.read().unwrap_or_else(PoisonError::into_inner);
+            let is_resting = names.at.is_some_and(|at| at.elapsed() < names.rest());
+            if is_resting || (names.titles == titles && names.covers(online)) {
+                return None;
+            }
+        }
+        let conn = catalog.open().ok();
+        let named = conn.and_then(|conn| Named::build(&conn, &*index, &facts, online));
+        let mut names = self.names.write().unwrap_or_else(PoisonError::into_inner);
+        names.at = Some(Instant::now());
+        let Some(named) = named else {
+            names.failures += 1;
+            return None;
+        };
+        let bytes = named.bytes();
+        let is_same = names.named.as_deref() == Some(&named);
+        *names = Names {
+            named: Some(Arc::new(named)),
+            version: names.version + u64::from(!is_same),
+            of: Some(online.clone()),
+            titles,
+            at: names.at,
+            failures: 0,
+        };
+        Some(bytes)
+    }
+
+    /// The rest between two look-ups is over.
+    #[cfg(test)]
+    pub(crate) fn names_have_rested(&self) {
+        self.names.write().unwrap().at = None;
+    }
+
+    /// A title changed since the last look-up.
+    #[cfg(test)]
+    pub(crate) fn names_are_old(&self) {
+        self.names.write().unwrap().titles -= 1;
+    }
+
+    /// The Home kept for this viewer, of all kinds of titles.
+    #[cfg(test)]
+    pub(crate) fn home_kept(&self, user: i64) -> Option<Arc<HomeRows>> {
+        let homes = self.homes.lock().unwrap();
+        homes.get(&(user, "all".into())).map(|h| h.rows.clone())
     }
 
     fn refresh_index(&self, catalog: &Catalog, words: Option<&Edits>) -> Option<usize> {
@@ -460,12 +571,14 @@ impl Discover {
         }
         let rules = catalog.rules(words);
         let conn = catalog.open().ok()?;
-        let built = {
+        let (built, titles) = {
             let tx = conn.unchecked_transaction().ok()?;
-            crate::discover_index::build(&tx, &rules, from.profile).map(|index| {
+            let titles = latest_change(&tx, "'title'")?;
+            let built = crate::discover_index::build(&tx, &rules, from.profile).map(|index| {
                 let facts = Facts::build(&tx, &index);
                 (index, facts)
-            })
+            });
+            (built, titles)
         };
         *self.tried.write().unwrap_or_else(PoisonError::into_inner) =
             Some((Instant::now(), from.clone()));
@@ -474,6 +587,7 @@ impl Discover {
             index: Arc::new(index),
             facts: facts.map(Arc::new),
             from,
+            titles,
         });
         let bytes = index
             .as_ref()
@@ -506,17 +620,18 @@ impl Discover {
         Some(bytes)
     }
 
-    /// This viewer's Home rows, kept until their Home version or the index moves. Made on a
-    /// connection of its own: it reads for longer than a page.
+    /// This viewer's Home rows, kept until their Home version, the index or the lists' titles move. Made on
+    /// a connection of its own: it reads for longer than a page. And whether an app may keep them for a
+    /// year: not while the lists' titles are still to be looked up, or were before a title changed.
     fn home_rows(
         &self,
         catalog: &Catalog,
         asked: &Asked,
         ctx: &Ctx,
         profile: i64,
-    ) -> Option<Arc<HomeRows>> {
+    ) -> Option<(Arc<HomeRows>, bool)> {
         let version = ctx.home_version?;
-        let (index, facts, change) = {
+        let (index, facts, change, titles) = {
             let held = self.index.read().unwrap_or_else(PoisonError::into_inner);
             let Some(i) = held.as_ref() else {
                 return why("index_missing");
@@ -524,7 +639,7 @@ impl Discover {
             if i.from.profile != Some(profile) || i.from.words.as_ref() != ctx.title_words {
                 return None;
             }
-            (i.index.clone(), i.facts.clone()?, i.from.change)
+            (i.index.clone(), i.facts.clone()?, i.from.change, i.titles)
         };
         let kind = asked
             .kind
@@ -532,19 +647,28 @@ impl Discover {
             .filter(|k| matches!(*k, "movie" | "series"));
         let key = (ctx.user, kind.unwrap_or("all").to_string());
         let mut homes = self.homes.lock().unwrap_or_else(PoisonError::into_inner);
+        let (named, names, are_newest) = {
+            let names = self.names.read().unwrap_or_else(PoisonError::into_inner);
+            (names.named.clone(), names.version, names.titles == titles)
+        };
+        // Without names in the lists there is nothing to be old.
+        let needs_names = ctx.online.as_ref().is_none_or(|online| online.has_names());
+        let may_keep = |rows: &HomeRows| rows.is_whole && (are_newest || !needs_names);
         if let Some(h) = homes.get(&key)
             && h.version == version
             && h.change == change
+            && h.names == names
         {
-            return Some(h.rows.clone());
+            return Some((h.rows.clone(), may_keep(&h.rows)));
         }
         let Some(online) = ctx.online.as_ref() else {
             return why("not_ready");
         };
         let conn = catalog.open().ok()?;
         let tx = conn.unchecked_transaction().ok()?;
+        let named = named.as_deref();
         let made = crate::home::make(
-            &tx, &index, &facts, online, ctx.user, profile, kind, ctx.now_ms,
+            &tx, &index, &facts, named, online, ctx.user, profile, kind, ctx.now_ms,
         )?;
         let rows = match made {
             crate::home::Made::Rows(rows) => Arc::new(rows),
@@ -561,10 +685,12 @@ impl Discover {
             HomeKept {
                 version: version.to_string(),
                 change,
+                names,
                 rows: rows.clone(),
             },
         );
-        Some(rows)
+        let may_keep = may_keep(&rows);
+        Some((rows, may_keep))
     }
 
     /// The answer, and whether it is from the catalog as it is now (else it must not be kept
@@ -579,11 +705,12 @@ impl Discover {
             held.as_ref().map(|p| p.extras.clone())
         };
         let rules = catalog.rules(ctx.title_words);
-        let home = if asked.what == What::Home {
+        let (home, may_keep) = if asked.what == What::Home {
             let profile = catalog.read(|conn, _| active_profile(conn))??;
-            Some(self.home_rows(catalog, asked, ctx, profile)?)
+            let (rows, may_keep) = self.home_rows(catalog, asked, ctx, profile)?;
+            (Some(rows), may_keep)
         } else {
-            None
+            (None, true)
         };
         // People search answers from the snapshot file: not the catalog as it is now once a
         // person or a credit changed since.
@@ -636,7 +763,7 @@ impl Discover {
             let current = if from_file {
                 latest_change(conn, "'person', 'credits', 'title'")? <= file?.version
             } else {
-                current || !uses_index
+                (current && may_keep) || !uses_index
             };
             let json = match &asked.what {
                 What::Home => work.home(home.as_ref()?)?,
@@ -1023,6 +1150,18 @@ impl Work<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_look_up_that_fails_waits_longer_each_time() {
+        let rests = [0, 1, 2, 3, 8, 40].map(|failures| {
+            let names = Names {
+                failures,
+                ..Names::default()
+            };
+            names.rest().as_secs()
+        });
+        assert_eq!(rests, [600, 30, 60, 120, 3600, 3600]);
+    }
 
     fn get(path: &str, query: &str) -> Option<Asked> {
         Asked::read(&Method::GET, path, (!query.is_empty()).then_some(query))

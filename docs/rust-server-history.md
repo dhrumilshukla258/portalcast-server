@@ -1167,3 +1167,35 @@ been compared. The same job is the first proof that the code only Windows compil
 
 The Rust test programs now run side by side (three at once, `base` before them alone). On a worker with almost no computing time left
 (job 2948) all 1,182 tests passed that way; that run says nothing about the time saved.
+
+## Heavy work takes turns, and no Home reads all titles (2026-12-22)
+
+After a start the container came to 1453 of 1536 MiB. What could run at once in Node (read; sizes on a database copy of 2026-12-04): the
+warm-ups of films and of series, each with a whole category in memory (the largest has 24.8 million characters: 30 MB parsed, with its text
+and the packed copy about 130 MB for a moment, an estimate), the enrichment with another copy of such a list, a catalog build (about 430 MB
+more), re-grouping (all 132,268 rows at once, 102 MB), the provider's dates, the end of a guide refresh. They now take turns
+(`src/infra/heavyTurn.ts`), a category being one turn, first come, first served. A turn ends after 10 minutes at the latest; the work goes
+on, the next starts beside it. Loads for viewers, a first build and one after a profile switch start at once, and the others wait for them.
+A warm-up or comparison waits 3 minutes in all for its turns, then no more: else each category would stand behind one of the enrichment.
+The series' details keep a list's ids instead of the list. Rust has the same line for its own work (`rust/crates/base/src/heavy_turn.rs`):
+the catalog builds, writing a list, the enrichment; the comparison takes its turn before anything is hidden, so that no title is hidden and
+still in its list while it waits. The two lines do not know each other: with the lists in Rust and the titles in Node one of each can run
+at once. Not in line: passes that ask TMDB for hours.
+
+The first Home took 4.8 s. Read in the code: every Home whose charts have Netflix's titles read all of `content_meta` (156 MB on the
+copy; 0.7 s on a PC with the file in memory), for each viewer, each of the three kinds, and again after each change. That cold pages of it
+were the 4.8 s is an estimate, not measured. Now only the background reads it: when a list has a new name or a title changed, at most every
+10 minutes, after a failure from 30 s up to an hour later. Meanwhile the old titles serve; a name not looked up yet is left out. Such a Home
+is kept on the server until a look-up gives other titles, and no app keeps it for a year. There is no index to look one name up with: names are compared folded (accents, "&", "the"), which
+SQLite cannot do; three plain ones on `trimmedName`, `name` and `originalTitle` would take 13.4 MB (measured) and find only equal spellings.
+Held: the lists' names with their titles' ids, 100 to 250 KB (estimate; the log line `made`, `home_names`, says it).
+
+Making the Homes of recent viewers ahead was tried and taken out before a release: it held the lock all Homes need while it worked, and any
+change of the catalog made the result useless.
+
+Tests: `test/heavy-turn.test.ts`; `heavy_turn.rs`, `lists_are_written_in_their_turn`, `a_category_is_enriched_in_its_turn`,
+`a_routine_build_waits_its_turn_and_is_left_out_when_another_came`, `the_lists_titles_are_looked_up_beside_the_viewer`,
+`rows_match_nodes_home`. Type-checked (Node) and formatted (Rust) only; not compiled or run on kiln yet when this was written.
+
+`known_and_unknown_addresses_look_alike` failed once side by side with other programs (job 2998: sign-up 5.8 ms, the hash alone 19.0 ms): the
+four tries of the hash alone had all met a busy moment. Both are now measured in turns, and up to 40 times while the hash looks slower.

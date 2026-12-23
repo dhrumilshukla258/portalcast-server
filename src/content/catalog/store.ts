@@ -27,6 +27,7 @@ import { CatalogSnapshot } from "./snapshot";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { setChangeCapture, latestChange, pruneChanges, listChangesSince, changesSince } from "./changes";
 import { xtreamCacheKeyVersion } from "@/services/xtreamCache";
+import { besideHeavyTurns, inHeavyTurn } from "@/infra/heavyTurn";
 import { listSnapshotFiles, readSnapshotFile, readSnapshotHeader, writeSnapshotFile, type FileHeader } from "./format";
 import { buildSnapshotInProcess, processBuildRunning, rustBuildProgram, stopProcessBuild, type ProcessBuildOutput } from "./buildProcess";
 
@@ -257,7 +258,9 @@ export function rebuildCatalogSnapshot(reason: string): Promise<void> {
   buildReason = reason;
   pendingSince = 0;
   lastBuildTry = Date.now();
-  const p: Promise<void> = withHeavyLock(() => runBuild(reason)).finally(() => {
+  // Not in line: the poll stood there already, and for anything else a viewer may be waiting. It has a place of
+  // its own, also the one that follows it (`again`), which outlives the poll's turn.
+  const p: Promise<void> = besideHeavyTurns("the catalog build", () => withHeavyLock(() => runBuild(reason))).finally(() => {
     building = false;
     buildReason = "";
     if (inflight === p) inflight = null;
@@ -538,6 +541,10 @@ export function rebuildCatalogSoon(reason: string): void {
   void rebuildCatalogSnapshot(reason);
 }
 
+/** A routine build is in line behind other heavy work (infra/heavyTurn.ts). Not `building`: a viewer's load,
+ *  or a build that cannot wait, goes ahead of it. */
+let inLine = false;
+
 async function poll(): Promise<void> {
   if (building) return;
   let v: number;
@@ -549,8 +556,18 @@ async function poll(): Promise<void> {
   const now = Date.now();
   if (!pendingSince) pendingSince = now;
   // Rebuild once the changes have stopped for a minute, and not more often than every 10 min.
-  if (now - pendingSince >= QUIET_MS && now - lastBuildAt >= MIN_REBUILD_MS) await rebuildCatalogSnapshot("changes");
+  if (inLine || now - pendingSince < QUIET_MS || now - lastBuildAt < MIN_REBUILD_MS) return;
+  inLine = true;
+  const seen = lastBuildAt;
+  try {
+    // Another build may have come and gone while this one stood in line.
+    await inHeavyTurn("the catalog build", async () => { if (lastBuildAt === seen) await rebuildCatalogSnapshot("changes"); });
+  } finally {
+    inLine = false;
+  }
 }
+/** Tests: one look, as the timer does. */
+export const pollCatalogForTest = poll;
 
 /** GET /catalog/held: the newest snapshot file the front door tried to open, and whether it could. */
 export interface HeldByFront { file: string; bytes: number; modifiedMs: number; ok: boolean; error?: string }

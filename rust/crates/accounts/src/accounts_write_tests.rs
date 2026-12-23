@@ -467,14 +467,20 @@ fn known_and_unknown_addresses_look_alike() {
     let known = ask(SIGNUP, "anna@example.org").0;
     assert_eq!(known, ask(SIGNUP, "new@example.org").0);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM users"), 2);
-    // A known address costs a password's hash too: the fastest of a few, against the hash alone.
-    let fastest = |run: &dyn Fn() -> std::time::Duration| (0..4).map(|_| run()).min().unwrap();
-    let hash_alone = fastest(&|| {
+    // A known address costs a password's hash too: the fastest of a few, against the hash alone. In turns, so that a
+    // busy moment meets both, and further while the hash alone was held up. Without the hash the fastest sign-up
+    // is a small part of it, however many follow.
+    let mut hash_alone = std::time::Duration::MAX;
+    let mut sign_up = std::time::Duration::MAX;
+    for round in 0..40 {
         let began = std::time::Instant::now();
         hashed(GOOD, slow.iterations);
-        began.elapsed()
-    });
-    let sign_up = fastest(&|| ask(SIGNUP, "anna@example.org").1);
+        hash_alone = hash_alone.min(began.elapsed());
+        sign_up = sign_up.min(ask(SIGNUP, "anna@example.org").1);
+        if round >= 4 && sign_up * 2 > hash_alone {
+            break;
+        }
+    }
     assert!(sign_up * 2 > hash_alone, "{sign_up:?} {hash_alone:?}");
 }
 

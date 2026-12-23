@@ -18,6 +18,7 @@ import { activeSlot } from "@/config/profileSlots";
 import { ofOtherProfile } from "@/providers/profileIds";
 import { UserProgress } from "@/models/UserProgress";
 import { readGenres } from "@/infra/storage";
+import { inHeavyTurn } from "@/infra/heavyTurn";
 import { logger } from "@/infra/logger";
 import { lookupMovie, lookupTV, lookupByTmdbId, fetchMetaByTmdbId, TmdbMeta, type TmdbLookup } from "@/content/tmdb";
 import { tmdbMetaViaImdb, matchImdb, imdbMatchingOn, imdbBuiltAt, creditsOf, peopleEvidence, portalPeopleHashes, imdbTitleYears, yearDecides, nameFits, type PortalPeople } from "@/content/imdbIndex";
@@ -510,46 +511,48 @@ export async function enrichMovies(ask: AskState): Promise<void> {
 
   for (const genre of genres) {
     if (!genre.id || genre.id === "*") continue;
-    const listedAt = Date.now();
-    const movies = await xtreamCache.get<any[]>(`vod_streams_${genre.id}`);
-    if (!movies) continue;
+    await inHeavyTurn(`enriching the films of category ${genre.id}`, async () => {
+      const listedAt = Date.now();
+      const movies = await xtreamCache.get<any[]>(`vod_streams_${genre.id}`);
+      if (!movies) return;
 
-    for (const m of movies) {
-      const id = String(m.stream_id);
-      if (seen.has(id)) continue;
-      seen.add(id);
+      for (const m of movies) {
+        const id = String(m.stream_id);
+        if (seen.has(id)) continue;
+        seen.add(id);
 
-      const contentId = `movie_${id}`;
-      const existing = await ContentMeta.findByPk(contentId);
-      if (existing?.enrichedAt) continue;
-      if (existing && ask.stopped) continue; // open, waits for the next run
+        const contentId = `movie_${id}`;
+        const existing = await ContentMeta.findByPk(contentId);
+        if (existing?.enrichedAt) continue;
+        if (existing && ask.stopped) continue; // open, waits for the next run
 
-      const name = m.name || `Movie_${id}`;
-      const year = extractYear(m.year || m.added || "");
+        const name = m.name || `Movie_${id}`;
+        const year = extractYear(m.year || m.added || "");
 
-      try {
-        const resolved = await resolveMeta(
-          "movie",
-          `tmdb_movie_${id}`,
-          name,
-          year,
-          splitList(m.genres_str),
-          splitList(m.country),
-          m.stream_icon || null,
-          portalPlot(m),
-          { directors: m.director, cast: m.actors, imdbRating: m.rating_imdb },
-          (await pinnedFirst(contentId, "movie", `tmdb_movie_${id}`, existing)) ?? ask,
-        );
-        // Open and already in the catalog: nothing new to write. A new title is stored from the
-        // portal's data without enrichedAt, so it shows in the lists and is asked again next run.
-        if (!(resolved.unanswered && existing)) await upsertContent(contentId, "movie", name, resolved, String(genre.id), listedAt);
-      } catch (e: any) {
-        logger.error(`[MetaEnrich] movie ${name}: ${e.message}`);
+        try {
+          const resolved = await resolveMeta(
+            "movie",
+            `tmdb_movie_${id}`,
+            name,
+            year,
+            splitList(m.genres_str),
+            splitList(m.country),
+            m.stream_icon || null,
+            portalPlot(m),
+            { directors: m.director, cast: m.actors, imdbRating: m.rating_imdb },
+            (await pinnedFirst(contentId, "movie", `tmdb_movie_${id}`, existing)) ?? ask,
+          );
+          // Open and already in the catalog: nothing new to write. A new title is stored from the
+          // portal's data without enrichedAt, so it shows in the lists and is asked again next run.
+          if (!(resolved.unanswered && existing)) await upsertContent(contentId, "movie", name, resolved, String(genre.id), listedAt);
+        } catch (e: any) {
+          logger.error(`[MetaEnrich] movie ${name}: ${e.message}`);
+        }
+
+        processed++;
+        if (processed % LOG_EVERY === 0) logger.info(`[MetaEnrich] Movies: processed ${processed}`);
       }
-
-      processed++;
-      if (processed % LOG_EVERY === 0) logger.info(`[MetaEnrich] Movies: processed ${processed}`);
-    }
+    });
   }
   logger.info(`[MetaEnrich] Movies done — processed ${processed}`);
 }
@@ -561,44 +564,46 @@ async function enrichSeries(ask: AskState): Promise<void> {
 
   for (const genre of genres) {
     if (!genre.id || genre.id === "*") continue;
-    const listedAt = Date.now();
-    const seriesList = await xtreamCache.get<any[]>(`series_list_${genre.id}`);
-    if (!seriesList) continue;
+    await inHeavyTurn(`enriching the series of category ${genre.id}`, async () => {
+      const listedAt = Date.now();
+      const seriesList = await xtreamCache.get<any[]>(`series_list_${genre.id}`);
+      if (!seriesList) return;
 
-    for (const s of seriesList) {
-      const seriesId = s.series_id as number;
-      if (!seriesId || seen.has(seriesId)) continue;
-      seen.add(seriesId);
+      for (const s of seriesList) {
+        const seriesId = s.series_id as number;
+        if (!seriesId || seen.has(seriesId)) continue;
+        seen.add(seriesId);
 
-      const contentId = `series_${seriesId}`;
-      const existing = await ContentMeta.findByPk(contentId);
-      if (existing?.enrichedAt) continue;
-      if (existing && ask.stopped) continue; // open, waits for the next run
+        const contentId = `series_${seriesId}`;
+        const existing = await ContentMeta.findByPk(contentId);
+        if (existing?.enrichedAt) continue;
+        if (existing && ask.stopped) continue; // open, waits for the next run
 
-      const name = s.name || `Series_${seriesId}`;
-      const year = extractYear(s.releaseDate || "");
+        const name = s.name || `Series_${seriesId}`;
+        const year = extractYear(s.releaseDate || "");
 
-      try {
-        const resolved = await resolveMeta(
-          "tv",
-          `tmdb_tv_${seriesId}`,
-          name,
-          year,
-          splitList(s.genre),
-          splitList(s.country),
-          s.cover || null,
-          portalPlot(s),
-          { directors: s.director, cast: s.cast || s.actors, imdbRating: s.rating_imdb },
-          (await pinnedFirst(contentId, "tv", `tmdb_tv_${seriesId}`, existing)) ?? ask,
-        );
-        if (!(resolved.unanswered && existing)) await upsertContent(contentId, "series", name, resolved, String(genre.id), listedAt);
-      } catch (e: any) {
-        logger.error(`[MetaEnrich] series ${name}: ${e.message}`);
+        try {
+          const resolved = await resolveMeta(
+            "tv",
+            `tmdb_tv_${seriesId}`,
+            name,
+            year,
+            splitList(s.genre),
+            splitList(s.country),
+            s.cover || null,
+            portalPlot(s),
+            { directors: s.director, cast: s.cast || s.actors, imdbRating: s.rating_imdb },
+            (await pinnedFirst(contentId, "tv", `tmdb_tv_${seriesId}`, existing)) ?? ask,
+          );
+          if (!(resolved.unanswered && existing)) await upsertContent(contentId, "series", name, resolved, String(genre.id), listedAt);
+        } catch (e: any) {
+          logger.error(`[MetaEnrich] series ${name}: ${e.message}`);
+        }
+
+        processed++;
+        if (processed % LOG_EVERY === 0) logger.info(`[MetaEnrich] Series: processed ${processed}`);
       }
-
-      processed++;
-      if (processed % LOG_EVERY === 0) logger.info(`[MetaEnrich] Series: processed ${processed}`);
-    }
+    });
   }
   logger.info(`[MetaEnrich] Series done — processed ${processed}`);
 }
@@ -1340,7 +1345,11 @@ export async function backfillCreditsAndOverview(): Promise<void> {
  * (groupKeyFor, stripReleaseNoise), in batched transactions. Representatives are picked
  * again right after (enrichContentMeta), so Discover shows one card per real title.
  */
-async function regroupAll(alsoRename?: RegExp): Promise<void> {
+function regroupAll(alsoRename?: RegExp): Promise<void> {
+  return inHeavyTurn("re-grouping all titles", () => regroupAllNow(alsoRename));
+}
+
+async function regroupAllNow(alsoRename?: RegExp): Promise<void> {
   const rows = (await ContentMeta.findAll({
     attributes: ["id", "type", "name", "year", "tmdbId", "groupKey", "trimmedName", "portalCategoryId"],
     raw: true,

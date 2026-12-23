@@ -27,6 +27,7 @@
 //!   none (`total_items` 0), and the title is looked for again in the moment its progress ends.
 
 use crate::enrich_sources::{self, Filled, Web};
+use crate::heavy_turn;
 use crate::imdb_match::{ImdbIndex, PortalPeople, parse_year, portal_people_hashes};
 use crate::js_json::{JsObject, restringify};
 use crate::kind::Kind;
@@ -938,6 +939,7 @@ async fn new_of<W: Web>(
     // Dealt with in this pass and still open: a title of two categories is asked for once.
     let mut seen: HashSet<String> = HashSet::new();
     for category in x.with_db(|c| categories(c, kind))? {
+        let _turn = heavy_turn::take("enrich").await;
         let read_at = x.web.now_ms();
         let Some(text) = x.with_db(|c| list_of(c, kind, &category))? else {
             continue;
@@ -2404,6 +2406,18 @@ mod tests {
             whole_pass(&run(&web, &db, &rules), true).await;
             assert_eq!(dump(&locked(&db)), before, "{other}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_category_is_enriched_in_its_turn() {
+        let rules = Rules::new(None);
+        let db = Mutex::new(catalog());
+        let web = Stand::new(NOW, &[], Some(json!({ "status": 404 })));
+        let x = run(&web, &db, &rules);
+        let has_begun = || !web.asked().is_empty();
+        // The database is free for whoever reads it.
+        let viewer = async { assert!(db.try_lock().is_ok()) };
+        heavy_turn::waits_its_turn(new_titles(&x), has_begun, viewer).await;
     }
 
     #[tokio::test]

@@ -13,6 +13,7 @@ pub mod db;
 pub mod disk;
 pub mod env_file;
 pub mod guide_choice;
+pub mod heavy_turn;
 pub mod home_names;
 pub mod hygiene;
 pub mod integrity;
