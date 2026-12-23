@@ -1460,3 +1460,13 @@ Tests: in `rust/tests/front/alone.rs` the new install asks for all of these, and
 Formatted only; not compiled or run when this was written, and nothing of it was measured.
 2026-12-23: A sign-in with Google counts only with an email address that Google has confirmed (`email_verified`), in both servers. Three cases more in
 `auth-google.json`.
+
+## My Library's copies are made at night (2026-12-23)
+
+2026-12-23: The media disks of a NAS were at 44 to 45 °C, its owner's limit, and the first pass said nothing until its end. Copies are made ahead between 01:00 and
+06:00 server time only, 2 s after each original, and the next night goes on; what a scan has just found new is made at once. The pass says how many are missing and
+where they go, every hour how far it is, at the end why it ended, and once why it cannot begin. An image cache folder on another device than the data folder is
+mentioned in the log at the start, and the setting's help no longer recommends a NAS folder. (On that NAS the cache, 10.4 GB in 110,000 files, moves to the SSD.)
+
+Tests: `by_day_only_what_is_new_is_made_and_the_rest_at_night`, `the_night_is_from_one_to_six`, `what_keeps_a_pass_from_beginning_is_said`,
+`pictures_on_another_disk_are_mentioned`; the help text is in `admin-settings.json`. Formatted only; not compiled or run when this was written.

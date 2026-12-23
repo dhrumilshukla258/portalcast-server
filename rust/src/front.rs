@@ -696,6 +696,7 @@ async fn serve() -> ExitCode {
         state.catalog.clone(),
         state.sports.clone(),
     );
+    tell_where_pictures_are(&state);
     if state.library.is_some() {
         tokio::spawn(copy_library_pictures(state.clone()));
     }
@@ -1284,10 +1285,20 @@ const SCAN_LOOK: Duration = Duration::from_secs(5 * 60);
 /// The first pause before a pass comes again; it doubles, up to a day.
 const PICTURES_AGAIN: Duration = Duration::from_secs(3600);
 
-/// Makes the copies of My Library's pictures that are missing, after each scan and once after the start. The
-/// scan may be Node's or Rust's, by the night or by hand: the library's row says when it ended, for all of them.
+/// Makes the copies of My Library's pictures that are missing, at night, and after a scan what is new. The scan may
+/// be Node's or Rust's, by the night or by hand: the library's row says when it ended, for all of them.
 async fn copy_library_pictures(state: Arc<State>) {
-    let mut done = None;
+    use crate::local_images::{Pace, is_night, why_not};
+    let zone = crate::local_time::Zone::nearest();
+    let is_night = move || {
+        let now = i64::try_from(crate::time::now_ms()).unwrap_or(0);
+        is_night(zone.fields(now).hour)
+    };
+    let pace = Pace {
+        is_night: &is_night,
+        say: &log,
+    };
+    let (mut done, mut is_left, mut said) = (None, false, None);
     // When a pass that found a disk or Jellyfin away comes again: seldom, for it may start a disk.
     let (mut again, mut pause) = (None::<std::time::Instant>, PICTURES_AGAIN);
     loop {
@@ -1299,30 +1310,55 @@ async fn copy_library_pictures(state: Arc<State>) {
             continue;
         };
         let is_on = state.security.settings().number("imageCacheGb") > 0.0;
-        let is_new = scan != done;
-        let is_due = is_new || again.is_some_and(|at| at <= std::time::Instant::now());
-        if !is_on || scan.is_none() || !is_due {
-            continue;
-        }
         let facts = state.stamps.get().and_then(|stamp| stamp.upstream.clone());
-        let (Some(facts), Some(secret)) = (facts, state.secret.get()) else {
+        let secret = state.secret.get();
+        let why = why_not(is_on, scan.is_some(), secret.is_some(), facts.is_some());
+        if why != said {
+            if let Some(why) = why {
+                log(serde_json::json!({ "event": "library_pictures_wait", "why": why }));
+            }
+            said = why;
+        }
+        let (None, Some(facts), Some(secret)) = (why, facts, secret) else {
             continue;
         };
+        let is_new = scan != done;
+        let is_time = again.is_none_or(|at| at <= std::time::Instant::now());
+        if !is_new && !(is_left && is_time && is_night()) {
+            continue;
+        }
         let config = library_config(&state);
-        match library.make_ahead(&config, &facts, secret).await {
+        match library.make_ahead(&config, &facts, secret, &pace).await {
             Ok(pass) => {
-                if is_new {
-                    pause = PICTURES_AGAIN;
-                }
-                again = (!pass.is_whole).then(|| std::time::Instant::now() + pause);
-                pause = (pause * 2).min(24 * PICTURES_AGAIN);
-                done = scan;
+                again = pass.is_away.then(|| std::time::Instant::now() + pause);
+                pause = if pass.is_away {
+                    (pause * 2).min(24 * PICTURES_AGAIN)
+                } else {
+                    PICTURES_AGAIN
+                };
+                (done, is_left) = (scan, pass.left > 0);
             }
             Err(why) => {
                 log(serde_json::json!({ "event": "library_pictures_not_made", "why": why }));
             }
         }
     }
+}
+
+/// Says once that the picture cache is on another disk than the data folder.
+fn tell_where_pictures_are(state: &State) {
+    use portalcast_base::disk;
+    let database = crate::db::database_path();
+    let settings = state.security.settings();
+    let pictures = settings.text("imageCacheFolder");
+    let pictures = portalcast_media::image_cache::folder(pictures, &database);
+    // A sleeping disk may have to start for this: nothing waits for it.
+    tokio::task::spawn_blocking(move || {
+        let data = database.parent().unwrap_or(std::path::Path::new("."));
+        if let Some(line) = disk::pictures_elsewhere(&pictures, data, disk::device) {
+            log(line);
+        }
+    });
 }
 
 fn follow_catalog(

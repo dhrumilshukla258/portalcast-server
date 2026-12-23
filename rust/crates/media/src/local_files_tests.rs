@@ -2,6 +2,7 @@
 //! recorded request on the recorded library, with a stand-in Jellyfin; then what a recording cannot show.
 
 use super::*;
+use crate::local_images::Pace;
 use crate::stream_tokens::Token;
 use crate::upstream::Detour;
 use portalcast_base::testing::TempFolder;
@@ -1091,6 +1092,12 @@ fn the_settings_are_known() {
     assert_eq!(config.custom_art, Path::new("/data/custom-art"));
 }
 
+/// A pass at night, whose lines nobody reads.
+const AT_NIGHT: Pace<'static> = Pace {
+    is_night: &|| true,
+    say: &|_| {},
+};
+
 /// A library of the recorded files whose pictures are asked for one by one.
 struct Asking {
     folder: TempFolder,
@@ -1319,7 +1326,7 @@ async fn what_cannot_be_made_starts_no_disk_again() {
     let asking = Asking::start("pictures-noted", "off").await;
     let facts = facts();
     let make = async |library: &Arc<Library>| {
-        let made = library.make_ahead(&asking.config, &facts, &asking.secret);
+        let made = library.make_ahead(&asking.config, &facts, &asking.secret, &AT_NIGHT);
         made.await.unwrap().made
     };
     let library = asking.library(1);
@@ -1358,8 +1365,8 @@ async fn pictures_of_a_folder_that_was_away_are_made_when_it_is_back() {
             std::fs::create_dir(&films).unwrap();
         }
         let library = asking.library(1);
-        let pass = library.make_ahead(&asking.config, &facts, &asking.secret);
-        assert!(!pass.await.unwrap().is_whole);
+        let pass = library.make_ahead(&asking.config, &facts, &asking.secret, &AT_NIGHT);
+        assert!(pass.await.unwrap().left > 0);
         asking.at_rest(&library).await;
         if is_empty {
             std::fs::remove_dir(&films).unwrap();
@@ -1367,10 +1374,10 @@ async fn pictures_of_a_folder_that_was_away_are_made_when_it_is_back() {
         std::fs::rename(&away, &films).unwrap();
         // The same library, then one after a start: nothing was noted in either.
         let again = asking.library(1);
-        let pass = library.make_ahead(&asking.config, &facts, &asking.secret);
+        let pass = library.make_ahead(&asking.config, &facts, &asking.secret, &AT_NIGHT);
         assert!(pass.await.unwrap().made > 0);
         asking.at_rest(&library).await;
-        let pass = again.make_ahead(&asking.config, &facts, &asking.secret);
+        let pass = again.make_ahead(&asking.config, &facts, &asking.secret, &AT_NIGHT);
         assert_eq!(pass.await.unwrap().made, 0);
         let got = asking.ask(&again, "1.backdrop.5", "&w=1280").await;
         assert_eq!(got, (200, true, pattern(0, 300_000)));
@@ -1387,11 +1394,85 @@ fn only_an_error_of_the_disk_is_no_answer() {
 }
 
 #[tokio::test]
+async fn by_day_only_what_is_new_is_made_and_the_rest_at_night() {
+    let asking = Asking::start("pictures-night", "off").await;
+    let mut library = asking.library(1);
+    pictures_of(&mut library).hour = Duration::ZERO;
+    let facts = facts();
+    let lines: Mutex<Vec<Value>> = Mutex::default();
+    let say = |line: Value| lines.lock().unwrap().push(line);
+    // So many looks at the clock find it night.
+    let looks = Mutex::new(0_usize);
+    let is_night = || {
+        let mut looks = looks.lock().unwrap();
+        let less = looks.checked_sub(1);
+        *looks = less.unwrap_or(0);
+        less.is_some()
+    };
+    let pace = Pace {
+        is_night: &is_night,
+        say: &say,
+    };
+    let pass = async || {
+        let pass = library.make_ahead(&asking.config, &facts, &asking.secret, &pace);
+        let pass = pass.await.unwrap();
+        asking.at_rest(&library).await;
+        (
+            pass.made,
+            pass.left,
+            std::mem::take(&mut *lines.lock().unwrap()),
+        )
+    };
+    // By day, after a start: said, and left for the night.
+    let (made, missing, said) = pass().await;
+    assert!(made == 0 && missing > 5);
+    let [begun, ended] = &said[..] else {
+        panic!("{said:?}");
+    };
+    assert_eq!(begun["event"], "library_pictures_missing");
+    assert_eq!(
+        (&begun["missing"], &begun["now"]),
+        (&json!(missing), &json!(0))
+    );
+    assert!(begun["folder"].as_str().unwrap().ends_with("local"));
+    assert_eq!(
+        (&ended["made"], &ended["left"]),
+        (&json!(0), &json!(missing))
+    );
+    // A scan found another picture: made at once, in both sizes, and nothing else.
+    let conn = Connection::open(asking.folder.0.join("database.db")).unwrap();
+    let art = r#"{"poster":"poster.jpg","v":78}"#;
+    conn.execute("UPDATE local_items SET art = ?1 WHERE id = 7", [art])
+        .unwrap();
+    let film = asking.films().join("Again");
+    if !film.join("poster.jpg").exists() {
+        std::fs::create_dir_all(&film).unwrap();
+        std::fs::write(film.join("poster.jpg"), pattern(0, 1234)).unwrap();
+    }
+    let (made, still, said) = pass().await;
+    assert_eq!((made, &said[0]["now"]), (2, &json!(2)));
+    // The night ends in the middle, and the next one goes on. How far it is, is said on the way.
+    *looks.lock().unwrap() = 3;
+    let (_, left, said) = pass().await;
+    assert!(left > 0 && left < still, "{left} of {still}");
+    assert!(
+        said.iter()
+            .any(|line| line["event"] == "library_pictures_going")
+    );
+    *looks.lock().unwrap() = 1000;
+    let (_, left, said) = pass().await;
+    assert_eq!((left, &said.last().unwrap()["why"]), (0, &json!("done")));
+    // Nothing is missing: nothing is said.
+    let (_, _, said) = pass().await;
+    assert!(said.is_empty(), "{said:?}");
+}
+
+#[tokio::test]
 async fn copies_are_made_ahead_in_their_turn() {
     let asking = Asking::start("pictures-turn", "off").await;
     let library = asking.library(1);
     let facts = facts();
-    let work = library.make_ahead(&asking.config, &facts, &asking.secret);
+    let work = library.make_ahead(&asking.config, &facts, &asking.secret, &AT_NIGHT);
     let has_begun = || !library.pictures.notes.is_empty();
     let viewer = async {
         let got = asking.ask(&library, "1.poster.5", "&w=342").await;
@@ -1465,7 +1546,7 @@ async fn after_a_scan_every_copy_is_there() {
     let before = std::fs::read_dir(asking.films()).unwrap().count();
     let make = async |library: &Arc<Library>| {
         let facts = facts();
-        let made = library.make_ahead(&asking.config, &facts, &asking.secret);
+        let made = library.make_ahead(&asking.config, &facts, &asking.secret, &AT_NIGHT);
         let made = made.await.unwrap().made;
         asking.at_rest(library).await;
         made
