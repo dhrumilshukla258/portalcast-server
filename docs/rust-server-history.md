@@ -1059,3 +1059,8 @@ yet when this was written.
 ## Crates, step 4: accounts (2026-12-22)
 
 2026-12-22: The accounts' modules went to `rust/crates/accounts` with `git mv`, behaviour unchanged: `auth`, `account`, `accounts_write`, `mail`, `google`, `jellyfin`, `sign_in_page`, `viewer_writes`, `media_info`, `live_connection` and their tests (75 that run, 1 ignored: the network one of `google`). Admin's users (`admin_users`) stay in the program. The program keeps the old names through `use portalcast_accounts::{...}` in `main.rs`. Borders: `crate::front::log` is `crate::log` (the same function, from base); `catalog_groups::active_profile` is `db::active_profile` and `catalog_route::tests::fill` is `portalcast_base::testing::fill` (both already moved down); recorded cases through `testing::cases()`; `include_str!` of the schema from `../../../schema`. `pub(crate)` became `pub` for what `admin_users` uses: `issue_refresh_token`, `made_at`, `PREFERENCES`, `hashed`, `log_ended`. `scripts/test-counts.json`: accounts 75, portalcast 701 to 626 (the sum is the same). Checked by reading only (paths, visibility, module lines, rustfmt). It was not compiled or run yet when this was written.
+
+2026-12-22: Checks: the program alone is linted beside the tests, no longer before everything. Measured on a busy worker before it (kiln
+2679, one changed line in `accounts`): 92 s, of them 14 s for that pass, 22 s lints with tests, 39 s building the tests, 21 of
+1,123 tests run; without the split and on a worker that did not know it (2667) the same change took 157 s. The selection
+found the same 7 failures as a full run on a fault made on purpose (2537 against 2568).
