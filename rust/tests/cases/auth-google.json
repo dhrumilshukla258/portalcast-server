@@ -4,7 +4,7 @@
  "clientId": "test-client.apps.example",
  "key": {
   "kid": "test-kid-1",
-  "n": "wWqEdn7GKGkMixadAwlXt7lOI9ZVr7PhCGMqrwtaAhqWff_PIAQfWMy3e_stMEfQ40n_8JOm3j0VCqx49gq8e9H756bbZjSrtWZ23254d2By8X_FCQy-gQd10LWpGOf64h-VBVMs56VEY_Z8WkjALKqO8yB4TEGFj3NGcRUnaXEtNzeyTSPHdJt-lB4fLLNWSzz8twNGFB8c02Z8erOd6SvwA8uW-fbsmlLRyD1PmDmUy91hzhP7FEuRNfRUBeEP_6qiG6e17gi9IuhY7MnKVldp8TuFltrWK5TyDdRABkLqptLO1KH7Po4x6eU-qxwGYrlkW2KCYzUA_-hhnXs2dw",
+  "n": "nm_VcLPADhpmrmU_6BjgpQe3b_obeRSgWf8S5FXQyEeI7bn8RTqCXykWMNRX4ewOvQdmRVQkCOWmv1IkWmO-LKEb5JEHZvydam_NIU625_r_iJVUP-9TXoMspupja5sV6h6LMp1aZGyHGBI0Ymzaj9vqBycLSNWVOAjYkMTEHI6XFbzOAuMJjOEO4ePJnm-OIrB-DCYtYiUnt02F8DK6nA6536uVNLHuvM-UH2nEaNXxi6lYFcRJZWd1RqdFDBs6IDKY461GAI2FGt3RgzisDUH_5c-WaqBMBQv1c_GFtmhJuI_11U64H73hLZq0bwDhLarhYW0TPd3bNTBT6OuKFw",
   "e": "AQAB"
  },
  "tokens": [
@@ -12,8 +12,8 @@
    "name": "valid",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
-   "signatureHex": "3a1c00b8cd327af50684f844976b7c8d1cbb8fcdff7fc7f54d3daa1d30bb800ec78c42ec493f8edf135f25af50f1391d9641561560888f38a007742eefe497c6e9ed36a9552a880b44f50d9c44e0deed64ec3bc80bf149805717a4a0e2131bbd33b260432e0534b8dc0e5720275cd0313fef509659e63527ccdf640f13825027855abe24ab0f9e85fd94660e43d2f99ff4ef3904a8faaefb6de6a6415daf783fcaf7d43889c5ce2cfcf245b19ae23a029eafd8b130a28e1d1c31a850a37a01a71da954567b085b155445d3e67b6838ce6daabc024f469ab9877e8ed72db0b1dab52c53146848fd1dbd3cc6518165aff320c43ecc70a0fb3179eaf7b9500e0a13",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798041914,\"exp\":1798045514}",
+   "signatureHex": "3d301b9baa991c4a330c9be7f38c0223036fbd8c74e9fca55c6b6cd9c90f2769cb1c6e3ccf0babdd8f1c00b455cb27a25a7a21451f81c2634c99d2724491caee0c50c2918d30f755469dbfd5e2dcec8f8ad59c02d6c0c2457f8138b3e52100eccfc7d144d7e4ee7226bfa5caa3117ca9bffc638985e0ff87781a5fb65e1b4b5637803aaa31e136123736752c84dc4f01daa98fc9c9f7867bd055fccaee49a8adad8bbc2bd5e592445a85d5a9e4917b511b2649c3ea672e7cf34c650c8d13d2c62c0e366f3aecf4578ba10cb2d0f2e792a85c62bf1149a1ca9f3285332e2ef31cf28cf280148ae4a94517242c0d670cb8575794865cbace94d085f802924974ed",
    "iatOffset": -10,
    "expOffset": 3590,
    "verdict": "valid"
@@ -22,8 +22,8 @@
    "name": "issuer without https",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
-   "signatureHex": "9c37dff0d72ba1768cd720a93012cffe34f489ffb3f0b53431ac68b454274421b68c1bfc04d174e1f3b0340f5eedd095aa2cdfa533ff7edf00a16f6a2784e42ff6a9fde16bf4b39da9a37fee309583709b882a5f72b77b2c6244b9e42081b096ec4eeb453f945eee7c6006631751b157ab0122dfa6e74afa11c0f5997af5175e02fcd7fbcff720cc361860cc7361aa6274c27660daece47efc3b975a87829453d00bc0b649c89b28345c1733d6e3c167e25a021321de40911810494dccafb1aa646fc17803a3c815500e9bb7da3ad152a9c9fb922fe80da3a33b3f49764e6aee18eb342610af9c61aeed6d521fd183aa92660fee54ce47adbe3d2f7c6268f42d",
+   "payload": "{\"iss\":\"accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798041914,\"exp\":1798045514}",
+   "signatureHex": "2a3e51302e70f041ef21398ba98910d49aede35ffe13fd95fba669e02e51043a94956865b6e5a3a9f056179be74f85213a4b05f2dd6a1607ccd5fbe04767b404c14de1643a97aba7831f2541fbb9fec3666b34131b50b29781f6324e701ad595a0c0099a1a5064d61d302cf1c1f65f41271a3cfe80a7c6354b630dffa1c2ec2ecb37a425b9eeb40fd6e7d0a8edfdc8f02ddc3aea050c23587142e6d36de8b0273a83337247b2bdcb9717b0aee7efeaead46625621c609747dc3715fd629ac0a9602f5468920b75641c41e0b8feadcb4253b590b24ff63844be5c34c9606f54f89a3c6e6a63f5ae6cba95b571d0bf96a42b873bffeff36770239636b6df178176",
    "iatOffset": -10,
    "expOffset": 3590,
    "verdict": "valid"
@@ -32,8 +32,8 @@
    "name": "another issuer",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://evil.example\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
-   "signatureHex": "0a47db0bb05e5bd34258b4501387a1c3400ae083a1c97015abcb76cfa5226760018210d1d0ca7339218184d8244165bc0c37495c671087de1ff513d72db664172d8c338cce52b3652e340a18949e73be5210de2326c4b3f4e8a9b21ab0dd9fe5d73692aa630e38ea911b9336eefd194561d22300948653913757b3415cf24ae852ab222ef12b6fa43deaea0ec93f866bd05885f1a2b461225463a16d4e813b366c08d994ddd4956342fafc60f6e0479526d31642cf138f393789a8c1e291ff0de939e60ebe83c446c1b285e6430b2a3aed8c7f06f72cc0aa27e3ab0fdd4bd00a9e9b4c884128e95921880162c9d4067c874170d230bd52bcca7c2e29c694cf39",
+   "payload": "{\"iss\":\"https://evil.example\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798041914,\"exp\":1798045514}",
+   "signatureHex": "1daa458a95f01cbfba923e823d722c4539b24f7f181a038806b87c9b8907ef5761b939571883ef0bd98f6f7d1728b0456612b122a51c267042e5ca53c28838f25ba9746e52609bd4252e9caf6b19c610a3db93fe2a7b1f5388c60c1dee9b820e7491bab1a05a5ecc94146570e9e8dedb63a017f3f83e1033b420115a3f05cdb6d6273a46f699956f0ba2b2cac2a4e85509e9f5189acc0705f51e8e6f8867b0d7f35f0d5d122ca325371790c27b2868dbef20efa7a6f004b0e9562c1efb4bb332cb60168398022f77a2809192a0f6a33408dfe02d54290e3ba31f7a86e6ee618b99131cd5c8e824e89c4876fb2f14febd71fcff8272b6d1c518ccffa7ef3a8e20",
    "iatOffset": -10,
    "expOffset": 3590,
    "verdict": "Invalid issuer"
@@ -42,8 +42,8 @@
    "name": "no issuer",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
-   "signatureHex": "b7b2f87ebb43eac4a650b45174eaf2d7a9a17835363e20e2afe329e072cf87ee4484fd7b6384671a3528b48a00efff0596ce682c54b7d8f6cd236181267a3a4fd753c28aa40395753229e5c67dc87ffe4a74420095f2fcd5e70cde2b8f99293fdf01a9a0e480aa681d7bf22dd229b0cedbdbc7daccbbec3e044bfa87ea8cd70daccc80eaafbdaa2c5d0b5f4cff1524616c9a223524bba9013dac2067b767014a1fb406a8d7dbe2c6cf20abb29647e93f81a7dd30c57adff608c8aa701e055dbe91e358f61cbb0749b4c659019dfadb5e45f3078877a2253a228491d001dbb06c7cce4f61391a2e5c817cf6b2ad27e04c53550eeae02fcad8716340fa5d9eed2a",
+   "payload": "{\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798041914,\"exp\":1798045514}",
+   "signatureHex": "49e56eef06bfd5bd69412e8fdca8a6d7eeb1933b838a383cfc172b56458e5293078d57b39987b873b6faed2a3c91c5665c295a1f7b59101bda178c32fbf45eb8a47925914da0d972425da21d4368e5d309963b3e4541f08e0497baa1b4f96a7e524bc1df8fefd3ee2353a8cdb406feb51f20db6aafb6d3c4153536f96590f7429cff791262ebe3c329712ad4c8ccee3de00678958be57043b17c6259ba629d5ab84e6d46d1aa771697e96317eec684d4b94f01984deab402421b7930eabf6005ae4050bbdfd08d029b7209589548e8b6b858649daedb12fa6adb3692cf5846cd1bb2152b4daf1ae80d5990f0c4c234e6df6856b374a9b54ddaac1ce4dd420e9b",
    "iatOffset": -10,
    "expOffset": 3590,
    "verdict": "Invalid issuer"
@@ -52,8 +52,8 @@
    "name": "another audience",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"other.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
-   "signatureHex": "71e2d10ed66a49194c1bb43758d036b1bf0f8d3eb46ac0a4ccd51f2f83b08122e201aa385336facb84d7135cd53fcdd8313569c1bece74f8df03503150f18d046227fb26aca6a9372a95e00c7ee536403f5a9b7aa6b5ffd9a0b4fa0043bb7c0a4c3e3e5be6a45f6e59d05ef7cc9f9afbec608a82cabb5ec95292e822c338aabda856c1b2b676eb35061e69e4c5916b99d2c108143499a7440812df277973c0ae8cd03e0ec6571e1a7a0854f8dbf4fed5b6fcda9c42b01bb66f7be78f65f823f5595d3d6f49e759ac1feee6860c40411ee1d32f017f393347eabe562f72249484fb59eed1d0e12bbaa6f9d16d82a5d4601fc83b2c564fd78564d8784d5951cae8",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"other.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798041914,\"exp\":1798045514}",
+   "signatureHex": "752dc7cd69d1308bdad9638d692048bc1c04cfc7504d24d9b9551763236d73cc1dc9c335be654df483f52dfb6ec375b87799cf7381f39e404b6fde0f5d6489cbb8e2a4cc49e7cf380b94e8f8ada8b6de3b396b07ce42e9bea9e6bfdafc22cedd9586e00449b841b476363540b6126a695622a0a62a3f7cb24e124b16178e16d28050ce9a05d063063158f3dccc5be85c74505b065bd368cbdfc8bb12eb7f2f2763f9ba0959187f2a25591a2b390b3cd01fbee88b0b8eed7c458811ff559fb8080ae8945266138e4c488d4b07206d4e54c252b46967e6f93dbf26e94115c0c1760def474886571840f483b157619ae2b821edf9678e6c7a96fd779c94bc622e4b",
    "iatOffset": -10,
    "expOffset": 3590,
    "verdict": "Wrong recipient"
@@ -62,8 +62,8 @@
    "name": "audience as a list",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":[\"test-client.apps.example\"],\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
-   "signatureHex": "42330477e4f5f159889aa6bdde5becd12d38ba7a20008dbb66bc1c5c267281e1a77438e1204a97955bb06116cf1fc9ca595c2d3def035df5977ac8a1f4beb3b6a6a80c2dfe05d923c19a51a2ddf24055da3ef4cdaadb624520bb52ac06d02bac67a121759b6bb1e0672542cb1abeab8586785e14431b4fed64fc9c1017887866330ced69cfc16f1dc1d09e35c248c4efad8a948db610aba57ceab32f880c68c2248c2ee9a06daa0e3655191d562c12d950a059bccf63506426adb3bb20561f5dcf03979a2fcd7cbe128848f7b15b8395c885d59890309087794d9a99d6b278c3fcd8479c415abd2860c76f5a7b67c2630945820790df2fdf5eeed32d142f8948",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":[\"test-client.apps.example\"],\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798041914,\"exp\":1798045514}",
+   "signatureHex": "2c33a6991cda395dbeee45bfa01f414e0c06033d2ca3fff4c2ae49b93310d6f954fec36e8887d70dead18943c3ac631c6aa9d4618a658a1434a0b97ae2f4d5e1bf3f43d9eb07a138af1d5bec7b18adefbfb3ab92c565df3f98e23f5f24609fd24e655a8dc1c4d074ffa28f693f64595f618ef772efa772733a5c61f1451df39529add16c62c617d1fac4913264cc96bc4b4ea9fb6cfd7e6f3b56f5147c0c4d790340bccfcfc67adf4948259e5780853191406425af6500f3996163bd96c0efa061701ee8233f3b7c9320d99541c7e70f6864d967fd0ea0ddbca33c6c8a38de1ee5452f1b0fcd208c8e69ed34e4bf425aa4d782f42d447992251febe3c33f8529",
    "iatOffset": -10,
    "expOffset": 3590,
    "verdict": "Wrong recipient"
@@ -72,8 +72,8 @@
    "name": "client id not set",
    "audience": "",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
-   "signatureHex": "3a1c00b8cd327af50684f844976b7c8d1cbb8fcdff7fc7f54d3daa1d30bb800ec78c42ec493f8edf135f25af50f1391d9641561560888f38a007742eefe497c6e9ed36a9552a880b44f50d9c44e0deed64ec3bc80bf149805717a4a0e2131bbd33b260432e0534b8dc0e5720275cd0313fef509659e63527ccdf640f13825027855abe24ab0f9e85fd94660e43d2f99ff4ef3904a8faaefb6de6a6415daf783fcaf7d43889c5ce2cfcf245b19ae23a029eafd8b130a28e1d1c31a850a37a01a71da954567b085b155445d3e67b6838ce6daabc024f469ab9877e8ed72db0b1dab52c53146848fd1dbd3cc6518165aff320c43ecc70a0fb3179eaf7b9500e0a13",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798041914,\"exp\":1798045514}",
+   "signatureHex": "3d301b9baa991c4a330c9be7f38c0223036fbd8c74e9fca55c6b6cd9c90f2769cb1c6e3ccf0babdd8f1c00b455cb27a25a7a21451f81c2634c99d2724491caee0c50c2918d30f755469dbfd5e2dcec8f8ad59c02d6c0c2457f8138b3e52100eccfc7d144d7e4ee7226bfa5caa3117ca9bffc638985e0ff87781a5fb65e1b4b5637803aaa31e136123736752c84dc4f01daa98fc9c9f7867bd055fccaee49a8adad8bbc2bd5e592445a85d5a9e4917b511b2649c3ea672e7cf34c650c8d13d2c62c0e366f3aecf4578ba10cb2d0f2e792a85c62bf1149a1ca9f3285332e2ef31cf28cf280148ae4a94517242c0d670cb8575794865cbace94d085f802924974ed",
    "iatOffset": -10,
    "expOffset": 3590,
    "verdict": "Wrong recipient"
@@ -82,8 +82,8 @@
    "name": "bad signature",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
-   "signatureHex": "3a1c00b8cd327af50684f944976b7c8d1cbb8fcdff7fc7f54d3daa1d30bb800ec78c42ec493f8edf135f25af50f1391d9641561560888f38a007742eefe497c6e9ed36a9552a880b44f50d9c44e0deed64ec3bc80bf149805717a4a0e2131bbd33b260432e0534b8dc0e5720275cd0313fef509659e63527ccdf640f13825027855abe24ab0f9e85fd94660e43d2f99ff4ef3904a8faaefb6de6a6415daf783fcaf7d43889c5ce2cfcf245b19ae23a029eafd8b130a28e1d1c31a850a37a01a71da954567b085b155445d3e67b6838ce6daabc024f469ab9877e8ed72db0b1dab52c53146848fd1dbd3cc6518165aff320c43ecc70a0fb3179eaf7b9500e0a13",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798041914,\"exp\":1798045514}",
+   "signatureHex": "3d301b9baa991c4a330c9ae7f38c0223036fbd8c74e9fca55c6b6cd9c90f2769cb1c6e3ccf0babdd8f1c00b455cb27a25a7a21451f81c2634c99d2724491caee0c50c2918d30f755469dbfd5e2dcec8f8ad59c02d6c0c2457f8138b3e52100eccfc7d144d7e4ee7226bfa5caa3117ca9bffc638985e0ff87781a5fb65e1b4b5637803aaa31e136123736752c84dc4f01daa98fc9c9f7867bd055fccaee49a8adad8bbc2bd5e592445a85d5a9e4917b511b2649c3ea672e7cf34c650c8d13d2c62c0e366f3aecf4578ba10cb2d0f2e792a85c62bf1149a1ca9f3285332e2ef31cf28cf280148ae4a94517242c0d670cb8575794865cbace94d085f802924974ed",
    "iatOffset": -10,
    "expOffset": 3590,
    "verdict": "Invalid token signature"
@@ -92,8 +92,8 @@
    "name": "expired beyond the skew",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796414605,\"exp\":1796418304}",
-   "signatureHex": "68ee6f395c554210c030e04cc8bf84fef5cb7a57bf5f2380a017a2bffabd01e695f854d4e496b7f5ea17a8b0e59ac07ae1fd9173a9cfc4ed9fe48cd9e4967bb292add556dbab6457c35dde03443f59b7d52fd896d6c1e51fa478d796357f088770e8b40736c8accabc4348e70fcd6e000d73ad98ff527e8a06218d50f72c532b3694f59adb2ad6f2e3e2126a6117fc4f65f2cbc12f954d33c5666d54a89a0917463e5d369ae03163400e4dca0ef60173f76f82f6f0ea14cd0c81fb15fd88b5f2415d0cac0496ceb3342b10163bbfe61e0518be51394cc5d9079c99c65b9ce1d47329f1bcb245d62ee0f86e01b76ec3bad5ddd2e76daf2ad949523b2602e18e5a",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798037924,\"exp\":1798041623}",
+   "signatureHex": "9870556b649ff640548d87baf82bad6f0e0fa23619b00944cf7cac9c3c204f4441d60e62c4af06da7e4175eed6bc6a504fe0aa283dc5131848bb399a258561085dbc298ade48af0825358703e45955cc7cc9113916a299abba6ff6f1c5caa52f48253f406a8941d1b9efa85b99544106f3197712273abd091f10993937c7bf7ab7167130e5a5d5fef6f67e0adaa297c6ece9ae9befabbbd13558bd0d9c5432de5f0914de53758433c50b6fdc59f96c92ecb85b98a7beb60cfe0222b5aff199e672bffbf0bc933cb01c88783ccd33172f9ed16a95acfea58066cbb830256726425dfd9fc6fbb57b52f424fe72ce56d00eea294209be408e2de4f1ed5a6da9a24f",
    "iatOffset": -4000,
    "expOffset": -301,
    "verdict": "Token used too late"
@@ -102,8 +102,8 @@
    "name": "expired within the skew",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796414605,\"exp\":1796418405}",
-   "signatureHex": "c0b53f77ab272615b78f0b1104322548db1598a53c0ab3d35ae2ea52be112dab2bd202cefc8b9789e98ad41b88659d33441b7884eb6368f7c064966dd163e1d6b11347f85898ed1a32fd9191bf09a6a8f5692a4ccc92cd2410641626c60d44e55f88209efdba2f7dec9d804f51f092d156ddd3eb3114dd1e55116b3fb057e7a65d4e7262b4592754dcfba14daf2f6102a376ca37074de07e6951f6be47888f664670692d0e67149d8cbc96dc0e72a4d69ad56aef34231d5d669aac0f3f48b98a27689f551ca2717bfcb5eed1760e4043fb4fee319c973d09d67660f13a4fc1fdef015bee68a03078e472481a99acaddb7ea25ad11b549ed15d400e7b4b94603a",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798037924,\"exp\":1798041724}",
+   "signatureHex": "4bd04137d016db41de65fe666ff2b78cf71aa52097ec9112d6bfe666fcbc48f719bcfd00e55e97e247a9b21ae1bdf984a034880fbe82c287ba21edaad3a41a21b47d100950484dd29a75ed64db2cfcb7691498f2d34590870ba989be06e115920346afb40b403baf90b33a2aaf8f3f43e7ced846be0e28c019239bf58e43a320458e3bbb97466e4b82490c475e9a55a78144318be3231d10b30b7456938953d58b815c1295eaf90b17d4e11f914d4be9a0851a477849b5a2a3fd2c1f8ea8cc7673164d7c9d91831d12691324e12e645cde5762d852b3da0a991ee89566a6ad35e0cb1223991a811dbd55cdc79da176fd6f8974ab96269d6b233e96cf834e9300",
    "iatOffset": -4000,
    "expOffset": -200,
    "verdict": "valid"
@@ -112,8 +112,8 @@
    "name": "issued in the future beyond the skew",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796419005,\"exp\":1796422205}",
-   "signatureHex": "4abedc807422fd8141d604f4bdbb229f53a41bf75be2dbd109b98c52f04295f6aa09ab0eb1cc60bdeeb680159e0ceec4f039fe1a9a7c9588d33083519614bdfcf0638fb622e5ea8148ef6b4cbbe393ae68dcda4e89e2ed56fdbb5087448058edf4a3a91df8e630f7dcc3b041263f761685d2816606e8b2f108918d49bc9e13b7f2aa17204d2b1c80bd81cbb8183e8d280405fe9b5b27a01ccd57e4acc99019f6f349cd6f75594c2b0a75d0a0e002c1d3f7968bbdc8cf0bc71e95fde7d5fe7cb8fac71f853cf19ca8c59fd63c8f3e05e968c25f6136fd181c6818fdee50cde3846510daac76b27ee59758467d8a337f564255a4d481cbebb88b846e61e7c5182e",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798042324,\"exp\":1798045524}",
+   "signatureHex": "7249066de33ab7215acc0aa173e26fdcb472180d954d9eaeae3fda194bbb49b7493de8d56f517c5d856075bb7091cdd79d5077a89f40c926eb0d7fd16d8bd0491704372facbb94f227765b54e314ebdfe3ddc8635072a2ba15ae8ee0039ceeec427f2e973452015cb95a3ac871b76b090f33a98a91b72d09fe7784100863fa60a4a3a7a17cbd5601fc7def659eef61b7a26f3a3340c20927e95eb171dce44e7ddc5f227bd87b57d1c909052331588b8914d4307d8ff7ee55364033fe9eaff6b8e1d8ecc1f6e561977d42050abb3c54c6748cb75f3ad1dbf35e9fd5e28ef0bfd9305bc4510c0bc16792ef49d02f5019a13ad2dacb24629900b556b423359e4686",
    "iatOffset": 400,
    "expOffset": 3600,
    "verdict": "Token used too early"
@@ -122,8 +122,8 @@
    "name": "issued in the future within the skew",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418805,\"exp\":1796422205}",
-   "signatureHex": "2fd0e82bde39fe79b0584e1c70f67cbfc00fe5810c0ce3ca7d9fdae06ff038e9e16530f6b63f04abe97316c756ba3b78051738e75dc609d5898546c2ca4b56a03cbc64a81e3c73efb10d66cc3b572ae3426e3d437ea4f989b778fc2044bf22d6b52a4a244cd129c50ee4c71fd18ec5980834ff6b982bb6e9b17b373dd61ace8b024c16e33944d55b3a8206329e398fcc94de88d77a996502651f6b5c12a82ca404347f3699937a714a0dd58d5cdf40b745653be210ac29a7cf245ce5e28b94071a944e9a5f7466490da32f44e967e9df1cce80ec388a7570d93c099dd904fd89df86ff30e3a4781061212217a46d46a7b08744e69102737c274724832d2088df",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798042124,\"exp\":1798045524}",
+   "signatureHex": "82a1ec1b74bd8250f8262f78099fe5e78ac4358008b3a307d075297f2cfd4c907716641329928c5c7d97c1e91010144b84971a95c0b534e2ef37836f3618d726a5c35cb458e981855da03744215b6b8e830142700b6323d2f1df159579fdfe0dfc436c1e528bd7ccb07b6e176f334c4ebe209a1ba489b3f23399a716931418be47c098ee3e3d42d85b35002de0fd687bd975c2dc19cc829102b203d39e6610cb4a6bfb64fb361f1dd787b517f5b5d9001d0435ce6508b9a7a6c14a7b29a7809768953dd2e4f5cd428ae155bf144bb7e1f31cc3236a6bdb4230086f021fa6c69fe8854dcfc24130e62bf3a06831fe5d09d43287016a62461ef33d0793f5818754",
    "iatOffset": 200,
    "expOffset": 3600,
    "verdict": "valid"
@@ -132,8 +132,8 @@
    "name": "lasting too long",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796505010}",
-   "signatureHex": "12147dd7fd8962732c7288a1cc003d047ec257a4685e8deefcfbce567414d7619b8c8e047a8449c7120b357c72255140ac3c89e031210ab51af782975b7983295180b66799c5e66653627bacb2db60b32b086cac0784c21bc495495602b26db517a6d2459a1decd90a6b96727c19ccf21b05775f30a38e46dc876b0f03589cddea4807b02a0817dc629e643450c8e0ad3dc5f5eac7b2801b74a5e8747766a2918d9d0c3b581c157abd50ff93280288b8afd1c1f997c4c27a6867a06353e290c917de5c87739a97d39f420314096012fa88b8cf93458b47f4f0ee781a7701e6c2adf399be39b23fb2b82036dfa29551aeabb37f35a613e105fd1aba278f13d03b",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798041914,\"exp\":1798128329}",
+   "signatureHex": "8ea9f695d5f76cc2bf1dbf7403c45d62455b93e0aa0d4b308651de4d1b0ace83dc3f1affcabca72549a782bac643ce6bedf45f352abe2d7d3ca2ede79df4bfb6a59582eab69088eb3b5b0e71002c0f1a9a5eebbd02233544ec440eaca9cfbc92312d9c82bfd38498470a8c15eec53c091961fbbdd8d3d16bfae212a312c941c54bc7c050b3900d751485b581ad47bd8143fd4fb708a3167c6f38d8aae5e8eff4e6f89aeb3238fcca0903b02a26e8968245d8483870a67735b9afa9fc0807f69a27a73f8ae1b80adfde183949c086b21c103e9689111ea41f9d9cf4fa9ee02da3b8ac5e4f7df7887f5e07be3d203419deb0b22f4f0a8f112b40e607822c51d28f",
    "iatOffset": -10,
    "expOffset": 86405,
    "verdict": "Expiration time too far in future"
@@ -142,8 +142,8 @@
    "name": "no issue time",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"exp\":1796422195}",
-   "signatureHex": "3033e737e497cc799b99803cf74b1edb8b5d8eceed6d0c4e247ed83105b16ef583e6734ab37df2f0d0840cdbad18b01886559372ede2a893a33982055bfd4b803dfdf3679cc43080a95157be9222e005186ddaab8aff23bb135745a19321ae119f6794fe99c33ea1e9a854efcafe34c0edbdd176a899b71645f9f785c0c7026cc760aa5f78ee6e00af826fbbb7119e135a44883326b0a370e3db26424346311bdab963e4de5bb6cbe73f9eb5dfe1f909db61a894ebaa4df862d9c6e547688189e0b841209d44daf116abf91949e2eb90cb9878f451a49f21b8e0ff4aa78c3a68d2f6c76e76898335e9118f6ff382bae00819f62727cbd65ce020368e02bc4fb0",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"exp\":1798045514}",
+   "signatureHex": "6af5c52c12f429d3380d252488b22c790499c3460308beb3f9870266f5df87129cf05e91690a184b1dfd8cae5562fbdafa6bda28913939d04d4ebb25f7a84edce4155768bd453797f4f2dfbf6880206637bb55c1e22c9f94bcc14af78a5999d550e7db64194e12fb94625c87d6eccd75af5ef98dddbe0362340ccd4282697b7efb540a62fe2a62b29b45ac8efeabbda9a0dc942b520a0fcd82b74d204af18a8d64ad8286d52d5c4c66ea4e04e76a774f2d9e226cbd05faa0a5c6bc7b6b17de7487e1ac4df56f523f218e471db9a1f5055cb4ed22f5f53577b66bebd1ba4473c556fce36c9ac734bdd4816ee8a65e024c99202db0fa8da7ec57a85edfc3b67522",
    "iatOffset": null,
    "expOffset": 3590,
    "verdict": "No issue time in token"
@@ -152,18 +152,18 @@
    "name": "zero expiry",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":0}",
-   "signatureHex": "76b7b8fdbf185e104d3e5271b2cf03d501c6bdd3b28cdb1ebe8cfb7e3348c98a0110a6a52627291714394667adca7da436de65d6a91fb53393e292c9b8b2a329dfc115089031f069254325d840a271c873821178138cc0d37e314eda5f85828a6e869df890752278ef7249e55d3445bfffbae43f0014ddfd44b56778cee5a7efa9f2a6e0d80a7d50621350cebd59b1dfebb205adaf0ed9d8b9d3453791ac56d2b97e687e0de191feadffb93569bc2fc329412db5d6e7cf5e6911f92653a4b7cb8916bb2182f022fe323a47765acc907b8102a8a71d903d9d4ebf50c6e76a0df9215e596c38221b0cf61df93219d99b65b0da55edc3c1bdbc3362c91bb6703410",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798041914,\"exp\":0}",
+   "signatureHex": "3d7a12c49749b5d3e63c8f43c9a875ed0f6cfe1c1470148f23fcefd5da36246315fb5a8e4db26a0c721ee72f8f7859167dbb3f7c7360d694217af9c5d9f9923cdc60bba7ae9092b43ca0cf02f43959c29e2cbd38ef612ea527ae3929cdf0c1dcc650324eccf787180f9cf0c8d04b89775ec089a76bbd9af9dd94878230f12fa462cbda0b5f3514b349e7d24342e29535d5b4bd3f836376535d7763f4510568798fb929496a306f74664d9ae533d667023c0aba49772df4461722974f4a6ed107dddade4ff03d40447d477277696431825b35bf22bd3f94a5cccd1c84043220f39fcace690b2ab65e0893f33cd096c61814db493afc0df7481c40b4929cfc1add",
    "iatOffset": -10,
-   "expOffset": -1796418605,
+   "expOffset": -1798041924,
    "verdict": "No expiration time in token"
   },
   {
    "name": "fractional times",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418594.5,\"exp\":1796418705.25}",
-   "signatureHex": "605f10bfa019d4580c9d0822ded5418b93d6393cbc730d80ee016043c728bada133adf84f38cd955258c6971da470a4a55fa8d7b811b4249068df0ca33ad063ea4ae4e767f023730277e14953f68a4b871130272a625613d90ce0798d4b84cafd854f1e6b2d01299e043b22473bf84540f4cec9e39826e7a3ebd63f7673b05c2ed4a4fd4501e3331e514c23a0d272757bd6a1bbf313e8d5875e2bb900016178da56f0c2a5fba6c558c3e0ab8710fb9e8024580b8d4b1bfd51b4055637f7de6f87c1088cdbf673cc383d821d3a3f525d20ddb59ccf16640bf66a090dd3d7fa52f9560953b513a6bdb0700e48a5671e31c8eb8de336810d7c46c1e16e037509ab8",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email\":\"anna@example.org\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798041913.5,\"exp\":1798042024.25}",
+   "signatureHex": "881154bd0c9e61f28d7fde279b939788d5edcd8b309920afb60684670b36796502532be05503cb04382fc63e2d2204e76610378e0a2059991c2b54ccd5343038d9c4de2b85d968ed13527601c0c4a1c9f99908128c8766b538bdd64bf03744de19d0a0cd8f147c782f3ce509ec61ea4756cdac3f82fb39407f5d963c53622545f43131d8591156f96d1675f4256bc9f961671254d2fcd75bd1b630eb4b748e2ba4ff5d576b485fa9424719a9593fac96f03c1b903e5bbc688b7a4b508587938f2cbaee79bfae6d060a5ad5e8a56fd9a3866ca8c4c07000efb855961c8ab29bf0fce5e5d483e7f2b5d1ad44178c1fa26764cbf200ce00848a6bc11bfa6c044ae9",
    "iatOffset": -10.5,
    "expOffset": 100.25,
    "verdict": "valid"
@@ -172,8 +172,8 @@
    "name": "no email",
    "audience": "test-client.apps.example",
    "header": "{\"alg\":\"RS256\",\"kid\":\"test-kid-1\",\"typ\":\"JWT\"}",
-   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1796418595,\"exp\":1796422195}",
-   "signatureHex": "78b9a270f9d50031fce7577ddc2ad7326e16751789ed8fa5013022fcaeaea917c5c6695ee05eceef935a69d700a78a48222c40447ed88e8077b800dd6a36d5b19e085bbb12625c04240e2fba5a4062b1363f443afbdc5dc7e2030d5a5f2b2de777763e60e63dc11f68127f727084c367b03405568f7868271679dda5e27f39fd7929f8197b4db95051057a885e6af392a5285d850d780a3935604c717a801aae34daf7a5556396df0768df1757d7db60305e376dca16fcc0ba21f8cfd458933ddc9535dc49358ddbd10e65f13e2f905374f80c209a83f3fbee4d171f9333983f4623838c4745b67c071ce15a54327b48f2f5721b76c59d78bc170fdaf84cb01a",
+   "payload": "{\"iss\":\"https://accounts.google.com\",\"aud\":\"test-client.apps.example\",\"sub\":\"1234\",\"email_verified\":true,\"name\":\"Anna G\",\"picture\":\"https://img.example.org/g.png\",\"iat\":1798041914,\"exp\":1798045514}",
+   "signatureHex": "102b44303f11ac2b7bb1da2f47a57c3cbd7712a0de7d4dcc545291a77ed26b31510895f6761243d53aad67f47197bafeb6675284bdff5e482b065f1223b88b81f01bd15bbadff0a6cba47bcbbb22aaded3b0ba89f0069620f052a4f3d0eb065eea14ac75fc66f76bb840d17bd7603cfcc78287010f7a10680097777d71e60c90a7faa72b4fb22f16d6b79b0de23d4b0ca404db8bb86cda32a0a0e5b90bd60ad05821aa1e47f97f0ef9d633206e9d72760c01b11b8ca96bae29d4cef095f9c3e3a5f5356b850b224b47625473664a93dc43e7d10bccd47ddf45b2a13c5b831eb91f04839bf8507c25c0bb70b798b808e641fd4610a9f12f1cde19ec142a368c0b",
    "iatOffset": -10,
    "expOffset": 3590,
    "verdict": "valid"
@@ -1122,6 +1122,151 @@
      "expiresIn": 2592000
     }
    ],
+   "events": []
+  },
+  {
+   "name": "an address not confirmed",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/old.png"
+    }
+   ],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "anna@example.org",
+    "email_verified": false,
+    "name": "Anna G",
+    "picture": "https://img.example.org/g.png"
+   },
+   "answer": {
+    "status": 403,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Google has not confirmed this account's email address yet. Confirm it with Google, then sign in again."
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": "https://img.example.org/old.png",
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "an admin's address not confirmed",
+   "config": {
+    "adminEmail": "root@example.org"
+   },
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/old.png"
+    }
+   ],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "root@example.org",
+    "email_verified": false,
+    "name": "Anna G",
+    "picture": "https://img.example.org/g.png"
+   },
+   "answer": {
+    "status": 403,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Google has not confirmed this account's email address yet. Confirm it with Google, then sign in again."
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": "https://img.example.org/old.png",
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "nothing said about the address",
+   "config": {},
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": "https://img.example.org/old.png"
+    }
+   ],
+   "claims": {
+    "iss": "https://accounts.google.com",
+    "aud": "test-client.apps.example",
+    "sub": "1234",
+    "email": "anna@example.org",
+    "name": "Anna G",
+    "picture": "https://img.example.org/g.png"
+   },
+   "answer": {
+    "status": 403,
+    "body": {
+     "keys": [
+      "error"
+     ],
+     "error": "Google has not confirmed this account's email address yet. Confirm it with Google, then sign in again."
+    }
+   },
+   "usersAfter": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": 1,
+     "preferences": null,
+     "avatarUrl": "https://img.example.org/old.png",
+     "lastLogin": null,
+     "createdAt": "before",
+     "updatedAt": "before"
+    }
+   ],
+   "tokensAfter": [],
    "events": []
   },
   {

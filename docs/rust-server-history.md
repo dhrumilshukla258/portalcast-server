@@ -1383,3 +1383,6 @@ written, requests left to Node are answered from the lists and a people index of
 
 Tests: `test/catalog-hold-default.test.ts`, `test/catalog-no-file.test.ts`, `the_owners_young_space_wins`, `the_online_lists_can_be_left_to_node` (how Node is started); the settings' recording changed by hand to the new defaults (`gen-admin-settings.ts` gives the
 same). Type-checked only, not run when this was written.
+
+2026-12-23: A sign-in with Google counts only with an email address that Google has confirmed (`email_verified`), in both servers. Three cases more in
+`auth-google.json`.

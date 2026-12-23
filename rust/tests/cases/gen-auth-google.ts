@@ -74,6 +74,9 @@ const routeCases: RouteCase[] = [
   { name: "admin made on first sign-in", config: { adminEmail: "Root@Example.org" }, users: [anna], claims: { email: "root@example.org", name: undefined } },
   { name: "admin promoted", config: { adminEmails: "x@example.org,anna@example.org" }, users: [anna], claims: {} },
   { name: "admin already, inactive", config: { adminEmail: "anna@example.org" }, users: [{ ...anna, role: "admin", isActive: false }], claims: { picture: undefined } },
+  { name: "an address not confirmed", config: {}, users: [anna], claims: { email_verified: false } },
+  { name: "an admin's address not confirmed", config: { adminEmail: "root@example.org" }, users: [anna], claims: { email: "root@example.org", email_verified: false } },
+  { name: "nothing said about the address", config: {}, users: [anna], claims: { email_verified: undefined } },
   { name: "admin unchanged", config: { adminEmail: "anna@example.org" }, users: [{ ...anna, role: "admin", avatarUrl: "https://img.example.org/g.png" }], claims: {} },
 ];
 

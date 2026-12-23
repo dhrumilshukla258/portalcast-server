@@ -655,6 +655,9 @@ pub fn login(
     })
 }
 
+/// An address that Google has not confirmed (src/routes/account/auth.ts has the same words).
+const UNCONFIRMED_EMAIL: &str = "Google has not confirmed this account's email address yet. Confirm it with Google, then sign in again.";
+
 /// POST /api/auth/google with this JSON body; `verify` judges the ID token (google.rs). An
 /// admin email makes or promotes its admin account; anyone else needs an approved account. A
 /// first sign-in by anyone else is left to Node: it asks the admin by email.
@@ -692,6 +695,10 @@ pub fn google(
             StatusCode::BAD_REQUEST,
             error("Failed to parse Google user payload"),
         ));
+    }
+    // The address says whose account it is: only one that Google has confirmed counts.
+    if claims.get("email_verified") != Some(&Value::Bool(true)) {
+        return Some(reply(StatusCode::FORBIDDEN, error(UNCONFIRMED_EMAIL)));
     }
     let raw_email = raw_email.as_str().filter(|e| e.is_ascii())?;
     let email = raw_email.to_ascii_lowercase();
@@ -2138,6 +2145,7 @@ mod tests {
                 let verify = |_: &str| {
                     let mut claims = serde_json::Map::new();
                     claims.insert("email".into(), "anna@example.org".into());
+                    claims.insert("email_verified".into(), true.into());
                     crate::google::Verdict::Valid(claims)
                 };
                 let body = serde_json::json!({ "idToken": "one" });
