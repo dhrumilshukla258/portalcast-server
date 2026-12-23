@@ -62,6 +62,34 @@ fn free_port() -> u16 {
         .expect("a free port")
 }
 
+/// A free port and the data folder that goes with it, in memory where there is such a place: every server makes a
+/// database of its own. The folder reserves the port: another run on this machine that looks for one at the same
+/// moment finds it taken. One that a broken-off run left is taken over after an hour.
+fn own_place() -> (u16, std::path::PathBuf) {
+    let memory = std::path::Path::new("/dev/shm");
+    let folder = if memory.is_dir() {
+        memory.to_path_buf()
+    } else {
+        std::env::temp_dir()
+    };
+    loop {
+        let port = free_port();
+        let data = folder.join(format!("pc-front-data-{port}"));
+        let age = std::fs::metadata(&data).and_then(|about| about.modified());
+        if age.is_ok_and(|at| {
+            at.elapsed()
+                .is_ok_and(|age| age > Duration::from_secs(3600))
+        }) {
+            let _ = std::fs::remove_dir_all(&data);
+        }
+        match std::fs::create_dir(&data) {
+            Ok(()) => return (port, data),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => panic!("test data folder: {error}"),
+        }
+    }
+}
+
 fn start() -> Front {
     start_with(&[])
 }
@@ -72,17 +100,8 @@ fn start_with(env: &[(&str, &str)]) -> Front {
 
 /// `prepare` is given the data folder before the start, and says where the log goes.
 fn start_prepared(env: &[(&str, &str)], prepare: impl FnOnce(&std::path::Path) -> Stdio) -> Front {
-    let port = free_port();
+    let (port, data) = own_place();
     let entry = concat!(env!("CARGO_MANIFEST_DIR"), "/rust/tests/fake-node.mjs");
-    // In memory where there is such a place: every server makes a database of its own.
-    let memory = std::path::Path::new("/dev/shm");
-    let folder = if memory.is_dir() {
-        memory.to_path_buf()
-    } else {
-        std::env::temp_dir()
-    };
-    let data = folder.join(format!("pc-front-data-{port}"));
-    std::fs::create_dir_all(&data).expect("test data folder");
     let log = prepare(&data);
     let child = Command::new(env!("CARGO_BIN_EXE_portalcast"))
         .env("PORT", port.to_string())
