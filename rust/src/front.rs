@@ -666,6 +666,7 @@ async fn serve() -> ExitCode {
         }
         () = answers => ExitCode::FAILURE,
         () = shutdown_signal() => ExitCode::SUCCESS,
+        () = crate::launch::stop_asked() => ExitCode::SUCCESS,
     };
     let last = security.clone();
     let last = move || last.flush();

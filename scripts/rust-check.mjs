@@ -81,16 +81,18 @@ async function compile(args) {
 await step("layout", async () => ({ ok: await cargo(["fmt", "--all", "--check"]) }));
 
 let compiles = false;
-// Without tests first: they switch on what only they may use (the feature `testing`), and the program must do without.
-await step("lints of the program alone", async () => {
-  const { ok, errors, lints } = await compile(["clippy", "--locked", "--keep-going"]);
-  compiles = errors === 0 && (ok || lints > 0);
-  return verdict(ok, errors, lints);
-});
-if (compiles) await step("lints with the tests", async () => {
+await step("lints with the tests", async () => {
   // Without `-D warnings`: a warning must not look like an error of the compiler. It fails the check all the same.
   const { ok, errors, lints } = await compile(["clippy", "--locked", "--workspace", "--tests", "--keep-going"]);
   compiles = errors === 0 && (ok || lints > 0);
+  return verdict(ok, errors, lints);
+});
+
+// The tests switch on what only they may use (the feature `testing`), and the program must do without: it is checked
+// alone, too, while the tests run (they need no compiler any more).
+let alone;
+const checkAlone = () => step("lints of the program alone", async () => {
+  const { ok, errors, lints } = await compile(["clippy", "--locked", "--keep-going"]);
   return verdict(ok, errors, lints);
 });
 
@@ -101,12 +103,14 @@ function verdict(ok, errors, lints) {
 
 if (compiles) await step("tests", tests);
 else results.push("LEFT OUT tests: the code does not compile, no test was built or run");
+await alone;
 
 console.log(`\n${results.join("\n")}`);
 
 async function tests() {
   const { ok: built, programs } = await compile(["test", "--locked", "--workspace", "--no-run"]);
   if (!built) return { ok: false, note: "the tests do not compile" };
+  alone = checkAlone();
 
   let areas;
   try {
