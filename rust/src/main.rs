@@ -55,6 +55,7 @@ mod imdb_match;
 mod jellyfin;
 mod jellyfin_sync;
 mod jobs;
+mod launch;
 mod library_names;
 mod library_nfo;
 mod library_probe;
@@ -145,6 +146,10 @@ fn main() -> std::process::ExitCode {
     // Node's way back from the IMDb index build is RUST_LEAVE=imdb; the program is started by the weekly job.
     if std::env::args().nth(1).as_deref() == Some("imdb-build") {
         return imdb_build::run();
+    }
+    // What an installed package starts it with (launch.rs); without its options nothing.
+    if let Some(code) = launch::take() {
+        return code;
     }
     // Without Node: what only the .env file says is this program's too, before anything reads it.
     if let Some(code) = env_file::take() {

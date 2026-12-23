@@ -1,5 +1,5 @@
 //! The server's local time, as Node's `Date` has it (jobs.ts nextDueFor uses `setHours` and `setDate`):
-//! the zone comes from `TZ` and the system's zone files, no crate.
+//! the zone comes from `TZ` and the system's zone files (on Windows from its registry), no crate.
 //!
 //! **Where the zone comes from**, as Node's ICU does:
 //! - `TZ` set: a zone name (`Europe/London`, a leading `:` is dropped), read from the first of the system's
@@ -7,11 +7,11 @@
 //!   `/usr/lib/zoneinfo`, `/var/db/timezone/zoneinfo` (macOS), `/etc/zoneinfo`). `UTC`, an empty `TZ` and a
 //!   name no folder has (a wrong one) are UTC, as in Node.
 //! - `TZ` as a rule (`IST-5:30`, `EST5EDT,M3.2.0,M11.1.0`) that no folder has as a file: not known.
-//! - `TZ` not set: the file `/etc/localtime`, else UTC.
+//! - `TZ` not set: the file `/etc/localtime`, else UTC. On Windows the PC's own zone (local_time/windows.rs).
 //! - **Not known** (an `Err`, and Rust then runs no job, Node keeps them all): no zone folder at all for a
-//!   zone that is not UTC (a container without `tzdata`, where Node's own ICU still knows the zone), and
-//!   Windows, which has no zone files. Windows needs the folder of an IANA zone database (for example
-//!   from the `tzdata` of any Linux, or the `tzdata` Python package) in `ZONEINFO`, and `TZ` set.
+//!   zone that is not UTC: a container without `tzdata`, where Node's own ICU still knows the zone, and
+//!   Windows with `TZ` set, which needs the folder of an IANA zone database in `ZONEINFO` (for example
+//!   from the `tzdata` of any Linux, or the `tzdata` Python package).
 //!
 //! A zone file is TZif (version 1 to 4): its transitions, then the POSIX rule in its footer for the
 //! years after the last one (modern files hold only a few transitions and rely on it).
@@ -22,6 +22,9 @@
 //! the *local time of day of that first answer*: after a skipped hour the next day is 03:00, as in Node.
 
 use std::path::{Path, PathBuf};
+
+#[cfg(any(windows, test))]
+mod windows;
 
 const DAY_S: i64 = 86_400;
 
@@ -258,10 +261,15 @@ impl Posix {
     }
 
     fn offset_at(&self, utc: i64) -> i64 {
+        let year = civil_from_days((utc + self.offset).div_euclid(DAY_S)).0;
+        self.in_year(utc, year)
+    }
+
+    /// The same by the changes of this year.
+    fn in_year(&self, utc: i64, year: i64) -> i64 {
         let Some(summer) = &self.summer else {
             return self.offset;
         };
-        let year = civil_from_days((utc + self.offset).div_euclid(DAY_S)).0;
         let start = Self::local_seconds(&summer.start, year) - self.offset;
         let end = Self::local_seconds(&summer.end, year) - summer.offset;
         let is_summer = if start < end {
@@ -418,8 +426,16 @@ impl Zone {
 
     /// Where Node's zone comes from (see the top). Err: Rust cannot tell what Node's time is.
     pub fn system() -> Result<Zone, String> {
-        let tz = std::env::var("TZ").ok();
-        Zone::from_environment(tz.as_deref(), &zone_folders(), Path::new("/etc/localtime"))
+        Zone::of(std::env::var("TZ").ok().as_deref(), &zone_folders())
+    }
+
+    /// The same with another `TZ` than this program's, and other folders.
+    pub fn of(tz: Option<&str>, folders: &[PathBuf]) -> Result<Zone, String> {
+        #[cfg(windows)]
+        if tz.is_none() {
+            return windows::of_this_pc();
+        }
+        Zone::from_environment(tz, folders, Path::new("/etc/localtime"))
     }
 
     pub fn from_environment(
@@ -429,7 +445,7 @@ impl Zone {
     ) -> Result<Zone, String> {
         let Some(tz) = tz else {
             if cfg!(windows) {
-                return Err("Windows has no zone files: set TZ and ZONEINFO".into());
+                return Err("Windows has no such file".into());
             }
             return Ok(std::fs::read(localtime)
                 .ok()
