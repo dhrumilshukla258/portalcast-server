@@ -11,8 +11,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-/// Between two tries (short in tests).
+/// Before the second try (short in tests); twice as long before each further one, up to `LONGEST`: a message that Node
+/// refuses for good is not said every second till the next start.
 const RETRY: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 1000 });
+const LONGEST: Duration = RETRY.saturating_mul(60);
 
 /// A path and its message.
 type Said = (&'static str, String);
@@ -96,8 +98,18 @@ impl NodeNews {
         crate::log(json!({ "event": "node_not_told", "path": path, "error": error }));
         let news = self.clone();
         tokio::spawn(async move {
+            let mut pause = RETRY;
+            let mut last = 0;
             loop {
-                tokio::time::sleep(RETRY).await;
+                tokio::time::sleep(pause).await;
+                // Something new to say: soon again.
+                let changes = news.waiting().changes;
+                pause = if changes == last {
+                    (pause * 2).min(LONGEST)
+                } else {
+                    RETRY
+                };
+                last = changes;
                 let notes: Vec<(Said, Value, Duration, u64)> = {
                     let mut waiting = news.waiting();
                     waiting.is_retrying = !waiting.notes.is_empty();
@@ -165,6 +177,15 @@ mod tests {
         assert_eq!(heard.lock().unwrap().len(), 6);
         assert!(news.tell("/a", json!({}), LIMIT).await);
         assert_eq!(heard.lock().unwrap().len(), 7);
+    }
+
+    #[tokio::test]
+    async fn what_is_never_heard_is_said_less_and_less() {
+        let (news, heard) = node(usize::MAX);
+        assert!(!news.tell("/a", json!({}), LIMIT).await);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let count = heard.lock().unwrap().len();
+        assert!((2..=8).contains(&count), "{count}");
     }
 
     #[tokio::test]
