@@ -32,9 +32,10 @@ Checks run on kiln only, never on a dev machine (shared baseline v1.1): commit, 
 `kiln submit portalcast-server rust-linux --test`. The release build is its own platform, `rust-release`.
 `scripts/rust-check.mjs` does the whole round:
 
-1. Layout (`cargo fmt --all --check`), then lints (Clippy; a warning fails the check): the program alone, as it ships, then
-   everything with its tests (they switch on test-only functions of the crates). Code that does not compile ends the round
-   here, so its errors appear once and no test is built. A lint alone does not end it.
+1. Layout (`cargo fmt --all --check`), then lints of everything with its tests (Clippy; a warning fails the check). Code that
+   does not compile ends the round here, so its errors appear once and no test is built. A lint alone does not end it. The
+   program alone, as it ships, is checked while the tests run: these switch on test-only functions of the crates, which it
+   must do without.
 2. The tests are built, and those run that reach code or case files changed since they last passed. What an area's tests
    reach is read from the sources, item by item (`scripts/rust-areas.mjs`), in all crates: a changed shared function means every
    area that uses it. The end-to-end tests (`rust/tests/front/*.rs`) run the program itself; which areas each file's requests go

@@ -1080,3 +1080,8 @@ proxy no longer gets there. A name that has no address here is refused, but for 
 never decides about a name. All dots at a name's end go before it is judged. When there is no room for another TLS handshake, those older than 2 s end
 first. `PORTALCAST_TLS=rust` without both files, or one file without the other where there is no Node, ends the start.
 Tests in `outbound_way_tests.rs`, `tls_listener_tests.rs`, `rust/tests/front/https.rs`; not run yet when this was written.
+
+2026-12-22: Checks: the program alone is linted beside the tests, no longer before everything. Measured on a busy worker before it (kiln
+2679, one changed line in `accounts`): 92 s, of them 14 s for that pass, 22 s lints with tests, 39 s building the tests, 21 of
+1,123 tests run; without the split and on a worker that did not know it (2667) the same change took 157 s. The selection
+found the same 7 failures as a full run on a fault made on purpose (2537 against 2568).
