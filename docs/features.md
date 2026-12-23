@@ -54,8 +54,12 @@ Every variable below except the server-start ones (`PORT`, `TLS_*`, `SQLITE_DB_P
 | `PUBLIC_BASE_URL` | — | Hard override for all generated URLs (e.g. `https://iptv.example.com`). If unset, URLs are derived per-request from `X-Forwarded-*` headers or the request host |
 | `STREAM_IDLE_TIMEOUT_MS` | `60000` | How long a stream session can go quiet (no request) before the admin "active streams" view drops it — see [[skill-stream-tokens]] |
 | `GOOGLE_CLIENT_ID` | — | Google OAuth client ID — enables Google sign-in for users and TV pairing |
-| `TLS_CERT_PATH` | — | TLS certificate path (enables HTTPS on the server) |
-| `TLS_KEY_PATH` | — | TLS key path |
+| `TLS_CERT_PATH` | — | TLS certificate path, PEM with the whole chain (with `TLS_KEY_PATH`: HTTPS on the server's own port) |
+| `TLS_KEY_PATH` | — | TLS key path, PEM without a password |
+| `PORTALCAST_TLS` | — | `rust`: the Rust server answers over HTTPS and Node stays behind it. A renewed certificate is then taken within a minute, without a restart; a file that cannot be used ends the start. Unset: Node serves HTTPS alone. Without Node (`PORTALCAST_ALONE=1`) always as `rust` |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` | — | Outbound proxy for http and https addresses, `http://user:password@host:port` or `https://...`. Jellyfin, M3U playlists and the provider's images go through it only with `NODE_USE_ENV_PROXY=1`; mail never does |
+| `NO_PROXY` | — | What is reached without the proxy, separated by commas: `example.org`, `.example.org`, `*.example.org`, `host:8080`, `10.0.0.0/8`, `*` |
+| `NODE_EXTRA_CA_CERTS` | — | A PEM file with certificates to trust besides the usual ones |
 
 ### Content
 

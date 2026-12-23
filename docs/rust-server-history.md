@@ -1055,3 +1055,16 @@ again inside the transaction that changes them in Node, as in Rust. Old security
 sign-in gate does not wait for them. Recorded anew: `auth-refresh.json` (47, and 4 successors to the byte), `guide.json` (146), `guide-download.json` (31). Node tests:
 `refresh-tokens`, `epg-empty`, `preferences-both-write`; both programs at once: `rust/tests/both/refresh.test.mjs`. Checked: types and rustfmt. The tests were not run and the Rust side was not compiled
 yet when this was written.
+
+2026-12-22: HTTPS on the public port, the outbound proxy and own certificates in Rust. `tls_listener.rs` answers over TLS 1.2 and 1.3 (HTTP/1.1)
+with the files of `TLS_CERT_PATH` and `TLS_KEY_PATH`, takes a renewed pair within a minute and never half of one, gives a handshake 10 s, and keeps
+at most 32 unfinished ones of an address (IPv6: of a /64) and 256 in all: one more ends the oldest of whoever has the most. Used with
+`PORTALCAST_TLS=rust` or without Node; otherwise Node serves such an install alone, as before. Unlike Node, a certificate that cannot be used
+ends the start (Node went on over plain HTTP), and plain HTTP on the port gets a 400. Without Node, `outbound_way.rs` follows `HTTP_PROXY`,
+`HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` as Node's two clients do: axios (TMDB, subtitles, sports, Stalker and Xtream, streams) always, fetch
+(Jellyfin, playlists, the provider's images) with `NODE_USE_ENV_PROXY=1` only, mail never. Where a request may lead is checked before the
+proxy is asked, too: by the addresses a name has here, or by the name alone when it has none. Unlike Node, a user name and password with
+`%40` in it are decoded for axios's requests as well, a refusal of the proxy is an error of its own and not the site's answer, and a proxy address that is
+not http or https ends the start. `NODE_EXTRA_CA_CERTS` adds to the system's certificates; `NODE_TLS_REJECT_UNAUTHORIZED=0` is not followed, and a
+line says so. With Node behind, an install with a proxy or own certificates stays Node's as before. Tests: `tls_listener_tests.rs`,
+`outbound_way_tests.rs`, `rust/tests/front/https.rs`, with certificates made for each run. Not compiled or run yet when this was written.

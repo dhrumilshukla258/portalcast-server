@@ -233,6 +233,8 @@ fn broken(failed: Failed) -> Broken {
         },
         Failed::Address(_) => Broken::new("ERR_INVALID_URL", false, false),
         Failed::Tls(_) => Broken::new("ERR_TLS", true, false),
+        // The provider was not reached.
+        Failed::Proxy(_) => Broken::new("ERR_PROXY", true, true),
         Failed::Http => Broken::new("HPE_INVALID_CONSTANT", true, false),
         Failed::Closed => Broken::new("ECONNRESET", true, true),
     }

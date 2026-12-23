@@ -14,6 +14,16 @@ use regex::Regex;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
+use std::sync::LazyLock;
+
+const ALONE: &str = "PORTALCAST_ALONE";
+
+/// Whether this server runs without Node (rust/src/alone.rs).
+pub fn is_alone() -> bool {
+    static IS_ALONE: LazyLock<bool> =
+        LazyLock::new(|| std::env::var(ALONE).is_ok_and(|value| value == "1"));
+    *IS_ALONE
+}
 
 /// What the clock both programs go by depends on.
 pub const ZONE: [&str; 1] = ["TZ"];
@@ -84,7 +94,6 @@ fn again(
     text: &str,
     environment: impl Fn(&str) -> Option<OsString>,
 ) -> Option<Command> {
-    const ALONE: &str = "PORTALCAST_ALONE";
     let missing = missing(text, |name| environment(name).is_some());
     let is_alone = match environment(ALONE) {
         Some(value) => value == "1",

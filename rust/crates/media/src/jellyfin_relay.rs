@@ -347,7 +347,7 @@ pub struct Jellyfin {
 
 impl Jellyfin {
     pub fn new(resolver: Arc<Resolver>) -> Self {
-        let upstream = Upstream::new(resolver, LIMITS);
+        let upstream = Upstream::fetching(resolver, LIMITS);
         Self::with(upstream, crate::upstream::environment_is_direct())
     }
 

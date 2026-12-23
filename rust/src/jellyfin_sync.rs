@@ -126,7 +126,7 @@ impl Online {
             return Err("proxy");
         }
         Ok(Some(Online {
-            upstream: Upstream::new(resolver, LIMITS),
+            upstream: Upstream::fetching(resolver, LIMITS),
             facts,
             address,
         }))

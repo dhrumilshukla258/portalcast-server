@@ -15,8 +15,9 @@
 //! Node answers it exactly as before. Node reports its own security events back over the
 //! control socket (control.rs).
 //!
-//! With `TLS_CERT_PATH` and `TLS_KEY_PATH` set, Node still serves HTTPS on the public port
-//! itself and this binary only starts it, until TLS moves to Rust.
+//! With `TLS_CERT_PATH` and `TLS_KEY_PATH` set, this program answers over HTTPS (tls_listener.rs) when
+//! `PORTALCAST_TLS=rust` says so, and always without Node. Otherwise Node serves HTTPS on the public port
+//! itself and this binary only starts it.
 
 use crate::access_log::{AccessLog, logged_query};
 use crate::admin_desk::{Desk, FiguresHere};
@@ -30,6 +31,7 @@ use crate::route_gate::{Accounts, Decision};
 use crate::secret::Secret;
 use crate::security::{Gate, Security};
 use crate::settings::Settings;
+use crate::tls_listener::{self, Tls};
 use crate::web_app::{Asked, WebApp};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
@@ -43,6 +45,7 @@ use std::path::PathBuf;
 use std::process::{ExitCode, Stdio};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::process::{Child, Command};
 use tokio::sync::Notify;
@@ -205,8 +208,26 @@ async fn serve() -> ExitCode {
     {
         return fail("alone", &why);
     }
-    if env("TLS_CERT_PATH").is_some() && env("TLS_KEY_PATH").is_some() {
+    let (certificate, key) = (env(tls_listener::CERTIFICATE), env(tls_listener::KEY));
+    let is_half = certificate.is_some() != key.is_some();
+    let files = certificate.zip(key);
+    if crate::alone::is_rust("PORTALCAST_TLS") {
+        if is_half {
+            log(serde_json::json!({
+                "event": "https_not_used", "why": "TLS_CERT_PATH and TLS_KEY_PATH belong together, and only one is set",
+            }));
+        }
+    } else if files.is_some() {
         return node_alone().await;
+    }
+    let tls =
+        match files.map(|(certificate, key)| Tls::at_start(certificate.as_ref(), key.as_ref())) {
+            None => None,
+            Some(Ok(tls)) => Some(tls),
+            Some(Err(why)) => return fail("tls", &why),
+        };
+    if tls.is_some() {
+        tls_listener::serves_https();
     }
     let token = match new_token() {
         Ok(token) => token,
@@ -216,10 +237,14 @@ async fn serve() -> ExitCode {
         Ok(value) => value,
         Err(error) => return fail("token", &error.to_string()),
     };
-    let sockets = match sockets().await {
+    let mut sockets = match sockets().await {
         Ok(sockets) => sockets,
         Err(error) => return fail("sockets", &error),
     };
+    if tls.is_some() {
+        // Node's own answers and addresses say https then (src/infra/frontDoor.ts).
+        sockets.env.push(("PORTALCAST_FRONT_TLS", "1".into()));
+    }
     // The gate starts with environment and default settings; the saved ones are read once Node
     // has the database ready. Events Node reports meanwhile wait in memory.
     let security = Arc::new(Security::new(Settings::defaults()));
@@ -485,7 +510,10 @@ async fn serve() -> ExitCode {
             return fail("listen", &error.to_string());
         }
     };
-    log(serde_json::json!({ "event": "front_listening", "port": port }));
+    log(serde_json::json!({ "event": "front_listening", "port": port, "https": tls.is_some() }));
+    if let Some(tls) = &tls {
+        tokio::spawn(tls.clone().watch());
+    }
 
     let counts = Arc::new(crate::left_to_node::Counts::default());
     count_hourly(counts.clone());
@@ -652,7 +680,7 @@ async fn serve() -> ExitCode {
     );
     let answers = async {
         wait_for_facts(&state).await;
-        accept_loop(listener, state.clone()).await;
+        accept_loop(listener, tls, state.clone()).await;
     };
     let code = tokio::select! {
         status = ended(&mut child) => {
@@ -1476,7 +1504,8 @@ fn count_hourly(counts: Arc<crate::left_to_node::Counts>) {
     });
 }
 
-/// HTTPS installs: Node keeps the public port and serves TLS itself, as before the front door.
+/// HTTPS installs without `PORTALCAST_TLS=rust`: Node keeps the public port and serves TLS itself, as before the
+/// front door.
 async fn node_alone() -> ExitCode {
     log(
         serde_json::json!({ "event": "front_skipped", "reason": "TLS_CERT_PATH is set: Node serves HTTPS itself" }),
@@ -1510,7 +1539,7 @@ fn new_token() -> Result<String, String> {
     Ok(raw.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-async fn accept_loop(listener: TcpListener, state: Arc<State>) {
+async fn accept_loop(listener: TcpListener, tls: Option<Arc<Tls>>, state: Arc<State>) {
     loop {
         let (stream, address) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -1522,22 +1551,37 @@ async fn accept_loop(listener: TcpListener, state: Arc<State>) {
         };
         let _ = stream.set_nodelay(true);
         let peer = address.ip().to_canonical();
-        let state = state.clone();
+        let (state, tls) = (state.clone(), tls.clone());
         tokio::spawn(async move {
-            let service = service_fn(move |request| {
-                let state = state.clone();
-                async move { Ok::<_, std::convert::Infallible>(forward(request, &state, peer).await) }
-            });
-            let _ = hyper::server::conn::http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(HEADER_TIMEOUT)
-                .max_buf_size(MAX_HEADER_BYTES)
-                .keep_alive(true)
-                .serve_connection(TokioIo::new(stream), service)
-                .with_upgrades()
-                .await;
+            match tls {
+                None => answer_on(stream, state, peer).await,
+                Some(tls) => {
+                    if let Some(stream) = tls.accept(stream, peer).await {
+                        answer_on(stream, state, peer).await;
+                    }
+                }
+            }
         });
     }
+}
+
+/// Answers the requests of one connection until it ends.
+async fn answer_on<T>(stream: T, state: Arc<State>, peer: IpAddr)
+where
+    T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let service = service_fn(move |request| {
+        let state = state.clone();
+        async move { Ok::<_, std::convert::Infallible>(forward(request, &state, peer).await) }
+    });
+    let _ = hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEADER_TIMEOUT)
+        .max_buf_size(MAX_HEADER_BYTES)
+        .keep_alive(true)
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades()
+        .await;
 }
 
 async fn shutdown_signal() {
