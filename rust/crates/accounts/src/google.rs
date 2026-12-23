@@ -232,7 +232,7 @@ impl GoogleKeys {
         let is_due = |asked: u64| (now >= asked.saturating_add(RENEW_AFTER_MS)).then_some(now);
         // One of those who come at the same moment; what fails leaves the keys that are held.
         let order = Ordering::SeqCst;
-        self.asked_ms.fetch_update(order, order, is_due).ok()?;
+        self.asked_ms.try_update(order, order, is_due).ok()?;
         match fetch().await {
             Ok((keys, hold_ms)) => {
                 let keys = self.hold(keys, now + hold_ms);
