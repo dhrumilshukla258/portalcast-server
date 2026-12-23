@@ -778,7 +778,9 @@ async fn what_changed_meanwhile_stays_changed() {
         let known = known_of(&world.ctx(), "10").await.unwrap();
         assert_eq!(known.films.map(|ids| ids.len()), Some(2));
         let genre = genres(&world.conn(), "movie", None).unwrap().remove(0);
-        new_films(&world.ctx(), 0, false, &genre).await.unwrap();
+        new_films(&world.ctx(), 0, false, &genre, &Patience::default())
+            .await
+            .unwrap();
         let want = (!is_forgotten).then(|| vec![5, 2]);
         assert_eq!(world.ids(Kind::Films, "10"), want);
     }
