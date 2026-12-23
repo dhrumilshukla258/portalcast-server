@@ -41,11 +41,16 @@ impl Drop for Front {
     }
 }
 
-/// Whether a server listens there. While nobody does, Linux can give the waiting connection the very
-/// port it asks for: it is then connected to itself.
+/// The ports the servers of these tests get.
+const PORTS: std::ops::Range<u16> = 20_000..32_000;
+
+/// Whether a server listens there. While nobody does, Linux can connect the waiting one to itself, or to another test
+/// that waits for its own server: it gives a connection any free port, also the one somebody asks for. Such a
+/// connection begins at one of `PORTS` and says nothing; the next try has another.
 fn is_up(port: u16) -> bool {
     TcpStream::connect(("127.0.0.1", port))
-        .is_ok_and(|stream| stream.local_addr().ok() != stream.peer_addr().ok())
+        .and_then(|stream| stream.local_addr())
+        .is_ok_and(|from| !PORTS.contains(&from.port()))
 }
 
 /// A free port, another for each server of this run.
@@ -54,7 +59,8 @@ fn free_port() -> u16 {
     (0..10_000)
         .map(|_| {
             let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            u16::try_from(20_000 + (std::process::id() % 1000 * 64 + n) % 12_000).unwrap()
+            let place = (std::process::id() % 1000 * 64 + n) % u32::from(PORTS.end - PORTS.start);
+            PORTS.start + u16::try_from(place).unwrap()
         })
         .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
         .expect("a free port")
