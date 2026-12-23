@@ -1119,3 +1119,15 @@ this was written.
 
 2026-12-22: `rust/crates/play` (`title_open`, `play_link`, `downloads` with its tests: 3,783 lines, 23 tests) and `rust/crates/upkeep` (`catalog_keeper`, `catalog_triggers`, `cleanup`, `storage_steps`, `poster_prefill`: 3,671 lines, 34 tests) moved with `git mv`, behaviour unchanged. The program went from 37,285 to 29,864 lines. Changed in the files: `crate::front::log` is `crate::log::log`, `crate::auth::{Outcome, reply}` is `crate::outcome::{...}`, `channel_list::viewer_label` in a test is `outcome::viewer_label`, cases and schema paths. `launch` stays (it prints `front::VERSION`, the program's own version) and `control` stays (it holds `TitleSide`, `Jobs`, `FiguresHere`). `scripts/test-counts.json`: portalcast 168 became 111 with play 23 and upkeep 34. Checked: rustfmt. Not compiled yet.
 2026-12-22: Step 10, `admin`: admin, admin_content, admin_titles, admin_settings, admin_profiles (+tests), admin_libraries, admin_users (+tests), admin_overview, admin_security, profile_secrets, custom_art, portal_figures, portal_health, multipart, title_words, failure_rows, channel_logos and stream_failures (16,780 lines, 121 tests) went to `rust/crates/admin`. It uses every other crate, and `upkeep` for `jobs`, `poster_prefill` and `catalog_keeper` (admin_settings holds the Jobs, failure_rows the catalog Keeper). admin_desk, title_side, start_up, control and alone stay in the program and name the modules through `portalcast_admin` in main.rs. Borders: the type `Call` (a question to Node) moved from admin_desk to admin_settings (admin_desk re-exports it); `play_link::values` is `base::query::values`; the unused `front::log` is `base::log`. Every non-test `pub(crate)` became `pub`. Test counts: admin 121, portalcast 168 -> 47, sum unchanged. Main.rs drops the imports only the moved modules used (channel_order, client_ip, guide_choice, setting_list, sniff_image, md5, local_art, jellyfin_relay, enrich_fixups, match_fix, match_rules; crypto is test-only now). Not compiled yet when this was written (and the tree lacks the `upkeep` crate, which the wt-library branch adds).
+
+## The split server, measured (2026-12-22)
+
+The program went from about 116,000 lines to 11,793; fifteen crates beside it, the largest `titles` with 23,525 lines. The names of all
+1,175 tests of before are still there (compared from the sources), with 11 new ones of the guide choice. Measured on kiln, each with one
+changed number and what was built before still there: `accounts` 48.4 s and 326 MB written (job 2840; before the split 92.1 s and 456 MB,
+job 2679), `titles` 44.6 s and 428 MB (job 2842). The two programs of the main crate: 12 and 7 s after a move of code (job 2826), 34 and
+46 s before (job 2782). What is left of the time: the end-to-end tests that a change of a lower crate reaches (10.5 s for the slowest),
+the lints twice, linking.
+
+The full run once counted a test as not run that had passed (job 2844): the launcher's test passes on a child's last line without its
+end, and the result was written behind it in the same line. `rust-check.mjs` now finds a result anywhere in a line, but only of a test it chose.
