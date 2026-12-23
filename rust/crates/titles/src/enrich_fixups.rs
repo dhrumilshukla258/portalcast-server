@@ -34,6 +34,7 @@ use crate::enrich_run::{
     set_config,
 };
 use crate::enrich_sources::Web;
+use crate::heavy_turn;
 use crate::js_json::{JsObject, restringify};
 use crate::kind::Kind;
 use crate::list_store;
@@ -351,15 +352,19 @@ fn group_of(rules: &Rules, merges: &Merges, row: &Row, tmdb_id: Option<i64>) -> 
     group_key(rules, merges.resolved(), &input)
 }
 
-/// `regroup`, then which copy of each title is shown. `also`: a JavaScript pattern, in any case.
+/// `regroup`, in its turn (heavy_turn.rs), then which copy of each title is shown. `also`: a JavaScript pattern, in
+/// any case.
 async fn regroup_all<W: Web>(x: &Run<'_, W>, also: Option<&str>) -> Result<usize, Trouble> {
     // Too many words for one pattern: every title is looked at again.
     let also = also.map(|js| try_compile(js, true).unwrap_or_else(|_| compile("", false)));
+    // All titles that change are in memory at once: after new rules that may be every one.
+    let turn = heavy_turn::take("regroup").await;
     let changed = patiently(x, || {
         let now = x.web.now_ms();
         x.with_db(|c| regroup(c, x.rules, also.as_ref(), now))
     })
     .await?;
+    drop(turn);
     show_the_best(x).await?;
     crate::log(json!({ "event": "titles_regrouped", "changed": changed }));
     Ok(changed)
@@ -1753,6 +1758,20 @@ pub(crate) mod tests {
         let before = dump(&db);
         assert_eq!(regroup_all(&x, None).await.unwrap(), 0);
         assert_eq!(dump(&db), before);
+    }
+
+    #[tokio::test]
+    async fn all_titles_are_regrouped_in_their_turn() {
+        let rules = Rules::new(None);
+        let db = database(&json!({ "content_meta": wanting(2) }));
+        let web = Stand::new(NOW, &[], Some(away()));
+        let x = run(&web, &db, &rules);
+        let before = dump(&db);
+        let has_begun = || dump(&db) != before;
+        // The database is free for whoever reads it.
+        let viewer = async { assert!(db.try_lock().is_ok()) };
+        let regrouped = heavy_turn::waits_its_turn(regroup_all(&x, None), has_begun, viewer);
+        assert!(regrouped.await.unwrap() > 0);
     }
 
     #[tokio::test]

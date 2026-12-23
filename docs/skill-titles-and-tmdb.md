@@ -18,6 +18,10 @@ Related: [[skill-discover]] (where groups and badges are shown), [[skill-databas
 - `src/content/tmdbEpisodes.ts` — episode stills/descriptions per season.
 - `src/content/metaEnrichment.ts` — `resolveMeta()`, `groupKeyFor()`, `upsertContent()`, the one-time fix-up steps.
 
+With `PORTALCAST_TITLES=rust` all of this runs in the front door (`rust/src/title_side.rs`; the passes in `rust/crates/titles/src/enrich_run.rs`, the
+fix-ups in `enrich_fixups.rs`, matches by hand and by IMDb in `match_fix.rs`), by the same rules and with the same rows; Node then writes none of it. What
+needs much memory takes its turn (`rust/crates/base/src/heavy_turn.rs`): a category's titles, re-grouping all titles, the provider's dates.
+
 ## Cleaning a name
 
 `stripReleaseNoise(name)` removes, in order:

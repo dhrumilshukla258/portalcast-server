@@ -332,6 +332,16 @@ impl Summary {
 /// peopleGender.ts / people.ts titlesNeedingGender: titles (TMDB keys) with people whose gender was never
 /// asked, the ones with most such people first.
 fn titles_needing_gender(c: &Connection, limit: usize) -> rusqlite::Result<Vec<String>> {
+    // Most often there is nobody, and what follows reads every cast list, every ten minutes: 7.3 s for 1.2 million
+    // rows, where this takes 0.1 s (measured with SQLite in Node, on a PC).
+    let is_anybody: bool = c
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM people WHERE gender IS NULL AND tmdbPersonId IS NOT NULL)",
+        )?
+        .query_row([], |r| r.get(0))?;
+    if !is_anybody {
+        return Ok(Vec::new());
+    }
     c.prepare_cached(
         "SELECT tp.titleKey AS titleKey, COUNT(*) AS people FROM title_people tp JOIN people p ON p.id = tp.personId
          WHERE p.gender IS NULL AND p.tmdbPersonId IS NOT NULL AND (tp.titleKey LIKE 'movie:%' OR tp.titleKey LIKE 'series:%')
@@ -1301,6 +1311,17 @@ mod tests {
         let asked = web.asked();
         assert_eq!(asked.len(), 205);
         assert_eq!(asked[204].0, 204 * GAP_MS);
+    }
+
+    #[test]
+    fn with_every_gender_asked_no_cast_list_is_read() {
+        let db = TempDb::new(&titles_of_people(3));
+        let conn = db.open();
+        assert_eq!(titles_needing_gender(&conn, 9).unwrap().len(), 3);
+        // Without the lists only a question that leaves them alone has an answer.
+        conn.execute_batch("UPDATE people SET gender = 0; DROP TABLE title_people")
+            .unwrap();
+        assert!(titles_needing_gender(&conn, 9).unwrap().is_empty());
     }
 
     #[tokio::test]

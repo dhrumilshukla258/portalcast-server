@@ -848,9 +848,13 @@ fn pin_of(c: &Connection, id: &str) -> rusqlite::Result<Option<i64>> {
 }
 
 /// Takes away a kept answer that is not for the title's pin: "Fix match" keeps its own before it pins, and
-/// a pass may have written over it in between.
+/// a pass may have written over it in between. Without a pin the title was hidden meanwhile, and the answer is as
+/// right when it is back.
 fn forget_other(c: &Connection, title: &Title<'_>) -> rusqlite::Result<()> {
-    let pin = pin_of(c, title.id)?;
+    let pin = pin_of(c, title.id)?.filter(|id| *id != 0);
+    if pin.is_none() {
+        return Ok(());
+    }
     let id = title.id.split_once('_').map_or(title.id, |(_, id)| id);
     let key = kept_key(title.kind, id);
     let kept = list_store::read(c, &key)?.and_then(|held| read_kept(&held.json));
@@ -2672,6 +2676,44 @@ mod tests {
             let after = dump(&locked(&db));
             assert_eq!(after["content_meta"], before["content_meta"]);
             assert_eq!(after["kept"].len(), left, "{kept_id}");
+        }
+    }
+
+    /// The daily comparison hides titles while a pass runs.
+    #[test]
+    fn what_was_found_for_a_title_hidden_meanwhile_is_not_asked_for_again() {
+        let rules = Rules::new(None);
+        let answer = json!({
+            "poster": null, "overview": null, "rating": null, "imdbId": null, "cast": null, "director": null, "tmdbId": 5,
+            "genres": [], "originalLanguage": null, "countries": [], "keywordIds": [], "releaseYear": null, "details": null,
+        })
+        .to_string();
+        // Hidden with another match of the admin's, the answer is not the title's.
+        for (pin, left) in [(None, 1), (Some(77), 0)] {
+            let mut config =
+                vec![json!({ "key": "hidden_at:movie_5", "value": (NOW + 1).to_string() })];
+            if let Some(pin) = pin {
+                let work = json!({ "artLocked": null, "tmdbIdLocked": pin, "poster": null, "backdrop": null, "backdropHd": null, "logo": null });
+                config.push(json!({ "key": "kept_title:movie_5", "value": work.to_string() }));
+            }
+            let tables = json!({ "system_config": config, "kept": kept_row(&answer) });
+            let db = Mutex::new(one_film(tables));
+            let web = Stand::away(NOW);
+            let Some(Kept::Found(meta, _)) = read_kept(&answer) else {
+                panic!("not read");
+            };
+            let found = tmdb_meta::resolve(Some(&meta), "", &[], &[], None, None);
+            let title = Title {
+                id: "movie_5",
+                kind: Kind::Movie,
+                name: "Glass Orchard",
+                category: "1",
+                found: &found,
+            };
+            assert!(!run(&web, &db, &rules).store(&title, NOW).unwrap());
+            let after = dump(&locked(&db));
+            assert!(after["content_meta"].is_empty(), "{pin:?}: it stays hidden");
+            assert_eq!(after["kept"].len(), left, "{pin:?}");
         }
     }
 

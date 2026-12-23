@@ -1383,3 +1383,28 @@ written, requests left to Node are answered from the lists and a people index of
 
 Tests: `test/catalog-hold-default.test.ts`, `test/catalog-no-file.test.ts`, `the_owners_young_space_wins`, `the_online_lists_can_be_left_to_node` (how Node is started); the settings' recording changed by hand to the new defaults (`gen-admin-settings.ts` gives the
 same). Type-checked only, not run when this was written.
+
+## The hand-over of the titles, gone through once more (2026-12-23)
+
+2026-12-23: Every write and delete of `PORTALCAST_TITLES=rust` was read beside Node's, and measured on a database copy of 2026-12-04 (132,268
+titles, 12,447 without a match, 1.2 million rows of cast). No sequence was found in which Rust loses an admin's match, picture or merge, or hides what
+Node would keep. In that copy no title has a name, and no list or kept answer of TMDB a value, that Rust leaves alone as not read exactly. Changed:
+- A title hidden by the daily comparison while a pass was looking it up: the answer just kept was thrown away, and TMDB asked again when the title came
+  back. Node keeps it, and so does Rust now. An answer that is not for the admin's match goes, as before.
+- Re-grouping all titles and reading the provider's dates did not take their turn among the heavy work, as they do in Node. They do now. Re-grouping
+  reads row by row and holds only the titles that change (Node held 102 MB for all): 45 to 75 MB if every title changes, next to nothing on a
+  usual day. That is worked out from the sizes of the rows, not measured.
+- Whether anybody's gender was never asked was found by reading every cast list, every ten minutes: 7.3 s on that copy, where nobody is left. The people
+  are looked at first now: 0.1 s. (Node's SQLite on a Windows PC; not measured in Rust. Node's own job is as it was.)
+
+Left as it is: a match an admin chose whose id TMDB no longer has stays open and is asked for once a day; Node stores the title as not found. OMDb's daily
+limit counts for one pass, in both programs: a restart on the same day asks until OMDb refuses the key.
+
+The rehearsal (`rust/tests/both/titles.test.mjs`) had Admin's pages in Rust only, and nobody took back what was chosen in the other program. New: the three
+days with those pages in Node; a merge made on one side and undone on the other, both ways; a chosen match set free by the other side; a title with a
+chosen match and picture that comes back while TMDB is away, after which Node has nothing to ask; and a provider's short list, which hides nothing
+until it is said again a day later.
+
+Tests: `what_was_found_for_a_title_hidden_meanwhile_is_not_asked_for_again`, `all_titles_are_regrouped_in_their_turn`,
+`the_providers_dates_are_read_in_their_turn`, `with_every_gender_asked_no_cast_list_is_read`. Formatted, and the rehearsal's syntax checked, only; nothing was
+compiled or run when this was written.
