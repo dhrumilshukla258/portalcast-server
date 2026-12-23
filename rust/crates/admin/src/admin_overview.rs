@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn overview_equals_node() {
         let cases: Value =
-            serde_json::from_str(include_str!("../tests/cases/admin-figures.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/cases/admin-figures.json")).unwrap();
         let list = cases["overview"].as_array().unwrap();
         assert!(!list.is_empty());
         for case in list {
@@ -486,7 +486,7 @@ mod tests {
         let none = memory_of(None, 0);
         assert_eq!(none.in_use_mb, 0);
         let cases: Value =
-            serde_json::from_str(include_str!("../tests/cases/admin-figures.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/cases/admin-figures.json")).unwrap();
         let keys: Vec<&str> = cases["memoryKeys"]
             .as_array()
             .unwrap()

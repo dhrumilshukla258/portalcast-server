@@ -474,7 +474,7 @@ pub(crate) mod tests {
 
     fn database(rows: &[(&str, &str, Option<i64>, Value)]) -> Connection {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(include_str!("../schema/schema.sql"))
+        c.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         for (id, group, tmdb_id, lock) in rows {
             let lock = (!lock.is_null()).then(|| lock.to_string());

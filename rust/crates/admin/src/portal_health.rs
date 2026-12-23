@@ -226,7 +226,7 @@ mod tests {
     #[tokio::test]
     async fn looks_equal_node() {
         let cases: Value =
-            serde_json::from_str(include_str!("../tests/cases/admin-figures.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/cases/admin-figures.json")).unwrap();
         let script = &cases["health"];
         let h = Health::new(T0);
         let portal = Portal {

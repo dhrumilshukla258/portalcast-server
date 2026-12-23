@@ -93,7 +93,7 @@ impl Refused {
 
     /// What was not foreseen: the reason goes to the log only.
     pub fn broken(why: &str) -> Refused {
-        crate::front::log(serde_json::json!({ "event": "admin_route_failed", "error": why }));
+        crate::log(serde_json::json!({ "event": "admin_route_failed", "error": why }));
         Refused::new(500, "Internal Server Error")
     }
 }
@@ -324,7 +324,7 @@ mod tests {
     #[test]
     fn the_role_is_the_one_stored_now() {
         let mut c = Connection::open_in_memory().unwrap();
-        c.execute_batch(include_str!("../schema/schema.sql"))
+        c.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         c.execute_batch(
             "INSERT INTO users (id, email, role, isActive, createdAt, updatedAt) VALUES \

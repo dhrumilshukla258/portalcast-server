@@ -45,10 +45,10 @@ export type SecurityKind =
   | "ip_banned"
   | "ip_unbanned"
   | "setting_changed"        // an admin saved or reset a setting (never counts toward a ban)
-  | "account_changed"        // an admin made, changed or deleted an account (rust/src/admin_users.rs)
-  | "content_changed"        // an admin renamed, hid, moved or ordered titles or categories (rust/src/admin_content.rs)
-  | "stream_failure_changed" // an admin tested, showed or set aside a broken stream (rust/src/stream_failures.rs)
-  | "sessions_revoked";      // an admin signed somebody out everywhere (rust/src/admin_security.rs)
+  | "account_changed"        // an admin made, changed or deleted an account (rust/crates/admin/src/admin_users.rs)
+  | "content_changed"        // an admin renamed, hid, moved or ordered titles or categories (rust/crates/admin/src/admin_content.rs)
+  | "stream_failure_changed" // an admin tested, showed or set aside a broken stream (rust/crates/admin/src/stream_failures.rs)
+  | "sessions_revoked";      // an admin signed somebody out everywhere (rust/crates/admin/src/admin_security.rs)
 
 export interface SecurityEventInput {
   kind: SecurityKind;

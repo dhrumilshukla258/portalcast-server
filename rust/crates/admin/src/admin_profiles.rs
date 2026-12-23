@@ -21,8 +21,8 @@
 //! (`channels`, `genres`, `epg_cache`) are dropped by list_routes.rs.
 
 use crate::admin::{Admin, After, Refused, Said, must_be_admin, part};
-use crate::admin_desk::Call;
 use crate::admin_security::changed;
+use crate::admin_settings::Call;
 use crate::admin_settings::{Asked, Clock, Later, json_in, not_found, number_of};
 use crate::api::Stamps;
 use crate::catalog_page::json_str;
@@ -130,7 +130,7 @@ impl Ctx<'_> {
             let dropped = self.on_db(move |c| drop_lists(c, profile)).await;
             if dropped.is_err() {
                 // They were dropped before the edit too; what came in between goes with the day's work.
-                crate::front::log(json!({ "event": "profile_lists_not_dropped" }));
+                crate::log(json!({ "event": "profile_lists_not_dropped" }));
             }
         }
         past.taken = why.is_none().then(|| Done {
@@ -284,7 +284,7 @@ impl From<NoRange> for Refused {
                 LAST_RANGE + 1
             )),
             NoRange::Unreadable => {
-                crate::front::log(json!({ "event": "profile_ranges_unreadable" }));
+                crate::log(json!({ "event": "profile_ranges_unreadable" }));
                 let message =
                     "Which id range each profile has cannot be read. Nothing was changed.";
                 Refused::new(500, message)
@@ -324,7 +324,7 @@ pub fn slot_for(t: &Transaction<'_>, profile: i64, now: u64) -> Result<u64, NoRa
          ON CONFLICT (key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
         params![RANGES, ranges.to_json(), sequelize_date(now)],
     )?;
-    crate::front::log(json!({ "event": "profile_range", "profile": profile, "range": range }));
+    crate::log(json!({ "event": "profile_range", "profile": profile, "range": range }));
     Ok(range)
 }
 
@@ -1128,7 +1128,7 @@ impl Here {
         match said {
             Ok(_) => true,
             Err(why) => {
-                crate::front::log(json!({ "event": "profile_not_passed_on", "error": why }));
+                crate::log(json!({ "event": "profile_not_passed_on", "error": why }));
                 false
             }
         }
@@ -1141,7 +1141,7 @@ impl Here {
             active(&c).map(|row| row.map(|row| row.stamp(&key)))
         });
         let Ok(Ok(Some(hash))) = read.await else {
-            crate::front::log(json!({ "event": "config_change_not_told" }));
+            crate::log(json!({ "event": "config_change_not_told" }));
             return;
         };
         let message = json!({

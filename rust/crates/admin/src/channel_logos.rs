@@ -270,7 +270,7 @@ pub async fn find_new<W: Web>(x: &Run<'_, W>) -> Result<Found, Trouble> {
         let (json, now) = (kept.to_json(), x.web.now_ms());
         x.with_db(|c| list_store::write(c, KEPT, &json, now))?;
     }
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "channel_logos", "looked": done.looked, "found": done.found, "open": done.open
     }));
     Ok(done)
@@ -285,7 +285,7 @@ mod tests {
     #[tokio::test]
     async fn logos_are_found_and_shown_as_node_does() {
         let data: Value =
-            serde_json::from_str(include_str!("../tests/cases/admin-titles.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/cases/admin-titles.json")).unwrap();
         let data = &data["channels"];
         let (now, rules) = (data["now"].as_u64().unwrap(), Rules::new(None));
         let db = database(&data["tables"]);

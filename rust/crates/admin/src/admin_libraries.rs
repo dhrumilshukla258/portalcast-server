@@ -30,7 +30,7 @@ use crate::library_probe::{Failed, Probing};
 use crate::library_scan::{
     ByTmdb, Disks, Item, ScanCtx, fix_item, insert_row, remove_library, update_row,
 };
-use crate::play_link::values;
+use crate::query::values;
 use crate::settings::js_trim;
 use crate::time::{iso, parse_sequelize_date};
 use rusqlite::types::Value as Sql;
@@ -327,7 +327,7 @@ async fn on_folders<W: Web + 'static, T: Send + 'static>(
 // ── the routes ─────────────────────────────────────────────────────────────────
 
 /// `body`: the request's, read as JSON.
-pub(crate) async fn answer<W: Web + 'static>(
+pub async fn answer<W: Web + 'static>(
     asked: &Asked,
     body: &Json,
     who: &Admin,
@@ -749,7 +749,7 @@ fn fix_now<W: Web + 'static>(
         if why == Trouble::NoAnswer.to_string() {
             return Refused::new(503, why);
         }
-        crate::front::log(json!({ "event": "library_fix_failed", "item": id, "error": why }));
+        crate::log(json!({ "event": "library_fix_failed", "item": id, "error": why }));
         Refused::new(500, "Could not save the match")
     })
 }

@@ -3,7 +3,7 @@
 // database: failed and played streams over days (attempts in and out of the 24 h window, three real "gone" answers,
 // an outage that must hide nothing, live buckets, an override made by hand), then the list, Unhide, Dismiss, the
 // early answers of Test, and the nightly purge. Each step records its time, what was asked, the answer and the rows
-// of stream_failures, content_overrides and content_cache after it. rust/src/stream_failures.rs must do the same.
+// of stream_failures, content_overrides and content_cache after it. rust/crates/admin/src/stream_failures.rs must do the same.
 // `rust`: where Rust does better than Node on purpose, what it does instead, and why.
 // Nothing leaves this process: the network is shut before anything of src/ is loaded. Invented titles and hosts only
 // (*.invalid); there is no real provider, account or address.

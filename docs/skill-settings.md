@@ -1,6 +1,6 @@
 # Settings, secrets, data folder and background jobs
 
-Every server setting can be changed in **Admin › Settings**; environment variables act as the fallback. Rust reads the settings it needs with the same rules (`rust/crates/base/src/settings.rs`: same keys, variables and defaults; re-read when one is saved, and every 30 s) and saves them (`rust/src/admin_settings.rs`); without the front door or with `RUST_LEAVE=settings` Node does.
+Every server setting can be changed in **Admin › Settings**; environment variables act as the fallback. Rust reads the settings it needs with the same rules (`rust/crates/base/src/settings.rs`: same keys, variables and defaults; re-read when one is saved, and every 30 s) and saves them (`rust/crates/admin/src/admin_settings.rs`); without the front door or with `RUST_LEAVE=settings` Node does.
 
 Related: [[skill-admin-dashboard]], [[skill-auth-system]], [[skill-database]], [[skill-subtitles]]
 
@@ -38,7 +38,7 @@ Shown read-only in the page because they are needed before the server starts: th
 
 ## A secret and its address
 
-A stored secret goes only to the address it was entered for: the SMTP password to `smtpHost` and `smtpPort`, the Jellyfin key to `jellyfinUrl` (no other setting is an address a stored secret is sent to). When an admin saves or resets an address and scheme, host or port changes, the secret is emptied in the same transaction, and the answer has `notice` ("Enter the password again for the new address."), which the page shows. From http to https on the same host and port (or 80 to 443) it stays. `PUT /api/admin/settings/{key}` with `{ value, secret }` saves a new one with the address. Emptied means saved as empty, so the environment's does not take its place; that one counts again after a reset, only with the environment's own address. Code: `changeSetting` (`src/config/settings.ts`), `alter` (`rust/src/admin_settings.rs`), both with their own list `SENT_TO`.
+A stored secret goes only to the address it was entered for: the SMTP password to `smtpHost` and `smtpPort`, the Jellyfin key to `jellyfinUrl` (no other setting is an address a stored secret is sent to). When an admin saves or resets an address and scheme, host or port changes, the secret is emptied in the same transaction, and the answer has `notice` ("Enter the password again for the new address."), which the page shows. From http to https on the same host and port (or 80 to 443) it stays. `PUT /api/admin/settings/{key}` with `{ value, secret }` saves a new one with the address. Emptied means saved as empty, so the environment's does not take its place; that one counts again after a reset, only with the environment's own address. Code: `changeSetting` (`src/config/settings.ts`), `alter` (`rust/crates/admin/src/admin_settings.rs`), both with their own list `SENT_TO`.
 
 ## The server secret
 

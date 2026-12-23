@@ -133,7 +133,7 @@ function mayGo(from: Server | null, to: Server | null): boolean {
 const isUsed = (config: any, field: "password" | "mac"): boolean =>
   config.providerType === "m3u" ? false : config.providerType === "xtream" ? field === "password" : field === "mac";
 
-/** The MAC as the front door shows it (rust/src/profile_secrets.rs cover_mac): 00:1A:79:••:••:4F. */
+/** The MAC as the front door shows it (rust/crates/admin/src/profile_secrets.rs cover_mac): 00:1A:79:••:••:4F. */
 const coveredMac = (mac: string) => (/^[\da-f]{2}([:-])[\da-f]{2}(?:\1[\da-f]{2}){4}$/i.test(mac) ? `${mac.slice(0, 9)}••${mac[2]}••${mac.slice(14)}` : PASSWORD_PLACEHOLDER);
 
 const PLACEHOLDER_MESSAGE = "The password in a link is hidden and not stored under this profile: type it in.";

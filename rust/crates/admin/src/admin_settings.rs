@@ -78,7 +78,7 @@ pub fn variables() -> Vec<&'static str> {
 // ── values as JavaScript reads and writes them ─────────────────────────────────
 
 /// `String(value)`.
-pub(crate) fn as_text(value: &Json) -> String {
+pub fn as_text(value: &Json) -> String {
     match value {
         Json::Null => "null".into(),
         Json::Bool(b) => b.to_string(),
@@ -99,7 +99,7 @@ pub(crate) fn as_text(value: &Json) -> String {
 }
 
 /// `String(n)`.
-pub(crate) fn number_text(n: f64) -> String {
+pub fn number_text(n: f64) -> String {
     if n == 0.0 {
         return "0".into();
     }
@@ -131,7 +131,7 @@ fn number_in_base(text: &str) -> Option<f64> {
 }
 
 /// `Number(text)`; NaN for what is no number.
-pub(crate) fn number_of(text: &str) -> f64 {
+pub fn number_of(text: &str) -> f64 {
     let text = js_trim(text);
     if let Some(n) = number_in_base(text) {
         return n;
@@ -707,6 +707,17 @@ pub struct Asked {
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// A question to Node (`/__front/...`), at most this long.
+pub type Call = std::sync::Arc<
+    dyn Fn(
+            &'static str,
+            serde_json::Value,
+            std::time::Duration,
+        ) -> Later<'static, Result<serde_json::Value, String>>
+        + Send
+        + Sync,
+>;
+
 /// The jobs Node still has. None: Node did not answer.
 pub trait NodeJobs: Send + Sync {
     /// In the form of jobs.ts listJobs.
@@ -738,7 +749,7 @@ pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 impl Ctx<'_> {
     /// Runs `work` where it may block, for somebody who is an admin now, in one transaction that is only kept
     /// when it succeeds.
-    pub(crate) async fn writing<T: Send + 'static>(
+    pub async fn writing<T: Send + 'static>(
         &self,
         who: &Admin,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, Refused> + Send + 'static,
@@ -748,7 +759,7 @@ impl Ctx<'_> {
     }
 
     /// The same for what only reads: it waits for nobody's write.
-    pub(crate) async fn reading<T: Send + 'static>(
+    pub async fn reading<T: Send + 'static>(
         &self,
         who: &Admin,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, Refused> + Send + 'static,
@@ -758,7 +769,7 @@ impl Ctx<'_> {
     }
 
     /// The same on a connection of its own, for what looks at many rows.
-    pub(crate) async fn reading_long<T: Send + 'static>(
+    pub async fn reading_long<T: Send + 'static>(
         &self,
         who: &Admin,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, Refused> + Send + 'static,
@@ -812,12 +823,12 @@ fn turned_away(status: u16, error: &str, message: &str) -> Said {
 }
 
 /// There is no such route.
-pub(crate) fn not_found() -> Said {
+pub fn not_found() -> Said {
     turned_away(404, "Not Found", "Not Found")
 }
 
 /// The body as JSON; nothing is null.
-pub(crate) fn body_of(asked: &Asked) -> Result<Json, Said> {
+pub fn body_of(asked: &Asked) -> Result<Json, Said> {
     if asked.body.len() > MAX_BODY {
         let message = format!("Payload content length greater than maximum allowed: {MAX_BODY}");
         return Err(turned_away(413, "Request Entity Too Large", &message));
@@ -826,7 +837,7 @@ pub(crate) fn body_of(asked: &Asked) -> Result<Json, Said> {
 }
 
 /// A body whose length is known to be fine.
-pub(crate) fn json_in(body: &Bytes) -> Result<Json, Said> {
+pub fn json_in(body: &Bytes) -> Result<Json, Said> {
     if body.is_empty() {
         return Ok(Json::Null);
     }
@@ -889,7 +900,7 @@ async fn change(path: &str, body: Option<Json>, who: &Admin, x: &Ctx<'_>) -> Res
         })
         .await?;
     // It is a setting's name, or this were refused by now.
-    crate::front::log(json!({ "event": "setting_saved", "setting": name, "change": what }));
+    crate::log(json!({ "event": "setting_saved", "setting": name, "change": what }));
     let mut detail = format!("{name} {what}");
     let mut json = describe(&settings, &x.facts);
     if let Some(notice) = notice {
@@ -965,7 +976,7 @@ const ORDER: [&str; 14] = [
 ];
 
 /// The jobs that run here, as `POST /jobs/list` gives them.
-pub(crate) fn jobs_here(x: &Ctx<'_>) -> Vec<Json> {
+pub fn jobs_here(x: &Ctx<'_>) -> Vec<Json> {
     let said = x
         .jobs
         .and_then(|jobs| jobs.answer_now("GET", "/jobs/list", &Json::Null));
@@ -1013,7 +1024,7 @@ fn in_order(node: Vec<Json>, here: Vec<Json>) -> Vec<Json> {
 }
 
 /// The jobs of both programs, in the page's order.
-pub(crate) async fn every_job(x: &Ctx<'_>) -> Result<Vec<Json>, Refused> {
+pub async fn every_job(x: &Ctx<'_>) -> Result<Vec<Json>, Refused> {
     Ok(in_order(jobs_in_node(x).await?, jobs_here(x)))
 }
 
@@ -1121,12 +1132,12 @@ pub(crate) mod tests {
     use crate::local_time::Zone;
 
     pub(crate) fn cases() -> Json {
-        serde_json::from_str(include_str!("../tests/cases/admin-settings.json")).unwrap()
+        serde_json::from_str(include_str!("../../../tests/cases/admin-settings.json")).unwrap()
     }
 
     pub(crate) fn database() -> Connection {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(include_str!("../schema/schema.sql"))
+        c.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         c
     }

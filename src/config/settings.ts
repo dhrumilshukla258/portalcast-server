@@ -279,7 +279,7 @@ export async function resetSetting(key: string): Promise<void> {
   await write(new Map([[key, undefined]]));
 }
 
-// ---- Secrets and where they are sent (the same in rust/src/admin_settings.rs) ----
+// ---- Secrets and where they are sent (the same in rust/crates/admin/src/admin_settings.rs) ----
 
 type Place = { scheme: string; host: string; port: string };
 type Worth = (key: string) => unknown;

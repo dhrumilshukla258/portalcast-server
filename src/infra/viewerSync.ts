@@ -67,7 +67,7 @@ export function registerViewerSync(server: Server): void {
       return { ok: true };
     },
   });
-  // The front door hid a broken film or showed one again (rust/src/failure_rows.rs); answered once the lists' versions moved.
+  // The front door hid a broken film or showed one again (rust/crates/admin/src/failure_rows.rs); answered once the lists' versions moved.
   server.route({
     method: "POST",
     path: "/__front/overrides-changed",
@@ -83,7 +83,7 @@ export function registerViewerSync(server: Server): void {
       return { ok: true };
     },
   });
-  // An admin chose which guide a channel shows (rust/src/admin_content.rs): one that is seen again may have run out.
+  // An admin chose which guide a channel shows (rust/crates/admin/src/admin_content.rs): one that is seen again may have run out.
   server.route({
     method: "POST",
     path: "/__front/guide-chosen",

@@ -2,7 +2,7 @@
 // (src/routes/admin/titleImages.ts, titleMatch.ts, titleMerge.ts, src/routes/library/admin.ts over customArt.ts,
 // metaEnrichment.ts and scanner.ts), and the channels' logos (src/content/channels.ts). Each scenario is a small
 // database of invented titles and a list of requests; per request the answer, what TMDB was asked and which of the
-// columns that matter here changed. rust/src/admin_titles.rs, custom_art.rs, admin_libraries.rs and
+// columns that matter here changed. rust/crates/admin/src/admin_titles.rs, custom_art.rs, admin_libraries.rs and
 // channel_logos.rs take the same steps. Where they differ on purpose the step says so (`differs`).
 // How a match is stored in full is recorded in enrich-fixups.json and library-scan.json.
 // Nothing leaves this process; the database and the folders are made in a temporary folder.

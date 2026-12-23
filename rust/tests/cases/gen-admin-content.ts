@@ -1,7 +1,7 @@
 // Writes rust/tests/cases/admin-content.json: what Admin › Content manager (src/routes/contentmanager/genres.ts and
 // items.ts: the categories and titles of a list, a new category, a new order, a rename, hide, move, a reset) answers
 // and stores in each situation. Per case: the tables before, the request, who asks, Node's answer and the two override
-// tables after it. rust/src/admin_content.rs and rust/src/override_store.rs must do the same. Where they do otherwise
+// tables after it. rust/crates/admin/src/admin_content.rs and rust/src/override_store.rs must do the same. Where they do otherwise
 // on purpose, `differs` says why and `answer` and `after` are what Rust must give; `node` keeps what Node answered.
 // `left`: Node answers, Rust gives no answer (it leaves the request to Node).
 //

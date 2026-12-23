@@ -1300,16 +1300,16 @@ async fn fetch<S: ListSource>(x: &TestCtx<'_, S>, start: Url) -> Result<(u16, Ur
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog_route::tests::fill;
     use crate::list_source::NO_SLOT;
     use crate::provider_door::Given;
     use crate::stream_events::account_of;
     use crate::upstream::{Limits, Resolver};
+    use portalcast_base::testing::fill;
     use serde_json::json;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    const CASES: &str = include_str!("../tests/cases/stream-failures.json");
+    const CASES: &str = include_str!("../../../tests/cases/stream-failures.json");
     const TABLES: [&str; 3] = ["stream_failures", "content_overrides", "content_cache"];
     const LIVE_BUCKET_MS: u64 = 10 * 60 * 1000;
 
@@ -1321,7 +1321,7 @@ mod tests {
 
     fn database() -> Connection {
         let c = Connection::open_in_memory().unwrap();
-        c.execute_batch(include_str!("../schema/schema.sql"))
+        c.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         c
     }

@@ -26,10 +26,11 @@ dependencies; this split was checked against them, and what points the wrong way
 | `provider` | 13,930 | provider_brake, counts, downloads, http, m3u, m3u_parse, pace, profile, side, stalker, values, wire, xmltv, xtream | base, net |
 | `lists` | 8,027 | list_catchup, list_day, list_routes, list_side, list_warm, provider_lists, guide_download | provider, net, base |
 | `library` | 5,553 | library_scan, library_probe, jellyfin_sync | titles, media, net, base |
+| `admin` | 16,780 | admin, admin_content, admin_titles, admin_settings, admin_profiles, admin_libraries, admin_users, admin_overview, admin_security, profile_secrets, custom_art, portal_figures, portal_health, multipart, title_words, failure_rows, channel_logos, stream_failures | every other crate (with `upkeep` for jobs, poster_prefill, catalog_keeper) |
 | `media` | 19,286 | image_*, local_files, local_images, jellyfin_relay, media_probe, subtitle*, live, live_portal, live_channel, live_segments | net |
-| `portalcast` (the program, `rust/src`) | 35,600 | front, control, jobs, cleanup, poster_prefill, title_open, play_link, small_routes, admin_*, start_up, storage_steps, stream_failures, title_side, channel_logos, custom_art, what joins two crates | all |
+| `portalcast` (the program, `rust/src`) | 35,600 | front, control, jobs, cleanup, poster_prefill, title_open, play_link, small_routes, admin_desk, start_up, storage_steps, title_side, what joins two crates | all |
 
-`accounts`, `titles`, `provider` and `media` do not know each other; `library` (over titles and media) and `lists` (over provider) sit beside them. What joins two of them stays in the program (`title_side`, `channel_logos`, Admin). `catalog` was the largest part; it is now three crates: `discover` and `tv` use `catalog`, not each other.
+`accounts`, `titles`, `provider` and `media` do not know each other; `library` (over titles and media) and `lists` (over provider) sit beside them. What joins two of them stays in the program (`title_side`, `admin_desk`). `catalog` was the largest part; it is now three crates: `discover` and `tv` use `catalog`, not each other.
 
 What tests of several areas share, and where `rust/tests/cases` lies, is `portalcast_base::testing`; stand-ins for providers and sites are `portalcast_net::testing`. They exist only with the
 feature `testing`, which each crate asks for in its `[dev-dependencies]`. Test-only functions that other crates' tests need are

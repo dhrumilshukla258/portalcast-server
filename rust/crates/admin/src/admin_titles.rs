@@ -29,7 +29,7 @@ use crate::list_source::Pace;
 use crate::match_fix::{NotFixed, fix_match, is_busy};
 use crate::match_rules::{KeyInput, is_line_end, len16, natural_group_key, search_path};
 use crate::multipart::{boundary_of, read_form};
-use crate::play_link::values;
+use crate::query::values;
 use crate::secret::Secret;
 use crate::settings::{Settings, js_trim};
 use crate::title_clean::Rules;
@@ -47,7 +47,7 @@ use std::time::Duration;
 use tokio::sync::{Notify, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
-pub(crate) const IMAGES: &str = "https://image.tmdb.org/t/p";
+pub const IMAGES: &str = "https://image.tmdb.org/t/p";
 /// titleImages.ts maxBytes: the whole form.
 const UPLOAD_MAX: usize = 15 * 1024 * 1024;
 /// customArt.ts maxContentLength and timeout, for a picture of TMDB's.
@@ -65,8 +65,7 @@ const HELD: usize = 3;
 /// The largest whole number JavaScript holds exactly.
 const SAFE: f64 = 9_007_199_254_740_991.0;
 
-pub(crate) const BUSY: &str =
-    "The database is busy (metadata is being filled in). Try again in a minute.";
+pub const BUSY: &str = "The database is busy (metadata is being filled in). Try again in a minute.";
 const SILENT: &str = "TMDB does not answer. Nothing was changed; try again later.";
 
 // ── what the routes work with ──────────────────────────────────────────────────
@@ -82,7 +81,7 @@ pub struct Shared {
     /// `TURN`
     wait: Duration,
     /// Threads that look at the media folders.
-    pub(crate) folders: Arc<Semaphore>,
+    pub folders: Arc<Semaphore>,
     /// Who reads the libraries: the nightly job takes its turn here too.
     pub scans: Arc<Scans>,
 }
@@ -129,12 +128,12 @@ pub struct Ctx<W> {
     pub scan: Arc<StartScan>,
 }
 
-pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A database error as the admin reads it.
-pub(crate) fn trouble(error: rusqlite::Error) -> Refused {
+pub fn trouble(error: rusqlite::Error) -> Refused {
     if is_busy(&error) {
         Refused::new(503, BUSY)
     } else {
@@ -142,17 +141,17 @@ pub(crate) fn trouble(error: rusqlite::Error) -> Refused {
     }
 }
 
-pub(crate) fn broke_off<E>(_: E) -> Refused {
+pub fn broke_off<E>(_: E) -> Refused {
     Refused::broken("the work broke off")
 }
 
 impl<W: Web + 'static> Ctx<W> {
-    pub(crate) fn now(&self) -> u64 {
+    pub fn now(&self) -> u64 {
         self.web.now_ms()
     }
 
     /// A stored picture as an address of this server; null for none.
-    pub(crate) fn picture(&self, url: Option<&str>) -> Json {
+    pub fn picture(&self, url: Option<&str>) -> Json {
         let images = ImageCtx {
             origin: &self.origin,
             secret: &self.secret,
@@ -168,7 +167,7 @@ impl<W: Web + 'static> Ctx<W> {
     }
 
     /// Runs `work` on a thread that may block.
-    pub(crate) async fn apart<T: Send + 'static>(
+    pub async fn apart<T: Send + 'static>(
         self: &Arc<Self>,
         work: impl FnOnce(&Self) -> T + Send + 'static,
     ) -> Result<T, Refused> {
@@ -178,7 +177,7 @@ impl<W: Web + 'static> Ctx<W> {
     }
 
     /// Runs `work` for somebody who is an admin now, in one transaction that is only kept when it succeeds.
-    pub(crate) async fn writing<T: Send + 'static>(
+    pub async fn writing<T: Send + 'static>(
         self: &Arc<Self>,
         who: &Admin,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, Refused> + Send + 'static,
@@ -188,7 +187,7 @@ impl<W: Web + 'static> Ctx<W> {
     }
 
     /// The same for what only reads.
-    pub(crate) async fn reading<T: Send + 'static>(
+    pub async fn reading<T: Send + 'static>(
         self: &Arc<Self>,
         who: &Admin,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, Refused> + Send + 'static,
@@ -216,13 +215,13 @@ impl<W: Web + 'static> Ctx<W> {
     }
 
     /// Whether whoever asks may, for work that makes its own transactions.
-    pub(crate) fn may(&self, who: &Admin) -> Result<(), Refused> {
+    pub fn may(&self, who: &Admin) -> Result<(), Refused> {
         let c = locked(&self.db);
         must_be_admin(&c, who)
     }
 
     /// For match_fix.rs and library_scan.rs.
-    pub(crate) fn run_by<'a, V>(&'a self, web: &'a V) -> Run<'a, V> {
+    pub fn run_by<'a, V>(&'a self, web: &'a V) -> Run<'a, V> {
         Run {
             web,
             db: &self.db,
@@ -236,7 +235,7 @@ impl<W: Web + 'static> Ctx<W> {
 
 /// The way to TMDB of somebody who changes a match: an answer counts while they are an admin. Then `run` ends the
 /// work where it asked, and nothing more is stored.
-pub(crate) struct StillAdmin<'a, W> {
+pub struct StillAdmin<'a, W> {
     x: &'a Ctx<W>,
     who: &'a Admin,
     is_over: Notify,
@@ -299,7 +298,7 @@ impl<W: Web + 'static> Web for StillAdmin<'_, W> {
 }
 
 /// The turn to make a match by hand.
-pub(crate) async fn match_turn<W>(x: &Ctx<W>) -> Result<OwnedMutexGuard<()>, Refused> {
+pub async fn match_turn<W>(x: &Ctx<W>) -> Result<OwnedMutexGuard<()>, Refused> {
     let turn = timeout(x.shared.wait, x.shared.matches.clone().lock_owned()).await;
     turn.map_err(|_| Refused::new(503, "Another match is being saved. Try again in a minute."))
 }
@@ -362,7 +361,7 @@ fn check_id(id: &str) -> Result<(), Refused> {
 }
 
 /// `Number(raw)` as a TMDB id. None: none is given.
-pub(crate) fn tmdb_id_in(body: &Json) -> Result<Option<i64>, Refused> {
+pub fn tmdb_id_in(body: &Json) -> Result<Option<i64>, Refused> {
     let number = match body.get("tmdbId") {
         None | Some(Json::Null) => return Ok(None),
         Some(Json::String(text)) if text.is_empty() => return Ok(None),
@@ -378,7 +377,7 @@ pub(crate) fn tmdb_id_in(body: &Json) -> Result<Option<i64>, Refused> {
 }
 
 /// `"auto"` for none, as the security log names it.
-pub(crate) fn matched_to(id: Option<i64>) -> String {
+pub fn matched_to(id: Option<i64>) -> String {
     id.map_or("auto".to_string(), |id| id.to_string())
 }
 
@@ -535,7 +534,7 @@ async fn put<W: Web + 'static>(
         art::write_file(&place, &of, kind, &bytes, now)
     });
     let name = written.await?.map_err(|why| {
-        crate::front::log(json!({ "event": "custom_art_not_written", "error": why }));
+        crate::log(json!({ "event": "custom_art_not_written", "error": why }));
         Refused::new(500, "The picture could not be saved in its folder")
     })?;
     let (of, file) = (id.to_string(), name.clone());
@@ -677,7 +676,7 @@ async fn from_tmdb<W>(url: &str, x: &Ctx<W>) -> Result<Vec<u8>, Refused> {
         Ok(Err(why)) => why,
         Err(_) => "no answer in time".to_string(),
     };
-    crate::front::log(json!({ "event": "custom_art_not_fetched", "error": why }));
+    crate::log(json!({ "event": "custom_art_not_fetched", "error": why }));
     Err(Refused::new(
         502,
         "TMDB did not send the picture. Nothing was changed.",
@@ -846,7 +845,7 @@ fn not_stored(error: &rusqlite::Error, message: &str) -> Refused {
     if is_busy(error) {
         return Refused::new(503, BUSY);
     }
-    crate::front::log(json!({ "event": "admin_route_failed", "error": error.to_string() }));
+    crate::log(json!({ "event": "admin_route_failed", "error": error.to_string() }));
     Refused::new(500, message)
 }
 
@@ -930,7 +929,7 @@ async fn merges_of<W: Web + 'static>(
 }
 
 /// `text.slice(0, units)`, but never half a character.
-pub(crate) fn cut(text: &str, units: usize) -> &str {
+pub fn cut(text: &str, units: usize) -> &str {
     let mut used = 0;
     let end = text.char_indices().find_map(|(at, c)| {
         used += c.len_utf16();
@@ -1216,7 +1215,7 @@ mod tests {
     ];
 
     fn recorded() -> Json {
-        serde_json::from_str(include_str!("../tests/cases/admin-titles.json")).unwrap()
+        serde_json::from_str(include_str!("../../../tests/cases/admin-titles.json")).unwrap()
     }
 
     /// A server with a database, a data folder and a media folder of its own.
@@ -1238,7 +1237,7 @@ mod tests {
             let media = media.to_str().unwrap().replace(r"\\?\", "");
             let saved = Connection::open_in_memory().unwrap();
             saved
-                .execute_batch(include_str!("../schema/schema.sql"))
+                .execute_batch(include_str!("../../../schema/schema.sql"))
                 .unwrap();
             for (key, value) in settings.as_object().unwrap() {
                 let value = json!({ "v": value }).to_string();

@@ -1,7 +1,7 @@
 // Writes rust/tests/cases/admin-profiles.json: what Admin › IPTV (src/routes/account/profiles.ts, providerConfig.ts
 // and admin/titleWords.ts: profiles, the active one's configuration, clear cache, word lists) answers and stores in
 // each situation. Per case: the tables before, the request, who asks, Node's answer and the tables after it.
-// rust/src/admin_profiles.rs, profile_secrets.rs and title_words.rs must do the same. Where they do otherwise on
+// rust/crates/admin/src/admin_profiles.rs, profile_secrets.rs and title_words.rs must do the same. Where they do otherwise on
 // purpose, `differs` says why, `answer` is what Rust must give, and nothing is changed unless `after` is there.
 // Node's answers hold the MAC and `tokens`; the test covers them before it compares, for Rust sends neither.
 //

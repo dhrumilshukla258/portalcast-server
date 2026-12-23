@@ -1,6 +1,6 @@
 # Profiles & EPG
 
-Multi-profile support and EPG (Electronic Program Guide) handling. Where Rust keeps the provider's lists (`PORTALCAST_LISTS=rust`) it also changes the profiles (`rust/src/admin_profiles.rs`, below); else Node holds the profile CRUD, the provider session and the guide fetch. Rust answers the guide routes (`GET /api/v2/epg`, `/api/v2/epg/window`, `rust/crates/tv/src/guide.rs`) and leaves to Node what it cannot match (a Range request and the like). Source: `docs/rust-server-plan.md` "Where it stands".
+Multi-profile support and EPG (Electronic Program Guide) handling. Where Rust keeps the provider's lists (`PORTALCAST_LISTS=rust`) it also changes the profiles (`rust/crates/admin/src/admin_profiles.rs`, below); else Node holds the profile CRUD, the provider session and the guide fetch. Rust answers the guide routes (`GET /api/v2/epg`, `/api/v2/epg/window`, `rust/crates/tv/src/guide.rs`) and leaves to Node what it cannot match (a Range request and the like). Source: `docs/rust-server-plan.md` "Where it stands".
 
 Related: [[skill-stalker-provider]], [[skill-xtream-provider]], [[skill-database]]
 
