@@ -113,9 +113,10 @@ build = "cargo --version"
 test.host = ["node scripts/rust-check.mjs --all"]
 outputs = ["target/debug/portalcast"]
 
-# The shipped binary (fat LTO, 30 s and most of the disk writes): before a release, not on every check.
+# The shipped binary (fat LTO: about 10 min, 4 GB of memory and most of the disk writes): before a release, not on every
+# check, and only on a worker with that much memory.
 [platform.rust-release]
-needs = ["linux"]
+needs = ["linux", "bigmem"]
 toolchains = ["rust"]
 rustc_cache = true
 build = "cargo build --release --locked"
