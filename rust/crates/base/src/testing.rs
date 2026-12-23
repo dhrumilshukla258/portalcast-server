@@ -116,3 +116,98 @@ impl Drop for TempFolder {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+    let body = parts.concat();
+    let mut out = vec![tag];
+    match u8::try_from(body.len()) {
+        Ok(short) if short < 128 => out.push(short),
+        Ok(short) => out.extend_from_slice(&[0x81, short]),
+        Err(_) => {
+            let size = u16::try_from(body.len()).unwrap();
+            out.push(0x82);
+            out.extend_from_slice(&size.to_be_bytes());
+        }
+    }
+    out.extend_from_slice(&body);
+    out
+}
+
+/// A certificate for `localhost` that vouches for itself, and its key (PKCS8), new at every call.
+pub fn certificate() -> (Vec<u8>, Vec<u8>) {
+    use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
+    let random = ring::rand::SystemRandom::new();
+    let key = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random).unwrap();
+    let pair =
+        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, key.as_ref(), &random).unwrap();
+    let oid = |bytes: &[u8]| der(0x06, &[bytes]);
+    let signed_with = der(
+        0x30,
+        &[&oid(&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02])],
+    );
+    let common_name = der(
+        0x30,
+        &[&oid(&[0x55, 0x04, 0x03]), &der(0x0c, &[b"stand-in"])],
+    );
+    let name = der(0x30, &[&der(0x31, &[&common_name])]);
+    let valid = der(
+        0x30,
+        &[
+            &der(0x17, &[b"200101000000Z"]),
+            &der(0x17, &[b"491231235959Z"]),
+        ],
+    );
+    let kind = der(
+        0x30,
+        &[
+            &oid(&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]),
+            &oid(&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]),
+        ],
+    );
+    let public = der(
+        0x30,
+        &[&kind, &der(0x03, &[&[0], pair.public_key().as_ref()])],
+    );
+    let names = der(0x04, &[&der(0x30, &[&der(0x82, &[b"localhost"])])]);
+    let extensions = der(
+        0xa3,
+        &[&der(
+            0x30,
+            &[&der(0x30, &[&oid(&[0x55, 0x1d, 0x11]), &names])],
+        )],
+    );
+    let version = der(0xa0, &[&der(0x02, &[&[2]])]);
+    let serial = der(0x02, &[&[1]]);
+    let body = der(
+        0x30,
+        &[
+            &version,
+            &serial,
+            &signed_with,
+            &name,
+            &valid,
+            &name,
+            &public,
+            &extensions,
+        ],
+    );
+    let signature = pair.sign(&random, &body).unwrap();
+    let certificate = der(
+        0x30,
+        &[&body, &signed_with, &der(0x03, &[&[0], signature.as_ref()])],
+    );
+    (certificate, key.as_ref().to_vec())
+}
+
+/// The same as a PEM file has it. `label`: `CERTIFICATE`, `PRIVATE KEY` and so on.
+pub fn pem(label: &str, bytes: &[u8]) -> String {
+    let text = crate::crypto::base64(bytes);
+    let lines: Vec<&str> = (0..text.len())
+        .step_by(64)
+        .map(|at| &text[at..text.len().min(at + 64)])
+        .collect();
+    format!(
+        "-----BEGIN {label}-----\n{}\n-----END {label}-----\n",
+        lines.join("\n")
+    )
+}

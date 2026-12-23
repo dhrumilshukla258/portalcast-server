@@ -238,7 +238,10 @@ struct Outbound {
 
 pub struct Images {
     cache: Arc<ImageCache>,
+    /// For the provider's images and those of others, which Node asks for by fetch.
     upstream: Arc<Upstream>,
+    /// For TMDB's, by axios: another client only where the two reach others differently.
+    tmdb: Arc<Upstream>,
     bodies: Arc<Semaphore>,
     large: Arc<Semaphore>,
     place_wait: Duration,
@@ -304,19 +307,26 @@ impl From<Failed> for NoImage {
 impl Images {
     /// `limit`: the most bytes of images held at once, kept or being sent (Node: 64 MB kept).
     pub fn new(resolver: Arc<Resolver>, limit: usize) -> Arc<Self> {
-        let upstream = Upstream::new(resolver, Limits::IMAGES);
-        Self::with(upstream, limit, crate::upstream::environment_is_direct())
+        let tmdb = Upstream::new(resolver.clone(), Limits::IMAGES);
+        let upstream = if crate::outbound_way::Ways::here().is_any() {
+            Upstream::fetching(resolver, Limits::IMAGES)
+        } else {
+            tmdb.clone()
+        };
+        let direct = crate::upstream::environment_is_direct();
+        Self::with(upstream, tmdb, limit, direct)
     }
 
     /// Its connections, for a stream that nobody else's client is there for.
     pub fn upstream(&self) -> Arc<Upstream> {
-        self.upstream.clone()
+        self.tmdb.clone()
     }
 
-    fn with(upstream: Arc<Upstream>, limit: usize, direct: bool) -> Arc<Self> {
+    fn with(upstream: Arc<Upstream>, tmdb: Arc<Upstream>, limit: usize, direct: bool) -> Arc<Self> {
         Arc::new(Images {
             cache: ImageCache::new(limit),
             upstream,
+            tmdb,
             bodies: Arc::new(Semaphore::new(BODIES)),
             large: Arc::new(Semaphore::new(LARGE_BODIES)),
             place_wait: PLACE_WAIT,
@@ -555,12 +565,16 @@ impl Images {
         facts: &Facts,
         say: &(impl Fn(&str, &str) + Sync),
     ) -> Result<Option<Whole>, NoImage> {
+        let upstream = match source {
+            Source::Tmdb => &self.tmdb,
+            Source::Portal | Source::Proxy => &self.upstream,
+        };
         let mut hop = 0;
         loop {
             let reach = source.reach(&url, hop, facts);
             if reach == Reach::Public {
                 // First of all, as Node does: a refused address counts as missing.
-                self.upstream.resolver.allowed(&url, reach, facts).await?;
+                upstream.allowed(&url, reach, facts).await?;
             }
             if url.port().is_some_and(|port| NEVER_PORTS.contains(&port)) {
                 return Err(Failed::Address("a port never used").into());
@@ -573,7 +587,7 @@ impl Images {
                 reach,
                 first_byte: None,
             };
-            let got = self.upstream.open(ask, facts).await?;
+            let got = upstream.open(ask, facts).await?;
             let next = (got.status.is_redirection() && hop < source.hops())
                 .then_some(&got.headers)
                 .and_then(location);
@@ -1184,7 +1198,7 @@ mod tests {
         };
         let connected = detour.connected.clone();
         let upstream = Upstream::detoured(names(&all), Limits::IMAGES, detour);
-        let images = Images::with(upstream, LIMIT, true);
+        let images = Images::with(upstream.clone(), upstream, LIMIT, true);
         let secret = Secret::from_value("a test's own");
         let stamp = Stamp {
             iptv: "online".into(),
@@ -1411,7 +1425,7 @@ mod tests {
             connected: Arc::default(),
         };
         let upstream = Upstream::detoured(names(&all), limits, detour);
-        let mut images = Images::with(upstream, LIMIT, true);
+        let mut images = Images::with(upstream.clone(), upstream, LIMIT, true);
         Arc::get_mut(&mut images).unwrap().place_wait = Duration::from_millis(50);
         let facts = Facts::from_json(&all["scenarios"][0]["head"]["facts"]).unwrap();
         (images, Arc::new(facts))

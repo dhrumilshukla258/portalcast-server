@@ -29,6 +29,6 @@ use portalcast_base::{
 #[cfg(test)]
 use portalcast_base::{private_address, schema};
 use portalcast_net::{
-    api, hapi_bytes, security, stream_events, stream_playlist, stream_relay, stream_tokens,
-    upstream,
+    api, hapi_bytes, outbound_way, security, stream_events, stream_playlist, stream_relay,
+    stream_tokens, upstream,
 };

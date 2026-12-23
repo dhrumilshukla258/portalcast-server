@@ -15,13 +15,16 @@
 //!   connection at once.
 //! - `Failed` never holds an address or a host name.
 //!
-//! Left to Node: installs whose environment changes how Node connects (an outbound proxy, other
-//! certificate rules): `environment_is_direct`, and `Facts::direct` for what only Node read (.env).
+//! - **An outbound proxy** is followed without Node (outbound_way.rs).
+//!
+//! Left to Node, where there is one: installs whose environment changes how Node connects (an outbound proxy,
+//! other certificate rules): `environment_is_direct`, and `Facts::direct` for what only Node read (.env).
 //!
 //! Unlike Node: names are asked without ADDRCONFIG (the standard library offers no choice), so a
 //! machine without IPv6 may try an IPv6 address first; it fails at once and the next one is used.
 
 use crate::body::{self, Body, BoxError};
+use crate::outbound_way::{By, Near, Proxy, Ways, near};
 use crate::private_address::{is_home, is_not_public};
 use bytes::Bytes;
 use hyper::body::{Body as _, Frame, Incoming, SizeHint};
@@ -52,6 +55,9 @@ const LOOKUPS: usize = 4;
 const LOOKUP_LIMIT: Duration = Duration::from_secs(15);
 /// The wait for one of those places, before that.
 const LOOKUP_TURN: Duration = Duration::from_secs(5);
+/// Behind an outbound proxy a name that is not answered for in this time counts as one without an address. As long at
+/// most is the wait for a turn before that.
+const PROXIED_LOOKUP: Duration = Duration::from_secs(3);
 /// The next address is tried after this long without a connection; the first try goes on.
 const HEAD_START: Duration = Duration::from_millis(250);
 /// Hosts remembered before the unused ones are forgotten.
@@ -79,6 +85,8 @@ pub enum Failed {
     /// Not an http(s) address, or one with an account in it.
     Address(&'static str),
     Tls(&'static str),
+    /// The outbound proxy did not let it through.
+    Proxy(String),
     /// Not HTTP as hyper reads it.
     Http,
     /// The connection ended before the answer did.
@@ -96,6 +104,7 @@ impl std::fmt::Display for Failed {
             Failed::Busy => f.write_str("too many requests at once"),
             Failed::Address(why) => write!(f, "address not usable: {why}"),
             Failed::Tls(why) => write!(f, "TLS failed: {why}"),
+            Failed::Proxy(why) => write!(f, "the outbound proxy: {why}"),
             Failed::Http => f.write_str("the answer is not HTTP"),
             Failed::Closed => f.write_str("the connection closed early"),
         }
@@ -104,12 +113,12 @@ impl std::fmt::Display for Failed {
 
 impl std::error::Error for Failed {}
 
-/// A host name as compared (upstreamGuard.ts hostKey): lower case, no brackets, no trailing dot.
+/// A host name as compared (upstreamGuard.ts hostKey): lower case, no brackets, no dots at its end (Node takes one away).
 pub fn host_key(host: &str) -> String {
     let lower = host.to_lowercase();
     let name = lower.strip_prefix('[').unwrap_or(&lower);
     let name = name.strip_suffix(']').unwrap_or(name);
-    name.strip_suffix('.').unwrap_or(name).to_string()
+    name.trim_end_matches('.').to_string()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,9 +179,10 @@ impl Facts {
     }
 }
 
-/// Whether this process's environment lets Node connect directly, with its usual certificates.
+/// Whether this program reaches others as the environment wants it: with Node, only when that is directly and with the
+/// usual certificates; without Node, whatever it says (outbound_way.rs, http_out.rs).
 pub fn environment_is_direct() -> bool {
-    direct_in(|name| std::env::var(name).ok())
+    crate::env_file::is_alone() || direct_in(|name| std::env::var(name).ok())
 }
 
 fn direct_in(get: impl Fn(&str) -> Option<String>) -> bool {
@@ -217,6 +227,9 @@ pub struct Resolver {
     seen_public: Mutex<HashSet<String>>,
     lookup_limit: Duration,
     lookup_turn: Duration,
+    pub(crate) proxied_limit: Duration,
+    /// Names without an address here are left to the proxy.
+    pub(crate) proxy_resolves: bool,
 }
 
 impl Default for Resolver {
@@ -228,7 +241,7 @@ impl Default for Resolver {
 }
 
 impl Resolver {
-    fn with(lookup: Lookup) -> Self {
+    pub(crate) fn with(lookup: Lookup) -> Self {
         Resolver {
             lookup,
             answers: Mutex::default(),
@@ -236,6 +249,8 @@ impl Resolver {
             seen_public: Mutex::default(),
             lookup_limit: LOOKUP_LIMIT,
             lookup_turn: LOOKUP_TURN,
+            proxied_limit: PROXIED_LOOKUP,
+            proxy_resolves: crate::outbound_way::proxy_resolves(),
         }
     }
 
@@ -247,6 +262,17 @@ impl Resolver {
 
     /// `keeps_failures`: a stream's next try must not fail for a name server that is back.
     async fn find(&self, host: &str, keeps_failures: bool) -> Found {
+        let limits = (self.lookup_turn, self.lookup_limit);
+        self.find_within(host, keeps_failures, limits).await
+    }
+
+    /// `limits`: for the wait for a turn, and for the lookup itself.
+    async fn find_within(
+        &self,
+        host: &str,
+        keeps_failures: bool,
+        limits: (Duration, Duration),
+    ) -> Found {
         let name = host_key(host);
         if let Some(address) = crate::private_address::parse(&name) {
             return Ok(Arc::from([address]));
@@ -273,7 +299,7 @@ impl Resolver {
             }
         };
         let found = cell
-            .get_or_init(|| self.look_up(name.clone()))
+            .get_or_init(|| self.look_up(name.clone(), limits))
             .await
             .clone();
         // Busy: it was never asked for.
@@ -289,8 +315,8 @@ impl Resolver {
         found
     }
 
-    async fn look_up(&self, name: String) -> Found {
-        let turn = timeout(self.lookup_turn, self.turns.clone().acquire_owned()).await;
+    async fn look_up(&self, name: String, (turn, limit): (Duration, Duration)) -> Found {
+        let turn = timeout(turn, self.turns.clone().acquire_owned()).await;
         let Ok(Ok(turn)) = turn else {
             return Err(Failed::Busy);
         };
@@ -300,7 +326,7 @@ impl Resolver {
             let _turn = turn;
             lookup(&asked)
         });
-        let mut addresses = match timeout(self.lookup_limit, found).await {
+        let mut addresses = match timeout(limit, found).await {
             Ok(Ok(Ok(addresses))) => addresses,
             _ => Vec::new(),
         };
@@ -342,6 +368,43 @@ impl Resolver {
         only(&found, |a| {
             !is_not_public(a) || own.contains(&a) || (home_allowed && is_home(a))
         })
+    }
+
+    /// The same for a request that an outbound proxy sends on. A name without an address here is refused, but for the
+    /// provider's own and its guide's, or where the proxy's name server is to decide (`proxy_resolves`): then, and for
+    /// `Reach::Trusted`, there is nothing in the list, and the proxy is given the name. More: outbound_way.rs.
+    pub async fn allowed_through(&self, url: &Url, reach: Reach, facts: &Facts) -> Found {
+        let (_, host, port) = place_of(url)?;
+        let home_network = match reach {
+            Reach::Trusted => return Ok(Arc::from([])),
+            Reach::Public => None,
+            Reach::Relay { home_network } => Some(home_network),
+        };
+        let limits = (self.proxied_limit, self.proxied_limit);
+        match self.find_within(&host, true, limits).await {
+            Ok(_) => return self.allowed(url, reach, facts).await,
+            Err(Failed::Lookup) => {}
+            // Too many lookups at once says nothing about the name.
+            Err(failed) => return Err(failed),
+        }
+        if home_network.is_some() && (facts.is_provider_host(&host) || facts.is_guide(&host, port))
+        {
+            return Ok(Arc::from([]));
+        }
+        if !self.proxy_resolves {
+            return Err(Failed::Lookup);
+        }
+        match near(&host) {
+            Some(Near::ThisMachine) => Err(Failed::Refused { home: false }),
+            Some(Near::Home) if home_network != Some(true) => Err(Failed::Refused { home: true }),
+            _ => Ok(Arc::from([])),
+        }
+    }
+
+    /// Whether a proxy is given the name of an http address: there is no address to give it, or its own name server is to
+    /// decide (`PORTALCAST_PROXY_RESOLVES=1`).
+    pub fn goes_by_name(&self, addresses: &[IpAddr]) -> bool {
+        addresses.is_empty() || self.proxy_resolves
     }
 
     /// Says so, once per change, when a provider's name stops leading to the internet.
@@ -423,7 +486,10 @@ impl Limits {
 
 struct Connection {
     sender: SendRequest<Body>,
-    peer: IpAddr,
+    /// The address that was checked. None: judged by its name alone, behind a proxy.
+    peer: Option<IpAddr>,
+    /// The proxy that reads the requests itself; None: they go to the site, also through a proxy.
+    reader: Option<Arc<Proxy>>,
     /// Dropped with the connection, which closes it whatever hyper is doing.
     _task: Running,
 }
@@ -457,6 +523,8 @@ impl Host {
 pub struct Upstream {
     pub resolver: Arc<Resolver>,
     limits: Limits,
+    by: By,
+    ways: Arc<Ways>,
     turns: Arc<Semaphore>,
     hosts: Mutex<HashMap<Key, Host>>,
     sweeping: AtomicBool,
@@ -502,8 +570,24 @@ enum Lost {
 
 impl Upstream {
     pub fn new(resolver: Arc<Resolver>, limits: Limits) -> Arc<Self> {
+        Self::by_ways(resolver, limits, By::Axios, Ways::here())
+    }
+
+    /// For what Node asks for by fetch, which reads the proxy's variables its own way.
+    pub fn fetching(resolver: Arc<Resolver>, limits: Limits) -> Arc<Self> {
+        Self::by_ways(resolver, limits, By::Fetch, Ways::here())
+    }
+
+    pub(crate) fn by_ways(
+        resolver: Arc<Resolver>,
+        limits: Limits,
+        by: By,
+        ways: Arc<Ways>,
+    ) -> Arc<Self> {
         Arc::new(Upstream {
             resolver,
+            by,
+            ways,
             turns: Arc::new(Semaphore::new(limits.total)),
             limits,
             hosts: Mutex::default(),
@@ -529,14 +613,28 @@ impl Upstream {
         upstream
     }
 
+    fn way(&self, (https, host, port): &Key) -> Option<Arc<Proxy>> {
+        self.ways.to(self.by, *https, host, *port)
+    }
+
+    /// The addresses a request to `url` may connect to (`Resolver::allowed`, or `allowed_through` where a proxy
+    /// sends it on).
+    pub async fn allowed(&self, url: &Url, reach: Reach, facts: &Facts) -> Found {
+        match self.way(&place_of(url)?) {
+            None => self.resolver.allowed(url, reach, facts).await,
+            Some(_) => self.resolver.allowed_through(url, reach, facts).await,
+        }
+    }
+
     /// Sends one request and gives the answer's headers, with its body still to be read.
     pub async fn open(self: &Arc<Self>, ask: Ask<'_>, facts: &Facts) -> Result<Got, Failed> {
         let (url, reach) = (ask.url, ask.reach);
         let key = place_of(url)?;
+        let way = self.way(&key);
         // A kept connection to a public address needs no lookup; a private one is checked again.
         let mut allowed = None;
         if !self.has_ready(&key, reach) {
-            allowed = Some(self.resolver.allowed(url, reach, facts).await?);
+            allowed = Some(self.allowed(url, reach, facts).await?);
         }
         if !url.username().is_empty() || url.password().is_some() {
             return Err(Failed::Address("account"));
@@ -544,30 +642,36 @@ impl Upstream {
         let turn = self.turn(&key).await?;
         let first_byte = ask.first_byte.unwrap_or(self.limits.first_byte);
         let again = ask.body.is_none() && matches!(ask.method, Method::GET | Method::HEAD);
-        let head = Head::of(&ask)?;
-        let mut request = head.request(ask.body.unwrap_or_else(body::empty));
+        let head = Head::of(&ask, way.is_some() && !key.0)?;
+        let mut sent = ask.body.unwrap_or_else(body::empty);
         // One kept connection at most: when it is dead, those kept beside it probably are too.
         if let Some(kept) = self.take_idle(&key, reach, allowed.as_deref()) {
+            let request = head.request(sent, kept.reader.as_deref());
             match exchange(kept, request, first_byte).await {
                 Ok((response, connection)) => {
+                    let_through(&response, &connection)?;
                     return Ok(self.got(response, connection, key, turn));
                 }
-                Err(Lost::Unsent(back)) => request = *back,
+                Err(Lost::Unsent(back)) => sent = back.into_body(),
                 // It had been closed at the other end meanwhile.
-                Err(Lost::Closed) if again => request = head.request(body::empty()),
+                Err(Lost::Closed) if again => sent = body::empty(),
                 Err(Lost::Closed) => return Err(Failed::Closed),
                 Err(Lost::For(failed)) => return Err(failed),
             }
         }
         let allowed = match allowed {
             Some(allowed) => allowed,
-            None => self.resolver.allowed(url, reach, facts).await?,
+            None => self.allowed(url, reach, facts).await?,
         };
-        let connection = timeout(self.limits.connect, self.connect(&allowed, &key))
+        let connection = timeout(self.limits.connect, self.connect(&allowed, &key, way))
             .await
             .map_err(|_| Failed::Timeout("connecting"))??;
+        let request = head.request(sent, connection.reader.as_deref());
         match exchange(connection, request, first_byte).await {
-            Ok((response, connection)) => Ok(self.got(response, connection, key, turn)),
+            Ok((response, connection)) => {
+                let_through(&response, &connection)?;
+                Ok(self.got(response, connection, key, turn))
+            }
             Err(Lost::For(failed)) => Err(failed),
             Err(Lost::Unsent(_) | Lost::Closed) => Err(Failed::Closed),
         }
@@ -696,7 +800,12 @@ impl Upstream {
         waiting
     }
 
-    async fn connect(&self, addresses: &[IpAddr], key: &Key) -> Result<Connection, Failed> {
+    async fn connect(
+        &self,
+        addresses: &[IpAddr],
+        key: &Key,
+        way: Option<Arc<Proxy>>,
+    ) -> Result<Connection, Failed> {
         let (https, host, port) = key;
         #[cfg(any(test, feature = "testing"))]
         if let Some(detour) = &self.detour {
@@ -707,24 +816,35 @@ impl Upstream {
             }
             let tcp = TcpStream::connect(("127.0.0.1", detour.port)).await;
             let tcp = tcp.map_err(|e| Failed::Connect(e.kind().to_string()))?;
-            return self.start(tcp, peer).await;
+            return self.start(tcp, Some(peer), None).await;
+        }
+        if let Some(proxy) = way {
+            if !https && self.resolver.goes_by_name(addresses) {
+                let peer = addresses.first().copied();
+                let wire = proxy.open(None).await?;
+                return self.start(wire, peer, Some(proxy)).await;
+            }
+            let (wire, peer) = proxy.open_to(host, addresses, *port, *https).await?;
+            if !https {
+                return self.start(wire, peer, None).await;
+            }
+            return self.start(secured(host, wire).await?, peer, None).await;
         }
         let (tcp, peer) = first_to_answer(addresses, *port).await?;
         let _ = tcp.set_nodelay(true);
         if !https {
-            return self.start(tcp, peer).await;
+            return self.start(tcp, Some(peer), None).await;
         }
-        let config = crate::http_out::tls_config().ok_or(Failed::Tls("no root certificates"))?;
-        let name = rustls::pki_types::ServerName::try_from(host.clone())
-            .map_err(|_| Failed::Tls("name"))?;
-        let tls = tokio_rustls::TlsConnector::from(config)
-            .connect(name, tcp)
+        self.start(secured(host, tcp).await?, Some(peer), None)
             .await
-            .map_err(|e| handshake_failed(&e))?;
-        self.start(tls, peer).await
     }
 
-    async fn start<T>(&self, stream: T, peer: IpAddr) -> Result<Connection, Failed>
+    async fn start<T>(
+        &self,
+        stream: T,
+        peer: Option<IpAddr>,
+        reader: Option<Arc<Proxy>>,
+    ) -> Result<Connection, Failed>
     where
         T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
@@ -741,9 +861,35 @@ impl Upstream {
         Ok(Connection {
             sender,
             peer,
+            reader,
             _task: Running(task.abort_handle()),
         })
     }
+}
+
+/// The same connection, encrypted, its certificate checked against `host` (as `host_key` gives it).
+pub async fn secured<T>(host: &str, stream: T) -> Result<tokio_rustls::client::TlsStream<T>, Failed>
+where
+    T: AsyncRead + AsyncWrite + Unpin,
+{
+    let config = crate::http_out::tls_config().ok_or(Failed::Tls("no root certificates"))?;
+    let name = rustls::pki_types::ServerName::try_from(host.to_string());
+    let name = name.map_err(|_| Failed::Tls("name"))?;
+    let connector = tokio_rustls::TlsConnector::from(config);
+    let secured = connector.connect(name, stream).await;
+    secured.map_err(|e| handshake_failed(&e))
+}
+
+/// Err: the answer is not the site's but its proxy's, which read the request and wants a sign-in.
+fn let_through(
+    response: &hyper::Response<Incoming>,
+    connection: &Connection,
+) -> Result<(), Failed> {
+    if connection.reader.is_some() && response.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED
+    {
+        return Err(crate::outbound_way::refused(407));
+    }
+    Ok(())
 }
 
 /// Why there is no TLS connection: only what rustls itself refuses is about TLS. A reset or an early
@@ -758,12 +904,16 @@ fn handshake_failed(error: &std::io::Error) -> Failed {
     }
 }
 
-/// A kept connection's address, judged for this request: a public one passes every rule.
+/// A kept connection's address, judged for this request: a public one passes every rule. One without an address was
+/// judged by its name, and that must still be all there is to judge it by.
 fn may_use(idle: &Idle, reach: Reach, allowed: Option<&[IpAddr]>) -> bool {
-    let peer = idle.connection.peer;
     reach == Reach::Trusted
-        || !is_not_public(peer)
-        || allowed.is_some_and(|allowed| allowed.contains(&peer))
+        || match idle.connection.peer {
+            Some(peer) => {
+                !is_not_public(peer) || allowed.is_some_and(|allowed| allowed.contains(&peer))
+            }
+            None => allowed.is_some_and(<[IpAddr]>::is_empty),
+        }
 }
 
 /// A request's permits, given back when its answer was read or dropped.
@@ -776,13 +926,16 @@ struct Turn {
 struct Head {
     method: Method,
     target: Uri,
+    /// The whole address, for a proxy that reads the request.
+    whole: Option<Uri>,
     headers: HeaderMap,
 }
 
 impl Head {
-    fn of(ask: &Ask<'_>) -> Result<Head, Failed> {
+    /// `may_be_read`: by a proxy, which has to be told the whole address.
+    fn of(ask: &Ask<'_>, may_be_read: bool) -> Result<Head, Failed> {
         let url = ask.url;
-        let target = match url.query() {
+        let path = match url.query() {
             Some(query) => format!("{}?{query}", url.path()),
             None => url.path().to_string(),
         };
@@ -790,6 +943,14 @@ impl Head {
             (Some(host), Some(port)) => format!("{host}:{port}"),
             (Some(host), None) => host.to_string(),
             (None, _) => return Err(Failed::Address("host")),
+        };
+        let whole: Option<Uri> = if may_be_read {
+            // The name as it was judged.
+            let (_, name, port) = place_of(url)?;
+            let whole = format!("{}{path}", crate::outbound_way::origin(&name, port));
+            Some(whole.parse().map_err(|_| Failed::Address("path"))?)
+        } else {
+            None
         };
         let host = HeaderValue::from_str(&host).map_err(|_| Failed::Address("host"))?;
         let mut headers = HeaderMap::with_capacity(ask.headers.len() + 1);
@@ -813,16 +974,25 @@ impl Head {
         }
         Ok(Head {
             method: ask.method.clone(),
-            target: target.parse().map_err(|_| Failed::Address("path"))?,
+            whole,
+            target: path.parse().map_err(|_| Failed::Address("path"))?,
             headers,
         })
     }
 
-    fn request(&self, body: Body) -> Request<Body> {
+    /// `reader`: the proxy that reads the request; it is told the whole address, and who asks.
+    fn request(&self, body: Body, reader: Option<&Proxy>) -> Request<Body> {
         let mut request = Request::new(body);
         *request.method_mut() = self.method.clone();
         *request.uri_mut() = self.target.clone();
         *request.headers_mut() = self.headers.clone();
+        if let (Some(proxy), Some(whole)) = (reader, &self.whole) {
+            *request.uri_mut() = whole.clone();
+            if let Some(account) = proxy.authorization() {
+                let headers = request.headers_mut();
+                headers.insert(header::PROXY_AUTHORIZATION, account.clone());
+            }
+        }
         request
     }
 }
