@@ -27,7 +27,7 @@ const ORDER = ["backup", "integrity", "library-scan", "image-cache", "poster-pre
 
 type JobItem = ReturnType<typeof listJobs>[number];
 const rustOwns = behindFrontDoor && process.env.PORTALCAST_JOBS === "rust";
-/** Rust builds the IMDb index (job "imdb-titles", rust/src/imdb_build.rs): Node keeps only the two matching jobs. RUST_LEAVE=imdb is the way back. */
+/** Rust builds the IMDb index (job "imdb-titles", rust/crates/titles/src/imdb_build.rs): Node keeps only the two matching jobs. RUST_LEAVE=imdb is the way back. */
 export const imdbFromRust = rustOwns && process.env.PORTALCAST_IMDB === "rust";
 let snapshot: { items: JobItem[]; integrity: IntegrityReport | null } = { items: [], integrity: null };
 

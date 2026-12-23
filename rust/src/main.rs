@@ -16,8 +16,6 @@ mod alone;
 mod answer_version;
 mod cards;
 mod catalog_all;
-mod catalog_build;
-mod catalog_build_store;
 mod catalog_category;
 mod catalog_changed;
 mod catalog_file;
@@ -46,13 +44,9 @@ mod guide_download;
 mod home;
 mod home_facts;
 mod home_themes;
-mod imdb_build;
-mod imdb_match;
 mod jellyfin_sync;
 mod jobs;
 mod launch;
-mod library_names;
-mod library_nfo;
 mod library_probe;
 mod library_scan;
 mod list_catchup;
@@ -65,7 +59,6 @@ mod list_warm;
 mod local_art;
 mod local_titles;
 mod match_fix;
-mod match_rules;
 mod multipart;
 mod online_lists;
 mod override_store;
@@ -106,11 +99,9 @@ mod storage_steps;
 mod stream_failures;
 mod title_details;
 mod title_open;
-mod title_people;
 mod title_side;
 mod title_store;
 mod title_words;
-mod tmdb_meta;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
 use portalcast_accounts::{
@@ -130,6 +121,10 @@ use portalcast_media::{
 use portalcast_net::{
     api, hapi_bytes, home_version, http_out, route_gate, security, stream_events, stream_relay,
     stream_tokens, tmdb_http, upstream, viewer, watching,
+};
+use portalcast_titles::{
+    catalog_build, imdb_build, imdb_match, library_names, library_nfo, match_rules, title_people,
+    tmdb_meta,
 };
 
 fn main() -> std::process::ExitCode {

@@ -30,37 +30,7 @@ const POST_BLOCK: usize = 1 << 16;
 /// Node's sort key is `-2s * 2^20 + position`: past 2^20 positions its order differs.
 const MAX_POSITIONS: usize = 1 << 20;
 
-/// What a character beyond ASCII becomes in normalizeText (accents off, full-width forms,
-/// ligatures), recorded from Node (gen-search-fold.ts); one not listed only breaks a word.
-const FOLD: &[(u32, &str)] = include!("search_fold.in");
-
-/// searchIndex.ts normalizeText.
-pub(crate) fn normalize(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut gap = false;
-    let mut add = |c: char| match c {
-        'a'..='z' | '0'..='9' => {
-            if gap && !out.is_empty() {
-                out.push(' ');
-            }
-            gap = false;
-            out.push(c);
-        }
-        _ => gap = true,
-    };
-    for c in s.chars() {
-        match c {
-            '\'' | '`' => {}
-            '&' => " and ".chars().for_each(&mut add),
-            c if c.is_ascii() => add(c.to_ascii_lowercase()),
-            c => match FOLD.binary_search_by_key(&u32::from(c), |e| e.0) {
-                Ok(i) => FOLD[i].1.chars().for_each(&mut add),
-                Err(_) => add(' '),
-            },
-        }
-    }
-    out
-}
+pub(crate) use portalcast_base::search_fold::normalize;
 
 /// views.ts: /^(19|20)\d\d$/.
 pub(crate) fn is_year(w: &str) -> bool {

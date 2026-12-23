@@ -33,20 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Movie,
-    Series,
-}
-
-impl Kind {
-    fn prefix(self) -> &'static str {
-        match self {
-            Kind::Movie => "movie_",
-            Kind::Series => "series_",
-        }
-    }
-}
+pub use portalcast_base::kind::Kind;
 
 /// What an image address needs to be proxied (proxied_image_url).
 pub(crate) struct ImageCtx<'a> {
@@ -205,9 +192,7 @@ pub(crate) fn to_fixed1(x: f64) -> Option<String> {
     Some(format!("{x:.1}"))
 }
 
-pub(crate) fn json_str(s: &str) -> String {
-    serde_json::to_string(s).unwrap_or_default()
-}
+pub(crate) use portalcast_base::js_json::json_str;
 
 /// The text of a JSON string value; None for anything else.
 pub(crate) fn raw_str(raw: &str) -> Option<String> {

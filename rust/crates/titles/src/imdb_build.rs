@@ -1,7 +1,7 @@
 #![allow(dead_code)] // wired by the lead
 //! `portalcast imdb-build`: downloads IMDb's six free files and builds `imdb.db` (titles, every name a
 //! title is known by, credits), as src/content/imdbIndex.ts workerMain does, and exits. A process of its
-//! own, as catalog_build.rs: the memory goes back to the system when it ends. rust/src/imdb_match.rs reads
+//! own, as catalog_build.rs: the memory goes back to the system when it ends. rust/crates/titles/src/imdb_match.rs reads
 //! the file; rust/tests/cases/imdb-build.json has files recorded from Node's own build.
 //!
 //! **Memory** (aim: under 150 MB; Node holds about 120 MB of arrays plus SQLite's sorts). Nothing is held
@@ -1673,12 +1673,8 @@ mod tests {
     use flate2::write::GzEncoder;
     use rusqlite::types::ValueRef;
 
-    const CASES: &str = "rust/tests/cases";
-
     fn recorded() -> Value {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(CASES)
-            .join("imdb-build.json");
+        let path = portalcast_base::testing::cases().join("imdb-build.json");
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 

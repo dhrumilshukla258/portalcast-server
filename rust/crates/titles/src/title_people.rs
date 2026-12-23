@@ -7,7 +7,7 @@
 //! time, and every write moves the catalog's version (src/content/catalog/changes.ts), which makes
 //! every app fetch its screens again. The rows are the same.
 
-use crate::catalog_page::Kind;
+use crate::kind::Kind;
 use crate::match_rules::is_space;
 use crate::tmdb_meta::Person;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 /// TMDB's w185 photos are stored as their path ("/abc.jpg").
 const TMDB_W185: &str = "https://image.tmdb.org/t/p/w185";
 
-pub(crate) fn pack_photo(photo: &str) -> &str {
+pub fn pack_photo(photo: &str) -> &str {
     match photo.strip_prefix(TMDB_W185) {
         Some(path) if path.starts_with('/') => path,
         _ => photo,
@@ -34,7 +34,7 @@ pub fn title_key(kind: Kind, id: &str, tmdb_id: Option<i64>) -> String {
 
 /// people.ts uniqueTmdbPersonByName: whom a name without an id (from an NFO) means. Only a name of
 /// two words or more that exactly one TMDB person carries; anything else would be a guess.
-pub(crate) fn unique_tmdb_person(conn: &Connection, name: &str) -> rusqlite::Result<Option<i64>> {
+pub fn unique_tmdb_person(conn: &Connection, name: &str) -> rusqlite::Result<Option<i64>> {
     if name.split(is_space).filter(|w| !w.is_empty()).count() < 2 {
         return Ok(None);
     }

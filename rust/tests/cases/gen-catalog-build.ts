@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/catalog-build.json and the snapshot files it names
 // (rust/tests/cases/catalog-build/*.bin): small databases with invented titles, given as SQL, and the
-// exact file Node builds from each (src/content/catalog/builder.ts and format.ts). rust/src/catalog_build.rs
+// exact file Node builds from each (src/content/catalog/builder.ts and format.ts). rust/crates/titles/src/catalog_build.rs
 // must write the same bytes. A large file is kept as its SHA-1 only.
 //   fails: true          Node's build fails too, or (node: true) it is one Rust leaves to Node.
 // Run: npx tsx rust/tests/cases/gen-catalog-build.ts

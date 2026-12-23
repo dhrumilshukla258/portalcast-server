@@ -1,6 +1,6 @@
 // Setting catalogBuild = rust (src/content/catalog/buildProcess.ts, store.ts): what the Rust program is
 // given and how its answer is read, with a stand-in for it, and Node building when there is no program
-// or it fails. The program itself is tested in rust/src/catalog_build.rs.
+// or it fails. The program itself is tested in rust/crates/titles/src/catalog_build.rs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";

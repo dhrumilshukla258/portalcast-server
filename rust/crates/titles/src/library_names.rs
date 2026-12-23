@@ -94,7 +94,7 @@ static EPISODE: LazyLock<Regex> =
 // ── file names ─────────────────────────────────────────────────────────────────
 
 /// path.extname: with its dot, "" for none.
-pub(crate) fn extension(name: &str) -> &str {
+pub fn extension(name: &str) -> &str {
     match name.rfind('.') {
         None | Some(0) => "",
         _ if name == ".." => "",
@@ -103,7 +103,7 @@ pub(crate) fn extension(name: &str) -> &str {
 }
 
 /// The name without it.
-pub(crate) fn base(name: &str) -> &str {
+pub fn base(name: &str) -> &str {
     &name[..name.len() - extension(name).len()]
 }
 
@@ -111,11 +111,11 @@ pub fn is_video(name: &str) -> bool {
     VIDEO.contains(&extension(name).to_lowercase().as_str())
 }
 
-pub(crate) fn is_subtitle(name: &str) -> bool {
+pub fn is_subtitle(name: &str) -> bool {
     SUBTITLE.contains(&extension(name).to_lowercase().as_str())
 }
 
-pub(crate) fn is_extra_folder(name: &str) -> bool {
+pub fn is_extra_folder(name: &str) -> bool {
     EXTRA_FOLDERS.contains(&name.to_lowercase().as_str())
 }
 
@@ -352,18 +352,10 @@ pub fn parse_episode(base: &str, season: Option<i64>) -> Option<ParsedEpisode> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
+    use crate::testing::recorded;
     use serde_json::{Value, json};
-    use std::path::Path;
-
-    pub(crate) fn recorded(part: &str) -> Vec<Value> {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/library-scan.json");
-        let all: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
-        let cases = all["pure"][part].as_array().unwrap().clone();
-        assert!(!cases.is_empty(), "{part}");
-        cases
-    }
 
     fn text(v: &Value) -> &str {
         v.as_str().unwrap()

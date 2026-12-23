@@ -26,17 +26,17 @@ use std::sync::LazyLock;
 pub(crate) static NULL: Value = Value::Null;
 
 /// `v[key]`: null for a missing key or a value that is not an object.
-pub(crate) fn get<'a>(v: &'a Value, key: &str) -> &'a Value {
+pub fn get<'a>(v: &'a Value, key: &str) -> &'a Value {
     v.get(key).unwrap_or(&NULL)
 }
 
 /// Leaves the answer to Node: a value of a type this does not read as Node does.
-pub(crate) fn odd<T>() -> Option<T> {
+pub fn odd<T>() -> Option<T> {
     why("odd_value")
 }
 
 /// JavaScript's `\s`.
-pub(crate) fn is_space(c: char) -> bool {
+pub fn is_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
@@ -51,12 +51,12 @@ pub(crate) fn is_space(c: char) -> bool {
 }
 
 /// The characters JavaScript's `.` does not match.
-pub(crate) fn is_line_end(c: char) -> bool {
+pub fn is_line_end(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
 /// A string's JavaScript length.
-pub(crate) fn len16(s: &str) -> usize {
+pub fn len16(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
@@ -95,7 +95,7 @@ fn valid_decimal(s: &str) -> bool {
 }
 
 /// `Number(text)`; None for a form this does not read exactly (a hexadecimal past 2^53).
-pub(crate) fn js_number(s: &str) -> Option<f64> {
+pub fn js_number(s: &str) -> Option<f64> {
     let t = js_trim(s);
     if t.is_empty() {
         return Some(0.0);
@@ -168,7 +168,7 @@ pub(crate) fn js_num_string(n: &Number) -> Option<String> {
 }
 
 /// JavaScript truthiness.
-pub(crate) fn truthy(v: &Value) -> bool {
+pub fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
         Value::Bool(b) => *b,
@@ -179,7 +179,7 @@ pub(crate) fn truthy(v: &Value) -> bool {
 }
 
 /// `Number(v)`; None for an array or an object.
-pub(crate) fn to_number(v: &Value) -> Option<f64> {
+pub fn to_number(v: &Value) -> Option<f64> {
     match v {
         Value::Null => Some(0.0),
         Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
@@ -190,7 +190,7 @@ pub(crate) fn to_number(v: &Value) -> Option<f64> {
 }
 
 /// `String(v || "")`: the text of a truthy value, None inside Some for a falsy one.
-pub(crate) fn truthy_text(v: &Value) -> Option<Option<String>> {
+pub fn truthy_text(v: &Value) -> Option<Option<String>> {
     match v {
         Value::String(s) if !s.is_empty() => Some(Some(s.clone())),
         Value::Number(n) if truthy(v) => Some(Some(js_num_string(n)?)),
@@ -210,12 +210,12 @@ pub(crate) fn text(v: &Value) -> Option<Option<&str>> {
 }
 
 /// `v || null` of a text field: an empty string is none.
-pub(crate) fn text_or_none(v: &Value) -> Option<Option<&str>> {
+pub fn text_or_none(v: &Value) -> Option<Option<&str>> {
     Some(text(v)?.filter(|s| !s.is_empty()))
 }
 
 /// `list || []` where a list is expected.
-pub(crate) fn list(v: &Value) -> Option<&[Value]> {
+pub fn list(v: &Value) -> Option<&[Value]> {
     match v {
         Value::Null => Some(&[]),
         Value::Array(a) => Some(a),
@@ -224,7 +224,7 @@ pub(crate) fn list(v: &Value) -> Option<&[Value]> {
 }
 
 /// The first four UTF-16 units of a text (`slice(0, 4)`); None when that cuts a character.
-pub(crate) fn first_four_units(s: &str) -> Option<String> {
+pub fn first_four_units(s: &str) -> Option<String> {
     let mut out = String::new();
     let mut units = 0;
     for c in s.chars() {
@@ -277,7 +277,7 @@ static KEY_YEAR: LazyLock<Regex> =
 
 /// seasonParts.ts seasonMarkerOf's `base`: the show's key without a season marker; None when the
 /// name has none. `name` passes `exact`.
-pub(crate) fn season_base(rules: &Rules, name: &str) -> Option<String> {
+pub fn season_base(rules: &Rules, name: &str) -> Option<String> {
     let key = rules.normalize_title_key(name);
     let key = MARKER_YEAR.replacen(&key, 1, "").into_owned();
     let found = MARKERS.iter().find_map(|re| re.find(&key))?;
@@ -876,11 +876,9 @@ pub fn portal_plot(item: &Value) -> Option<Option<String>> {
 pub(crate) fn recorded() -> Value {
     let mut all = serde_json::Map::new();
     for file in ["match-rules", "match-picks", "match-imdb", "match-meta"] {
-        let text = std::fs::read_to_string(format!(
-            "{}/rust/tests/cases/{file}.json",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .expect("recorded cases (npx tsx rust/tests/cases/gen-match-rules.ts)");
+        let text =
+            std::fs::read_to_string(portalcast_base::testing::cases().join(format!("{file}.json")))
+                .expect("recorded cases (npx tsx rust/tests/cases/gen-match-rules.ts)");
         let part: Value = serde_json::from_str(&text).expect("cases JSON");
         all.extend(part.as_object().expect("an object").clone());
     }

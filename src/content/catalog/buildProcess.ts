@@ -16,7 +16,7 @@
 // channel: if the server dies, the channel closes and the child exits by itself.
 //
 // With `catalogBuild` = rust the child is the Rust server's own program instead
-// (rust/src/catalog_build.rs, `portalcast catalog-build`): the same bytes with a fraction of the
+// (rust/crates/titles/src/catalog_build.rs, `portalcast catalog-build`): the same bytes with a fraction of the
 // memory. It gets its input as one line on stdin, which then stays open (when it closes, the child
 // exits), and says on stdout when a stage ends. Only the Rust server tells us where its program is
 // (PORTALCAST_FRONT_PROGRAM); without it (native packages, `npm start`) Node's child builds.

@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/imdb-build.json: six small IMDb files (invented titles and people only) per case, and
 // the tables of the imdb.db that Node's own build makes from them (src/content/imdbIndex.ts buildImdbIndex, run for
-// real on files in a temp folder, no network). rust/src/imdb_build.rs must build the same rows (titles, names, credits,
+// real on files in a temp folder, no network). rust/crates/titles/src/imdb_build.rs must build the same rows (titles, names, credits,
 // meta counts); a case Node's build fails on (`node: null`) must fail there too.
 //   files: each is text (gzipped here), {bytes: [...]} (bytes, gzipped), {members: [...]} (gzip members one after
 //   the other) or {raw: [...]} (the gzip file's own bytes). cut: {file, drop}: that many bytes are cut off its end.

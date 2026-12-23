@@ -33,7 +33,7 @@ use crate::catalog_build_json::{
 use crate::catalog_build_store::{
     Dict, Kind, MAGIC, Paged, Pool, Sheet, Texts, WordIndex, Writer, offsets_of, term_slots,
 };
-use crate::catalog_search::normalize;
+use crate::search_fold::normalize;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, Row};
 use serde_json::{Value, json};
@@ -1507,10 +1507,8 @@ impl Stars {
 mod tests {
     use super::*;
 
-    const CASES: &str = "rust/tests/cases";
-
     fn cases() -> (PathBuf, Value) {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(CASES);
+        let dir = portalcast_base::testing::cases();
         let text = std::fs::read_to_string(dir.join("catalog-build.json")).unwrap();
         (
             dir.join("catalog-build"),

@@ -163,7 +163,7 @@ const init = async () => {
   // IMDb matching (setting imdbMatching, off by default; content/imdbIndex.ts): the files are
   // downloaded and indexed weekly, and at once when the setting is turned on (or the index is
   // missing at start-up); titles TMDB never matched are tried against it a few hundred at a time.
-  // With the front door building it (rust/src/imdb_build.rs, job in rust/src/jobs.rs) Node registers neither the job nor its triggers.
+  // With the front door building it (rust/crates/titles/src/imdb_build.rs, job in rust/src/jobs.rs) Node registers neither the job nor its triggers.
   if (!imdbFromRust) registerJob({
     name: "imdb-titles", label: "Download IMDb titles and build the match index (when IMDb matching is on)", everyMs: 7 * 24 * 60 * 60 * 1000, lastMade: imdbIndexMadeAt,
     run: async () => {

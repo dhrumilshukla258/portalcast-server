@@ -345,6 +345,12 @@ pub struct Paged<T> {
     len: usize,
 }
 
+impl<T: Copy> Default for Paged<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<T: Copy> Paged<T> {
     pub fn new() -> Paged<T> {
         Paged {
@@ -459,6 +465,12 @@ pub struct Dict {
     texts: Texts,
     hashes: Vec<u32>,
     table: Table,
+}
+
+impl Default for Dict {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Dict {
@@ -737,6 +749,12 @@ pub struct WordIndex {
     pair_item: Paged<u32>,
     pair_word: Paged<u32>,
     joined: Vec<u8>,
+}
+
+impl Default for WordIndex {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl WordIndex {

@@ -1,6 +1,6 @@
 # Plan: the Rust server in crates
 
-Steps 0 to 4 are written: the workspace, `base`, `net`, `media` and `accounts` (the last one not compiled yet). Goal: a change compiles and tests only its own part. While all of it was one crate, every change
+Steps 0 to 5 are written: the workspace, `base`, `net`, `media`, `accounts` and the clean half of `titles` (that last one not compiled yet). Goal: a change compiles and tests only its own part. While all of it was one crate, every change
 compiled 108,000 lines, tests included. Not a goal: other behaviour, a faster server, a crate for others to use.
 
 ## Before the split, measured (2026-12-22, kiln job 2146, warm target folder)
@@ -11,21 +11,22 @@ same machine the compile time followed the size of the code: about 0.3 s for eac
 
 ## The crates
 
-Sizes with tests. Each uses only what stands in "uses" (and what that uses). `node scripts/rust-areas.mjs` reads the same
+Sizes are the lines of the `.rs` files with their tests, counted 2026-12-22 (after step 5); the crates not made yet show what their modules hold today. Each uses only what stands in "uses" (and what that uses). `node scripts/rust-areas.mjs` reads the same
 dependencies; this split was checked against them, and what points the wrong way is listed under "What has to move".
 
 | Crate (`rust/crates/…`) | Lines | Modules | Uses |
 |---|---|---|---|
-| `base` | 8,200 | time, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, language_names, js_number, query, log, setting_list, title_clean | – |
-| `net` | 9,800 | http_out, upstream, tmdb_http, api, hapi_bytes, outcome, small_facts, home_version, watching, security, route_gate, engine_polling, stream_tokens, stream_events, stream_playlist, stream_relay, viewer | base |
-| `accounts` | 9,100 | auth, account, accounts_write, mail, google, jellyfin, sign_in_page, viewer_writes, media_info, live_connection | net |
-| `titles` | 12,400 | match_rules, imdb_match, imdb_build, tmdb_meta, title_store, title_people, catalog_build, catalog_build_store, enrich_* | net |
-| `catalog` | 26,100 | the other catalog_*, answer_version, cards, local_art, local_titles, episode_info, season_merge, title_details, person, people_search, similar, progress, discover_*, home, home_facts, home_themes, guide, sports*, online_lists, channel_list | titles, net |
-| `provider` | 18,000 | the other provider_*, list_*, guide_download | net |
-| `media` | 16,100 | image_*, local_files, local_images, jellyfin_relay, media_probe, subtitle*, live, live_portal, live_channel, live_segments | net |
-| `portalcast` (the program, `rust/src`) | 10,800 | front, control, jobs, cleanup, poster_prefill, title_open, play_link, small_routes | all |
+| `base` | 10,956 | time, kind, search_fold, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, language_names, js_number, query, log, setting_list, title_clean | – |
+| `net` | 12,466 | http_out, upstream, tmdb_http, api, hapi_bytes, outcome, small_facts, home_version, watching, security, route_gate, engine_polling, stream_tokens, stream_events, stream_playlist, stream_relay, viewer | base |
+| `accounts` | 9,765 | auth, account, accounts_write, mail, google, jellyfin, sign_in_page, viewer_writes, media_info, live_connection | net |
+| `titles` | 12,568 (done) | match_rules, imdb_match, imdb_build, tmdb_meta, title_people, catalog_build, catalog_build_store, library_names, library_nfo | base, net |
+| `titles`, second half | 16,487 (waits) | enrich_run, enrich_sources, enrich_fixups, title_store, match_fix, people_jobs, library_scan, library_probe, jellyfin_sync | `titles`, and the provider's `list_store`, `list_source`, `provider_door`; library_probe also `media` |
+| `catalog` | 28,504 | the other catalog_*, answer_version, cards, local_art, local_titles, episode_info, season_merge, title_details, person, people_search, similar, progress, discover_*, home, home_facts, home_themes, guide, sports*, online_lists, channel_list | titles, net |
+| `provider` | 23,221 | the other provider_*, list_*, guide_download | net |
+| `media` | 19,286 | image_*, local_files, local_images, jellyfin_relay, media_probe, subtitle*, live, live_portal, live_channel, live_segments | net |
+| `portalcast` (the program, `rust/src`) | 35,567 | front, control, jobs, cleanup, poster_prefill, title_open, play_link, small_routes, admin_*, start_up, storage_steps, stream_failures, title_side, channel_logos, custom_art, what joins two crates | all |
 
-`accounts`, `titles`, `provider` and `media` do not know each other. What joins two of them stays in the program. `catalog` is
+`accounts`, `titles`, `provider` and `media` do not know each other. `titles` as made is the half that needs no provider: the second half reads the provider's lists (`list_store` 1,001 lines, `list_source::{ListSource, Reply, Pace}`, `provider_door::Given`) and asks the provider through them, so it joins `titles` and `provider`. It moves when those three (about 1,350 lines, no other dependency than `time` and `provider_side` for `ProviderLists`, which stays) go down to `net`: not now, as another branch changes `list_*`. `title_store` waits with it: one of its tests sweeps through `enrich_run::end_hidden`. What joins two of them stays in the program. `catalog` is
 the largest; Home, guide and sports can leave it later if its numbers ask for it.
 
 What tests of several areas share, and where `rust/tests/cases` lies, is `portalcast_base::testing`; stand-ins for providers and sites are `portalcast_net::testing`. They exist only with the
@@ -43,7 +44,9 @@ program itself is found only by a build without tests (`rust-release`, `both`).
 | `home_version` with `Written` (viewer_writes); `Facts` (small_routes) with `ServerKeys` (subtitle_accounts) | `net::home_version`, `net::small_facts` (done) | the answer stamp holds them |
 | `active_profile` (catalog_groups), `decoded` (catalog_route), `values` (play_link), `js_number` (catalog_page), `number_of` (episode_info), the table of language names | `base::db`, `query`, `js_number`, `language_names` (done) | small helpers that other crates borrow |
 | `origin` (catalog_route), `viewer_label` (channel_list) | `net::outcome` (done) | the same |
-| `strip_id` (catalog_groups), `Kind` (catalog_page), `normalize` with its table (catalog_search), `of_other_profile` (season_merge) | base | the same, for `titles` and `provider` |
+| `Kind` (catalog_page), `normalize` with its table (catalog_search), `json_str` (catalog_page) | `base::kind`, `base::search_fold`, `base::js_json` (done; the old places pass them on) | `titles` needs them |
+| `strip_id` (catalog_groups), `of_other_profile` (season_merge) | base, when `provider` or the second half of `titles` is made | `titles` as made does not use them |
+| the replay of the library's pure cases (`library_names::tests::recorded`) | `titles::testing::recorded` (done) | `library_probe`, which stays in the program, replays them too |
 | `LocalPlay` (play_link) | `media::local_files` (done) | it makes the link |
 | `PortalCalls` (live_portal) | stays in media | its other user, title_open, is in the program |
 | help inside `catalog_route::tests`, `subtitles::tests`, `image_cache::tests` | `base::testing`, `net::testing`, `media::testing` (done) | other areas' tests use it |
@@ -78,9 +81,9 @@ Each step is one commit, moves files with `git mv`, changes no behaviour, and is
    tests every crate, `rust-areas.mjs` reads every crate.
 1. **`base`** (done).
 2. **`net`** (done), with the small types above.
-3. **`media`** (done), then **`accounts`** (written 2026-12-22, not compiled yet).
+3. **`media`** (done), then **`accounts`** (done).
 4. **`provider`**, once `list_*` and `guide_download` are merged and used.
-5. **`titles`**, once the title store and the IMDb build are; then **`catalog`** after the catalog keeper.
+5. **`titles`**: the half without the provider is written (2026-12-22, not compiled yet); the second half after `list_store`, `list_source` and `provider_door` have gone to `net`. Then **`catalog`** after the catalog keeper.
 
 Measure after step 1 and after step 3. Stop there if a change in `media` does not come under 45 s.
 

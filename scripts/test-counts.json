@@ -1,4 +1,4 @@
 {
-  "rust": { "accounts": 75, "base": 80, "front": 35, "media": 110, "net": 86, "portalcast": 626 },
+  "rust": { "accounts": 75, "base": 80, "front": 35, "media": 110, "net": 86, "portalcast": 585, "titles": 41 },
   "node": { "test": 367 }
 }

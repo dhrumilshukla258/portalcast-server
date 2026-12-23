@@ -10,7 +10,8 @@
 //! Not as Node: a character number past the last one (`&#99999999;`) stays as it is written. Node drops the
 //! whole file for it.
 
-use crate::catalog_page::{js_number, json_str};
+use crate::js_json::json_str;
+use crate::js_number::js_number;
 use crate::library_names::whole;
 use crate::match_rules::{self, is_space};
 use crate::settings::js_trim;
@@ -22,7 +23,7 @@ use std::ops::Range;
 /// The most that is read of a file, in JavaScript's units (scanner.ts readNfo).
 const NFO_MAX: usize = 512 * 1024;
 /// No longer text of these many units is longer than this in bytes.
-pub(crate) const NFO_BYTES_MAX: u64 = 3 * NFO_MAX as u64;
+pub const NFO_BYTES_MAX: u64 = 3 * NFO_MAX as u64;
 const TEXT_MAX: usize = 2_000;
 const PLOT_MAX: usize = 20_000;
 const LIST_MAX: usize = 500;
@@ -268,7 +269,7 @@ fn is_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-pub(crate) fn is_imdb_id(text: &str) -> bool {
+pub fn is_imdb_id(text: &str) -> bool {
     text.strip_prefix("tt").is_some_and(is_digits)
 }
 
@@ -519,7 +520,7 @@ impl Nfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library_names::tests::recorded;
+    use crate::testing::recorded;
 
     #[test]
     fn nfo_files_are_read_as_node_reads_them() {

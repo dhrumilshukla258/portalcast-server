@@ -550,6 +550,7 @@ dependencies = [
  "portalcast-base",
  "portalcast-media",
  "portalcast-net",
+ "portalcast-titles",
  "regex",
  "ring",
  "rusqlite",
@@ -646,6 +647,24 @@ dependencies = [
  "sha2",
  "tokio",
  "tokio-rustls",
+ "url",
+]
+
+[[package]]
+name = "portalcast-titles"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "http-body-util",
+ "hyper",
+ "portalcast-base",
+ "portalcast-net",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "sha1",
+ "tokio",
  "url",
 ]
 

@@ -206,8 +206,8 @@ pub fn resolution_label(width: Option<i64>, height: Option<i64>) -> Option<&'sta
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library_names::tests::recorded;
     use portalcast_base::testing::TempFolder;
+    use portalcast_titles::testing::recorded;
 
     #[test]
     fn answers_are_read_as_node_reads_them() {

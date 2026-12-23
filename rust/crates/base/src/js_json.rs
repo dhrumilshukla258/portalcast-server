@@ -15,6 +15,11 @@ const MAX_INDEX: u64 = u32::MAX as u64 - 1;
 /// Deeper than this is left to Node (no deep recursion here).
 const MAX_DEPTH: usize = 64;
 
+/// A text as a JSON string (JSON.stringify of it).
+pub fn json_str(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_default()
+}
+
 pub fn restringify(text: &str) -> Option<String> {
     let mut reader = Reader {
         bytes: text.as_bytes(),
