@@ -229,7 +229,7 @@ struct Job {
 }
 
 /// What became of it.
-enum Made {
+enum Tried {
     Yes,
     /// It cannot be, now or for good: that is noted.
     No,
@@ -637,14 +637,14 @@ impl Library {
                     let original = &all[job.of];
                     let done = self.make_one(original, job.width, config, facts, secret);
                     match done.await {
-                        Made::Yes => (made, away, busy) = (made + 1, 0, 0),
-                        Made::No => (away, busy) = (0, 0),
-                        Made::Away => {
+                        Tried::Yes => (made, away, busy) = (made + 1, 0, 0),
+                        Tried::No => (away, busy) = (0, 0),
+                        Tried::Away => {
                             is_whole = false;
                             away += 1;
                             break;
                         }
-                        Made::Busy => {
+                        Tried::Busy => {
                             work.push_back(job);
                             busy += 1;
                             if busy == BUSY_MOST {
@@ -676,10 +676,10 @@ impl Library {
         config: &Config,
         facts: &Facts,
         secret: &Secret,
-    ) -> Made {
+    ) -> Tried {
         let (address, kind) = (original.address.as_str(), original.kind);
         let Some((Ok(asked), _)) = read(address) else {
-            return Made::No;
+            return Tried::No;
         };
         let source = match self.find(asked, kind, config).await {
             Ok(Found::There(item)) => picture_path(&item, kind, width).map(Source::There),
@@ -690,7 +690,7 @@ impl Library {
             Ok(Found::None) | Err(_) => None,
         };
         let Some(source) = source else {
-            return Made::No;
+            return Tried::No;
         };
         let name = name_of(address, width);
         let wanted = Wanted {
@@ -706,14 +706,14 @@ impl Library {
         let key = key_with(config, secret, address, width);
         match self.copy(key, wanted, config, facts).await {
             // The original was given for it.
-            Some(Kept::Bytes(_)) if notes.is_paused(&name, now_ms()) => Made::No,
-            Some(Kept::Bytes(_) | Kept::File(_)) => Made::Yes,
+            Some(Kept::Bytes(_)) if notes.is_paused(&name, now_ms()) => Tried::No,
+            Some(Kept::Bytes(_) | Kept::File(_)) => Tried::Yes,
             Some(Kept::Missing) => {
                 notes.gone(&name, &original.is);
-                Made::No
+                Tried::No
             }
-            Some(Kept::Node(BUSY)) => Made::Busy,
-            _ => Made::Away,
+            Some(Kept::Node(BUSY)) => Tried::Busy,
+            _ => Tried::Away,
         }
     }
 }
