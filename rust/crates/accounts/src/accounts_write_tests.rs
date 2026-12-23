@@ -498,7 +498,6 @@ fn what_is_left_to_node() {
     };
     let new =
         |email: &str, password: Value| json!({ "email": email, "name": "N", "password": password });
-    assert!(is_left(SIGNUP, new("\u{e9}@example.org", GOOD.into()), 9));
     assert!(is_left(SIGNUP, new("a@example.org", json!([GOOD])), 9));
     assert!(is_left(
         SETUP,
@@ -507,6 +506,19 @@ fn what_is_left_to_node() {
     ));
     assert!(is_left("/api/auth/login", json!({}), 2));
     assert_eq!(count(&db, "SELECT COUNT(*) FROM users"), 0);
+}
+
+/// An address with other letters is somebody's like any other, and compared as Node does.
+#[test]
+fn an_address_may_have_any_letters() {
+    let db = database();
+    let new = json!({ "email": "\u{c9}va@Example.org", "name": "N", "password": GOOD });
+    let made = post(SIGNUP, &db, &config(), 1_800_000_000_000, &new).outcome;
+    assert!(made.status.is_success(), "{}", made.json);
+    let email: String = lock(&db)
+        .query_row("SELECT email FROM users", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(email, "\u{e9}va@example.org");
 }
 
 /// One letter an account in ten minutes; whoever asks more often hears the same.
