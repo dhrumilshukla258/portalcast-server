@@ -101,7 +101,7 @@ pub fn approval_requests(admins: &str, name: &str, email: &str) -> Vec<Letter> {
         })
         .collect();
     if letters.is_empty() {
-        crate::front::log(
+        crate::log(
             json!({ "event": "mail_skipped", "mail": "approval request", "error": "no admin email is set" }),
         );
     }
@@ -243,7 +243,7 @@ fn test_letter(to: &str) -> Letter {
 pub fn send_later(settings: &Settings, letter: Letter) {
     let what = letter.what;
     let log = move |event: &str, error: Option<&str>| {
-        crate::front::log(json!({ "event": event, "mail": what, "error": error }));
+        crate::log(json!({ "event": event, "mail": what, "error": error }));
     };
     let Some(config) = Config::from(settings) else {
         log("mail_skipped", Some("mail is not set up"));
@@ -453,7 +453,7 @@ async fn after_connecting(
             offers = talk.greet().await?;
             is_encrypted = true;
         } else if upgrade.may_stay_plain {
-            crate::front::log(json!({ "event": "mail_not_encrypted", "mail": letter.what }));
+            crate::log(json!({ "event": "mail_not_encrypted", "mail": letter.what }));
         } else {
             return Err(Failed::NoTls);
         }

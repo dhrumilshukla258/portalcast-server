@@ -546,6 +546,7 @@ dependencies = [
  "httpdate",
  "hyper",
  "hyper-util",
+ "portalcast-accounts",
  "portalcast-base",
  "portalcast-media",
  "portalcast-net",
@@ -556,6 +557,27 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
+ "sha2",
+ "tokio",
+ "tokio-rustls",
+ "url",
+]
+
+[[package]]
+name = "portalcast-accounts"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "getrandom 0.4.3",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "portalcast-base",
+ "portalcast-net",
+ "ring",
+ "rusqlite",
+ "rustls",
+ "serde_json",
  "sha2",
  "tokio",
  "tokio-rustls",

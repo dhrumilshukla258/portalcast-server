@@ -725,9 +725,7 @@ impl Hall {
             if slow.is_empty() {
                 return;
             }
-            crate::front::log(
-                serde_json::json!({ "event": "live_dropped_slow", "sessions": slow.len() }),
-            );
+            crate::log(serde_json::json!({ "event": "live_dropped_slow", "sessions": slow.len() }));
             for id in slow {
                 self.close(&id, CLOSE);
             }

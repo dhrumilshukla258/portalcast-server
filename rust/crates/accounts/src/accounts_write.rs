@@ -59,7 +59,7 @@ const NEXT_RESET_MS: u64 = 10 * 60 * 1000;
 const ADMIN_TOKEN_S: u64 = 24 * 60 * 60;
 /// The largest body hapi takes for the set-up (setup.ts maxBytes).
 const MAX_SETUP: usize = 16 * 1024;
-pub(crate) const PREFERENCES: &str =
+pub const PREFERENCES: &str =
     r#"{"preferredContentType":"movie","favorites":[],"recentChannels":[]}"#;
 
 /// Who may hash a password now, one each: sign-ups wait for each other only, and an address somebody
@@ -213,7 +213,7 @@ fn refused(message: &str) -> Outcome {
 
 /// Node's answer to anything unforeseen.
 fn broken(route: &str, why: &str) -> Outcome {
-    crate::front::log(
+    crate::log(
         serde_json::json!({ "event": "account_route_failed", "route": route, "error": why }),
     );
     reply(
@@ -266,7 +266,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// password.ts hashPassword: what `passwordHash` and `salt` hold.
-pub(crate) fn hashed(password: &str, iterations: u32) -> (String, String) {
+pub fn hashed(password: &str, iterations: u32) -> (String, String) {
     let salt = random_hex::<16>();
     let hash = pbkdf2_sha512(password.as_bytes(), salt.as_bytes(), iterations);
     (format!("{iterations}${}", hex(&hash)), salt)
@@ -441,9 +441,9 @@ fn end_sign_ins(
     )
 }
 
-pub(crate) fn log_ended(user: i64, count: usize, reason: &str) {
+pub fn log_ended(user: i64, count: usize, reason: &str) {
     if count > 0 {
-        crate::front::log(
+        crate::log(
             serde_json::json!({ "event": "sessions_revoked", "userId": user, "count": count, "reason": reason }),
         );
     }
@@ -545,7 +545,7 @@ fn set_up(db: &Mutex<Connection>, ctx: &Context, config: &Config, body: &Value) 
         }
         let refresh = issue_refresh_token(&tx, ctx, user.id, client_type)?;
         tx.commit()?;
-        crate::front::log(
+        crate::log(
             serde_json::json!({ "event": "first_admin_made", "userId": user.id, "ip": ctx.ip }),
         );
         log_ended(user.id, ended, "first set-up");

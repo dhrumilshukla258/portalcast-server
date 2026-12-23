@@ -1,7 +1,7 @@
 // Writes rust/tests/cases/auth-jellyfin.json: what POST /api/auth/jellyfin does
 // (src/routes/account/auth.ts, content/library/jellyfin.ts jellyfinAuthenticate) against a
 // stand-in Jellyfin (setJellyfinTransport): the request sent to Jellyfin, the answer, the users
-// and refresh_tokens rows, the events. rust/src/jellyfin.rs and auth.rs must do the same.
+// and refresh_tokens rows, the events. rust/crates/accounts/src/jellyfin.rs and auth.rs must do the same.
 // Run: npx tsx rust/tests/cases/gen-auth-jellyfin.ts
 // Cases marked leftToNode are ones Rust hands to Node (a new account waiting for approval:
 // Node emails the admin).

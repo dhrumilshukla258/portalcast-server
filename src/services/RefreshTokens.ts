@@ -58,7 +58,7 @@ const REPEAT_MS = 30_000;
 const MAX_REPEATS = 3;
 const isJustNow = (at: Date) => Math.abs(Date.now() - at.getTime()) < REPEAT_MS;
 
-/** This rotated token, whose successor an older version made, may be answered once more (rust/src/auth.rs may_repeat). */
+/** This rotated token, whose successor an older version made, may be answered once more (rust/crates/accounts/src/auth.rs may_repeat). */
 async function mayRepeat(row: RefreshToken, transaction: Transaction): Promise<boolean> {
   if (!isJustNow(row.revokedAt!)) return false;
   const others = { family: row.family, tokenHash: { [Op.ne]: row.tokenHash } };
@@ -69,7 +69,7 @@ async function mayRepeat(row: RefreshToken, transaction: Transaction): Promise<b
   return (await RefreshToken.count({ where: { ...others, createdAt: since }, transaction })) <= MAX_REPEATS;
 }
 
-/** The refresh token that follows the one with this hash (rust/src/auth.rs successor): the same fields and the same end,
+/** The refresh token that follows the one with this hash (rust/crates/accounts/src/auth.rs successor): the same fields and the same end,
  *  so both programs always make the same one. */
 export function successorOf(hash: string, of: { userId: number; clientType: string | undefined; family: string; exp: number }): string {
   return signJWT({ userId: of.userId, type: "refresh", clientType: of.clientType, jti: successorJti(hash), fam: of.family, exp: of.exp });

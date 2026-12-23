@@ -98,7 +98,7 @@ mod tests {
     fn a_set_up_that_is_over_stays_over() {
         let server = || {
             let conn = Connection::open_in_memory().unwrap();
-            conn.execute_batch(include_str!("../schema/schema.sql"))
+            conn.execute_batch(include_str!("../../../schema/schema.sql"))
                 .unwrap();
             conn
         };
@@ -139,14 +139,14 @@ mod tests {
     /// Every case in sign-in-page.json: the same three answers as Node.
     #[test]
     fn sign_in_page_answers_match_node() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let data: Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("sign-in-page.json")).unwrap())
                 .unwrap();
         for case in data["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let conn = Connection::open_in_memory().unwrap();
-            conn.execute_batch(include_str!("../schema/schema.sql"))
+            conn.execute_batch(include_str!("../../../schema/schema.sql"))
                 .unwrap();
             for (key, value) in case["rows"].as_object().unwrap() {
                 conn.execute(

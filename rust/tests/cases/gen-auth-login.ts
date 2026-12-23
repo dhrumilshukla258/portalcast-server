@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/auth-login.json: what POST /api/auth/login (src/routes/account/auth.ts)
 // does in each situation: the answer, the users and refresh_tokens rows afterwards, the security
-// events. rust/src/auth.rs login() must do the same.
+// events. rust/crates/accounts/src/auth.rs login() must do the same.
 // Run: npx tsx rust/tests/cases/gen-auth-login.ts
 //
 // Passwords are stored as recipes (password, salt, iterations); the Rust test hashes them with

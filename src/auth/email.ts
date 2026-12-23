@@ -3,12 +3,12 @@ import nodemailer from "nodemailer";
 import { logger } from "@/infra/logger";
 import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 
-/** The Rust front door sends the mails (rust/src/mail.rs), unless RUST_LEAVE names `accounts`. */
+/** The Rust front door sends the mails (rust/crates/accounts/src/mail.rs), unless RUST_LEAVE names `accounts`. */
 export const rustSendsMail = behindFrontDoor && !(process.env.RUST_LEAVE || "").split(",").some((a) => a.trim() === "accounts");
 
 /**
  * What somebody wrote about themselves, in a letter to somebody else: short, on one line, and nothing a mail
- * program makes a link of by its `://` (rust/src/mail.rs given).
+ * program makes a link of by its `://` (rust/crates/accounts/src/mail.rs given).
  */
 function given(text: string, most: number): string {
   const line = text.replace(/[\p{Cc}\u2028\u2029]/gu, " ").replaceAll("://", " ");

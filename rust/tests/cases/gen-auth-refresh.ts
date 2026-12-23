@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/auth-refresh.json: what POST /api/auth/refresh and /api/auth/logout
 // (src/routes/account/auth.ts, services/RefreshTokens.ts) do in each situation: the answer, the
-// refresh_tokens rows afterwards, and the security events. rust/src/auth.rs must do the same.
+// refresh_tokens rows afterwards, and the security events. rust/crates/accounts/src/auth.rs must do the same.
 // Run: npx tsx rust/tests/cases/gen-auth-refresh.ts
 //
 // No token is stored (they would read as leaked secrets): tokens are recipes (fields + lifetime)

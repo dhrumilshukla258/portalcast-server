@@ -77,7 +77,7 @@ mod tests {
     /// stored preferences are not in the form JavaScript writes.
     #[test]
     fn profiles_match_node() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let data: Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("user-profile.json")).unwrap())
                 .unwrap();
@@ -85,7 +85,7 @@ mod tests {
         for case in data["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let conn = Connection::open_in_memory().unwrap();
-            conn.execute_batch(include_str!("../schema/schema.sql"))
+            conn.execute_batch(include_str!("../../../schema/schema.sql"))
                 .unwrap();
             for u in case["users"].as_array().unwrap() {
                 conn.execute(

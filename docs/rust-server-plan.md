@@ -29,7 +29,7 @@ Nobody is logged out and no data is converted:
 - **`xtream_cache` values:** zlib deflate (`services/xtreamCache.ts`).
 - **SQLite:** the same file in WAL mode, used by both servers under the table rule below.
 - **HTTP:** every JSON shape, header (`ETag`, `Cache-Control`, `X-IPTV`), status code and error body clients read.
-- **socket.io:** v4 for the web app, over long polling only (`rust/src/live_connection.rs`); every web bundle starts with polling, and no upgrade is offered.
+- **socket.io:** v4 for the web app, over long polling only (`rust/crates/accounts/src/live_connection.rs`); every web bundle starts with polling, and no upgrade is offered.
 
 ## How the move works: Rust in front, Node behind
 

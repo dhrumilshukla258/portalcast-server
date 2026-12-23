@@ -49,7 +49,7 @@ export function registerViewerSync(server: Server): void {
       return { ok: true };
     },
   });
-  // The first set-up, answered by the front door (rust/src/accounts_write.rs), saved a setting.
+  // The first set-up, answered by the front door (rust/crates/accounts/src/accounts_write.rs), saved a setting.
   server.route({
     method: "POST",
     path: "/__front/setting-saved",
