@@ -554,6 +554,29 @@ fn odd_requests_are_refused() {
 }
 
 #[test]
+fn a_deleted_profile_takes_its_due_guides_along() {
+    let world = World::usual();
+    let marks = || {
+        let rows = world.tables()["system_config"].take();
+        let mut keys: Vec<String> = (rows.as_array().unwrap().iter())
+            .filter_map(|row| row["key"].as_str())
+            .filter(|key| key.starts_with("epg_due_"))
+            .map(str::to_string)
+            .collect();
+        keys.sort();
+        keys
+    };
+    world.run(
+        "INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES
+           ('epg_due_2_7', 'true', '', ''), ('epg_due_2_8', 'true', '', ''), ('epg_due_22_7', 'true', '', '')",
+    );
+    assert_eq!(marks().len(), 3);
+    let said = world.ask("DELETE", "/api/profiles/2", Value::Null);
+    assert_eq!(said.status, 200, "{}", said.json);
+    assert_eq!(marks(), ["epg_due_22_7"], "another profile's stay");
+}
+
+#[test]
 fn a_start_has_a_profile_and_seals_what_is_open() {
     let world = World::usual();
     world.run("DELETE FROM config_profiles; DELETE FROM system_config;");

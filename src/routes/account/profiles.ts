@@ -11,6 +11,7 @@ import {
 import { serverManager } from "@/serverManager";
 import { stalkerApi } from "@/providers/stalker";
 import { forgetProfileLists } from "@/config/profileLists";
+import { forgetDueGuides } from "@/content/guideChoice";
 import { configStamp } from "@/infra/configStamp";
 import crypto from "crypto";
 import { socketService } from "@/services/SocketService";
@@ -191,6 +192,7 @@ export const profileRoutes: ServerRoute[] = [
 
         logger.info(`Deleting associated data for profile ${profileId}...`);
         await forgetProfileLists(profileId);
+        await forgetDueGuides(profileId);
 
         await profile.destroy();
 

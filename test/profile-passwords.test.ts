@@ -88,6 +88,16 @@ test("saving and copying a profile keep its password, and no answer holds it", a
     assert.equal(res.statusCode, 400, res.payload);
   }
   assert.equal(await ConfigProfile.count({ where: { name: "Hidden" } }), 0);
+
+  // A deleted profile takes the marks of its due guides along, not those of another.
+  const { sequelize } = await import("@/db");
+  await sequelize.sync();
+  for (const key of [`epg_due_${row.id}_7`, `epg_due_${row.id}0_7`]) {
+    await sequelize.query("INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES (?, 'true', '', '')", { replacements: [key] });
+  }
+  await call("DELETE", `/api/profiles/${row.id}`);
+  const [left] = await sequelize.query("SELECT key FROM system_config WHERE key LIKE 'epg!_due!_%' ESCAPE '!'");
+  assert.deepEqual(left, [{ key: `epg_due_${row.id}0_7` }]);
 });
 
 const PASSWORD_AGAIN = "Enter the password again for the new address.";

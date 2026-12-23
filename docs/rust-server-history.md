@@ -1130,3 +1130,7 @@ header names no profile, so a file is taken for another profile's when the activ
 servers: daily limit or invalid key, each with its own log line. Tests: `test/catalog-start.test.ts`, `test/omdb-keys.test.ts`,
 `catalog_keeper.rs` and `enrich_sources.rs`; `catalog-keeper.json` recorded again with two more starts. OMDb's two texts are written from
 memory, not asked for. Not compiled or run on kiln yet when this was written.
+
+2026-12-22: A deleted profile takes the marks of its due guides (`epg_due_<profile>_<channel>`) along, in both servers. They were left
+behind; they caused no questions. Found by the review of the guide choice. Tests: `admin_profiles_tests.rs`
+(a_deleted_profile_takes_its_due_guides_along), `test/profile-passwords.test.ts`.
