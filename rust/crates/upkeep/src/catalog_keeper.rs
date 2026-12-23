@@ -40,7 +40,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 pub const LOOK_EVERY: Duration = Duration::from_secs(5);
 /// Changes wait this long, from the first one seen (QUIET_MS).
 const QUIET_MS: u64 = 60_000;
-/// Builds are this far apart (MIN_REBUILD_MS).
+/// Builds are this far apart, and this long after an old file was found at the start (MIN_REBUILD_MS).
 const APART_MS: u64 = 10 * 60_000;
 /// How long a build may take (format.ts BUILD_TIMEOUT_MS).
 const BUILD_LIMIT: Duration = Duration::from_secs(600);
@@ -114,7 +114,6 @@ pub enum Step {
 }
 
 const START: &str = "start";
-const STALE: &str = "stale file";
 const CHANGES: &str = "changes";
 const PROFILE: &str = "profile switch";
 const UNUSABLE: &str = "file unusable";
@@ -137,8 +136,6 @@ pub struct State {
     /// The last build failed, and what it was for still stands.
     owed: bool,
     prune: bool,
-    /// There was no file at the start: changes made during that build are built at once.
-    fresh: bool,
     /// A build was made because the reader refused the file; none more until it has opened one.
     rebuilt_refused: bool,
 }
@@ -170,28 +167,21 @@ impl State {
         !self.owed && self.held.is_some_and(|held| newest <= held)
     }
 
-    /// The first look: with the file found, or without one.
-    fn begin(&mut self, now: u64, held: Option<i64>, newest: i64) {
+    /// The first look: with the file found, or without one. A file older than the log is served, and
+    /// built again as after any change; one that may be another profile's is built again at once.
+    fn begin(&mut self, now: u64, held: Option<i64>, is_other_profile: bool) {
         self.held = held;
-        match held {
-            None => {
-                self.soon = Some(START);
-                self.fresh = true;
-            }
-            Some(held) => {
-                self.last_build = Some(now);
-                self.soon = (held < newest).then_some(STALE);
-            }
+        if held.is_none() {
+            self.soon = Some(START);
+        } else {
+            self.last_build = Some(now);
+            self.soon = is_other_profile.then_some(PROFILE);
         }
     }
 
     /// A look found the log at `newest`.
     fn seen(&mut self, now: u64, newest: i64) {
         if self.building || self.soon.is_some() {
-            return;
-        }
-        if std::mem::take(&mut self.fresh) && self.held.is_some_and(|held| held < newest) {
-            self.soon = Some(STALE);
             return;
         }
         if self.is_current(newest) {
@@ -254,6 +244,7 @@ struct Kept {
     path: PathBuf,
     version: i64,
     checksum: String,
+    built_at: String,
     bytes: u64,
     modified: Option<SystemTime>,
 }
@@ -338,6 +329,7 @@ fn read_header(path: &Path) -> Result<Kept, String> {
         path: path.to_path_buf(),
         version: header["version"].as_i64().ok_or("no version")?,
         checksum: header["checksum"].as_str().unwrap_or("").to_string(),
+        built_at: header["builtAt"].as_str().unwrap_or("").to_string(),
         bytes: meta.len(),
         modified: meta.modified().ok(),
     })
@@ -409,6 +401,17 @@ fn active_profile(conn: &Connection) -> rusqlite::Result<Option<i64>> {
     conn.prepare_cached("SELECT id FROM config_profiles WHERE isActive = 1 LIMIT 1")?
         .query_row([], |row| row.get(0))
         .optional()
+}
+
+/// When the active profile was chosen or last changed; None: no profile, or no date this reads.
+fn profile_changed(conn: &Connection) -> rusqlite::Result<Option<u64>> {
+    let at: Option<Option<String>> = conn
+        .prepare_cached("SELECT updatedAt FROM config_profiles WHERE isActive = 1 LIMIT 1")?
+        .query_row([], |row| row.get(0))
+        .optional()?;
+    Ok(at
+        .flatten()
+        .and_then(|at| crate::time::parse_sequelize_date(&at)))
 }
 
 /// The categories a file is built with, in display order (store.ts genreIds).
@@ -811,6 +814,14 @@ impl Keeper {
             }
         };
         let found = usable(&files, look.newest.unwrap_or(0), held.as_ref());
+        let is_first = {
+            let inside = self.inside();
+            let last = inside.last.as_ref();
+            last.is_none_or(|last| last.newest.is_none())
+        };
+        let found_file = found.as_ref().ok().and_then(Option::as_ref);
+        let is_other_profile =
+            is_first && found_file.is_some_and(|kept| self.profile_changed_since(kept));
         let node = (!self.is_live()).then(|| (self.shared.setup.node)());
         let took = u64::try_from(at.elapsed().as_micros()).unwrap_or(u64::MAX);
         let now = (self.shared.setup.clock)();
@@ -837,7 +848,8 @@ impl Keeper {
         } else {
             inside.kept.clone()
         };
-        let step = inside.step(now, &look, kept, &reader, self.is_live());
+        let is_live = self.is_live();
+        let step = inside.step(now, &look, kept, is_other_profile, &reader, is_live);
         if let Some(node) = node {
             inside.watch_node(now, &look, node.as_ref(), took);
             said.append(&mut inside.watch.out);
@@ -847,6 +859,18 @@ impl Keeper {
             self.log(event);
         }
         step
+    }
+
+    /// store.ts profileChangedSince: the file does not say whose categories it holds. A profile
+    /// changed while it was built may not be the file's either.
+    fn profile_changed_since(&self, kept: &Kept) -> bool {
+        let conn = self.shared.conn.lock();
+        let conn = conn.unwrap_or_else(PoisonError::into_inner);
+        let changed = conn
+            .as_ref()
+            .and_then(|c| profile_changed(c).ok().flatten());
+        let limit = BUILD_LIMIT.as_millis() as u64;
+        changed.is_some_and(|at| crate::time::iso(at + limit) > kept.built_at)
     }
 
     fn read_database(&self) -> Result<(Look, Vec<String>), String> {
@@ -1002,6 +1026,7 @@ impl Inside {
         now: u64,
         look: &Look,
         kept: Option<Kept>,
+        is_other_profile: bool,
         reader: &Value,
         is_live: bool,
     ) -> Step {
@@ -1016,7 +1041,7 @@ impl Inside {
             None => {
                 let building = self.state.building;
                 self.state = State::default();
-                self.state.begin(now, version, newest);
+                self.state.begin(now, version, is_other_profile);
                 self.state.building = building;
                 self.watch.begun = now;
             }
@@ -1371,7 +1396,7 @@ mod tests {
         let mut state = State::default();
         let mut running: Option<&Value> = None;
         let mut got: Vec<(i64, &str)> = Vec::new();
-        state.begin(0, None, 0);
+        state.begin(0, None, false);
         // Longer than recorded: after two failures Node builds in ways Rust does not have.
         for t in (0..=4300).step_by(5) {
             let now = t as u64 * 1000;
@@ -1415,21 +1440,41 @@ mod tests {
     }
 
     #[test]
-    fn what_changed_during_the_first_build_is_built_at_once() {
+    fn what_changed_during_the_first_build_waits_as_any_change() {
         let mut state = State::default();
-        state.begin(0, None, 4);
+        state.begin(0, None, false);
         assert_eq!(next(&state, 0, 4), Step::Build(START));
         state.started(0);
         state.built(9000, 4);
         state.seen(10_000, 6);
-        assert_eq!(next(&state, 10_000, 6), Step::Build(STALE));
+        state.prune = false;
+        assert_eq!(next(&state, 10_000, 6), Step::Nothing);
+        assert_eq!(next(&state, 608_000, 6), Step::Nothing);
+        assert_eq!(next(&state, 609_000, 6), Step::Build(CHANGES));
+    }
+
+    #[test]
+    fn a_stale_file_at_the_start_is_built_again_after_ten_minutes() {
+        let mut state = State::default();
+        state.begin(5000, Some(4), false);
+        for now in (5000..605_000).step_by(5000) {
+            // More changes put it off no further.
+            let newest = 5 + now as i64 / 5000;
+            state.seen(now, newest);
+            assert_eq!(next(&state, now, newest), Step::Nothing, "{now}");
+        }
+        assert_eq!(next(&state, 605_000, 200), Step::Build(CHANGES));
+        // Of another profile: at once, though the log has not moved.
+        let mut state = State::default();
+        state.begin(5000, Some(4), true);
+        assert_eq!(next(&state, 5000, 4), Step::Build(PROFILE));
     }
 
     /// A build for the other profile that failed is still due, though the log has not moved.
     #[test]
     fn a_failed_build_stays_due() {
         let mut state = State::default();
-        state.begin(0, Some(4), 4);
+        state.begin(0, Some(4), false);
         state.ask(PROFILE);
         state.started(1_000_000);
         state.failed();
@@ -1450,6 +1495,10 @@ mod tests {
             for title in 1..=case["newest"].as_u64().unwrap() {
                 world.title(title as u32);
             }
+            let at = case["profileAt"].as_str().unwrap();
+            world.run(&format!(
+                "UPDATE config_profiles SET updatedAt = '{at}' WHERE isActive = 1"
+            ));
             for (file, bytes) in case["files"].as_object().unwrap() {
                 let bytes = unbase64(bytes.as_str().unwrap());
                 std::fs::write(world.dir.join("catalog").join(file), bytes).unwrap();

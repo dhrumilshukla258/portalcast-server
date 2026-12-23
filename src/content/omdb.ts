@@ -13,6 +13,17 @@ import { logger } from "@/infra/logger";
 
 const RECHECK_MS = 90 * 24 * 60 * 60 * 1000;
 
+/**
+ * What OMDb's own text says is wrong with the key; null: nothing about the key. It answers 401 both
+ * for a used-up daily limit and for an invalid key, so the status alone does not tell.
+ */
+export function omdbKeyTrouble(data: any): "limit" | "invalid" | null {
+  if (data?.Response !== "False") return null;
+  const error = String(data.Error);
+  if (/limit/i.test(error)) return "limit";
+  return /key/i.test(error) ? "invalid" : null;
+}
+
 export async function enrichFromOmdb(): Promise<void> {
   const omdbApiKeys = setting<string[]>("omdbKeys");
   const omdbDailyLimit = setting<number>("omdbDailyLimit");
@@ -31,6 +42,14 @@ export async function enrichFromOmdb(): Promise<void> {
   })) as any[];
   let checked = 0, filled = 0;
   let k = 0, used = 0; // current key (by position; logs name it "key 2", never its value)
+  /** Logs why key k is done for this pass (never the key, nor OMDb's text), and takes the next. */
+  const nextKey = (trouble: "limit" | "invalid" | null, status: number) => {
+    const then = k + 1 < omdbApiKeys.length ? "next key" : "no keys left today";
+    if (trouble === "invalid") logger.warn(`[OMDb] key ${k + 1} is invalid: OMDb does not accept it, correct or remove it in the settings; ${then}`);
+    else if (trouble === "limit") logger.warn(`[OMDb] key ${k + 1} has used up its daily limit; ${then}`);
+    else logger.warn(`[OMDb] key ${k + 1} refused (status ${status}, no reason given); ${then}`);
+    k++; used = 0;
+  };
   rowLoop: for (const r of rows) {
     let data: any;
     for (;;) {
@@ -42,16 +61,11 @@ export async function enrichFromOmdb(): Promise<void> {
       } catch (e: any) {
         const status = e?.response?.status;
         if (!status) { logger.warn(`[OMDb] stopped at ${r.imdbId}: network error`); break rowLoop; }
-        // 401: invalid key or its daily limit reached. Move to the next key.
-        logger.warn(`[OMDb] key ${k + 1} refused (status ${status}); ${k + 1 < omdbApiKeys.length ? "next key" : "no keys left today"}`);
-        k++; used = 0;
+        nextKey(omdbKeyTrouble(e.response.data), status);
         continue;
       }
-      if (data?.Response === "False" && /limit|key/i.test(String(data?.Error))) {
-        logger.warn(`[OMDb] key ${k + 1}: ${String(data.Error).slice(0, 60)}; ${k + 1 < omdbApiKeys.length ? "next key" : "no keys left today"}`);
-        k++; used = 0;
-        continue;
-      }
+      const trouble = omdbKeyTrouble(data);
+      if (trouble) { nextKey(trouble, 200); continue; }
       break;
     }
     checked++;

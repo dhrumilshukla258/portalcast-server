@@ -6,7 +6,7 @@
 //   writes               one write after another: the change log and the version's parts after each poll.
 //                        `note`: what the writer tells beside the write; `moved`: the version did
 //   timeline             polls every 5 s over an hour; every build with its time, reason and outcome
-//   starts               what is made of the files found at the start
+//   starts               what is made of the files found at the start; `profileAt`: when the active profile changed
 // Each part runs in a process of its own: the keeper's state is one per process.
 // Run: npx tsx rust/tests/cases/gen-catalog-keeper.ts
 import { spawnSync } from "child_process";
@@ -18,8 +18,11 @@ import { fileURLToPath } from "url";
 
 const self = fileURLToPath(import.meta.url);
 const part = process.env.KEEPER_PART;
-const START_CASES = ["current", "stale", "cut", "no magic", "old format", "newer", "newer and current", "none"];
+const START_CASES = ["current", "stale", "other profile", "changed during the build", "cut", "no magic", "old format", "newer", "newer and current", "none"];
 const AT = "2026-12-22 10:00:00.000 +00:00";
+/** When the files of the starts were finished. */
+const BUILT_AT = "2026-12-22T12:00:00.000Z";
+const PROFILE_AT: Record<string, string> = { "other profile": "2026-12-22 13:00:00.000 +00:00", "changed during the build": "2026-12-22 11:59:30.000 +00:00" };
 
 function run(name: string): any {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pc-gen-catalog-keeper-"));
@@ -254,12 +257,12 @@ async function start(name: string) {
   await setChangeCapture(sequelize, true);
   await sql(movie(1));
   const dir = path.join(dataDir, "catalog");
-  const built = await buildSnapshotInProcess({ dbPath: databasePath, copyColumns: store.COPY_COLUMNS, genres: { movie: ["10"], series: [] } }, dir, { builtAt: "2026-12-22T00:00:00.000Z" });
+  const built = await buildSnapshotInProcess({ dbPath: databasePath, copyColumns: store.COPY_COLUMNS, genres: { movie: ["10"], series: [] } }, dir, { builtAt: BUILT_AT });
   const good = fs.readFileSync(built.file);
   const changed = (from: string, to: string) => Buffer.from(good.toString("latin1").replace(from, to), "latin1");
   const files: Record<string, Buffer> = {};
   const own = path.basename(built.file);
-  if (name === "current" || name === "stale") files[own] = good;
+  if (["current", "stale"].includes(name) || PROFILE_AT[name]) files[own] = good;
   if (name === "cut") files[own] = good.subarray(0, good.length - 200);
   if (name === "no magic") files[own] = changed("PCCAT01", "PCCAT00");
   if (name === "old format") files[own] = changed('"format":2', '"format":1');
@@ -268,6 +271,8 @@ async function start(name: string) {
   fs.rmSync(built.file);
   for (const [file, bytes] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), bytes);
   if (name === "stale") await sql(movie(2));
+  const profileAt = PROFILE_AT[name] ?? AT;
+  await sql(`UPDATE config_profiles SET updatedAt = '${profileAt}' WHERE isActive = 1`);
   const seq = await newest(sequelize);
   const kept: (number | null)[] = [];
   store.setChildBuildForTest(async (input, to, opts) => { kept.push(store.keptCatalogVersion()); return buildSnapshotInProcess(input, to, opts); });
@@ -275,7 +280,7 @@ async function start(name: string) {
   await sleep(300);
   for (let i = 0; i < 500 && reasons.length < kept.length; i++) await sleep(10);
   return {
-    name, newest: seq, build: reasons[0] ?? null, builds: reasons.length,
+    name, newest: seq, profileAt, build: reasons[0] ?? null, builds: reasons.length,
     // Before a build that was due: the file served meanwhile.
     kept: kept.length ? kept[0] : store.keptCatalogVersion(),
     files: Object.fromEntries(Object.entries(files).map(([file, bytes]) => [file, bytes.toString("base64")])),

@@ -24,6 +24,7 @@ import { behindFrontDoor, frontDoorCall, frontDoorTls } from "@/infra/frontDoor"
 import { readGenres } from "@/infra/storage";
 import { buildSnapshot, type BuildInput, type ColumnSpec } from "./builder";
 import { CatalogSnapshot } from "./snapshot";
+import { ConfigProfile } from "@/models/ConfigProfile";
 import { setChangeCapture, latestChange, pruneChanges, listChangesSince, changesSince } from "./changes";
 import { xtreamCacheKeyVersion } from "@/services/xtreamCache";
 import { listSnapshotFiles, readSnapshotFile, readSnapshotHeader, writeSnapshotFile, type FileHeader } from "./format";
@@ -44,6 +45,8 @@ const DIR = () => path.join(dataDir, "catalog");
 const POLL_MS = 5_000;
 const QUIET_MS = 60_000;
 const MIN_REBUILD_MS = 10 * 60_000;
+/** The most a build takes: a profile changed this long before a file was finished may not be the file's. */
+const BUILD_LIMIT_MS = 10 * 60_000;
 /** A reader that finds no file starts a build at most this often. */
 const RETRY_BUILD_MS = 60_000;
 
@@ -425,7 +428,7 @@ async function rebuildInChild(reason: string, genres: { movie: string[]; series:
   }
 }
 
-const ROUTINE_REASONS = new Set(["changes", "stale file"]);
+const ROUTINE_REASONS = new Set(["changes"]);
 /** A request waits for the snapshot (or for Discover's index, under the same lock) while a routine build runs:
  *  that build is stopped, once (the next one runs through). */
 export function stopRoutineBuildForRead(): void {
@@ -628,10 +631,8 @@ export async function startCatalogSnapshot(): Promise<void> {
   started = true;
   idleTimer = setInterval(checkCatalogIdle, IDLE_CHECK_MS);
   idleTimer.unref?.();
-  // A file older than the database is served (lists are checked per request, see views.ts)
-  // while a current one is built.
-  const held = heldCatalog();
-  if (held && held.version < (await latestChange(sequelize))) void rebuildCatalogSnapshot("stale file");
+  // A file older than the database is served (lists are checked per request, see views.ts); the
+  // poll builds a current one, MIN_REBUILD_MS after the load at the earliest.
   pollTimer = setInterval(() => void poll(), POLL_MS);
   pollTimer.unref?.();
   if (behindFrontDoor && !frontDoorTls) setInterval(() => void checkHeldByFront(), HELD_CHECK_MS).unref?.();
@@ -661,4 +662,12 @@ async function loadOrBuild(): Promise<void> {
     }
   }
   if (!kept && !current) await rebuildCatalogSnapshot("start");
+  // Of another profile, or it may be: served while its own is built at once.
+  else if (kept && (await profileChangedSince(kept.builtAt))) void rebuildCatalogSnapshot("profile switch");
+}
+
+/** The file does not say whose categories it holds: whether the active profile was chosen or changed after its build began. */
+async function profileChangedSince(builtAt: string): Promise<boolean> {
+  const active = await ConfigProfile.findOne({ where: { isActive: true }, attributes: ["id", "updatedAt"] });
+  return !!active && new Date(active.updatedAt).getTime() + BUILD_LIMIT_MS > Date.parse(builtAt);
 }
