@@ -152,6 +152,81 @@ fn admin_areas_can_be_left_to_node() {
     }
 }
 
+/// The hand-overs one after the other, with the owner's settings: at each step the areas so far are answered here and the
+/// others by Node, and Node knows of a change of the new one when its answer is there.
+#[test]
+fn areas_are_handed_over_one_by_one() {
+    let secret = random_text();
+    let pages = [
+        ("settings", "/api/admin/settings"),
+        ("users", "/api/admin/users"),
+        ("content", "/api/admin/genres?type=movie"),
+    ];
+    let steps = [
+        ("downloads", "settings,users,content"),
+        ("settings", "users,content"),
+        ("users", "content"),
+        ("content", ""),
+    ];
+    for (area, left) in steps {
+        let front = start_with(&[
+            ("JWT_SECRET", secret.as_str()),
+            ("PORTALCAST_PROVIDER", "rust"),
+            ("PORTALCAST_M3U", ""),
+            ("PORTALCAST_FIGURES", ""),
+            ("RUST_LEAVE", left),
+        ]);
+        stamped(&front);
+        with_accounts(&front);
+        let admin = as_admin(&secret, r#""userId":1,"#);
+        for (name, page) in pages {
+            let answer = exchange(front.port, &format!("GET {page} HTTP/1.1\r\n{admin}"), "");
+            let is_nodes = answer.contains("x-from: fake-node");
+            assert_eq!(is_nodes, left.contains(name), "without {left}: {answer}");
+        }
+        let told = |what: &str| {
+            let ask = format!("GET /test/{what} HTTP/1.1\r\n");
+            json_body(&exchange(front.port, &ask, ""))
+        };
+        match area {
+            "settings" => {
+                let page = "PUT /api/admin/settings/logLevel";
+                let (status, said) = asked_here(&front, page, &admin, r#"{"value":"warn"}"#);
+                assert_eq!(status, 200, "{said}");
+                assert_eq!(told("setting-saved")["key"], "logLevel");
+            }
+            "users" => {
+                let database = front.data.join("database.db");
+                let conn = rusqlite::Connection::open(database).unwrap();
+                conn.execute_batch(
+                    "INSERT INTO user_progress (userId, profileId, mediaId, progress, completed, meta, createdAt, updatedAt) VALUES
+                       (2, 1, '7', 60, 1, '{}', '2026-12-22 10:00:00.000 +00:00', '2026-12-22 10:00:00.000 +00:00');",
+                )
+                .unwrap();
+                let page = "DELETE /api/admin/users/2";
+                let (status, said) = asked_here(&front, page, &admin, "");
+                assert_eq!(status, 200, "{said}");
+                let told = told("viewer-changed");
+                assert_eq!(told["watched"], 1, "{told}");
+                assert_eq!(told["own"], serde_json::json!({ "2:1": 1 }));
+            }
+            "content" => {
+                let page = "PUT /api/admin/genres/movie/5";
+                let (status, said) = asked_here(&front, page, &admin, r#"{"hidden":true}"#);
+                assert_eq!(status, 200, "{said}");
+                assert_eq!(told("overrides")["changes"], 1);
+            }
+            _ => {
+                let (port, _gone) = super::provider::provider_of_files();
+                let link = super::provider::download_link(&front, port, "film.mp4");
+                let answer = exchange(front.port, &format!("GET {link} HTTP/1.1\r\n"), "");
+                assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+                assert!(!answer.contains("x-from: fake-node"), "{answer}");
+            }
+        }
+    }
+}
+
 #[test]
 fn admins_figures_are_kept_here_when_asked_for() {
     let secret = random_text();

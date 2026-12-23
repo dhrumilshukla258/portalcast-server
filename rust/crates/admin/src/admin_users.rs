@@ -7,7 +7,8 @@
 //! - a change: name, role, isActive; a new password: passwordHash, salt, resetToken, resetTokenExpires;
 //!   signInsEndedAt
 //!
-//! and updatedAt with each. A deleted account takes its progress, My List and subtitle choices along.
+//! and updatedAt with each. A deleted account takes its progress, My List and subtitle choices along; what it watched
+//! counted in what others see first, so their Homes are made anew (`After::HistoryGone`).
 //!
 //! - One transaction per change, a writer's from its start: it reads whether the caller still is an admin,
 //!   refuses what would leave no active admin, stores the change and ends the sign-ins. Two admins at once
@@ -563,6 +564,7 @@ pub fn delete(c: &mut Connection, id: i64, who: &Admin, x: &Ctx) -> Result<Said,
     }
     let reason = "account deleted";
     let ended = end_sign_ins(&tx, id, reason, (x.now)())?;
+    let (profiles, watched) = crate::viewer::history_of(&tx, id)?;
     for sql in BELONGINGS {
         tx.execute(sql, [id])?;
     }
@@ -572,9 +574,15 @@ pub fn delete(c: &mut Connection, id: i64, who: &Admin, x: &Ctx) -> Result<Said,
         ("success", Some(true.into())),
         ("message", Some("User deleted successfully".into())),
     ]);
-    Ok(Said::ok(json)
-        .then(After::Forget(id))
-        .then(event(who, id, "deleted")))
+    let mut said = Said::ok(json).then(After::Forget(id));
+    if !profiles.is_empty() {
+        said = said.then(After::HistoryGone {
+            user: id,
+            profiles,
+            watched,
+        });
+    }
+    Ok(said.then(event(who, id, "deleted")))
 }
 
 #[cfg(test)]

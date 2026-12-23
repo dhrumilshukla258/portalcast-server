@@ -188,7 +188,17 @@ const server = http.createServer((req, res) => {
   }
   // What the front door wrote for a viewer (src/infra/viewerSync.ts).
   if (req.url === "/__front/viewer-changed") {
-    res.writeHead(200, { "content-type": "application/json", "content-length": 11 }).end('{"ok":true}');
+    let text = "";
+    req.on("data", (c) => (text += c));
+    req.on("end", () => {
+      viewerChange = JSON.parse(text);
+      res.writeHead(200, { "content-type": "application/json", "content-length": 11 }).end('{"ok":true}');
+    });
+    return;
+  }
+  if (req.url === "/test/viewer-changed") {
+    const out = JSON.stringify(viewerChange);
+    res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
     return;
   }
   // Admin › Settings saved (src/config/settings.ts tells the front door).
@@ -266,6 +276,7 @@ const server = http.createServer((req, res) => {
 
 let homeStamps = null;
 let settingSaved = null;
+let viewerChange = null;
 let overrideChanges = 0;
 const profileChanges = [];
 

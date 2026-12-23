@@ -45,11 +45,9 @@ impl Overrides {
         if let Some(keeper) = &self.keeper {
             keeper.note(Input::Override);
         }
-        let limit = Duration::from_secs(10);
-        let told = (self.node)("/__front/overrides-changed", json!({}), limit);
-        if let Err(error) = told.await {
-            crate::log(json!({ "event": "overrides_not_told", "error": error }));
-        }
+        let lost = ["overrides_not_told", "overrides_lost_on_node"];
+        let (path, limit) = ("/__front/overrides-changed", Duration::from_secs(10));
+        crate::admin_settings::tell(&self.node, path, json!({}), limit, lost).await;
     }
 }
 
@@ -134,6 +132,39 @@ impl Rows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// A Node that is too busy to answer hears of a hidden title half a minute later: its lists would show it till
+    /// its next start.
+    #[tokio::test]
+    async fn node_is_told_again_when_it_did_not_answer() {
+        let asked: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+        let seen = asked.clone();
+        let node: Call = Arc::new(move |path, _, _| {
+            let mut asked = seen.lock().unwrap();
+            asked.push(path);
+            let is_first = asked.len() == 1;
+            Box::pin(async move {
+                match is_first {
+                    true => Err("busy".to_string()),
+                    false => Ok(json!({})),
+                }
+            })
+        });
+        let overrides = Overrides { node, keeper: None };
+        overrides.changed().await;
+        for _ in 0..500 {
+            if asked.lock().unwrap().len() > 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(*asked.lock().unwrap(), ["/__front/overrides-changed"; 2]);
+        // It answered: nothing more is said.
+        overrides.changed().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(asked.lock().unwrap().len(), 3);
+    }
 
     /// What stream_events.rs makes of a stream, and what Node says of its own.
     #[test]

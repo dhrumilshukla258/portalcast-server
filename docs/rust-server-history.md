@@ -1252,3 +1252,35 @@ Also checked, no fault: a person's page, the people search and the People tab fo
 all logged by triggers, and `latest_change` against the snapshot's version keeps an answer made before a person changed from being kept for a year;
 extras of another snapshot are left to Node); the version moves a look (a few seconds) after a write, as in Node. Web app types (portalcast-webui):
 `Config`, the download link and the subtitle probe/search types now state what the server answers.
+
+## Before the hand-over of downloads, settings, users and content (2026-12-23)
+
+Read for the settings of today (`PORTALCAST_PROVIDER=rust`, neither lists, titles nor figures here) minus one area after the other: what the
+web app's Admin pages send (the TV apps send none of it, and no download), and what Node keeps in memory of it. The recorded cases of
+`gen-admin-settings.ts` and `gen-admin-content.ts` came out the same again. `gen-admin-users.ts` stopped: Node has checked a short password
+before it ends the sign-ins for some time, so that case is no difference any more.
+
+Fixed:
+- **Users.** A deleted account's history went without a word: "Popular on this server" kept counting it in every Home that an app holds for a
+  year, until something else moved the version. Node moved it (`deleteAllProgressOf`). Now both programs' counters move before the answer
+  (`After::HistoryGone`, home_version.rs `account_gone`).
+- **Content.** When Node did not answer within 10 s it kept its copies of names and hidden titles till the next change or start; it is told
+  once more after 30 s, as with a setting (`admin_settings::tell`, one function for both).
+- **Settings.** Node sends the answer stamp before it says that it has read a setting, as with its other calls: until now the front door had
+  the new catalog version and "there is a subtitle key" up to a second later.
+- **Downloads.** (1) When a provider's answer to a resumed download was no use, the second request went out while the first connection was
+  still open: an account with one connection was refused. (2) The provider's `ETag` and `Last-Modified` were dropped, so a browser could not know
+  that the file is the same after a pause; Node hands them on for Xtream and M3U (not for a portal's files with the provider in Rust). They are
+  handed on now, for portals too. (3) A request with `If-Range` made the provider send the file from its start, all of it to be thrown away up
+  to the place; range and `If-Range` go to the provider now, and a part of another file is not taken.
+
+Different from Node on purpose, seen by nobody in the apps: the provider's other headers (`Set-Cookie`, `Server`) stay here; a paused download is
+let go after 15 minutes (Node held the provider's connection for as long as the provider did) and goes on by range; a portal's failure says
+"Unexpected error" in `detail`. Downloads are in "Now watching" on neither side. A link lives 6 hours after its last request, on both sides.
+
+Tests: the 77 recorded downloads (7 new, resumed ones) are replayed now, until then only their names were compared
+(`downloads_are_answered_as_node_answers_them`); `a_portals_file_is_resumed_on_one_connection`, `a_paused_file_goes_on_where_it_was`, `/one.mp4` in
+`rust/tests/front/provider.rs`; `a_deleted_accounts_history_is_followed_up`, `an_account_that_goes_moves_what_others_see`,
+`node_is_told_again_when_it_did_not_answer`; `areas_are_handed_over_one_by_one` (the four steps, with the owner's settings, against the stand-in
+Node) and `test/admin-from-rust.test.ts` (Node's side of each). A change of `downloads.rs` now runs the end-to-end tests that reach it
+(`scripts/rust-areas.mjs`). Type-checked (Node) and formatted (Rust) only; not compiled or run when this was written.

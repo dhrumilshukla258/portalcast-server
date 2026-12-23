@@ -418,6 +418,7 @@ async fn serve() -> ExitCode {
             security: security.clone(),
             accounts: accounts.clone(),
             live: live_connection.clone(),
+            counters: stamps.counters.clone(),
             jobs: jobs.clone(),
             settings_changed: settings_changed.clone(),
             built_in_key: built_in_key.clone(),

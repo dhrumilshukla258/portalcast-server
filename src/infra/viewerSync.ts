@@ -64,6 +64,8 @@ export function registerViewerSync(server: Server): void {
       const secret = secretSentTo(key);
       if (secret) await loadSettings(secret);
       await loadSettings(key);
+      // What the front door's own answers carry of it (whether there are subtitle keys, the catalog's version).
+      await sendAnswerStampNow();
       return { ok: true };
     },
   });

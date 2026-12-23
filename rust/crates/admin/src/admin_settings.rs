@@ -718,6 +718,32 @@ pub type Call = std::sync::Arc<
         + Sync,
 >;
 
+/// How long after news did not reach Node it is told again (at once in tests).
+const TELL_AGAIN: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 20 } else { 30_000 });
+
+/// Tells Node of a change it keeps a copy of, and waits for its answer, at most `limit`. If there is none it is told
+/// once more, when it may be itself again: it would go on with the old copy till its next start. `lost`: the log's
+/// names for the first and the second time.
+pub async fn tell(
+    node: &Call,
+    path: &'static str,
+    message: Json,
+    limit: std::time::Duration,
+    lost: [&'static str; 2],
+) {
+    let node = node.clone();
+    let ask = move || node(path, message.clone(), limit);
+    let Err(error) = ask().await else { return };
+    crate::log(json!({ "event": lost[0], "error": error }));
+    tokio::spawn(async move {
+        tokio::time::sleep(TELL_AGAIN).await;
+        if let Err(error) = ask().await {
+            crate::log(json!({ "event": lost[1], "error": error }));
+        }
+    });
+}
+
 /// The jobs Node still has. None: Node did not answer.
 pub trait NodeJobs: Send + Sync {
     /// In the form of jobs.ts listJobs.

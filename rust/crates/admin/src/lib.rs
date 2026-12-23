@@ -33,7 +33,7 @@ use portalcast_library::{jellyfin_sync, library_probe, library_scan};
 use portalcast_lists::{list_routes, list_side};
 use portalcast_media::{jellyfin_relay, local_files};
 use portalcast_net::{
-    api, list_source, list_store, route_gate, security, stream_tokens, tmdb_http, upstream,
+    api, list_source, list_store, route_gate, security, stream_tokens, tmdb_http, upstream, viewer,
     watching,
 };
 #[cfg(test)]

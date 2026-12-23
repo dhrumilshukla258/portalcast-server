@@ -146,7 +146,7 @@ const CASES: Case[] = [
   { name: "switch another admin off", ask: "PUT /users/4", body: { isActive: false }, users: ALL, of: [4] },
   { name: "a new password", ask: "PUT /users/5", body: { name: "Erik", role: "user", isActive: true, password: "a new one" }, users: ALL, of: [1, 5] },
   { name: "a short password", ask: "PUT /users/5", body: { name: "Other", password: "seven77" }, users: ALL, of: [5] },
-  { name: "a short password and off", ask: "PUT /users/5", body: { isActive: false, password: "seven77" }, users: ALL, of: [5], differs: no("Node ends the sign-ins and then refuses", SHORT) },
+  { name: "a short password and off", ask: "PUT /users/5", body: { isActive: false, password: "seven77" }, users: ALL, of: [5] },
   { name: "their own password", ask: "PUT /users/1", body: { name: "Ann", role: "admin", isActive: true, password: "a new one" }, users: ALL, of: [1, 2] },
   { name: "their own name", ask: "PUT /users/1", body: { name: "Anna", role: "admin", isActive: true }, users: ALL, of: [1] },
   { name: "their own account off", ask: "PUT /users/1", body: { isActive: false }, users: ALL, of: [1] },

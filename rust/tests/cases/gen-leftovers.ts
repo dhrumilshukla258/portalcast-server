@@ -10,6 +10,8 @@
 //    read from ffprobe's text, the segments, the playlist, and the arguments ffmpeg is started with (ffmpeg and
 //    ffprobe are not started: the calls are caught).
 //
+// Node hands on every header of an Xtream or M3U provider's; Rust those of provider_downloads.rs PASSED_ON, so not its
+// cookies (`Set-Cookie`). That holds for every case and is not marked.
 // `left`: Rust leaves the request to Node, for this reason (Node's answer is recorded all the same). `rust`: where
 // Rust answers differently on purpose, and why. Nothing leaves this machine: the network is shut before anything of
 // src/ is loaded, but for the stub; invented titles only; secrets made anew by each run.
@@ -70,6 +72,8 @@ interface Case {
   name: string; method?: string; headers?: Record<string, string>; payload: Payload;
   how?: "unknown" | "none" | "twice" | "plain token" | "not an object";
   pages?: Record<string, Page>; left?: string; rust?: string;
+  /** What Rust asks the provider, where it asks for a part Node cuts out itself: address and range. */
+  asks?: [string, string | null][];
 }
 const H = (...headers: [string, string][]) => headers;
 const MP4: [string, string] = ["Content-Type", "video/mp4"];
@@ -102,6 +106,24 @@ const cases: Case[] = [
   { name: "range: If-Range that matches nothing here", payload: AMBER, headers: range("bytes=0-9", { "if-range": '"abc"' }), pages: film({ headers: H(MP4, ["ETag", '"abc"']), n: 5000 }) },
   { name: "range: no length", payload: AMBER, headers: range("bytes=0-9"), pages: film({ headers: H(MP4), n: 5000, frame: "chunked" }) },
   { name: "range: the provider says 206 by itself", payload: AMBER, headers: range("bytes=0-9"), pages: film({ status: 206, headers: H(MP4, ["Content-Range", "bytes 0-4999/5000"]), n: 5000 }) },
+  // A paused download that goes on: Rust asks the provider for the rest.
+  ...((): Case[] => {
+    const named: [string, string][] = [["ETag", '"abc"'], ["Last-Modified", "Tue, 22 Dec 2026 10:00:00 GMT"]];
+    const whole: Page = { headers: H(MP4, ["Accept-Ranges", "bytes"], ...named), n: 5000 };
+    const rest = (from = 1000): Page => ({ status: 206, headers: H(MP4, ["Accept-Ranges", "bytes"], ...named, ["Content-Range", `bytes ${from}-4999/5000`]), b64: bodyOf(whole).subarray(from).toString("base64") });
+    const on = "bytes=1000-", get = `GET ${f}`;
+    const one: Case["asks"] = [[get, on]], two: Case["asks"] = [[get, on], [get, null]];
+    const resumed = (name: string, then: Page | null, asks: Case["asks"], more = {}): Case => ({ name: `resumed: ${name}`, payload: AMBER, headers: range(on, more), pages: film({ ...whole, ...(then ? { when: { [on]: then } } : {}) }), asks });
+    return [
+      resumed("the provider goes on there", rest(), one),
+      resumed("it is still the same file", rest(), one, { "if-range": '"abc"' }),
+      resumed("the provider knows no ranges", null, one, { "if-range": '"abc"' }),
+      resumed("it is another file by now", null, one, { "if-range": '"old"' }),
+      resumed("another file, and the provider goes on all the same", rest(), two, { "if-range": '"old"' }),
+      resumed("the provider starts at the beginning", rest(0), two),
+      resumed("the provider refuses the range", { status: 416, headers: H(["Content-Type", "text/html"]), text: "no" }, two),
+    ];
+  })(),
   { name: "HEAD", method: "HEAD", payload: AMBER, pages: film({ headers: H(MP4, ["Accept-Ranges", "bytes"]), n: 5000 }) },
   { name: "HEAD with a range", method: "HEAD", payload: AMBER, headers: range("bytes=0-9"), pages: film({ headers: H(MP4), n: 5000 }) },
 
@@ -318,7 +340,7 @@ async function downloads() {
     out.push({
       name: c.name, ...(c.method ? { method: c.method } : {}), ...(c.headers ? { headers: c.headers } : {}), ...(c.how ? { how: c.how } : {}),
       payload: clean, resource: held.resource, entry, pages,
-      ...(c.left ? { left: c.left } : {}), ...(c.rust ? { rust: c.rust } : {}),
+      ...(c.asks ? { asks: c.asks } : {}), ...(c.left ? { left: c.left } : {}), ...(c.rust ? { rust: c.rust } : {}),
       answer: {
         status: answer.status, headers: answer.headers, stamped: answer.stamp.length > 0, length: answer.body.length, sha1: sha1(answer.body), whole: answer.whole,
         ...(answer.body.length < 400 && /json|text/.test(answer.headers["content-type"] ?? "") ? { text: answer.body.toString("utf8") } : {}),

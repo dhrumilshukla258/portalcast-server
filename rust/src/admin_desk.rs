@@ -13,8 +13,9 @@
 //!
 //! - **An answer is made in a task of its own**: whoever asked may hang up, and what was stored is followed by
 //!   what has to follow all the same.
-//! - **A saved setting counts before the answer goes out**, here and in Node (`/__front/setting-saved`). If Node
-//!   does not answer, the row is there and it reads it at its next start.
+//! - **A saved setting counts before the answer goes out**, here and in Node (`/__front/setting-saved`), and so does a
+//!   changed name or place (`/__front/overrides-changed`). If Node does not answer it is told once more half a minute
+//!   later; if that fails too, the row is there and it reads it at its next start.
 //! - **Figures, while Node lives**: its own requests and streams are counted here too (`POST /figures/noted`), and it
 //!   asks here whether the portal is there (`GET /figures/health`), so that one side alone probes it
 //!   (src/services/figuresFromRust.ts).
@@ -24,7 +25,7 @@ use crate::admin_content;
 use crate::admin_overview::{self, CatalogFacts, CountsCache, Failed, Outside};
 use crate::admin_profiles;
 use crate::admin_settings::{
-    self, Asked, Fixed, Later, NodeJobs, body_of, every_job, jobs_here, json_in,
+    self, Asked, Fixed, Later, NodeJobs, body_of, every_job, jobs_here, json_in, tell,
 };
 use crate::admin_users;
 use crate::api::Stamps;
@@ -32,6 +33,7 @@ use crate::body::Body;
 use crate::catalog_route::Catalog;
 use crate::failure_rows::Overrides;
 use crate::guide::Guides;
+use crate::home_version::HomeCounters;
 use crate::jobs::Jobs;
 use crate::list_side::Lists;
 use crate::live_connection::LiveConnection;
@@ -61,8 +63,8 @@ use tokio::sync::Notify;
 
 pub use portalcast_admin::admin_settings::Call;
 
-/// How long after a setting did not reach Node it is told again.
-const TELL_AGAIN: Duration = Duration::from_secs(30);
+/// How long an answer waits for Node to know of a change; it is told until it knows (home_version.rs).
+const NODE_KNOWS: Duration = Duration::from_secs(5);
 
 /// What the desk works with.
 pub struct Given {
@@ -71,6 +73,8 @@ pub struct Given {
     pub security: Arc<Security>,
     pub accounts: Arc<Accounts>,
     pub live: Option<Arc<LiveConnection>>,
+    /// What moves the apps' Homes.
+    pub counters: Arc<HomeCounters>,
     pub jobs: Option<Arc<Jobs>>,
     pub settings_changed: Arc<Notify>,
     pub built_in_key: Arc<OnceLock<String>>,
@@ -410,6 +414,14 @@ impl Desk {
                     tokio::spawn(async move { live.recheck().await });
                 }
             }
+            After::HistoryGone {
+                user,
+                profiles,
+                watched,
+            } => {
+                let ticket = given.counters.account_gone(user, &profiles, watched);
+                given.counters.node_knows(ticket, NODE_KNOWS).await;
+            }
             After::Job(name) => {
                 let asked = json!({ "name": name });
                 if let Some(jobs) = &given.jobs {
@@ -467,21 +479,9 @@ impl Desk {
         }
         // What waits for a changed setting (an IMDb index to build).
         given.settings_changed.notify_one();
-        let node = given.node.clone();
-        let tell = move || {
-            let message = json!({ "key": name });
-            node("/__front/setting-saved", message, Duration::from_secs(5))
-        };
-        if let Err(error) = tell().await {
-            crate::front::log(json!({ "event": "setting_not_passed_on", "error": error }));
-            // Once more, when it may be itself again: it would go on with the old value till its next start.
-            tokio::spawn(async move {
-                tokio::time::sleep(TELL_AGAIN).await;
-                if let Err(error) = tell().await {
-                    crate::front::log(json!({ "event": "setting_lost_on_node", "error": error }));
-                }
-            });
-        }
+        let lost = ["setting_not_passed_on", "setting_lost_on_node"];
+        let (path, limit) = ("/__front/setting-saved", Duration::from_secs(5));
+        tell(&given.node, path, json!({ "key": name }), limit, lost).await;
     }
 }
 
