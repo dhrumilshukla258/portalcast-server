@@ -1,4 +1,4 @@
-// What the Rust front door says and asks when it keeps the provider's lists (rust/src/list_side.rs,
+// What the Rust front door says and asks when it keeps the provider's lists (rust/crates/lists/src/list_side.rs,
 // content/listsFromRust.ts):
 //
 //   POST /__front/lists-changed {keys, genres, channels, guide} -> {ok: true}

@@ -7,7 +7,7 @@
 // Per case: the tables before (channels, genres, stored guides, epg_empty_*, the active profile), every
 // question in order with its time (an ask of one channel, a wait between batches), then the tables after:
 // the stored guide as its unpacked JSON text (Node's and Rust's gzip bytes differ) and the epg_empty_*
-// rows. rust/src/guide_download.rs replays them; a question it asks that Node did not fails the test.
+// rows. rust/crates/lists/src/guide_download.rs replays them; a question it asks that Node did not fails the test.
 //   - `kept`: channels the provider refused twice. Node keeps only their programmes that are still
 //     running or upcoming (the served guide holds a window); Rust keeps every old programme, from the
 //     stored row, so the test replaces those channels' texts with the stored row's.

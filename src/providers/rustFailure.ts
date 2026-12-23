@@ -1,4 +1,4 @@
-// What a question the Rust front door answers without a result means here (rust/src/provider_side.rs,
+// What a question the Rust front door answers without a result means here (rust/crates/provider/src/provider_side.rs,
 // list_side.rs): `{down: true}` or `{failed: status | null, paused}`, as the errors the providers' own clients throw.
 
 export interface Failed { down?: boolean; failed?: number | null; paused?: boolean }

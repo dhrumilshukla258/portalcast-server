@@ -44,7 +44,7 @@ class BackgroundJobService {
   }
 
   private async checkAndUpdateEpg() {
-    if (listsByRust()) return; // the front door looks after the guide (rust/src/list_side.rs)
+    if (listsByRust()) return; // the front door looks after the guide (rust/crates/lists/src/list_side.rs)
     if (this.isUpdatingEpg) {
       logger.warn("[BackgroundJobService] Previous EPG fetch still in progress. Skipping...");
       return;

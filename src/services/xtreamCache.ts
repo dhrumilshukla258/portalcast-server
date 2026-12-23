@@ -813,7 +813,7 @@ export async function fetchSeriesInfo(seriesId: number): Promise<any> {
   };
 
   // An answer without anything in it says nothing about the series, and one without episodes takes none away
-  // (as rust/src/list_warm.rs series_info).
+  // (as rust/crates/lists/src/list_warm.rs series_info).
   if (totalEpInfo === 0 && (allItems.length === 0 || hasEpisodes(await xtreamCache.get<any>(cacheKey)))) {
     logger.warn(`[XtreamSeriesInfo] ${cacheKey}: no episodes in the answer, not stored`);
     return result;

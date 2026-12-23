@@ -263,7 +263,7 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
 
   // Answers, and not one programme in them (or nobody was asked): more likely the provider's trouble than the end of a
   // guide there was. It stays, and no channel counts as one without a guide: after two such rounds all would be left
-  // out for days (rust/src/guide_download.rs `is_hollow`).
+  // out for days (rust/crates/lists/src/guide_download.rs `is_hollow`).
   if (withProgrammes === 0 && (kept < toFetch.length || toFetch.length === 0) && (await hasProgrammesLeft(profileId))) {
     dropEpgSnapshots();
     if (mostRefused(kept, toFetch.length)) guideRefused(profileId, mostRefused(away, kept));

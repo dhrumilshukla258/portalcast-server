@@ -78,5 +78,5 @@ Memory and setup (fresh DB, same catalog):
 ## The M3U client
 
 `m3u-files.mjs` writes a playlist of 100,000 entries and a guide of 50 MB to `target/measure`; `m3u-node.ts` and
-`rust/src/provider_m3u_measure.rs` (cargo feature `measure`) do the same steps with them and print one JSON line
+`rust/crates/provider/src/provider_m3u_measure.rs` (cargo feature `measure`) do the same steps with them and print one JSON line
 each: time, how far memory rose, and what the process holds after it. All three: `kiln submit portalcast-server measure --test`.

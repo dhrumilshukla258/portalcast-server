@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/provider-xmltv.json: what the REAL src/providers/m3u/xmltv.ts keeps of guides, for
-// rust/src/provider_xmltv.rs. `guide`: {programmes: {channel: [[start, stop, title]]}, names: {name: channel}}.
+// rust/crates/provider/src/provider_xmltv.rs. `guide`: {programmes: {channel: [[start, stop, title]]}, names: {name: channel}}.
 // `rust`: where Rust does better on purpose, by hand.
 //
 // Every name here is invented; nothing is downloaded.

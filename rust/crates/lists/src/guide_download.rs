@@ -680,7 +680,7 @@ fn write_empty(db: &Path, key: &str, value: &str, now: u64) -> Result<(), String
 }
 
 /// The stored guide's time (epg_cache, newest of the profile's rows); None when there is none.
-pub fn stored_stamp(db: &Path, profile: Option<i64>) -> Result<Option<u64>, String> {
+pub(crate) fn stored_stamp(db: &Path, profile: Option<i64>) -> Result<Option<u64>, String> {
     let text: Option<String> = open(db)?
         .query_row(
             "SELECT timestamp FROM epg_cache WHERE profileId IS ?1 ORDER BY timestamp DESC LIMIT 1",

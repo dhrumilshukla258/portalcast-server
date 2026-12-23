@@ -516,7 +516,7 @@ const init = async () => {
   // Warm the XtreamCache catalog in the background on startup (every /api/v2
   // movie/series route reads from it), then cleanup stale genres.
   // When the front door keeps the lists it does all of this in its own order, the guide and the next days
-  // too, and asks for the enrichment (rust/src/list_day.rs, infra/listCalls.ts).
+  // too, and asks for the enrichment (rust/crates/lists/src/list_day.rs, infra/listCalls.ts).
   if (!listsByRust()) (async () => {
     await Promise.all([
       warmVodCache().catch((e) => { logger.error(`[warmVodCache] ${e}`); return false; }),
