@@ -508,7 +508,7 @@ pub fn list_state(
                 };
                 if same {
                     Verdict::Same
-                } else if list.len() == 0 {
+                } else if list.is_empty() {
                     Verdict::Empty
                 } else {
                     Verdict::Changed(Arc::new(list))
