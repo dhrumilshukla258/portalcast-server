@@ -130,3 +130,5 @@ toolchains = ["rust"]
 rustc_cache = true
 build = "cargo build --locked --profile measure"
 outputs = ["target/measure/portalcast.exe"]
+[platform.rust-windows.inputs]
+npm = []                          # none: only the Rust program is built
