@@ -39,7 +39,8 @@ use crate::provider_json::{entries, is_list, member, quoted};
 use crate::provider_pace::{Breaker, Clock, KnobsNow, Paces, Pauses, Way, locked};
 use crate::provider_profile::{Kind, Profile};
 use crate::provider_stalker::{
-    Answered, Given, Got, LinkAsk, Params, Told, answer_of, js_number, own_id, shared, under_way,
+    Answered, Given, Got, LinkAsk, Params, Told, answer_of, door_answer, js_number, own_id, shared,
+    under_way,
 };
 use crate::provider_values::{
     Js, Object, THROWN, as_number, is_array, is_true, maybe, of, or, pairs, parse_int, slice,
@@ -62,7 +63,7 @@ const KEPT_MS: u64 = 6 * 3600 * 1000;
 const PAGE_MS: u64 = 60_000;
 const PICKED_MS: u64 = 10_000;
 /// Titles on a page.
-pub(crate) const PAGE: f64 = 14.0;
+pub const PAGE: f64 = 14.0;
 /// A longer list is read on a thread of its own.
 const LONG: usize = 1 << 20;
 
@@ -70,13 +71,13 @@ const LONG: usize = 1 << 20;
 /// `movieId` comes back in the form it was given.
 #[derive(Clone, Default)]
 pub struct TitleAsk {
-    pub(crate) category: Option<String>,
-    pub(crate) page: Option<String>,
-    pub(crate) movie: Option<String>,
-    pub(crate) season: Option<String>,
-    pub(crate) episode: Option<String>,
-    pub(crate) search: Option<String>,
-    pub(crate) sort: Option<String>,
+    pub category: Option<String>,
+    pub page: Option<String>,
+    pub movie: Option<String>,
+    pub season: Option<String>,
+    pub episode: Option<String>,
+    pub search: Option<String>,
+    pub sort: Option<String>,
 }
 
 impl TitleAsk {
@@ -95,7 +96,7 @@ impl TitleAsk {
     }
 
     /// With the provider's own ids.
-    pub(crate) fn own(mut self, slot: u64) -> TitleAsk {
+    pub fn own(mut self, slot: u64) -> TitleAsk {
         for written in [
             &mut self.category,
             &mut self.movie,
@@ -296,7 +297,7 @@ impl ProviderDoor for Xtream {
             Op::SeriesLink => account.series_link(LinkAsk::from_args(&args)).await,
             Op::Expiry | Op::TmdbSeason => return Answer::Failed(None),
         };
-        Answer::from(got)
+        door_answer(got)
     }
 }
 
@@ -322,7 +323,7 @@ impl Account {
         locked(&self.state)
     }
 
-    pub(crate) fn slot(&self) -> u64 {
+    pub fn slot(&self) -> u64 {
         self.slot.load(Ordering::Acquire)
     }
 
@@ -344,11 +345,11 @@ impl Account {
         Ok(())
     }
 
-    pub(crate) fn facts(&self) -> &Facts {
+    pub fn facts(&self) -> &Facts {
         &self.facts
     }
 
-    pub(crate) fn may_reach_home(&self) -> bool {
+    pub fn may_reach_home(&self) -> bool {
         (self.parts.knobs)().home_network_streams
     }
 
@@ -487,7 +488,7 @@ impl Account {
         if before.is_some_and(|before| before != key) && state.brake.check(now).is_ok() {
             let wait = state.brake.failed(Failure::Refused, 0, now);
             drop(state);
-            crate::front::log(serde_json::json!({
+            crate::log(serde_json::json!({
                 "event": "provider_refuses_the_account", "next_try_in_ms": wait,
             }));
         }
@@ -1006,7 +1007,7 @@ impl Account {
 }
 
 /// An answer with its ids in the profile's range: the one it was asked with, whatever was saved since.
-pub(crate) fn given(slot: u64, json: String) -> Given {
+pub fn given(slot: u64, json: String) -> Given {
     let json = scoped_answer(json.into(), slot);
     Given { json, slot }
 }
@@ -1081,13 +1082,13 @@ fn param_of(value: Js<'_>) -> Result<Param, Trouble> {
 }
 
 /// `{js: {total_items, max_page_items, data}}`.
-pub(crate) fn page_of(total: usize, on_page: usize, data: &[String]) -> String {
+pub fn page_of(total: usize, on_page: usize, data: &[String]) -> String {
     let data = data.join(",");
     format!("{{\"js\":{{\"total_items\":{total},\"max_page_items\":{on_page},\"data\":[{data}]}}}}")
 }
 
 /// Which of `len` entries are on `page` (from 1; none, "" and 0 are 1).
-pub(crate) fn slice_of(len: usize, page: Js<'_>) -> Range<usize> {
+pub fn slice_of(len: usize, page: Js<'_>) -> Range<usize> {
     let page = if is_true(page) { as_number(page) } else { 1.0 };
     let start = (page - 1.0) * PAGE;
     slice(len, start, start + PAGE)
@@ -1294,7 +1295,7 @@ fn picked(
 }
 
 /// What a name sorts by; the characters channel_order.rs doesn't know are left out.
-pub(crate) fn key_of_name(name: &str) -> Box<[u8]> {
+pub fn key_of_name(name: &str) -> Box<[u8]> {
     if let Some(key) = sort_key(name) {
         return key;
     }
@@ -1431,7 +1432,7 @@ fn zoned_time(text: &str) -> Option<i64> {
 }
 
 /// Days from 1970 to a day; a month or day out of its range counts on from there.
-pub(crate) fn days_to(year: i64, month: i64, day: i64) -> i64 {
+pub fn days_to(year: i64, month: i64, day: i64) -> i64 {
     let year = year + (month - 1).div_euclid(12);
     let month = (month - 1).rem_euclid(12) + 1;
     // Howard Hinnant's days-from-civil, for the first of the month.

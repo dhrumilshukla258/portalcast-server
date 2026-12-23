@@ -170,7 +170,7 @@ pub struct Client {
     kept: Mutex<Vec<Connection>>,
     /// Tests: every connection goes to this port of this machine, as plain HTTP.
     #[cfg(test)]
-    pub(crate) detour: Option<u16>,
+    pub detour: Option<u16>,
 }
 
 impl Client {

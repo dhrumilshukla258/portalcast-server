@@ -32,8 +32,8 @@ const NOTHING: &str = "nothing_to_play";
 /// follow-redirects' own limit.
 const REDIRECTS: usize = 21;
 /// A playlist that leads to another one, and that to another.
-pub(crate) const PLAYLISTS: usize = 5;
-pub(crate) const PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
+pub const PLAYLISTS: usize = 5;
+pub const PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
 /// Until the portal answers, and between two pieces of a file.
 const SILENT: Duration = Duration::from_secs(120);
 /// How long a provider may take to show that it is there (portalHealth.ts).
@@ -42,7 +42,7 @@ const KNOCK: Duration = Duration::from_secs(6);
 const NOT_FOR_FILES: [&str; 4] = ["Accept-Encoding", "Connection", "Content-Type", "Host"];
 /// What a device says to any host.
 const FOR_ALL: [&str; 2] = ["Accept", "User-Agent"];
-pub(crate) const PASSED_ON: [HeaderName; 4] = [
+pub const PASSED_ON: [HeaderName; 4] = [
     header::CONTENT_TYPE,
     header::CONTENT_LENGTH,
     header::ACCEPT_RANGES,
@@ -346,12 +346,12 @@ impl Files {
     }
 }
 
-pub(crate) fn is_file(status: StatusCode) -> bool {
+pub fn is_file(status: StatusCode) -> bool {
     matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT)
 }
 
 /// `bytes=N-` or `bytes=N-M`: the one kind of range that is passed on to a provider.
-pub(crate) fn is_plain_range(range: &str) -> bool {
+pub fn is_plain_range(range: &str) -> bool {
     let Some(span) = range.strip_prefix("bytes=") else {
         return false;
     };
@@ -384,7 +384,7 @@ fn headers_for(all: &[(&'static str, String)], is_own: bool) -> HeaderMap {
 }
 
 /// `url.split("?")[0].split(".").pop()`, when it can be the end of a file's name; else `mp4`.
-pub(crate) fn ending_of(url: &str) -> HeaderValue {
+pub fn ending_of(url: &str) -> HeaderValue {
     let path = url.split('?').next().unwrap_or_default();
     let ending = path.rsplit('.').next().unwrap_or_default();
     let is_one = (1..=4).contains(&ending.len());
@@ -394,7 +394,7 @@ pub(crate) fn ending_of(url: &str) -> HeaderValue {
 }
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum Lines {
+pub enum Lines {
     Segments(Vec<String>),
     /// A choice of qualities: the first of them.
     Another(String),
@@ -403,7 +403,7 @@ pub(crate) enum Lines {
 
 /// shared.ts resolveHlsSegmentUrls. What the playlist's own address has after its `?` goes on to those
 /// that have nothing there: many file servers want it at each segment.
-pub(crate) fn lines_of(text: &str, url: &str) -> Lines {
+pub fn lines_of(text: &str, url: &str) -> Lines {
     let lines = text.split('\n').map(crate::settings::js_trim);
     let lines: Vec<&str> = lines
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -431,7 +431,7 @@ pub(crate) fn lines_of(text: &str, url: &str) -> Lines {
 
 /// shared.ts resolveStalkerUrl: the address in a portal's answer. `root`: `http://host:port`, `base`: the
 /// same with the portal's own path.
-pub(crate) fn address_in(cmd: &str, root: &str, base: &str) -> Option<String> {
+pub fn address_in(cmd: &str, root: &str, base: &str) -> Option<String> {
     let cmd = crate::settings::js_trim(cmd);
     if cmd.is_empty() {
         return None;
@@ -459,7 +459,7 @@ pub(crate) fn address_in(cmd: &str, root: &str, base: &str) -> Option<String> {
 }
 
 /// The MAC and the token as they stand in an address.
-pub(crate) type Device = [(&'static str, Param); 2];
+pub type Device = [(&'static str, Param); 2];
 
 #[cfg(test)]
 #[path = "provider_downloads_tests.rs"]

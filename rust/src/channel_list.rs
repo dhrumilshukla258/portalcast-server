@@ -45,7 +45,7 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-pub const PATH: &str = "/api/v2/channels";
+pub use portalcast_net::outcome::CHANNELS_PATH as PATH;
 /// How long a viewer gets the same links (shared.ts CACHE_DURATION_MS).
 const KEEP_MS: u64 = 4 * 60 * 60 * 1000;
 /// Sets of links one viewer can have, and all viewers together. One more puts out the oldest, whose

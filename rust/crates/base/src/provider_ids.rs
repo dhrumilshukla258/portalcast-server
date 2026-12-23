@@ -15,6 +15,18 @@ const MAX_SAFE: u64 = (1 << 53) - 1;
 /// The fields of a list's entry that hold ids.
 const ID_FIELDS: [&str; 3] = ["\"id\"", "\"category_id\"", "\"tv_genre_id\""];
 
+/// profileIds.ts ofOtherProfile: whether an id is in the range of another profile. One that is not a
+/// plain number ("0", "12345:2") never is.
+pub fn of_other_profile(id: &str, slot: i64) -> bool {
+    let plain = (1..=16).contains(&id.len())
+        && !id.starts_with('0')
+        && id.bytes().all(|b| b.is_ascii_digit());
+    let number: Option<u64> = id.parse().ok().filter(|_| plain);
+    // Past what JavaScript holds exactly: no range at all, which it calls 0.
+    let of = number.map(|n| if n < 1 << 53 { (n / SPAN) as i64 } else { 0 });
+    of.is_some_and(|of| of != slot)
+}
+
 /// `/^[1-9]\d{0,15}$/`: only such an id moves; "*", "0" and "12345:2" stay.
 fn plain(id: &str) -> Option<u64> {
     let is_plain = id.len() <= 16 && !id.starts_with('0') && id.bytes().all(|b| b.is_ascii_digit());

@@ -5,8 +5,7 @@ use super::*;
 use serde_json::Value;
 
 fn recorded() -> Value {
-    let file =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/provider-m3u.json");
+    let file = portalcast_base::testing::cases().join("provider-m3u.json");
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 

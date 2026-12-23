@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// How often the stamp is made again without being asked for: the portal's health, the day, the catalog's version.
@@ -34,16 +34,7 @@ const LOOK: Duration = Duration::from_secs(2);
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 /// Kinds of requests that are named in the log.
 const NAMED: usize = 200;
-pub fn is_on() -> bool {
-    static IS_ON: LazyLock<bool> =
-        LazyLock::new(|| std::env::var("PORTALCAST_ALONE").is_ok_and(|value| value == "1"));
-    *IS_ON
-}
-
-/// Whether the start-up value `name` gives its area to this program.
-pub fn is_rust(name: &str) -> bool {
-    is_on() || std::env::var(name).is_ok_and(|value| value == "rust")
-}
+pub use portalcast_base::rust_switch::{is_on, is_rust};
 
 /// Whether the catalog's packed copy is kept, which Home, Discover and the "All" lists are answered from: the setting
 /// `catalogSnapshot`, and always without Node, whose other way is gone.

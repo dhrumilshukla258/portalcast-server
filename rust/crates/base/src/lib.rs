@@ -27,6 +27,7 @@ pub mod private_address;
 pub mod provider_ids;
 pub mod provider_json;
 pub mod query;
+pub mod rust_switch;
 pub mod schema;
 pub mod sealed_cmd;
 pub mod search_fold;

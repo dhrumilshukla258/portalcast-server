@@ -25,13 +25,14 @@ path = "rust/tests/front.rs"
 
 [features]
 # Tests that print time and memory with large made-up files (kiln platform `measure`); nothing in the program.
-measure = []
+measure = ["portalcast-provider/measure"]
 
 [dependencies]
 portalcast-accounts = { path = "rust/crates/accounts" }
 portalcast-base = { path = "rust/crates/base" }
 portalcast-media = { path = "rust/crates/media" }
 portalcast-net = { path = "rust/crates/net" }
+portalcast-provider = { path = "rust/crates/provider" }
 portalcast-titles = { path = "rust/crates/titles" }
 tokio.workspace = true
 hyper.workspace = true
@@ -58,6 +59,7 @@ portalcast-accounts = { path = "rust/crates/accounts", features = ["testing"] }
 portalcast-base = { path = "rust/crates/base", features = ["testing"] }
 portalcast-media = { path = "rust/crates/media", features = ["testing"] }
 portalcast-net = { path = "rust/crates/net", features = ["testing"] }
+portalcast-provider = { path = "rust/crates/provider", features = ["testing"] }
 portalcast-titles = { path = "rust/crates/titles", features = ["testing"] }
 
 [lints]

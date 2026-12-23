@@ -11,8 +11,7 @@ use tokio::sync::mpsc;
 const START: u64 = 1_800_000_000_000;
 
 fn recorded() -> Value {
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("rust/tests/cases/provider-m3u-client.json");
+    let file = portalcast_base::testing::cases().join("provider-m3u-client.json");
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 

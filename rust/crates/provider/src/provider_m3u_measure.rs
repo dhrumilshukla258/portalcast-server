@@ -74,7 +74,7 @@ fn titles(args: Value) -> TitleAsk {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_large_playlist_and_guide() {
-    let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/measure");
+    let files = portalcast_base::testing::cases().join("../../../target/measure");
     let data = crate::db::test_folder().join(format!("m3u-measure-{}", std::process::id()));
     std::fs::create_dir_all(&data).unwrap();
     let changes = json!({ "m3uUrl": "http://lists.invalid/list.m3u" });

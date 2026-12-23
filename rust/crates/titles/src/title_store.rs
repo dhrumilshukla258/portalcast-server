@@ -277,7 +277,7 @@ impl From<rusqlite::Error> for Refused {
 
 /// Which images an admin chose (content_meta.artLocked): no refresh replaces them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Lock {
+pub struct Lock {
     pub poster: bool,
     pub backdrop: bool,
     pub logo: bool,
@@ -285,7 +285,7 @@ pub(crate) struct Lock {
 
 /// customArt.ts lockOf, of the column as text. An error when it is not JSON: taken for "not locked", the
 /// admin's image would be lost.
-pub(crate) fn lock_of(column: Option<&str>) -> rusqlite::Result<Lock> {
+pub fn lock_of(column: Option<&str>) -> rusqlite::Result<Lock> {
     let Some(text) = column else {
         return Ok(Lock::default());
     };

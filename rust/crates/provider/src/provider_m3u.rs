@@ -30,7 +30,9 @@ use crate::provider_json::quoted;
 use crate::provider_m3u_parse::{self as playlist, Episode, Group, Library, Movie, Show};
 use crate::provider_pace::{Clock, locked};
 use crate::provider_profile::{Kind, Profile};
-use crate::provider_stalker::{Given, Got, LinkAsk, Told, answer_of, own_id, shared, under_way};
+use crate::provider_stalker::{
+    Given, Got, LinkAsk, Told, answer_of, door_answer, own_id, shared, under_way,
+};
 use crate::provider_values::{Js, as_number, is_true, template, text_of};
 use crate::provider_wire::{Broken, Download, Downloads, Param, Trouble, WireAsk, header_text};
 use crate::provider_xmltv::{self as xmltv, Guide};
@@ -597,7 +599,7 @@ impl ProviderDoor for M3u {
             Op::Expiry => Ok(list.expiry()),
             Op::TmdbSeason => return Answer::Failed(None),
         };
-        Answer::from(got)
+        door_answer(got)
     }
 }
 
@@ -631,7 +633,7 @@ fn saved(file: &Path) -> Option<Arc<Shelf>> {
     let text = std::fs::read_to_string(file).ok()?;
     let library = Library::read(&text);
     if library.is_none() {
-        crate::front::log(json!({ "event": "m3u_library_not_read" }));
+        crate::log(json!({ "event": "m3u_library_not_read" }));
     }
     library.map(|library| Arc::new(Shelf::new(library)))
 }
@@ -668,7 +670,7 @@ impl List {
         locked(&self.state)
     }
 
-    pub(crate) fn slot(&self) -> u64 {
+    pub fn slot(&self) -> u64 {
         self.slot.load(Ordering::Acquire)
     }
 
@@ -795,7 +797,7 @@ impl List {
             let library = reader.finish(clock.wall()).map_err(NoFile::Unread)?;
             if let Err(error) = save(&library, &file) {
                 // It is there until the next start.
-                crate::front::log(json!({
+                crate::log(json!({
                     "event": "m3u_library_not_saved", "error": error.kind().to_string(),
                 }));
             }
@@ -807,7 +809,7 @@ impl List {
         match got {
             Ok(shelf) => {
                 let library = &shelf.library;
-                crate::front::log(json!({
+                crate::log(json!({
                     "event": "m3u_playlist", "channels": library.channels.len(),
                     "movies": library.movies.len(), "series": library.shows.len(),
                     "episodes": library.episodes.len(), "ms": now - began,
@@ -869,7 +871,7 @@ impl List {
         let mut state = self.state();
         match got {
             Ok(guide) => {
-                crate::front::log(json!({
+                crate::log(json!({
                     "event": "m3u_guide", "channels": guide.channels(), "ms": now - began,
                     "held_mb": guide.held() >> 20,
                 }));
@@ -1031,7 +1033,7 @@ fn plain(slot: u64, json: String) -> Given {
 }
 
 fn log_failure(event: &str, why: NoFile, wait: Option<u64>) {
-    crate::front::log(json!({
+    crate::log(json!({
         "event": event, "why": why.text(), "next_try_in_ms": wait,
     }));
 }

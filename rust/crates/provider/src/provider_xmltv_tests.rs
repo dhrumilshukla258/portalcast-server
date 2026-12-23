@@ -4,8 +4,7 @@ use super::*;
 use serde_json::{Map, Value, json};
 
 fn recorded() -> Vec<Value> {
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("rust/tests/cases/provider-xmltv.json");
+    let file = portalcast_base::testing::cases().join("provider-xmltv.json");
     let all: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     all.as_array().unwrap().clone()
 }

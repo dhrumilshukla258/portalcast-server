@@ -33,7 +33,7 @@ impl Counts {
     }
 
     /// One request went out: "portal itv/create_link".
-    pub(crate) fn asked(&self, kind: &str) {
+    pub fn asked(&self, kind: &str) {
         let mut told = self.told();
         match told.asked.get_mut(kind) {
             Some(n) => *n += 1,
@@ -44,7 +44,7 @@ impl Counts {
     }
 
     /// It was answered (any status is an answer), or the portal was not reached.
-    pub(crate) fn contact(&self, answered: bool, now: u64) {
+    pub fn contact(&self, answered: bool, now: u64) {
         let mut told = self.told();
         if answered {
             told.answered_at = now;
@@ -53,7 +53,7 @@ impl Counts {
         }
     }
 
-    pub(crate) fn outcome(&self, category: &'static str, ok: bool, status: Option<u16>) {
+    pub fn outcome(&self, category: &'static str, ok: bool, status: Option<u16>) {
         *self
             .told()
             .outcomes
@@ -61,7 +61,7 @@ impl Counts {
             .or_default() += 1;
     }
 
-    pub(crate) fn link(&self, kind: &'static str, ms: u64, ok: bool) {
+    pub fn link(&self, kind: &'static str, ms: u64, ok: bool) {
         let mut told = self.told();
         if told.links.len() < LINKS_MAX {
             told.links.push((kind, ms, ok));
@@ -98,7 +98,7 @@ impl Counts {
 }
 
 /// stalker.ts classifyStalkerRequest. This portal lists films and series by type "vod" both.
-pub(crate) fn category_of(kind: &str, action: &str) -> &'static str {
+pub fn category_of(kind: &str, action: &str) -> &'static str {
     match (kind, action) {
         ("itv", _) => "live",
         ("series", "get_categories") => "series",

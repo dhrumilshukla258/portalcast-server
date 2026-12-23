@@ -106,18 +106,7 @@ pub(crate) fn quality_rank(rules: &Rules, name: &str, badge: Option<&str>) -> i6
 
 // ── merged season ids ──────────────────────────────────────────────────────────
 
-/// profileIds.ts ofOtherProfile: whether an id is in the range of another profile. One that is not a
-/// plain number ("0", "12345:2") never is.
-pub(crate) fn of_other_profile(id: &str, slot: i64) -> bool {
-    const SPAN: u64 = 1 << 48;
-    let plain = (1..=16).contains(&id.len())
-        && !id.starts_with('0')
-        && id.bytes().all(|b| b.is_ascii_digit());
-    let number: Option<u64> = id.parse().ok().filter(|_| plain);
-    // Past what JavaScript holds exactly: no range at all, which it calls 0.
-    let of = number.map(|n| if n < 1 << 53 { (n / SPAN) as i64 } else { 0 });
-    of.is_some_and(|of| of != slot)
-}
+pub(crate) use portalcast_base::provider_ids::of_other_profile;
 
 /// A part's own season.
 #[derive(Clone, Debug, PartialEq, Eq)]

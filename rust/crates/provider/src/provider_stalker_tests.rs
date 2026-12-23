@@ -439,8 +439,7 @@ async fn answer(session: Arc<Session>, op: String, args: Value, way: Way) -> Val
 
 #[tokio::test]
 async fn a_portal_is_asked_as_node_asks_it() {
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("rust/tests/cases/provider-stalker.json");
+    let file = portalcast_base::testing::cases().join("provider-stalker.json");
     let all: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let texts = all["texts"].as_array().unwrap();
     let sequences = all["sequences"].as_array().unwrap();
@@ -998,8 +997,7 @@ async fn an_edit_while_signing_in_makes_no_second_device() {
 async fn after_an_outage_a_viewer_plays_within_two_minutes() {
     const MINUTE: u64 = 60_000;
     let page = "<html>Maintenance</html>";
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("rust/tests/cases/provider-stalker.json");
+    let file = portalcast_base::testing::cases().join("provider-stalker.json");
     let all: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     for (name, status, body) in [("502", 502, ""), ("a maintenance page", 200, page)] {
         let name = format!("an hour away, then {name} for two minutes, then back");
@@ -1482,8 +1480,7 @@ async fn at_the_end_a_sign_in_may_end() {
 /// Its headers are Node's, in their order and spelling (rust/tests/cases/provider-wire.json).
 #[test]
 fn the_headers_are_nodes() {
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("rust/tests/cases/provider-wire.json");
+    let file = portalcast_base::testing::cases().join("provider-wire.json");
     let wire: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let says = portal_with(|_| said(0, 200, ""));
     let world = world(START, None, Knobs::default(), says);

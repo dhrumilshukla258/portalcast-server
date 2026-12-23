@@ -63,14 +63,14 @@ impl Hash {
 }
 
 /// `text.slice(0, units)`.
-pub(crate) struct Cut {
+pub struct Cut {
     /// With U+FFFD for half a pair at its end.
-    pub(crate) text: String,
+    pub text: String,
     half: Option<u16>,
 }
 
 impl Cut {
-    pub(crate) fn at(text: &str, units: usize) -> Cut {
+    pub fn at(text: &str, units: usize) -> Cut {
         let mut left = units;
         for (at, c) in text.char_indices() {
             let len = c.len_utf16();
@@ -104,14 +104,14 @@ impl Cut {
 // ---- lines ----------------------------------------------------------------------------------------
 
 /// JavaScript's `\s`.
-pub(crate) fn is_space(c: char) -> bool {
+pub fn is_space(c: char) -> bool {
     if c.is_ascii() {
         return matches!(c, '\t'..='\r' | ' ');
     }
     js_trim(c.encode_utf8(&mut [0; 4])).is_empty()
 }
 
-pub(crate) fn is_word(b: u8) -> bool {
+pub fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
@@ -543,7 +543,7 @@ fn comma(i: usize) -> &'static str {
     if i == 0 { "" } else { "," }
 }
 
-pub(crate) fn piece(text: &str, span: Span) -> &str {
+pub fn piece(text: &str, span: Span) -> &str {
     let at = span.at as usize;
     &text[at..at + span.len as usize]
 }
@@ -551,14 +551,14 @@ pub(crate) fn piece(text: &str, span: Span) -> &str {
 // ---- making one -----------------------------------------------------------------------------------
 
 #[derive(Default)]
-pub(crate) struct Text {
-    pub(crate) all: String,
+pub struct Text {
+    pub all: String,
     /// It has more than places can name.
-    pub(crate) is_full: bool,
+    pub is_full: bool,
 }
 
 impl Text {
-    pub(crate) fn keep(&mut self, text: &str) -> Span {
+    pub fn keep(&mut self, text: &str) -> Span {
         if text.is_empty() {
             return Span::default();
         }

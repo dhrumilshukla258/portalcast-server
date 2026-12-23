@@ -190,7 +190,7 @@ pub struct Broken {
 }
 
 impl Broken {
-    pub(crate) const fn new(code: &'static str, is_retried: bool, is_down: bool) -> Self {
+    pub const fn new(code: &'static str, is_retried: bool, is_down: bool) -> Self {
         Broken {
             code,
             status: None,
@@ -199,11 +199,11 @@ impl Broken {
         }
     }
 
-    pub(crate) fn came_as_br(&self) -> bool {
+    pub fn came_as_br(&self) -> bool {
         self.code == PACKED_AS_BR.code
     }
 
-    pub(crate) fn in_answer(self, status: u16) -> Self {
+    pub fn in_answer(self, status: u16) -> Self {
         Broken {
             status: Some(status),
             is_retried: false,
@@ -213,9 +213,9 @@ impl Broken {
 }
 
 /// The answer came as `br`, which was offered as Node offers it.
-pub(crate) const PACKED_AS_BR: Broken = Broken::new("ERR_PACKED_AS_BR", false, true);
-pub(crate) const TOO_SLOW: Broken = Broken::new("ECONNABORTED", false, true);
-pub(crate) const CUT: Broken = Broken::new("ERR_BAD_RESPONSE", false, false);
+pub const PACKED_AS_BR: Broken = Broken::new("ERR_PACKED_AS_BR", false, true);
+pub const TOO_SLOW: Broken = Broken::new("ECONNABORTED", false, true);
+pub const CUT: Broken = Broken::new("ERR_BAD_RESPONSE", false, false);
 
 fn broken(failed: Failed) -> Broken {
     match failed {
@@ -295,12 +295,12 @@ impl Trouble {
         }
     }
 
-    pub(crate) fn is_refusal(&self) -> bool {
+    pub fn is_refusal(&self) -> bool {
         matches!(self, Trouble::Status(401 | 403) | Trouble::Unauthorized)
     }
 
     /// The portal was reached and said something, if not what was asked. A 429 says nothing about a token.
-    pub(crate) fn was_answered(&self) -> bool {
+    pub fn was_answered(&self) -> bool {
         match self {
             Trouble::Broken(broken) => broken.status.is_some(),
             Trouble::Status(_) | Trouble::NotReady => true,
@@ -309,7 +309,7 @@ impl Trouble {
     }
 
     /// For a failed sign-in: only a real refusal says something about the account.
-    pub(crate) fn failure(&self) -> Failure {
+    pub fn failure(&self) -> Failure {
         match self {
             Trouble::Blocked => Failure::Blocked,
             Trouble::SignIn(_) => Failure::Refused,
@@ -320,7 +320,7 @@ impl Trouble {
 }
 
 /// `Accept-Encoding` as Node writes it, and without what nothing here unpacks.
-pub(crate) fn codings(is_br_offered: bool) -> &'static str {
+pub fn codings(is_br_offered: bool) -> &'static str {
     if is_br_offered {
         "gzip, deflate, br"
     } else {
@@ -353,12 +353,12 @@ pub struct Power(bool);
 impl Power {
     /// `PORTALCAST_PROVIDER=rust`.
     pub fn at_start() -> Power {
-        Power(crate::alone::is_rust("PORTALCAST_PROVIDER"))
+        Power(crate::rust_switch::is_rust("PORTALCAST_PROVIDER"))
     }
 
     /// `PORTALCAST_M3U=rust`: playlists have no session, so they move apart from the others.
     pub fn for_playlists() -> Power {
-        Power(crate::alone::is_rust("PORTALCAST_M3U"))
+        Power(crate::rust_switch::is_rust("PORTALCAST_M3U"))
     }
 
     pub fn is_on(self) -> bool {
@@ -366,7 +366,7 @@ impl Power {
     }
 
     #[cfg(test)]
-    pub(crate) const ON: Power = Power(true);
+    pub const ON: Power = Power(true);
 }
 
 /// The wire to real providers.

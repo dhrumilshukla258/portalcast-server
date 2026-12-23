@@ -18,7 +18,7 @@ use crate::provider_json::quoted;
 use crate::provider_m3u::M3u;
 use crate::provider_pace::{Knobs, KnobsNow, SystemClock, Way, locked};
 use crate::provider_profile::{Defaults, Kept, Kind, Profile};
-use crate::provider_stalker::{Given, LinkAsk, ListAsk, Stalker, param_of};
+use crate::provider_stalker::{Given, LinkAsk, ListAsk, Stalker, door_answer, param_of};
 use crate::provider_wire::{HttpWire, Power, Trouble};
 use crate::provider_xtream::{Expiry, TitleAsk, Xtream};
 use crate::security::Security;
@@ -56,7 +56,7 @@ impl Asks {
             return wanted;
         }
         if wanted.any() {
-            crate::front::log(json!({
+            crate::log(json!({
                 "event": "provider_left_to_node", "why": "an outbound proxy or own certificates are set",
             }));
         }
@@ -244,7 +244,7 @@ impl Side {
             return Err("another server on this data folder asks the provider".into());
         }
         if let Err(TryLockError::Error(error)) = &locked {
-            crate::front::log(json!({
+            crate::log(json!({
                 "event": "provider_lock_unknown", "error": error.to_string(),
             }));
         }
@@ -298,7 +298,7 @@ impl Side {
             *locked(&self.now) = Now::Nobody;
         }
         let why = taken.as_ref().err();
-        crate::front::log(json!({
+        crate::log(json!({
             "event": "provider_profile", "asked_by": "rust", "by_hand": by_hand,
             "now": format!("{:?}", self.now()).to_lowercase(), "error": why,
         }));
@@ -649,7 +649,7 @@ impl<C: AskText> ProviderDoor for Doors<C> {
                             Err(_) => return Answer::Failed(None),
                         }
                     }
-                    Err(trouble) => return Answer::from(Err(trouble)),
+                    Err(trouble) => return door_answer(Err(trouble)),
                 };
                 Answer::Ok(provider_door::Given { json, slot: None })
             }

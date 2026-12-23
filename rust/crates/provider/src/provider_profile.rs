@@ -468,7 +468,7 @@ impl Kept {
                 };
                 let Some(again) = again else {
                     // The error names the statement, not what was to be written.
-                    crate::front::log(json!({
+                    crate::log(json!({
                         "event": "provider_session_not_kept", "error": error.to_string(),
                     }));
                     return;
@@ -528,7 +528,7 @@ impl Kept {
         let beside = self.opened(&conn, SESSION)?;
         let whose = beside["device"].as_str();
         if whose.is_some_and(|whose| whose != device) {
-            crate::front::log(json!({ "event": "provider_session_of_another_device" }));
+            crate::log(json!({ "event": "provider_session_of_another_device" }));
             return Ok(None);
         }
         if whose.is_some() && beside["token"] == token.as_str() {
@@ -546,7 +546,7 @@ impl Kept {
                 packs_as_br: beside["br"] == true,
             }));
         }
-        crate::front::log(json!({ "event": "provider_session_without_note" }));
+        crate::log(json!({ "event": "provider_session_without_note" }));
         Ok(Some(Stored {
             token,
             // Since when it is good is not known: it is renewed first.
@@ -561,7 +561,7 @@ impl Kept {
 /// Why there is no client: what it needs to know can't be read now.
 fn not_read(event: &str, error: &rusqlite::Error) -> String {
     let error = error.to_string();
-    crate::front::log(json!({ "event": event, "error": error }));
+    crate::log(json!({ "event": event, "error": error }));
     format!("the stored session can't be read: {error}")
 }
 

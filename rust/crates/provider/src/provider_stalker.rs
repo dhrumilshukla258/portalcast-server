@@ -102,12 +102,12 @@ const HARDWARE: &str = "500482917046b738ac8dea718bc1e8c3";
 /// How the text begins that a portal gives, with status 200, when it does not know the session.
 const REFUSAL: &str = "\"Authorization failed.";
 
-pub(crate) type Params = Vec<(&'static str, Param)>;
-pub(crate) type Answered = Result<Arc<str>, Trouble>;
+pub type Params = Vec<(&'static str, Param)>;
+pub type Answered = Result<Arc<str>, Trouble>;
 type SignedIn = Result<String, Trouble>;
 
 /// An answer under way: who comes to it stands in line, and the line is served in order.
-pub(crate) struct Told<T>(Arc<Mutex<Line<T>>>);
+pub struct Told<T>(Arc<Mutex<Line<T>>>);
 
 enum Line<T> {
     Waiting(Vec<oneshot::Sender<T>>),
@@ -148,7 +148,7 @@ impl<T> Drop for Telling<T> {
 }
 
 /// Starts `work` on a task of its own; all who hold what this gives get its answer.
-pub(crate) fn shared<T: Clone + Send + Sync + 'static>(
+pub fn shared<T: Clone + Send + Sync + 'static>(
     work: impl Future<Output = T> + Send + 'static,
 ) -> Told<T> {
     shared_until(work).0
@@ -165,7 +165,7 @@ fn shared_until<T: Clone + Send + Sync + 'static>(
 }
 
 /// None: the task ended without an answer.
-pub(crate) async fn answer_of<T: Clone>(told: Told<T>) -> Option<T> {
+pub async fn answer_of<T: Clone>(told: Told<T>) -> Option<T> {
     let mine = match &mut *locked(&told.0) {
         Line::Waiting(line) => {
             let (tell, mine) = oneshot::channel();
@@ -179,7 +179,7 @@ pub(crate) async fn answer_of<T: Clone>(told: Told<T>) -> Option<T> {
 }
 
 /// What is under way, for whoever comes to it: None when its task has ended.
-pub(crate) fn under_way<T>(told: Option<&Told<T>>) -> Option<Told<T>> {
+pub fn under_way<T>(told: Option<&Told<T>>) -> Option<Told<T>> {
     told.filter(|told| matches!(*locked(&told.0), Line::Waiting(_)))
         .cloned()
 }
@@ -251,7 +251,7 @@ impl LinkAsk {
 }
 
 /// A value as axios writes it in an address. A list or an object has no place in one.
-pub(crate) fn param_of(value: Option<&Value>) -> Param {
+pub fn param_of(value: Option<&Value>) -> Param {
     match value {
         None => Param::Undefined,
         Some(Value::Null | Value::Array(_) | Value::Object(_)) => Param::Null,
@@ -272,7 +272,7 @@ fn number_text(n: f64) -> String {
 }
 
 /// `String(Number(value))`. A number in another base (0x10) is none here: no portal has such ids.
-pub(crate) fn js_number(value: &Param) -> String {
+pub fn js_number(value: &Param) -> String {
     number_text(match value {
         Param::Undefined => f64::NAN,
         Param::Null => 0.0,
@@ -687,13 +687,13 @@ impl ProviderDoor for Stalker {
             Op::Expiry => Ok(session.expiry().await),
             Op::TmdbSeason => return Answer::Failed(None),
         };
-        Answer::from(got)
+        door_answer(got)
     }
 }
 
-impl From<Got> for provider_door::Answer {
-    /// As providerDoor.ts answers.
-    fn from(got: Got) -> Self {
+/// As providerDoor.ts answers.
+pub fn door_answer(got: Got) -> provider_door::Answer {
+    {
         use provider_door::Answer;
         match got {
             Ok(given) => Answer::Ok(provider_door::Given {
@@ -767,7 +767,7 @@ impl Session {
         locked(&self.state)
     }
 
-    pub(crate) fn slot(&self) -> u64 {
+    pub fn slot(&self) -> u64 {
         self.slot.load(Ordering::Acquire)
     }
 
@@ -1228,7 +1228,7 @@ impl Session {
             state.breaker.failure(now, &knobs);
         }
         drop(state);
-        crate::front::log(serde_json::json!({
+        crate::log(serde_json::json!({
             "event": "provider_sign_in_failed", "why": format!("{trouble:?}"), "next_try_in_ms": wait,
         }));
         Ok(())
@@ -1266,7 +1266,7 @@ impl Session {
             .filter(|token| is_truthy(token))
             .and_then(plain_text);
         let Some(token) = token else {
-            crate::front::log(serde_json::json!({
+            crate::log(serde_json::json!({
                 "event": "provider_handshake_without_token", "answer": fields_of(&answer), "js": fields_of(js),
             }));
             return Err(NO_TOKEN);
@@ -1459,7 +1459,7 @@ impl Session {
     // ---- files (provider_downloads.rs) ----------------------------------------------------------
 
     /// What a file of the portal's own is asked for with: the headers, and what stands in the address.
-    pub(crate) async fn for_files(
+    pub async fn for_files(
         self: &Arc<Self>,
     ) -> Result<(Vec<(&'static str, String)>, Device), Trouble> {
         self.check_free()?;
@@ -1474,16 +1474,16 @@ impl Session {
         Ok((headers, [("mac", mac), ("token", token.into())]))
     }
 
-    pub(crate) fn facts(&self) -> &Facts {
+    pub fn facts(&self) -> &Facts {
         &self.facts
     }
 
-    pub(crate) fn may_reach_home(&self) -> bool {
+    pub fn may_reach_home(&self) -> bool {
         self.knobs().home_network_streams
     }
 
     /// As outboundTraffic.ts names such a request.
-    pub(crate) fn count_file(&self, is_own: bool) {
+    pub fn count_file(&self, is_own: bool) {
         let kind = if is_own {
             "portal other"
         } else {
@@ -1493,7 +1493,7 @@ impl Session {
     }
 
     /// The address in one of the portal's answers.
-    pub(crate) fn address_of(&self, cmd: &str) -> Option<String> {
+    pub fn address_of(&self, cmd: &str) -> Option<String> {
         address_in(cmd, &self.profile.plain_url(), &self.base)
     }
 
@@ -1911,7 +1911,7 @@ impl Session {
                 self.parts.clock.sleep(LINK_PAUSE_MS).await;
             }
         }
-        crate::front::log(serde_json::json!({ "event": "portal_gave_no_live_address" }));
+        crate::log(serde_json::json!({ "event": "portal_gave_no_live_address" }));
         None
     }
 
@@ -1956,14 +1956,14 @@ impl Drop for Watch {
         if let Ok(mut state) = self.session.wanted(self.generation) {
             let wait = state.brake.failed(Failure::Refused, 0, now);
             drop(state);
-            crate::front::log(serde_json::json!({
+            crate::log(serde_json::json!({
                 "event": "provider_sign_in_died", "next_try_in_ms": wait,
             }));
         }
     }
 }
 
-pub(crate) fn own_id(id: Param, slot: u64) -> Param {
+pub fn own_id(id: Param, slot: u64) -> Param {
     match id {
         Param::Text(id) => Param::Text(portal_id(&id, slot)),
         other => other,
@@ -1973,7 +1973,7 @@ pub(crate) fn own_id(id: Param, slot: u64) -> Param {
 /// A link's address alone. Some portals put a player's name before it ("ffmpeg http://…"): taken for an
 /// address so, a film would be taken for a channel's command, and asked for again. "http://localhost/…" is
 /// no address but such a command. None: it is as it should be.
-pub(crate) fn address_alone(cmd: &str) -> Option<&str> {
+pub fn address_alone(cmd: &str) -> Option<&str> {
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let cmd = cmd.trim_start_matches(is_js_space);
     let player = &cmd[..cmd.find(|c| !is_word(c))?];
@@ -2045,13 +2045,13 @@ fn fields_of(json: &str) -> String {
 }
 
 fn log_renewal() {
-    crate::front::log(serde_json::json!({ "event": "provider_session_renewed" }));
+    crate::log(serde_json::json!({ "event": "provider_session_renewed" }));
 }
 
 fn log_trouble(event: &str, trouble: &Trouble) {
-    crate::front::log(serde_json::json!({ "event": event, "why": format!("{trouble:?}") }));
+    crate::log(serde_json::json!({ "event": event, "why": format!("{trouble:?}") }));
 }
 
 #[cfg(test)]
 #[path = "provider_stalker_tests.rs"]
-pub(crate) mod tests;
+pub mod tests;

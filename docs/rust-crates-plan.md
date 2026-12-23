@@ -21,7 +21,7 @@ dependencies; this split was checked against them, and what points the wrong way
 | `accounts` | 9,765 | auth, account, accounts_write, mail, google, jellyfin, sign_in_page, viewer_writes, media_info, live_connection | net |
 | `titles` | 23,520 | match_rules, imdb_match, imdb_build, tmdb_meta, title_people, catalog_build, catalog_build_store, library_names, library_nfo, enrich_run, enrich_sources, enrich_fixups, title_store, match_fix, people_jobs | base, net (with `list_store`, `list_source`, `provider_door`) |
 | `catalog` | 28,504 | the other catalog_*, answer_version, cards, local_art, local_titles, episode_info, season_merge, title_details, person, people_search, similar, progress, discover_*, home, home_facts, home_themes, guide, sports*, online_lists, channel_list | titles, net |
-| `provider` | 21,970 | the other provider_*, list_* (not list_store, list_source), provider_lists, guide_download | net |
+| `provider` | 13,930 | provider_brake, counts, downloads, http, m3u, m3u_parse, pace, profile, side, stalker, values, wire, xmltv, xtream | base, net |
 | `media` | 19,286 | image_*, local_files, local_images, jellyfin_relay, media_probe, subtitle*, live, live_portal, live_channel, live_segments | net |
 | `portalcast` (the program, `rust/src`) | 35,600 | front, control, jobs, cleanup, poster_prefill, title_open, play_link, small_routes, admin_*, start_up, storage_steps, stream_failures, title_side, channel_logos, custom_art, library_scan, library_probe, jellyfin_sync, what joins two crates | all |
 

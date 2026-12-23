@@ -64,21 +64,7 @@ mod portal_health;
 mod poster_prefill;
 mod profile_secrets;
 mod progress;
-mod provider_brake;
-mod provider_counts;
-mod provider_downloads;
-mod provider_http;
 mod provider_lists;
-mod provider_m3u;
-mod provider_m3u_parse;
-mod provider_pace;
-mod provider_profile;
-mod provider_side;
-mod provider_stalker;
-mod provider_values;
-mod provider_wire;
-mod provider_xmltv;
-mod provider_xtream;
 mod season_merge;
 mod similar;
 mod small_routes;
@@ -113,6 +99,10 @@ use portalcast_media::{
 use portalcast_net::{
     api, hapi_bytes, home_version, http_out, list_source, list_store, provider_door, route_gate,
     security, stream_events, stream_relay, stream_tokens, tmdb_http, upstream, viewer, watching,
+};
+use portalcast_provider::{
+    provider_counts, provider_downloads, provider_pace, provider_profile, provider_side,
+    provider_stalker, provider_values, provider_wire,
 };
 use portalcast_titles::{
     catalog_build, enrich_fixups, enrich_run, enrich_sources, imdb_build, imdb_match,

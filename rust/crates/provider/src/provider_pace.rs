@@ -94,7 +94,7 @@ impl Default for Knobs {
 
 pub type KnobsNow = Arc<dyn Fn() -> Knobs + Send + Sync>;
 
-pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -213,7 +213,7 @@ impl Paces {
 
     /// Waits as long as the portal asked for; Err when that is longer than a person waits. For signing
     /// in too, which stands in no line.
-    pub(crate) async fn leave_alone(&self, portal: &str) -> Result<(), Trouble> {
+    pub async fn leave_alone(&self, portal: &str) -> Result<(), Trouble> {
         let left = self.asked_for(portal);
         if left > PERSON_WAIT_MS {
             return Err(Trouble::Quiet);
@@ -225,7 +225,7 @@ impl Paces {
     }
 
     /// How long the portal still wants to be left alone.
-    pub(crate) fn asked_for(&self, portal: &str) -> u64 {
+    pub fn asked_for(&self, portal: &str) -> u64 {
         let pace = self.of(portal);
         let until = locked(&pace.facts).asked_until;
         until.saturating_sub(self.clock.now())
@@ -233,7 +233,7 @@ impl Paces {
 
     /// An admin's action: a pause the portal wants goes on, as in Node, but for no longer than Node's
     /// longest. That is the way out when it asked for a day.
-    pub(crate) fn lift(&self, portal: &str) {
+    pub fn lift(&self, portal: &str) {
         let pace = self.of(portal);
         let latest = self.clock.now() + MAX_PAUSE_MS;
         let mut facts = locked(&pace.facts);
@@ -259,7 +259,7 @@ impl Paces {
 
     /// portalPace.ts pacedRequest. `send` gets true for the background's: the pause here is its retry.
     /// `retry`: what a person waits for is sent once more after a 429.
-    pub(crate) async fn run<T, F, W>(
+    pub async fn run<T, F, W>(
         &self,
         portal: &str,
         (way, retry): (Way, bool),
@@ -329,7 +329,7 @@ impl Paces {
     }
 
     /// Whether it is the portal's 429, which starts that portal's pause.
-    pub(crate) fn note_limit(&self, portal: &str, trouble: &Trouble) -> bool {
+    pub fn note_limit(&self, portal: &str, trouble: &Trouble) -> bool {
         let Trouble::RateLimited { retry_after } = trouble else {
             return false;
         };
@@ -358,7 +358,7 @@ impl Paces {
         let gap_ms = self.gap(&facts);
         self.keep(portal, &facts);
         drop(facts);
-        crate::front::log(serde_json::json!({
+        crate::log(serde_json::json!({
             "event": "portal_too_many_requests", "background_pauses_ms": pause, "then_one_every_ms": gap_ms,
         }));
         true
@@ -409,26 +409,26 @@ fn retry_after_ms(value: &str, now: u64) -> Option<u64> {
 }
 
 /// Requests at once (p-limit): the next in line goes when one ends.
-pub(crate) struct Turns {
+pub struct Turns {
     places: Semaphore,
     /// Under way or in line.
     busy: AtomicUsize,
 }
 
-pub(crate) struct Turn<'a> {
+pub struct Turn<'a> {
     turns: &'a Turns,
     _place: Option<SemaphorePermit<'a>>,
 }
 
 impl Turns {
-    pub(crate) fn new(at_once: usize) -> Self {
+    pub fn new(at_once: usize) -> Self {
         Turns {
             places: Semaphore::new(at_once),
             busy: AtomicUsize::new(0),
         }
     }
 
-    pub(crate) async fn take(&self) -> Turn<'_> {
+    pub async fn take(&self) -> Turn<'_> {
         self.busy.fetch_add(1, Ordering::AcqRel);
         let mut turn = Turn {
             turns: self,
@@ -439,7 +439,7 @@ impl Turns {
         turn
     }
 
-    pub(crate) fn busy(&self) -> usize {
+    pub fn busy(&self) -> usize {
         self.busy.load(Ordering::Acquire)
     }
 }
@@ -452,14 +452,14 @@ impl Drop for Turn<'_> {
 
 /// Fails at once while the provider is down. Times are the clock's.
 #[derive(Default)]
-pub(crate) struct Breaker {
+pub struct Breaker {
     failures: u32,
     last_failure_at: u64,
     opened: bool,
 }
 
 impl Breaker {
-    pub(crate) fn is_open(&mut self, now: u64, knobs: &Knobs) -> bool {
+    pub fn is_open(&mut self, now: u64, knobs: &Knobs) -> bool {
         if self.opened && now.saturating_sub(self.last_failure_at) > knobs.breaker_cooldown_ms {
             // One may try.
             self.opened = false;
@@ -469,16 +469,16 @@ impl Breaker {
     }
 
     /// Another provider, or another account at it: what failed before says nothing.
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         *self = Breaker::default();
     }
 
-    pub(crate) fn success(&mut self) {
+    pub fn success(&mut self) {
         self.failures = 0;
         self.opened = false;
     }
 
-    pub(crate) fn failure(&mut self, now: u64, knobs: &Knobs) {
+    pub fn failure(&mut self, now: u64, knobs: &Knobs) {
         if now.saturating_sub(self.last_failure_at) > knobs.breaker_window_ms {
             self.failures = 0;
         }
@@ -486,7 +486,7 @@ impl Breaker {
         self.last_failure_at = now;
         if !self.opened && self.failures >= knobs.breaker_failures {
             self.opened = true;
-            crate::front::log(serde_json::json!({
+            crate::log(serde_json::json!({
                 "event": "provider_breaker_open", "failures": self.failures, "for_ms": knobs.breaker_cooldown_ms,
             }));
         }

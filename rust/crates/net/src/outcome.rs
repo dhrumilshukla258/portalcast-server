@@ -138,3 +138,6 @@ pub fn viewer_label(user: &Value) -> Option<String> {
     }
     Some(format!("user:{}", user.get("userId")?.as_i64()?))
 }
+
+/// The Live TV channels' route (GET): the lists' refresh sends the app there.
+pub const CHANNELS_PATH: &str = "/api/v2/channels";

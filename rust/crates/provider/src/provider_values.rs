@@ -150,6 +150,12 @@ pub fn year_of(value: Js<'_>, other: &str) -> Result<String, Trouble> {
 /// An object written field by field, as `JSON.stringify` writes it.
 pub struct Object(String);
 
+impl Default for Object {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Object {
     pub fn new() -> Object {
         Object("{".into())
