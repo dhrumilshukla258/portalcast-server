@@ -177,7 +177,7 @@ async fn scan<S: ListSource, P: Pace, G: Gone>(
         }
     }
     ran.ran = tally.edited == 0 && (tally.answered > 0 || tally.away == 0);
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "lists_compared", "categories": tally.answered, "away": tally.away,
         "changed": ran.changed.len(), "repeated": tally.repeated,
     }));
@@ -297,7 +297,7 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
 
         // The provider has fewer: whatever did not come is gone, if all came that there is.
         if (walk.seen.len() as f64) < total {
-            crate::front::log(json!({
+            crate::log(json!({
                 "event": "lists_incomplete", "category": id, "read": walk.seen.len(), "of": total,
             }));
             return Ok(End::Unproven);
@@ -346,7 +346,7 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
             Ok(!is_much || is_said_twice(c, &key, came, now)?)
         });
         if !is_sure.await? {
-            crate::front::log(json!({
+            crate::log(json!({
                 "event": "lists_doubted", "category": self.genre.id, "missing": count, "of": local,
             }));
             return Ok(Removed::default());
@@ -364,7 +364,7 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
                     Ok(()) => left.push(id),
                     Err(why) => {
                         removed.is_partial = true;
-                        crate::front::log(json!({
+                        crate::log(json!({
                             "event": "lists_not_removed", "title": format!("{name}_{id}"), "why": why,
                         }));
                     }
@@ -529,7 +529,7 @@ fn is_said_twice(c: &Connection, key: &str, came: usize, now: u64) -> rusqlite::
 }
 
 fn log_doubt(what: &str, key: &str, why: &str) {
-    crate::front::log(json!({
+    crate::log(json!({
         "event": format!("lists_doubt_{what}"), "list": key, "why": why,
     }));
 }
@@ -632,7 +632,7 @@ pub fn clean_genres(c: &mut Connection, slot: u64) -> rusqlite::Result<usize> {
             };
             if is_empty && drop_genre(c, kind.genre(), &genre)? {
                 count += 1;
-                crate::front::log(json!({
+                crate::log(json!({
                     "event": "category_without_titles", "what": kind.genre(), "category": genre.id,
                 }));
             }

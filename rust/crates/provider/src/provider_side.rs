@@ -158,7 +158,7 @@ impl Side {
         let wire = Arc::new(HttpWire::new(client, knobs.clone(), Power::at_start()));
         let kept = Arc::new(Kept::new(database.clone(), key));
         let clock = Arc::new(SystemClock::default());
-        let client = Client::new(Arc::default());
+        let client = Client::fetching(Arc::default());
         let playlists = HttpWire::new(client, knobs.clone(), Power::for_playlists());
         let data = database.parent().map(PathBuf::from).unwrap_or_default();
         Arc::new(Side {

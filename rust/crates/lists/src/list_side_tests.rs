@@ -35,13 +35,13 @@ fn config() -> Value {
 
 impl World {
     async fn new() -> World {
-        let name = format!("pc-list-side-{}", crate::auth::random_uuid());
+        let name = format!("pc-list-side-{}", crate::outcome::random_uuid());
         let folder = crate::db::test_folder().join(name);
         std::fs::create_dir_all(&folder).unwrap();
         let database = folder.join("database.db");
         let c = crate::db::for_tests(&database);
         c.execute_batch("PRAGMA journal_mode=WAL").unwrap();
-        c.execute_batch(include_str!("../schema/schema.sql"))
+        c.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         c.execute(
             "INSERT INTO config_profiles (id, name, config, isActive, isEnabled, createdAt, updatedAt) \

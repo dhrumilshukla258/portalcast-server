@@ -77,7 +77,7 @@ pub type Call = Arc<
 
 /// Whether this start is to keep the lists, by its environment. Err: why it is not, though it was asked for.
 pub fn is_wanted(asks: crate::provider_side::Asks) -> Result<bool, String> {
-    if !crate::alone::is_rust(SWITCH) {
+    if !crate::rust_switch::is_rust(SWITCH) {
         return Ok(false);
     }
     if !(asks.accounts && asks.playlists) {
@@ -262,7 +262,7 @@ impl Lists {
         node: Call,
     ) -> Arc<Lists> {
         let zone = Zone::system().map_err(|why| {
-            crate::front::log(json!({ "event": "lists_zone_unknown", "why": why }));
+            crate::log(json!({ "event": "lists_zone_unknown", "why": why }));
         });
         let lists = Arc::new(Lists {
             side,
@@ -440,7 +440,7 @@ impl Lists {
         loop {
             self.news.notified().await;
             while let Err(why) = self.flush().await {
-                crate::front::log(json!({ "event": "lists_node_not_told", "why": why }));
+                crate::log(json!({ "event": "lists_node_not_told", "why": why }));
                 tokio::time::sleep(TELL_AGAIN).await;
             }
         }
@@ -449,7 +449,7 @@ impl Lists {
     async fn tell_or_log(&self, changed: &Changed, guide: bool) {
         if let Err(why) = self.tell(changed, guide).await {
             self.news.notify_one();
-            crate::front::log(json!({ "event": "lists_node_not_told", "why": why }));
+            crate::log(json!({ "event": "lists_node_not_told", "why": why }));
         }
     }
 
@@ -555,7 +555,7 @@ impl Lists {
             Ok(end) => json!({ "event": "guide_refreshed", "end": format!("{end:?}") }),
             Err(why) => json!({ "event": "guide_not_refreshed", "why": why }),
         };
-        crate::front::log(said);
+        crate::log(said);
         if is_stored {
             self.tell_or_log(&Changed::default(), true).await;
         }

@@ -168,7 +168,7 @@ impl Carry {
             return true;
         }
         if let Err(why) = node.changed(self.keys.clone(), self.genres).await {
-            crate::front::log(json!({ "event": "lists_node_not_told", "why": why }));
+            crate::log(json!({ "event": "lists_node_not_told", "why": why }));
             return false;
         }
         *self = Carry::default();
@@ -225,7 +225,7 @@ async fn work<S: ListSource, P: Pace, G: Gone, N: Node>(
                 x.pace.wait(TELL_AGAIN_MS).await;
             }
             if let Err(why) = node.enrich().await {
-                crate::front::log(json!({ "event": "lists_enrich_not_asked", "why": why }));
+                crate::log(json!({ "event": "lists_enrich_not_asked", "why": why }));
             }
             true
         }
@@ -242,7 +242,7 @@ async fn work<S: ListSource, P: Pace, G: Gone, N: Node>(
             if carry.tell(node).await
                 && let Err(why) = node.swept(&swept).await
             {
-                crate::front::log(json!({ "event": "lists_sweep_not_told", "why": why }));
+                crate::log(json!({ "event": "lists_sweep_not_told", "why": why }));
             }
             true
         }

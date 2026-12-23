@@ -28,4 +28,4 @@ use portalcast_base::{
 };
 #[cfg(test)]
 use portalcast_net::provider_door;
-use portalcast_net::{list_source, list_store, tmdb_http, upstream};
+use portalcast_net::{list_source, list_store, outbound_way, tmdb_http, upstream};

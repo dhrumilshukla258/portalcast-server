@@ -43,7 +43,7 @@ pub const CHANNELS: &str = "/api/v2/refresh-channels";
 pub const FILM_GROUPS: &str = "/api/v2/refresh-movie-groups";
 pub const SERIES_GROUPS: &str = "/api/v2/refresh-series-groups";
 /// Where `refresh-channels` sends: the channel list with links (channel_list.rs PATH).
-pub const CHANNEL_LIST: &str = crate::channel_list::PATH;
+pub const CHANNEL_LIST: &str = crate::outcome::CHANNELS_PATH;
 
 /// channels.ts / series.ts: how long the portal's way of keeping series is trusted (30 days).
 const SOURCE_KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
@@ -502,10 +502,9 @@ mod tests {
     use super::*;
     use crate::list_store::{read as stored_read, write};
     use crate::list_warm::tests::{START, Say, World};
-    use std::path::Path;
 
     fn recorded() -> Value {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let text = std::fs::read_to_string(dir.join("list-routes.json")).unwrap();
         serde_json::from_str(&text).unwrap()
     }

@@ -117,6 +117,7 @@ pub fn origin(configured: &str, headers: &HeaderMap) -> Option<String> {
     };
     let proto = match forwarded("x-forwarded-proto")? {
         Some("https") => "https",
+        None if crate::tls_listener::is_https() => "https",
         _ => "http",
     };
     let host = match forwarded("x-forwarded-host")? {

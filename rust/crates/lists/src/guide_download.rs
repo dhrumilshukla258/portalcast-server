@@ -680,7 +680,7 @@ fn write_empty(db: &Path, key: &str, value: &str, now: u64) -> Result<(), String
 }
 
 /// The stored guide's time (epg_cache, newest of the profile's rows); None when there is none.
-pub(crate) fn stored_stamp(db: &Path, profile: Option<i64>) -> Result<Option<u64>, String> {
+pub fn stored_stamp(db: &Path, profile: Option<i64>) -> Result<Option<u64>, String> {
     let text: Option<String> = open(db)?
         .query_row(
             "SELECT timestamp FROM epg_cache WHERE profileId IS ?1 ORDER BY timestamp DESC LIMIT 1",
@@ -1045,7 +1045,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     fn recorded() -> Value {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let text = std::fs::read_to_string(dir.join("guide-download.json")).unwrap();
         serde_json::from_str(&text).unwrap()
     }
@@ -1225,9 +1225,9 @@ mod tests {
     fn install(dir: &Path, tables: &Value) -> PathBuf {
         let path = dir.join("database.db");
         let conn = crate::db::for_tests(&path);
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
-        crate::catalog_route::tests::fill(&conn, tables);
+        portalcast_base::testing::fill(&conn, tables);
         path
     }
 

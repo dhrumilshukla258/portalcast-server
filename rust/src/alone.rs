@@ -18,7 +18,7 @@ use crate::provider_side::{Now, Side};
 use crate::security::Security;
 use crate::settings::{Settings, js_string};
 use crate::time::now_ms;
-use crate::upstream::{environment_is_direct, host_key};
+use crate::upstream::host_key;
 use http_body_util::BodyExt;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
@@ -48,17 +48,8 @@ pub fn may_start() -> Result<(), String> {
     if set("RUST_LEAVE") {
         return Err("RUST_LEAVE leaves areas to Node, and PORTALCAST_ALONE=1 starts none: take one of them out".into());
     }
-    if set("TLS_CERT_PATH") && set("TLS_KEY_PATH") {
-        return Err(
-            "HTTPS with TLS_CERT_PATH is Node's: use a reverse proxy, or take PORTALCAST_ALONE out"
-                .into(),
-        );
-    }
-    if !environment_is_direct() {
-        return Err(
-            "an outbound proxy or own certificates are set, which only Node follows".into(),
-        );
-    }
+    // An outbound proxy that cannot be used must not become a direct connection.
+    crate::outbound_way::at_start()?;
     Zone::system().map(|_| ())
 }
 

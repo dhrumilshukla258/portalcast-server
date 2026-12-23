@@ -101,7 +101,7 @@ impl World {
         let conn = crate::db::for_tests(&db);
         // As schema.rs: who reads keeps nobody from writing.
         conn.execute_batch("PRAGMA journal_mode=WAL").unwrap();
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         World {
             db,
@@ -278,7 +278,7 @@ impl Gone for Told {
 }
 
 fn recorded() -> Value {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+    let dir = portalcast_base::testing::cases();
     let text = std::fs::read_to_string(dir.join("list-warm.json")).unwrap();
     serde_json::from_str(&text).unwrap()
 }

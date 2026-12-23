@@ -1060,6 +1060,27 @@ yet when this was written.
 
 2026-12-22: The accounts' modules went to `rust/crates/accounts` with `git mv`, behaviour unchanged: `auth`, `account`, `accounts_write`, `mail`, `google`, `jellyfin`, `sign_in_page`, `viewer_writes`, `media_info`, `live_connection` and their tests (75 that run, 1 ignored: the network one of `google`). Admin's users (`admin_users`) stay in the program. The program keeps the old names through `use portalcast_accounts::{...}` in `main.rs`. Borders: `crate::front::log` is `crate::log` (the same function, from base); `catalog_groups::active_profile` is `db::active_profile` and `catalog_route::tests::fill` is `portalcast_base::testing::fill` (both already moved down); recorded cases through `testing::cases()`; `include_str!` of the schema from `../../../schema`. `pub(crate)` became `pub` for what `admin_users` uses: `issue_refresh_token`, `made_at`, `PREFERENCES`, `hashed`, `log_ended`. `scripts/test-counts.json`: accounts 75, portalcast 701 to 626 (the sum is the same). Checked by reading only (paths, visibility, module lines, rustfmt). It was not compiled or run yet when this was written.
 
+2026-12-22: HTTPS on the public port, the outbound proxy and own certificates in Rust. `tls_listener.rs` answers over TLS 1.2 and 1.3 (HTTP/1.1)
+with the files of `TLS_CERT_PATH` and `TLS_KEY_PATH`, takes a renewed pair within a minute and never half of one, gives a handshake 10 s, and keeps
+at most 32 unfinished ones of an address (IPv6: of a /64) and 256 in all: one more ends the oldest of whoever has the most. Used with
+`PORTALCAST_TLS=rust` or without Node; otherwise Node serves such an install alone, as before. Unlike Node, a certificate that cannot be used
+ends the start (Node went on over plain HTTP), and plain HTTP on the port gets a 400. Without Node, `outbound_way.rs` follows `HTTP_PROXY`,
+`HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` as Node's two clients do: axios (TMDB, subtitles, sports, Stalker and Xtream, streams) always, fetch
+(Jellyfin, playlists, the provider's images) with `NODE_USE_ENV_PROXY=1` only, mail never. Where a request may lead is checked before the
+proxy is asked, too: by the addresses a name has here, or by the name alone when it has none. Unlike Node, a user name and password with
+`%40` in it are decoded for axios's requests as well, a refusal of the proxy is an error of its own and not the site's answer, and a proxy address that is
+not http or https ends the start. `NODE_EXTRA_CA_CERTS` adds to the system's certificates; `NODE_TLS_REJECT_UNAUTHORIZED=0` is not followed, and a
+line says so. With Node behind, an install with a proxy or own certificates stays Node's as before. Tests: `tls_listener_tests.rs`,
+`outbound_way_tests.rs`, `rust/tests/front/https.rs`, with certificates made for each run. Not compiled or run yet when this was written.
+
+2026-12-22: What a review of the outbound proxy and of HTTPS found, before anyone uses either. To an https address the proxy is asked to connect to the
+address that was looked up and checked here, not to the name, which stays for the certificate and the request inside; so a name that leads elsewhere for the
+proxy no longer gets there. A name that has no address here is refused, but for the provider's own host and its guide's;
+`PORTALCAST_PROXY_RESOLVES=1` leaves such names to the proxy, for an install without a name server. Too many lookups at once is an answer of its own and
+never decides about a name. All dots at a name's end go before it is judged. When there is no room for another TLS handshake, those older than 2 s end
+first. `PORTALCAST_TLS=rust` without both files, or one file without the other where there is no Node, ends the start.
+Tests in `outbound_way_tests.rs`, `tls_listener_tests.rs`, `rust/tests/front/https.rs`; not run yet when this was written.
+
 2026-12-22: Checks: the program alone is linted beside the tests, no longer before everything. Measured on a busy worker before it (kiln
 2679, one changed line in `accounts`): 92 s, of them 14 s for that pass, 22 s lints with tests, 39 s building the tests, 21 of
 1,123 tests run; without the split and on a worker that did not know it (2667) the same change took 157 s. The selection
@@ -1072,3 +1093,7 @@ found the same 7 failures as a full run on a fault made on purpose (2537 against
 2026-12-22: Step 5, second half. The smallest cut was made: `list_store`, `provider_door` and the traits of `list_source` (`ListSource`, `Reply`, `Pace`, `RealPace`, `NO_SLOT`) went to `rust/crates/net`; `ProviderLists`, which needs the provider's side, stays in the program as `provider_lists.rs` (module names are one per workspace). Then `enrich_run`, `enrich_sources`, `enrich_fixups`, `title_store`, `match_fix` and `people_jobs` (10,925 lines, 71 tests) went to `titles` (23,520 lines, 112 tests). `library_scan`, `library_probe` and `jellyfin_sync` stay: they use `media` (`jellyfin_relay`, `media_probe`, `local_images`, `subtitle_choices`), `cleanup` and `local_art`. `custom_art`, `title_side` and `channel_logos` stay: they use `admin*`, `list_side`, `catalog_keeper`. The helpers of `enrich_fixups::tests` that Admin's and the channel logos' tests use are `titles::testing` now, their fields public. `pack`, `is_packed` (list_store) and `provider_door::read` became `pub`. `scripts/test-counts.json`: net 86 to 96, titles 41 to 112, portalcast 585 to 504 (the sum is the same). Checked by reading only. It was not compiled or run yet when this was written.
 
 2026-12-22: Step 6, `provider`: provider_brake, counts, downloads, http, m3u, m3u_parse, pace, profile, side, stalker, values, wire, xmltv and xtream (13,930 lines, 88 tests that run) went to `rust/crates/provider` (uses base and net). Borders: `front::log` is `crate::log`; `alone::is_on` and `is_rust` went to `base::rust_switch` (alone passes them on); `impl From<Got> for provider_door::Answer` is the function `provider_stalker::door_answer` (a foreign trait for a foreign type); every `pub(crate)` of the crate is `pub` (the program uses most of them), `Default` for `provider_values::Object`. The `measure` feature is the crate's too (the program's forwards it; kiln's `measure` platform runs `-p portalcast-provider`). Not compiled or run yet when this was written.
+2026-12-22: Through the outbound proxy http addresses go by `CONNECT` to the checked address as well, no longer by name; a name that leads elsewhere for
+the proxy does not get there. A proxy that opens no connection to such a port gives an error that names `PORTALCAST_PROXY_RESOLVES=1`, with
+which http goes by name, as in Node. The server's own fixed addresses and Jellyfin go by name as before. Not compiled or run yet when
+this was written.

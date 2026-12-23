@@ -154,6 +154,7 @@ fn max_age(cache_control: Option<&str>) -> u64 {
 /// GET Google's keys: the keys and how long they hold (ms).
 async fn fetch() -> Result<(Keys, u64), String> {
     let answer = crate::http_out::request(
+        crate::outbound_way::By::Axios,
         &format!("https://{KEYS_HOST}{KEYS_PATH}"),
         hyper::Method::GET,
         &[("user-agent", "portalcast")],

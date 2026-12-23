@@ -548,6 +548,7 @@ dependencies = [
  "hyper-util",
  "portalcast-accounts",
  "portalcast-base",
+ "portalcast-lists",
  "portalcast-media",
  "portalcast-net",
  "portalcast-provider",
@@ -605,6 +606,21 @@ dependencies = [
  "sha2",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "portalcast-lists"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hyper",
+ "portalcast-base",
+ "portalcast-net",
+ "portalcast-provider",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

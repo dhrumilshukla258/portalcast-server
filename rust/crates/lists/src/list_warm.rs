@@ -38,13 +38,13 @@ use crate::list_store::{
     remember_episodes, upsert_genre,
 };
 use crate::local_time::Zone;
+use crate::provider_ids::of_other_profile;
 use crate::provider_json::{entries, is_list, is_truthy, member, place_of, quoted};
 use crate::provider_pace::locked;
 use crate::provider_values::{
     Js, Object, as_number, is_true, maybe, or, pairs, parse_int, template,
 };
 use crate::provider_wire::Trouble;
-use crate::season_merge::of_other_profile;
 use crate::time::sequelize_date;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -105,7 +105,7 @@ impl From<Trouble> for Missed {
     }
 }
 
-pub(crate) fn broken(why: &str) -> Missed {
+pub fn broken(why: &str) -> Missed {
     Missed::Broken(why.to_string())
 }
 
@@ -121,14 +121,14 @@ pub struct Ran {
 }
 
 impl Ran {
-    pub(crate) fn began() -> Ran {
+    pub fn began() -> Ran {
         Ran {
             ran: true,
             ..Ran::default()
         }
     }
 
-    pub(crate) fn note(&mut self, done: Ran) {
+    pub fn note(&mut self, done: Ran) {
         self.changed.extend(done.changed);
         self.genres |= done.genres;
     }
@@ -153,7 +153,7 @@ pub struct Turns {
 
 type Listener = Box<dyn Fn(&Ran) + Send + Sync>;
 
-pub(crate) struct Turn<'a> {
+pub struct Turn<'a> {
     turns: &'a Turns,
     name: String,
 }
@@ -166,15 +166,15 @@ impl Drop for Turn<'_> {
 
 impl Turns {
     /// `told` hears of each category as soon as it is written, whoever had it written. It must not wait.
-    pub(crate) fn listen(&self, told: impl Fn(&Ran) + Send + Sync + 'static) {
+    pub fn listen(&self, told: impl Fn(&Ran) + Send + Sync + 'static) {
         let _ = self.listener.set(Box::new(told));
     }
 
     /// None: it is under way already.
-    pub(crate) fn take(&self, name: &str) -> Option<Turn<'_>> {
+    pub fn take(&self, name: &str) -> Option<Turn<'_>> {
         let is_free = locked(&self.running).insert(name.to_string());
         if !is_free {
-            crate::front::log(json!({ "event": "lists_running_already", "what": name }));
+            crate::log(json!({ "event": "lists_running_already", "what": name }));
         }
         is_free.then(|| Turn {
             turns: self,
@@ -197,7 +197,7 @@ impl Turns {
 // ---- the database ----
 
 /// `work` on a thread where waiting for the disk is allowed.
-pub(crate) async fn on_db<T, F>(path: &Path, work: F) -> Result<T, Missed>
+pub async fn on_db<T, F>(path: &Path, work: F) -> Result<T, Missed>
 where
     T: Send + 'static,
     F: FnOnce(&mut Connection) -> Result<T, Missed> + Send + 'static,
@@ -210,10 +210,10 @@ where
 
 /// What is to be stored of a category.
 #[derive(Default)]
-pub(crate) struct Plan {
-    pub(crate) lists: Vec<Ready>,
+pub struct Plan {
+    pub lists: Vec<Ready>,
     /// `upsertGenre`: the category is shown among those of the kind.
-    pub(crate) shown: Vec<(Kind, Genre)>,
+    pub shown: Vec<(Kind, Genre)>,
 }
 
 /// So often a plan is made again because somebody else wrote the same list meanwhile.
@@ -223,7 +223,7 @@ const TRIES: usize = 5;
 /// and the rows of `of` are as they were. `plan` reads, unpacks and packs, seconds for a large list, while the
 /// database is free for others; what it gives is then written in one short transaction, or made again when
 /// the list is not what it read.
-pub(crate) async fn change<S, P, F>(
+pub async fn change<S, P, F>(
     x: &Ctx<'_, S, P>,
     slot: u64,
     category: &str,
@@ -293,7 +293,7 @@ fn rows_of(c: &Connection, category: &str) -> Result<Vec<Genre>, Missed> {
 }
 
 /// Whether each of these categories is still there and not stored anew since.
-pub(crate) fn is_as_it_was(c: &Connection, of: &[Genre]) -> Result<bool, Missed> {
+pub fn is_as_it_was(c: &Connection, of: &[Genre]) -> Result<bool, Missed> {
     for genre in of {
         let all = genres(c, &genre.kind, genre.profile_id)?;
         let same = |one: &Genre| one.id == genre.id && one.created_at == genre.created_at;
@@ -305,13 +305,13 @@ pub(crate) fn is_as_it_was(c: &Connection, of: &[Genre]) -> Result<bool, Missed>
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Films,
     Shows,
 }
 
 impl Kind {
-    pub(crate) fn key(self, category: &str) -> String {
+    pub fn key(self, category: &str) -> String {
         match self {
             Kind::Films => format!("vod_streams_{category}"),
             Kind::Shows => format!("series_list_{category}"),
@@ -327,7 +327,7 @@ impl Kind {
     }
 
     /// The `type` of a category.
-    pub(crate) fn genre(self) -> &'static str {
+    pub fn genre(self) -> &'static str {
         match self {
             Kind::Films => "movie",
             Kind::Shows => "series",
@@ -336,7 +336,7 @@ impl Kind {
 }
 
 /// `parseInt(id)`. None: no number, or one past what JavaScript holds exactly.
-pub(crate) type Id = Option<i64>;
+pub type Id = Option<i64>;
 
 fn id_of(value: Js<'_>) -> Id {
     let digits = value?.trim_matches('"');
@@ -348,29 +348,33 @@ fn id_of(value: Js<'_>) -> Id {
 }
 
 /// A list as it is stored.
-pub(crate) struct Stored {
+pub struct Stored {
     text: String,
     items: Vec<Range<usize>>,
     is_stale: bool,
 }
 
 impl Stored {
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
     }
 
     fn items(&self) -> impl Iterator<Item = &str> {
         self.items.iter().map(|at| &self.text[at.clone()])
     }
 
-    pub(crate) fn ids(&self, kind: Kind) -> impl Iterator<Item = Id> {
+    pub fn ids(&self, kind: Kind) -> impl Iterator<Item = Id> {
         self.items().map(move |item| id_of(member(item, kind.id())))
     }
 }
 
 /// The list under `key`. None: there is none, or its text cannot be read (`undefined` in Node). An error for
 /// something else in its place: whatever it holds is not to be written over.
-pub(crate) fn stored(c: &Connection, key: &str) -> Result<Option<Stored>, Missed> {
+pub fn stored(c: &Connection, key: &str) -> Result<Option<Stored>, Missed> {
     stored_at(c, key, 0)
 }
 
@@ -409,7 +413,7 @@ fn stored_at(c: &Connection, key: &str, now: u64) -> Result<Option<Stored>, Miss
 /// New titles of one kind, in the order they came, as the list they would be: a category that is read for the
 /// first time is held once.
 #[derive(Default)]
-pub(crate) struct Batch {
+pub struct Batch {
     list: Rows,
     ids: Vec<Id>,
     /// Where each one's row is.
@@ -422,7 +426,7 @@ impl Batch {
         self.ids.push(id);
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.ids.is_empty()
     }
 
@@ -433,20 +437,20 @@ impl Batch {
 }
 
 /// What a list becomes.
-pub(crate) struct Change<'a> {
-    pub(crate) kind: Kind,
-    pub(crate) category: &'a str,
+pub struct Change<'a> {
+    pub kind: Kind,
+    pub category: &'a str,
     /// The list was there when the reading began.
-    pub(crate) was_there: bool,
+    pub was_there: bool,
     /// Go to the front.
-    pub(crate) added: &'a Batch,
-    pub(crate) gone: &'a HashSet<i64>,
+    pub added: &'a Batch,
+    pub gone: &'a HashSet<i64>,
     /// `num` is written again even when nothing is added or gone.
-    pub(crate) renumber: bool,
+    pub renumber: bool,
 }
 
 /// A list ready to be written.
-pub(crate) struct Ready {
+pub struct Ready {
     key: String,
     /// The stored value it was made from.
     old: Option<Sql>,
@@ -457,7 +461,7 @@ pub(crate) struct Ready {
 /// The list as it is now, changed. With nothing to change its time to live begins again, and a list that is
 /// not there becomes an empty one. None: the list was forgotten meanwhile, and stays so. `c`: one moment of the
 /// database.
-pub(crate) fn ready(c: &Connection, change: &Change<'_>) -> Result<Option<Ready>, Missed> {
+pub fn ready(c: &Connection, change: &Change<'_>) -> Result<Option<Ready>, Missed> {
     let key = change.kind.key(change.category);
     let old = raw(c, &key)?;
     let list = stored(c, &key)?;
@@ -587,13 +591,13 @@ impl Rows {
 }
 
 /// The ids the two lists of a category hold. None: that list is not there.
-pub(crate) struct Known {
-    pub(crate) films: Option<Vec<Id>>,
-    pub(crate) shows: Option<Vec<Id>>,
+pub struct Known {
+    pub films: Option<Vec<Id>>,
+    pub shows: Option<Vec<Id>>,
 }
 
 impl Known {
-    pub(crate) fn read(c: &Connection, category: &str) -> Result<Known, Missed> {
+    pub fn read(c: &Connection, category: &str) -> Result<Known, Missed> {
         let ids = |kind: Kind| -> Result<Option<Vec<Id>>, Missed> {
             let list = stored(c, &kind.key(category))?;
             Ok(list.map(|list| list.ids(kind).collect()))
@@ -624,29 +628,29 @@ fn has_any(list: Option<&Vec<Id>>) -> bool {
     list.is_some_and(|list| !list.is_empty())
 }
 
-pub(crate) async fn known_of<S, P>(x: &Ctx<'_, S, P>, category: &str) -> Result<Known, Missed> {
+pub async fn known_of<S, P>(x: &Ctx<'_, S, P>, category: &str) -> Result<Known, Missed> {
     let category = category.to_string();
     on_db(x.db, move |c| Known::read(c, &category)).await
 }
 
 /// Before the first question: a run can take hours, and its categories were listed when it began.
-pub(crate) async fn still_there<S, P>(x: &Ctx<'_, S, P>, genre: &Genre) -> Result<(), Missed> {
+pub async fn still_there<S, P>(x: &Ctx<'_, S, P>, genre: &Genre) -> Result<(), Missed> {
     let of = [genre.clone()];
     let is_there = on_db(x.db, move |c| is_as_it_was(c, &of)).await?;
     is_there.then_some(()).ok_or(Missed::Edited)
 }
 
 /// The categories to go through, those of other profiles left out.
-pub(crate) fn own_genres(all: Vec<Genre>, slot: u64) -> impl Iterator<Item = Genre> {
+pub fn own_genres(all: Vec<Genre>, slot: u64) -> impl Iterator<Item = Genre> {
     let slot = i64::try_from(slot).unwrap_or(i64::MAX);
     all.into_iter().filter(move |genre| {
         !genre.id.is_empty() && genre.id != "*" && !of_other_profile(&genre.id, slot)
     })
 }
 
-pub(crate) fn log_missed(what: &str, category: Option<&str>, missed: &Missed) {
+pub fn log_missed(what: &str, category: Option<&str>, missed: &Missed) {
     let why = format!("{missed:?}");
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "lists_not_read", "what": what, "category": category, "why": why,
     }));
 }
@@ -677,11 +681,11 @@ async fn ask<S: ListSource, P: Pace>(
 }
 
 /// `{js: {data: [...], total_items}}`.
-pub(crate) struct Page {
+pub struct Page {
     json: String,
     items: Vec<Range<usize>>,
     /// `Number(total_items ?? 0)`.
-    pub(crate) total: f64,
+    pub total: f64,
     /// There is a list, if an empty one.
     is_answer: bool,
 }
@@ -716,25 +720,25 @@ impl Page {
 }
 
 /// Whether it is a series, and its id.
-pub(crate) type Key = (bool, Id);
+pub type Key = (bool, Id);
 
 /// A page of a category.
-pub(crate) struct Titles {
-    pub(crate) page: Page,
+pub struct Titles {
+    pub page: Page,
     /// Each title's key. None: it came before in this reading.
     keys: Vec<Option<Key>>,
 }
 
 impl Titles {
     /// Those that are new to this reading.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (Key, &str)> {
+    pub fn iter(&self) -> impl Iterator<Item = (Key, &str)> {
         let all = self.keys.iter().zip(self.page.items());
         all.filter_map(|(key, item)| Some(((*key)?, item)))
     }
 }
 
 /// A category read page by page, one question at a time.
-pub(crate) struct Walk<'a, S, P> {
+pub struct Walk<'a, S, P> {
     x: &'a Ctx<'a, S, P>,
     slot: u64,
     is_native: bool,
@@ -742,14 +746,14 @@ pub(crate) struct Walk<'a, S, P> {
     page: u64,
     /// The different titles so far. The number of entries proves nothing: pages overlap when a title is
     /// added while they are read, and then one was missed though as many came as there are.
-    pub(crate) seen: HashSet<Key>,
+    pub seen: HashSet<Key>,
     /// The first page was a list.
-    pub(crate) is_answered: bool,
+    pub is_answered: bool,
 }
 
 impl<'a, S: ListSource, P: Pace> Walk<'a, S, P> {
     /// `is_native`: a category of the portal's own series; else series are among the films.
-    pub(crate) fn new(x: &'a Ctx<'a, S, P>, slot: u64, is_native: bool, category: &'a str) -> Self {
+    pub fn new(x: &'a Ctx<'a, S, P>, slot: u64, is_native: bool, category: &'a str) -> Self {
         Walk {
             x,
             slot,
@@ -762,7 +766,7 @@ impl<'a, S: ListSource, P: Pace> Walk<'a, S, P> {
     }
 
     /// None: the end, which is an empty page or one without a title that is new to this reading.
-    pub(crate) async fn next(&mut self) -> Result<Option<Titles>, Missed> {
+    pub async fn next(&mut self) -> Result<Option<Titles>, Missed> {
         self.page += 1;
         let op = if self.is_native { "series" } else { "movies" };
         let args = json!({ "category": self.category, "page": self.page });
@@ -783,7 +787,7 @@ impl<'a, S: ListSource, P: Pace> Walk<'a, S, P> {
             return Ok(Some(Titles { page, keys }));
         }
         if !keys.is_empty() {
-            crate::front::log(json!({
+            crate::log(json!({
                 "event": "lists_page_repeated", "category": self.category, "page": self.page,
             }));
         }
@@ -791,12 +795,7 @@ impl<'a, S: ListSource, P: Pace> Walk<'a, S, P> {
     }
 
     /// The title as it is stored, with its kind's.
-    pub(crate) fn keep(
-        &self,
-        found: &mut Found,
-        (is_show, id): Key,
-        item: &str,
-    ) -> Result<(), Missed> {
+    pub fn keep(&self, found: &mut Found, (is_show, id): Key, item: &str) -> Result<(), Missed> {
         if is_show {
             let row = show_row(item, self.category, self.x)?;
             found.shows.push(id, &row);
@@ -810,9 +809,9 @@ impl<'a, S: ListSource, P: Pace> Walk<'a, S, P> {
 
 /// New titles by their kind.
 #[derive(Default)]
-pub(crate) struct Found {
-    pub(crate) films: Batch,
-    pub(crate) shows: Batch,
+pub struct Found {
+    pub films: Batch,
+    pub shows: Batch,
 }
 
 impl Found {
@@ -1033,14 +1032,14 @@ async fn warm<S: ListSource, P: Pace>(x: &Ctx<'_, S, P>, kind: Kind) -> Ran {
             }
         }
     }
-    crate::front::log(json!({
+    crate::log(json!({
         "event": "lists_warmed", "what": what, "changed": ran.changed.len(),
     }));
     ran
 }
 
 /// isNativeSeriesSource.
-pub(crate) fn native_source(c: &Connection, slot: u64) -> Result<bool, Missed> {
+pub fn native_source(c: &Connection, slot: u64) -> Result<bool, Missed> {
     let is_native = native_series_source(c, slot)?;
     is_native.ok_or_else(|| broken("how the portal keeps its series"))
 }
@@ -1442,7 +1441,7 @@ fn is_json(text: &str) -> bool {
 }
 
 /// Whether there is an episode in a stored `series_info_<id>`.
-pub(crate) fn has_episodes(info: &str) -> bool {
+pub fn has_episodes(info: &str) -> bool {
     let seasons = pairs(member(info, "episodes"));
     seasons.iter().any(|(_, list)| is_full(list))
 }
@@ -1689,4 +1688,4 @@ fn season_row(s: &str) -> Result<String, Missed> {
 
 #[cfg(test)]
 #[path = "list_warm_tests.rs"]
-pub(crate) mod tests;
+pub mod tests;

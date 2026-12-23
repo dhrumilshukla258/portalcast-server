@@ -17,6 +17,8 @@ mod alone;
 mod door;
 #[path = "front/env_file.rs"]
 mod env_file;
+#[path = "front/https.rs"]
+mod https;
 #[path = "front/jobs.rs"]
 mod jobs;
 #[path = "front/pages.rs"]
