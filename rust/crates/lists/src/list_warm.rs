@@ -113,7 +113,7 @@ pub fn broken(why: &str) -> Missed {
 /// What a run did.
 #[derive(Debug, Default, PartialEq)]
 pub struct Ran {
-    /// false: another one is under way, or no provider is there to ask.
+    /// false: another one is under way, or no provider is there to ask. `refresh`: also when it got no answer.
     pub ran: bool,
     /// The keys of the lists whose text is another now.
     pub changed: Vec<String>,
@@ -1342,7 +1342,7 @@ pub async fn refresh<S: ListSource, P: Pace>(x: &Ctx<'_, S, P>, series: bool, id
     };
     refreshed(x, slot, kind, id).await.unwrap_or_else(|missed| {
         log_missed("refresh", Some(id), &missed);
-        Ran::began()
+        Ran::default()
     })
 }
 

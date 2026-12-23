@@ -197,11 +197,11 @@ const CASES: Case[] = [
     portal: {
       "movies:10": { pages: [[film(1), film(2)]] },
       "series:50": { pages: [[show(502)], [show(501)]] },
-      "series:51": { pages: [[show(514)], [show(512)]] },
+      "series:51": { pages: [[show(514)], [show(512)]] }, // two of three are missing: not at the first look
       "series:52": { pages: [[show(521)]] },
       "series:53": { pages: [[show(531)], []], total: 2 },
     },
-    steps: [{ run: "catch_up" }],
+    steps: [{ run: "catch_up" }, { run: "catch_up", only: ["51"], after: DAY }],
   },
   {
     name: "another profile's categories, compared",
@@ -326,7 +326,7 @@ async function main() {
     const slot = one.slot ?? 0;
     setActiveSlot(slot);
     for (const table of ["genres", "xtream_cache", "episode_index"]) await q(`DELETE FROM ${table}`);
-    await q("DELETE FROM system_config WHERE key = 'content_sweep_cursor'");
+    await q("DELETE FROM system_config WHERE key IN ('content_sweep_cursor', 'content_sweep_doubts')");
     cache.clearXtreamMem();
     cache.invalidateSeriesSourceCache();
     for (const { id, type, profileId } of one.genres) await storage.upsertGenre({ id, title: `Group ${id}`, number: 1, alias: `g${id}`, profileId }, type);

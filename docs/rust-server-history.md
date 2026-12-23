@@ -1273,3 +1273,13 @@ and comes back with its row, progress and My List; and Node taking the lists bac
 Tests: `a list older than a day is given as it is here` (test/lists-from-rust.test.ts), `nodes_questions`, `a_series_opened_meanwhile_is_not_read_again` (it
 guards the new look-up; the time itself has no test), `much_of_a_list_goes_only_when_it_is_said_twice`. Type-checked (Node) and formatted (Rust) only; not
 compiled or run when this was written.
+
+2026-12-23, after the review: a doubt about a list now names the titles that were missing, and only those missing both times go; until now two short
+answers of similar length confirmed each other whatever was in them. More than half of a list's films or series never go at the first look, however short
+the list (19 of 20 went at once). Node has the same rule and record now (`src/services/listDoubts.ts`), so the lists can be handed back at any time;
+its sweep, too, looks at doubted lists again the next day. The record takes 13 KB for 3,266 titles whose numbers lie 300 apart; at most 10,000 films and as
+many series are noted for a list. Node drops its copy of an old list only once the front door has looked for what is new: while the provider is away the
+copy stays (a list too long to be held in memory is read from the table each time, as before). `list-warm.json` recorded again: two cases lose most of a
+short list, now at the second look. Tests: `test/list-doubts.test.ts`, `only_what_was_missing_both_times_goes`, `most_of_a_small_list_is_doubted_too`,
+`a_look_in_between_only_takes_out_of_the_doubt`, `a_doubt_is_small`; in the rehearsal Node takes over a doubt of Rust's. Type-checked and formatted; the
+generator ran Node's half, the rest was not compiled or run when this was written.

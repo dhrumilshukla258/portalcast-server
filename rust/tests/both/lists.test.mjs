@@ -303,9 +303,9 @@ const sixty = () => portal("one", { 12: many(1000, 60), 13: many(2000, 60) });
 scenarios["half an answer, a wrong one or none takes nothing away"] = async (install) => {
   const { start, stop, api, sql, watched, rows, idsOf, log } = install;
   const p = await sixty();
-  const before = await filled(install, p);
+  const stored = await filled(install, p);
   watched(["movie_1059"]);
-  before.progress = rows().progress;
+  stored.progress = rows().progress;
   const isList = (q) => q.action === "get_ordered_list";
   const answers = {
     nothing: (q) => ({ js: isList(q) ? { total_items: 0, max_page_items: 3, data: [] } : q.action === "get_all_channels" ? { data: [] } : [] }),
@@ -330,8 +330,19 @@ scenarios["half an answer, a wrong one or none takes nothing away"] = async (ins
     await api("POST", "/api/v2/refresh-epg");
     await until(`${what}: a comparison and a guide`, () => count() > compared && guides() > refreshed);
     await stop();
-    assert.deepEqual(rows(), before, what);
+    assert.deepEqual(rows(), stored, what);
     assert.equal(sql((db) => db.prepare("SELECT value FROM system_config WHERE key = 'hidden_titles'").get()), undefined, `${what}: nothing is hidden`);
+    if (what === "a few, said to be all") {
+      // The doubt is noted, and Node, which has the lists back, holds on to them too.
+      assert.ok(sql((db) => db.prepare("SELECT value FROM system_config WHERE key = 'content_sweep_doubts'").get()));
+      const ended = () => log().split("[Catchup] Scan complete").length;
+      const before = ended();
+      await start("node", ADMIN_IN_NODE);
+      await api("POST", "/api/v2/catchup-scan");
+      await until("Node's comparison", () => ended() > before);
+      await stop();
+      assert.deepEqual(rows().lists, stored.lists, "Node after a doubt of Rust's");
+    }
     if (what === "an error") {
       // It is itself again: what is new comes, and nothing else changes.
       p.instead = null;
@@ -340,7 +351,7 @@ scenarios["half an answer, a wrong one or none takes nothing away"] = async (ins
       await until("the new film", () => idsOf("vod_streams_13").includes(2999));
       await stop();
       assert.equal(idsOf("vod_streams_13").length, 61);
-      before.lists = rows().lists;
+      stored.lists = rows().lists;
     }
   }
 };
