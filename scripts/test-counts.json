@@ -1,4 +1,4 @@
 {
-  "rust": { "accounts": 76, "admin": 132, "base": 104, "catalog": 60, "discover": 44, "front": 49, "library": 38, "lists": 76, "media": 129, "net": 129, "play": 23, "portalcast": 61, "provider": 97, "titles": 112, "tv": 40, "upkeep": 53 },
+  "rust": { "accounts": 76, "admin": 139, "base": 108, "catalog": 60, "discover": 46, "front": 51, "library": 38, "lists": 82, "media": 129, "net": 132, "play": 25, "portalcast": 65, "provider": 98, "titles": 113, "tv": 41, "upkeep": 55 },
   "node": { "test": 372 }
 }
