@@ -34,7 +34,7 @@ use crate::failure_rows::Overrides;
 use crate::jobs::Jobs;
 use crate::list_source::ProviderLists;
 use crate::live_connection::LiveConnection;
-use crate::log::{self, Feed, Level};
+use crate::log::{self, Level};
 use crate::password::ITERATIONS;
 use crate::portal_figures::Figures;
 use crate::portal_health::{self, Health, Knock};
@@ -354,8 +354,8 @@ impl Desk {
             // An admin does not wait behind strangers.
             let is_known = std::future::ready(true);
             match crate::accounts_write::hash_turn(&asked.path, is_known).await {
-                Ok(turn) => Some(turn),
-                Err(()) => {
+                Some(turn) => Some(turn),
+                None => {
                     let busy = "The server is busy. Please try again in a moment.";
                     return Refused::new(503, busy).into();
                 }
@@ -467,20 +467,6 @@ impl Desk {
 }
 
 // ── the figures ─────────────────────────────────────────────────────────────────
-
-impl log::Follow for LiveConnection {
-    fn follows(&self, feed: Feed) -> bool {
-        let field = match feed {
-            Feed::Log => "logging",
-            Feed::Requests => "portalMetrics",
-        };
-        self.devices()[field] == true
-    }
-
-    fn push(&self, message: &[u8]) -> bool {
-        LiveConnection::push(self, message)
-    }
-}
 
 /// The provider, asked whether it is there.
 struct Door(Arc<Side>);

@@ -80,12 +80,12 @@ pub fn hashes(path: &str) -> bool {
 }
 
 /// The turn of a request to a route that hashes; it is held until the hash is made. `is_known` (is
-/// somebody signed in from that address?) is only asked when there is a queue. Err: it is too long.
+/// somebody signed in from that address?) is only asked when there is a queue. None: it is too long.
 pub async fn hash_turn(
     path: &str,
     is_known: impl Future<Output = bool>,
-) -> Result<SemaphorePermit<'static>, ()> {
-    TURNS.take(path, TURN_WITHIN, is_known).await
+) -> Option<SemaphorePermit<'static>> {
+    TURNS.take(path, TURN_WITHIN, is_known).await.ok()
 }
 
 impl Turns {

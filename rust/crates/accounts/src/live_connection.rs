@@ -42,6 +42,7 @@ use crate::engine_polling::{
     self as engine, CLOSE, Got, Id, Limits, MAX_PAYLOAD, NOOP, Packet, Parcel, Posting, Refusal,
     Said, Sessions,
 };
+use crate::log::{Feed, Follow};
 use crate::route_gate::{Account, Accounts};
 use crate::secret::Secret;
 use bytes::Bytes;
@@ -1268,6 +1269,21 @@ async fn read_up_to(mut body: Body, limit: usize) -> Read {
         }
     }
     Read::All(bytes)
+}
+
+/// The log and the requests to the provider, as an admin's page follows them.
+impl Follow for LiveConnection {
+    fn follows(&self, feed: Feed) -> bool {
+        let field = match feed {
+            Feed::Log => "logging",
+            Feed::Requests => "portalMetrics",
+        };
+        self.devices()[field] == true
+    }
+
+    fn push(&self, message: &[u8]) -> bool {
+        LiveConnection::push(self, message)
+    }
 }
 
 #[cfg(test)]
