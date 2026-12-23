@@ -85,6 +85,8 @@ interface Scenario {
 const prog = (name: string, from: number, len = 30, extra: Record<string, unknown> = {}) => ({
   id: `p-${name}`, name, descr: `About ${name}`, start_timestamp: sec(START + from * MIN), stop_timestamp: sec(START + (from + len) * MIN), ...extra,
 });
+/** In minutes. The clock goes on by days from case to case: a programme so long has not ended in any. */
+const YEAR = 365 * 24 * 60;
 const guide = (label: string, n = 2, from = 0) => ({ js: Array.from({ length: n }, (_, i) => prog(`${label} ${i}`, from + i * 30)) });
 /** A long programme list (the text is deflated in the pieces). */
 const longGuide = (label: string) => ({ js: Array.from({ length: 12 }, (_, i) => prog(`${label} ${i}`, i * 30, 30, { descr: "Long text ".repeat(8) })) });
@@ -101,9 +103,9 @@ const SCENARIOS: Scenario[] = [
     "5": [{ ok: { js: "text guide" } }], "6": [{ ok: { js: [{ id: "x", price: 1.5, big: 12345678901, neg: -2, t: true, n: null, nested: { b: 1, a: [1, { z: 0, y: "é " }] } }] } }],
     "7": [{ ok: null }, { ok: null }] } },
   // A missing or false `js` is a refusal in Rust, an empty answer in Node.
-  { name: "answers without a guide: refused, the old guide stays", differs: true, profile: 2, channels: chans(["1", "2", "3", "4"]), old: [{ ageMs: HOUR, data: { "1": [prog("Old one", 0)] } }],
+  { name: "answers without a guide: refused, the old guide stays", differs: true, profile: 2, channels: chans(["1", "2", "3", "4"]), old: [{ ageMs: HOUR, data: { "1": [prog("Old one", 0, YEAR)] } }],
     answers: { "1": [{ ok: { js: null } }], "2": [{ ok: {} }], "3": [{ ok: { js: false } }], "4": [{ ok: 5 }] } },
-  { name: "nothing but empty answers: the old guide stays", profile: 2, channels: chans(["1", "2", "3"]), old: [{ ageMs: HOUR, data: { "1": [prog("Old one", 0)] } }],
+  { name: "nothing but empty answers: the old guide stays", profile: 2, channels: chans(["1", "2", "3"]), old: [{ ageMs: HOUR, data: { "1": [prog("Old one", 0, YEAR)] } }],
     answers: { "1": [{ ok: { js: [] } }], "2": [{ ok: { js: [] } }], "3": [{ ok: { js: [] } }] } },
   { name: "refused once, then answered", profile: 3, channels: chans(["1", "2", "3", "4", "5", "6"]), answers: { "2": [{ failed: 429 }, { ok: guide("Two later") }], "4": ["down", { ok: guide("Four later") }], "5": ["paused", { ok: { js: [] } }] } },
   { name: "refused twice, keeping the old programmes", profile: 3, channels: chans(["1", "2", "3", "4", "5", "6", "7"]),

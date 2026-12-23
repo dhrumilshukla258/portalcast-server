@@ -1255,15 +1255,7 @@ mod tests {
             }
             let mut tokens: Vec<(String, String)> = Vec::new();
             for (k, r) in case["tokens"].as_object().unwrap() {
-                if let Some(before) = r["successorOf"].as_str() {
-                    let (_, before) = tokens.iter().find(|(k, _)| k == before).unwrap();
-                    let payload = secret.verify(before, 0).unwrap();
-                    let family = payload["fam"].as_str().unwrap();
-                    let exp = payload["exp"].as_u64().unwrap();
-                    let client = payload["clientType"].as_str();
-                    let hash = token_hash(before);
-                    let next = successor(&secret, &hash, &payload["userId"], client, family, exp);
-                    tokens.push((k.clone(), next));
+                if r.get("successorOf").is_some() {
                     continue;
                 }
                 let fields: Vec<(&str, Value)> = r["fields"]
@@ -1281,6 +1273,29 @@ mod tests {
                 };
                 tokens.push((k.clone(), secret.sign(&fields, life, signed_at)));
             }
+            // Each once the one before it is there, whatever their order.
+            let next_one = |tokens: &[(String, String)]| {
+                let of = |name: &str| tokens.iter().find(|(k, _)| k == name);
+                let all = case["tokens"].as_object().unwrap().iter();
+                all.filter(|(k, _)| of(k).is_none()).find_map(|(k, r)| {
+                    let (_, before) = of(r["successorOf"].as_str()?)?;
+                    Some((k.clone(), before.clone()))
+                })
+            };
+            while let Some((name, before)) = next_one(&tokens) {
+                let payload = secret.verify(&before, 0).unwrap();
+                let family = payload["fam"].as_str().unwrap();
+                let exp = payload["exp"].as_u64().unwrap();
+                let client = payload["clientType"].as_str();
+                let hash = token_hash(&before);
+                let next = successor(&secret, &hash, &payload["userId"], client, family, exp);
+                tokens.push((name, next));
+            }
+            assert_eq!(tokens.len(), case["tokens"].as_object().unwrap().len());
+            let name_of = |hash: &str| {
+                let known = tokens.iter().find(|(_, t)| token_hash(t) == hash);
+                Value::from(known.map_or("new", |(name, _)| name.as_str()))
+            };
             let token = |n: &str| {
                 tokens
                     .iter()
@@ -1340,10 +1355,6 @@ mod tests {
                 let n = match v.as_str() {
                     Some(t) if k.ends_with("Token") && t.split('.').count() == 3 => {
                         let mut n = normalize_token(t, &secret, now_s);
-                        let name_of = |hash: &str| {
-                            let known = tokens.iter().find(|(_, t)| token_hash(t) == hash);
-                            Value::from(known.map_or("new", |(name, _)| name.as_str()))
-                        };
                         n["is"] = name_of(&token_hash(t));
                         if let Some(rt) = n["payload"]["rt"].as_str().map(name_of) {
                             n["payload"]["rt"] = rt;

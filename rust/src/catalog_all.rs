@@ -63,6 +63,9 @@ impl AllList {
     /// The positions whose titles match `query`, best first, without what overrides hide
     /// (views.ts search); None leaves the search to Node.
     pub fn search(&self, cat: &CatalogFile, query: &str) -> Option<Vec<u32>> {
+        if self.raw.is_empty() {
+            return Some(Vec::new());
+        }
         let view = self
             .search
             .get_or_init(|| SearchView::new(cat, &self.raw, &self.extras));
@@ -206,7 +209,8 @@ fn visible_categories(
 }
 
 /// The "*" browse list of `series` or movies for `profile` (the route's active profile id, 0
-/// for none); `active` is the active profile as overrides read it. None: leave to Node.
+/// for none); `active` is the active profile as overrides read it. None: leave to Node, also
+/// where no visible list has a title (it asks the provider then); with `is_alone` that is an empty list.
 pub fn all_list(
     conn: &Connection,
     cat: &CatalogFile,
@@ -214,6 +218,7 @@ pub fn all_list(
     profile: i64,
     active: Option<i64>,
     checks: &ListChecks,
+    is_alone: bool,
 ) -> Option<AllList> {
     let kind = kind(series);
     let cats = visible_categories(conn, series, profile, active)?;
@@ -234,7 +239,10 @@ pub fn all_list(
             }
         }
     }
-    if raw.is_empty() || raw.len() >= EXTRA_BIT as usize {
+    if raw.is_empty() {
+        return is_alone.then(AllList::default);
+    }
+    if raw.len() >= EXTRA_BIT as usize {
         return None;
     }
     let mut list = AllList {
@@ -432,6 +440,7 @@ mod tests {
                 active.unwrap_or(0),
                 active,
                 &checks,
+                false,
             );
             // Left to Node: where Node has no list, and where Node answers but this cannot
             // give the same (the case says so).
@@ -467,12 +476,35 @@ mod tests {
                     case["type"] == "series",
                     active.unwrap_or(0),
                     active,
-                    &checks
+                    &checks,
+                    false,
                 )
                 .is_some()
             );
         }
         assert!(answered >= 20, "{answered} answered");
+    }
+
+    /// Without Node nobody else can say that there is nothing.
+    #[test]
+    fn no_titles_are_an_empty_list_without_node() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let text = std::fs::read_to_string(dir.join("catalog-all.json")).unwrap();
+        let data: Value = serde_json::from_str(&text).unwrap();
+        let file = dir.join("catalog").join(data["file"].as_str().unwrap());
+        let cat = CatalogFile::open(&file, &crate::catalog_file::Tiers::default()).unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../schema/schema.sql"))
+            .unwrap();
+        for series in [false, true] {
+            let checks = ListChecks::default();
+            let ask = |is_alone| all_list(&conn, &cat, series, 1, Some(1), &checks, is_alone);
+            assert!(ask(false).is_none());
+            let list = ask(true).unwrap();
+            assert_eq!(list.len(), 0);
+            assert!(list.page(&cat, 0, 14).unwrap().is_empty());
+            assert!(list.search(&cat, "amber").unwrap().is_empty());
+        }
     }
 
     /// The memory a changed list of 5,000 items takes (see catalog_changed.rs) and the cap.

@@ -1202,7 +1202,7 @@ mod tests {
         let dir = crate::db::test_folder().join(format!("pc-content-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let shared = crate::db::for_tests(&dir.join("database.db"));
+        let shared = crate::db::for_tests(dir.join("database.db"));
         shared
             .execute_batch(include_str!("../schema/schema.sql"))
             .unwrap();
