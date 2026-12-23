@@ -18,8 +18,8 @@ use portalcast_accounts::{
 };
 use portalcast_admin::{
     admin, admin_content, admin_libraries, admin_overview, admin_profiles, admin_security,
-    admin_settings, admin_titles, admin_users, failure_rows, portal_figures, portal_health,
-    profile_secrets, stream_failures, title_words,
+    admin_settings, admin_titles, admin_users, channel_logos, failure_rows, portal_figures,
+    portal_health, profile_secrets, stream_failures, title_words,
 };
 #[cfg(test)]
 use portalcast_base::crypto;
@@ -45,7 +45,8 @@ use portalcast_net::{
 use portalcast_play::{downloads, play_link, title_open};
 use portalcast_provider::{provider_pace, provider_side, provider_wire};
 use portalcast_titles::{
-    catalog_build, enrich_run, enrich_sources, imdb_build, imdb_match, people_jobs, title_store,
+    catalog_build, enrich_fixups, enrich_run, enrich_sources, imdb_build, imdb_match, match_fix,
+    people_jobs, title_store,
 };
 use portalcast_tv::{channel_list, guide, sports, sports_fetch, sports_leagues, sports_skip};
 use portalcast_upkeep::{catalog_keeper, cleanup, jobs, poster_prefill, storage_steps};

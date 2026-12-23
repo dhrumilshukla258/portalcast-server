@@ -439,6 +439,12 @@ async fn segments_of(hops: &Hops, start: &Url) -> Result<Vec<String>, Trouble> {
     }
 }
 
+impl Default for Downloads {
+    fn default() -> Downloads {
+        Downloads::new()
+    }
+}
+
 impl Downloads {
     pub fn new() -> Downloads {
         Downloads {
