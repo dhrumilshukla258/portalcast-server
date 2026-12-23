@@ -31,6 +31,7 @@
 #![allow(dead_code)] // wired by the lead
 
 use crate::catalog_build_json::{self, each_item, push_number};
+use crate::heavy_turn::{self, Patience};
 use crate::js_json::JsObject;
 use crate::list_source::{ListSource, NO_SLOT, Pace, Reply};
 use crate::list_store::{
@@ -1017,10 +1018,11 @@ async fn warm<S: ListSource, P: Pace>(x: &Ctx<'_, S, P>, kind: Kind) -> Ran {
         }
     };
     let mut ran = Ran::began();
+    let patience = Patience::default();
     for genre in own_genres(all, slot) {
         let done = match kind {
-            Kind::Films => new_films(x, slot, is_native, &genre).await,
-            Kind::Shows => new_shows(x, slot, is_native, &genre).await,
+            Kind::Films => new_films(x, slot, is_native, &genre, &patience).await,
+            Kind::Shows => new_shows(x, slot, is_native, &genre, &patience).await,
         };
         match done {
             Ok(done) => ran.note(done),
@@ -1095,6 +1097,7 @@ async fn new_films<S: ListSource, P: Pace>(
     slot: u64,
     is_native: bool,
     genre: &Genre,
+    patience: &Patience,
 ) -> Result<Ran, Missed> {
     still_there(x, genre).await?;
     let known = known_of(x, &genre.id).await?;
@@ -1115,6 +1118,8 @@ async fn new_films<S: ListSource, P: Pace>(
     }
     let genre = genre.clone();
     let (id, of) = (genre.id.clone(), vec![genre.clone()]);
+    // Before the category's lock: a viewer who opens the category waits for that one.
+    let _turn = heavy_turn::take_with("lists", patience).await;
     change(x, slot, &id, of, move |c| {
         let mut plan = with_found(c, &known, &found, &genre.id)?;
         if is_scan && found.shows.is_empty() {
@@ -1140,6 +1145,7 @@ async fn new_shows<S: ListSource, P: Pace>(
     slot: u64,
     is_native: bool,
     genre: &Genre,
+    patience: &Patience,
 ) -> Result<Ran, Missed> {
     still_there(x, genre).await?;
     let known = known_of(x, &genre.id).await?;
@@ -1147,6 +1153,8 @@ async fn new_shows<S: ListSource, P: Pace>(
     let found = until_known(&mut walk, &known.titles(is_native)).await?;
     let genre = genre.clone();
     let (id, of) = (genre.id.clone(), vec![genre.clone()]);
+    // Before the category's lock: a viewer who opens the category waits for that one.
+    let _turn = heavy_turn::take_with("lists", patience).await;
     change(x, slot, &id, of, move |c| {
         let mut plan = with_found(c, &known, &found, &genre.id)?;
         let has_films = if found.is_empty() {

@@ -26,6 +26,7 @@
 
 #![allow(dead_code)] // wired by the lead
 
+use crate::heavy_turn::{self, Patience};
 use crate::list_source::{ListSource, NO_SLOT, Pace};
 use crate::list_store::{Genre, drop_genre, genres, read};
 use crate::list_warm::{
@@ -132,6 +133,7 @@ async fn scan<S: ListSource, P: Pace, G: Gone>(
 
     let mut ran = Ran::began();
     let mut tally = Tally::default();
+    let patience = Patience::default();
     for (kind, genre) in films.chain(shows) {
         if only.is_some_and(|only| !only.contains(&genre.id)) {
             continue;
@@ -144,6 +146,7 @@ async fn scan<S: ListSource, P: Pace, G: Gone>(
             is_native: is_native && kind == Kind::Shows,
             kind,
             genre: &genre,
+            patience: &patience,
         };
         match one.compare(gone, &mut ran, &mut tally).await {
             Ok(end) => {
@@ -209,6 +212,8 @@ struct Category<'a, S, P> {
     /// The kind it is listed under.
     kind: Kind,
     genre: &'a Genre,
+    /// What the scan still waits for its turns.
+    patience: &'a Patience,
 }
 
 impl<S: ListSource, P: Pace> Category<'_, S, P> {
@@ -287,6 +292,7 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
         }
         if total > local {
             let is_whole = balance >= total - local || walk.seen.len() as f64 >= total;
+            let _turn = heavy_turn::take_with("lists", self.patience).await;
             self.write(known, found, Removed::default(), ran).await?;
             return Ok(if is_whole {
                 End::Compared
@@ -309,6 +315,8 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
             is_whole: true,
             is_partial: false,
         };
+        // Before anything is hidden: until the list is written the title is in it, and would be taken for new.
+        let _turn = heavy_turn::take_with("lists", self.patience).await;
         let removed = self
             .tell(missing, (different, walk.seen.len()), gone)
             .await?;
@@ -374,6 +382,7 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
         Ok(removed)
     }
 
+    /// Called in a turn, taken before the category's lock: a viewer who opens the category waits for that.
     async fn write(
         &self,
         known: Known,

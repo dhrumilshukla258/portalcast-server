@@ -26,6 +26,7 @@ use crate::admin_settings::Call;
 use crate::admin_settings::{Asked, Clock, Later, json_in, not_found, number_of};
 use crate::api::Stamps;
 use crate::catalog_page::json_str;
+use crate::guide_choice;
 use crate::js_json::JsObject;
 use crate::list_routes::{forget_empty_mark, forget_profile};
 use crate::list_side::Lists;
@@ -797,6 +798,7 @@ async fn delete(x: &Ctx<'_>, who: &Admin, id: i64) -> Result<Said, Refused> {
         forget_empty_mark(&tx, id)?;
         let words = title_words::row_of(id);
         tx.execute("DELETE FROM system_config WHERE key = ?1", [words])?;
+        guide_choice::forget_all_due(&tx, id)?;
         tx.execute("DELETE FROM config_profiles WHERE id = ?1", [id])?;
         tx.commit()?;
         Ok(())

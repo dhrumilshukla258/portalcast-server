@@ -525,6 +525,45 @@ async fn films_and_series_with_the_same_number_are_apart() {
 }
 
 /// Films only, where series have categories of their own: they are not searched for series.
+/// The warm-up and the comparison write a list in their turn, and hide nothing before it; a category that
+/// somebody opens does not wait.
+#[tokio::test]
+async fn lists_are_written_in_their_turn() {
+    struct Hides(AtomicUsize);
+    impl Gone for Hides {
+        async fn gone(&self, _id: String, _category: String) -> Result<(), String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+    let world = World::new();
+    world.genre(Kind::Films, "10");
+    world.genre(Kind::Films, "20");
+    world.list(Kind::Films, "10", [1]);
+    world.store("portal_series_source", &json!("native"));
+    let shelves = |films: Vec<Value>| {
+        vec![
+            ("movies 10", vec![films]),
+            ("movies 20", vec![vec![film(7)]]),
+        ]
+    };
+    let two = shelves(vec![film(2), film(1)]);
+    world.answer(move |_, op, args| page_of(&two, op, args));
+    let films = || world.ids(Kind::Films, "10").unwrap();
+    let ctx = world.ctx();
+    let opens = async { drop(category(&ctx, false, "20").await.unwrap()) };
+    let written = || films() == [2, 1];
+    heavy_turn::waits_its_turn(warm_films(&ctx), written, opens).await;
+
+    let one = shelves(vec![film(1)]);
+    world.answer(move |_, op, args| page_of(&one, op, args));
+    let hides = Hides(AtomicUsize::new(0));
+    let opens = async { drop(category(&ctx, false, "10").await.unwrap()) };
+    let has_begun = || hides.0.load(Ordering::SeqCst) > 0 || films() == [1];
+    heavy_turn::waits_its_turn(catch_up(&ctx, None, 0, &hides), has_begun, opens).await;
+    assert_eq!((hides.0.load(Ordering::SeqCst), films()), (1, vec![1]));
+}
+
 #[tokio::test]
 async fn no_search_for_series_where_they_are_apart() {
     let world = World::new();
@@ -739,7 +778,9 @@ async fn what_changed_meanwhile_stays_changed() {
         let known = known_of(&world.ctx(), "10").await.unwrap();
         assert_eq!(known.films.map(|ids| ids.len()), Some(2));
         let genre = genres(&world.conn(), "movie", None).unwrap().remove(0);
-        new_films(&world.ctx(), 0, false, &genre).await.unwrap();
+        new_films(&world.ctx(), 0, false, &genre, &Patience::default())
+            .await
+            .unwrap();
         let want = (!is_forgotten).then(|| vec![5, 2]);
         assert_eq!(world.ids(Kind::Films, "10"), want);
     }

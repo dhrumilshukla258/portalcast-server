@@ -4,8 +4,8 @@
 //! alone. rust/tests/cases/home-facts.json is recorded from Node's own functions.
 //!
 //! Facts hold about 4 MB for 95k titles (year, rating, votes, three dates, TMDB ids sorted); the
-//! by-name map Node keeps is not held: `names_to_ranks` resolves the few names a chart lists
-//! with one streaming scan. The online lists come from Node as one message (`Online::from_json`,
+//! by-name map Node keeps is not held, only the titles the online lists give by name (`Named`, looked up
+//! in the background by one streaming scan, `names_to_ranks`). The online lists come from Node as one message (`Online::from_json`,
 //! POST /home/online on the control socket); a source missing or past its TTL gives None from its
 //! accessor, and the request is left to Node, which refreshes it.
 //!
@@ -220,6 +220,20 @@ impl Online {
             && countries
                 .iter()
                 .all(|c| self.country_lists(c, now_ms).is_some())
+    }
+
+    /// Every title the lists give by name, of any country and age.
+    fn names(&self) -> impl Iterator<Item = (Kind, &str)> {
+        let netflix = self.netflix.iter().flat_map(|(_, lists)| lists.values());
+        let countries = self.countries.values().flat_map(|(_, lists)| lists);
+        let on_air = self.on_air.iter().filter_map(|(_, list)| list.as_ref());
+        let charts = netflix.chain(countries).chain(on_air);
+        charts.flat_map(|c| c.names.iter().map(|(kind, name)| (*kind, name.as_str())))
+    }
+
+    /// Whether any list gives titles by name.
+    pub fn has_names(&self) -> bool {
+        self.names().next().is_some()
     }
 
     /// "New episodes this week": Some(None) when there is no list; None as above.
@@ -726,6 +740,53 @@ pub fn names_to_ranks(
     )
 }
 
+fn name_of(kind: Kind, name: &str) -> String {
+    format!("{}|{}", kind.name(), name_key(name))
+}
+
+/// The titles the online lists give by name, by id (so that they outlive an index). Looked up in the
+/// background: `names_to_ranks` reads all of content_meta, 156 MB for 132,000 titles.
+#[derive(PartialEq)]
+pub struct Named(HashMap<String, Option<String>>);
+
+impl Named {
+    pub fn build(
+        conn: &Connection,
+        idx: &impl Ranks,
+        facts: &Facts,
+        online: &Online,
+    ) -> Option<Named> {
+        let names: Vec<(Kind, &str)> = online.names().collect();
+        if names.is_empty() {
+            return Some(Named(HashMap::new()));
+        }
+        let ranks = names_to_ranks(conn, idx, facts, &names)?;
+        let ids = ranks.iter().map(|rank| rank.map(|rank| idx.id_at(rank)));
+        let keys = names.iter().map(|(kind, name)| name_of(*kind, name));
+        Some(Named(keys.zip(ids).collect()))
+    }
+
+    /// Whether every name of these lists was looked up.
+    pub fn covers(&self, online: &Online) -> bool {
+        online
+            .names()
+            .all(|(kind, name)| self.0.contains_key(&name_of(kind, name)))
+    }
+
+    /// The rank of this name's title, or that there is none. None: it was never looked up.
+    pub fn rank(&self, idx: &impl Ranks, kind: Kind, name: &str) -> Option<Option<u32>> {
+        let id = self.0.get(&name_of(kind, name))?;
+        Some(id.as_ref().and_then(|id| idx.rank_of(id)))
+    }
+
+    /// Memory held, in bytes.
+    pub fn bytes(&self) -> usize {
+        let ids = self.0.values().flatten().map(String::capacity);
+        let texts: usize = self.0.keys().map(String::capacity).chain(ids).sum();
+        texts + self.0.capacity() * (std::mem::size_of::<(String, Option<String>)>() + 1)
+    }
+}
+
 // ── the vote-based chart ────────────────────────────────────────────────────────────
 
 /// home.ts `charts().trending`: representative ids, most voted first.
@@ -1076,6 +1137,24 @@ mod tests {
         for (i, c) in data["byName"].as_array().unwrap().iter().enumerate() {
             assert_eq!(got[i], c[2].as_u64().map(|r| r as u32), "byName {}", c[1]);
         }
+        // Looked up in the background: the same titles.
+        let message = |names: &[Value]| {
+            let list = json!({"key": "k", "title": "t", "tmdb": [], "names": names});
+            json!({
+                "tzOffsetMin": 0, "chartCountry": "US", "trending": null, "onAir": null, "countries": {},
+                "netflix": {"at": 1.0, "lists": {"US": list}},
+            })
+        };
+        let pairs: Vec<Value> = asked.iter().map(|(k, n)| json!([k.name(), n])).collect();
+        let online = Online::from_json(&message(&pairs)).unwrap();
+        let known = Named::build(&conn, &idx, &facts, &online).expect("named");
+        for ((kind, name), rank) in asked.iter().zip(&got) {
+            assert_eq!(known.rank(&idx, *kind, name), Some(*rank), "{name}");
+        }
+        assert!(known.covers(&online) && known.bytes() > 0);
+        let other = [json!(["movie", "Never Looked Up"])];
+        assert!(!known.covers(&Online::from_json(&message(&other)).unwrap()));
+        assert_eq!(known.rank(&idx, Kind::Movie, "Never Looked Up"), None);
 
         // The vote-based chart.
         for c in data["voteCharts"].as_array().unwrap() {

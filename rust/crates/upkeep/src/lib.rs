@@ -10,7 +10,9 @@ pub mod storage_steps;
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
 #[cfg(test)]
 use portalcast_base::schema;
-use portalcast_base::{backup, clock_trust, db, integrity, local_time, log, settings, time};
+use portalcast_base::{
+    backup, clock_trust, db, heavy_turn, integrity, local_time, log, settings, time,
+};
 #[cfg(test)]
 use portalcast_catalog::override_store;
 use portalcast_catalog::{answer_version, catalog_groups, catalog_route};

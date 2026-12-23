@@ -72,3 +72,9 @@ export async function dueGuides(profileId: number | undefined): Promise<string[]
 export async function forgetDueGuide(profileId: number | undefined, channel: string): Promise<void> {
   await SystemConfig.destroy({ where: { key: `${duePrefix(profileId)}${channel}` } });
 }
+
+/** A profile that is deleted: what was due for it. */
+export async function forgetDueGuides(profileId: number): Promise<void> {
+  const prefix = duePrefix(profileId);
+  await sequelize.query("DELETE FROM system_config WHERE substr(key, 1, length(?)) = ?", { replacements: [prefix, prefix] });
+}

@@ -680,6 +680,7 @@ async fn serve() -> ExitCode {
         state.catalog.clone(),
         state.discover.clone(),
         state.stamps.clone(),
+        state.online.clone(),
     );
     let answers = async {
         wait_for_facts(&state).await;
@@ -1253,13 +1254,19 @@ fn keep_guide_ready(
     });
 }
 
-fn follow_catalog(catalog: Arc<Catalog>, discover: Arc<Discover>, stamps: Arc<Stamps>) {
+fn follow_catalog(
+    catalog: Arc<Catalog>,
+    discover: Arc<Discover>,
+    stamps: Arc<Stamps>,
+    online: Arc<crate::home_facts::OnlineSlot>,
+) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(CATALOG_LOOK);
         loop {
             tick.tick().await;
             let stamp = stamps.get().filter(|s| s.catalog_version.is_some());
             let (catalog, discover) = (catalog.clone(), discover.clone());
+            let online = online.get();
             let looked = tokio::task::spawn_blocking(move || {
                 let Some(stamp) = stamp else {
                     catalog.close();
@@ -1270,7 +1277,7 @@ fn follow_catalog(catalog: Arc<Catalog>, discover: Arc<Discover>, stamps: Arc<St
                 // Title words Rust cannot apply exactly: Discover stays with Node.
                 match &stamp.title_words {
                     Some(words) => {
-                        for (what, bytes) in discover.refresh(&catalog, words.as_ref()) {
+                        for (what, bytes) in discover.refresh(&catalog, words.as_ref(), online.as_ref()) {
                             log(serde_json::json!({ "event": "made", "what": what, "bytes": bytes }));
                         }
                     }

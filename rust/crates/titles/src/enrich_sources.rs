@@ -41,7 +41,7 @@ use std::time::Duration;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Got {
     Json(Value),
-    /// Another status than success.
+    /// Another status than success. OMDb's that says what is wrong with the key comes as `Json`.
     Refused(u16),
     /// A success whose body is not JSON.
     Unreadable,
@@ -98,7 +98,15 @@ impl Online {
         let read = async {
             let got = tmdb_http::open(&self.upstream, url, &headers, tmdb_http::REDIRECTS).await?;
             if !got.status.is_success() {
-                return Ok(Got::Refused(got.status.as_u16()));
+                let status = got.status.as_u16();
+                if what != OMDB {
+                    return Ok(Got::Refused(status));
+                }
+                // The same status for a used-up limit and for an invalid key: the body tells.
+                let body = tmdb_http::whole(got, JSON_MAX).await.unwrap_or_default();
+                let answer = serde_json::from_slice::<Value>(&body).ok();
+                let answer = answer.filter(|answer| key_trouble(answer).is_some());
+                return Ok(answer.map_or(Got::Refused(status), Got::Json));
             }
             let body = tmdb_http::whole(got, JSON_MAX).await?;
             let json = serde_json::from_str(&String::from_utf8_lossy(&body));
@@ -141,7 +149,7 @@ impl Web for Online {
         };
         let (id, key) = (component(imdb_id), component(key));
         let url = format!("https://www.omdbapi.com/?i={id}&apikey={key}");
-        self.json("omdb", &url).await
+        self.json(OMDB, &url).await
     }
 
     async fn tvmaze(&self, path: &str) -> Got {
@@ -192,6 +200,7 @@ pub struct Filled {
 
 // ── OMDb ───────────────────────────────────────────────────────────────────────
 
+const OMDB: &str = "omdb";
 const OMDB_AGAIN_MS: u64 = 90 * 24 * 60 * 60 * 1000;
 const OMDB_PAUSE_MS: u64 = 200;
 /// Answers in a row that are no JSON object, after which OMDb is taken to be broken.
@@ -203,10 +212,38 @@ fn is_percent(text: &str) -> bool {
         .is_some_and(|n| (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The key is wrong or used up, told with a 200.
-fn is_about_the_key(answer: &Value) -> bool {
-    let error = answer["Error"].as_str().unwrap_or("").to_ascii_lowercase();
-    answer["Response"] == "False" && (error.contains("limit") || error.contains("key"))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyTrouble {
+    Limit,
+    Invalid,
+}
+
+/// omdb.ts omdbKeyTrouble: what OMDb's own text says is wrong with the key.
+fn key_trouble(answer: &Value) -> Option<KeyTrouble> {
+    if answer["Response"] != "False" {
+        return None;
+    }
+    let error = answer["Error"].as_str()?.to_ascii_lowercase();
+    if error.contains("limit") {
+        return Some(KeyTrouble::Limit);
+    }
+    error.contains("key").then_some(KeyTrouble::Invalid)
+}
+
+/// The log's line for a key that is done for this pass: its place and why, never the key or OMDb's text.
+fn key_line(key: usize, trouble: Option<KeyTrouble>, status: u16) -> Value {
+    let (event, error) = match trouble {
+        Some(KeyTrouble::Invalid) => (
+            "omdb_key_invalid",
+            "OMDb does not accept it: correct or remove it in the settings".to_string(),
+        ),
+        Some(KeyTrouble::Limit) => ("omdb_key_refused", "daily limit used up".to_string()),
+        None => (
+            "omdb_key_refused",
+            format!("status {status}, no reason given"),
+        ),
+    };
+    serde_json::json!({ "event": event, "key": key + 1, "error": error })
 }
 
 /// omdb.ts enrichFromOmdb: each key for up to `Run::omdb_a_key` titles, or until it is refused, then the
@@ -240,20 +277,20 @@ pub(crate) async fn omdb<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
                 continue;
             }
             used += 1;
-            let why = match x.web.omdb(key, &imdb_id).await {
+            let line = match x.web.omdb(key, &imdb_id).await {
                 Got::NoAnswer => {
                     done.stopped = true;
                     break 'titles;
                 }
-                Got::Json(answer) if is_about_the_key(&answer) => "limit or key".to_string(),
+                Got::Json(answer) if key_trouble(&answer).is_some() => {
+                    key_line(key, key_trouble(&answer), 200)
+                }
                 Got::Json(answer) if answer.is_object() => break Some(answer),
                 // Marked all the same: those never looked at come first, and it would hold up each pass.
                 Got::Json(_) | Got::Unreadable => break None,
-                Got::Refused(status) => format!("status {status}"),
+                Got::Refused(status) => key_line(key, None, status),
             };
-            crate::log(serde_json::json!({
-                "event": "omdb_key_refused", "key": key + 1, "error": why
-            }));
+            crate::log(line);
             (key, used) = (key + 1, 0);
         };
         done.looked += 1;
@@ -850,6 +887,28 @@ mod tests {
         stub.show(json!({ "www.omdbapi.com/": { "status": 401, "text": "{}" } }));
         assert_eq!(web.omdb(0, "tt1").await, Got::Refused(401));
         assert_eq!(stub.times("/?i=tt1&apikey=a%20key%261"), 1);
+        // One status for both: the text tells which.
+        for (error, event, why) in [
+            (
+                "Request limit reached!",
+                "omdb_key_refused",
+                "daily limit used up",
+            ),
+            (
+                "Invalid API key!",
+                "omdb_key_invalid",
+                "OMDb does not accept it: correct or remove it in the settings",
+            ),
+        ] {
+            let answer = json!({ "Response": "False", "Error": error });
+            let page = json!({ "status": 401, "text": answer.to_string() });
+            stub.show(json!({ "www.omdbapi.com/": page }));
+            assert_eq!(web.omdb(0, "tt1").await, Got::Json(answer.clone()));
+            let line = key_line(1, key_trouble(&answer), 200);
+            assert_eq!(line, json!({ "event": event, "key": 2, "error": why }));
+        }
+        let other = json!({ "Response": "False", "Error": "Incorrect IMDb ID." });
+        assert_eq!(key_trouble(&other), None);
         stub.show(json!({ "api.tvmaze.com/shows/1": { "text": "[1]" } }));
         assert_eq!(web.tvmaze("/shows/1").await, Got::Json(json!([1])));
         assert_eq!(web.tvmaze("/shows/2").await, Got::Refused(404));

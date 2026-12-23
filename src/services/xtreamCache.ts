@@ -9,6 +9,7 @@ import { logger } from "@/infra/logger";
 import { initialConfig, seriesFlag } from "@/config/server";
 import { serverManager } from "@/serverManager";
 import { readGenres, upsertGenre, deleteGenre, forgetGenres } from "@/infra/storage";
+import { inHeavyTurn, patience } from "@/infra/heavyTurn";
 import { activeSlot, profileKey } from "@/config/profileSlots";
 import { ofOtherProfile } from "@/providers/profileIds";
 import { discoverOnDemand, onHoldSweep } from "@/content/discoverHold";
@@ -640,65 +641,68 @@ async function warmSeriesCacheNow(): Promise<boolean> {
     const genres = await readGenres("series");
     const provider = serverManager.getProvider();
 
+    const pass = patience();
     for (const genre of genres) {
       if (!genre.id || genre.id === "*") continue;
-      const cacheKey = `series_list_${genre.id}`;
-      try {
-        const existing = await xtreamCache.get<any[]>(cacheKey) || [];
-        const existingSeriesIds = new Set(existing.map((s: any) => String(s.series_id)));
-        const cachedMovies = (await xtreamCache.get<any[]>(`vod_streams_${genre.id}`)) || [];
-        const existingMovieIds = new Set(cachedMovies.map((m: any) => String(m.stream_id)));
-        const isKnown = (item: any) =>
-          existingSeriesIds.has(String(item.id)) || existingMovieIds.has(String(item.id));
+      await inHeavyTurn(`the series of category ${genre.id}`, async () => {
+        const cacheKey = `series_list_${genre.id}`;
+        try {
+          const existing = await xtreamCache.get<any[]>(cacheKey) || [];
+          const existingSeriesIds = new Set(existing.map((s: any) => String(s.series_id)));
+          const cachedMovies = (await xtreamCache.get<any[]>(`vod_streams_${genre.id}`)) || [];
+          const existingMovieIds = new Set(cachedMovies.map((m: any) => String(m.stream_id)));
+          const isKnown = (item: any) =>
+            existingSeriesIds.has(String(item.id)) || existingMovieIds.has(String(item.id));
 
-        const newRaw = await fetchUntilKnown(
-          async (page) => {
-            const res = isNativeSeries
-              ? await provider.getSeries({ category: genre.id, page })
-              : await provider.getMovies({ category: genre.id, page });
-            return res?.js?.data || [];
-          },
-          isKnown,
-        );
-        const newSeries = isNativeSeries ? newRaw : newRaw.filter((i: any) => i[seriesFlag()] == 1);
-        const newMovies = isNativeSeries ? [] : newRaw.filter((i: any) => i[seriesFlag()] != 1);
+          const newRaw = await fetchUntilKnown(
+            async (page) => {
+              const res = isNativeSeries
+                ? await provider.getSeries({ category: genre.id, page })
+                : await provider.getMovies({ category: genre.id, page });
+              return res?.js?.data || [];
+            },
+            isKnown,
+          );
+          const newSeries = isNativeSeries ? newRaw : newRaw.filter((i: any) => i[seriesFlag()] == 1);
+          const newMovies = isNativeSeries ? [] : newRaw.filter((i: any) => i[seriesFlag()] != 1);
 
-        if (newSeries.length === 0 && newMovies.length === 0) {
-          if (!isNativeSeries && cachedMovies.length > 0) {
-            await upsertGenre(genre, "movie"); // keep genre registered
+          if (newSeries.length === 0 && newMovies.length === 0) {
+            if (!isNativeSeries && cachedMovies.length > 0) {
+              await upsertGenre(genre, "movie"); // keep genre registered
+            }
+            if (existing.length > 0) await xtreamCache.set(cacheKey, existing);
+            logger.info(`[XtreamSeries] ${cacheKey}: up to date, skipping`);
+            return;
           }
-          if (existing.length > 0) await xtreamCache.set(cacheKey, existing);
-          logger.info(`[XtreamSeries] ${cacheKey}: up to date, skipping`);
-          continue;
+
+          if (newSeries.length > 0) {
+            newContentFound = true;
+            const result = [
+              ...newSeries.map((s, idx) => mapSeriesItem(s, idx + 1, genre.id)),
+              ...existing.map((s: any, idx: number) => ({ ...s, num: newSeries.length + idx + 1 })),
+            ];
+            await xtreamCache.set(cacheKey, result);
+            logger.info(`[XtreamSeries] ${cacheKey}: ${existing.length === 0 ? "warmed" : "added"} ${newSeries.length} series (total=${result.length})`);
+          }
+
+          if (newMovies.length > 0) {
+            newContentFound = true;
+            const vodKey = `vod_streams_${genre.id}`;
+            const result = [
+              ...newMovies.map((m, idx) => mapVodItem(m, idx + 1, genre.id)),
+              ...cachedMovies.map((m: any, idx: number) => ({ ...m, num: newMovies.length + idx + 1 })),
+            ];
+            await xtreamCache.set(vodKey, result);
+            logger.info(`[XtreamSeries] ${vodKey}: ${cachedMovies.length === 0 ? "warmed" : "added"} ${newMovies.length} movies (total=${result.length})`);
+            // Category has movies — register it in movie genres so it's visible in the VOD section
+            if (!isNativeSeries) await upsertGenre(genre, "movie");
+
+          }
+
+        } catch (e: any) {
+          logger.error(`[XtreamSeries] Failed to warm ${cacheKey}: ${e.message}`);
         }
-
-        if (newSeries.length > 0) {
-          newContentFound = true;
-          const result = [
-            ...newSeries.map((s, idx) => mapSeriesItem(s, idx + 1, genre.id)),
-            ...existing.map((s: any, idx: number) => ({ ...s, num: newSeries.length + idx + 1 })),
-          ];
-          await xtreamCache.set(cacheKey, result);
-          logger.info(`[XtreamSeries] ${cacheKey}: ${existing.length === 0 ? "warmed" : "added"} ${newSeries.length} series (total=${result.length})`);
-        }
-
-        if (newMovies.length > 0) {
-          newContentFound = true;
-          const vodKey = `vod_streams_${genre.id}`;
-          const result = [
-            ...newMovies.map((m, idx) => mapVodItem(m, idx + 1, genre.id)),
-            ...cachedMovies.map((m: any, idx: number) => ({ ...m, num: newMovies.length + idx + 1 })),
-          ];
-          await xtreamCache.set(vodKey, result);
-          logger.info(`[XtreamSeries] ${vodKey}: ${cachedMovies.length === 0 ? "warmed" : "added"} ${newMovies.length} movies (total=${result.length})`);
-          // Category has movies — register it in movie genres so it's visible in the VOD section
-          if (!isNativeSeries) await upsertGenre(genre, "movie");
-
-        }
-
-      } catch (e: any) {
-        logger.error(`[XtreamSeries] Failed to warm ${cacheKey}: ${e.message}`);
-      }
+      }, { pass });
     }
 
   } finally {
@@ -831,11 +835,11 @@ async function warmSeriesInfoCacheNow(): Promise<void> {
 
   for (const genre of genres) {
     if (!genre.id || genre.id === "*") continue;
-    const seriesList = await xtreamCache.get<any[]>(`series_list_${genre.id}`);
-    if (!seriesList) continue;
+    // Only the ids: the list is large, and its series can take hours.
+    const seriesIds = (await xtreamCache.get<any[]>(`series_list_${genre.id}`))?.map((s) => s.series_id as number);
+    if (!seriesIds) continue;
 
-    for (const series of seriesList) {
-      const seriesId = series.series_id as number;
+    for (const seriesId of seriesIds) {
       if (!seriesId || seen.has(seriesId)) continue;
       seen.add(seriesId);
 
@@ -1131,9 +1135,10 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
     const pace = async () => { if (throttleMs > 0) await new Promise((r) => setTimeout(r, throttleMs)); };
 
     const movieGenres = await readGenres("movie");
+    const pass = patience();
     for (const genre of movieGenres) {
       if (!genre.id || genre.id === "*" || !matchesFilter(String(genre.id))) continue;
-      try { await reconcileMovieGenre(genre); } catch (e: any) { logger.error(`[Catchup] Failed ${genre.id}: ${e.message}`); }
+      try { await inHeavyTurn(`comparing category ${genre.id}`, () => reconcileMovieGenre(genre), { pass }); } catch (e: any) { logger.error(`[Catchup] Failed ${genre.id}: ${e.message}`); }
       await pace();
     }
 
@@ -1143,7 +1148,7 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
       const seriesGenres = await readGenres("series");
       for (const genre of seriesGenres) {
         if (!genre.id || genre.id === "*" || processedIds.has(String(genre.id)) || !matchesFilter(String(genre.id))) continue;
-        try { await reconcileMovieGenre(genre); } catch (e: any) { logger.error(`[Catchup] Failed series-only genre ${genre.id}: ${e.message}`); }
+        try { await inHeavyTurn(`comparing category ${genre.id}`, () => reconcileMovieGenre(genre), { pass }); } catch (e: any) { logger.error(`[Catchup] Failed series-only genre ${genre.id}: ${e.message}`); }
         await pace();
       }
     }
@@ -1153,7 +1158,7 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
       const seriesGenres = await readGenres("series");
       for (const genre of seriesGenres) {
         if (!genre.id || genre.id === "*" || !matchesFilter(String(genre.id))) continue;
-        try { await reconcileSeriesGenre(genre); } catch (e: any) { logger.error(`[Catchup] Failed series ${genre.id}: ${e.message}`); }
+        try { await inHeavyTurn(`comparing category ${genre.id}`, () => reconcileSeriesGenre(genre), { pass }); } catch (e: any) { logger.error(`[Catchup] Failed series ${genre.id}: ${e.message}`); }
         await pace();
       }
     }
@@ -1231,79 +1236,82 @@ async function warmVodCacheNow(): Promise<boolean> {
     const genres = await readGenres("movie");
     const provider = serverManager.getProvider();
 
+    const pass = patience();
     for (const genre of genres) {
       if (!genre.id || genre.id === "*") continue;
-      const cacheKey = `vod_streams_${genre.id}`;
-      try {
-        const existing = await xtreamCache.get<any[]>(cacheKey) || [];
-        const existingSeries = await xtreamCache.get<any[]>(`series_list_${genre.id}`);
-        const existingMovieIds  = new Set(existing.map((m: any) => String(m.stream_id)));
-        const existingSeriesIds = new Set((existingSeries || []).map((s: any) => String(s.series_id)));
-        const isKnown = (item: any) =>
-          existingMovieIds.has(String(item.id)) || existingSeriesIds.has(String(item.id));
+      await inHeavyTurn(`the films of category ${genre.id}`, async () => {
+        const cacheKey = `vod_streams_${genre.id}`;
+        try {
+          const existing = await xtreamCache.get<any[]>(cacheKey) || [];
+          const existingSeries = await xtreamCache.get<any[]>(`series_list_${genre.id}`);
+          const existingMovieIds  = new Set(existing.map((m: any) => String(m.stream_id)));
+          const existingSeriesIds = new Set((existingSeries || []).map((s: any) => String(s.series_id)));
+          const isKnown = (item: any) =>
+            existingMovieIds.has(String(item.id)) || existingSeriesIds.has(String(item.id));
 
-        const newRaw = await fetchUntilKnown(
-          async (page) => {
-            const res = await provider.getMovies({ category: genre.id, page });
-            return res?.js?.data || [];
-          },
-          isKnown,
-        );
-        const newMovies = newRaw.filter((i: any) => i[seriesFlag()] != 1);
-        const newSeries = newRaw.filter((i: any) => i[seriesFlag()] == 1);
-
-        if (newMovies.length === 0 && newSeries.length === 0) {
-          // vod_streams up to date — but check if series were ever discovered for this category
-          if (existingSeries === undefined) {
-            // First time: full scan to find any series buried in the category
-            const seriesKey = `series_list_${genre.id}`;
-            const allItems = await fetchAllPages(async (page) => {
+          const newRaw = await fetchUntilKnown(
+            async (page) => {
               const res = await provider.getMovies({ category: genre.id, page });
               return res?.js?.data || [];
-            });
-            const seriesItems = allItems.filter((i: any) => i[seriesFlag()] == 1);
-            if (seriesItems.length > 0) {
-              await xtreamCache.set(seriesKey, seriesItems.map((s: any, idx: number) => mapSeriesItem(s, idx + 1, genre.id)));
-              await upsertGenre(genre, "series");
-              logger.info(`[XtreamVOD] ${seriesKey}: discovered ${seriesItems.length} series (first scan)`);
-            } else {
-              await xtreamCache.set(seriesKey, []); // mark as scanned so we don't re-scan next time
+            },
+            isKnown,
+          );
+          const newMovies = newRaw.filter((i: any) => i[seriesFlag()] != 1);
+          const newSeries = newRaw.filter((i: any) => i[seriesFlag()] == 1);
+
+          if (newMovies.length === 0 && newSeries.length === 0) {
+            // vod_streams up to date — but check if series were ever discovered for this category
+            if (existingSeries === undefined) {
+              // First time: full scan to find any series buried in the category
+              const seriesKey = `series_list_${genre.id}`;
+              const allItems = await fetchAllPages(async (page) => {
+                const res = await provider.getMovies({ category: genre.id, page });
+                return res?.js?.data || [];
+              });
+              const seriesItems = allItems.filter((i: any) => i[seriesFlag()] == 1);
+              if (seriesItems.length > 0) {
+                await xtreamCache.set(seriesKey, seriesItems.map((s: any, idx: number) => mapSeriesItem(s, idx + 1, genre.id)));
+                await upsertGenre(genre, "series");
+                logger.info(`[XtreamVOD] ${seriesKey}: discovered ${seriesItems.length} series (first scan)`);
+              } else {
+                await xtreamCache.set(seriesKey, []); // mark as scanned so we don't re-scan next time
+              }
+            } else if (existingSeries.length > 0) {
+              await upsertGenre(genre, "series"); // keep genre registered
             }
-          } else if (existingSeries.length > 0) {
-            await upsertGenre(genre, "series"); // keep genre registered
+            if (existing.length > 0) await xtreamCache.set(cacheKey, existing);
+            logger.info(`[XtreamVOD] ${cacheKey}: up to date, skipping`);
+            return;
           }
-          if (existing.length > 0) await xtreamCache.set(cacheKey, existing);
-          logger.info(`[XtreamVOD] ${cacheKey}: up to date, skipping`);
-          continue;
+
+          if (newMovies.length > 0) {
+            newContentFound = true;
+            const result = [
+              ...newMovies.map((m, idx) => mapVodItem(m, idx + 1, genre.id)),
+              ...existing.map((m: any, idx: number) => ({ ...m, num: newMovies.length + idx + 1 })),
+            ];
+            await xtreamCache.set(cacheKey, result);
+            logger.info(`[XtreamVOD] ${cacheKey}: ${existing.length === 0 ? "warmed" : "added"} ${newMovies.length} movies (total=${result.length})`);
+          }
+
+          if (newSeries.length > 0) {
+            newContentFound = true;
+            const seriesKey = `series_list_${genre.id}`;
+            const result = [
+              ...newSeries.map((s, idx) => mapSeriesItem(s, idx + 1, genre.id)),
+              ...(existingSeries || []).map((s: any, idx: number) => ({ ...s, num: newSeries.length + idx + 1 })),
+            ];
+            await xtreamCache.set(seriesKey, result);
+            logger.info(`[XtreamVOD] ${seriesKey}: ${(existingSeries || []).length === 0 ? "warmed" : "added"} ${newSeries.length} series (total=${result.length})`);
+            // Category has series — register it in series genres so it's visible in the series section
+            await upsertGenre(genre, "series");
+
+          }
+
+        } catch (e: any) {
+          logger.error(`[XtreamVOD] Failed to warm ${cacheKey}: ${e.message}`);
         }
-
-        if (newMovies.length > 0) {
-          newContentFound = true;
-          const result = [
-            ...newMovies.map((m, idx) => mapVodItem(m, idx + 1, genre.id)),
-            ...existing.map((m: any, idx: number) => ({ ...m, num: newMovies.length + idx + 1 })),
-          ];
-          await xtreamCache.set(cacheKey, result);
-          logger.info(`[XtreamVOD] ${cacheKey}: ${existing.length === 0 ? "warmed" : "added"} ${newMovies.length} movies (total=${result.length})`);
-        }
-
-        if (newSeries.length > 0) {
-          newContentFound = true;
-          const seriesKey = `series_list_${genre.id}`;
-          const result = [
-            ...newSeries.map((s, idx) => mapSeriesItem(s, idx + 1, genre.id)),
-            ...(existingSeries || []).map((s: any, idx: number) => ({ ...s, num: newSeries.length + idx + 1 })),
-          ];
-          await xtreamCache.set(seriesKey, result);
-          logger.info(`[XtreamVOD] ${seriesKey}: ${(existingSeries || []).length === 0 ? "warmed" : "added"} ${newSeries.length} series (total=${result.length})`);
-          // Category has series — register it in series genres so it's visible in the series section
-          await upsertGenre(genre, "series");
-
-        }
-
-      } catch (e: any) {
-        logger.error(`[XtreamVOD] Failed to warm ${cacheKey}: ${e.message}`);
-      }
+      }, { pass });
     }
 
   } finally {

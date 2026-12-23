@@ -5,6 +5,7 @@ use crate::catalog_page::ImageCtx;
 use crate::catalog_route::tests::{difference, install};
 use crate::catalog_route::{self, Catalog};
 use crate::discover_route::{self, Discover};
+use crate::home_facts::Online;
 use crate::left_to_node::why;
 use crate::secret::Secret;
 use crate::title_details;
@@ -13,6 +14,7 @@ use hyper::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 struct Recorded {
     data: Value,
@@ -148,7 +150,7 @@ fn answers_match_nodes_routes() {
             assert!(recorded.catalog.refresh().unwrap().is_some(), "{name}");
         }
         let discover = Discover::default();
-        let made = discover.refresh(&recorded.catalog, None);
+        let made = discover.refresh(&recorded.catalog, None, None);
         if !made.iter().any(|(what, _)| *what == "discover_index") {
             wrong.push(format!("{name}: no Discover index"));
         }
@@ -181,6 +183,83 @@ fn answers_match_nodes_routes() {
         answered >= 155 && left >= 7,
         "{answered} answered, {left} left"
     );
+}
+
+/// The lists' titles are looked up for new names, with a rest between; a Home made without them is kept for a
+/// year by no app, and here until a look-up gives other titles.
+#[test]
+fn the_lists_titles_are_looked_up_beside_the_viewer() {
+    let recorded = Recorded::new("names");
+    let now_ms = recorded.data["nowMs"].as_u64().unwrap();
+    let lists = |name: &str| {
+        let names: Vec<_> = [name].into_iter().filter(|n| !n.is_empty()).collect();
+        let names: Vec<_> = names.iter().map(|n| ["movie", *n]).collect();
+        let chart = serde_json::json!({
+            "key": "netflix:US", "title": "Top 10", "tmdb": [], "names": names,
+        });
+        let message = serde_json::json!({
+            "tzOffsetMin": 0, "chartCountry": "US",
+            "trending": { "at": now_ms, "value": null },
+            "netflix": { "at": now_ms, "lists": { "US": chart } },
+            "countries": { "US": { "at": now_ms, "lists": [] } },
+            "onAir": { "at": now_ms, "list": null },
+        });
+        Arc::new(Online::from_json(&message).unwrap())
+    };
+    let discover = Discover::default();
+    let refresh = |online: Option<&Arc<Online>>| {
+        let made = discover.refresh(&recorded.catalog, None, online);
+        made.iter().any(|(what, _)| *what == "home_names")
+    };
+    let logos = HashMap::new();
+    // Whether an app may keep this Home for a year.
+    let home = |online: &Arc<Online>, version: &str| {
+        let asked = discover_route::Asked::read(&Method::GET, "/api/v2/home", None).unwrap();
+        let ctx = discover_route::Ctx {
+            wanted: std::cell::RefCell::default(),
+            images: ImageCtx {
+                origin: "http://tv.example.invalid",
+                secret: &recorded.secret,
+                image_cache: true,
+            },
+            title_words: None,
+            logos: &logos,
+            live: &[],
+            user: 1,
+            home_version: Some(version),
+            online: Some(online.clone()),
+            now_ms,
+        };
+        discover.answer(&recorded.catalog, &asked, &ctx).unwrap().1
+    };
+    let (one, other) = (lists("Copper Lantern"), lists("Another Name"));
+    assert!(!refresh(None));
+    let kept = || discover.home_kept(1).unwrap();
+    assert!(!home(&one, "v1"), "answered, and not to be kept");
+    let none = lists("");
+    assert!(!refresh(Some(&none)), "no names, no look-up");
+    assert!(home(&none, "v0"), "nothing to look up");
+    assert!(refresh(Some(&one)), "and no rest after it");
+    assert!(home(&one, "v1"));
+
+    // A title changed: the Home made with the names of before is kept here, and by no app.
+    discover.names_are_old();
+    assert!(!home(&one, "v2"));
+    let made = kept();
+    assert!(!home(&one, "v2"));
+    assert!(Arc::ptr_eq(&made, &kept()), "not made again");
+    discover.names_have_rested();
+    assert!(refresh(Some(&one)));
+    assert!(home(&one, "v2"));
+    assert!(Arc::ptr_eq(&made, &kept()), "the same titles");
+    discover.names_have_rested();
+    assert!(!refresh(Some(&lists("Copper Lantern"))), "the same names");
+    assert!(refresh(Some(&other)));
+    assert!(home(&other, "v2"));
+    assert!(!Arc::ptr_eq(&made, &kept()), "other titles");
+    assert!(!refresh(Some(&one)), "not again so soon");
+    discover.names_have_rested();
+    assert!(refresh(Some(&one)));
 }
 
 #[test]

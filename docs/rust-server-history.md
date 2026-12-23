@@ -1120,6 +1120,20 @@ this was written.
 2026-12-22: `rust/crates/play` (`title_open`, `play_link`, `downloads` with its tests: 3,783 lines, 23 tests) and `rust/crates/upkeep` (`catalog_keeper`, `catalog_triggers`, `cleanup`, `storage_steps`, `poster_prefill`: 3,671 lines, 34 tests) moved with `git mv`, behaviour unchanged. The program went from 37,285 to 29,864 lines. Changed in the files: `crate::front::log` is `crate::log::log`, `crate::auth::{Outcome, reply}` is `crate::outcome::{...}`, `channel_list::viewer_label` in a test is `outcome::viewer_label`, cases and schema paths. `launch` stays (it prints `front::VERSION`, the program's own version) and `control` stays (it holds `TitleSide`, `Jobs`, `FiguresHere`). `scripts/test-counts.json`: portalcast 168 became 111 with play 23 and upkeep 34. Checked: rustfmt. Not compiled yet.
 2026-12-22: Step 10, `admin`: admin, admin_content, admin_titles, admin_settings, admin_profiles (+tests), admin_libraries, admin_users (+tests), admin_overview, admin_security, profile_secrets, custom_art, portal_figures, portal_health, multipart, title_words, failure_rows, channel_logos and stream_failures (16,780 lines, 121 tests) went to `rust/crates/admin`. It uses every other crate, and `upkeep` for `jobs`, `poster_prefill` and `catalog_keeper` (admin_settings holds the Jobs, failure_rows the catalog Keeper). admin_desk, title_side, start_up, control and alone stay in the program and name the modules through `portalcast_admin` in main.rs. Borders: the type `Call` (a question to Node) moved from admin_desk to admin_settings (admin_desk re-exports it); `play_link::values` is `base::query::values`; the unused `front::log` is `base::log`. Every non-test `pub(crate)` became `pub`. Test counts: admin 121, portalcast 168 -> 47, sum unchanged. Main.rs drops the imports only the moved modules used (channel_order, client_ip, guide_choice, setting_list, sniff_image, md5, local_art, jellyfin_relay, enrich_fixups, match_fix, match_rules; crypto is test-only now). Not compiled yet when this was written (and the tree lacks the `upkeep` crate, which the wt-library branch adds).
 
+## Catalog file at the start, and OMDb's reasons (2026-12-22)
+
+2026-12-22: A saved catalog file older than the database no longer starts a build right at the start, in Node (`store.ts`) and in the
+Rust keeper: it is served and the usual poll builds it, 10 minutes after the load at the earliest, so a restart does not begin with the
+heaviest job. The same for changes made during the very first build. No file, an unusable one and a profile switch still build at once. The
+header names no profile, so a file is taken for another profile's when the active profile changed after its build began
+(`updatedAt`); until now such a file was built again only when the change log had moved too. OMDb's 401 is read for its text in both
+servers: daily limit or invalid key, each with its own log line. Tests: `test/catalog-start.test.ts`, `test/omdb-keys.test.ts`,
+`catalog_keeper.rs` and `enrich_sources.rs`; `catalog-keeper.json` recorded again with two more starts. OMDb's two texts are written from
+memory, not asked for. Not compiled or run on kiln yet when this was written.
+
+2026-12-22: A deleted profile takes the marks of its due guides (`epg_due_<profile>_<channel>`) along, in both servers. They were left
+behind; they caused no questions. Found by the review of the guide choice. Tests: `admin_profiles_tests.rs`
+(a_deleted_profile_takes_its_due_guides_along), `test/profile-passwords.test.ts`.
 ## The split server, measured (2026-12-22)
 
 The program went from about 116,000 lines to 11,793; fifteen crates beside it, the largest `titles` with 23,525 lines. The names of all
@@ -1135,3 +1149,57 @@ end, and the result was written behind it in the same line. `rust-check.mjs` now
 An end-to-end test failed after 0.001 s with a reset connection (job 2888, `the_first_set_up_is_answered_here`): to find a free port the
 tests listened on it for a moment, and a program that another test started just then kept that listening port until it ran, so the test
 took it for its own server. The port is now only asked for an answer. Read from the code and the time; it can't be repeated on purpose.
+
+## A title in two categories (2026-12-22)
+
+With `catalogHold` = `onDemand` Node takes a title's category from its row in `content_meta`; with the snapshot held it is the first category
+shown, in genre order, whose list has the title. For a title in two categories these can differ: the category the portal is asked in, and the
+label of a play link of an app that sends none. Measured on a database copy of 2026-12-04 (100,158 films in 52 lists, 31,744 shows in 50): no title
+is in two. A look through the earlier categories first was written and dropped: up to 0.44 s for each play link on a PC, for both
+answers being right, and Rust takes the row's category anyway.
+
+## The catalog file of a full database, built by both (2026-12-22)
+
+On a copy of a real database (2026-12-04, 619 MB; 132,268 copies of titles, 1,202,873 credits) `portalcast catalog-build` and Node's build in its
+own process wrote the same file with the same `builtAt`: 216,962,072 bytes, the same SHA-256. Rust took 19.9 and 16.7 s with a peak
+of 88 MB, Node 26.0 s, on a Windows PC with the program of kiln job 2969 (`rust-windows`, profile `measure`). Until now only small databases had
+been compared. The same job is the first proof that the code only Windows compiles does compile; it was not run beyond this build.
+
+The Rust test programs now run side by side (three at once, `base` before them alone). On a worker with almost no computing time left
+(job 2948) all 1,182 tests passed that way; that run says nothing about the time saved.
+
+## Heavy work takes turns, and no Home reads all titles (2026-12-22)
+
+After a start the container came to 1453 of 1536 MiB. What could run at once in Node (read; sizes on a database copy of 2026-12-04): the
+warm-ups of films and of series, each with a whole category in memory (the largest has 24.8 million characters: 30 MB parsed, with its text
+and the packed copy about 130 MB for a moment, an estimate), the enrichment with another copy of such a list, a catalog build (about 430 MB
+more), re-grouping (all 132,268 rows at once, 102 MB), the provider's dates, the end of a guide refresh. They now take turns
+(`src/infra/heavyTurn.ts`), a category being one turn, first come, first served. A turn ends after 10 minutes at the latest; the work goes
+on, the next starts beside it. Loads for viewers, a first build and one after a profile switch start at once, and the others wait for them.
+A warm-up or comparison waits 3 minutes in all for its turns, then no more: else each category would stand behind one of the enrichment.
+The series' details keep a list's ids instead of the list. Rust has the same line for its own work (`rust/crates/base/src/heavy_turn.rs`):
+the catalog builds, writing a list, the enrichment; the comparison takes its turn before anything is hidden, so that no title is hidden and
+still in its list while it waits. The two lines do not know each other: with the lists in Rust and the titles in Node one of each can run
+at once. Not in line: passes that ask TMDB for hours.
+
+The first Home took 4.8 s. Read in the code: every Home whose charts have Netflix's titles read all of `content_meta` (156 MB on the
+copy; 0.7 s on a PC with the file in memory), for each viewer, each of the three kinds, and again after each change. That cold pages of it
+were the 4.8 s is an estimate, not measured. Now only the background reads it: when a list has a new name or a title changed, at most every
+10 minutes, after a failure from 30 s up to an hour later. Meanwhile the old titles serve; a name not looked up yet is left out. Such a Home
+is kept on the server until a look-up gives other titles, and no app keeps it for a year. There is no index to look one name up with: names are compared folded (accents, "&", "the"), which
+SQLite cannot do; three plain ones on `trimmedName`, `name` and `originalTitle` would take 13.4 MB (measured) and find only equal spellings.
+Held: the lists' names with their titles' ids, 100 to 250 KB (estimate; the log line `made`, `home_names`, says it).
+
+Making the Homes of recent viewers ahead was tried and taken out before a release: it held the lock all Homes need while it worked, and any
+change of the catalog made the result useless.
+
+Tests: `test/heavy-turn.test.ts`; `heavy_turn.rs`, `lists_are_written_in_their_turn`, `a_category_is_enriched_in_its_turn`,
+`a_routine_build_waits_its_turn_and_is_left_out_when_another_came`, `the_lists_titles_are_looked_up_beside_the_viewer`,
+`rows_match_nodes_home`. Type-checked (Node) and formatted (Rust) only; not compiled or run on kiln yet when this was written.
+
+`known_and_unknown_addresses_look_alike` failed once side by side with other programs (job 2998: sign-up 5.8 ms, the hash alone 19.0 ms): the
+four tries of the hash alone had all met a busy moment. Both are now measured in turns, and up to 40 times while the hash looks slower.
+
+2026-12-22: An unknown `/api/` path is no longer held against somebody signed in (src/infra/webApp.ts): the web app asks for a channel's guide, which
+a server with `RUST_LEAVE=content` does not have, and a newer app asks an older server for more. A stranger who probes is banned as before.
+Found by the review before the release. Test: `test/image-refused.test.ts`.

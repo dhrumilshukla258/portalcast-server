@@ -6,6 +6,7 @@
 
 import path from "path";
 import type { Server } from "@hapi/hapi";
+import { authCheck } from "@/auth/jwt";
 import { isSecureRequest } from "@/infra/clientIp";
 import { recordFromRequest } from "@/services/SecurityEvents";
 
@@ -35,8 +36,9 @@ export function registerWebApp(server: Server, publicRoot: string = path.join(pr
       // An unknown API path is a 404, not the webui's index.html: clients probe newer
       // endpoints (e.g. /api/v2/epg/window) and must be able to tell they are missing.
       if (param === "api" || param.startsWith("api/")) {
-        // An image link an app built from a provider's own value ("N/A") is not probing.
-        if (!param.startsWith("api/images")) recordFromRequest(request, "unknown_api_path");
+        // An image link an app built from a provider's own value ("N/A") is not probing, nor is an app of somebody signed in
+        // that asks for what this server does not have (yet, or not with these settings).
+        if (!param.startsWith("api/images") && !authCheck(request)) recordFromRequest(request, "unknown_api_path");
         return h.response({ error: "Not found" }).code(404);
       }
       const filePath = path.resolve(publicRoot, param);

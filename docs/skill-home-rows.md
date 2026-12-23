@@ -24,7 +24,7 @@ Rules: a row needs 6 titles (charts fewer); every title is in one row only; only
 
 ## Title facts
 
-Year, rating, votes, first seen, the provider's dates, TMDB ids and names (for charts listed by name) per Discover rank, in packed arrays. Read from `content_meta` in pages of 4,000 rows in rowid order (like `catalog/builder.ts`), yielding between pages: about 4 s for 132k rows, yielding between pages so the main thread is never blocked long. Built once per catalog change, and, when Node holds Discover's index (`discoverHold` = `always`), warmed after start-up (`primeHomeFacts`). Rust builds its own copy of the facts.
+Year, rating, votes, first seen, the provider's dates, TMDB ids and names (for charts listed by name) per Discover rank, in packed arrays. Read from `content_meta` in pages of 4,000 rows in rowid order (like `catalog/builder.ts`), yielding between pages: about 4 s for 132k rows, yielding between pages so the main thread is never blocked long. Built once per catalog change, and, when Node holds Discover's index (`discoverHold` = `always`), warmed after start-up (`primeHomeFacts`). Rust builds its own copy of the facts. The titles the online lists give by name (Netflix's Top 10) are looked up in the background, for that reads all of `content_meta`: when a list has a new name or a title changed, at most every 10 minutes. A name not looked up yet is left out. Such a Home is kept on the server until a look-up gives other titles; no app may keep it for a year.
 
 ## Provider dates and new episodes
 

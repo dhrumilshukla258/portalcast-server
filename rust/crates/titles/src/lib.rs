@@ -23,8 +23,8 @@ pub mod tmdb_meta;
 #[cfg(test)]
 use portalcast_base::schema;
 use portalcast_base::{
-    catalog_build_json, db, js_json, js_number, kind, left_to_node, local_time, log, provider_json,
-    rust_switch, sealed_cmd, search_fold, secret, settings, time, title_clean,
+    catalog_build_json, db, heavy_turn, js_json, js_number, kind, left_to_node, local_time, log,
+    provider_json, rust_switch, sealed_cmd, search_fold, secret, settings, time, title_clean,
 };
 #[cfg(test)]
 use portalcast_net::provider_door;

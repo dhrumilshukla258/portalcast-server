@@ -69,6 +69,7 @@ import { userManagementRoutes } from "./routes/account/userManagement";
 import { discoverRoutes, discoverDetailsRoute, personRoute, peopleSearchRoute, peopleBrowseRoute } from "./routes/discover";
 import { fillPeopleGenders } from "./content/peopleGender";
 import { buildPeopleIndex, markPeopleChanged } from "./content/peopleSearch";
+import { inHeavyTurn } from "./infra/heavyTurn";
 import { startCatalogSnapshot } from "./content/catalog/store";
 import { viewersReady } from "./content/viewers";
 import { markHomeStale, primeHomeFacts } from "./content/home";
@@ -156,7 +157,7 @@ const init = async () => {
   });
   if (titlesHere) registerJob({ name: "people-gender", label: "Fill in people's gender from TMDB (Cast tab)", everyMs: 10 * 60 * 1000, run: fillPeopleGenders });
   if (!onlineFromRust) registerJob({ name: "sports", label: "Fetch the sports schedule", everyMs: 60 * 60 * 1000, run: refreshSports });
-  if (titlesHere) registerJob({ name: "provider-dates", label: "Read the provider's dates (Just added, New episodes)", everyMs: 6 * 60 * 60 * 1000, run: fillProviderDates });
+  if (titlesHere) registerJob({ name: "provider-dates", label: "Read the provider's dates (Just added, New episodes)", everyMs: 6 * 60 * 60 * 1000, run: () => inHeavyTurn("the provider's dates", fillProviderDates) });
   // Each watched series at most once a day (content/episodeWatch.ts); a run every 6 h picks up
   // what a restart or a busy portal left.
   if (titlesHere) registerJob({ name: "new-episodes", label: "Check the series viewers follow for new episodes", everyMs: 6 * 60 * 60 * 1000, run: checkWatchedSeries });

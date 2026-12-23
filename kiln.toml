@@ -113,10 +113,22 @@ build = "cargo --version"
 test.host = ["node scripts/rust-check.mjs --all"]
 outputs = ["target/debug/portalcast"]
 
-# The shipped binary (fat LTO, 30 s and most of the disk writes): before a release, not on every check.
+# The shipped binary (fat LTO: about 10 min, 4 GB of memory and most of the disk writes): before a release, not on every
+# check, and only on a worker with that much memory.
 [platform.rust-release]
-needs = ["linux"]
+needs = ["linux", "bigmem"]
 toolchains = ["rust"]
 rustc_cache = true
 build = "cargo build --release --locked"
 outputs = ["target/release/portalcast", "target/release/portalcast.dwp"]
+
+# The program on Windows: whether the code only Windows compiles still does, and a program to compare its work with Node's
+# on a copy of a real database (docs/skill-catalog-snapshot.md). Not for every check, and not what is shipped.
+[platform.rust-windows]
+needs = ["windows"]
+toolchains = ["rust"]
+rustc_cache = true
+build = "cargo build --locked --profile measure"
+outputs = ["target/measure/portalcast.exe"]
+[platform.rust-windows.inputs]
+npm = []                          # none: only the Rust program is built

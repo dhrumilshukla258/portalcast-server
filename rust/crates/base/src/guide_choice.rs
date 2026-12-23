@@ -174,6 +174,15 @@ pub fn forget_due(c: &Connection, profile: Option<i64>, channel: &str) -> rusqli
     Ok(())
 }
 
+/// A profile that is deleted: what was due for it.
+pub fn forget_all_due(c: &Connection, profile: i64) -> rusqlite::Result<()> {
+    c.execute(
+        "DELETE FROM system_config WHERE substr(key, 1, length(?1)) = ?1",
+        [due_prefix(Some(profile))],
+    )?;
+    Ok(())
+}
+
 /// The channel shows the guide of `other`, or none (src/content/guideChoice.ts).
 pub fn choose_guide(
     c: &Connection,

@@ -11,8 +11,8 @@ pub mod provider_lists;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
 use portalcast_base::{
-    catalog_build_json, db, guide_choice, js_json, local_time, log, provider_ids, provider_json,
-    rust_switch, settings, time,
+    catalog_build_json, db, guide_choice, heavy_turn, js_json, local_time, log, provider_ids,
+    provider_json, rust_switch, settings, time,
 };
 use portalcast_net::{list_source, list_store, outcome, provider_door, security};
 use portalcast_provider::{
