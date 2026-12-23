@@ -5,21 +5,21 @@
 //! Node asks others by two clients that read these variables in their own ways, so each caller says which of the two its
 //! requests were (`By`). Mail goes by neither: its server is always connected to directly.
 //!
-//! - An https address: the proxy opens the connection (`CONNECT`), and the certificate is checked from end to end.
-//! - An http address: the proxy is given the whole address and asks for it itself.
+//! - The proxy opens the connection (`CONNECT`); for https the certificate is checked from end to end.
+//! - An http address that goes by name (below): the proxy is given the whole address and asks for it itself.
 //! - The proxy's own address may be http or https, with a user name and a password in it. Those go to the proxy only, and
 //!   never into a log or an error.
 //!
 //! **Where a request may lead, with a proxy between** (`Resolver::allowed_through`): the name is looked up and its addresses are
 //! checked here, as without a proxy.
 //!
-//! - https: the proxy is asked to connect to an address that was checked (`open_to`). The name is only in the certificate's
-//!   check and inside the encrypted connection, so it does not matter where it leads for the proxy.
-//! - http: the proxy is given the name, for not every one takes an address there. Its own name server counts then: what it says
-//!   other than ours is not noticed, and what the proxy may reach is for its own rules to say.
+//! - The proxy is asked to connect to an address that was checked (`open_to`), for https and for http. The name is only in
+//!   what is said inside that connection, so it does not matter where it leads for the proxy. One that opens no
+//!   connections for http has to be told so by the next point; the error says it.
 //! - A name that has no address here is refused, but for the provider's own host and its guide's, which the proxy is given
-//!   by name. `PORTALCAST_PROXY_RESOLVES=1`, for an install without a name server, leaves all such names to the
-//!   proxy, but for those that say themselves that they are at home or this machine (`near`).
+//!   by name. `PORTALCAST_PROXY_RESOLVES=1` leaves all such names to the proxy, but for those that say themselves that they
+//!   are at home or this machine (`near`), and gives it every http address by name, as Node does. Its name server counts
+//!   then: what it says other than ours is not noticed, and what the proxy may reach is for its own rules to say.
 //! - What this server's own settings name (`Reach::Trusted`, http_out.rs) is not looked up.
 
 use crate::upstream::{Failed, host_key};
@@ -131,6 +131,7 @@ impl Proxy {
         name: &str,
         addresses: &[IpAddr],
         port: u16,
+        is_https: bool,
     ) -> Result<(Box<dyn Wire>, Option<IpAddr>), Failed> {
         if addresses.is_empty() {
             return Ok((self.open(Some((name, port))).await?, None));
@@ -140,7 +141,8 @@ impl Proxy {
         addresses.sort_by_key(IpAddr::is_ipv6);
         let mut why = Failed::Lookup;
         for address in addresses.into_iter().take(TRIES) {
-            match self.open(Some((&address.to_string(), port))).await {
+            let address_text = address.to_string();
+            match self.open_for(Some((&address_text, port)), is_https).await {
                 Ok(wire) => return Ok((wire, Some(address))),
                 Err(failed) => why = failed,
             }
@@ -150,6 +152,14 @@ impl Proxy {
 
     /// A connection to the proxy. `target`: one that it has opened to there.
     pub async fn open(&self, target: Option<(&str, u16)>) -> Result<Box<dyn Wire>, Failed> {
+        self.open_for(target, true).await
+    }
+
+    async fn open_for(
+        &self,
+        target: Option<(&str, u16)>,
+        is_https: bool,
+    ) -> Result<Box<dyn Wire>, Failed> {
         let opened = async {
             let tcp = TcpStream::connect((self.host.as_str(), self.port)).await;
             let tcp =
@@ -162,7 +172,7 @@ impl Proxy {
                 Box::new(tcp)
             };
             if let Some((host, port)) = target {
-                self.connect(&mut wire, host, port).await?;
+                self.connect(&mut wire, host, port, is_https).await?;
             }
             Ok(wire)
         };
@@ -170,7 +180,13 @@ impl Proxy {
         opened.map_err(|_| Failed::Proxy("no answer in time".into()))?
     }
 
-    async fn connect(&self, wire: &mut Box<dyn Wire>, host: &str, port: u16) -> Result<(), Failed> {
+    async fn connect(
+        &self,
+        wire: &mut Box<dyn Wire>,
+        host: &str,
+        port: u16,
+        is_https: bool,
+    ) -> Result<(), Failed> {
         let broke =
             |e: std::io::Error| Failed::Proxy(format!("the connection broke: {}", e.kind()));
         let host = if host.contains(':') {
@@ -207,6 +223,10 @@ impl Proxy {
             Some(200..=299) if end == answer.len() => Ok(()),
             // Nobody has asked the other side anything yet: what came along is not from there.
             Some(200..=299) | None => Err(Failed::Proxy("its answer is not one of a proxy".into())),
+            // Not a site that is away (502 to 504), nor a missing sign-in.
+            Some(status @ (400..=406 | 408..=499 | 501)) if !is_https => {
+                Err(refused_for_http(status, port))
+            }
             Some(status) => Err(refused(status)),
         }
     }
@@ -239,6 +259,13 @@ pub fn refused(status: u16) -> Failed {
         407 => "it wants another user name and password than its address has (status 407)".into(),
         status => format!("it refused the connection (status {status})"),
     })
+}
+
+/// Some proxies open connections to port 443 only.
+fn refused_for_http(status: u16, port: u16) -> Failed {
+    Failed::Proxy(format!(
+        "it opens no connection to port {port} (status {status}). PORTALCAST_PROXY_RESOLVES=1 gives it http addresses by name instead"
+    ))
 }
 
 /// decodeURIComponent, but for what is no code, which stays as it is.

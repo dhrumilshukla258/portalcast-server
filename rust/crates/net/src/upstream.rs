@@ -401,6 +401,12 @@ impl Resolver {
         }
     }
 
+    /// Whether a proxy is given the name of an http address: there is no address to give it, or its own name server is to
+    /// decide (`PORTALCAST_PROXY_RESOLVES=1`).
+    pub fn goes_by_name(&self, addresses: &[IpAddr]) -> bool {
+        addresses.is_empty() || self.proxy_resolves
+    }
+
     /// Says so, once per change, when a provider's name stops leading to the internet.
     fn watch_provider(&self, host: &str, found: &[IpAddr]) {
         let mut seen = locked(&self.seen_public);
@@ -482,6 +488,8 @@ struct Connection {
     sender: SendRequest<Body>,
     /// The address that was checked. None: judged by its name alone, behind a proxy.
     peer: Option<IpAddr>,
+    /// The proxy that reads the requests itself; None: they go to the site, also through a proxy.
+    reader: Option<Arc<Proxy>>,
     /// Dropped with the connection, which closes it whatever hyper is doing.
     _task: Running,
 }
@@ -634,20 +642,19 @@ impl Upstream {
         let turn = self.turn(&key).await?;
         let first_byte = ask.first_byte.unwrap_or(self.limits.first_byte);
         let again = ask.body.is_none() && matches!(ask.method, Method::GET | Method::HEAD);
-        // The proxy reads what goes to an http address itself.
-        let reader = way.as_deref().filter(|_| !key.0);
-        let head = Head::of(&ask, reader)?;
-        let mut request = head.request(ask.body.unwrap_or_else(body::empty));
+        let head = Head::of(&ask, way.is_some() && !key.0)?;
+        let mut sent = ask.body.unwrap_or_else(body::empty);
         // One kept connection at most: when it is dead, those kept beside it probably are too.
         if let Some(kept) = self.take_idle(&key, reach, allowed.as_deref()) {
+            let request = head.request(sent, kept.reader.as_deref());
             match exchange(kept, request, first_byte).await {
                 Ok((response, connection)) => {
-                    let_through(&response, reader)?;
+                    let_through(&response, &connection)?;
                     return Ok(self.got(response, connection, key, turn));
                 }
-                Err(Lost::Unsent(back)) => request = *back,
+                Err(Lost::Unsent(back)) => sent = back.into_body(),
                 // It had been closed at the other end meanwhile.
-                Err(Lost::Closed) if again => request = head.request(body::empty()),
+                Err(Lost::Closed) if again => sent = body::empty(),
                 Err(Lost::Closed) => return Err(Failed::Closed),
                 Err(Lost::For(failed)) => return Err(failed),
             }
@@ -656,15 +663,13 @@ impl Upstream {
             Some(allowed) => allowed,
             None => self.allowed(url, reach, facts).await?,
         };
-        let connection = timeout(
-            self.limits.connect,
-            self.connect(&allowed, &key, way.as_deref()),
-        )
-        .await
-        .map_err(|_| Failed::Timeout("connecting"))??;
+        let connection = timeout(self.limits.connect, self.connect(&allowed, &key, way))
+            .await
+            .map_err(|_| Failed::Timeout("connecting"))??;
+        let request = head.request(sent, connection.reader.as_deref());
         match exchange(connection, request, first_byte).await {
             Ok((response, connection)) => {
-                let_through(&response, reader)?;
+                let_through(&response, &connection)?;
                 Ok(self.got(response, connection, key, turn))
             }
             Err(Lost::For(failed)) => Err(failed),
@@ -799,7 +804,7 @@ impl Upstream {
         &self,
         addresses: &[IpAddr],
         key: &Key,
-        way: Option<&Proxy>,
+        way: Option<Arc<Proxy>>,
     ) -> Result<Connection, Failed> {
         let (https, host, port) = key;
         #[cfg(any(test, feature = "testing"))]
@@ -811,25 +816,35 @@ impl Upstream {
             }
             let tcp = TcpStream::connect(("127.0.0.1", detour.port)).await;
             let tcp = tcp.map_err(|e| Failed::Connect(e.kind().to_string()))?;
-            return self.start(tcp, Some(peer)).await;
+            return self.start(tcp, Some(peer), None).await;
         }
         if let Some(proxy) = way {
-            if !https {
+            if !https && self.resolver.goes_by_name(addresses) {
                 let peer = addresses.first().copied();
-                return self.start(proxy.open(None).await?, peer).await;
+                let wire = proxy.open(None).await?;
+                return self.start(wire, peer, Some(proxy)).await;
             }
-            let (wire, peer) = proxy.open_to(host, addresses, *port).await?;
-            return self.start(secured(host, wire).await?, peer).await;
+            let (wire, peer) = proxy.open_to(host, addresses, *port, *https).await?;
+            if !https {
+                return self.start(wire, peer, None).await;
+            }
+            return self.start(secured(host, wire).await?, peer, None).await;
         }
         let (tcp, peer) = first_to_answer(addresses, *port).await?;
         let _ = tcp.set_nodelay(true);
         if !https {
-            return self.start(tcp, Some(peer)).await;
+            return self.start(tcp, Some(peer), None).await;
         }
-        self.start(secured(host, tcp).await?, Some(peer)).await
+        self.start(secured(host, tcp).await?, Some(peer), None)
+            .await
     }
 
-    async fn start<T>(&self, stream: T, peer: Option<IpAddr>) -> Result<Connection, Failed>
+    async fn start<T>(
+        &self,
+        stream: T,
+        peer: Option<IpAddr>,
+        reader: Option<Arc<Proxy>>,
+    ) -> Result<Connection, Failed>
     where
         T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
@@ -846,6 +861,7 @@ impl Upstream {
         Ok(Connection {
             sender,
             peer,
+            reader,
             _task: Running(task.abort_handle()),
         })
     }
@@ -864,9 +880,13 @@ where
     secured.map_err(|e| handshake_failed(&e))
 }
 
-/// Err: the answer is not the site's but its proxy's, which wants a sign-in. `reader`: the proxy that read the request.
-fn let_through(response: &hyper::Response<Incoming>, reader: Option<&Proxy>) -> Result<(), Failed> {
-    if reader.is_some() && response.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+/// Err: the answer is not the site's but its proxy's, which read the request and wants a sign-in.
+fn let_through(
+    response: &hyper::Response<Incoming>,
+    connection: &Connection,
+) -> Result<(), Failed> {
+    if connection.reader.is_some() && response.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED
+    {
         return Err(crate::outbound_way::refused(407));
     }
     Ok(())
@@ -906,12 +926,14 @@ struct Turn {
 struct Head {
     method: Method,
     target: Uri,
+    /// The whole address, for a proxy that reads the request.
+    whole: Option<Uri>,
     headers: HeaderMap,
 }
 
 impl Head {
-    /// `reader`: the proxy that reads the request; it is told the whole address, and who asks.
-    fn of(ask: &Ask<'_>, reader: Option<&Proxy>) -> Result<Head, Failed> {
+    /// `may_be_read`: by a proxy, which has to be told the whole address.
+    fn of(ask: &Ask<'_>, may_be_read: bool) -> Result<Head, Failed> {
         let url = ask.url;
         let path = match url.query() {
             Some(query) => format!("{}?{query}", url.path()),
@@ -922,13 +944,13 @@ impl Head {
             (Some(host), None) => host.to_string(),
             (None, _) => return Err(Failed::Address("host")),
         };
-        let target = match reader {
+        let whole: Option<Uri> = if may_be_read {
             // The name as it was judged.
-            Some(_) => {
-                let (_, name, port) = place_of(url)?;
-                format!("{}{path}", crate::outbound_way::origin(&name, port))
-            }
-            None => path,
+            let (_, name, port) = place_of(url)?;
+            let whole = format!("{}{path}", crate::outbound_way::origin(&name, port));
+            Some(whole.parse().map_err(|_| Failed::Address("path"))?)
+        } else {
+            None
         };
         let host = HeaderValue::from_str(&host).map_err(|_| Failed::Address("host"))?;
         let mut headers = HeaderMap::with_capacity(ask.headers.len() + 1);
@@ -950,21 +972,27 @@ impl Head {
                 headers.append(name.clone(), value.clone());
             }
         }
-        if let Some(account) = reader.and_then(Proxy::authorization) {
-            headers.insert(header::PROXY_AUTHORIZATION, account.clone());
-        }
         Ok(Head {
             method: ask.method.clone(),
-            target: target.parse().map_err(|_| Failed::Address("path"))?,
+            whole,
+            target: path.parse().map_err(|_| Failed::Address("path"))?,
             headers,
         })
     }
 
-    fn request(&self, body: Body) -> Request<Body> {
+    /// `reader`: the proxy that reads the request; it is told the whole address, and who asks.
+    fn request(&self, body: Body, reader: Option<&Proxy>) -> Request<Body> {
         let mut request = Request::new(body);
         *request.method_mut() = self.method.clone();
         *request.uri_mut() = self.target.clone();
         *request.headers_mut() = self.headers.clone();
+        if let (Some(proxy), Some(whole)) = (reader, &self.whole) {
+            *request.uri_mut() = whole.clone();
+            if let Some(account) = proxy.authorization() {
+                let headers = request.headers_mut();
+                headers.insert(header::PROXY_AUTHORIZATION, account.clone());
+            }
+        }
         request
     }
 }

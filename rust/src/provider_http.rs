@@ -319,12 +319,15 @@ impl Client {
             return start(tcp, place, Some(allowed[0]), None).await;
         }
         if let Some(proxy) = way {
-            if !https {
+            if !https && self.resolver.goes_by_name(allowed) {
                 let peer = allowed.first().copied();
                 let wire = proxy.open(None).await?;
                 return start(wire, place, peer, Some(proxy)).await;
             }
-            let (wire, peer) = proxy.open_to(host, allowed, *port).await?;
+            let (wire, peer) = proxy.open_to(host, allowed, *port, *https).await?;
+            if !https {
+                return start(wire, place, peer, None).await;
+            }
             return start(encrypted(host, wire).await?, place, peer, None).await;
         }
         let mut why = Failed::Lookup;

@@ -1085,3 +1085,8 @@ Tests in `outbound_way_tests.rs`, `tls_listener_tests.rs`, `rust/tests/front/htt
 2679, one changed line in `accounts`): 92 s, of them 14 s for that pass, 22 s lints with tests, 39 s building the tests, 21 of
 1,123 tests run; without the split and on a worker that did not know it (2667) the same change took 157 s. The selection
 found the same 7 failures as a full run on a fault made on purpose (2537 against 2568).
+
+2026-12-22: Through the outbound proxy http addresses go by `CONNECT` to the checked address as well, no longer by name; a name that leads elsewhere for
+the proxy does not get there. A proxy that opens no connection to such a port gives an error that names `PORTALCAST_PROXY_RESOLVES=1`, with
+which http goes by name, as in Node. The server's own fixed addresses and Jellyfin go by name as before. Not compiled or run yet when
+this was written.

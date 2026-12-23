@@ -235,31 +235,67 @@ async fn asked(
     Ok(String::from_utf8_lossy(&body.to_bytes()).into_owned())
 }
 
+const OPENED: &str = "HTTP/1.1 200 Connection established\r\n\r\n";
 const RELAY: Reach = Reach::Relay {
     home_network: false,
 };
 
 #[tokio::test]
-async fn an_http_address_is_asked_of_the_proxy() {
-    let (port, heard) = stand_in("").await;
+async fn an_http_address_goes_to_the_address_that_was_checked() {
+    let (port, heard) = stand_in(OPENED).await;
     let client = client(port);
     let facts = Facts::default();
+    let address = "http://far.invalid:8080/a?b=1#c";
     for _ in 0..2 {
-        let got = asked(
-            &client,
-            "http://far.invalid:8080/a?b=1#c",
-            Reach::Public,
-            &facts,
-        );
-        assert_eq!(got.await.as_deref(), Ok("far"));
+        let got = asked(&client, address, Reach::Public, &facts).await;
+        assert_eq!(got.as_deref(), Ok("far"));
+    }
+    // One connection for both, in which nothing is for the proxy any more.
+    let get = "GET /a?b=1 HTTP/1.1".to_string();
+    let connect = format!("CONNECT 203.0.113.10:8080 HTTP/1.1 | {ACCOUNT}");
+    assert_eq!(*heard.lock().unwrap(), [connect, get.clone(), get]);
+}
+
+/// `PORTALCAST_PROXY_RESOLVES=1`: as Node does it.
+#[tokio::test]
+async fn an_http_address_can_be_asked_of_the_proxy() {
+    let (port, heard) = stand_in("").await;
+    let client = client_that(port, true);
+    let facts = Facts::default();
+    let address = "http://far.invalid:8080/a?b=1#c";
+    for _ in 0..2 {
+        let got = asked(&client, address, Reach::Public, &facts).await;
+        assert_eq!(got.as_deref(), Ok("far"));
     }
     let wanted = format!("GET http://far.invalid:8080/a?b=1 HTTP/1.1 | {ACCOUNT}");
     assert_eq!(*heard.lock().unwrap(), [wanted.clone(), wanted]);
 }
 
 #[tokio::test]
+async fn a_proxy_for_port_443_only_is_told_apart() {
+    for (answer, is_named) in [
+        ("HTTP/1.1 403 Forbidden\r\n\r\n", true),
+        ("HTTP/1.1 405 Method Not Allowed\r\n\r\n", true),
+        ("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n", false),
+        ("HTTP/1.1 502 Bad Gateway\r\n\r\n", false),
+    ] {
+        let (port, heard) = stand_in(answer).await;
+        let facts = Facts::default();
+        let got = asked(&client(port), "http://far.invalid/", Reach::Public, &facts).await;
+        let why = got.unwrap_err().to_string();
+        assert_eq!(
+            why.contains("PORTALCAST_PROXY_RESOLVES=1"),
+            is_named,
+            "{why}"
+        );
+        // Never by name after all.
+        assert_eq!(heard.lock().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn where_a_request_may_lead_is_checked_with_a_proxy_too() {
-    let (port, heard) = stand_in("").await;
+    let (port, heard) = stand_in(OPENED).await;
     let client = client(port);
     let provider = Place {
         host: "provider.invalid".into(),
@@ -301,7 +337,13 @@ async fn where_a_request_may_lead_is_checked_with_a_proxy_too() {
         let got = asked(&client, address, reach, facts).await;
         assert_eq!(got, wanted, "{address} {reach:?}");
     }
-    assert_eq!(heard.lock().unwrap().len(), 2);
+    let wanted = [
+        format!("CONNECT 192.168.1.5:80 HTTP/1.1 | {ACCOUNT}"),
+        "GET / HTTP/1.1".to_string(),
+        // Without an address: by name.
+        format!("GET http://gone.invalid/ HTTP/1.1 | {ACCOUNT}"),
+    ];
+    assert_eq!(*heard.lock().unwrap(), wanted);
 }
 
 /// `PORTALCAST_PROXY_RESOLVES=1`: names without an address here are the proxy's to look up, but for those that say
@@ -434,7 +476,7 @@ async fn a_proxy_that_refuses_says_so() {
 /// Once open, the connection is the other side's: what is written comes there, and back.
 #[tokio::test]
 async fn an_opened_connection_leads_through() {
-    let (port, heard) = stand_in("HTTP/1.1 200 Connection established\r\n\r\n").await;
+    let (port, heard) = stand_in(OPENED).await;
     let proxy = through(port).to(By::Axios, true, "[2001:db8::1]", 8443);
     let opened = proxy.unwrap().open(Some(("2001:db8::1", 8443))).await;
     let mut wire = opened.expect("a connection");
