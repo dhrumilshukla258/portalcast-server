@@ -1157,3 +1157,13 @@ shown, in genre order, whose list has the title. For a title in two categories t
 label of a play link of an app that sends none. Measured on a database copy of 2026-12-04 (100,158 films in 52 lists, 31,744 shows in 50): no title
 is in two. A look through the earlier categories first was written and dropped: up to 0.44 s for each play link on a PC, for both
 answers being right, and Rust takes the row's category anyway.
+
+## The catalog file of a full database, built by both (2026-12-22)
+
+On a copy of a real database (2026-12-04, 619 MB; 132,268 copies of titles, 1,202,873 credits) `portalcast catalog-build` and Node's build in its
+own process wrote the same file with the same `builtAt`: 216,962,072 bytes, the same SHA-256. Rust took 19.9 and 16.7 s with a peak
+of 88 MB, Node 26.0 s, on a Windows PC with the program of kiln job 2969 (`rust-windows`, profile `measure`). Until now only small databases had
+been compared. The same job is the first proof that the code only Windows compiles does compile; it was not run beyond this build.
+
+The Rust test programs now run side by side (three at once, `base` before them alone). On a worker with almost no computing time left
+(job 2948) all 1,182 tests passed that way; that run says nothing about the time saved.
