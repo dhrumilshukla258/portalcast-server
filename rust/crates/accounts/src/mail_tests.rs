@@ -735,6 +735,30 @@ pub(crate) fn words(letter: &Letter) -> String {
 }
 
 #[tokio::test]
+async fn a_notice_goes_to_each_admin_once() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(include_str!("../../../schema/schema.sql"))
+        .unwrap();
+    let read = || Settings::load(&conn, None).unwrap();
+    for (key, value) in [
+        ("adminEmail", json!({ "v": "a@x.org; Boss <b@x.org>" })),
+        ("adminEmails", json!({ "v": ["B@x.org", "c@x.org"] })),
+    ] {
+        conn.execute(
+            "INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES (?1, ?2, '', '')",
+            [format!("setting:{key}"), value.to_string()],
+        )
+        .unwrap();
+    }
+    let letters = notices(&read(), "The subject", "The text");
+    let to: Vec<&str> = letters.iter().map(|letter| letter.to.as_str()).collect();
+    assert_eq!(to, ["a@x.org", "b@x.org", "c@x.org"]);
+    assert_eq!(letters[0].subject, "The subject");
+    // Without a mail server nothing is sent, which is no failure.
+    assert_eq!(tell_owner(&read(), "s", "t").await, Ok(false));
+}
+
+#[tokio::test]
 async fn the_control_call() {
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch(include_str!("../../../schema/schema.sql"))

@@ -105,4 +105,19 @@ test("the route says it, and what the front door emptied is empty here", async (
   assert.equal(told.statusCode, 200);
   assert.equal(setting("jellyfinUrl"), "http://three.invalid");
   assert.equal(setting("jellyfinApiKey"), "");
+
+  // Both new: whoever looks while they are read gets both old ones or both new ones.
+  const { encryptSecret } = await import("../src/auth/crypto");
+  const { onSettingChange } = await settings();
+  const next = made(), pairs = new Set<string>();
+  const look = () => pairs.add(`${setting("jellyfinUrl")} ${setting("jellyfinApiKey")}`);
+  onSettingChange(look);
+  await SystemConfig.upsert({ key: "setting:jellyfinUrl", value: { v: "http://four.invalid" } });
+  await SystemConfig.upsert({ key: "setting:jellyfinApiKey", value: { enc: encryptSecret(JSON.stringify(next)) } });
+  let isDone = false;
+  const looking = (async () => { while (!isDone) { look(); await new Promise((r) => setImmediate(r)); } })();
+  await server.inject({ method: "POST", url: "/__front/setting-saved", headers: { "x-portalcast-call": TOKEN }, payload: { key: "jellyfinUrl" } });
+  isDone = true;
+  await looking;
+  assert.deepEqual([...pairs], ["http://three.invalid ", `http://four.invalid ${next}`]);
 });

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs inside the published image (docker.yml, smoke): the image's own ffprobe and ffmpeg read a small
 # film in every usual container the way rust/crates/media/src/media_probe.rs lets them, over HTTP and with its list of
-# formats ($1), and refuse a playlist. The tests only have stand-ins for these programs.
+# formats ($1), and refuse a playlist; its ffmpeg scales a small picture as picture_sizes.rs has it do. The tests only have stand-ins for these programs.
 set -eu
 FORMATS=$1
 D=$(mktemp -d); cd "$D"
@@ -52,3 +52,18 @@ for f in a.mkv b.mkv a.mp4 a.mov a.webm; do
 done
 if probe list.m3u8 > out.json 2>/dev/null && grep -q codec_type out.json; then echo "a playlist was opened"; exit 1; fi
 echo "a playlist is refused"
+
+# My Library's pictures, with the words of rust/crates/media/src/picture_sizes.rs (a test there compares them).
+scale() { ffmpeg -nostdin -v error -protocol_whitelist pipe -f "$1" -format_whitelist "$1" -i pipe:0 -vf "scale='min(342,iw)':-2" -q:v 4 -frames:v 1 -f image2pipe -c:v mjpeg pipe:1; }
+picture() { # <file> <size> <its format> <the width it must have then>
+  ffmpeg -nostdin -v error -y -f lavfi -i "testsrc=d=1:s=$2:r=1" -frames:v 1 "$1"
+  scale "$3" < "$1" > scaled.jpg || { echo "$1: not scaled"; exit 1; }
+  got=$(ffprobe -v error -show_entries stream=codec_name,width -of csv=p=0 scaled.jpg)
+  [ "$got" = "mjpeg,$4" ] || { echo "$1: scaled to $got"; exit 1; }
+  echo "$1: scaled"
+}
+picture p.jpg 600x900 jpeg_pipe 342
+picture p.png 600x900 png_pipe 342
+picture p.webp 600x900 webp_pipe 342
+picture small.jpg 100x150 jpeg_pipe 100
+nice -n 19 true || { echo "no nice for the pictures made ahead"; exit 1; }

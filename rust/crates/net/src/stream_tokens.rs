@@ -21,12 +21,18 @@
 //! - An older Node never puts anything: `header_for_node` then adds nothing. With an older front
 //!   door, RUST_LEAVE=tokens, or no front door, Node keeps all tokens as before.
 //!
+//! - A viewer an admin switches off, deletes or gives a new password loses their links and what is open on them
+//!   (`end_viewer`, `hold`), in both processes; an ordinary sign-out ends none. A link names its viewer by email, or by
+//!   number without one (outcome.rs `viewer_labels`).
+//!
 //! The half that answers a request records its security events (`stream_events::refusal` for routes
 //! answered here), so each is counted once. Addresses and tokens are never logged: no type here
 //! prints them (no Debug), and refusals name ids to Node only.
 
-use hyper::Method;
+use crate::body::Body;
+use crate::open_streams::OpenStreams;
 use hyper::header::HeaderValue;
+use hyper::{Method, Response};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -39,8 +45,8 @@ const PART_TTL_MS: u64 = 30 * 60 * 1000;
 /// How often `sweep` is to be called.
 pub const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// Tokens that ended by age, remembered so that a player coming back with one is not taken for
-/// someone guessing links.
-const ENDED_MAX: usize = 20_000;
+/// someone guessing links. A viewer's whole channel list can end at once (`end_viewer`), on several networks.
+const ENDED_MAX: usize = 100_000;
 /// The largest body of `POST /tokens/put`; Node sends about 1 MB at a time.
 pub const MAX_PUT: usize = 4 * 1024 * 1024;
 /// Node reads at most 16 KB of headers and request target together. Past this a request goes on without the entry, and Node
@@ -325,6 +331,8 @@ impl Held {
 #[derive(Default)]
 pub struct StreamTokens {
     held: Mutex<Held>,
+    /// What is being sent for them.
+    open: OpenStreams,
     /// Node has handed tokens over since the start: it reads what the front door passes on.
     node_takes_part: AtomicBool,
     /// There is no Node: a link that is not known here is known nowhere.
@@ -485,6 +493,57 @@ impl StreamTokens {
             }
         }
         (Found::Entry(entry), first)
+    }
+
+    /// Whether this link is still one.
+    pub fn is_held(&self, token: &Token) -> bool {
+        self.held().tokens.contains_key(token)
+    }
+
+    /// Ends the links these viewers (`outcome.rs viewer_labels`) got until `at`, and what is open on them. How many of
+    /// each.
+    pub fn end_viewer(&self, viewers: &[String], at: u64) -> (usize, usize) {
+        let links = {
+            let mut held = self.held();
+            let theirs: Vec<Token> = held
+                .tokens
+                .iter()
+                .filter(|(_, slot)| slot.entry.created_at <= at)
+                .filter(|(_, slot)| viewers.iter().any(|v| **v == *slot.entry.user))
+                .map(|(token, _)| *token)
+                .collect();
+            for token in &theirs {
+                held.end(*token);
+            }
+            theirs.len()
+        };
+        // After the links: `hold` looks the other way round, so nothing slips between.
+        (links, self.open.end(viewers, at))
+    }
+
+    /// An answer to a request with this link, so that it ends with its viewer's links; at once when they ended while it
+    /// was made.
+    pub fn hold(&self, token: &Token, response: Response<Body>) -> Response<Body> {
+        if !response.status().is_success() {
+            return response;
+        }
+        let (whose, is_ended) = {
+            let held = self.held();
+            let slot = held.tokens.get(token);
+            let whose = slot.map(|s| (s.entry.user.clone(), s.entry.created_at));
+            (whose, held.ended.contains(token))
+        };
+        // Not known here: Node's own.
+        if whose.is_none() && !is_ended {
+            return response;
+        }
+        let (viewer, made_at) = whose.unwrap_or_else(|| (Arc::from(""), 0));
+        let (parts, body) = response.into_parts();
+        let (body, cutter) = self.open.follow(viewer, made_at, body);
+        if !self.is_held(token) {
+            cutter.cut();
+        }
+        Response::from_parts(parts, body)
     }
 
     /// Ends what is over and forgets what nothing uses; every SWEEP_EVERY.
@@ -1137,6 +1196,99 @@ mod tests {
             .iter()
             .filter(|id| matches!(tokens.resolve(id, "", 1), Found::Unknown));
         assert_eq!(forgotten.count(), 1);
+    }
+
+    fn link(tokens: &StreamTokens, viewer: &str, at: u64) -> Token {
+        let meta = Arc::new(Meta::default());
+        tokens.mint(
+            "http://a.invalid/1",
+            viewer,
+            None,
+            &meta,
+            Own::default(),
+            at,
+        )
+    }
+
+    /// Ten bytes and then nothing, for ever: a film whose app has paused. The other end is closed with it.
+    fn endless() -> (Response<Body>, tokio::sync::oneshot::Receiver<()>) {
+        struct Endless(bool, Option<tokio::sync::oneshot::Sender<()>>);
+        impl hyper::body::Body for Endless {
+            type Data = bytes::Bytes;
+            type Error = crate::body::BoxError;
+            fn poll_frame(
+                mut self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Option<Result<hyper::body::Frame<bytes::Bytes>, Self::Error>>>
+            {
+                if std::mem::replace(&mut self.0, true) {
+                    return std::task::Poll::Pending;
+                }
+                let ten = bytes::Bytes::from_static(b"0123456789");
+                std::task::Poll::Ready(Some(Ok(hyper::body::Frame::data(ten))))
+            }
+        }
+        impl Drop for Endless {
+            fn drop(&mut self) {
+                let _ = self.1.take().map(|gone| gone.send(()));
+            }
+        }
+        let (gone, is_gone) = tokio::sync::oneshot::channel();
+        let body = http_body_util::BodyExt::boxed_unsync(Endless(false, Some(gone)));
+        (Response::new(body), is_gone)
+    }
+
+    /// Only this viewer's, only what they got until then; what is open breaks off, also when nobody reads it.
+    #[tokio::test]
+    async fn a_viewers_links_end_with_what_is_open_on_them() {
+        use http_body_util::BodyExt;
+        let tokens = StreamTokens::default();
+        let (theirs, others) = (link(&tokens, "a@b", 5), link(&tokens, "c@d", 5));
+        let numbered = link(&tokens, "user:7", 5);
+        let (film, mut is_gone) = endless();
+        let mut film = tokens.hold(&theirs, film).into_body();
+        let (paused, mut paused_is_gone) = endless();
+        let paused = tokens.hold(&numbered, paused);
+        let (other, mut other_is_gone) = endless();
+        let mut other = tokens.hold(&others, other).into_body();
+        assert!(film.frame().await.unwrap().is_ok());
+        assert!(other.frame().await.unwrap().is_ok());
+        let later = link(&tokens, "a@b", 20);
+
+        let waiting = tokio::spawn(async move {
+            let broken = film.frame().await.unwrap().is_err();
+            (broken, film.frame().await.is_none())
+        });
+        tokio::task::yield_now().await;
+        let whose = ["a@b".to_string(), "user:7".to_string()];
+        assert_eq!(tokens.end_viewer(&whose, 10), (2, 2));
+        assert_eq!(waiting.await.unwrap(), (true, true));
+        assert!(is_gone.try_recv().is_ok() && paused_is_gone.try_recv().is_ok());
+        assert!(other_is_gone.try_recv().is_err());
+        // Nobody is guessing links with an ended one.
+        assert!(matches!(tokens.resolve(&theirs, "", 11), Found::Ended));
+        assert!(matches!(tokens.resolve(&others, "", 11), Found::Entry(_)));
+        assert!(matches!(tokens.resolve(&later, "", 21), Found::Entry(_)));
+        // What is over takes its own line out.
+        drop((other, paused));
+        assert_eq!(tokens.open.count(), 0);
+    }
+
+    /// The provider answered only after the links had ended; a refusal goes out as it is.
+    #[tokio::test]
+    async fn an_answer_that_comes_too_late_is_ended() {
+        use http_body_util::BodyExt;
+        let tokens = StreamTokens::default();
+        let theirs = link(&tokens, "a@b", 5);
+        tokens.end_viewer(&["a@b".to_string()], 10);
+        let (film, mut is_gone) = endless();
+        let mut film = tokens.hold(&theirs, film).into_body();
+        assert!(is_gone.try_recv().is_ok());
+        assert!(film.frame().await.unwrap().is_err());
+        let (mut refused, _is_gone) = endless();
+        *refused.status_mut() = hyper::StatusCode::UNAUTHORIZED;
+        let mut refused = tokens.hold(&theirs, refused).into_body();
+        assert!(refused.frame().await.unwrap().is_ok());
     }
 
     #[test]

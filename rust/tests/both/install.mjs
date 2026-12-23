@@ -17,6 +17,7 @@ const ROOT = path.resolve(import.meta.dirname, "../../..");
 const BINARY = process.env.PORTALCAST_BINARY ?? path.join(process.env.CARGO_TARGET_DIR ?? path.join(ROOT, "target"), "debug/portalcast");
 const NODE_ENTRY = path.join(ROOT, "dist/server.js");
 const PAGE = 3;
+const OF_LISTS = /get_ordered_list|get_all_program_for_ch|get_categories|get_genres|get_all_channels/;
 /** When the one programme begins: the same in every run. */
 const BEGINS = Math.floor(Date.now() / 3600_000) * 3600;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -51,9 +52,13 @@ export async function listen(answer) {
 export const film = (id, name = `Film ${id}`) => ({ id: String(id), name, cmd: `/media/${id}.mpg`, screenshot_uri: `/art/${id}.jpg`, year: "2020", added: "2026-01-01 00:00:00", is_series: 0 });
 export const show = (id, name = `Show ${id}`) => ({ ...film(id, name), is_series: 1 });
 
-/** `shelves`: category id -> its titles, newest first. `slow`: ms before each page of a list. */
+/**
+ * `shelves`: category id -> its titles, newest first. `slow`: ms before each page of a list. `instead(q, js)`: another
+ * answer to a question about lists or the guide than `js`: `{js}` or `{status, headers, body}`. `most`: how many of
+ * those questions were ever under way at once.
+ */
 export async function portal(name, shelves) {
-  const me = { name, shelves, slow: 0, slowGuide: 0, channels: [71, 72], news: "Morning", asked: [], token: null };
+  const me = { name, shelves, slow: 0, slowGuide: 0, channels: [71, 72], news: "Morning", asked: [], token: null, instead: null, busy: 0, most: 0 };
   const page = (all, p) => ({ total_items: all.length, max_page_items: PAGE, data: all.slice((p - 1) * PAGE, p * PAGE) });
   /** A show has one season of two episodes. */
   const parts = (id, season) => (season
@@ -89,12 +94,17 @@ export async function portal(name, shelves) {
     me.asked.push(JSON.stringify(Object.entries(what).sort(([a], [b]) => (a < b ? -1 : 1))));
     // What the answer is by the time it was asked for.
     const js = answers[q.action]?.(q) ?? null;
+    const isOfLists = OF_LISTS.test(q.action);
+    const other = isOfLists ? me.instead?.(q, js) : null;
+    if (isOfLists) me.most = Math.max(me.most, ++me.busy);
     if (me.slow && q.action === "get_ordered_list") await sleep(me.slow);
     if (me.slowGuide && q.action === "get_all_program_for_ch") await sleep(me.slowGuide);
-    send(js);
+    if (isOfLists) me.busy--;
+    if (other && !("js" in other)) return res.writeHead(other.status ?? 200, other.headers ?? {}).end(other.body ?? "");
+    send(other ? other.js : js);
   });
   me.config = { providerType: "stalker", hostname: "127.0.0.1", port: me.port, https: false, contextPath: "stalker_portal", mac: `00:1A:79:00:00:0${name === "one" ? 1 : 2}`, stbType: "MAG254", groups: [], tokens: [], playCensored: true };
-  me.lists = () => me.asked.filter((ask) => /get_ordered_list|get_all_program_for_ch|get_categories|get_genres|get_all_channels/.test(ask));
+  me.lists = () => me.asked.filter((ask) => OF_LISTS.test(ask));
   return me;
 }
 

@@ -191,7 +191,8 @@ export function frontDoorCall(method: "GET" | "POST", path: string, body?: unkno
           if ((res.statusCode ?? 500) >= 300) {
             let reason = "";
             try { reason = JSON.parse(text)?.error ?? ""; } catch { /* no body */ }
-            return reject(new Error(reason || `front door ${method} ${path}: ${res.statusCode}`));
+            // `status`: it did answer.
+            return reject(Object.assign(new Error(reason || `front door ${method} ${path}: ${res.statusCode}`), { status: res.statusCode }));
           }
           try { resolve(text ? JSON.parse(text) : null); } catch (e) { reject(e); }
         });

@@ -29,6 +29,7 @@ import { SignInBrake, type SignInFailure } from "@/providers/signInBrake";
 import { monotonicMs } from "@/infra/monotonic";
 import { reasonOf } from "@/infra/logSafe";
 import { assertAskedHere } from "@/providers/askedHere";
+import { noteProvider } from "@/services/ownerNotices";
 
 // p-limit is ESM-only (v4+); ts-node-dev runs this file as CommonJS, so a
 // static import throws ERR_REQUIRE_ESM at dev-server startup. Load it lazily
@@ -183,7 +184,7 @@ export class StalkerAPI implements IProvider {
   private profileRefreshPromise: Promise<string | null> | null = null;
   private inFlight = new Map<string, Promise<any>>();
 
-  private signInBrake = new SignInBrake();
+  private signInBrake = new SignInBrake(undefined, noteProvider);
   /** Counts the sign-ins, to tell a refused session from a newer one (portals give the same token twice). */
   private session = 0;
   /** When the portal last said that the session is good; before all time: not known (a token from before a
@@ -921,6 +922,7 @@ export class StalkerAPI implements IProvider {
       }
 
       logger.info(`Expires on : ${profile.js.expire_billing_date}`);
+      if (profile.js.expire_billing_date !== undefined) noteProvider({ ends: profile.js.expire_billing_date });
 
       if (profile.js.status === 2 && secondAuth == 0) {
         await this.__refreshToken(currentToken, signal, 1);

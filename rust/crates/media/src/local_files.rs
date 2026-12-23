@@ -27,8 +27,8 @@
 //! with its new size at once. One cut short while it is sent breaks the answer off, so that no app
 //! takes it for whole.
 //!
-//! What needs ffmpeg (/api/local/hls/*, ass and ssa subtitles, a picture not scaled yet) is answered by
-//! local_hls.rs and picture_sizes.rs once `use_tools` was called; before that it is left to Node.
+//! What needs ffmpeg (/api/local/hls/*, ass and ssa subtitles) is answered by local_hls.rs once `use_tools`
+//! was called; before that it is left to Node. Pictures are scaled here in any case (picture_sizes.rs).
 //! Left to Node: an empty file, tokens not known here, stored values and requests of a form this does not read.
 
 use crate::access_log::{AccessLog, logged_query};
@@ -40,6 +40,8 @@ use crate::jellyfin_relay::{
     plays_sound, session_of,
 };
 use crate::local_hls::{self, Tools};
+use crate::local_images::Pictures;
+use crate::media_probe::Programs;
 use crate::secret::Secret;
 use crate::settings::{Settings, js_trim};
 use crate::stream_events::{StreamEvents, refusal};
@@ -237,6 +239,7 @@ pub struct Library {
     logins: Mutex<HashMap<i64, Login>>,
     /// ffmpeg's routes; none: they are Node's.
     tools: OnceLock<Arc<Tools>>,
+    pub(crate) pictures: Pictures,
 }
 
 /// One row's cells; None when there is none.
@@ -365,6 +368,21 @@ impl Place {
         })
     }
 
+    /// Whether a file that could not be opened says nothing of itself: its library's folder is not there or has
+    /// nothing in it, as when a disk is not mounted, or the disk answers with an error. On a blocking thread.
+    fn is_away(&self) -> bool {
+        let first = std::fs::read_dir(&self.folder).map(|mut names| names.next());
+        if !matches!(first, Ok(Some(Ok(_)))) {
+            return true;
+        }
+        let looked = std::fs::metadata(&self.path);
+        let opened = looked.and_then(|about| match about.is_file() {
+            true => File::open(&self.path).map(drop),
+            false => Ok(()),
+        });
+        opened.is_err_and(|e| !is_answer(e.kind()))
+    }
+
     /// Rules 3 and 4, on a blocking thread. `between`: what happens after the path was checked (tests).
     fn open(&self, between: impl FnOnce()) -> Opened {
         let real = |path: &Path| std::fs::canonicalize(path).ok();
@@ -392,6 +410,15 @@ impl Place {
             Opened::Refused
         }
     }
+}
+
+/// Whether an error is about the file, and not about its disk.
+fn is_answer(error: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind::{InvalidFilename, NotADirectory, NotFound, PermissionDenied};
+    matches!(
+        error,
+        NotFound | NotADirectory | PermissionDenied | InvalidFilename
+    )
 }
 
 enum Opened {
@@ -653,6 +680,20 @@ enum Looked {
     Refused,
 }
 
+/// A file read whole.
+pub enum Whole {
+    Bytes(Vec<u8>),
+    /// Not there, empty, longer than it may be, or not to be read.
+    Gone,
+    /// Its disk does not answer, or with an error, or is not mounted.
+    Silent,
+}
+
+/// `what`: its id.
+pub fn log_refused(what: &str) {
+    crate::log(json!({ "event": "library_path_refused", "of": what }));
+}
+
 impl Library {
     pub fn new(database: PathBuf, resolver: Arc<Resolver>) -> Arc<Library> {
         Self::with(database, Jellyfin::new(resolver))
@@ -667,6 +708,7 @@ impl Library {
             jellyfin,
             logins: Mutex::default(),
             tools: OnceLock::new(),
+            pictures: Pictures::new(Programs::default().convert),
         })
     }
 
@@ -713,11 +755,8 @@ impl Library {
     }
 
     async fn look(&self, place: Option<Place>, what: &str) -> Looked {
-        let refused = || {
-            crate::log(json!({ "event": "library_path_refused", "of": what }));
-        };
         let Some(place) = place else {
-            refused();
+            log_refused(what);
             return Looked::Refused;
         };
         let disk = self.disks.of(&place.folder);
@@ -740,9 +779,41 @@ impl Library {
         });
         let looked = looked.await.unwrap_or(Looked::Gone);
         if matches!(looked, Looked::Refused) {
-            refused();
+            log_refused(what);
         }
         looked
+    }
+
+    /// Reads a file of `most` bytes or fewer, by the same rules.
+    pub async fn read_whole(&self, place: Option<Place>, what: &str, most: u64) -> Whole {
+        let Some(place) = place else {
+            log_refused(what);
+            return Whole::Gone;
+        };
+        let disk = self.disks.of(&place.folder);
+        let read = disk.run(move || {
+            let whole = match place.open(|| {}) {
+                Opened::File(file, length, _) if (1..=most).contains(&length) => {
+                    let mut bytes = Vec::new();
+                    match file.take(most).read_to_end(&mut bytes) {
+                        Ok(_) => Whole::Bytes(bytes),
+                        Err(_) => Whole::Silent,
+                    }
+                }
+                Opened::Refused => return None,
+                _ if place.is_away() => Whole::Silent,
+                _ => Whole::Gone,
+            };
+            Some(whole)
+        });
+        match read.await {
+            Some(Some(whole)) => whole,
+            Some(None) => {
+                log_refused(what);
+                Whole::Gone
+            }
+            None => Whole::Silent,
+        }
     }
 
     /// Whether a row may name its file, for a link to it. It is asked again when it is opened;
@@ -752,11 +823,6 @@ impl Library {
         let look =
             tokio::spawn(async move { matches!(me.look(place, &what).await, Looked::Refused) });
         matches!(timeout(LINK_WAIT, look).await, Ok(Ok(true)))
-    }
-
-    /// Whether the disk of a folder did not answer a moment ago.
-    pub fn is_silent(&self, folder: &Path) -> bool {
-        self.disks.of(folder).is_silent()
     }
 
     /// `length` bytes of the file from `from` on, read as they are sent; `broken`: told when they could

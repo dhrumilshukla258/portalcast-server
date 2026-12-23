@@ -226,6 +226,54 @@ pub fn password_reset(email: &str, origin: Option<&str>, token: &str) -> Letter 
     }
 }
 
+/// What the owner has to do (owner_notices.rs), to each admin the settings name.
+fn notices(settings: &Settings, subject: &str, text: &str) -> Vec<Letter> {
+    let first = settings.text("adminEmail").split([',', ';']);
+    let more = settings.list("adminEmails").iter().map(String::as_str);
+    let mut to: Vec<String> = Vec::new();
+    for admin in first.chain(more).map(js_trim).filter(|a| !a.is_empty()) {
+        let address = mailbox(admin).map_or(admin.to_string(), |(_, address)| address);
+        if !to.iter().any(|known| known.eq_ignore_ascii_case(&address)) {
+            to.push(address);
+        }
+    }
+    let letter = |to| Letter {
+        what: "notice",
+        to,
+        subject: subject.into(),
+        text: text.into(),
+        html: None,
+        secret: None,
+    };
+    to.into_iter().map(letter).collect()
+}
+
+/// Whether a notice can be sent at all: mail is set up, and an admin has an address.
+pub fn has_owner(settings: &Settings) -> bool {
+    Config::from(settings).is_some() && !notices(settings, "", "").is_empty()
+}
+
+/// Sends a notice and waits for it. Ok(false): mail is not set up, or no admin has an address. Ok(true): at least one
+/// admin has it. Err: nobody has.
+pub async fn tell_owner(settings: &Settings, subject: &str, text: &str) -> Result<bool, String> {
+    let letters = notices(settings, subject, text);
+    let Some(config) = Config::from(settings).filter(|_| !letters.is_empty()) else {
+        return Ok(false);
+    };
+    let mut why = None;
+    let mut is_told = false;
+    for letter in &letters {
+        match send(&config, letter).await {
+            Ok(()) => is_told = true,
+            Err(error) => why = Some(error.to_string()),
+        }
+    }
+    match why {
+        Some(why) if !is_told => Err(why),
+        _ => Ok(true),
+    }
+}
+
 /// Admin › Settings › "Send a test mail".
 fn test_letter(to: &str) -> Letter {
     Letter {

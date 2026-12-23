@@ -86,15 +86,26 @@ fn admin_settings_and_accounts_are_answered_here() {
     );
     assert_eq!(status, 200, "{said}");
     assert!(exchange(front.port, &profile, "").contains("x-portalcast-access\":\"unauthorized"));
-    // A body without a length is not passed on: Node would let the last admin go.
-    let mut stream = connect(front.port);
-    write!(stream, "PUT /api/admin/users/1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{admin}Transfer-Encoding: chunked\r\n\r\n2\r\n{{}}\r\n0\r\n\r\n").unwrap();
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
+    // A body without a length is read here, and nobody switches themselves off: Rust answers, not Node.
+    let chunked = |path: &str, size: &str, body: &str| {
+        let mut stream = connect(front.port);
+        write!(stream, "PUT {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{admin}Transfer-Encoding: chunked\r\n\r\n{size}\r\n{body}\r\n0\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(!answer.contains("x-from: fake-node"), "{answer}");
+        answer
+    };
+    let answer = chunked("/api/admin/users/1", "12", r#"{"isActive":false}"#);
     assert!(
-        answer.starts_with("HTTP/1.1 400") && !answer.contains("x-from: fake-node"),
+        answer.starts_with("HTTP/1.1 400")
+            && answer.contains("You cannot disable your own account"),
         "{answer}"
     );
+    let answer = chunked("/api/admin/users/2", "c", r#"{"name":"B"}"#.trim_end());
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    // A delete with a body that is not JSON does nothing, as in Node.
+    let (status, said) = asked_here(&front, "DELETE /api/admin/users/2", &admin, "{nope");
+    assert_eq!(status, 400, "{said}");
     // Titles and categories: Node drops its copies before the answer is there.
     let hide = r#"{"display_name":"A film","hidden":true}"#;
     let (status, said) = asked_here(&front, "PUT /api/admin/items/movie/7", &admin, hide);
@@ -141,6 +152,113 @@ fn admin_areas_can_be_left_to_node() {
     }
 }
 
+/// Somebody who is switched off does not go on watching or loading what they had open, nor with the link later.
+#[test]
+fn what_is_open_ends_with_the_account() {
+    let secret = random_text();
+    let front = start_with(&[("JWT_SECRET", secret.as_str())]);
+    stamped(&front);
+    with_accounts(&front);
+    let admin = as_admin(&secret, r#""userId":1,"#);
+    let (port, gone) = super::provider::provider_of_files();
+    let link = super::provider::download_link_of("u@example.com", &front, port, "long.mp4");
+    let mut app = connect(front.port);
+    write!(app, "GET {link} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+    app.read_exact(&mut [0; 64 * 1024]).unwrap();
+    // Another name is no reason; and the app has stopped reading when it happens.
+    let user = "PUT /api/admin/users/2";
+    assert_eq!(asked_here(&front, user, &admin, r#"{"name":"B"}"#).0, 200);
+    assert!(gone.recv_timeout(Duration::from_millis(200)).is_err());
+    let (status, said) = asked_here(&front, user, &admin, r#"{"isActive":false}"#);
+    assert_eq!(status, 200, "{said}");
+    gone.recv_timeout(Duration::from_secs(10))
+        .expect("the provider's connection ends with the account");
+    let told = json_body(&exchange(
+        front.port,
+        "GET /test/viewer-ended HTTP/1.1\r\n",
+        "",
+    ));
+    let names = serde_json::json!(["u@example.com", "user:2"]);
+    assert_eq!(told["viewers"], names, "{told}");
+    let again = exchange(front.port, &format!("GET {link} HTTP/1.1\r\n"), "");
+    assert!(again.starts_with("HTTP/1.1 401"), "{again}");
+}
+
+/// The hand-overs one after the other, with the owner's settings: at each step the areas so far are answered here and the
+/// others by Node, and Node knows of a change of the new one when its answer is there.
+#[test]
+fn areas_are_handed_over_one_by_one() {
+    let secret = random_text();
+    let pages = [
+        ("settings", "/api/admin/settings"),
+        ("users", "/api/admin/users"),
+        ("content", "/api/admin/genres?type=movie"),
+    ];
+    let steps = [
+        ("downloads", "settings,users,content"),
+        ("settings", "users,content"),
+        ("users", "content"),
+        ("content", ""),
+    ];
+    for (area, left) in steps {
+        let front = start_with(&[
+            ("JWT_SECRET", secret.as_str()),
+            ("PORTALCAST_PROVIDER", "rust"),
+            ("PORTALCAST_M3U", ""),
+            ("PORTALCAST_FIGURES", ""),
+            ("RUST_LEAVE", left),
+        ]);
+        stamped(&front);
+        with_accounts(&front);
+        let admin = as_admin(&secret, r#""userId":1,"#);
+        for (name, page) in pages {
+            let answer = exchange(front.port, &format!("GET {page} HTTP/1.1\r\n{admin}"), "");
+            let is_nodes = answer.contains("x-from: fake-node");
+            assert_eq!(is_nodes, left.contains(name), "without {left}: {answer}");
+        }
+        let told = |what: &str| {
+            let ask = format!("GET /test/{what} HTTP/1.1\r\n");
+            json_body(&exchange(front.port, &ask, ""))
+        };
+        match area {
+            "settings" => {
+                let page = "PUT /api/admin/settings/logLevel";
+                let (status, said) = asked_here(&front, page, &admin, r#"{"value":"warn"}"#);
+                assert_eq!(status, 200, "{said}");
+                assert_eq!(told("setting-saved")["key"], "logLevel");
+            }
+            "users" => {
+                let database = front.data.join("database.db");
+                let conn = rusqlite::Connection::open(database).unwrap();
+                conn.execute_batch(
+                    "INSERT INTO user_progress (userId, profileId, mediaId, progress, completed, meta, createdAt, updatedAt) VALUES
+                       (2, 1, '7', 60, 1, '{}', '2026-12-22 10:00:00.000 +00:00', '2026-12-22 10:00:00.000 +00:00');",
+                )
+                .unwrap();
+                let page = "DELETE /api/admin/users/2";
+                let (status, said) = asked_here(&front, page, &admin, "");
+                assert_eq!(status, 200, "{said}");
+                let told = told("viewer-changed");
+                assert_eq!(told["watched"], 1, "{told}");
+                assert_eq!(told["own"], serde_json::json!({ "2:1": 1 }));
+            }
+            "content" => {
+                let page = "PUT /api/admin/genres/movie/5";
+                let (status, said) = asked_here(&front, page, &admin, r#"{"hidden":true}"#);
+                assert_eq!(status, 200, "{said}");
+                assert_eq!(told("overrides")["changes"], 1);
+            }
+            _ => {
+                let (port, _gone) = super::provider::provider_of_files();
+                let link = super::provider::download_link(&front, port, "film.mp4");
+                let answer = exchange(front.port, &format!("GET {link} HTTP/1.1\r\n"), "");
+                assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+                assert!(!answer.contains("x-from: fake-node"), "{answer}");
+            }
+        }
+    }
+}
+
 #[test]
 fn admins_figures_are_kept_here_when_asked_for() {
     let secret = random_text();
@@ -166,6 +284,84 @@ fn admins_figures_are_kept_here_when_asked_for() {
     assert_eq!(status, 200, "{page}");
     assert_eq!(page["watching"][0]["title"], "A film");
     assert_eq!(page["needs"]["iptvOffline"], true);
+}
+
+/// The settings of the owner's server: Rust asks portals but no playlists, and Node answers Admin's overview. The
+/// notices are collected and mailed here all the same, and Node gets them for its page.
+#[test]
+fn the_owner_is_told_where_node_answers_admin() {
+    let secret = random_text();
+    let (relay, letters) = mail_relay();
+    let front = start_with(&[
+        ("JWT_SECRET", secret.as_str()),
+        ("PORTALCAST_PROVIDER", "rust"),
+        ("PORTALCAST_M3U", ""),
+        ("PORTALCAST_FIGURES", ""),
+        ("RUST_LEAVE", "settings,users,content,downloads"),
+        ("PORTALCAST_TEST_NOTICES_MS", "50"),
+        ("ADMIN_EMAIL", "boss@example.org"),
+        ("SMTP_HOST", "127.0.0.1"),
+        ("SMTP_PORT", relay.as_str()),
+        ("SMTP_USER", ""),
+        ("SMTP_PASS", ""),
+        ("SMTP_FROM", "tv@example.org"),
+    ]);
+    stamped(&front);
+    with_accounts(&front);
+    let conn = rusqlite::Connection::open(front.data.join("database.db")).unwrap();
+    let playlist = r#"{"providerType":"m3u","m3uUrl":"http://list.invalid/a"}"#;
+    conn.execute(
+        "INSERT INTO config_profiles (id, name, config, isActive, createdAt, updatedAt) VALUES (1, 'P', ?1, 1, '', '')",
+        [playlist],
+    )
+    .unwrap();
+    let get = |path: &str| {
+        let answer = exchange(front.port, &format!("GET {path} HTTP/1.1\r\n"), "");
+        json_body(&answer)
+    };
+    let took = get("/test/provider");
+    assert_eq!(took["took"]["text"], r#"{"now":"node","ok":true}"#);
+    let overview = format!(
+        "GET /api/admin/overview HTTP/1.1\r\n{}",
+        as_admin(&secret, r#""userId":1,"#)
+    );
+    let answer = exchange(front.port, &overview, "");
+    assert!(answer.contains("x-from: fake-node"), "{answer}");
+
+    // Away for seven hours: that is mailed.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let since = now.unwrap().as_millis() - 7 * 3_600_000;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let said = get(&format!("/test/notices?away={since}"));
+        assert_eq!(said["told"], 204, "{said}");
+        let shown = said["shown"].as_array().unwrap();
+        if let Some(notice) = shown.iter().find(|notice| notice["id"] == "provider") {
+            assert_eq!(notice["what"], "The provider does not answer");
+            assert!(notice["toDo"].as_str().unwrap().contains("internet"));
+            break;
+        }
+        assert!(Instant::now() < deadline, "{said}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // One mail, however often it is looked at (this machine may have matters of its own).
+    let of_provider = |letter: &str| letter.contains("The provider does not answer");
+    let mut count = usize::from(of_provider(&next_letter(&letters)));
+    while let Ok(letter) = letters.recv_timeout(Duration::from_secs(1)) {
+        count += usize::from(of_provider(&letter));
+    }
+    assert_eq!(count, 1);
+    // It is over once Node says so.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !get("/test/notices?away=")["shown"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|notice| notice["id"] != "provider")
+    {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -266,13 +462,13 @@ fn profiles_are_changed_here_where_the_lists_are() {
     let told = get("/test/profile-changes");
     assert_eq!(told, serde_json::json!([{ "missing": false }]));
 
-    // A body without a length is not passed on.
+    // A body without a length is read here as one with it.
     let mut stream = connect(front.port);
     write!(stream, "POST /api/config HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{admin}Transfer-Encoding: chunked\r\n\r\n2\r\n{{}}\r\n0\r\n\r\n").unwrap();
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
     assert!(
-        answer.starts_with("HTTP/1.1 400") && !answer.contains("x-from: fake-node"),
+        answer.starts_with("HTTP/1.1 200") && !answer.contains("x-from: fake-node"),
         "{answer}"
     );
     drop(front);

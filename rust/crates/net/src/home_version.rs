@@ -151,6 +151,26 @@ impl HomeCounters {
         ticket
     }
 
+    /// An account is gone, with what it watched on these profiles; `watched`: some of that counted in "Popular on
+    /// this server" (viewers.ts deleteAllProgressOf). As `apply`: once it is committed, and with its ticket.
+    pub fn account_gone(&self, user: i64, profiles: &[i64], watched: bool) -> u64 {
+        if profiles.is_empty() {
+            return 0;
+        }
+        let mut c = self.counts();
+        c.generation += 1;
+        c.watched += i64::from(watched);
+        for profile in profiles {
+            *c.own.entry((user, *profile)).or_default() += 1;
+            c.untold.viewers.insert((user, *profile));
+        }
+        c.ticket += 1;
+        let ticket = c.ticket;
+        drop(c);
+        self.changed.notify_one();
+        ticket
+    }
+
     /// What answers carry now, from Node's half and this one: the Home version of a caller without
     /// a token, and every signed-in viewer's in parts (None: no active profile, they get the
     /// first one).
@@ -313,6 +333,27 @@ mod tests {
             ..node()
         };
         assert_eq!(counters.versions("cv", &none).1, None);
+    }
+
+    /// What a deleted account watched is in nobody's "Popular on this server" any more: every viewer's version moves.
+    #[test]
+    fn an_account_that_goes_moves_what_others_see() {
+        let counters = HomeCounters::default();
+        assert_eq!(counters.account_gone(9, &[], false), 0);
+        assert!(!counters.node_is_behind());
+        let before = counters.versions("cv", &node()).1.unwrap();
+        counters.account_gone(9, &[2, 3], true);
+        let after = counters.versions("cv", &node()).1.unwrap();
+        assert_eq!(before.own.get("1"), after.own.get("1"));
+        assert_ne!(before.tail, after.tail);
+        let (message, ..) = counters.take().unwrap();
+        assert_eq!(
+            message,
+            serde_json::json!({"generation": 1, "watched": 1, "hidden": 0, "own": {"9:2": 1, "9:3": 1}, "preferences": []})
+        );
+        // Nothing of it was watched: only its own version moves.
+        counters.account_gone(8, &[2], false);
+        assert_eq!(counters.versions("cv", &node()).1.unwrap().tail, after.tail);
     }
 
     #[test]

@@ -252,6 +252,34 @@ async fn the_lock_is_for_those_who_ask() {
     assert!(why.starts_with("provider.lock in the data folder"), "{why}");
 }
 
+/// A data folder that became read-only: the lock's file is there from before, and films go on.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_lock_that_cannot_be_written_is_still_a_lock() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new();
+    folder.has(&xtream());
+    let lock = folder.0.join(LOCK);
+    std::fs::write(&lock, "").unwrap();
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let first = folder.side();
+    let taken = first.switch(false, Value::Null, true).await;
+    assert_eq!(taken, Ok(Now::Xtream));
+    let why = folder.side().switch(false, Value::Null, true).await;
+    assert!(why.unwrap_err().starts_with("another server"));
+}
+
+/// Two servers must never ask with one account: without a lock on a file that can only be read, nobody asks.
+#[test]
+fn a_file_that_can_only_be_read_must_give_its_lock() {
+    let none = || Err(TryLockError::Error(ErrorKind::Unsupported.into()));
+    assert_eq!(is_locked(Ok(()), true), Ok(true));
+    assert_eq!(is_locked(none(), false), Ok(false));
+    assert!(is_locked(none(), true).is_err());
+    let held = is_locked(Err(TryLockError::WouldBlock), true);
+    assert!(held.unwrap_err().starts_with("another server"));
+}
+
 /// Playlists alone: a profile with an account is Node's, whatever is wrong with it, and there is no lock.
 #[tokio::test]
 async fn playlists_move_alone() {

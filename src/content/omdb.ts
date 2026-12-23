@@ -10,6 +10,7 @@ import axios from "axios";
 import { Op } from "sequelize";
 import { ContentMeta } from "@/models/ContentMeta";
 import { logger } from "@/infra/logger";
+import { noteKey } from "@/services/ownerNotices";
 
 const RECHECK_MS = 90 * 24 * 60 * 60 * 1000;
 
@@ -48,6 +49,7 @@ export async function enrichFromOmdb(): Promise<void> {
     if (trouble === "invalid") logger.warn(`[OMDb] key ${k + 1} is invalid: OMDb does not accept it, correct or remove it in the settings; ${then}`);
     else if (trouble === "limit") logger.warn(`[OMDb] key ${k + 1} has used up its daily limit; ${then}`);
     else logger.warn(`[OMDb] key ${k + 1} refused (status ${status}, no reason given); ${then}`);
+    if (trouble) noteKey("omdb", omdbApiKeys[k], trouble === "invalid");
     k++; used = 0;
   };
   rowLoop: for (const r of rows) {
@@ -66,6 +68,7 @@ export async function enrichFromOmdb(): Promise<void> {
       }
       const trouble = omdbKeyTrouble(data);
       if (trouble) { nextKey(trouble, 200); continue; }
+      noteKey("omdb", omdbApiKeys[k], false);
       break;
     }
     checked++;

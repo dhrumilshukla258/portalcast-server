@@ -74,7 +74,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (req.url === "/test/online") {
-    const out = JSON.stringify({ online: process.env.PORTALCAST_ONLINE, stamps: homeStamps });
+    const out = JSON.stringify({ online: process.env.PORTALCAST_ONLINE, stamps: homeStamps, options: process.execArgv });
     res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
     return;
   }
@@ -136,11 +136,11 @@ const server = http.createServer((req, res) => {
   }
   // A profile whose links play directly, from this machine, and a link to one of its files (src/services/downloadTokens.ts).
   if (req.url?.startsWith("/test/download?")) {
-    const [cmd, id] = ["cmd", "id"].map((name) => new URL(req.url, "http://x").searchParams.get(name));
+    const [cmd, id, user] = ["cmd", "id", "user"].map((name) => new URL(req.url, "http://x").searchParams.get(name));
     const host = new URL(cmd);
     const upstream = { base: host.origin, provider: { host: host.hostname, port: Number(host.port) }, guide: null, direct: true, slot: 0 };
     const stamp = { iptv: "online", catalogVersion: "boot.7.0.0.1", homeVersion: "boot.7.0.0.1.3", isPortal: false, channelGroups: [], titleWords: null, channelLogos: {}, liveChannels: [], upstream };
-    const link = { id, resource: JSON.stringify({ id: "7", isSeries: false, cmd, title: "A film: 100%" }), userLabel: "U", createdAt: Date.now(), lastSeen: Date.now() };
+    const link = { id, resource: JSON.stringify({ id: "7", isSeries: false, cmd, title: "A film: 100%" }), userLabel: user ?? "U", createdAt: Date.now(), lastSeen: Date.now() };
     control("POST", "/answers/stamp", stamp)
       .then((stamped) => control("POST", "/tokens/put", { tokens: [link], seen: {} }).then((put) => [stamped, put]))
       .then(([stamped, put]) => {
@@ -188,7 +188,31 @@ const server = http.createServer((req, res) => {
   }
   // What the front door wrote for a viewer (src/infra/viewerSync.ts).
   if (req.url === "/__front/viewer-changed") {
-    res.writeHead(200, { "content-type": "application/json", "content-length": 11 }).end('{"ok":true}');
+    let text = "";
+    req.on("data", (c) => (text += c));
+    req.on("end", () => {
+      viewerChange = JSON.parse(text);
+      res.writeHead(200, { "content-type": "application/json", "content-length": 11 }).end('{"ok":true}');
+    });
+    return;
+  }
+  if (req.url === "/__front/viewer-ended") {
+    let text = "";
+    req.on("data", (c) => (text += c));
+    req.on("end", () => {
+      viewerEnded = JSON.parse(text);
+      res.writeHead(200, { "content-type": "application/json", "content-length": 11 }).end('{"ok":true}');
+    });
+    return;
+  }
+  if (req.url === "/test/viewer-ended") {
+    const out = JSON.stringify(viewerEnded);
+    res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+    return;
+  }
+  if (req.url === "/test/viewer-changed") {
+    const out = JSON.stringify(viewerChange);
+    res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
     return;
   }
   // Admin › Settings saved (src/config/settings.ts tells the front door).
@@ -231,6 +255,17 @@ const server = http.createServer((req, res) => {
       });
     return;
   }
+  // What only the owner can do (src/services/ownerNotices.ts): the provider is away since `away`, and what is shown.
+  if (req.url?.startsWith("/test/notices?")) {
+    const awaySince = Number(new URL(req.url, "http://x").searchParams.get("away")) || undefined;
+    control("POST", "/notices/told", { provider: {}, awaySince, keys: [], jobs: {} })
+      .then((told) => control("GET", "/notices").then((shown) => [told, shown]))
+      .then(([told, shown]) => {
+        const out = JSON.stringify({ told: told.status, shown: shown.text ? JSON.parse(shown.text) : null });
+        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+      });
+    return;
+  }
   if (req.url === "/test/bans") {
     control("GET", "/security/bans").then((r) => res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(r.text) }).end(r.text));
     return;
@@ -255,6 +290,8 @@ const server = http.createServer((req, res) => {
 
 let homeStamps = null;
 let settingSaved = null;
+let viewerChange = null;
+let viewerEnded = null;
 let overrideChanges = 0;
 const profileChanges = [];
 

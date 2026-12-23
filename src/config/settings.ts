@@ -101,11 +101,11 @@ const DEFS: SettingDef[] = [
 
   // Images
   { key: "imageCacheGb", type: "number", default: 200, min: 0, max: 2000, group: "Images", label: "TMDB image cache size (GB)", help: "Artwork is downloaded from TMDB once and served from this server. 0 turns the cache off (apps load TMDB directly).", apply: "live" },
-  { key: "catalogBuild", type: "string", default: "worker", options: ["worker", "process", "rust"], group: "Catalog", label: "How the catalog copy is built", help: "worker: built inside the server, which needs about 350 to 400 MB more memory for a few seconds. process: built by a separate short-lived program that saves the file and exits, so the server itself never holds that memory. If that program fails twice in a row, the server builds inside itself until the next restart. rust: the same file built by the Rust server's own program, which needs far less memory; where there is none, or when it fails, it is built as with process. Only matters when the in-memory catalog is on.", apply: "live" },
-  { key: "catalogHold", type: "string", default: "always", options: ["always", "onDemand"], group: "Catalog", label: "Keep the catalog copy in memory", help: "always: the server keeps the whole copy in memory. onDemand: the server keeps only its version and loads the copy when a request needs it (All Movies, All Series, searching people), then lets it go after 5 idle minutes; titles, details and cast are read from the database. Saves about 200 MB while idle. Only works when this server runs behind the Rust front door without HTTPS handled by it; otherwise it stays on always. Changes apply at once.", apply: "live" },
+  { key: "catalogBuild", type: "string", default: "rust", options: ["worker", "process", "rust"], group: "Catalog", label: "How the catalog copy is built", help: "worker: built inside the server, which needs about 350 to 400 MB more memory for a few seconds. process: built by a separate short-lived program that saves the file and exits, so the server itself never holds that memory. If that program fails twice in a row, the server builds inside itself until the next restart. rust: the same file built by the Rust server's own program, which needs far less memory; when it fails, it is built as with process. Default: rust where this server runs behind the Rust front door, else worker. Only matters when the in-memory catalog is on.", apply: "live" },
+  { key: "catalogHold", type: "string", default: "onDemand", options: ["always", "onDemand"], group: "Catalog", label: "Keep the catalog copy in memory", help: "always: the server keeps the whole copy in memory. onDemand: the server keeps only its version and loads the copy when a request needs it (All Movies, All Series, searching people), then lets it go after 5 idle minutes; titles, details and cast are read from the database. Saves about 200 MB while idle. Only works when this server runs behind the Rust front door without HTTPS handled by it; otherwise it stays on always. Default: onDemand with the Rust front door, else always. Changes apply at once.", apply: "live" },
   { key: "discoverHold", type: "string", default: "onDemand", options: ["always", "onDemand"], group: "Catalog", label: "Keep Discover's index in memory", help: "onDemand: the front door answers Discover and Home, so the server behind it builds its own index only when a request is left to it, and lets it go after 10 idle minutes; such a request can take a few seconds longer. always: the index is built at start and kept. Only matters when this server runs behind the Rust front door without HTTPS handled by it and the in-memory catalog is on; otherwise the index is always kept. Changes apply at once.", apply: "live" },
   { key: "chartCountry", env: "CHART_COUNTRY", type: "string", default: "US", group: "Catalog", label: "Default country for charts", help: "Two letters (US, IN, GB…). Home's charts (Netflix Top 10, in cinemas, popular on streaming services) follow each viewer's languages: Hindi or Tamil gives India, Korean South Korea. This country is used for English and for new viewers.", apply: "live" },
-  { key: "catalogSnapshot", type: "boolean", default: false, group: "Catalog", label: "In-memory catalog", help: "All Movies/Series, search, Discover, title details and people are answered from a packed copy of the catalog in memory instead of the database: faster pages and about 200 MB less JavaScript heap. Kept current by itself (rebuilt in the background after changes). Memory: on a large catalog (130k titles) the copy is about 200 MB and a rebuild briefly needs about 450 MB more, so give the container about 1.5 GB (Docker mem_limit 1536m, NODE_OPTIONS=--max-old-space-size=1024). Off: answered as before.", apply: "restart" },
+  { key: "catalogSnapshot", type: "boolean", default: false, group: "Catalog", label: "In-memory catalog", help: "All Movies/Series, search, Discover, title details and people are answered from a packed copy of the catalog in memory instead of the database: faster pages and about 200 MB less JavaScript heap. Kept current by itself (rebuilt in the background after changes). Memory: the copy of a large catalog (130k titles) is a file of about 200 MB. Behind the Rust front door it is loaded only while a request needs it, and a rebuild briefly needs about 90 MB. Without that front door it stays in memory and a rebuild briefly needs about 400 MB more: give the container about 1.5 GB then (Docker mem_limit 1536m, NODE_OPTIONS=--max-old-space-size=1024). Off: answered as before.", apply: "restart" },
   { key: "imdbMatching", type: "boolean", default: false, group: "Catalog", label: "Match titles with IMDb first", help: "Downloads IMDb's free title files (about 1.9 GB, from datasets.imdbws.com; for personal, non-commercial use) once a week and builds an index next to the database (about 170 MB). New titles are then matched against it before TMDB is searched, using the portal's director, cast and year as evidence: more titles found, fewer wrong matches, fewer TMDB searches. Titles never matched are tried again, and matches the portal's own director, cast or year contradict are corrected, a few hundred at a time. Off: titles are searched on TMDB only, as before.", apply: "live" },
   { key: "imageCacheFolder", type: "string", default: "", group: "Images", label: "Image cache folder", help: "Empty: image-cache inside the data folder. A NAS folder mounted into the container is a good choice.", apply: "live" },
   { key: "customArtFolder", type: "string", default: "", group: "Images", label: "Custom images folder", help: "Posters, backdrops and logos chosen or uploaded in \"Edit images\". Empty: custom-art inside the data folder. Move the existing files there before changing it.", apply: "live" },
@@ -187,13 +187,15 @@ function notify(key: string) {
 }
 
 /**
- * Reads every saved setting into memory: once after the database is ready. `only`: one key again,
- * after the front door saved or reset it.
+ * Reads every saved setting into memory: once after the database is ready. `only`: these again, after the front door
+ * saved or reset them. They change together: nothing runs between the first and the last, so nobody sees a new secret
+ * with the old address.
  */
-export async function loadSettings(only?: string): Promise<void> {
-  const rows = (await SystemConfig.findAll({ where: { key: only ? ROW_PREFIX + only : { [Op.like]: `${ROW_PREFIX}%` } }, raw: true })) as any[];
+export async function loadSettings(...only: string[]): Promise<void> {
+  const some = only.length > 0;
+  const rows = (await SystemConfig.findAll({ where: { key: some ? only.map((key) => ROW_PREFIX + key) : { [Op.like]: `${ROW_PREFIX}%` } }, raw: true })) as any[];
   // Reset there: nothing of it is left to find.
-  if (only) saved.delete(only);
+  for (const key of only) saved.delete(key);
   for (const row of rows) {
     const key = String(row.key).slice(ROW_PREFIX.length);
     const def = BY_KEY.get(key);
@@ -208,8 +210,8 @@ export async function loadSettings(only?: string): Promise<void> {
     const parsed = parse(def, value?.v);
     if (parsed !== undefined) saved.set(key, parsed);
   }
-  for (const key of only ? [only] : saved.keys()) notify(key);
-  if (only) return;
+  for (const key of some ? only : saved.keys()) notify(key);
+  if (some) return;
   logger.info(`[settings] ${saved.size} setting(s) saved in the admin page`);
 }
 

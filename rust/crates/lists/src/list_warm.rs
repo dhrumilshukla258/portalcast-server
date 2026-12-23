@@ -113,7 +113,7 @@ pub fn broken(why: &str) -> Missed {
 /// What a run did.
 #[derive(Debug, Default, PartialEq)]
 pub struct Ran {
-    /// false: another one is under way, or no provider is there to ask.
+    /// false: another one is under way, or no provider is there to ask. `refresh`: also when it got no answer.
     pub ran: bool,
     /// The keys of the lists whose text is another now.
     pub changed: Vec<String>,
@@ -1342,7 +1342,7 @@ pub async fn refresh<S: ListSource, P: Pace>(x: &Ctx<'_, S, P>, series: bool, id
     };
     refreshed(x, slot, kind, id).await.unwrap_or_else(|missed| {
         log_missed("refresh", Some(id), &missed);
-        Ran::began()
+        Ran::default()
     })
 }
 
@@ -1391,11 +1391,12 @@ pub async fn warm_info<S: ListSource, P: Pace>(x: &Ctx<'_, S, P>) -> usize {
     let mut done = HashSet::new();
     let mut count = 0;
     for genre in own_genres(all, slot) {
-        let ids = listed_series(x, &genre.id).await.unwrap_or_else(|missed| {
+        let ids = without_info(x, &genre.id).await.unwrap_or_else(|missed| {
             log_missed("series_info", Some(&genre.id), &missed);
             Vec::new()
         });
         for id in ids {
+            // The ones before it can take hours: somebody may have opened this one.
             if !done.insert(id) || has_info(x, id).await {
                 continue;
             }
@@ -1414,28 +1415,34 @@ pub async fn warm_info<S: ListSource, P: Pace>(x: &Ctx<'_, S, P>) -> usize {
     count
 }
 
-async fn listed_series<S, P>(x: &Ctx<'_, S, P>, category: &str) -> Result<Vec<i64>, Missed> {
+/// The listed series without stored episodes, all looked up on one connection: there can be tens of thousands.
+async fn without_info<S, P>(x: &Ctx<'_, S, P>, category: &str) -> Result<Vec<i64>, Missed> {
     let key = Kind::Shows.key(category);
     on_db(x.db, move |c| {
         let list = stored(c, &key)?;
         let ids = list.iter().flat_map(|list| list.ids(Kind::Shows));
-        Ok(ids.flatten().filter(|id| *id != 0).collect())
+        let ids: Vec<i64> = ids.flatten().filter(|id| *id != 0).collect();
+        drop(list);
+        let is_open = |id: &i64| !is_info_there(c, *id).unwrap_or(true);
+        Ok(ids.into_iter().filter(is_open).collect())
     })
     .await
 }
 
 /// Whether its episodes are stored, or something that cannot be read is.
 async fn has_info<S, P>(x: &Ctx<'_, S, P>, id: i64) -> bool {
-    let info = on_db(x.db, move |c| {
-        let key = info_key(id);
-        let Some(held) = read(c, &key)? else {
-            let there = "SELECT 1 FROM xtream_cache WHERE key = ?1";
-            return Ok(c.prepare(there)?.exists([&key])?);
-        };
-        let has_seasons = member(&held.json, "seasons").is_some_and(is_full);
-        Ok(!is_json(&held.json) || (has_seasons && has_episodes(&held.json)))
-    });
+    let info = on_db(x.db, move |c| Ok(is_info_there(c, id)?));
     info.await.unwrap_or(true)
+}
+
+fn is_info_there(c: &Connection, id: i64) -> rusqlite::Result<bool> {
+    let key = info_key(id);
+    let Some(held) = read(c, &key)? else {
+        let there = "SELECT 1 FROM xtream_cache WHERE key = ?1";
+        return c.prepare_cached(there)?.exists([&key]);
+    };
+    let has_seasons = member(&held.json, "seasons").is_some_and(is_full);
+    Ok(!is_json(&held.json) || (has_seasons && has_episodes(&held.json)))
 }
 
 fn info_key(id: i64) -> String {

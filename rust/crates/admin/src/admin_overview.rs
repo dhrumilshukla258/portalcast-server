@@ -221,6 +221,8 @@ pub struct Outside {
     pub sign_in: Value,
     /// Repeats or orphans the nightly check could not repair.
     pub data_issues: u64,
+    /// What only the owner can do (owner_notices.rs `shown`).
+    pub notices: Vec<Value>,
     pub catalog: Option<CatalogFacts>,
     pub connected_devices: u64,
     pub uptime_seconds: u64,
@@ -295,6 +297,7 @@ pub fn overview(x: &Ctx<'_>) -> rusqlite::Result<String> {
             "iptvOffline": !shown.online,
             "providerNotes": notes,
             "dataIssues": o.data_issues,
+            "notices": o.notices,
             "catalogDifferences": o.catalog.as_ref().map_or(0, |cat| cat.differed),
         },
         "watching": x.watching.rows(x.now),
@@ -420,6 +423,7 @@ mod tests {
                 portal_pace: o["portalPace"].clone(),
                 sign_in: o["signIn"].clone(),
                 data_issues: o["dataIssues"].as_u64().unwrap(),
+                notices: vec![json!({ "id": "disk" })],
                 catalog: None,
                 connected_devices: o["connectedDevices"].as_u64().unwrap(),
                 uptime_seconds: o["uptimeSeconds"].as_u64().unwrap(),
@@ -452,6 +456,8 @@ mod tests {
             // Node asks the provider itself in this recording; Rust does.
             let mut want = case["answer"].clone();
             want["today"]["provider"]["askedBy"] = "rust".into();
+            // Node's page has none of these.
+            want["needs"]["notices"] = json!([{ "id": "disk" }]);
             assert_eq!(got, want, "{}", case["name"]);
         }
     }
@@ -520,6 +526,7 @@ mod tests {
             portal_pace: json!([]),
             sign_in: Value::Null,
             data_issues: 0,
+            notices: Vec::new(),
             catalog: None,
             connected_devices: 0,
             uptime_seconds: 1,

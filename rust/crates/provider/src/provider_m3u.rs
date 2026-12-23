@@ -908,6 +908,11 @@ impl List {
         [state.brake.left(now), state.guide_brake.left(now)]
     }
 
+    /// Whether the playlist's server refuses the link, as often as is no accident.
+    pub fn refused(&self) -> Option<&'static str> {
+        self.state().brake.refused()
+    }
+
     /// The first page of the playlist's server, and what may be asked for from here.
     pub fn server(&self) -> Option<(Url, &Facts)> {
         let url = Url::parse(&self.profile.m3u_url).ok()?.join("/").ok()?;

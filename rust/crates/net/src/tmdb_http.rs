@@ -17,6 +17,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Limited};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, StatusCode};
+use portalcast_base::refused_keys;
 use serde_json::Value;
 use std::io::Read;
 use std::sync::{Arc, LazyLock};
@@ -264,6 +265,17 @@ pub enum Said {
     NoAnswer,
 }
 
+/// The name refused_keys.rs knows TMDB by.
+pub const TMDB: &str = "tmdb";
+
+/// Whether TMDB takes the key: only a 401 says no, and only an answer to the question says yes.
+fn note_key(key: &Key, status: StatusCode) {
+    let is_refused = status == StatusCode::UNAUTHORIZED;
+    if is_refused || status.is_success() || status == StatusCode::NOT_FOUND {
+        refused_keys::note(TMDB, &key.0, is_refused);
+    }
+}
+
 pub struct Tmdb {
     upstream: Arc<Upstream>,
 }
@@ -291,6 +303,7 @@ impl Tmdb {
         let read = async {
             let got = open(&self.upstream, &url, &headers, REDIRECTS).await?;
             let status = got.status;
+            note_key(key, status);
             if !status.is_success() {
                 return Err(format!("status {}", status.as_u16()));
             }
@@ -331,6 +344,7 @@ impl Tmdb {
         ];
         let read = async {
             let got = open(&self.upstream, &url, &headers, REDIRECTS).await?;
+            note_key(key, got.status);
             match got.status {
                 StatusCode::NOT_FOUND => return Ok(Said::Missing),
                 status if !status.is_success() => {
@@ -656,6 +670,25 @@ mod tests {
         // No key: nothing is asked.
         assert_eq!(tmdb.trending_ids(None, "movie", 5).await, Ok(None));
         assert_eq!(stub.times(&path(1)), 1);
+    }
+
+    #[tokio::test]
+    async fn a_key_that_is_not_taken_is_noted_until_it_is() {
+        const KEY: &str = "a-key-that-is-refused";
+        let (stub, tmdb) = tmdb().await;
+        let key = Key::new(KEY);
+        let page = |status: u16| {
+            let page = json!({ "status": status, "text": "{}" });
+            json!({ format!("{SITE}/3/movie/1"): page })
+        };
+        for (status, is_refused) in [(503, false), (401, true), (429, true), (200, false)] {
+            stub.show(page(status));
+            tmdb.ask(key.as_ref(), "/movie/1").await;
+            assert_eq!(refused_keys::is_refused(TMDB, KEY), is_refused, "{status}");
+        }
+        stub.show(page(401));
+        assert_eq!(tmdb.get(key.as_ref(), "/movie/1").await, None);
+        assert!(refused_keys::is_refused(TMDB, KEY));
     }
 
     #[tokio::test]

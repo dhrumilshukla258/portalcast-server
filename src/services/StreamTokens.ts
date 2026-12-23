@@ -115,7 +115,7 @@ const isOver = (entry: Pick<StreamTokenEntry, "brief" | "lastSeen">, now = Date.
 
 // Tokens that ended by age. A player that comes back with one is not guessing links, so it is
 // not logged as an invalid token (which counts toward a ban).
-const ENDED_MAX = 20_000;
+const ENDED_MAX = 100_000; // a viewer's whole channel list can end at once
 const ended = new Set<string>();
 
 function endToken(token: string): void {
@@ -127,7 +127,7 @@ function endToken(token: string): void {
 let owner: TokenOwner | null = null;
 
 /** What stays here of a stable token whose entry only the owner has: enough to reuse it. */
-const away = new Map<string, { lastSeen: number; brief?: boolean; firstIp?: string }>();
+const away = new Map<string, { lastSeen: number; brief?: boolean; firstIp?: string; userLabel: string; createdAt: number }>();
 
 /** Hands the tokens to their owner, those made so far included; null: they are this server's own. */
 export function setTokenOwner(next: TokenOwner | null): void {
@@ -143,7 +143,18 @@ export function letTokenGo(token: string): void {
   const entry = tokens.get(token);
   if (!entry) return;
   tokens.delete(token);
-  if (entry.stable) away.set(token, { lastSeen: entry.lastSeen, brief: entry.brief, firstIp: entry.firstIp });
+  if (entry.stable) away.set(token, { lastSeen: entry.lastSeen, brief: entry.brief, firstIp: entry.firstIp, userLabel: entry.userLabel, createdAt: entry.createdAt });
+}
+
+/** Ends the links these viewers (StreamTokenEntry.userLabel) got until `at` (rust stream_tokens.rs `end_viewer`). */
+export function endLinksOf(viewers: string[], at: number): void {
+  for (const held of [tokens, away]) {
+    for (const [token, entry] of held) {
+      if (entry.createdAt > at || !viewers.includes(entry.userLabel)) continue;
+      away.delete(token);
+      endToken(token);
+    }
+  }
 }
 
 /** The owner no longer has `token`: the next use of its resource makes a new one. */

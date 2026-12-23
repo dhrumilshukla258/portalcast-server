@@ -320,6 +320,23 @@ pub fn recent_progress(
     Some(out)
 }
 
+/// The profiles an account has progress on, and whether some of it counts as watched, for what others see (a row that
+/// cannot be read is taken for watched).
+pub fn history_of(conn: &Connection, user: i64) -> rusqlite::Result<(Vec<i64>, bool)> {
+    let profiles: Vec<i64> = conn
+        .prepare(
+            "SELECT DISTINCT profileId FROM user_progress WHERE userId = ?1 ORDER BY profileId",
+        )?
+        .query_map([user], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let is_watched = |profile: &i64| {
+        let rows = recent_progress(conn, user, *profile, usize::MAX);
+        rows.is_none_or(|rows| rows.iter().any(|row| row.is_watched().unwrap_or(true)))
+    };
+    let watched = profiles.iter().any(is_watched);
+    Ok((profiles, watched))
+}
+
 /// myList.ts listOf: the content ids, most recently added first.
 pub fn my_list(conn: &Connection, user: i64, profile: i64) -> Option<Vec<String>> {
     let mut stmt = conn

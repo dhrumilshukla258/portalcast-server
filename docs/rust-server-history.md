@@ -1203,3 +1203,183 @@ four tries of the hash alone had all met a busy moment. Both are now measured in
 2026-12-22: An unknown `/api/` path is no longer held against somebody signed in (src/infra/webApp.ts): the web app asks for a channel's guide, which
 a server with `RUST_LEAVE=content` does not have, and a newer app asks an older server for more. A stranger who probes is banned as before.
 Found by the review before the release. Test: `test/image-refused.test.ts`.
+
+## The server looks after itself (2026-12-23)
+
+Read case by case what happens when the provider, the network or the disk goes away. Already right, and left as it is: the brake on signing
+in with its growing pauses, over a restart too; lists, channels and categories that an empty or odd answer never replaces; titles that leave
+only when the provider was read to the end without them; the guide's waits; Home's and Sports' lists kept from before; every file written
+beside its place and renamed; the clean-up that waits for a clock it can believe; the catalog's build, tried again when its program was killed.
+
+Added:
+- `disk.rs` (`Room`), `cleanup.rs` `give_way`, image_cache.rs, poster_prefill.rs: pictures give way on a nearly full disk, and are kept again without a restart.
+- `backup.rs`, `jobs.rs`: no copy is begun without room for it (it took the last of the disk from the server and failed all the same); a
+  failed one waited for the next night, now 1, 2, 4 and 8 hours; a server that is off at 04:00 never had one, now 10 minutes after the start.
+- `integrity.rs`: `quick_check` of the live file before the counts. Until now damage only showed as a failed backup.
+- `provider_side.rs`: `provider.lock` is taken read-only on a disk that became so; until then nobody asked the provider after a restart.
+- `owner_notices.rs`, `notices.rs`, `provider_standing.rs`, `refused_keys.rs`, `mail.rs` `tell_owner`: what only the owner can do, in the overview
+  and mailed once. The subscription's end comes with a portal's own `get_profile`; an Xtream provider is asked for its account page once a day.
+
+Not done: a database another program locks for more than 5 s at a start with Node leaves that run without what needs it; a mount that hangs
+holds the look up until it is back. The thresholds (1 GB, a twentieth, 100 MB for a backup, three refusals) are chosen, not measured.
+
+Tests: in each file named here, `provider_*_tests.rs`, `mail_tests.rs`, `rust/tests/front/alone.rs`. Formatted only; not compiled or run when this was written.
+
+2026-12-23, after an independent review and for the owner's settings (`PORTALCAST_PROVIDER=rust`, Admin's overview Node's):
+- The notices and the pictures' giving way were tied to `PORTALCAST_FIGURES=rust` and would not have run. They now run with the front door;
+  Node asks for them and tells what only it knows (`src/services/ownerNotices.ts`).
+- `quick_check` also names values that break a rule in a sound file; those would have been called damage. The notice no longer says to put the
+  backup back. The check comes before each copy too: a copy of a damaged database can look sound.
+- The jobs' constructor read the backup folder: a share that hangs would have held the start up. Folders that may hang have a time limit.
+- `provider.lock` opened only to read must give a lock, else nobody asks: on NFS two servers might have.
+- A subscription's end that moves every day would have been mailed every day; what could not be noted would have been mailed at each restart.
+- Pictures stop giving way when that makes no room. The subscription's days are the server's own.
+
+Tests: one for each in the files named; `test/owner-notices.test.ts` and `the_owner_is_told_where_node_answers_admin` have the owner's settings.
+Type-checked (Node) and formatted (Rust) only; not compiled or run when this was written.
+
+2026-12-23, second review: a full disk and a database that cannot be written are mailed though that cannot be noted, once per run; a letter is
+noted as "sending" and then as "sent", and one a stop cut off goes once more after an hour; what a provider wrote is cut to 100 characters
+before Node passes it on, and a message the front door refuses is not repeated by itself; no daytime retry of the backup of a damaged
+database; "make room" is only said when there is none. Tests beside each. Not run when this was written.
+2026-12-23: Admin writes that come without a Content-Length (`rust/src/front.rs` `admin_body_is_read_here`, `admin_answer`). A change of users (and of
+titles and profiles) sent chunked, or a DELETE that declares a body, was answered 400 "Send JSON, with its length" where Node answers it; settings,
+content and failures were handed to Node in the same cases (so only the three strict areas showed it). Now every Admin area reads such a body here,
+up to its limit (64 KiB; 1 MiB for content and profiles; 413 beyond, also when no length was declared: `whole_body_within`), and judges the content type
+once the body is read. Reading gives up after 10 s with 408 (`admin_body_within`, also for a declared length), and a body of any method that is not JSON is 400 before the route runs, as in Node. Still refused or left to Node: a Content-Encoding other than identity, a declared length over the limit.
+Tests: `an_admin_body_without_a_length_is_read_here`, `a_body_without_a_length_is_held_to_the_limit`, `a_body_that_stalls_is_given_up_on`, `a_body_that_is_not_json_is_refused_whatever_the_method`, and in `rust/tests/front/admin.rs` a chunked PUT to users (type-checked and formatted only, not run).
+Also checked, no fault: a person's page, the people search and the People tab follow the change log (`people`, `title_people`, `content_meta` are
+all logged by triggers, and `latest_change` against the snapshot's version keeps an answer made before a person changed from being kept for a year;
+extras of another snapshot are left to Node); the version moves a look (a few seconds) after a write, as in Node. Web app types (portalcast-webui):
+`Config`, the download link and the subtitle probe/search types now state what the server answers.
+
+## Before the hand-over of downloads, settings, users and content (2026-12-23)
+
+Read for the settings of today (`PORTALCAST_PROVIDER=rust`, neither lists, titles nor figures here) minus one area after the other: what the
+web app's Admin pages send (the TV apps send none of it, and no download), and what Node keeps in memory of it. The recorded cases of
+`gen-admin-settings.ts` and `gen-admin-content.ts` came out the same again. `gen-admin-users.ts` stopped: Node has checked a short password
+before it ends the sign-ins for some time, so that case is no difference any more.
+
+Fixed:
+- **Users.** A deleted account's history went without a word: "Popular on this server" kept counting it in every Home that an app holds for a
+  year, until something else moved the version. Node moved it (`deleteAllProgressOf`). Now both programs' counters move before the answer
+  (`After::HistoryGone`, home_version.rs `account_gone`).
+- **Content.** When Node did not answer within 10 s it kept its copies of names and hidden titles till the next change or start; it is told
+  once more after 30 s, as with a setting (`admin_settings::tell`, one function for both).
+- **Settings.** Node sends the answer stamp before it says that it has read a setting, as with its other calls: until now the front door had
+  the new catalog version and "there is a subtitle key" up to a second later.
+- **Downloads.** (1) When a provider's answer to a resumed download was no use, the second request went out while the first connection was
+  still open: an account with one connection was refused. (2) The provider's `ETag` and `Last-Modified` were dropped, so a browser could not know
+  that the file is the same after a pause; Node hands them on for Xtream and M3U (not for a portal's files with the provider in Rust). They are
+  handed on now, for portals too. (3) A request with `If-Range` made the provider send the file from its start, all of it to be thrown away up
+  to the place; range and `If-Range` go to the provider now, and a part of another file is not taken.
+
+Different from Node on purpose, seen by nobody in the apps: the provider's other headers (`Set-Cookie`, `Server`) stay here; a paused download is
+let go after 15 minutes (Node held the provider's connection for as long as the provider did) and goes on by range; a portal's failure says
+"Unexpected error" in `detail`. Downloads are in "Now watching" on neither side. A link lives 6 hours after its last request, on both sides.
+
+Tests: the 77 recorded downloads (7 new, resumed ones) are replayed now, until then only their names were compared
+(`downloads_are_answered_as_node_answers_them`); `a_portals_file_is_resumed_on_one_connection`, `a_paused_file_goes_on_where_it_was`, `/one.mp4` in
+`rust/tests/front/provider.rs`; `a_deleted_accounts_history_is_followed_up`, `an_account_that_goes_moves_what_others_see`,
+`node_is_told_again_when_it_did_not_answer`; `areas_are_handed_over_one_by_one` (the four steps, with the owner's settings, against the stand-in
+Node) and `test/admin-from-rust.test.ts` (Node's side of each). A change of `downloads.rs` now runs the end-to-end tests that reach it
+(`scripts/rust-areas.mjs`). Type-checked (Node) and formatted (Rust) only; not compiled or run when this was written.
+
+2026-12-23, after the review and the first run (kiln 3535: 1243 passed, 2 failed). Both failures were the tests': a file behind a redirect is
+named by the link's ending (`php`), in Node, for the whole and the resumed file alike; and the file Rust sends where Node fails with hapi's own 500 has
+the server's headers, which that 500 has not. Three points more:
+- Node is told of a setting, a name or a hidden title until it answers, every second, one note for each thing (`node_news.rs`, in place of
+  twice; log lines `node_not_told`, `node_told`).
+- A new address and its new secret count in Node in one step (`loadSettings` reads several rows and sets them together); before, a request in
+  between sent the new key to the old server.
+- A stream or download that was open went on after its account was switched off or deleted, in both programs. A link knows its viewer (email, or
+  number), so these links end with the switch-off, the deletion or a new password an admin gives, and what is open on them breaks off, also when Node
+  sends it or the app has paused; not at a sign-out, a changed role or name, or "sign out everywhere". A viewer's kept channel list goes with its links. Left
+  as it was: an open stream of a server without the front door or with `RUST_LEAVE=tokens` runs to its end.
+Tests: `node_news.rs`, `open_streams.rs` by way of `stream_tokens.rs`, `ended_links_are_not_given_again`, `streams_end_with_the_account_or_its_password`,
+`what_is_open_ends_with_the_account`, `test/setting-secrets.test.ts`, `test/admin-from-rust.test.ts`. Type-checked and formatted only; not compiled or run when this was written.
+## The hand-over of the lists, gone through once more (2026-12-23)
+
+2026-12-23: Every write and delete of `PORTALCAST_LISTS=rust` was read beside Node's, and measured on a database copy of 2026-12-04 (61 categories,
+135,642 titles, 31,744 series, 2,072 channels with a guide). No sequence was found in which Rust takes out what Node would keep. Changed:
+- A list older than a day that Node had was asked for again and came over the control socket whole (the largest has 24.8 million characters), for
+  every page a viewer opened while the provider was away. Node serves its own now, and the front door only looks for what is new (`/lists/refresh`).
+- Which series have no episodes stored was looked up with a database connection for each: 5,000 took 11.6 s that way and 0.12 s on one
+  connection (Node's SQLite on a Windows PC; not measured in Rust). Now one for each category; just before a series is read it is looked up again.
+- More than 200 titles of a list are doubted however long it is: a tenth of the largest is 3,266 titles, which a short answer that looks whole took at once.
+
+Left as it is: the two programs' lines of heavy work do not know each other, so one of each can run at once. A category whose stored list has a title
+twice (6 lists here) is read to its end at its turn, until the title that was missed is found; Node takes it for complete.
+
+The rehearsal (`rust/tests/both/lists.test.mjs`) had Admin's pages in Rust only. New: the three days and both changes of a profile with them in Node; half
+an answer, a wrong one or none, with lists that ran out; a portal's 429 and one question at a time; a title that goes, by the comparison or by an open,
+and comes back with its row, progress and My List; and Node taking the lists back when all have run out, with one page asked per category.
+
+Tests: `a list older than a day is given as it is here` (test/lists-from-rust.test.ts), `nodes_questions`, `a_series_opened_meanwhile_is_not_read_again` (it
+guards the new look-up; the time itself has no test), `much_of_a_list_goes_only_when_it_is_said_twice`. Type-checked (Node) and formatted (Rust) only; not
+compiled or run when this was written.
+
+2026-12-23, after the review: a doubt about a list now names the titles that were missing, and only those missing both times go; until now two short
+answers of similar length confirmed each other whatever was in them. More than half of a list's films or series never go at the first look, however short
+the list (19 of 20 went at once). Node has the same rule and record now (`src/services/listDoubts.ts`), so the lists can be handed back at any time;
+its sweep, too, looks at doubted lists again the next day. The record takes 13 KB for 3,266 titles whose numbers lie 300 apart; at most 10,000 films and as
+many series are noted for a list. Node drops its copy of an old list only once the front door has looked for what is new: while the provider is away the
+copy stays (a list too long to be held in memory is read from the table each time, as before). `list-warm.json` recorded again: two cases lose most of a
+short list, now at the second look. Tests: `test/list-doubts.test.ts`, `only_what_was_missing_both_times_goes`, `most_of_a_small_list_is_doubted_too`,
+`a_look_in_between_only_takes_out_of_the_doubt`, `a_doubt_is_small`; in the rehearsal Node takes over a doubt of Rust's. Type-checked and formatted; the
+generator ran Node's half, the rest was not compiled or run when this was written.
+
+## No page waits for the library's disk (2026-12-23)
+
+2026-12-23: `/api/images/local` took 11.2 to 11.8 s for several posters at once on a server whose media disk sleeps after 20 minutes. Read in the
+code, not measured there: a scaled copy was kept only for folder libraries and only when `w` was 342, 780 or 1280; every other picture (no `w`, or
+another one: logos, stills at 300) was read from the media disk each time, Jellyfin's pictures were asked of Jellyfin each time, and a first
+scaling ran in Node within the request. Nothing else in Home, details or search reads that disk; stat calls and folder listings are the scan's.
+
+Now a picture is always sent from a copy in `<image cache>/local/` (the names Node uses, so copies made before stay in use), Jellyfin's too. Only making
+one reads the original: at most two at a time, by the rules of local_files.rs, scaled by ffmpeg through pipes. A viewer waits a second at most for it,
+then gets a 503 that nobody keeps. After each scan the missing copies are made. They count in the image cache's limit and are trimmed with it; until
+now nothing removed them. Nothing is written or removed on the media disk.
+
+Different from Node on purpose: the scaling is Rust's without `PORTALCAST_LOCAL_HLS`; a page or JSON that Jellyfin sends for a picture is a 502, not
+passed on; a file above 8 MB that ffmpeg cannot scale is a 404.
+
+Tests: `few_requests_wait_for_a_disk_that_hangs`, `a_slow_jellyfin_holds_up_no_page_and_is_asked_once`, `a_changed_picture_shows_and_a_removed_copy_is_made_again`,
+`after_a_scan_every_copy_is_there`, `copies_of_the_librarys_pictures_count_and_go_too`, both in `picture_sizes.rs`.
+Formatted only; not compiled or run when this was written, and ffmpeg's pipe arguments not tried with a real ffmpeg.
+
+2026-12-23, after the review. Every app leaves a card empty for good after a 503, so a request waits up to 15 s now, eight at once; only the others get the
+503. An original that ffmpeg could not scale was kept in the small one's place for good: it is sent and not kept, and ffmpeg tried again after a pause that
+doubles. A picture replaced by an older file, or a still replaced alone, kept its address: the scan (Node's and Rust's) now keeps name, size and time of each
+picture (`local_items.art.seen`, new column `media_files.thumbSeen`), and only a changed one gets a new version; rows from before keep theirs. Pictures that
+cannot be made are noted in `local/not-made.json`, so a restart starts no disk for them. The pass works in lots of 20 in the line of heavy work, with low
+priority; without a place for ffmpeg five times in a row the lot ends, not the pass (no test). Jellyfin's pictures have turns of their own.
+
+Tests: `few_requests_wait_for_a_disk_that_hangs`, `a_disk_that_starts_in_time_gives_the_picture`, `an_original_that_was_not_scaled_is_sent_and_not_kept`,
+`a_jellyfin_that_hangs_leaves_the_folders_their_turns`, `what_cannot_be_made_starts_no_disk_again`, `copies_are_made_ahead_in_their_turn`, `picture_notes.rs`,
+`a_picture_keeps_its_version_until_it_changes`, "pictures replaced" in `library-scan.json` (recorded anew), `test/picture-versions.test.ts`. ffmpeg's words are
+tried by `scripts/smoke-media.sh` with the image's own ffmpeg and by `a_real_ffmpeg_takes_the_words` where there is one. The Node tests ran; Rust was not
+compiled when this was written.
+
+2026-12-23, last look: a pass while the library's folder was not mounted noted every missing copy as gone for good. A folder that is missing or empty, or a
+disk error, is "away" now: nothing is noted and the pass comes again (an hour, doubling to a day). Four requests wait for a copy, not eight: a browser has six
+connections to an address. Tests: `pictures_of_a_folder_that_was_away_are_made_when_it_is_back`, `only_an_error_of_the_disk_is_no_answer`. Not compiled when this was written.
+
+## Node holds the catalog on demand and Rust builds it, by default (2026-12-23)
+
+`catalogHold` is `onDemand` where nothing is saved. As before it counts only behind the Rust front door without TLS in Node; every other
+install keeps the copy. The way back is `always` in Admin, at once. Measured with a script on a database copy of 2026-12-04 (132,268
+titles, a file of 217 MB, Windows, resident memory): `always` loads the file once at the start, 122 to 342 MB, with no second copy beside it;
+`onDemand` reads the header in 3 ms and stays at 122 MB. A load takes 0.6 s. Twenty loads and drops ended where they began, but the
+memory goes back only with the next garbage collection (within 20 s when idle); a load right after a drop had both copies for a moment.
+The warm-up of all lists, with a stand-in that has nothing new, took it to 422 MB for a moment (630 with `always`), and as much with
+the release before (652). A build in the worker added about 400 MB. Not measured in the image, whose memory allocator is another.
+
+`catalogBuild` is `rust` by default too: while the worker builds, a request left to Node would wait for it (22 s here); only a child's
+build can be stopped for it. An install without the Rust program goes on building in the worker; what an admin saved stays. The front door
+starts Node with `--max-semi-space-size=4` (17 MB less at rest, 63 MB less at the start's peak, measured as above), unless `NODE_OPTIONS`
+has a value of its own. With no catalog file and none that can be
+written, requests left to Node are answered from the lists and a people index of its own, not refused; a warning says so once. A log line `[memory] after the start` says once where Node's memory stands and whether the copy is held.
+
+Tests: `test/catalog-hold-default.test.ts`, `test/catalog-no-file.test.ts`, `the_owners_young_space_wins`, `the_online_lists_can_be_left_to_node` (how Node is started); the settings' recording changed by hand to the new defaults (`gen-admin-settings.ts` gives the
+same). Type-checked only, not run when this was written.

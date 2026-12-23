@@ -13,6 +13,7 @@
 
 import { logger } from "@/infra/logger";
 import { acquireTurn, releaseTurn } from "@/services/jobsRust";
+import { noteJob } from "@/services/ownerNotices";
 
 export interface JobDef {
   name: string;
@@ -102,6 +103,7 @@ async function drain(): Promise<void> {
         s.running = false;
         s.lastEnd = Date.now();
         s.nextDue = nextDueFor(s.def, s.lastEnd);
+        noteJob(name, s.lastError);
         await releaseTurn(turn);
       }
     }

@@ -647,6 +647,7 @@ impl Lists {
     /// | path | message | answer |
     /// |---|---|---|
     /// | `category` | `{series, id}` | `{ok: [titles]}`, `{down}`, `{failed, paused}` |
+    /// | `refresh` | `{series, id}`: a list Node has, older than a day | `{ok: whether it was looked for}` at its end; false: nothing changed |
     /// | `series-info` | `{id}` | `{ok: {info, episodes, seasons}}`, the same |
     /// | `hide` | `{id: "movie_12", categories}` | `{ok: [keys]}`: the lists it was taken out of |
     /// | `run` | `{task, full}`: `films`, `series`, `info`, `catch_up`, `guide` | `{ok: true}` at once |
@@ -668,6 +669,13 @@ impl Lists {
                     return bad();
                 };
                 self.finish(async move { Ok(me.category_for_node(series, id).await) })
+                    .await
+            }
+            "/lists/refresh" => {
+                let (Some(id), series) = (id, message["series"] == true) else {
+                    return bad();
+                };
+                self.finish(async move { Ok(ok(me.look_for_new(series, &id).await)) })
                     .await
             }
             "/lists/series-info" => {
@@ -747,12 +755,19 @@ impl Lists {
         if listed.is_stale {
             let me = self.clone();
             self.go(async move {
-                let begun = me.begin(true).await;
-                let ran = refresh(&me.ctx(&begun), series, &id).await;
-                me.tell_ran(ran).await;
+                me.look_for_new(series, &id).await;
             });
         }
         ok(&listed.json)
+    }
+
+    /// What is new in one category, in the background. Whether the list is up to date now.
+    async fn look_for_new(&self, series: bool, id: &str) -> bool {
+        let begun = self.begin(true).await;
+        let ran = refresh(&self.ctx(&begun), series, id).await;
+        let is_read = ran.ran;
+        self.tell_ran(ran).await;
+        is_read
     }
 
     async fn info_for_node(&self, id: i64) -> String {

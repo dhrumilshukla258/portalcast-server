@@ -7,13 +7,15 @@
 //! - a change: name, role, isActive; a new password: passwordHash, salt, resetToken, resetTokenExpires;
 //!   signInsEndedAt
 //!
-//! and updatedAt with each. A deleted account takes its progress, My List and subtitle choices along.
+//! and updatedAt with each. A deleted account takes its progress, My List and subtitle choices along; what it watched
+//! counted in what others see first, so their Homes are made anew (`After::HistoryGone`).
 //!
 //! - One transaction per change, a writer's from its start: it reads whether the caller still is an admin,
 //!   refuses what would leave no active admin, stores the change and ends the sign-ins. Two admins at once
 //!   come one after the other.
 //! - Switching an account off or on, another role and a new password end its sign-ins. On too: a sign-in
 //!   stored while the account was being switched off must not come back with it.
+//! - Switched off, deleted or with a new password, it loses its stream links too, and what plays on them ends.
 //! - The time is read inside the transaction: hashing and waiting took theirs, and a sign-in may have been
 //!   made meanwhile.
 //! - A password is hashed before the database is locked, and never gets into what is stored, logged or told.
@@ -24,6 +26,7 @@ use crate::api::object;
 use crate::auth::{Context, issue_refresh_token, made_at, truthy};
 use crate::js_json::restringify;
 use crate::mail;
+use crate::outcome::viewer_labels;
 use crate::route_gate::{ACCESS_S, js_truthy};
 use crate::secret::Secret;
 use crate::security::Event;
@@ -503,6 +506,9 @@ pub fn change(
         log_ended(id, ended, reason);
         said = said.then(After::Forget(id));
     }
+    if goes_off || hash.is_some() {
+        said = said.then(After::StreamsEnd(viewer_labels(id, old.email.as_deref())));
+    }
     if !changed.is_empty() {
         said = said.then(event(who, id, &format!("changed: {}", changed.join(", "))));
     }
@@ -563,6 +569,7 @@ pub fn delete(c: &mut Connection, id: i64, who: &Admin, x: &Ctx) -> Result<Said,
     }
     let reason = "account deleted";
     let ended = end_sign_ins(&tx, id, reason, (x.now)())?;
+    let (profiles, watched) = crate::viewer::history_of(&tx, id)?;
     for sql in BELONGINGS {
         tx.execute(sql, [id])?;
     }
@@ -572,9 +579,17 @@ pub fn delete(c: &mut Connection, id: i64, who: &Admin, x: &Ctx) -> Result<Said,
         ("success", Some(true.into())),
         ("message", Some("User deleted successfully".into())),
     ]);
-    Ok(Said::ok(json)
+    let mut said = Said::ok(json)
         .then(After::Forget(id))
-        .then(event(who, id, "deleted")))
+        .then(After::StreamsEnd(viewer_labels(id, old.email.as_deref())));
+    if !profiles.is_empty() {
+        said = said.then(After::HistoryGone {
+            user: id,
+            profiles,
+            watched,
+        });
+    }
+    Ok(said.then(event(who, id, "deleted")))
 }
 
 #[cfg(test)]

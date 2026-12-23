@@ -1,6 +1,6 @@
 // The "All Movies" / "All Series" catalog for the routes: the snapshot view (catalog/views.ts)
 // when the catalog snapshot is on, content/catalogUnion.ts when it is off. The one place that
-// chooses; routes never call either directly. With the snapshot on, the union is never built
+// chooses; routes never call either directly. With the snapshot on, the union is not built
 // (it would hold the ~186 MB of parsed lists the snapshot replaces): requests wait for the
 // snapshot instead (loaded from its file at start in about half a second). Held on demand
 // (setting catalogHold), the snapshot is loaded when a request needs it and dropped after 5 idle
@@ -9,7 +9,7 @@
 import { setting } from "@/config/settings";
 import { searchCatalog } from "@/content/searchIndex";
 import { localSearch } from "@/content/library/catalog";
-import { getCatalogUnion, catalogItem, applyOverridesToMatches } from "@/content/catalogUnion";
+import { getCatalogUnion, dropCatalogUnions, catalogItem, applyOverridesToMatches } from "@/content/catalogUnion";
 import { readGenres } from "@/infra/storage";
 import { xtreamCache } from "@/services/xtreamCache";
 import { getHiddenGenreIds } from "@/content/overrides";
@@ -32,11 +32,12 @@ function concat(first: any[], rest: PagedList): PagedList {
 
 /** The snapshot view, or undefined when the snapshot is off or could not be built (then the
  *  union answers, as before). Null: the catalog is empty. Held on demand, the snapshot is loaded
- *  here when it is not (loadCatalog) and never the union: that throws instead. */
+ *  here when it is not (loadCatalog); without a file to load the union answers, until there is one. */
 async function view(type: CatalogType, profileId: number | undefined) {
   if (!setting<boolean>("catalogSnapshot")) return undefined;
   const snap = await loadCatalog();
   if (!snap) return undefined;
+  dropCatalogUnions();
   return allView(type, profileId, snap);
 }
 

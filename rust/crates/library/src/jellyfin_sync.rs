@@ -331,6 +331,7 @@ fn art_of(item: &Value) -> Option<Art> {
         poster: poster.map(|_| "Primary".into()),
         backdrop: backdrop.map(|_| "Backdrop".into()),
         logo: logo.map(|_| "Logo".into()),
+        ..Art::default()
     })
 }
 
@@ -1056,6 +1057,7 @@ fn file_columns(library: &Library, item: i64, file: &Found<'_>) -> Columns {
         ("episodeTitle", sql(episode.and_then(|e| e.name.as_deref()))),
         ("nfo", sql(episode.map(|e| e.nfo.as_str()))),
         ("thumb", sql(still.map(|_| ROOT))),
+        ("thumbSeen", Sql::Null),
     ]
 }
 

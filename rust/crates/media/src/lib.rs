@@ -12,6 +12,7 @@ pub mod local_files;
 pub mod local_hls;
 pub mod local_images;
 pub mod media_probe;
+mod picture_notes;
 pub mod picture_sizes;
 pub mod subtitle_accounts;
 pub mod subtitle_choices;

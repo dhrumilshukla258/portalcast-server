@@ -1,3 +1,4 @@
+import { endStreamsOf } from "@/services/viewerStreams";
 import { ServerRoute } from "@hapi/hapi";
 import { issueRefreshToken, revokeAllForUser } from "@/services/RefreshTokens";
 import { accessTokenFor } from "@/auth/accessToken";
@@ -260,6 +261,7 @@ export const userManagementRoutes: ServerRoute[] = [
         }
         // Only now: what is read again is what was saved.
         forgetAccountStatus(user.id);
+        if (password || isActive === false) await endStreamsOf(user);
 
         // Trigger the approval email if the status changed from inactive to active
         if (isNewlyApproved) {
@@ -315,6 +317,7 @@ export const userManagementRoutes: ServerRoute[] = [
           return done;
         });
         forget();
+        await endStreamsOf(user);
         return { success: true, message: "User deleted successfully" };
       } catch (error) {
         logger.error({ err: error }, "Error deleting user");

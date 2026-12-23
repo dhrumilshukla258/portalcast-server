@@ -13,6 +13,8 @@ pub mod channel_logos;
 pub mod custom_art;
 pub mod failure_rows;
 pub mod multipart;
+pub mod node_news;
+pub mod owner_notices;
 pub mod portal_figures;
 pub mod portal_health;
 pub mod profile_secrets;
@@ -32,8 +34,8 @@ use portalcast_library::{jellyfin_sync, library_probe, library_scan};
 use portalcast_lists::{list_routes, list_side};
 use portalcast_media::{jellyfin_relay, local_files};
 use portalcast_net::{
-    api, list_source, list_store, route_gate, security, stream_tokens, tmdb_http, upstream,
-    watching,
+    api, list_source, list_store, outcome, route_gate, security, stream_tokens, tmdb_http,
+    upstream, viewer, watching,
 };
 #[cfg(test)]
 use portalcast_net::{provider_door, stream_events};

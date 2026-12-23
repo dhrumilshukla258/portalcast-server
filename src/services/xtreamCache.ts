@@ -13,6 +13,7 @@ import { inHeavyTurn, patience } from "@/infra/heavyTurn";
 import { activeSlot, profileKey } from "@/config/profileSlots";
 import { ofOtherProfile } from "@/providers/profileIds";
 import { discoverOnDemand, onHoldSweep } from "@/content/discoverHold";
+import { forgetDoubt, mayGo } from "@/services/listDoubts";
 import { askLists, isListKey, listsByRust, refuseListWrite } from "@/content/listsFromRust";
 
 const TTL_MS = 24 * 60 * 60 * 1000;
@@ -173,7 +174,21 @@ export function forgetLists(keys: string[]): void {
   }
 }
 
-/** A category from the front door, which refreshes one that is older than a day by itself. */
+const refreshingInRust = new Set<string>();
+/** The front door looks for what is new in a list that is older than a day; the list itself, which can be 25 MB, is
+ *  read here already. Once it was looked for the next read is from the table, where its new time is; while the provider is
+ *  away the copy here stays, and is not unpacked for every open. */
+function refreshInRust(series: boolean, categoryId: string): void {
+  const key = `${series ? "series_list_" : "vod_streams_"}${categoryId}`;
+  if (refreshingInRust.has(key)) return;
+  refreshingInRust.add(key);
+  askLists("refresh", { series, id: categoryId })
+    .then((isRead) => { if (isRead === true) memDelete(key); })
+    .catch((e: any) => logger.warn(`[XtreamCache] ${key} is not refreshed: ${e?.message ?? e}`))
+    .finally(() => refreshingInRust.delete(key));
+}
+
+/** A category nobody has opened yet, from the front door. */
 async function categoryFromRust(series: boolean, categoryId: string): Promise<any[]> {
   const list = await askLists("category", { series, id: categoryId });
   forgetLists([`${series ? "series_list_" : "vod_streams_"}${categoryId}`]);
@@ -528,7 +543,11 @@ async function getOrRefreshVodStreamsInner(categoryId: string): Promise<any[]> {
   const { value: cached, isStale } = await xtreamCache.getWithStaleness<any[]>(cacheKey);
 
   if (cached && !isStale) return cached;
-  if (listsByRust()) return categoryFromRust(false, categoryId);
+  if (listsByRust()) {
+    if (!cached) return categoryFromRust(false, categoryId);
+    refreshInRust(false, categoryId);
+    return cached;
+  }
 
   if (cached) {
     refreshVodStreamsInBackground(categoryId, cached);
@@ -597,7 +616,11 @@ async function getOrRefreshSeriesListInner(categoryId: string): Promise<any[]> {
   const isNativeSeries = await isNativeSeriesSource();
 
   if (cached && !isStale) return cached;
-  if (listsByRust()) return categoryFromRust(true, categoryId);
+  if (listsByRust()) {
+    if (!cached) return categoryFromRust(true, categoryId);
+    refreshInRust(true, categoryId);
+    return cached;
+  }
 
   if (cached) {
     refreshSeriesListInBackground(categoryId, cached, isNativeSeries);
@@ -913,7 +936,8 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
     const incomplete = (key: string, read: number, total: number) => logger.warn(`[Catchup] ${key}: only ${read} of ${total} could be read, nothing removed`);
 
     // ── Helper: reconcile a mixed movie+series category from getMovies() ────────
-    const reconcileMovieGenre = async (genre: any) => {
+    // Each gives "doubted" when titles are missing that stay for now (services/listDoubts.ts).
+    const reconcileMovieGenre = async (genre: any, doubtKey: string): Promise<"doubted" | void> => {
       const vodKey    = `vod_streams_${genre.id}`;
       const seriesKey = `series_list_${genre.id}`;
 
@@ -968,8 +992,13 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
         }
 
         // Any local items NOT seen in the pages we scanned were deleted from portal
-        const deletedMovieIds  = new Set([...existingMovieIds].filter(id => seenPortalIds.has(`m:${id}`) === false && balance < diff && read >= portalTotal));
-        const deletedSeriesIds = new Set([...existingSeriesIds].filter(id => seenPortalIds.has(`s:${id}`) === false && balance < diff && read >= portalTotal));
+        const missing = {
+          films: [...existingMovieIds].filter(id => seenPortalIds.has(`m:${id}`) === false && balance < diff && read >= portalTotal),
+          shows: [...existingSeriesIds].filter(id => seenPortalIds.has(`s:${id}`) === false && balance < diff && read >= portalTotal),
+        };
+        const go = await mayGo(doubtKey, missing, { films: existingMovieIds.size, shows: existingSeriesIds.size });
+        const deletedMovieIds  = new Set(go.films);
+        const deletedSeriesIds = new Set(go.shows);
 
         if (onRemoved) {
           for (const id of deletedMovieIds) await onRemoved(`movie_${id}`, genre.id);
@@ -995,6 +1024,7 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
           await xtreamCache.set(seriesKey, all);
           logger.info(`[Catchup] ${seriesKey}: +${toAddSeries.length} added, -${deletedSeriesIds.size} removed (total=${all.length})`);
         }
+        if (go.films.length + go.shows.length < missing.films.length + missing.shows.length) return "doubted";
 
       } else {
         // ── Deletions detected: scan ALL pages to find what's gone, pick up new items too ──
@@ -1026,33 +1056,42 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
           }
         }
 
-        const keptMovies  = existingMovies.filter((m: any) => portalMovieIds.has(String(m.stream_id)));
-        const removedMovieIds = existingMovies.filter((m: any) => !portalMovieIds.has(String(m.stream_id))).map((m: any) => String(m.stream_id));
+        const missing = {
+          films: [...existingMovieIds].filter((id) => !portalMovieIds.has(id)),
+          shows: [...existingSeriesIds].filter((id) => !portalSeriesIds.has(id)),
+        };
+        const go = await mayGo(doubtKey, missing, { films: existingMovieIds.size, shows: existingSeriesIds.size });
+        const [goneMovies, goneSeries] = [new Set(go.films), new Set(go.shows)];
+        const isDoubted = goneMovies.size + goneSeries.size < missing.films.length + missing.shows.length;
+        // Nothing leaves: only what is new is written.
+        const isWhole = !isDoubted || goneMovies.size + goneSeries.size > 0;
+        const keptMovies  = existingMovies.filter((m: any) => !goneMovies.has(String(m.stream_id)));
+        const removedMovieIds = go.films;
         if (onRemoved) for (const id of removedMovieIds) await onRemoved(`movie_${id}`, genre.id);
         const allMovies = [
           ...toAddMovies.map((m, i) => mapVodItem(m, i + 1, genre.id)),
           ...keptMovies.map((m: any, i: number) => ({ ...m, num: toAddMovies.length + i + 1 })),
         ];
-        await xtreamCache.set(vodKey, allMovies);
+        if (isWhole || toAddMovies.length > 0) await xtreamCache.set(vodKey, allMovies);
         logger.info(`[Catchup] ${vodKey}: -${removedMovieIds.length} removed, +${toAddMovies.length} added (total=${allMovies.length})`);
 
         if (!isNativeSeries) {
-          const keptSeries  = existingSeries.filter((s: any) => portalSeriesIds.has(String(s.series_id)));
-          const removedSeriesIds = existingSeries.filter((s: any) => !portalSeriesIds.has(String(s.series_id))).map((s: any) => String(s.series_id));
+          const keptSeries  = existingSeries.filter((s: any) => !goneSeries.has(String(s.series_id)));
+          const removedSeriesIds = go.shows;
           if (onRemoved) for (const id of removedSeriesIds) await onRemoved(`series_${id}`, genre.id);
           const allSeries = [
             ...toAddSeries.map((s, i) => mapSeriesItem(s, i + 1, genre.id)),
             ...keptSeries.map((s: any, i: number) => ({ ...s, num: toAddSeries.length + i + 1 })),
           ];
-          await xtreamCache.set(seriesKey, allSeries);
+          if (isWhole || toAddSeries.length > 0) await xtreamCache.set(seriesKey, allSeries);
           logger.info(`[Catchup] ${seriesKey}: -${removedSeriesIds.length} removed, +${toAddSeries.length} added (total=${allSeries.length})`);
         }
+        if (isDoubted) return "doubted";
       }
     };
 
     // ── Helper: reconcile a native series category from getSeries() ─────────────
-    const reconcileSeriesGenre = async (genre: any) => {
-      const seriesKey = `series_list_${genre.id}`;
+    const reconcileSeriesGenre = async (genre: any, seriesKey: string): Promise<"doubted" | void> => {
 
       const page1Res    = await provider.getSeries({ category: genre.id, page: 1 });
       const portalTotal = Number(page1Res?.js?.total_items ?? 0);
@@ -1094,7 +1133,8 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
           }
         }
 
-        const deletedIds = new Set([...existingIds].filter(id => !seenIds.has(id) && balance < diff && read >= portalTotal));
+        const missing = [...existingIds].filter(id => !seenIds.has(id) && balance < diff && read >= portalTotal);
+        const deletedIds = new Set((await mayGo(seriesKey, { films: [], shows: missing }, { films: 0, shows: existingIds.size })).shows);
         if (onRemoved) for (const id of deletedIds) await onRemoved(`series_${id}`, genre.id);
         const kept       = existing.filter((s: any) => !deletedIds.has(String(s.series_id)));
         const all        = [
@@ -1103,6 +1143,7 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
         ];
         await xtreamCache.set(seriesKey, all);
         logger.info(`[Catchup] ${seriesKey}: +${toAdd.length} added, -${deletedIds.size} removed (total=${all.length})`);
+        if (deletedIds.size < missing.length) return "doubted";
 
       } else {
         logger.info(`[Catchup] ${seriesKey}: net ${diff} — scanning all pages to find deletions (local=${localTotal}, portal=${portalTotal})`);
@@ -1118,8 +1159,10 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
         if (allPortalItems.length < portalTotal) return incomplete(seriesKey, allPortalItems.length, portalTotal);
         const portalIds = new Set(allPortalItems.map((s: any) => String(s.id)));
         const toAdd     = allPortalItems.filter((s: any) => !existingIds.has(String(s.id)));
-        const kept      = existing.filter((s: any) => portalIds.has(String(s.series_id)));
-        const removedIds = existing.filter((s: any) => !portalIds.has(String(s.series_id))).map((s: any) => String(s.series_id));
+        const missing   = [...existingIds].filter((id) => !portalIds.has(id));
+        const removedIds = (await mayGo(seriesKey, { films: [], shows: missing }, { films: 0, shows: existingIds.size })).shows;
+        const gone      = new Set(removedIds);
+        const kept      = existing.filter((s: any) => !gone.has(String(s.series_id)));
         if (onRemoved) for (const id of removedIds) await onRemoved(`series_${id}`, genre.id);
         const all       = [
           ...toAdd.map((s, i) => mapSeriesItem(s, i + 1, genre.id)),
@@ -1127,7 +1170,14 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
         ];
         await xtreamCache.set(seriesKey, all);
         logger.info(`[Catchup] ${seriesKey}: -${removedIds.length} removed, +${toAdd.length} added (total=${all.length})`);
+        if (removedIds.length < missing.length) return "doubted";
       }
+    };
+
+    // Any end but a doubt ends the doubt there was; so does a scan that broke off.
+    const compare = async (genre: any, key: string, reconcile: typeof reconcileMovieGenre) => {
+      let end: "doubted" | void = undefined;
+      try { end = await reconcile(genre, key); } finally { if (end !== "doubted") await forgetDoubt(key); }
     };
 
     // Another profile's categories are not this portal's to compare.
@@ -1138,7 +1188,7 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
     const pass = patience();
     for (const genre of movieGenres) {
       if (!genre.id || genre.id === "*" || !matchesFilter(String(genre.id))) continue;
-      try { await inHeavyTurn(`comparing category ${genre.id}`, () => reconcileMovieGenre(genre), { pass }); } catch (e: any) { logger.error(`[Catchup] Failed ${genre.id}: ${e.message}`); }
+      try { await inHeavyTurn(`comparing category ${genre.id}`, () => compare(genre, `vod_streams_${genre.id}`, reconcileMovieGenre), { pass }); } catch (e: any) { logger.error(`[Catchup] Failed ${genre.id}: ${e.message}`); }
       await pace();
     }
 
@@ -1148,7 +1198,7 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
       const seriesGenres = await readGenres("series");
       for (const genre of seriesGenres) {
         if (!genre.id || genre.id === "*" || processedIds.has(String(genre.id)) || !matchesFilter(String(genre.id))) continue;
-        try { await inHeavyTurn(`comparing category ${genre.id}`, () => reconcileMovieGenre(genre), { pass }); } catch (e: any) { logger.error(`[Catchup] Failed series-only genre ${genre.id}: ${e.message}`); }
+        try { await inHeavyTurn(`comparing category ${genre.id}`, () => compare(genre, `series_list_${genre.id}`, reconcileMovieGenre), { pass }); } catch (e: any) { logger.error(`[Catchup] Failed series-only genre ${genre.id}: ${e.message}`); }
         await pace();
       }
     }
@@ -1158,7 +1208,7 @@ async function catchupScanNow(options: CatchupScanOptions = {}): Promise<boolean
       const seriesGenres = await readGenres("series");
       for (const genre of seriesGenres) {
         if (!genre.id || genre.id === "*" || !matchesFilter(String(genre.id))) continue;
-        try { await inHeavyTurn(`comparing category ${genre.id}`, () => reconcileSeriesGenre(genre), { pass }); } catch (e: any) { logger.error(`[Catchup] Failed series ${genre.id}: ${e.message}`); }
+        try { await inHeavyTurn(`comparing category ${genre.id}`, () => compare(genre, `series_list_${genre.id}`, reconcileSeriesGenre), { pass }); } catch (e: any) { logger.error(`[Catchup] Failed series ${genre.id}: ${e.message}`); }
         await pace();
       }
     }

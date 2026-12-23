@@ -76,6 +76,10 @@ export class MediaFile extends Model {
   @Column(DataType.TEXT)
   declare thumb: string | null;
 
+  /** What the last scan saw of `thumb`, and the version of its address (content/library/art.ts). Null: the version is `mtimeMs`. */
+  @Column(DataType.JSON)
+  declare thumbSeen: { is: string; v: number } | null;
+
   /** From the file name ("2160p", "Director's Cut") or the probed resolution. */
   @Column(DataType.STRING)
   declare versionLabel: string | null;

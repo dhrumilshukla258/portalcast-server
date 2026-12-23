@@ -154,6 +154,10 @@ async fn nodes_questions() {
         listed.await.unwrap(),
         r#"{"ok":[{"num":1,"stream_id":5},{"num":2,"stream_id":6}]}"#
     );
+    // One that Node has already is not sent once more, and Node hears that nobody answered.
+    let old = json!({ "series": false, "id": "10" });
+    let refreshed = world.ask("/lists/refresh", old).await;
+    assert_eq!(refreshed.unwrap(), r#"{"ok":false}"#);
     let hidden = json!({ "id": "movie_5", "categories": ["10", "11"] });
     let hidden = world.ask("/lists/hide", hidden).await;
     assert_eq!(hidden.unwrap(), r#"{"ok":["vod_streams_10"]}"#);
@@ -190,6 +194,7 @@ async fn nodes_questions() {
             .await
             .is_err()
     );
+    assert!(world.ask("/lists/refresh", json!({})).await.is_err());
     assert!(
         world
             .ask("/lists/hide", json!({ "id": "movie_5" }))

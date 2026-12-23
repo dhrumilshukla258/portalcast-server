@@ -11,11 +11,14 @@
 //!   name and nothing else of the app's. A playlist is no file to keep: its segments are sent one after the
 //!   other as one `.ts` file.
 //! - **The file is sent as it arrives**, a few pieces in memory, whatever its size. A resumed download
-//!   (`Range: bytes=N-` or `bytes=N-M`, no `If-Range`) is asked of the provider as it is: one that answers 206
+//!   (`Range: bytes=N-` or `bytes=N-M`, and its `If-Range`) is asked of the provider as it is: one that answers 206
 //!   from N on sends no more than is wanted; one that answers 200 sends the whole file, and hapi's rules cut the
-//!   part out (hapi_bytes.rs), as Node does for every range. An answer that does not start at N, or a 416,
-//!   is asked for again without a range. When the app goes, or takes nothing for `STALLED`, the provider's
-//!   connection closes at once (`Leash`).
+//!   part out (hapi_bytes.rs), as Node does for every range. An answer that does not start at N or is of another
+//!   file than `If-Range` says, or a 416, is asked for again without a range, once its connection is closed: many
+//!   a provider allows one. When the app goes, or takes nothing for `STALLED`, the provider's connection closes at
+//!   once (`Leash`).
+//! - **The provider's headers**: `PASSED_ON`, with the two a browser needs to go on after a pause (`ETag`,
+//!   `Last-Modified`). Node hands on all of them for Xtream and M3U, its cookies and its server's name too.
 //! - **The name** is the title, cleaned: no path parts, no control characters, no quotes (`file_name`), and
 //!   sent twice, as `filename="` for old apps (ASCII) and as `filename*=` (all of it). Node sent the title with
 //!   only its path characters left out, so a title with a letter outside Latin-1 made its answer fail.
@@ -29,8 +32,7 @@ use crate::body::{Body, BoxError};
 use crate::hapi_bytes::{self, Made, Payload};
 use crate::media_probe::Leash;
 use crate::provider_downloads::{
-    ENDING, Lines, PASSED_ON, PLAYLIST_BYTES, PLAYLISTS, ending_of, is_file, is_plain_range,
-    lines_of,
+    ENDING, Lines, PASSED_ON, PLAYLIST_BYTES, PLAYLISTS, ending_of, is_file, lines_of, resume,
 };
 use crate::provider_stalker::address_alone;
 use crate::settings::js_trim;
@@ -42,7 +44,7 @@ use crate::upstream::{Ask, Facts, Failed, Got, Limits, Reach, Upstream, environm
 use bytes::Bytes;
 use http_body_util::{BodyExt, Limited};
 use hyper::body::Frame;
-use hyper::header::{self, HeaderMap, HeaderValue};
+use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Response, StatusCode};
 use serde_json::Value;
 use std::future::Future;
@@ -156,43 +158,60 @@ impl Target {
         (!is_address).then_some(cmd)
     }
 
-    /// What the portal is asked for.
-    fn asked(&self, range: Option<&str>) -> Value {
+    /// What the portal is asked for; `resume`: from where on (`resume_of`).
+    fn asked(&self, resume: &HeaderMap) -> Value {
+        let text = |name: HeaderName| resume.get(name).and_then(|v: &HeaderValue| v.to_str().ok());
+        let (range, if_range) = (text(header::RANGE), text(header::IF_RANGE));
         match &self.id {
             Some(id) => serde_json::json!({
                 "id": id, "series": self.series.as_deref().unwrap_or("0"),
-                "isSeries": self.is_series, "cmd": self.internal_cmd(), "range": range,
+                "isSeries": self.is_series, "cmd": self.internal_cmd(), "range": range, "ifRange": if_range,
             }),
-            None => serde_json::json!({ "path": self.path, "range": range }),
+            None => serde_json::json!({ "path": self.path, "range": range, "ifRange": if_range }),
         }
     }
 }
 
 // ── ranges ──────────────────────────────────────────────────────────────────────
 
-/// The range of a resumed download, when it is one the provider may be asked for.
-fn range_of(ctx: &Ctx<'_>) -> Option<String> {
-    let headers = ctx.request.headers;
-    if *ctx.request.method != Method::GET || headers.contains_key(header::IF_RANGE) {
-        return None;
+/// Where a resumed download goes on, when the provider may be asked for that (provider_downloads.rs `resume`).
+fn resume_of(ctx: &Ctx<'_>) -> HeaderMap {
+    if *ctx.request.method != Method::GET {
+        return HeaderMap::new();
     }
-    let range = headers.get(header::RANGE)?.to_str().ok()?;
-    is_plain_range(range).then(|| range.to_string())
+    let headers = ctx.request.headers;
+    let text = |name: HeaderName| {
+        headers
+            .get(name)
+            .and_then(|v: &HeaderValue| v.to_str().ok())
+    };
+    resume(text(header::RANGE), text(header::IF_RANGE))
 }
 
 fn first_of(text: &str) -> Option<u64> {
     text.split('-').next()?.parse().ok()
 }
 
-/// The provider's answer to a range is no use: a 416, or a part that starts elsewhere.
-fn must_start_over(status: StatusCode, headers: &HeaderMap, range: &str) -> bool {
+/// The provider's answer to `resume` is no use: a 416, a part that starts elsewhere, or one of another file than the
+/// app has the beginning of.
+fn must_start_over(status: StatusCode, headers: &HeaderMap, resume: &HeaderMap) -> bool {
+    let range = resume.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let Some(range) = range.and_then(|r| r.strip_prefix("bytes=")) else {
+        return false;
+    };
+    // An answer that names no file is believed.
+    let is_other = resume.get(header::IF_RANGE).is_some_and(|wanted| {
+        let of = [header::ETAG, header::LAST_MODIFIED].map(|name| headers.get(name));
+        let mut of = of.into_iter().flatten().peekable();
+        of.peek().is_some() && !of.any(|name| name == wanted)
+    });
     let place = headers
         .get(header::CONTENT_RANGE)
         .and_then(|v| v.to_str().ok());
     let starts = place.and_then(|p| first_of(p.strip_prefix("bytes ")?));
     match status {
         StatusCode::RANGE_NOT_SATISFIABLE => true,
-        StatusCode::PARTIAL_CONTENT => starts.is_none() || starts != first_of(&range[6..]),
+        StatusCode::PARTIAL_CONTENT => is_other || starts.is_none() || starts != first_of(range),
         _ => false,
     }
 }
@@ -258,12 +277,9 @@ fn location(headers: &HeaderMap) -> Option<String> {
     (!value.is_empty()).then(|| value.iter().map(|b| char::from(*b)).collect())
 }
 
-/// What a player says: its name, and nothing of the app; and the range, when one is asked for.
-fn player(range: Option<&str>) -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    if let Some(range) = range.and_then(|r| HeaderValue::from_str(r).ok()) {
-        headers.insert(header::RANGE, range);
-    }
+/// What a player says: its name, and nothing of the app but where a resumed download goes on (`resume_of`).
+fn player(resume: &HeaderMap) -> HeaderMap {
+    let mut headers = resume.clone();
     headers.insert(header::ACCEPT, HeaderValue::from_static("*/*"));
     headers.insert(header::USER_AGENT, HeaderValue::from_static(PLAYER));
     headers.insert(
@@ -356,7 +372,7 @@ impl hyper::body::Body for Pieces {
 /// The segments of a playlist, one after the other, until the app goes or one fails: that ends the file
 /// broken, not as if this were all of it.
 async fn pour(hops: Hops, list: Vec<String>, pipe: mpsc::Sender<Result<Bytes, BoxError>>) {
-    let headers = player(None);
+    let headers = player(&HeaderMap::new());
     for text in list {
         let Some(url) = Url::parse(&text).ok().filter(|u| u.has_host()) else {
             let _ = pipe.send(Err("segment: not an address".into())).await;
@@ -411,7 +427,7 @@ enum Trouble {
 /// shared.ts resolveHlsSegmentUrls: the segments of the playlist at `start`, through the lists it leads to.
 async fn segments_of(hops: &Hops, start: &Url) -> Result<Vec<String>, Trouble> {
     let (mut address, mut left) = (start.clone(), PLAYLISTS);
-    let headers = player(None);
+    let headers = player(&HeaderMap::new());
     loop {
         let got = hops.follow(&address, &headers).await;
         let got = got.map_err(|lost| match lost.for_node() {
@@ -503,19 +519,18 @@ impl Downloads {
             return Err("odd_value");
         }
         let target = Target::of(&payload)?;
-        let range = range_of(ctx);
+        let resume = resume_of(ctx);
         let response = if target.id.is_none() && target.path.is_none() {
             error(ctx, StatusCode::BAD_REQUEST, "Missing path or id parameter")
         } else if !ctx.direct_links {
             // None: a portal this process does not ask.
             let portal = portal.ok_or("provider")?;
-            self.open_portal_file(ctx, &target, portal, range.as_deref())
-                .await?
+            self.open_portal_file(ctx, &target, portal, &resume).await?
         } else if target.path.is_some() {
             // No route makes such a token any more.
             return Err("path");
         } else {
-            self.open_link(ctx, &target, range.as_deref()).await?
+            self.open_link(ctx, &target, &resume).await?
         };
         Ok(done(ctx, started, response))
     }
@@ -526,13 +541,15 @@ impl Downloads {
         ctx: &Ctx<'_>,
         target: &Target,
         portal: &P,
-        range: Option<&str>,
+        resume: &HeaderMap,
     ) -> Result<Response<Body>, Left> {
-        let mut found = portal.file(&target.asked(range)).await;
-        if let (Some(range), Ok(Some(file))) = (range, &found)
-            && must_start_over(file.status(), file.headers(), range)
-        {
-            found = portal.file(&target.asked(None)).await;
+        let mut found = portal.file(&target.asked(resume)).await;
+        let is_no_use =
+            |file: &Response<Body>| must_start_over(file.status(), file.headers(), resume);
+        if matches!(&found, Ok(Some(file)) if is_no_use(file)) {
+            // Its connection ends before the next begins.
+            drop(found);
+            found = portal.file(&target.asked(&HeaderMap::new())).await;
         }
         let file = match found {
             Ok(Some(file)) => file,
@@ -568,7 +585,7 @@ impl Downloads {
         &self,
         ctx: &Ctx<'_>,
         target: &Target,
-        range: Option<&str>,
+        resume: &HeaderMap,
     ) -> Result<Response<Body>, Left> {
         let Some(cmd) = &target.cmd else {
             return Ok(error(
@@ -592,11 +609,13 @@ impl Downloads {
         if cmd.contains(".m3u8") {
             return self.open_playlist(ctx, target, &hops, &url).await;
         }
-        let mut found = hops.follow(&url, &player(range)).await;
-        if let (Some(range), Ok(got)) = (range, &found)
-            && must_start_over(got.status, &got.headers, range)
-        {
-            found = hops.follow(&url, &player(None)).await;
+        let mut found = hops.follow(&url, &player(resume)).await;
+        let is_no_use =
+            matches!(&found, Ok(got) if must_start_over(got.status, &got.headers, resume));
+        if is_no_use {
+            // Its connection ends before the next begins.
+            drop(found);
+            found = hops.follow(&url, &player(&HeaderMap::new())).await;
         }
         let got = match found {
             Ok(got) => got,

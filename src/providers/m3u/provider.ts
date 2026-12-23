@@ -26,6 +26,7 @@ import { hostLabel, reasonOf } from "@/infra/logSafe";
 import { dataDir } from "@/infra/paths";
 import { httpClient } from "@/streaming/httpClient";
 import { SignInBrake } from "@/providers/signInBrake";
+import { noteProvider } from "@/services/ownerNotices";
 import { buildLibrary, M3uParser, type M3uLibrary, type M3uShow } from "./parse";
 import { XmltvReader, type Guide } from "./xmltv";
 import type { ArrayData, Channel, Data, EPG_List, Genre, MoviesApiParams, Program, Programs, Video } from "@/types/domain";
@@ -124,7 +125,7 @@ export class M3uProvider implements IProvider {
   private timer: NodeJS.Timeout | null = null;
   private readonly url: string;
   private readonly file: string;
-  private readonly brake = new SignInBrake("The playlist download");
+  private readonly brake = new SignInBrake("The playlist download", noteProvider);
   private readonly guideBrake = new SignInBrake("The guide download");
 
   constructor() {

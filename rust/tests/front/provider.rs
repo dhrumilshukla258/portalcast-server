@@ -21,14 +21,18 @@ fn one_side_asks_the_provider() {
 }
 
 /// A provider on this machine: `/film.mp4` is ten bytes; `/long.mp4` goes on for as long as somebody takes it, and
-/// what is said here is when nobody does any more.
-fn provider_of_files() -> (u16, std::sync::mpsc::Receiver<()>) {
+/// what is said here is when nobody does any more. `/one.mp4` is ten bytes too, for one connection at a time: asked for
+/// a part it begins at the start all the same and goes on and on, and whoever comes meanwhile gets a 403.
+pub fn provider_of_files() -> (u16, std::sync::mpsc::Receiver<()>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (left, gone) = std::sync::mpsc::channel();
+    let is_taken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     std::thread::spawn(move || {
+        use std::sync::atomic::Ordering::SeqCst;
         for stream in listener.incoming() {
             let (mut stream, left) = (stream.unwrap(), left.clone());
+            let is_taken = is_taken.clone();
             std::thread::spawn(move || {
                 let mut asked = Vec::new();
                 let mut byte = [0];
@@ -38,10 +42,29 @@ fn provider_of_files() -> (u16, std::sync::mpsc::Receiver<()>) {
                     }
                     asked.push(byte[0]);
                 }
-                let is_long = asked.starts_with(b"GET /long.mp4");
+                let asked = String::from_utf8(asked).unwrap().to_lowercase();
+                let is_for_one = asked.starts_with("get /one.mp4");
+                let is_part = is_for_one && asked.contains("\r\nrange:");
+                let is_long = is_part || asked.starts_with("get /long.mp4");
                 let length = if is_long { 1_u64 << 40 } else { 10 };
+                let mut status = "200 OK";
+                if is_part {
+                    is_taken.store(true, SeqCst);
+                    status =
+                        "206 Partial Content\r\nContent-Range: bytes 0-1099511627775/1099511627776";
+                } else if is_for_one {
+                    // The connection before may need a moment to end; one that is held does not end at all.
+                    for _ in 0..100 {
+                        if is_taken.load(SeqCst) {
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                    }
+                    if is_taken.load(SeqCst) {
+                        status = "403 Forbidden";
+                    }
+                }
                 let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n"
+                    "HTTP/1.1 {status}\r\nContent-Type: video/mp4\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n"
                 );
                 stream.write_all(head.as_bytes()).unwrap();
                 if !is_long {
@@ -49,6 +72,7 @@ fn provider_of_files() -> (u16, std::sync::mpsc::Receiver<()>) {
                     return;
                 }
                 while stream.write_all(&[0; 16 * 1024]).is_ok() {}
+                is_taken.store(false, SeqCst);
                 let _ = left.send(());
             });
         }
@@ -57,10 +81,15 @@ fn provider_of_files() -> (u16, std::sync::mpsc::Receiver<()>) {
 }
 
 /// A link to a file of that provider, as Node made it, and what the app opens with it.
-fn download_link(front: &Front, port: u16, file: &str) -> String {
+pub fn download_link(front: &Front, port: u16, file: &str) -> String {
+    download_link_of("U", front, port, file)
+}
+
+/// `viewer`: whose link it is.
+pub fn download_link_of(viewer: &str, front: &Front, port: u16, file: &str) -> String {
     let id = random_text()[..32].to_string();
     let cmd = format!("http://127.0.0.1:{port}/{file}");
-    let ask = format!("GET /test/download?id={id}&cmd={cmd} HTTP/1.1\r\n");
+    let ask = format!("GET /test/download?id={id}&user={viewer}&cmd={cmd} HTTP/1.1\r\n");
     let said = json_body(&exchange(front.port, &ask, ""));
     assert_eq!(said["stamped"], 204, "{said}");
     assert_eq!(said["put"]["refused"], serde_json::json!([]), "{said}");
@@ -88,6 +117,14 @@ fn a_download_needs_its_link_and_nothing_else() {
     assert!(part.ends_with("\r\n\r\n234"), "{part}");
     let none = get(&link, "Range: bytes=20-\r\n");
     assert!(none.starts_with("HTTP/1.1 416"), "{none}");
+
+    // A provider that allows one connection and gives no parts: the one for the part ends before the whole is asked for.
+    let one = download_link(&front, port, "one.mp4");
+    let part = get(&one, "Range: bytes=2-4\r\n");
+    assert!(part.starts_with("HTTP/1.1 206"), "{part}");
+    assert!(part.ends_with("\r\n\r\n234"), "{part}");
+    gone.recv_timeout(Duration::from_secs(10))
+        .expect("the first connection ends");
 
     // Without a link, or with one nobody made, nothing is opened here.
     for path in ["/api/v2/download", "/api/v2/download?t=nothing"] {

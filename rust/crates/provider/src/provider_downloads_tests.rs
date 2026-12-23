@@ -142,6 +142,43 @@ async fn a_file_server_is_not_told_who_asks() {
     assert!(is_nobodys(&heard[0]), "{}", heard[0]);
 }
 
+/// A download that goes on after a pause: where, and in which file, is asked of whoever has the file, also behind a
+/// redirect. A playlist has no such place.
+#[tokio::test]
+async fn a_paused_file_goes_on_where_it_was() {
+    let files = &[
+        (
+            "/get.php",
+            "302 Found\r\nLocation: http://files.invalid/film.mp4",
+            "",
+        ),
+        (
+            "/film.mp4",
+            "206 Partial Content\r\nContent-Range: bytes 4-7/8",
+            "film",
+        ),
+        ("/list.m3u8", "200 OK", "#EXTM3U\n1.ts\n"),
+        ("/1.ts", "200 OK", "one"),
+    ];
+    let mut asked = film();
+    asked["range"] = "bytes=4-".into();
+    asked["ifRange"] = "\"abc\"".into();
+    let link = "http://portal.invalid/get.php?f=1";
+    let (file, heard) = got(files, &[link], asked.clone()).await;
+    // Named as the whole file is, and as Node names it: by the link, not by where that leads.
+    assert_eq!(file, Some((206, "php".into(), "film".into())));
+    assert_eq!(heard.len(), 2);
+    for head in &heard {
+        let head = head.to_lowercase();
+        assert!(head.contains("\r\nrange: bytes=4-\r\n"), "{head}");
+        assert!(head.contains("\r\nif-range: \"abc\"\r\n"), "{head}");
+    }
+    let (file, heard) = got(files, &["http://files.invalid/list.m3u8"], asked).await;
+    assert_eq!(file, Some((200, "ts".into(), "one".into())));
+    let has_range = |head: &String| head.to_lowercase().contains("range:");
+    assert!(!heard.iter().any(has_range), "{heard:?}");
+}
+
 /// The portal's own file: the portal knows its device. Then it sends on to another host.
 #[tokio::test]
 async fn a_redirect_leaves_the_session_behind() {
@@ -154,7 +191,7 @@ async fn a_redirect_leaves_the_session_behind() {
         ("/film.mp4", "200 OK", "the film"),
     ];
     let (file, heard) = got(files, &["http://portal.invalid/get.php?f=1"], film()).await;
-    assert_eq!(file.unwrap().2, "the film");
+    assert_eq!(file, Some((200, "php".into(), "the film".into())));
     assert_eq!(heard.len(), 2);
     let own = &heard[0];
     assert!(own.starts_with("GET /get.php?f=1&mac=00:1A:79:00:00:01&token=a+session HTTP"));

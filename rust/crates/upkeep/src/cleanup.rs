@@ -253,6 +253,12 @@ fn is_relay_name(name: &str) -> bool {
     name.len() == 40 && is_hex(name)
 }
 
+/// A picture of My Library (image_cache.rs `Key::local`).
+fn is_local_name(name: &str) -> bool {
+    let hash = finished(name).strip_suffix(".jpg");
+    hash.is_some_and(|hash| hash.len() == 40 && is_hex(hash))
+}
+
 struct Image {
     path: PathBuf,
     size: u64,
@@ -292,6 +298,71 @@ fn images_in(folder: &Path, is_ours: fn(&str) -> bool) -> Vec<Image> {
     found
 }
 
+fn kept_images(folder: &Path) -> Vec<Image> {
+    let of = |size: &&str| images_in(&folder.join(size), is_tmdb_name);
+    KEPT.iter().flat_map(of).collect()
+}
+
+/// The images named by a hash, in folders by its first two digits.
+fn hashed_images(folder: &Path) -> Vec<Image> {
+    type IsOurs = fn(&str) -> bool;
+    let kinds: [(&str, IsOurs); 2] = [("relay", is_relay_name), ("local", is_local_name)];
+    let mut found = Vec::new();
+    for (kind, is_ours) in kinds {
+        let of_kind = folder.join(kind);
+        let parts = names(&of_kind).into_iter();
+        for part in parts.filter(|part| part.len() == 2 && is_hex(part)) {
+            found.extend(images_in(&of_kind.join(part), is_ours));
+        }
+    }
+    found
+}
+
+/// What `give_way` did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Gave {
+    /// The files' bytes.
+    pub removed: u64,
+    /// The disk had no more room after it: whatever fills it is not these images (a snapshot that keeps them, a quota,
+    /// a folder that is elsewhere). More would go for nothing.
+    pub is_useless: bool,
+}
+
+/// As much goes at once, before it is looked whether that helped.
+const AT_ONCE: u64 = 64 << 20;
+
+/// The disk is nearly full: the least recently used images go until `enough` bytes are free, whatever the limit. Each
+/// can be fetched again. Only files `trim_images` would take. `free`: what is free now; None: nothing goes.
+pub fn give_way(folder: &Path, enough: u64, free: &dyn Fn() -> Option<u64>) -> Gave {
+    let mut gave = Gave::default();
+    if !folder.is_absolute() {
+        return gave;
+    }
+    let mut images = kept_images(folder);
+    images.extend(hashed_images(folder));
+    images.sort_by_key(|image| image.used);
+    let mut images = images.iter().peekable();
+    let mut before = free();
+    while let Some(there_is) = before.filter(|free| *free < enough && images.peek().is_some()) {
+        let wanted = (enough - there_is).min(AT_ONCE);
+        let mut removed = 0;
+        while removed < wanted
+            && let Some(image) = images.next()
+        {
+            if std::fs::remove_file(&image.path).is_ok() {
+                removed += image.size;
+            }
+        }
+        gave.removed += removed;
+        before = free();
+        if removed > 0 && before.is_some_and(|now| now <= there_is) {
+            gave.is_useless = true;
+            break;
+        }
+    }
+    gave
+}
+
 /// evictImageCache: copies in sizes no longer kept go, then the least recently used images until the
 /// folder is under 90 % of its limit. Only files of its own folders with the names this server gives are
 /// counted and removed, on both sides, so a setting that names a folder of someone's photos loses nothing
@@ -311,10 +382,7 @@ fn trim_images(folder: &Path, gb: f64) -> Result<String, String> {
             images_in(&folder.join(size), is_tmdb_name),
         )
     });
-    let mut images: Vec<Image> = KEPT
-        .iter()
-        .flat_map(|size| images_in(&folder.join(size), is_tmdb_name))
-        .collect();
+    let mut images = kept_images(folder);
     // Nothing here is this server's: not even an empty folder goes.
     let is_ours = is_own_folder(&relay)
         || !images.is_empty()
@@ -331,9 +399,7 @@ fn trim_images(folder: &Path, gb: f64) -> Result<String, String> {
             }
         }
     }
-    for part in names(&relay).iter().filter(|p| p.len() == 2 && is_hex(p)) {
-        images.extend(images_in(&relay.join(part), is_relay_name));
-    }
+    images.extend(hashed_images(folder));
     let mut total: u64 = images.iter().map(|image| image.size).sum();
     let note = if repeats > 0 {
         format!("{repeats} repeated copies removed; ")
@@ -600,6 +666,80 @@ mod tests {
         }
         assert!(trim_images(Path::new("images"), 1.0).is_err());
         assert_eq!(trim_images(&folder, 0.0).unwrap(), "image cache is off");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Node leaves these; they are made again from the original.
+    #[test]
+    fn copies_of_the_librarys_pictures_count_and_go_too() {
+        let folder = fresh("library");
+        let copy = |n: &str| format!("local/{n}/{}.jpg", n.repeat(20));
+        let (old, new) = (copy("0a"), copy("0b"));
+        for (name, minutes) in [(&old, 60), (&new, 10)] {
+            put(&folder, name);
+            let file = std::fs::File::options()
+                .write(true)
+                .open(folder.join(name))
+                .unwrap();
+            let age = Duration::from_secs(60 * minutes);
+            file.set_modified(SystemTime::now() - age).unwrap();
+        }
+        put(&folder, "local/0a/holiday.jpg");
+        let said = trim_images(&folder, 6000.0 / GB).unwrap();
+        assert_eq!(said, "1 images removed, 0.00 GB left");
+        assert!(!folder.join(&old).exists() && folder.join(&new).exists());
+        assert!(folder.join("local/0a/holiday.jpg").exists());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn images_give_way_oldest_first_and_nothing_else_does() {
+        let folder = fresh("full");
+        let relay = format!("relay/0a/{}", "0a".repeat(20));
+        let (old, new) = (format!("w1280/{OURS}"), format!("w500/{OURS}"));
+        for (name, minutes) in [
+            ("w500/holiday.jpg", 90),
+            (relay.as_str(), 60),
+            (old.as_str(), 30),
+            (new.as_str(), 10),
+        ] {
+            put(&folder, name);
+            let path = folder.join(name);
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            let age = Duration::from_secs(60 * minutes);
+            file.set_modified(SystemTime::now() - age).unwrap();
+        }
+        // A disk of 20,000 bytes with these four; each has 4096.
+        let used = || {
+            let all = ["w500/holiday.jpg", &relay, &old, &new];
+            let there = all.iter().filter(|name| folder.join(name).exists());
+            there.count() as u64 * 4096
+        };
+        let free = || Some(20_000 - used());
+        let gave = give_way(&folder, 11_000, &free);
+        assert_eq!((gave.removed, gave.is_useless), (8192, false));
+        assert!(folder.join("w500/holiday.jpg").exists());
+        assert!(!folder.join(&relay).exists() && !folder.join(&old).exists());
+        assert!(folder.join(&new).exists());
+        assert_eq!(give_way(&folder, 11_000, &free), Gave::default());
+        assert_eq!(give_way(&folder, u64::MAX, &|| None), Gave::default());
+        let elsewhere = Path::new("images");
+        assert_eq!(give_way(elsewhere, u64::MAX, &free), Gave::default());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// What fills the disk is something else: not all pictures go for nothing.
+    #[test]
+    fn images_stay_when_their_going_makes_no_room() {
+        let folder = fresh("useless");
+        let relay = |n: u8| format!("relay/0a/{}", format!("0{n}").repeat(20));
+        for n in 0..5 {
+            put(&folder, &relay(n));
+        }
+        let gave = give_way(&folder, 5000, &|| Some(1000));
+        assert_eq!((gave.removed, gave.is_useless), (4096, true));
+        let left = (0..5).filter(|n| folder.join(relay(*n)).exists());
+        assert_eq!(left.count(), 4);
         let _ = std::fs::remove_dir_all(&folder);
     }
 

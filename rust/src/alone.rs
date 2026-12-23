@@ -300,9 +300,10 @@ impl Alone {
                 Ok(json!({ "ok": true }))
             }
             // Nobody else holds anything of these.
-            "/__front/viewer-changed" | "/__front/stream-events" | "/__front/outbound" => {
-                Ok(json!({ "ok": true }))
-            }
+            "/__front/viewer-changed"
+            | "/__front/viewer-ended"
+            | "/__front/stream-events"
+            | "/__front/outbound" => Ok(json!({ "ok": true })),
             // The leagues are fetched here; the two jobs after an index are put in the queue here too.
             "/__front/sports-wanted" | "/__front/imdb-built" => Ok(json!({ "ok": true })),
             "/__front/date" => {

@@ -193,6 +193,19 @@ const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    // An address keeps its version until its own picture changes, also one from before `seen`; the new picture may be older.
+    name: "pictures replaced",
+    libraries: [lib(1, "Films", "movies", ["films"]), lib(4, "Shows", "series", ["shows"])],
+    steps: [
+      { do: "scan", files: [...FILMS, ...SHOWS].filter((f) => /Nobody|Glass|Season 01|tvshow/.test(f.path)).concat(note("films/Nobody Knows (1999)/fanart.jpg")) },
+      { do: "scan", sql: "UPDATE local_items SET art = json_remove(art, '$.seen')" },
+      { do: "scan", sql: "UPDATE media_files SET thumbSeen = NULL" },
+      { do: "scan", files: [note("films/Nobody Knows (1999)/poster.jpg", "z", AT - 1000), note(`${BAY}/Season 01/metadata/Lantern Bay S01E01 - Pilot.jpg`, "another", AT - 500)] },
+      { do: "scan" },
+      { do: "scan", files: [note("films/Nobody Knows (1999)/fanart.jpg", "z", AT + 9)] },
+    ],
+  },
+  {
     name: "TMDB away",
     libraries: [lib(1, "Films", "movies", ["films"])],
     steps: [

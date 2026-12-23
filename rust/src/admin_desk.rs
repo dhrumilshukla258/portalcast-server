@@ -13,8 +13,9 @@
 //!
 //! - **An answer is made in a task of its own**: whoever asked may hang up, and what was stored is followed by
 //!   what has to follow all the same.
-//! - **A saved setting counts before the answer goes out**, here and in Node (`/__front/setting-saved`). If Node
-//!   does not answer, the row is there and it reads it at its next start.
+//! - **A saved setting counts before the answer goes out**, here and in Node (`/__front/setting-saved`), and so does a
+//!   changed name or place (`/__front/overrides-changed`). If Node does not answer it is told until
+//!   it does (node_news.rs).
 //! - **Figures, while Node lives**: its own requests and streams are counted here too (`POST /figures/noted`), and it
 //!   asks here whether the portal is there (`GET /figures/health`), so that one side alone probes it
 //!   (src/services/figuresFromRust.ts).
@@ -32,10 +33,13 @@ use crate::body::Body;
 use crate::catalog_route::Catalog;
 use crate::failure_rows::Overrides;
 use crate::guide::Guides;
+use crate::home_version::HomeCounters;
 use crate::jobs::Jobs;
 use crate::list_side::Lists;
 use crate::live_connection::LiveConnection;
 use crate::log::{self, Level};
+use crate::node_news::NodeNews;
+use crate::notices::NoticesHere;
 use crate::password::ITERATIONS;
 use crate::portal_figures::Figures;
 use crate::portal_health::{self, Health, Knock};
@@ -46,6 +50,7 @@ use crate::secret::{Secret, Source};
 use crate::security::Security;
 use crate::settings::Settings;
 use crate::stream_failures;
+use crate::stream_tokens::StreamTokens;
 use crate::time::now_ms;
 use crate::title_side::TitleSide;
 use crate::upstream::Upstream;
@@ -60,8 +65,8 @@ use tokio::sync::Notify;
 
 pub use portalcast_admin::admin_settings::Call;
 
-/// How long after a setting did not reach Node it is told again.
-const TELL_AGAIN: Duration = Duration::from_secs(30);
+/// How long an answer waits for Node to know of a change; it is told until it knows (home_version.rs).
+const NODE_KNOWS: Duration = Duration::from_secs(5);
 
 /// What the desk works with.
 pub struct Given {
@@ -70,10 +75,15 @@ pub struct Given {
     pub security: Arc<Security>,
     pub accounts: Arc<Accounts>,
     pub live: Option<Arc<LiveConnection>>,
+    /// What moves the apps' Homes.
+    pub counters: Arc<HomeCounters>,
     pub jobs: Option<Arc<Jobs>>,
     pub settings_changed: Arc<Notify>,
     pub built_in_key: Arc<OnceLock<String>>,
     pub node: Call,
+    pub news: Arc<NodeNews>,
+    /// The links streams are played through.
+    pub tokens: Arc<StreamTokens>,
     pub figures: Option<Arc<FiguresHere>>,
     pub overrides: Arc<Overrides>,
     pub guides: Arc<Guides>,
@@ -409,6 +419,28 @@ impl Desk {
                     tokio::spawn(async move { live.recheck().await });
                 }
             }
+            After::StreamsEnd(viewers) => {
+                let at = now_ms();
+                let (links, open) = given.tokens.end_viewer(&viewers, at);
+                crate::front::log(
+                    json!({ "event": "viewer_streams_ended", "links": links, "open": open }),
+                );
+                let message = json!({ "viewers": viewers, "at": at });
+                given
+                    .news
+                    .tell("/__front/viewer-ended", message, NODE_KNOWS)
+                    .await;
+                // What Node had made by then and only just handed over.
+                given.tokens.end_viewer(&viewers, at);
+            }
+            After::HistoryGone {
+                user,
+                profiles,
+                watched,
+            } => {
+                let ticket = given.counters.account_gone(user, &profiles, watched);
+                given.counters.node_knows(ticket, NODE_KNOWS).await;
+            }
             After::Job(name) => {
                 let asked = json!({ "name": name });
                 if let Some(jobs) = &given.jobs {
@@ -466,21 +498,11 @@ impl Desk {
         }
         // What waits for a changed setting (an IMDb index to build).
         given.settings_changed.notify_one();
-        let node = given.node.clone();
-        let tell = move || {
-            let message = json!({ "key": name });
-            node("/__front/setting-saved", message, Duration::from_secs(5))
-        };
-        if let Err(error) = tell().await {
-            crate::front::log(json!({ "event": "setting_not_passed_on", "error": error }));
-            // Once more, when it may be itself again: it would go on with the old value till its next start.
-            tokio::spawn(async move {
-                tokio::time::sleep(TELL_AGAIN).await;
-                if let Err(error) = tell().await {
-                    crate::front::log(json!({ "event": "setting_lost_on_node", "error": error }));
-                }
-            });
-        }
+        let message = json!({ "key": name });
+        given
+            .news
+            .tell("/__front/setting-saved", message, NODE_KNOWS)
+            .await;
     }
 }
 
@@ -509,6 +531,7 @@ pub struct FiguresHere {
     started: Instant,
     /// What the start left undone (start_up.rs), for the overview.
     problems: Vec<String>,
+    notices: Arc<NoticesHere>,
 }
 
 /// What a count on the overview is when nobody knows it.
@@ -537,13 +560,16 @@ impl FiguresHere {
         provider: Arc<Side>,
         catalog: Arc<Catalog>,
         live: Arc<LiveConnection>,
+        notices: Arc<NoticesHere>,
         problems: Vec<String>,
     ) -> Arc<FiguresHere> {
         let now = now_ms();
+        let health = Arc::new(Health::new(now));
+        notices.use_health(health.clone());
         let here = Arc::new(FiguresHere {
             watching: Arc::new(Watching::new(DEFAULT_IDLE_MS)),
             figures: Arc::new(Figures::new(now)),
-            health: Arc::new(Health::new(now)),
+            health,
             counts: CountsCache::default(),
             provider: provider.clone(),
             security,
@@ -551,6 +577,7 @@ impl FiguresHere {
             live: live.clone(),
             started: Instant::now(),
             problems,
+            notices,
         });
         // Before the first probe: nobody can be asked until the profile is known.
         here.look();
@@ -682,6 +709,7 @@ impl FiguresHere {
             },
             sign_in: pace["signIn"].clone(),
             data_issues: issues,
+            notices: self.notices.shown(),
             // What Node's comparison of its answers found is not known here.
             catalog: crate::alone::keeps_catalog(&settings).then(|| CatalogFacts {
                 version: number(&held["modifiedMs"]),

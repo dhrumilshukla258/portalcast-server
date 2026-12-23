@@ -45,7 +45,17 @@ Each table has a natural key, and the database refuses a second row with it. Wri
 - Storage steps `unique-tags`, `unique-credits`, `merge-name-only-people` brought older databases to these keys.
 - All of this packed in memory for reading: [[skill-catalog-snapshot]].
 
+## A full, read-only or damaged disk
+
+- **Nearly full** (under 1 GB, on a small disk under a twentieth of it; over with half as much again): the least recently used pictures go until there is room, and none is kept meanwhile (`base/disk.rs` `PICTURES`, `cleanup.rs` `give_way`). Looked at every 10 minutes and as soon as a picture finds the disk full. When their going makes no room (a snapshot, a quota) it ends after 64 MB, until the disk was well again. Nothing else is deleted for room. Only where `df` is (not Windows); a share that hangs is given 5 seconds.
+- **Every file is written beside its place and renamed**, so half a file never counts: pictures, playlists, the catalog's file, `imdb.db`, `online-lists.json`, backups.
+- **The Stalker sign-in is noted in the database before it goes out**, and does not go out when it cannot be: a server that restarts again and again on a full disk would else lock the account. A session there is, is renewed without a note.
+- **Read-only:** `provider.lock` is taken on the file from before (without a lock there, as on some NFS shares, nobody asks the provider), the stored session is renewed. Writing again needs a restart.
+- **Damaged:** the backup (04:00) and the check (05:00) begin with SQLite's `quick_check`. Damage to the file itself: no copy, none deleted, nothing repaired, and the owner reads what was found and of which day the last good backup is. Going back to it loses what was saved since, so it is the last way, by hand. Values that break a table's rule (`NULL value in`, `CHECK constraint failed`) are only a log line, `database_values_break_rules`.
+
 ## Nightly jobs
+
+- "Back up the database" (04:00): not begun without room for the copy and 100 MB; one that failed is tried again after 1, 2, 4 and 8 hours; with a last copy older than 2 days it is due 10 minutes after the start (looked at by the jobs' worker, 10 seconds at most).
 
 - "Remove unused cast lists" (`tidyPeople`): lists of titles no longer in the catalog, then persons in no list.
 - "Remove expired page answers": expired `content_cache` rows.

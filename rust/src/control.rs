@@ -15,6 +15,7 @@
 //!   POST /keys/subtitles      {openSubtitles}: the key built into the server, for searches here; never logged -> 204
 //!   POST /tokens/put        new stream links and the reused ones (src/infra/streamTokenOwner.ts) -> {refused, missing}
 //!   POST /tokens/resolve    what a stream link is, for a request that came without the answer -> verdict
+//!   POST /tokens/end        {viewers, at}: an admin switched this viewer off or the like in Node: their links made until then end, and what is open on them -> 204
 //!   POST /sports/leagues    the leagues and games Sports uses (src/infra/sportsOnline.ts, sports.rs) -> 204
 //!   POST /home/online       {tzOffsetMin, chartCountry, trending, netflix, countries, onAir}: the online lists Home uses (home_facts.rs) -> 204
 //!   POST /db/backup         {folder, keep, day}: the nightly backup (backup.rs) -> {summary}
@@ -31,6 +32,8 @@
 //!   GET  /figures/health    whether the portal is there (admin_desk.rs)       -> {iptv, since, checkedAt}
 //!   POST /figures/noted     {counts, portalAnsweredAt, portalFailedAt, touches}: what Node asked and streamed itself -> 204
 //!   (these two: 404 when Node keeps the figures itself)
+//!   GET  /notices           what only the owner can do, for the overview Node answers (notices.rs) -> [{id, what, toDo, since}]
+//!   POST /notices/told      {provider, awaySince, keys, jobs}: all that Node alone knows for them now, in place of what it said before (src/services/ownerNotices.ts). A refused key is in it: never logged -> 204
 //!   POST /failures/told     {ok, attempt, meta, status, error, host}: a stream Node serves itself played or failed (failure_rows.rs) -> 204; 404 when Node writes these rows
 //!   POST /mail/send         {kind: "test", to} waits for the mail server -> {ok: true} or {ok: false, error}; {kind: "approved" | "approval", name, email} -> {ok: true} (mail.rs)
 //!   /jobs/hello, /jobs/list, /jobs/turn, /jobs/done, /jobs/run   the nightly jobs and the one queue (jobs.rs)
@@ -94,6 +97,7 @@ pub struct Control {
     pub events: Arc<crate::stream_events::StreamEvents>,
     /// Admin's figures, when they are kept here.
     pub figures: Option<Arc<crate::admin_desk::FiguresHere>>,
+    pub notices: Arc<crate::notices::NoticesHere>,
 }
 
 /// Where Node reaches the control socket.
@@ -291,6 +295,18 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 Some(answer) => json(&answer),
                 None => status(StatusCode::BAD_REQUEST),
             }
+        }
+        (Method::POST, "/tokens/end") => {
+            let message = read_json(request).await.unwrap_or_default();
+            let viewers = message["viewers"].as_array().map(|all| {
+                let names = all.iter().filter_map(serde_json::Value::as_str);
+                names.map(String::from).collect::<Vec<_>>()
+            });
+            let (Some(viewers), Some(at)) = (viewers, message["at"].as_u64()) else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            control.tokens.end_viewer(&viewers, at);
+            status(StatusCode::NO_CONTENT)
         }
         (Method::POST, "/sports/leagues") => {
             let Some(leagues) = read_json_up_to(request, MAX_LEAGUES)
@@ -503,6 +519,14 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 return status(StatusCode::BAD_REQUEST);
             };
             figures.noted(&message);
+            status(StatusCode::NO_CONTENT)
+        }
+        (Method::GET, "/notices") => json(&control.notices.shown().into()),
+        (Method::POST, "/notices/told") => {
+            let Some(message) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            control.notices.told(&message);
             status(StatusCode::NO_CONTENT)
         }
         (Method::POST, "/failures/told") => {

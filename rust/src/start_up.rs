@@ -746,9 +746,7 @@ fn remove_partial(backups: &Path) {
 }
 
 fn is_sound(copy: &Path) -> rusqlite::Result<bool> {
-    let c = Connection::open_with_flags(copy, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let found: String = c.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
-    Ok(found == "ok")
+    Ok(crate::backup::findings(copy)?.is_none())
 }
 
 /// A copy takes as much as the database, and the steps after it (the log, the compacted file) as much again.

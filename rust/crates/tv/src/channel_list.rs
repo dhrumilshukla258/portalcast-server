@@ -301,6 +301,10 @@ impl Channels {
     /// The list now and this viewer's links for it, made where they have none.
     fn links(&self, viewer: &Viewer, ctx: &Ctx, tokens: &StreamTokens) -> Result<Given, Left> {
         let list = self.current(ctx)?;
+        // An admin ended this viewer's links since (stream_tokens.rs `end_viewer`): all of them at once.
+        lock(&self.viewers).sets.retain(|(whose, _), links| {
+            *whose != viewer.0 || links.tokens.first().is_none_or(|t| tokens.is_held(t))
+        });
         if let Some(given) = lock(&self.viewers).given(viewer, &list, ctx) {
             return Ok(given);
         }
@@ -1454,6 +1458,23 @@ mod tests {
             one.replace("http://192.168.1.2:3000", "https://tv.example.invalid")
         );
         assert!(case.channels.counts().sent_bytes > held);
+    }
+
+    /// A new password ended the viewer's links: the next list has others, also the one that was kept packed.
+    #[test]
+    fn ended_links_are_not_given_again() {
+        let all = recorded();
+        let case = Case::new("ended", &all["states"][0]);
+        let mut headers = HeaderMap::new();
+        headers.insert("accept-encoding", HeaderValue::from_static("gzip"));
+        let ctx = case.ctx("a@example.invalid", HOME, "http://192.168.1.2:3000");
+        let (_, before) = read(case.ask(&headers, &ctx).unwrap());
+        assert_eq!(read(case.ask(&headers, &ctx).unwrap()).1, before);
+        let whose = ["a@example.invalid".to_string()];
+        assert!(case.tokens.end_viewer(&whose, u64::MAX).0 > 0);
+        let (_, after) = read(case.ask(&headers, &ctx).unwrap());
+        assert_ne!(after, before);
+        assert_eq!(read(case.ask(&headers, &ctx).unwrap()).1, after);
     }
 
     #[test]

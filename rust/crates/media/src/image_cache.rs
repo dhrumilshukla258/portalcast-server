@@ -3,7 +3,8 @@
 //!
 //! **The folder is shared with Node**, which may answer too, fills it with posters ahead of time and
 //! alone removes from it (its nightly job, least recently used first). So the names are Node's:
-//! `w500/<file>` and `w1280/<file>` for TMDB, `relay/<2 hex>/<sha1 of the address>` for the rest.
+//! `w500/<file>` and `w1280/<file>` for TMDB, `relay/<2 hex>/<sha1 of the address>` for the rest, and
+//! `local/<2 hex>/<sha1>.jpg` for My Library's (local_images.rs has a memory of its own for them).
 //! A file is written under a name of its own (`<name>.<pid>.<ms>-<n>.part`) and then renamed: neither
 //! side reads half a file, and two that fetch the same image leave one whole copy. A read file's
 //! time is set at most once a day, which is what the nightly job goes by. Names are made here from
@@ -25,6 +26,7 @@ use crate::sniff_image::SNIFF_BYTES;
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::body::{Frame, SizeHint};
+use portalcast_base::disk;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -91,6 +93,20 @@ impl Key {
     }
 }
 
+impl Key {
+    /// A picture of My Library, named as Node names its scaled copies (artSizes.ts scaledArt).
+    /// `address`: the signed address with the width.
+    pub fn local(folder: &Path, address: &str) -> Key {
+        let hash = crate::local_images::sha1(address);
+        let name = format!("local/{}/{hash}.jpg", &hash[..2]);
+        Key {
+            file: Some(folder.join(&name)),
+            name,
+            remember_missing: true,
+        }
+    }
+}
+
 /// The cache folder: the setting `imageCacheFolder`, else `image-cache` beside the database.
 pub fn folder(setting: &str, database: &Path) -> PathBuf {
     let configured = crate::settings::js_trim(setting);
@@ -105,6 +121,8 @@ pub fn folder(setting: &str, database: &Path) -> PathBuf {
 pub enum Fetched {
     /// The bytes, and what they hold until they are counted here.
     Image(Vec<u8>, Vec<OwnedSemaphorePermit>),
+    /// To be sent, and not kept: a better one may be had later.
+    Passing(Vec<u8>),
     /// There is no such image, or it may not be fetched.
     Missing,
     /// No answer: asked again next time.
@@ -223,6 +241,8 @@ pub struct ImageCache {
     client_wait: Duration,
     /// Makes the names of files being written differ.
     written: AtomicU64,
+    /// Whether the folder's disk is nearly full: then images are only held in memory.
+    room_on_disk: &'static disk::Room,
 }
 
 impl ImageCache {
@@ -236,6 +256,7 @@ impl ImageCache {
             disk_wait: DISK_WAIT,
             client_wait: CLIENT_WAIT,
             written: AtomicU64::new(0),
+            room_on_disk: &disk::PICTURES,
         })
     }
 
@@ -286,6 +307,18 @@ impl ImageCache {
         }
     }
 
+    /// Whether the image is here, so that `get` does not fetch it. It does not count as used by this.
+    pub async fn has(&self, key: &Key) -> bool {
+        if self.state().images.contains_key(&key.name) {
+            return true;
+        }
+        let Some(file) = key.file.clone() else {
+            return false;
+        };
+        let look = || std::fs::metadata(file).is_ok_and(|a| a.is_file() && a.len() > 0);
+        self.on_disk(look).await.unwrap_or(false)
+    }
+
     async fn make<F, Fut>(self: Arc<Self>, key: Key, fetch: F, tell: watch::Sender<Option<Found>>)
     where
         F: FnOnce() -> Fut + Send + 'static,
@@ -312,6 +345,10 @@ impl ImageCache {
                 }
                 return tell(Found::Missing);
             }
+            Fetched::Passing(bytes) => {
+                let held = self.hold(bytes);
+                return tell(held.map_or(Found::Unreachable, Found::Bytes));
+            }
             Fetched::Unreachable => return tell(Found::Unreachable),
             Fetched::Node(why) => return tell(Found::Node(why)),
         };
@@ -328,7 +365,8 @@ impl ImageCache {
                 }
                 tell(Found::Bytes(bytes.clone()));
                 // An empty file is not kept: it would stand for the image for good.
-                if let Some(file) = key.file.clone().filter(|_| length > 0) {
+                let is_kept = length > 0 && !self.room_on_disk.is_low();
+                if let Some(file) = key.file.clone().filter(|_| is_kept) {
                     self.save(file, bytes).await;
                 }
             }
@@ -450,6 +488,7 @@ impl ImageCache {
     /// Writes the file whole, under its name only when it is complete.
     async fn save(&self, file: PathBuf, bytes: Bytes) -> bool {
         let number = self.written.fetch_add(1, Ordering::Relaxed);
+        let room = self.room_on_disk;
         let saved = self.on_disk(move || {
             let mut part = file.clone().into_os_string();
             part.push(format!(
@@ -468,6 +507,7 @@ impl ImageCache {
             let written: std::io::Result<()> = write();
             if let Err(error) = &written {
                 let _ = std::fs::remove_file(&part);
+                room.not_written(error);
                 crate::log(serde_json::json!({
                     "event": "image_not_saved",
                     "error": error.kind().to_string(),
@@ -871,6 +911,26 @@ pub mod tests {
         }
         // Waiting each time would take 100 times as long.
         assert!(started.elapsed() < 50 * cache.disk_wait);
+    }
+
+    /// It is still shown, and kept again once there is room.
+    #[tokio::test]
+    async fn a_full_disk_gets_no_images() {
+        static ROOM: disk::Room = disk::Room::new();
+        let folder = TempFolder::new("full");
+        let mut cache = ImageCache::new(1 << 20);
+        Arc::get_mut(&mut cache).unwrap().room_on_disk = &ROOM;
+        ROOM.not_written(&std::io::ErrorKind::StorageFull.into());
+        for (name, is_kept) in [("abcd.jpg", false), ("efgh.jpg", true)] {
+            let key = Key::tmdb(&folder.0, "w500", name);
+            let found = cache.get(key, || async { image(100) }).await;
+            assert_eq!(length_of(&found), 100);
+            while !cache.at_rest() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert_eq!(folder.0.join("w500").join(name).exists(), is_kept, "{name}");
+            ROOM.looked(None);
+        }
     }
 
     #[tokio::test]

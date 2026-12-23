@@ -421,6 +421,64 @@ fn nothing_secret_goes_out() {
     assert_eq!(events, want);
 }
 
+/// What others see first counts what everybody watched: whoever is deleted takes theirs out of it, and the Homes that
+/// apps keep must go.
+#[test]
+fn a_deleted_accounts_history_is_followed_up() {
+    let delete = |rows: &str| {
+        let db = database();
+        add(&db, 1, "admin", true);
+        add(&db, 2, "user", true);
+        run(&db, rows);
+        let said = ask(&db, Some(1), ("DELETE", "users/2", &Value::Null));
+        assert_eq!(said.status, 200);
+        said.after.into_iter().find_map(|after| match after {
+            After::HistoryGone {
+                user,
+                profiles,
+                watched,
+            } => Some((user, profiles, watched)),
+            _ => None,
+        })
+    };
+    let row = |user: i64, profile: i64, completed: i64, meta: &str| {
+        format!(
+            "INSERT INTO user_progress (userId, profileId, mediaId, progress, completed, meta, createdAt, updatedAt) \
+             VALUES ({user}, {profile}, 'm{completed}', 60, {completed}, '{meta}', '2026-12-22 10:00:00.000 +00:00', '2026-12-22 10:00:00.000 +00:00');"
+        )
+    };
+    assert_eq!(delete(""), None);
+    assert_eq!(delete(&row(1, 1, 1, "{}")), None, "somebody else's");
+    let begun = r#"{"progressPercent":3}"#;
+    assert_eq!(delete(&row(2, 1, 0, begun)), Some((2, vec![1], false)));
+    let on_two = row(2, 1, 0, begun) + &row(2, 4, 1, "{}");
+    assert_eq!(delete(&on_two), Some((2, vec![1, 4], true)));
+}
+
+/// Whose streams end, and by which changes.
+#[test]
+fn streams_end_with_the_account_or_its_password() {
+    let all = || vec!["person2@example.org".to_string(), "user:2".to_string()];
+    for (method, body, ends) in [
+        ("PUT", json!({ "isActive": false }), true),
+        ("PUT", json!({ "password": "a new one" }), true),
+        ("DELETE", Value::Null, true),
+        ("PUT", json!({ "isActive": true }), false),
+        ("PUT", json!({ "name": "Other", "role": "admin" }), false),
+    ] {
+        let db = database();
+        add(&db, 1, "admin", true);
+        add(&db, 2, "user", true);
+        let said = ask(&db, Some(1), (method, "users/2", &body));
+        assert_eq!(said.status, 200);
+        let ended = said.after.into_iter().find_map(|after| match after {
+            After::StreamsEnd(viewers) => Some(viewers),
+            _ => None,
+        });
+        assert_eq!(ended, ends.then(all), "{method} {body}");
+    }
+}
+
 #[test]
 fn preferences_of_any_kind_are_json() {
     for (stored, want) in [

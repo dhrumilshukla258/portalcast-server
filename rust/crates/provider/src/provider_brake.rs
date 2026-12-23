@@ -10,6 +10,7 @@
 
 #![allow(dead_code)] // wired by the lead
 
+use crate::provider_standing::REFUSALS;
 use crate::provider_wire::Trouble;
 
 const FIRST_MS: u64 = 30_000;
@@ -70,6 +71,15 @@ impl Brake {
             _ => "refused",
         };
         (left > 0).then_some((left, why))
+    }
+
+    /// For the owner's notices, whether it is waited out just now or not: the account is not taken, as often as is
+    /// no accident.
+    pub fn refused(&self) -> Option<&'static str> {
+        if self.is_blocked {
+            return Some("blocked");
+        }
+        (self.refusals >= REFUSALS).then_some("refused")
     }
 
     pub fn from_kept(kept: Kept, now: u64, wall: u64) -> Brake {
@@ -142,6 +152,26 @@ mod tests {
         assert_eq!(brake.left(5 + LONGEST_MS), None);
         assert!(brake.check(5 + LONGEST_MS).is_ok());
         assert_eq!(brake.failed(Failure::Away, 400_000, 0), 400_000);
+    }
+
+    /// For the owner: known also between two tries, and until the account is taken again.
+    #[test]
+    fn an_account_that_is_not_taken_is_known() {
+        let mut brake = Brake::default();
+        for _ in 0..5 {
+            brake.failed(Failure::Away, 0, 0);
+        }
+        assert_eq!(brake.refused(), None, "away is no refusal");
+        for want in [None, None, Some("refused")] {
+            brake.failed(Failure::Refused, 0, 0);
+            assert_eq!(brake.refused(), want);
+        }
+        brake.failed(Failure::Away, 0, 0);
+        assert_eq!(brake.refused(), Some("refused"));
+        brake.failed(Failure::Blocked, 0, 0);
+        assert_eq!(brake.refused(), Some("blocked"));
+        brake.reset();
+        assert_eq!(brake.refused(), None);
     }
 
     #[test]

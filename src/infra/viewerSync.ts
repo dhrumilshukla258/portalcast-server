@@ -31,6 +31,7 @@ import { sendAnswerStampNow } from "@/infra/answerStamp";
 import { overridesWrittenByFront } from "@/content/overrides";
 import { fetchDueGuides } from "@/content/epg";
 import { clearDiscoverCache } from "@/services/discoverCache";
+import { endLinksHere } from "@/services/viewerStreams";
 import { User } from "@/models/User";
 import { socketService } from "@/services/SocketService";
 import { loadSettings, secretSentTo, settingDef } from "@/config/settings";
@@ -60,10 +61,26 @@ export function registerViewerSync(server: Server): void {
       }
       const key = (request.payload as any)?.key;
       if (typeof key !== "string" || !settingDef(key)) return h.response({ error: "Unknown setting" }).code(400);
-      // First the secret a new address emptied: never the new address with the old secret.
+      // With the secret that goes to this address, in one step: a new address may have emptied or changed it.
       const secret = secretSentTo(key);
-      if (secret) await loadSettings(secret);
-      await loadSettings(key);
+      await loadSettings(...(secret ? [key, secret] : [key]));
+      // What the front door's own answers carry of it (whether there are subtitle keys, the catalog's version).
+      await sendAnswerStampNow();
+      return { ok: true };
+    },
+  });
+  // An admin switched a viewer off, deleted them or gave them a new password (rust/src/admin_desk.rs): the links they got
+  // until `at` are none here either. What is open on them the front door ends.
+  server.route({
+    method: "POST",
+    path: "/__front/viewer-ended",
+    handler: (request, h) => {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      const { viewers, at } = (request.payload ?? {}) as any;
+      if (!Array.isArray(viewers) || !viewers.every((v) => typeof v === "string") || !isCount(at)) return h.response({ error: "Not a viewer" }).code(400);
+      endLinksHere(viewers, at);
       return { ok: true };
     },
   });

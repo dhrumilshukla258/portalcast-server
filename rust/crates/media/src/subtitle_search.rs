@@ -33,6 +33,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, StatusCode};
+use portalcast_base::refused_keys;
 use portalcast_net::outcome::truthy;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -408,6 +409,9 @@ struct Session {
     base: String,
 }
 
+/// The name refused_keys.rs knows OpenSubtitles by.
+pub const OPEN_SUBTITLES_KEY: &str = "opensubtitles";
+
 /// What a download came to.
 pub enum Fetched {
     Text(String),
@@ -543,7 +547,11 @@ impl Search {
         params.extend(wanted.hash.as_deref().map(|hash| ("moviehash", hash)));
         let url = with_query(&format!("{OPEN_SUBTITLES}/subtitles"), &params);
         let ask = Self::open_subtitles(Method::GET, &url, key);
-        let Ok(answer) = self.ask_json(ask).await else {
+        let answer = self.ask_json(ask).await;
+        if matches!(answer, Ok(_) | Err(Some(401 | 403))) {
+            refused_keys::note(OPEN_SUBTITLES_KEY, key, answer.is_err());
+        }
+        let Ok(answer) = answer else {
             return Vec::new();
         };
         let mut found = Vec::new();
@@ -1150,6 +1158,32 @@ mod tests {
 
     fn link() -> Value {
         json!({ "text": r#"{"link":"https://www.opensubtitles.com/download/a"}"# })
+    }
+
+    #[tokio::test]
+    async fn a_key_the_site_refuses_is_noted() {
+        const KEY: &str = "a-key-that-is-refused";
+        let (stub, search) = search().await;
+        let wanted = Wanted {
+            title: "Amber".into(),
+            year: None,
+            season: None,
+            episode: None,
+            language: None,
+            hash: None,
+        };
+        for (status, is_refused) in [(500, false), (403, true), (429, true), (200, false)] {
+            let page = json!({ "status": status, "text": r#"{"data":[]}"# });
+            stub.show(json!({ "api.opensubtitles.com/api/v1/subtitles": page }));
+            assert!(
+                search
+                    .in_open_subtitles(&wanted, Some(KEY))
+                    .await
+                    .is_empty()
+            );
+            let noted = refused_keys::is_refused(OPEN_SUBTITLES_KEY, KEY);
+            assert_eq!(noted, is_refused, "{status}");
+        }
     }
 
     #[tokio::test]

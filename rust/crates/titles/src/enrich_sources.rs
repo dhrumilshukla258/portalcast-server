@@ -26,6 +26,7 @@ use crate::upstream::Upstream;
 use flate2::write::MultiGzDecoder;
 use http_body_util::BodyExt;
 use hyper::header;
+use portalcast_base::refused_keys;
 use regex::Regex;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
@@ -147,9 +148,14 @@ impl Web for Online {
         let Some(key) = self.omdb_keys.get(key) else {
             return Got::NoAnswer;
         };
-        let (id, key) = (component(imdb_id), component(key));
-        let url = format!("https://www.omdbapi.com/?i={id}&apikey={key}");
-        self.json(OMDB, &url).await
+        let (id, sent) = (component(imdb_id), component(key));
+        let url = format!("https://www.omdbapi.com/?i={id}&apikey={sent}");
+        let got = self.json(OMDB, &url).await;
+        if let Got::Json(answer) = &got {
+            let is_refused = key_trouble(answer) == Some(KeyTrouble::Invalid);
+            refused_keys::note(OMDB, key, is_refused);
+        }
+        got
     }
 
     async fn tvmaze(&self, path: &str) -> Got {
@@ -200,7 +206,8 @@ pub struct Filled {
 
 // ── OMDb ───────────────────────────────────────────────────────────────────────
 
-const OMDB: &str = "omdb";
+/// Also the name refused_keys.rs knows it by.
+pub const OMDB: &str = "omdb";
 const OMDB_AGAIN_MS: u64 = 90 * 24 * 60 * 60 * 1000;
 const OMDB_PAUSE_MS: u64 = 200;
 /// Answers in a row that are no JSON object, after which OMDb is taken to be broken.
@@ -904,6 +911,9 @@ mod tests {
             let page = json!({ "status": 401, "text": answer.to_string() });
             stub.show(json!({ "www.omdbapi.com/": page }));
             assert_eq!(web.omdb(0, "tt1").await, Got::Json(answer.clone()));
+            // A used-up limit is no refused key.
+            let is_refused = event == "omdb_key_invalid";
+            assert_eq!(refused_keys::is_refused(OMDB, &keys[0]), is_refused);
             let line = key_line(1, key_trouble(&answer), 200);
             assert_eq!(line, json!({ "event": event, "key": 2, "error": why }));
         }

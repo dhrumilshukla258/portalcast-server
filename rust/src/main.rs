@@ -7,6 +7,7 @@ mod alone;
 mod control;
 mod front;
 mod launch;
+mod notices;
 mod small_routes;
 mod start_up;
 mod title_side;
@@ -18,8 +19,8 @@ use portalcast_accounts::{
 };
 use portalcast_admin::{
     admin, admin_content, admin_libraries, admin_overview, admin_profiles, admin_security,
-    admin_settings, admin_titles, admin_users, channel_logos, failure_rows, portal_figures,
-    portal_health, profile_secrets, stream_failures, title_words,
+    admin_settings, admin_titles, admin_users, channel_logos, failure_rows, node_news,
+    portal_figures, portal_health, profile_secrets, stream_failures, title_words,
 };
 #[cfg(test)]
 use portalcast_base::crypto;

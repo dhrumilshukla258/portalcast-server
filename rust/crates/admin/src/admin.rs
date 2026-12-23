@@ -5,8 +5,8 @@
 //!   role again, in the transaction that writes.
 //! - An answer is a list of allowed fields, never "the row without these". Every change is an `After::Event`
 //!   with the thing's name, never its value.
-//! - `After` is carried out also when the caller has hung up. While Node lives, `Setting`, `Overrides` and
-//!   `Profile` are told to it before the answer goes out.
+//! - `After` is carried out also when the caller has hung up. While Node lives, `Setting`, `Overrides`,
+//!   `HistoryGone` and `Profile` are told to it before the answer goes out.
 
 use crate::api::error;
 use crate::mail::Letter;
@@ -44,6 +44,15 @@ pub enum After {
     Letter(Letter),
     /// This account's role changed or its sign-ins ended: the gate forgets what it knows of it.
     Forget(i64),
+    /// The links of this viewer end, with what is open on them (stream_tokens.rs `end_viewer`): all their names.
+    StreamsEnd(Vec<String>),
+    /// This account is gone with what it watched, on these profiles: the versions of the Homes move, and Node's
+    /// (home_version.rs `account_gone`).
+    HistoryGone {
+        user: i64,
+        profiles: Vec<i64>,
+        watched: bool,
+    },
     /// This job is to run now.
     Job(&'static str),
 }

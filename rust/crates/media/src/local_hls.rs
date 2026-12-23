@@ -1,7 +1,7 @@
 //! What My Library needs ffmpeg for (src/routes/library/stream.ts, src/content/library/remux.ts): the
 //! browser fallback, `/api/local/hls/index.m3u8` and `/api/local/hls/seg.ts` (the video is copied, cut on
 //! the file's own keyframes, only the sound is made AAC), and the styled subtitles (`ass`, `ssa`) of
-//! `/api/local/subtitle`, which ffmpeg turns into WebVTT. The first scaling of a picture is picture_sizes.rs.
+//! `/api/local/subtitle`, which ffmpeg turns into WebVTT. Pictures are scaled in picture_sizes.rs.
 //! rust/tests/cases/leftovers.json is recorded from Node (gen-leftovers.ts).
 //!
 //! - **ffmpeg and ffprobe get a path local_files.rs opened by its rules** (`OpenFile::path`: inside the
@@ -42,7 +42,6 @@ use crate::local_files::{
     Ctx, Left, Library, OpenFile, Place, cells, js_number, text, text_answer,
 };
 use crate::media_probe::{ENVIRONMENT, FORMATS, Leash, Programs};
-use crate::picture_sizes::Sizes;
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::body::Frame;
@@ -158,7 +157,6 @@ enum Got {
 /// The programs and what they may do (see the top).
 pub struct Tools {
     programs: Programs,
-    pub sizes: Sizes,
     segments: Arc<Semaphore>,
     subtitles: Arc<Semaphore>,
     reads: Arc<Semaphore>,
@@ -561,7 +559,6 @@ impl Tools {
 
     pub fn with(programs: Programs, store: Option<Store>, bounds: Bounds) -> Tools {
         Tools {
-            sizes: Sizes::new(programs.convert.clone()),
             programs,
             segments: Arc::new(Semaphore::new(SEGMENT_PLACES)),
             subtitles: Arc::new(Semaphore::new(TURNS)),

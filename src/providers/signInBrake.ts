@@ -35,9 +35,18 @@ export class SignInBrake {
   private until = 0;
   private reason = "";
   private isAway = false;
+  private isBlocked = false;
 
-  /** `what`: for the message. The M3U downloads wait in the same way (m3u/provider.ts). */
-  constructor(private readonly what = "Signing in to the portal") {}
+  /** `what`: for the message. The M3U downloads wait in the same way (m3u/provider.ts). `tell`: hears of every change
+   *  (services/ownerNotices.ts). */
+  constructor(
+    private readonly what = "Signing in to the portal",
+    private readonly tell?: (said: { refusals?: number; isBlocked?: true }) => void,
+  ) {}
+
+  private changed(): void {
+    this.tell?.({ refusals: this.refusals || undefined, isBlocked: this.isBlocked || undefined });
+  }
 
   /** No sign-in may start now. */
   get isOn(): boolean {
@@ -63,6 +72,8 @@ export class SignInBrake {
     this.until = monotonicMs() + wait;
     this.reason = reason;
     this.isAway = kind === "away";
+    this.isBlocked = kind === "blocked";
+    this.changed();
     return wait;
   }
 
@@ -70,5 +81,7 @@ export class SignInBrake {
     this.refusals = 0;
     this.absences = 0;
     this.until = 0;
+    this.isBlocked = false;
+    this.changed();
   }
 }

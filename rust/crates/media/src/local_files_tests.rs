@@ -44,6 +44,17 @@ fn bytes_of(made: &Value) -> Vec<u8> {
     pattern(0, made["n"].as_u64().unwrap_or(0))
 }
 
+/// The image cache with the copies the generator made, and no other.
+fn copies_as_recorded(all: &Value, folder: &Path) {
+    let cache = folder.join("cache");
+    let _ = std::fs::remove_dir_all(&cache);
+    for copy in all["copies"].as_array().unwrap() {
+        let path = cache.join(copy["place"].as_str().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes_of(copy)).unwrap();
+    }
+}
+
 /// The library's folders and files as the generator made them, and its tables.
 fn build(all: &Value, folder: &Path) {
     let tree = folder.join("tree");
@@ -65,11 +76,7 @@ fn build(all: &Value, folder: &Path) {
         let (path, to) = (link["path"].as_str().unwrap(), link["to"].as_str().unwrap());
         std::os::unix::fs::symlink(tree.join(to), tree.join(path)).unwrap();
     }
-    for copy in all["copies"].as_array().unwrap() {
-        let path = folder.join("cache").join(copy["place"].as_str().unwrap());
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, bytes_of(copy)).unwrap();
-    }
+    copies_as_recorded(all, folder);
     let place = tree.to_str().unwrap().replace('\\', "/");
     let mut tables = all["tables"].clone();
     for rows in tables.as_object_mut().unwrap().values_mut() {
@@ -198,6 +205,13 @@ fn library(folder: &Path, port: u16) -> Arc<Library> {
         folder.join("database.db"),
         Jellyfin::detoured(names, detour),
     )
+}
+
+/// Before anybody else has the library.
+fn pictures_of(library: &mut Arc<Library>) -> &mut Pictures {
+    Arc::get_mut(library)
+        .map(|library| &mut library.pictures)
+        .unwrap()
 }
 
 fn config(case: &Value, folder: &Path) -> Config {
@@ -352,7 +366,7 @@ fn the_library_is_sent_as_node_sends_it() {
         left += part.1;
     }
     assert!(
-        answered >= 280 && left == 28,
+        answered >= 280 && left == 26,
         "{answered} answered, {left} left"
     );
 }
@@ -402,7 +416,11 @@ async fn replay_part(all: &Value, part: usize) -> (usize, usize) {
         if cfg!(windows) && name.contains(" link ") {
             continue; // no links without more rights there
         }
-        let library = library(&folder.0, port);
+        // A copy the case before made would answer this one.
+        copies_as_recorded(all, &folder.0);
+        let mut library = library(&folder.0, port);
+        // This is about what is sent, not how soon.
+        pictures_of(&mut library).wait = Duration::from_secs(20);
         let config = config(case, &folder.0);
         let tokens = StreamTokens::default();
         let events: Arc<StreamEvents> = Arc::default();
@@ -603,7 +621,18 @@ async fn replay_part(all: &Value, part: usize) -> (usize, usize) {
                 json!({ "asked": asked, "headers": headers })
             })
             .collect();
-        let wanted = case["asked"].as_array().cloned().unwrap_or_default();
+        let mut wanted = case["asked"].as_array().cloned().unwrap_or_default();
+        if case["a"].is_string() {
+            // The copy is made for HEAD too, so the whole picture is asked for.
+            for asked in &mut wanted {
+                asked["asked"] = asked["asked"]
+                    .as_str()
+                    .unwrap()
+                    .replace("HEAD ", "GET ")
+                    .into();
+            }
+            until("the copy is written", || library.pictures.cache.at_rest()).await;
+        }
         same!(asked, wanted, format!("{name}: what Jellyfin was asked"));
 
         let lines = lines_of(&access_log).await;
@@ -1060,4 +1089,401 @@ fn the_settings_are_known() {
     let config = Config::read(&Settings::defaults(), Path::new("/data/database.db"));
     assert!(config.direct_streams && config.browser_fallback);
     assert_eq!(config.custom_art, Path::new("/data/custom-art"));
+}
+
+/// A library of the recorded files whose pictures are asked for one by one.
+struct Asking {
+    folder: TempFolder,
+    secret: Secret,
+    config: Config,
+    port: u16,
+    stub: Arc<Stub>,
+}
+
+impl Asking {
+    async fn start(name: &str, jellyfin: &str) -> Asking {
+        let all = recorded();
+        let folder = TempFolder::new(name);
+        build(&all, &folder.0);
+        let (stub, port) = Stub::start().await;
+        *stub.session.lock().unwrap() = "no session".into();
+        Asking {
+            secret: Secret::from_value(all["sealedWith"].as_str().unwrap()),
+            config: config(&json!({ "jf": jellyfin }), &folder.0),
+            folder,
+            port,
+            stub,
+        }
+    }
+
+    /// As after a start: nothing in memory. Nobody waits longer than `wait` for a picture.
+    fn library(&self, wait: u64) -> Arc<Library> {
+        let mut library = library(&self.folder.0, self.port);
+        let pictures = pictures_of(&mut library);
+        pictures.wait = Duration::from_millis(wait);
+        pictures.pause = Duration::from_millis(1);
+        pictures.program = vec!["no-such-program-here".into()];
+        library
+    }
+
+    fn films(&self) -> PathBuf {
+        let tree = self
+            .folder
+            .0
+            .join("tree")
+            .to_str()
+            .unwrap()
+            .replace('\\', "/");
+        PathBuf::from(format!("{tree}/films"))
+    }
+
+    /// `more`: the rest of the query. The status, whether it may be kept for good, and the picture.
+    async fn ask(&self, library: &Arc<Library>, address: &str, more: &str) -> (u16, bool, Vec<u8>) {
+        let signature = self.secret.local_art_signature(address);
+        let query = format!("a={address}&s={signature}{more}");
+        let (headers, facts) = (HeaderMap::new(), facts());
+        let (tokens, events) = (StreamTokens::default(), StreamEvents::default());
+        let access_log: Arc<AccessLog> = Arc::default();
+        let ctx = Ctx {
+            request: api::Asked {
+                method: &Method::GET,
+                headers: &headers,
+                secure: false,
+            },
+            path: PICTURE,
+            query: Some(&query),
+            peer: "192.168.1.2",
+            ip: "127.0.0.1",
+            agent: None,
+            stamp: None,
+            facts: &facts,
+            config: &self.config,
+            secret: &self.secret,
+            tokens: &tokens,
+            events: &events,
+            access_log: &access_log,
+        };
+        let response = library.answer(&ctx).await.unwrap().response;
+        let status = response.status().as_u16();
+        let is_kept = response.headers()[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .ends_with("immutable");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, is_kept, body.to_vec())
+    }
+
+    async fn at_rest(&self, library: &Arc<Library>) {
+        until("the copies are made", || library.pictures.cache.at_rest()).await;
+    }
+}
+
+/// Every place at the disk of `folder` is taken by work that waits for `gate`.
+async fn hang(library: &Library, folder: &Path, gate: &Arc<Gate>) {
+    let disk = library.disks.of(folder);
+    for _ in 0..DISK_TURNS {
+        let (disk, gate) = (disk.clone(), gate.clone());
+        tokio::spawn(async move { disk.run(move || gate.pass()).await });
+    }
+    until("the disk hangs", || gate.inside() == DISK_TURNS).await;
+}
+
+/// Asks for all of them at once: what each got, and after how long.
+async fn ask_all(
+    asking: &Arc<Asking>,
+    library: &Arc<Library>,
+    of: &[&'static str],
+    widths: &[&'static str],
+) -> Vec<(u16, bool, Duration)> {
+    let mut asks = tokio::task::JoinSet::new();
+    for address in of.iter().copied() {
+        for more in widths.iter().copied() {
+            let (asking, library) = (asking.clone(), library.clone());
+            asks.spawn(async move {
+                let begun = Instant::now();
+                let (status, is_kept, _) = asking.ask(&library, address, more).await;
+                (status, is_kept, begun.elapsed())
+            });
+        }
+    }
+    asks.join_all().await
+}
+
+const FIVE: [&str; 5] = [
+    "1.poster.5",
+    "1.backdrop.5",
+    "1.logo.5",
+    "7.poster.5",
+    "2.poster.6",
+];
+
+#[tokio::test]
+async fn few_requests_wait_for_a_disk_that_hangs() {
+    let asking = Arc::new(Asking::start("pictures-asleep", "off").await);
+    let library = asking.library(1500);
+    let gate: Arc<Gate> = Arc::default();
+    hang(&library, &asking.films(), &gate).await;
+    let all = ask_all(&asking, &library, &FIVE, &["", "&w=780", "&w=1280"]).await;
+    // None of them may be kept; four waited, the others were told at once.
+    assert!(
+        all.iter()
+            .all(|(status, is_kept, _)| (*status, *is_kept) == (503, false))
+    );
+    let waited = |at: &&(u16, bool, Duration)| at.2 >= Duration::from_millis(1500);
+    assert_eq!((all.len(), all.iter().filter(waited).count()), (15, 4));
+    // What needs no disk of the library is not held up: a copy, and a picture chosen in Admin.
+    let begun = Instant::now();
+    let got = asking.ask(&library, "1.poster.5", "&w=342").await;
+    assert_eq!(got, (200, true, pattern(0, 700)));
+    let got = asking.ask(&library, "cmovie_77.poster.1", "").await;
+    assert_eq!(got, (200, true, pattern(0, 2000)));
+    assert!(begun.elapsed() < Duration::from_millis(1000));
+    assert_eq!(gate.inside(), DISK_TURNS);
+    // The disk has started: what was asked for is there, without another read.
+    gate.open();
+    asking.at_rest(&library).await;
+    std::fs::rename(asking.films(), asking.folder.0.join("away")).unwrap();
+    let got = asking.ask(&library, "1.poster.5", "&w=780").await;
+    assert_eq!(got, (200, true, pattern(0, 3000)));
+}
+
+#[tokio::test]
+async fn a_disk_that_starts_in_time_gives_the_picture() {
+    let asking = Asking::start("pictures-starting", "off").await;
+    let library = asking.library(15_000);
+    let gate: Arc<Gate> = Arc::default();
+    hang(&library, &asking.films(), &gate).await;
+    let opened = gate.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        opened.open();
+    });
+    let got = asking.ask(&library, "1.poster.5", "&w=780").await;
+    assert_eq!(got, (200, true, pattern(0, 3000)));
+}
+
+#[tokio::test]
+async fn an_original_that_was_not_scaled_is_sent_and_not_kept() {
+    let asking = Asking::start("pictures-failed", "off").await;
+    let film = asking.films().join("Amber Tide (2019)");
+    let large = [&[0xff, 0xd8, 0xff, 0xe0][..], &pattern(0, 5000)].concat();
+    std::fs::write(film.join("poster.jpg"), &large).unwrap();
+    // ffmpeg does not start: the whole picture, which the app asks for again soon.
+    let library = asking.library(20_000);
+    for _ in 0..2 {
+        let got = asking.ask(&library, "1.poster.5", "&w=780").await;
+        assert_eq!(got, (200, false, large.clone()));
+    }
+    asking.at_rest(&library).await;
+    // It works again: nothing stands in the small one's place.
+    let script = asking.folder.0.join("fake.mjs");
+    let says = "process.stdin.resume();process.stdin.on('end',()=>process.stdout.write('small'));";
+    std::fs::write(&script, says).unwrap();
+    let node = std::env::var_os("NODE").unwrap_or_else(|| "node".into());
+    let mut library = asking.library(20_000);
+    pictures_of(&mut library).program = vec![node, script.into_os_string()];
+    let got = asking.ask(&library, "1.poster.5", "&w=780").await;
+    assert_eq!(got, (200, true, b"small".to_vec()));
+}
+
+#[tokio::test]
+async fn a_jellyfin_that_hangs_leaves_the_folders_their_turns() {
+    let asking = Arc::new(Asking::start("pictures-apart", "up").await);
+    let page = |more: &str| {
+        let path = format!("/Items/000000000000000000000000000000b0/Images/Primary{more}");
+        (path, json!({ "n": 900, "wait": 1500 }))
+    };
+    let pages = ["", "?maxWidth=342&quality=90", "?maxWidth=780&quality=90"].map(page);
+    *asking.stub.pages.lock().unwrap() = Value::Object(pages.into_iter().collect());
+    let library = asking.library(500);
+    ask_all(
+        &asking,
+        &library,
+        &["10.poster.9"],
+        &["", "&w=342", "&w=780"],
+    )
+    .await;
+    let mut library = library;
+    // The three go on at Jellyfin; a folder's picture is made meanwhile.
+    let got = asking.ask(&library, "1.logo.5", "").await;
+    assert_eq!(got, (200, true, pattern(0, 900)));
+    assert!(!library.pictures.cache.at_rest());
+    asking.at_rest(&library).await;
+    library = asking.library(500);
+    let got = asking.ask(&library, "10.poster.9", "&w=342").await;
+    assert_eq!(got, (200, true, pattern(0, 900)));
+}
+
+#[tokio::test]
+async fn what_cannot_be_made_starts_no_disk_again() {
+    let asking = Asking::start("pictures-noted", "off").await;
+    let facts = facts();
+    let make = async |library: &Arc<Library>| {
+        let made = library.make_ahead(&asking.config, &facts, &asking.secret);
+        made.await.unwrap().made
+    };
+    let library = asking.library(1);
+    assert!(make(&library).await > 0);
+    asking.at_rest(&library).await;
+    // After a start: some are gone, and that is known. The disk is not asked.
+    let library = asking.library(1);
+    let gate: Arc<Gate> = Arc::default();
+    hang(&library, &asking.films(), &gate).await;
+    let made = timeout(Duration::from_secs(5), make(&library)).await;
+    gate.open();
+    assert_eq!(made.expect("it waited for the disk"), 0);
+    // The scan saw another file: it is tried.
+    let film = asking.films().join("Amber Tide (2019)");
+    std::fs::write(film.join("gone.jpg"), pattern(0, 1234)).unwrap();
+    let conn = Connection::open(asking.folder.0.join("database.db")).unwrap();
+    let art = r#"{"poster":"gone.jpg","v":5,"seen":{"poster":{"is":"gone.jpg|1234|1","v":77}}}"#;
+    conn.execute("UPDATE local_items SET art = ?1 WHERE id = 2", [art])
+        .unwrap();
+    let library = asking.library(1);
+    // In both of its sizes.
+    assert_eq!(make(&library).await, 2);
+    let got = asking.ask(&library, "2.poster.77", "&w=342").await;
+    assert_eq!(got, (200, true, pattern(0, 1234)));
+}
+
+/// A folder without its disk: not there, or the empty one it is mounted on.
+#[tokio::test]
+async fn pictures_of_a_folder_that_was_away_are_made_when_it_is_back() {
+    for is_empty in [false, true] {
+        let asking = Asking::start(&format!("pictures-away-{is_empty}"), "off").await;
+        let (films, away) = (asking.films(), asking.folder.0.join("away"));
+        let facts = facts();
+        std::fs::rename(&films, &away).unwrap();
+        if is_empty {
+            std::fs::create_dir(&films).unwrap();
+        }
+        let library = asking.library(1);
+        let pass = library.make_ahead(&asking.config, &facts, &asking.secret);
+        assert!(!pass.await.unwrap().is_whole);
+        asking.at_rest(&library).await;
+        if is_empty {
+            std::fs::remove_dir(&films).unwrap();
+        }
+        std::fs::rename(&away, &films).unwrap();
+        // The same library, then one after a start: nothing was noted in either.
+        let again = asking.library(1);
+        let pass = library.make_ahead(&asking.config, &facts, &asking.secret);
+        assert!(pass.await.unwrap().made > 0);
+        asking.at_rest(&library).await;
+        let pass = again.make_ahead(&asking.config, &facts, &asking.secret);
+        assert_eq!(pass.await.unwrap().made, 0);
+        let got = asking.ask(&again, "1.backdrop.5", "&w=1280").await;
+        assert_eq!(got, (200, true, pattern(0, 300_000)));
+    }
+}
+
+#[test]
+fn only_an_error_of_the_disk_is_no_answer() {
+    use std::io::ErrorKind;
+    assert!(is_answer(ErrorKind::NotFound) && is_answer(ErrorKind::PermissionDenied));
+    // EIO.
+    let broken = std::io::Error::from_raw_os_error(5).kind();
+    assert!(cfg!(windows) || !is_answer(broken));
+}
+
+#[tokio::test]
+async fn copies_are_made_ahead_in_their_turn() {
+    let asking = Asking::start("pictures-turn", "off").await;
+    let library = asking.library(1);
+    let facts = facts();
+    let work = library.make_ahead(&asking.config, &facts, &asking.secret);
+    let has_begun = || !library.pictures.notes.is_empty();
+    let viewer = async {
+        let got = asking.ask(&library, "1.poster.5", "&w=342").await;
+        assert_eq!(got.0, 200);
+    };
+    let made = portalcast_base::heavy_turn::waits_its_turn(work, has_begun, viewer).await;
+    assert!(made.unwrap().made > 0);
+}
+
+#[tokio::test]
+async fn a_slow_jellyfin_holds_up_no_page_and_is_asked_once() {
+    let asking = Asking::start("pictures-jellyfin", "up").await;
+    let path = "/Items/000000000000000000000000000000b0/Images/Primary?maxWidth=342&quality=90";
+    *asking.stub.pages.lock().unwrap() = json!({ path: { "n": 900, "wait": 1500 } });
+    let library = asking.library(100);
+    let begun = Instant::now();
+    for _ in 0..5 {
+        let (status, is_kept, _) = asking.ask(&library, "10.poster.9", "&w=342").await;
+        assert_eq!((status, is_kept), (503, false));
+    }
+    assert!(begun.elapsed() < Duration::from_millis(1400));
+    asking.at_rest(&library).await;
+    // Also after a start.
+    for library in [library, asking.library(100)] {
+        let got = asking.ask(&library, "10.poster.9", "&w=342").await;
+        assert_eq!(got, (200, true, pattern(0, 900)));
+    }
+    assert_eq!(asking.stub.asked.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_changed_picture_shows_and_a_removed_copy_is_made_again() {
+    let asking = Asking::start("pictures-changed", "off").await;
+    let films = asking.films().join("Amber Tide (2019)");
+    let library = asking.library(20_000);
+    let got = asking.ask(&library, "1.poster.5", "").await;
+    assert_eq!(got.2, pattern(0, 3000));
+    asking.at_rest(&library).await;
+    // Changed: the same address goes on with its copy, the scan's new one has the new picture.
+    std::fs::write(films.join("poster.jpg"), pattern(7, 4000)).unwrap();
+    assert_eq!(
+        asking.ask(&library, "1.poster.5", "").await.2,
+        pattern(0, 3000)
+    );
+    assert_eq!(
+        asking.ask(&library, "1.poster.6", "").await.2,
+        pattern(7, 4000)
+    );
+    // Changed in Admin: at once, with a new version too.
+    let chosen = asking.config.custom_art.join("movie_77/poster.jpg");
+    assert_eq!(
+        asking.ask(&library, "cmovie_77.poster.1", "").await.2,
+        pattern(0, 2000)
+    );
+    std::fs::write(chosen, pattern(9, 2100)).unwrap();
+    assert_eq!(
+        asking.ask(&library, "cmovie_77.poster.2", "").await.2,
+        pattern(9, 2100)
+    );
+    asking.at_rest(&library).await;
+    // Removed to make room.
+    std::fs::remove_dir_all(&asking.config.image_cache).unwrap();
+    let library = asking.library(20_000);
+    let got = asking.ask(&library, "1.poster.5", "").await;
+    assert_eq!(got, (200, true, pattern(7, 4000)));
+}
+
+#[tokio::test]
+async fn after_a_scan_every_copy_is_there() {
+    let asking = Asking::start("pictures-ahead", "off").await;
+    let before = std::fs::read_dir(asking.films()).unwrap().count();
+    let make = async |library: &Arc<Library>| {
+        let facts = facts();
+        let made = library.make_ahead(&asking.config, &facts, &asking.secret);
+        let made = made.await.unwrap().made;
+        asking.at_rest(library).await;
+        made
+    };
+    assert!(make(&asking.library(1)).await > 0);
+    // Those that are there are not made again, and nothing was written in the library.
+    assert_eq!(make(&asking.library(1)).await, 0);
+    assert_eq!(std::fs::read_dir(asking.films()).unwrap().count(), before);
+    // The library's disk is gone.
+    std::fs::rename(asking.films(), asking.folder.0.join("away")).unwrap();
+    let library = asking.library(1);
+    for (address, more, n) in [
+        ("1.poster.5", "&w=342", 700),
+        ("1.poster.5", "&w=780", 3000),
+        ("1.backdrop.5", "&w=1280", 300_000),
+        ("1.logo.5", "", 900),
+    ] {
+        let got = asking.ask(&library, address, more).await;
+        assert_eq!(got, (200, true, pattern(0, n)), "{address}{more}");
+    }
 }

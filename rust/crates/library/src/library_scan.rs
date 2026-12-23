@@ -47,6 +47,7 @@ use crate::library_names::{
 use crate::library_nfo::{NFO_BYTES_MAX, Nfo, is_imdb_id, parse_nfo};
 use crate::library_probe::{self, Failed, Probe, resolution_label};
 use crate::list_source::Pace;
+use crate::local_images::sha1;
 use crate::time::{parse_sequelize_date, sequelize_date};
 use crate::title_people::{store_people, title_key};
 use crate::title_store::{
@@ -60,7 +61,7 @@ use rusqlite::{
     params_from_iter,
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, Metadata};
 use std::future::Future;
 use std::io::{ErrorKind, Read};
@@ -130,16 +131,84 @@ impl Watch {
     }
 }
 
-/// art.ts LocalArt: the names of a title's own pictures, and when the newest was made.
+/// art.ts SeenPicture: a picture's name, size and time, and the version its address has since.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub is: String,
+    pub version: i64,
+}
+
+impl Seen {
+    /// art.ts seenPicture: a changed picture gets a new version, an unchanged one keeps what it had. `old`: the
+    /// version of a row from before this was kept, when nothing says that the picture changed.
+    fn again(is: &str, before: Option<&Seen>, old: Option<i64>) -> Seen {
+        let new = || i64::from_str_radix(&sha1(is)[..8], 16).unwrap_or(0) % 2_000_000_000;
+        let version = match before {
+            Some(before) if before.is == is => before.version,
+            Some(_) => new(),
+            None => old.unwrap_or_else(new),
+        };
+        Seen {
+            is: is.to_string(),
+            version,
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        json!({ "is": self.is, "v": self.version })
+    }
+
+    fn of(v: &Value) -> Option<Seen> {
+        Some(Seen {
+            is: v["is"].as_str()?.to_string(),
+            version: v["v"].as_i64()?,
+        })
+    }
+}
+
+/// art.ts pictureIs.
+fn picture_is(name: &str, (size, at): (i64, f64)) -> String {
+    format!("{name}|{size}|{}", at.floor() as i64)
+}
+
+/// art.ts LocalArt: the names of a title's own pictures, when the newest was made, and what was seen of each
+/// (not of Jellyfin's, nor in rows from before that was kept).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Art {
     pub poster: Option<String>,
     pub backdrop: Option<String>,
     pub logo: Option<String>,
     pub version: i64,
+    pub seen: BTreeMap<String, Seen>,
 }
 
 impl Art {
+    fn name(&self, kind: &str) -> Option<&str> {
+        match kind {
+            "poster" => self.poster.as_deref(),
+            "backdrop" => self.backdrop.as_deref(),
+            _ => self.logo.as_deref(),
+        }
+    }
+
+    /// art.ts artVersion.
+    fn version_of(&self, kind: &str) -> i64 {
+        self.seen.get(kind).map_or(self.version, |s| s.version)
+    }
+
+    /// As it was found now, with the versions what is unchanged had `before`.
+    fn since(&self, before: Option<&Art>) -> Art {
+        let mut art = self.clone();
+        for (kind, seen) in &mut art.seen {
+            let old = before
+                .filter(|b| b.name(kind) == self.name(kind) && b.version == self.version)
+                .map(|b| b.version);
+            let known = before.and_then(|b| b.seen.get(kind));
+            *seen = Seen::again(&seen.is, known, old);
+        }
+        art
+    }
+
     /// local_items.art, as Node writes it.
     pub fn to_json(&self) -> String {
         crate::api::object(&[
@@ -147,6 +216,13 @@ impl Art {
             ("backdrop", self.backdrop.clone().map(Value::from)),
             ("logo", self.logo.clone().map(Value::from)),
             ("v", Some(self.version.into())),
+            (
+                "seen",
+                (!self.seen.is_empty()).then(|| {
+                    let seen = self.seen.iter();
+                    Value::Object(seen.map(|(k, s)| (k.clone(), s.to_value())).collect())
+                }),
+            ),
         ])
     }
 
@@ -159,6 +235,12 @@ impl Art {
             backdrop: name("backdrop"),
             logo: name("logo"),
             version: v["v"].as_i64().unwrap_or(0),
+            seen: v["seen"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(kind, s)| Some((kind.clone(), Seen::of(s)?)))
+                .collect(),
         })
     }
 }
@@ -174,6 +256,8 @@ pub struct Episode {
     pub nfo: Option<String>,
     /// Its picture, below the library's folder.
     pub thumb: Option<String>,
+    /// `picture_is` of it. None: it could not be looked at.
+    pub thumb_is: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -316,24 +400,32 @@ impl Folder {
             .map(|f| (f.to_lowercase(), f.as_str()))
             .collect();
         let mut version = 0;
-        let mut picture = |names: &[&str]| -> Result<Option<String>, Unread> {
+        let mut seen = BTreeMap::new();
+        let mut picture = |kind: &str, names: &[&str]| -> Result<Option<String>, Unread> {
             let mut all = names.iter().flat_map(|name| {
                 [".jpg", ".jpeg", ".png", ".webp"].map(|end| format!("{name}{end}"))
             });
             let Some(file) = all.find_map(|name| lower.get(&name)) else {
                 return Ok(None);
             };
-            let (_, at) = self.facts(file, watch)?;
-            version = version.max((at / 1000.0).floor() as i64);
+            let facts = self.facts(file, watch)?;
+            version = version.max((facts.1 / 1000.0).floor() as i64);
+            let is = picture_is(file, facts);
+            seen.insert(kind.to_string(), Seen { is, version: 0 });
             Ok(Some((*file).to_string()))
         };
-        let (poster, backdrop, logo) = (picture(POSTER)?, picture(BACKDROP)?, picture(LOGO)?);
+        let (poster, backdrop, logo) = (
+            picture("poster", POSTER)?,
+            picture("backdrop", BACKDROP)?,
+            picture("logo", LOGO)?,
+        );
         let has_any = poster.is_some() || backdrop.is_some() || logo.is_some();
         Ok(has_any.then_some(Art {
             poster,
             backdrop,
             logo,
             version,
+            seen,
         }))
     }
 }
@@ -604,13 +696,24 @@ impl Walk<'_> {
             let Some(mut file) = self.file(folder, &subtitles, video, None) else {
                 continue;
             };
+            let picture = thumb(folder, pictures.as_ref(), base);
+            let (thumb, thumb_is) = match picture {
+                Some((place, name)) => {
+                    let rel = join(&place.rel, &name);
+                    let facts = place.facts(&name, self.watch).ok();
+                    let is = facts.map(|facts| picture_is(&rel, facts));
+                    (Some(rel), is)
+                }
+                None => (None, None),
+            };
             file.episode = Some(Episode {
                 season: parsed.season,
                 episode: parsed.episode,
                 end: parsed.end,
                 title: nfo.as_ref().and_then(|n| n.title.clone()).or(parsed.title),
                 nfo: nfo.map(|n| n.episode_json()),
-                thumb: thumb(folder, pictures.as_ref(), base),
+                thumb,
+                thumb_is,
             });
             files.push(file);
         }
@@ -638,8 +741,13 @@ impl Walk<'_> {
 }
 
 /// scanner.ts episodeThumb: Jellyfin's metadata/<file>.jpg, Kodi's <file>-thumb.jpg.
-fn thumb(folder: &Folder, pictures: Option<&Folder>, base: &str) -> Option<String> {
-    let of = |folder: &Folder, name: String| folder.has(&name).then(|| join(&folder.rel, &name));
+/// The folder it is in, and its name.
+fn thumb<'a>(
+    folder: &'a Folder,
+    pictures: Option<&'a Folder>,
+    base: &str,
+) -> Option<(&'a Folder, String)> {
+    let of = |folder: &'a Folder, name: String| folder.has(&name).then_some((folder, name));
     let (jpg, png) = (format!("{base}.jpg"), format!("{base}.png"));
     pictures
         .and_then(|p| of(p, jpg.clone()))
@@ -995,6 +1103,25 @@ struct KnownFile {
     size: Option<i64>,
     mtime_ms: Option<f64>,
     is_probed: bool,
+    thumb: Option<String>,
+    thumb_seen: Option<Seen>,
+}
+
+impl KnownFile {
+    /// scanner.ts thumbSeen: what is kept of an episode's picture. None: it stays as it is.
+    fn seen(known: Option<&KnownFile>, e: &Episode) -> Option<Option<Seen>> {
+        let Some(thumb) = &e.thumb else {
+            return Some(None);
+        };
+        let same = known.filter(|k| k.thumb.as_ref() == Some(thumb));
+        let Some(is) = &e.thumb_is else {
+            return same.is_none().then_some(None);
+        };
+        // Before this was kept the version was the video's time.
+        let old = same.map(|k| (k.mtime_ms.unwrap_or(0.0) / 1000.0).floor() as i64);
+        let before = known.and_then(|k| k.thumb_seen.as_ref());
+        Some(Some(Seen::again(is, before, old)))
+    }
 }
 
 fn known_file(
@@ -1004,7 +1131,7 @@ fn known_file(
     rel: &str,
 ) -> rusqlite::Result<Option<KnownFile>> {
     let mut read = c.prepare_cached(
-        "SELECT id, size, mtimeMs, probedAt IS NOT NULL FROM media_files WHERE libraryId = ?1 AND root = ?2 AND relPath = ?3 ORDER BY id LIMIT 1",
+        "SELECT id, size, mtimeMs, probedAt IS NOT NULL, thumb, CAST(thumbSeen AS TEXT) FROM media_files WHERE libraryId = ?1 AND root = ?2 AND relPath = ?3 ORDER BY id LIMIT 1",
     )?;
     read.query_row(params![library, root, rel], |r| {
         Ok(KnownFile {
@@ -1012,6 +1139,10 @@ fn known_file(
             size: r.get(1)?,
             mtime_ms: r.get(2)?,
             is_probed: r.get(3)?,
+            thumb: r.get(4)?,
+            thumb_seen: r
+                .get::<_, Option<String>>(5)?
+                .and_then(|text| Seen::of(&serde_json::from_str(&text).ok()?)),
         })
     })
     .optional()
@@ -1038,12 +1169,14 @@ fn store_title(
     let same_place = "libraryId = ?1 AND root = ?2 AND relPath = ?3";
     let before = items(&tx, same_place, params![library.id, root, t.rel])?;
     let before = before.first();
+    let art = t.art.as_ref();
+    let art = art.map(|art| art.since(before.and_then(|b| b.art.as_ref())));
     let is_renamed = |i: &Item| i.name != t.name || i.year != t.year || i.hint != t.tmdb_id;
     let mut columns: Columns = vec![
         ("name", t.name.clone().into()),
         ("year", sql_text(&t.year)),
         ("tmdbIdHint", t.tmdb_id.into()),
-        ("art", sql_text(&t.art.as_ref().map(Art::to_json))),
+        ("art", sql_text(&art.as_ref().map(Art::to_json))),
         ("nfo", sql_text(&t.nfo.as_ref().map(Nfo::to_json))),
         ("missingSince", Sql::Null),
     ];
@@ -1059,7 +1192,7 @@ fn store_title(
         pin: None,
         matched: None,
         matched_at: None,
-        art: t.art.clone(),
+        art,
         nfo: t.nfo.clone(),
         missing_since: None,
     };
@@ -1106,6 +1239,10 @@ fn store_title(
                 ("nfo", sql_text(&e.nfo)),
                 ("thumb", sql_text(&e.thumb)),
             ]);
+            if let Some(seen) = KnownFile::seen(known, e) {
+                let seen = seen.map(|seen| seen.to_value().to_string());
+                columns.push(("thumbSeen", sql_text(&seen)));
+            }
         }
         // One without a label of its own keeps its size's.
         if let Some(label) = &f.label {
@@ -1188,7 +1325,7 @@ fn dress(c: &mut Connection, item: &Item, now: u64) -> rusqlite::Result<()> {
     let number = item.id.to_string();
     let mut columns: Columns = Vec::new();
     if let Some(art) = &item.art {
-        let of = |kind: &str| Sql::Text(marker(&number, kind, art.version));
+        let of = |kind: &str| Sql::Text(marker(&number, kind, art.version_of(kind)));
         if art.poster.is_some() && !lock.poster {
             columns.push(("poster", of("poster")));
         }
@@ -2452,6 +2589,42 @@ mod tests {
     }
 
     const FILM: &str = r#"{"probe":{"streams":[{"index":0,"codec_type":"video","codec_name":"h264","width":1920,"height":1080}],"format":{"format_name":"matroska,webm","duration":"60"}}}"#;
+
+    #[test]
+    fn a_picture_keeps_its_version_until_it_changes() {
+        let art = |poster: &str, newest: i64, seen: &[(&str, i64)]| Art {
+            poster: Some("poster.jpg".into()),
+            backdrop: Some("fanart.jpg".into()),
+            version: newest,
+            seen: seen
+                .iter()
+                .map(|(kind, version)| {
+                    let is = if *kind == "poster" {
+                        poster
+                    } else {
+                        "fanart.jpg|1|5"
+                    };
+                    let (is, version) = (is.to_string(), *version);
+                    ((*kind).to_string(), Seen { is, version })
+                })
+                .collect(),
+            ..Art::default()
+        };
+        let found = |poster: &str, newest| art(poster, newest, &[("poster", 0), ("backdrop", 0)]);
+        // A row from before: nothing changed, so both keep the old version.
+        let old = art("", 9, &[]);
+        let kept = found("poster.jpg|1|9", 9).since(Some(&old));
+        assert_eq!(
+            (kept.version_of("poster"), kept.version_of("backdrop")),
+            (9, 9)
+        );
+        assert_eq!(Art::from_json(&kept.to_json()).unwrap(), kept);
+        // Another poster, older than the one before: only its address changes.
+        let changed = found("poster.jpg|1|3", 5).since(Some(&kept));
+        assert_ne!(changed.version_of("poster"), 9);
+        assert_eq!(changed.version_of("backdrop"), 9);
+        assert_eq!(found("poster.jpg|1|3", 5).since(Some(&changed)), changed);
+    }
 
     // ── against Node ───────────────────────────────────────────────────────────
 

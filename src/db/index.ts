@@ -321,7 +321,7 @@ export async function initDB() {
     await sequelize.query(
       "CREATE TABLE IF NOT EXISTS `episode_index` (`episodeId` INTEGER PRIMARY KEY, `seriesId` INTEGER NOT NULL, `episode` INTEGER)",
     );
-    await ensureColumns("media_files", [["nfo", "JSON"], ["thumb", "TEXT"], ["keyframes", "JSON"]]);
+    await ensureColumns("media_files", [["nfo", "JSON"], ["thumb", "TEXT"], ["thumbSeen", "JSON"], ["keyframes", "JSON"]]);
     // Jellyfin as a library source (content/library/jellyfin.ts), 2026-10-28.
     await ensureColumns("libraries", [["source", "VARCHAR(255)"]]);
     await ensureColumns("users", [["jellyfinUserId", "VARCHAR(255)"], ["jellyfinTokenEnc", "TEXT"], ["signInsEndedAt", "DATETIME"]]);

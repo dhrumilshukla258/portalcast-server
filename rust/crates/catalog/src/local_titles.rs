@@ -884,13 +884,15 @@ struct Episode {
     nfo: Cell,
     thumb: Cell,
     changed_ms: Cell,
+    /// What the scan saw of the picture, with its version.
+    thumb_seen: Cell,
     tracks: [Cell; 3],
 }
 
 /// One show's files that are episodes, in stored order.
 fn episodes_where(conn: &Connection, condition: &str, id: i64) -> Option<Vec<Episode>> {
     let sql = format!(
-        "SELECT {FILE}, season, episode, episodeEnd, episodeTitle, nfo, thumb, mtimeMs, audioTracks, subtitleTracks, sidecars
+        "SELECT {FILE}, season, episode, episodeEnd, episodeTitle, nfo, thumb, mtimeMs, audioTracks, subtitleTracks, sidecars, CAST(thumbSeen AS TEXT)
          FROM media_files WHERE {condition} AND missingSince IS NULL AND episode IS NOT NULL ORDER BY rowid"
     );
     let mut statement = conn.prepare_cached(&sql).ok()?;
@@ -907,6 +909,7 @@ fn episodes_where(conn: &Connection, condition: &str, id: i64) -> Option<Vec<Epi
             thumb: cell(row, 12)?,
             changed_ms: cell(row, 13)?,
             tracks: [cell(row, 14)?, cell(row, 15)?, cell(row, 16)?],
+            thumb_seen: cell(row, 17)?,
         });
     }
     Some(out)
@@ -1042,7 +1045,14 @@ fn episode_item(e: &Episode, show: i64, base: JsObject) -> Option<JsObject> {
     o.set("director", directors);
     // The episode's own thumbnail beats TMDB's still.
     if e.thumb.truthy() {
-        let version = (e.changed_ms.number()?.unwrap_or(0.0) / 1000.0).floor();
+        let seen: Option<serde_json::Value> = match &e.thumb_seen {
+            Cell::Text(seen) => serde_json::from_str(seen).ok(),
+            _ => None,
+        };
+        let version = match seen.and_then(|seen| seen["v"].as_f64()) {
+            Some(version) => version,
+            None => (e.changed_ms.number()?.unwrap_or(0.0) / 1000.0).floor(),
+        };
         if !(0.0..1e15).contains(&version) {
             return None;
         }

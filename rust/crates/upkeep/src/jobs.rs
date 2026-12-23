@@ -22,6 +22,10 @@
 //! one made less than `ONE_NIGHT` ago (by the version before an update, or with a zone read another way) is
 //! this night's. "Run now" always makes one.
 //!
+//! **A backup that failed** is tried again after an hour, then 2, 4 and 8, until the next night's: a full disk or a
+//! folder that was away does not cost a day (a damaged database waits for the night). And a server that is off at night still gets one: with the last copy
+//! `TOO_OLD`, the backup is due 10 minutes after the start. An install without a copy waits for its first night.
+//!
 //! **The clock**: no job waits for it. The backup runs every night, as Node's does, and names and removes
 //! files as backup.rs does. No database is read with the queue's lock held.
 //!
@@ -38,14 +42,22 @@
 
 use crate::integrity::{Repair, Repaired, Report};
 use crate::local_time::Zone;
+use portalcast_base::disk;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// A daily copy younger than this is this night's.
 const ONE_NIGHT: Duration = Duration::from_secs(6 * 3600);
+/// A last daily copy older than this at the start: that night's was missed.
+const TOO_OLD: Duration = Duration::from_secs(2 * 24 * 3600);
+/// After a backup that failed, twice as long each time.
+const BACKUP_AGAIN_MS: i64 = 3_600_000;
+const BACKUP: &str = "backup";
+/// How long the backup folder may take to answer at the start.
+const FOLDER_LIMIT: Duration = Duration::from_secs(10);
 /// The longest sleep: also how soon a clock that was set is seen.
 const SLEEP_MOST: Duration = Duration::from_secs(3600);
 /// A held turn request lasts this long; Node asks again at once.
@@ -184,6 +196,8 @@ struct State {
     last_end: Option<i64>,
     last_result: Option<String>,
     last_error: Option<String>,
+    /// How often in a row it failed.
+    failures: u32,
     next_due: i64,
 }
 
@@ -264,6 +278,13 @@ impl Core {
         if let Some(period) = DEFS[i].every_ms {
             let due = self.state[i].next_due.min(made.saturating_add(period));
             self.state[i].next_due = due.max(now + AFTER_START_MS);
+        }
+    }
+
+    /// It was missed while the server was off.
+    fn missed(&mut self, name: &str, now: i64) {
+        if let Some(i) = self.index(name) {
+            self.state[i].next_due = self.state[i].next_due.min(now + AFTER_START_MS);
         }
     }
 
@@ -409,13 +430,24 @@ impl Core {
             Outcome::Done(text) => {
                 s.last_result = Some(if text.is_empty() { "done".into() } else { text });
                 s.last_error = None;
+                s.failures = 0;
             }
-            Outcome::Failed(text) => s.last_error = Some(text.chars().take(300).collect()),
+            Outcome::Failed(text) => {
+                s.last_error = Some(text.chars().take(300).collect());
+                s.failures = s.failures.saturating_add(1);
+            }
         }
         s.running = false;
         s.by_hand = false;
         s.last_end = Some(now);
         s.next_due = DEFS[i].next_due(&self.zone, now);
+        // A damaged database is as damaged an hour later, and reading all of it costs.
+        let is_damaged = |why: &String| why.starts_with(crate::backup::DAMAGED);
+        let is_worth_it = !s.last_error.as_ref().is_some_and(is_damaged);
+        if DEFS[i].name == BACKUP && s.failures > 0 && is_worth_it {
+            let again = now + (BACKUP_AGAIN_MS << (s.failures - 1).min(3));
+            s.next_due = s.next_due.min(again);
+        }
         if matches!(self.holder, Some(Holder::Rust(h)) if h == i) {
             self.holder = None;
         }
@@ -558,7 +590,20 @@ impl Jobs {
         u64::try_from(self.base.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
+    /// Looks for the last copy. In the worker, for the start must not wait for a folder on a share that hangs.
+    fn look_for_missed(&self) {
+        let folder = backup_folder(&self.env.database, &(self.env.plan)().backup_folder);
+        let age = disk::within("the backup folder", FOLDER_LIMIT, move || {
+            crate::backup::since_last(&folder)
+        });
+        if age.flatten().is_some_and(|age| age > TOO_OLD) {
+            let now = crate::time::now_ms() as i64;
+            self.core().missed(BACKUP, now);
+        }
+    }
+
     fn work(self: Arc<Self>) {
+        self.look_for_missed();
         let mut core = self.core();
         loop {
             let now = crate::time::now_ms() as i64;
@@ -604,14 +649,7 @@ impl Jobs {
         let now = crate::time::now_ms();
         match name {
             "backup" => {
-                let configured = crate::settings::js_trim(&plan.backup_folder);
-                let folder = if configured.is_empty() {
-                    db.parent()
-                        .unwrap_or(std::path::Path::new("."))
-                        .join("backups")
-                } else {
-                    std::path::absolute(configured).unwrap_or_else(|_| PathBuf::from(configured))
-                };
+                let folder = backup_folder(db, &plan.backup_folder);
                 // Read again now; None: not known, and then no old copy goes.
                 let saved = crate::backup::saved_keep(db);
                 let keep = saved.map(|saved| saved.unwrap_or(plan.backup_keep).max(0.0) as usize);
@@ -807,6 +845,16 @@ pub async fn answer(
     }
 }
 
+/// Where the nightly copies are. `set`: the setting `backupFolder`.
+pub fn backup_folder(database: &Path, set: &str) -> PathBuf {
+    let configured = crate::settings::js_trim(set);
+    if configured.is_empty() {
+        let data = database.parent().unwrap_or(Path::new("."));
+        return data.join("backups");
+    }
+    std::path::absolute(configured).unwrap_or_else(|_| PathBuf::from(configured))
+}
+
 struct Live<'a> {
     fetch: &'a Fetch,
     started: Instant,
@@ -821,6 +869,9 @@ impl crate::poster_prefill::Outside for Live<'_> {
     }
     fn elapsed(&self) -> Duration {
         self.started.elapsed()
+    }
+    fn is_disk_full(&self) -> bool {
+        disk::PICTURES.is_low()
     }
 }
 
@@ -1187,6 +1238,83 @@ mod tests {
             let rust = &core.list()[index];
             assert_eq!(rust, &step["item"], "step {i}");
         }
+    }
+
+    #[test]
+    fn a_failed_backup_is_tried_again_the_same_day() {
+        let mut core = core_at(Zone::utc(), at(0, 3, 30));
+        let mut now = at(0, 4, 0);
+        assert_eq!(core.next(now, 0), Next::Run(0));
+        // The last is the next night's own.
+        for hours in [1, 2, 4, 8, 8, 1] {
+            core.finish(0, now, Outcome::Failed("not enough room".into()));
+            let due = core.state[0].next_due;
+            assert_eq!(due - now, hours * HOUR_MS);
+            now = due;
+        }
+        core.finish(0, now + 60_000, Outcome::Done(String::new()));
+        assert_eq!(core.state[0].next_due, at(2, 4, 0));
+        // Damage does not go away in an hour.
+        let damaged = format!("{}: a page", crate::backup::DAMAGED);
+        core.finish(0, at(2, 4, 1), Outcome::Failed(damaged));
+        assert_eq!(core.state[0].next_due, at(3, 4, 0));
+        // Another job waits for its own time.
+        let i = DEFS.iter().position(|d| d.name == "page-cache").unwrap();
+        core.finish(i, at(5, 5, 0), Outcome::Failed("busy".into()));
+        assert_eq!(core.state[i].next_due, at(6, 5, 0));
+    }
+
+    #[test]
+    fn a_backup_missed_while_the_server_was_off_is_made_up() {
+        let dir = crate::db::test_folder().join(format!("pc-jobs-missed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("backups")).unwrap();
+        let due_in = |is_looked_for: bool| {
+            let now = crate::time::now_ms() as i64;
+            let jobs = with_failing_imdb(&dir);
+            // Far from its own hour, whenever this runs.
+            let far = now + 12 * HOUR_MS;
+            jobs.core().state[0].next_due = far;
+            if is_looked_for {
+                jobs.look_for_missed();
+            }
+            jobs.core().state[0].next_due - now
+        };
+        let copy = std::fs::File::create(dir.join("backups/portalcast-2025-12-01.db")).unwrap();
+        let age = Duration::from_secs(3 * 24 * 3600);
+        copy.set_modified(std::time::SystemTime::now() - age)
+            .unwrap();
+        assert!(due_in(true) < AFTER_START_MS + 60_000);
+        assert_eq!(due_in(false), 12 * HOUR_MS);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The start asks nothing of a folder: it may be on a share that hangs, and the server has to come up.
+    #[test]
+    fn the_start_does_not_wait_for_the_backup_folder() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let env = Env {
+            database: PathBuf::from("none/database.db"),
+            plan: Box::new(move || {
+                count.fetch_add(1, SeqCst);
+                Plan::default()
+            }),
+            fetch: Box::new(|_| crate::poster_prefill::Fetched::Nothing),
+            repair: Box::new(|_| Err("none".into())),
+            imdb: Box::new(|_| Err("none".into())),
+            imdb_here: false,
+            titles: None,
+        };
+        let jobs = Jobs::with_zone(env, Zone::utc());
+        assert_eq!(
+            asked.load(SeqCst),
+            0,
+            "where the folder is was not even asked"
+        );
+        jobs.look_for_missed();
+        assert_eq!(asked.load(SeqCst), 1);
     }
 
     #[test]

@@ -3,6 +3,7 @@ import axios from "axios";
 import { stripReleaseNoise } from "@/content/titleClean";
 import { countryLabel } from "@/content/countryNames";
 import { tmdbAddress } from "@/content/tmdbAddress";
+import { noteKey } from "@/services/ownerNotices";
 
 const TMDB_BASE = tmdbAddress(process.env.PORTALCAST_TEST_TMDB);
 const IMG_BASE  = "https://image.tmdb.org/t/p";
@@ -31,9 +32,11 @@ async function tmdbAsk(path: string): Promise<Asked<any>> {
       headers: { Authorization: `Bearer ${tmdbApiToken}` },
       timeout: 5000,
     });
+    noteKey("tmdb", tmdbApiToken, false);
     return data == null ? { state: "none" } : { state: "found", value: data };
   } catch (e: any) {
     const status = Number(e?.response?.status);
+    if (status === 401 || status === 404) noteKey("tmdb", tmdbApiToken, status === 401);
     if (status === 404) return { state: "none" };
     return { state: "unanswered", reason: status ? `TMDB answered ${status}` : "TMDB not reachable" };
   }

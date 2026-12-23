@@ -7,6 +7,7 @@ pub mod home_version;
 pub mod http_out;
 pub mod list_source;
 pub mod list_store;
+pub mod open_streams;
 pub mod outbound_way;
 pub mod outcome;
 pub mod provider_door;

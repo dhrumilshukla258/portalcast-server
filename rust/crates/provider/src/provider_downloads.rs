@@ -42,11 +42,15 @@ const KNOCK: Duration = Duration::from_secs(6);
 const NOT_FOR_FILES: [&str; 4] = ["Accept-Encoding", "Connection", "Content-Type", "Host"];
 /// What a device says to any host.
 const FOR_ALL: [&str; 2] = ["Accept", "User-Agent"];
-pub const PASSED_ON: [HeaderName; 4] = [
+/// What an app gets of the headers a file came with. The last two let a browser go on with a download it paused:
+/// without them it cannot tell whether the file is still the same.
+pub const PASSED_ON: [HeaderName; 6] = [
     header::CONTENT_TYPE,
     header::CONTENT_LENGTH,
     header::ACCEPT_RANGES,
     header::CONTENT_RANGE,
+    header::ETAG,
+    header::LAST_MODIFIED,
 ];
 
 #[derive(Clone)]
@@ -136,9 +140,9 @@ impl Files {
         matches!(answer, Ok(Ok(_)))
     }
 
-    /// `{id, series, isSeries, cmd}` or `{path}`, and `range` (`bytes=N-` or `bytes=N-M`) when the
-    /// provider is to start the file there: it may answer 206 or ignore it (200, the whole). None: there is
-    /// no such file.
+    /// `{id, series, isSeries, cmd}` or `{path}`, and `range` (`bytes=N-` or `bytes=N-M`, with `ifRange` as the
+    /// app sent it) when the provider is to start the file there: it may answer 206 or ignore it (200, the
+    /// whole). None: there is no such file.
     pub async fn file(
         &self,
         session: &Arc<Session>,
@@ -148,14 +152,14 @@ impl Files {
             return Err("switched off".into());
         }
         let said = |trouble: Trouble| format!("{trouble:?}");
-        let range = asked["range"].as_str().filter(|r| is_plain_range(r));
+        let resume = resume(asked["range"].as_str(), asked["ifRange"].as_str());
         let id = &asked["id"];
         if !is_truthy(&id.to_string()) {
             let path = asked["path"].as_str().unwrap_or_default();
             let Some(url) = session.address_of(path) else {
                 return Ok(None);
             };
-            let got = self.follow(session, &url, range).await?;
+            let got = self.follow(session, &url, &resume).await?;
             return self.whole(got, &url, false).await;
         }
         // As a download first, then as it is played.
@@ -183,8 +187,10 @@ impl Files {
                 continue;
             }
             // A playlist has no byte positions.
-            let range = range.filter(|_| !url.contains(".m3u8"));
-            let got = self.follow(session, &url, range).await?;
+            let got = match url.contains(".m3u8") {
+                true => self.follow(session, &url, &HeaderMap::new()).await?,
+                false => self.follow(session, &url, &resume).await?,
+            };
             if is_first && !is_file(got.status) {
                 continue;
             }
@@ -200,12 +206,12 @@ impl Files {
     }
 
     /// The answer at the end of the redirects. The portal's own files are asked for with the device's MAC
-    /// and token in the address too, but not where a redirect names one.
+    /// and token in the address too, but not where a redirect names one. `resume`: more headers (`resume`).
     async fn follow(
         &self,
         session: &Arc<Session>,
         url: &str,
-        range: Option<&str>,
+        resume: &HeaderMap,
     ) -> Result<Got, String> {
         let access = session.for_files().await;
         let (all, device) = access.map_err(|trouble| format!("{trouble:?}"))?;
@@ -221,9 +227,7 @@ impl Files {
             }
             session.count_file(is_own);
             let mut headers = headers_for(&all, is_own);
-            if let Some(range) = range.and_then(|r| HeaderValue::from_str(r).ok()) {
-                headers.insert(header::RANGE, range);
-            }
+            headers.extend(resume.clone());
             let ask = Ask {
                 method: Method::GET,
                 url: &url,
@@ -308,7 +312,7 @@ impl Files {
                 Lines::Segments(list) => break list,
                 Lines::Another(next) if left > 0 => {
                     left -= 1;
-                    got = self.follow(session, &next, None).await?;
+                    got = self.follow(session, &next, &HeaderMap::new()).await?;
                     url = next;
                 }
                 Lines::Another(_) => return Err("playlists without end".into()),
@@ -318,9 +322,10 @@ impl Files {
         let (pipe, pieces) = mpsc::channel(4);
         let (me, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
+            let from_its_start = HeaderMap::new();
             for segment in list {
                 let step = tokio::select! {
-                    step = me.follow(&session, &segment, None) => step,
+                    step = me.follow(&session, &segment, &from_its_start) => step,
                     () = pipe.closed() => return,
                 };
                 let error = match step {
@@ -362,6 +367,22 @@ pub fn is_plain_range(range: &str) -> bool {
         |t: &str| !t.is_empty() && t.len() <= 15 && t.bytes().all(|b| b.is_ascii_digit());
     let ordered = || to.parse::<u64>().ok() >= from.parse::<u64>().ok();
     is_number(from) && (to.is_empty() || (is_number(to) && ordered()))
+}
+
+/// What a provider is asked for a file from the middle on: `Range`, when it is one that is passed on, and `If-Range`,
+/// which says of which file the app has the beginning. Empty: the whole file.
+pub fn resume(range: Option<&str>, if_range: Option<&str>) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    let range = range.filter(|range| is_plain_range(range));
+    let Some(range) = range.and_then(|range| HeaderValue::from_str(range).ok()) else {
+        return headers;
+    };
+    headers.insert(header::RANGE, range);
+    let if_range = if_range.filter(|tag| !tag.is_empty());
+    if let Some(tag) = if_range.and_then(|tag| HeaderValue::from_str(tag).ok()) {
+        headers.insert(header::IF_RANGE, tag);
+    }
+    headers
 }
 
 /// Everything for the portal's own host; for another one what any player says.

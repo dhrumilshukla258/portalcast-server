@@ -423,7 +423,7 @@ function episodeItem(f: MediaFile, seriesId: string, base: any) {
     rating: f.nfo?.rating ? String(f.nfo.rating) : undefined,
     director: f.nfo?.directors?.length ? f.nfo.directors.join(", ") : undefined,
     // The episode's own thumbnail (Jellyfin metadata/ folder) beats TMDB's still.
-    ...(f.thumb ? { screenshot_uri: artMarker(`f${f.id}`, "still", Math.floor((f.mtimeMs || 0) / 1000)), local_still: 1 } : {}),
+    ...(f.thumb ? { screenshot_uri: artMarker(`f${f.id}`, "still", f.thumbSeen?.v ?? Math.floor((f.mtimeMs || 0) / 1000)), local_still: 1 } : {}),
     audio_tracks: (f.audioTracks ?? []).map((t) => ({ language: t.language ?? null, codec: t.codec, channels: t.channels ?? null, title: t.title ?? null })),
     subtitle_tracks: [
       ...(f.subtitleTracks ?? []).map((t) => ({ language: t.language ?? null, codec: t.codec, forced: Boolean(t.forced), embedded: true })),

@@ -4,7 +4,7 @@
 //!
 //! - The number of places is the number of cores, but at least 2 and at most 6.
 //! - **Viewers before background**: whatever someone waits for (a segment, a subtitle, a picture, a stream's
-//!   probe) takes a place when there is one. Background work (a reading of a file's keyframes) may hold half
+//!   probe) takes a place when there is one. Background work (a reading of a file's keyframes, a picture scaled ahead) may hold half
 //!   of the places at most, so a viewer always finds some.
 
 use std::sync::{Arc, OnceLock};
