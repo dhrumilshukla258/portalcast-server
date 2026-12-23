@@ -1,7 +1,7 @@
 //! GET requests whose head goes out byte for byte as it is given: a portal may know its devices by the
 //! order and the spelling of their headers, and hyper writes them its own way (upstream.rs). Answers are
 //! read by hyper. Where a request may lead is upstream.rs's to say (`Resolver::allowed`), for every
-//! request, and the connection goes to an address that was checked.
+//! request, and the connection goes to an address that was checked, or to the outbound proxy (outbound_way.rs).
 //!
 //! A connection is kept for the next request when its answer was read to the end. One that the other
 //! side had closed meanwhile is replaced once, at once.
@@ -10,6 +10,7 @@
 
 #![allow(dead_code)] // wired by the lead
 
+use crate::outbound_way::{By, Proxy, Ways};
 use crate::provider_pace::locked;
 use crate::upstream::{Facts, Failed, Reach, Resolver, host_key};
 use bytes::Bytes;
@@ -150,7 +151,10 @@ impl Drop for Running {
 
 struct Connection {
     place: Place,
-    peer: IpAddr,
+    /// None: judged by its name alone, behind a proxy.
+    peer: Option<IpAddr>,
+    /// The proxy that reads the requests itself.
+    reader: Option<Arc<Proxy>>,
     sender: SendRequest<Empty<Bytes>>,
     next: Arc<Mutex<Vec<u8>>>,
     since: Instant,
@@ -167,6 +171,8 @@ enum Lost {
 
 pub struct Client {
     resolver: Arc<Resolver>,
+    by: By,
+    ways: Arc<Ways>,
     kept: Mutex<Vec<Connection>>,
     /// Tests: every connection goes to this port of this machine, as plain HTTP.
     #[cfg(test)]
@@ -175,8 +181,19 @@ pub struct Client {
 
 impl Client {
     pub fn new(resolver: Arc<Resolver>) -> Self {
+        Self::asking(resolver, By::Axios)
+    }
+
+    /// For what Node asks for by fetch.
+    pub fn fetching(resolver: Arc<Resolver>) -> Self {
+        Self::asking(resolver, By::Fetch)
+    }
+
+    fn asking(resolver: Arc<Resolver>, by: By) -> Self {
         Client {
             resolver,
+            by,
+            ways: Ways::here(),
             kept: Mutex::default(),
             #[cfg(test)]
             detour: None,
@@ -209,7 +226,11 @@ impl Client {
             return Err(Failed::Address("account").into());
         }
         let place = place_of(url)?;
-        let allowed = self.resolver.allowed(url, reach, facts).await?;
+        let way = self.ways.to(self.by, place.0, &place.1, place.2);
+        let allowed = match way {
+            None => self.resolver.allowed(url, reach, facts).await?,
+            Some(_) => self.resolver.allowed_through(url, reach, facts).await?,
+        };
         if let Some(kept) = self.take(&place, &allowed) {
             match begin(kept, head, limit).await {
                 Ok(begun) => return Ok(begun),
@@ -217,7 +238,7 @@ impl Client {
                 Err(Lost::For(failed)) => return Err(failed),
             }
         }
-        let connection = self.connect(&place, &allowed).await?;
+        let connection = self.connect(&place, &allowed, way).await?;
         let got = begin(connection, head, limit).await;
         got.map_err(|lost| match lost {
             Lost::Closed => Failed::Closed.into(),
@@ -262,9 +283,13 @@ impl Client {
     fn take(&self, place: &Place, allowed: &[IpAddr]) -> Option<Connection> {
         let mut kept = locked(&self.kept);
         kept.retain(|c| !c.sender.is_closed() && c.since.elapsed() < KEPT_FOR);
+        let may_lead = |c: &Connection| match c.peer {
+            Some(peer) => allowed.contains(&peer),
+            None => allowed.is_empty(),
+        };
         let at = kept
             .iter()
-            .rposition(|c| c.place == *place && allowed.contains(&c.peer))?;
+            .rposition(|c| c.place == *place && may_lead(c))?;
         Some(kept.remove(at))
     }
 
@@ -280,13 +305,30 @@ impl Client {
         kept.push(connection);
     }
 
-    async fn connect(&self, place: &Place, allowed: &[IpAddr]) -> Result<Connection, Failed> {
+    async fn connect(
+        &self,
+        place: &Place,
+        allowed: &[IpAddr],
+        way: Option<Arc<Proxy>>,
+    ) -> Result<Connection, Failed> {
         let (https, host, port) = place;
         #[cfg(test)]
         if let Some(port) = self.detour {
             let tcp = TcpStream::connect(("127.0.0.1", port)).await;
             let tcp = tcp.map_err(|e| Failed::Connect(e.kind().to_string()))?;
-            return start(tcp, place, allowed[0]).await;
+            return start(tcp, place, Some(allowed[0]), None).await;
+        }
+        if let Some(proxy) = way {
+            if !https && self.resolver.goes_by_name(allowed) {
+                let peer = allowed.first().copied();
+                let wire = proxy.open(None).await?;
+                return start(wire, place, peer, Some(proxy)).await;
+            }
+            let (wire, peer) = proxy.open_to(host, allowed, *port, *https).await?;
+            if !https {
+                return start(wire, place, peer, None).await;
+            }
+            return start(encrypted(host, wire).await?, place, peer, None).await;
         }
         let mut why = Failed::Lookup;
         for (i, peer) in allowed.iter().enumerate() {
@@ -298,22 +340,42 @@ impl Client {
                 Ok(Ok(tcp)) => {
                     let _ = tcp.set_nodelay(true);
                     if !https {
-                        return start(tcp, place, *peer).await;
+                        return start(tcp, place, Some(*peer), None).await;
                     }
-                    let config = crate::http_out::tls_config();
-                    let config = config.ok_or(Failed::Tls("no root certificates"))?;
-                    let name = rustls::pki_types::ServerName::try_from(host.clone());
-                    let name = name.map_err(|_| Failed::Tls("name"))?;
-                    let tls = tokio_rustls::TlsConnector::from(config).connect(name, tcp);
-                    let tls = timeout(CONNECT, tls).await;
-                    let tls = tls.map_err(|_| Failed::Timeout("connecting"))?;
-                    let tls = tls.map_err(|_| Failed::Tls("handshake"))?;
-                    return start(tls, place, *peer).await;
+                    return start(encrypted(host, tcp).await?, place, Some(*peer), None).await;
                 }
             }
         }
         Err(why)
     }
+}
+
+async fn encrypted<T>(host: &str, stream: T) -> Result<tokio_rustls::client::TlsStream<T>, Failed>
+where
+    T: AsyncRead + AsyncWrite + Unpin,
+{
+    let tls = timeout(CONNECT, crate::upstream::secured(host, stream)).await;
+    let tls = tls.map_err(|_| Failed::Timeout("connecting"))?;
+    tls.map_err(|failed| match failed {
+        Failed::Tls(why @ ("no root certificates" | "name")) => Failed::Tls(why),
+        _ => Failed::Tls("handshake"),
+    })
+}
+
+/// The same head for a proxy that asks for an http address itself: with the whole address, and who asks the proxy.
+fn for_reader(head: &[u8], (_, host, port): &Place, account: Option<&[u8]>) -> Vec<u8> {
+    let origin = crate::outbound_way::origin(host, *port);
+    // After the method.
+    let at = head.iter().position(|b| *b == b' ').map_or(0, |at| at + 1);
+    let mut out = [&head[..at], origin.as_bytes(), &head[at..]].concat();
+    if let Some(account) = account {
+        // Before the empty line at the end.
+        out.truncate(out.len().saturating_sub(2));
+        for part in [&b"Proxy-Authorization: "[..], account, b"\r\n\r\n"] {
+            out.extend_from_slice(part);
+        }
+    }
+    out
 }
 
 /// Sends `head` and waits for an answer to begin.
@@ -322,7 +384,14 @@ async fn begin(mut connection: Connection, head: &[u8], limit: Duration) -> Resu
     if !matches!(is_ready, Ok(Ok(()))) {
         return Err(Lost::Closed);
     }
-    *locked(&connection.next) = head.to_vec();
+    let head = match &connection.reader {
+        None => head.to_vec(),
+        Some(proxy) => {
+            let account = proxy.authorization().map(|account| account.as_bytes());
+            for_reader(head, &connection.place, account)
+        }
+    };
+    *locked(&connection.next) = head;
     // Only its end is looked at: `Exact` sends the other.
     let request = Request::builder().header(HOST, "-").body(Empty::new());
     let request = request.map_err(|_| Lost::For(Failed::Http.into()))?;
@@ -334,6 +403,9 @@ async fn begin(mut connection: Connection, head: &[u8], limit: Duration) -> Resu
         Err(_) => return Err(Lost::For(Failed::Timeout("first byte").into())),
     };
     let (parts, body) = answer.into_parts();
+    if connection.reader.is_some() && parts.status.as_u16() == 407 {
+        return Err(Lost::For(crate::outbound_way::refused(407).into()));
+    }
     Ok(Begun {
         status: parts.status.as_u16(),
         headers: parts.headers,
@@ -353,7 +425,12 @@ fn place_of(url: &Url) -> Result<Place, Failed> {
     Ok((https, host_key(host), port))
 }
 
-async fn start<T>(io: T, place: &Place, peer: IpAddr) -> Result<Connection, Failed>
+async fn start<T>(
+    io: T,
+    place: &Place,
+    peer: Option<IpAddr>,
+    reader: Option<Arc<Proxy>>,
+) -> Result<Connection, Failed>
 where
     T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -372,9 +449,28 @@ where
     Ok(Connection {
         place: place.clone(),
         peer,
+        reader,
         sender,
         next,
         since: Instant::now(),
         _task: Running(task.abort_handle()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_proxy_is_given_the_whole_address_and_the_rest_as_it_is() {
+        let head = b"GET /a?b=/c HTTP/1.1\r\nhost: portal.invalid\r\nX-Odd: 1\r\n\r\n";
+        let place = |host: &str, port| (false, host.to_string(), port);
+        let got = for_reader(head, &place("portal.invalid", 80), None);
+        let wanted =
+            "GET http://portal.invalid/a?b=/c HTTP/1.1\r\nhost: portal.invalid\r\nX-Odd: 1\r\n\r\n";
+        assert_eq!(String::from_utf8(got).unwrap(), wanted);
+        let got = for_reader(head, &place("2001:db8::1", 8080), Some(b"Basic abc"));
+        let wanted = "GET http://[2001:db8::1]:8080/a?b=/c HTTP/1.1\r\nhost: portal.invalid\r\nX-Odd: 1\r\nProxy-Authorization: Basic abc\r\n\r\n";
+        assert_eq!(String::from_utf8(got).unwrap(), wanted);
+    }
 }

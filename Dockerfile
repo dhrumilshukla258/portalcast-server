@@ -53,6 +53,6 @@ COPY --from=rust /portalcast ./portalcast
 ENV UV_THREADPOOL_SIZE=16
 
 ENTRYPOINT []
-# The front door starts `node dist/server.js` behind it (with TLS_CERT_PATH set, Node keeps the
-# port and serves HTTPS itself). To run Node alone as before: command: ["node", "dist/server.js"]
+# The front door starts `node dist/server.js` behind it (with TLS_CERT_PATH and TLS_KEY_PATH set and not
+# PORTALCAST_TLS=rust, Node keeps the port and serves HTTPS itself). To run Node alone as before: command: ["node", "dist/server.js"]
 CMD ["/app/portalcast"]

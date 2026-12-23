@@ -14,6 +14,17 @@ use regex::Regex;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
+use std::sync::LazyLock;
+
+/// `1`: the server runs without Node.
+const ALONE: &str = "PORTALCAST_ALONE";
+
+/// Whether this server runs without Node (rust/src/alone.rs).
+pub fn is_alone() -> bool {
+    static IS_ALONE: LazyLock<bool> =
+        LazyLock::new(|| std::env::var(ALONE).is_ok_and(|value| value == "1"));
+    *IS_ALONE
+}
 
 /// What the clock both programs go by depends on.
 pub const ZONE: [&str; 1] = ["TZ"];
@@ -32,14 +43,6 @@ pub const ONLINE: [&str; 12] = [
     "NODE_EXTRA_CA_CERTS",
     "NODE_TLS_REJECT_UNAUTHORIZED",
 ];
-
-/// `1`: the server runs without Node.
-const ALONE: &str = "PORTALCAST_ALONE";
-
-/// Whether this process's environment says so.
-pub fn is_alone() -> bool {
-    std::env::var_os(ALONE).is_some_and(|value| value == "1")
-}
 
 fn text() -> Option<String> {
     let file = std::env::var_os("DOTENV_CONFIG_PATH")
