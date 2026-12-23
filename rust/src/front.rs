@@ -4334,6 +4334,14 @@ fn node_binary() -> PathBuf {
         .unwrap_or_else(|| name.into())
 }
 
+/// Less memory for what lives shortly (measured: 17 MB at rest, 63 MB at the start's peak). An option on the command
+/// line would win over NODE_OPTIONS, so it is left out when the owner set it there.
+fn young_space(node_options: Option<&str>) -> Option<&'static str> {
+    let is_set =
+        node_options.is_some_and(|o| o.replace('_', "-").contains("--max-semi-space-size"));
+    (!is_set).then_some("--max-semi-space-size=4")
+}
+
 fn node_entry() -> String {
     env("PORTALCAST_NODE_ENTRY").unwrap_or_else(|| "dist/server.js".into())
 }
@@ -4422,6 +4430,7 @@ fn start_node(
     let side = |is_here: bool| if is_here { "rust" } else { "node" };
     let mut command = Command::new(node_binary());
     command
+        .args(young_space(env("NODE_OPTIONS").as_deref()))
         .arg(node_entry())
         .env("PORTALCAST_FRONT_TOKEN", token)
         // Always spelled out: Node's .env file adds what is missing, and must not decide this.
@@ -4492,6 +4501,19 @@ async fn wait_healthy(upstream: &Upstream, child: &mut Child) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_owners_young_space_wins() {
+        let ours = Some("--max-semi-space-size=4");
+        assert_eq!(young_space(None), ours);
+        assert_eq!(young_space(Some("--max-old-space-size=768")), ours);
+        for owners in [
+            "--max-semi-space-size=16",
+            "--expose-gc --max_semi_space_size=8",
+        ] {
+            assert_eq!(young_space(Some(owners)), None, "{owners}");
+        }
+    }
 
     fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
         let mut map = HeaderMap::new();

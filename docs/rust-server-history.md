@@ -1360,3 +1360,21 @@ Tests: `few_requests_wait_for_a_disk_that_hangs`, `a_disk_that_starts_in_time_gi
 `a_picture_keeps_its_version_until_it_changes`, "pictures replaced" in `library-scan.json` (recorded anew), `test/picture-versions.test.ts`. ffmpeg's words are
 tried by `scripts/smoke-media.sh` with the image's own ffmpeg and by `a_real_ffmpeg_takes_the_words` where there is one. The Node tests ran; Rust was not
 compiled when this was written.
+## Node holds the catalog on demand and Rust builds it, by default (2026-12-23)
+
+`catalogHold` is `onDemand` where nothing is saved. As before it counts only behind the Rust front door without TLS in Node; every other
+install keeps the copy. The way back is `always` in Admin, at once. Measured with a script on a database copy of 2026-12-04 (132,268
+titles, a file of 217 MB, Windows, resident memory): `always` loads the file once at the start, 122 to 342 MB, with no second copy beside it;
+`onDemand` reads the header in 3 ms and stays at 122 MB. A load takes 0.6 s. Twenty loads and drops ended where they began, but the
+memory goes back only with the next garbage collection (within 20 s when idle); a load right after a drop had both copies for a moment.
+The warm-up of all lists, with a stand-in that has nothing new, took it to 422 MB for a moment (630 with `always`), and as much with
+the release before (652). A build in the worker added about 400 MB. Not measured in the image, whose memory allocator is another.
+
+`catalogBuild` is `rust` by default too: while the worker builds, a request left to Node would wait for it (22 s here); only a child's
+build can be stopped for it. An install without the Rust program goes on building in the worker; what an admin saved stays. The front door
+starts Node with `--max-semi-space-size=4` (17 MB less at rest, 63 MB less at the start's peak, measured as above), unless `NODE_OPTIONS`
+has a value of its own. With no catalog file and none that can be
+written, requests left to Node are answered from the lists and a people index of its own, not refused; a warning says so once. A log line `[memory] after the start` says once where Node's memory stands and whether the copy is held.
+
+Tests: `test/catalog-hold-default.test.ts`, `test/catalog-no-file.test.ts`, `the_owners_young_space_wins`, `the_online_lists_can_be_left_to_node` (how Node is started); the settings' recording changed by hand to the new defaults (`gen-admin-settings.ts` gives the
+same). Type-checked only, not run when this was written.

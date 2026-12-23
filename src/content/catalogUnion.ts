@@ -40,6 +40,8 @@ export interface CatalogUnion {
 
 const entries = new Map<string, CatalogUnion>();
 const building = new Map<string, Promise<CatalogUnion>>();
+/** The snapshot answers (again): the lists held here go. */
+export function dropCatalogUnions(): void { entries.clear(); }
 
 const listKey = (type: CatalogType, genreId: string) =>
   type === "movie" ? `vod_streams_${genreId}` : `series_list_${genreId}`;
