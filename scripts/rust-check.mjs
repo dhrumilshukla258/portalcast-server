@@ -19,6 +19,7 @@ process.chdir(path.resolve(import.meta.dirname, ".."));
 const all = process.argv.includes("--all");
 const PASSED = path.join(process.env.CARGO_TARGET_DIR ?? "target", "passed-rust-tests.json");
 const SLOWEST = 25; // tests named with their time at the end
+const LANES = 3; // test programs side by side; each has as many threads as there are cores already
 const KEPT_PER_AREA = 8; // so going back to an earlier commit does not run its tests again
 const results = [];
 
@@ -172,11 +173,12 @@ async function tests() {
   const seen = new Map(); // program and name → how it ended
   const times = [];
   let ok = true;
-  for (const program of programs) {
+  const run = async (program) => {
     const mine = chosen.filter((t) => t.program === program);
-    if (mine.length === 0) continue;
     const isAll = mine.length === known.filter((t) => t.program === program).length;
-    console.log(`\n$ ${path.basename(program.file)}: ${mine.length} tests`);
+    const name = path.basename(program.file);
+    console.log(`begins: ${name}`); // the last that began and did not end is the one that hangs
+    const said = [`\n$ ${name}: ${mine.length} tests`]; // printed whole: others run beside it
     const names = new Set(mine.map((t) => t.name));
     const online = (line) => {
       // Not only at the start of a line: a server under test may have written half a line just before.
@@ -184,11 +186,22 @@ async function tests() {
       const m = found && names.has(found[1]) ? found : null;
       if (m) seen.set(`${program.file} ${m[1]}`, m[2]);
       if (m?.[3]) times.push([Number(m[3]), m[1]]);
-      if (m?.[2] !== "ok") console.log(line);
+      if (m?.[2] !== "ok") said.push(line);
     };
     const args = ["-Z", "unstable-options", "--report-time", ...(isAll ? [] : ["--exact", ...mine.map((t) => t.name)])];
-    ok = (await testProgram(program, args, online)) && ok;
-  }
+    const passed = await testProgram(program, args, online).catch((error) => (said.push(`could not be started: ${error.message}`), false));
+    console.log(said.join("\n"));
+    ok = passed && ok;
+  };
+  const waiting = programs.filter((program) => chosen.some((t) => t.program === program));
+  // `base` alone: it has the tests with the shortest limits. Then the end-to-end tests first, the longest.
+  const first = waiting.findIndex((program) => program.name === "base");
+  if (first >= 0) await run(waiting.splice(first, 1)[0]);
+  waiting.sort((one, other) => Number(other.whole) - Number(one.whole) || (counts[other.name] ?? 0) - (counts[one.name] ?? 0));
+  const lane = async () => {
+    for (let program; (program = waiting.shift()); ) await run(program);
+  };
+  await Promise.all(Array.from({ length: LANES }, lane));
 
   const ended = (t) => seen.get(`${t.program.file} ${t.name}`);
   for (const area of wanted) {
