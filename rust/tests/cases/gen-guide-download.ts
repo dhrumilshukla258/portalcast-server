@@ -76,6 +76,8 @@ interface Scenario {
   empty?: Record<string, [number, number | string]>; // [answers in a row, ms ago | text]
   emptyRaw?: string; // a stored value as it is
   answers?: Record<string, Ans[]>;
+  /** What an admin chose: channel -> the channel whose guide it shows, null: none. */
+  choices?: Record<string, string | null>;
   left?: boolean;
   // The stored guide stays on both sides, but Rust asks again where Node takes the answer.
   differs?: boolean;
@@ -140,6 +142,11 @@ const SCENARIOS: Scenario[] = [
   { name: "batches of five, a pause between", profile: 3, batch: true, channels: chans(Array.from({ length: 12 }, (_, i) => String(20 - i))) },
   { name: "a local guide has no pause", profile: 3, batch: true, local: true, channels: chans(["1", "2", "3", "4", "5", "6", "7"]) },
   { name: "exactly five channels, no pause", profile: 3, batch: true, channels: chans(["1", "2", "3", "4", "5"]) },
+  { name: "a channel that shows another guide is not asked and keeps its own", profile: 3, full: true, channels: chans(["1", "2", "3", "4", "5", "6"]),
+    // 1 and 2 are swapped: both are seen. 3 shows 1's; 4 has none; 5 shows one that is gone.
+    choices: { "1": "2", "2": "1", "3": "1", "4": null, "5": "99" },
+    old: [{ ageMs: HOUR, data: { "3": [prog("Own three", 0, YEAR)], "4": [prog("Own four", 0, YEAR)], "6": [prog("Old six", 0, YEAR)] } }] },
+  { name: "a local guide is asked for all, whatever is shown", profile: 3, local: true, channels: chans(["1", "2"]), choices: { "1": "2", "2": null } },
   { name: "another profile's guide stays", profile: 3, other: true, channels: chans(["1", "2"]) },
 ];
 
@@ -199,13 +206,14 @@ async function main() {
   (serverManager as any).getProvider = () => provider;
 
   async function reset() {
-    for (const t of ["channels", "genres", "epg_cache", "config_profiles"]) await sql(`DELETE FROM ${t}`);
+    for (const t of ["channels", "genres", "epg_cache", "config_profiles", "content_overrides"]) await sql(`DELETE FROM ${t}`);
     await sql("DELETE FROM system_config WHERE key LIKE 'epg_empty_%'");
     waitsNode.forgetGuideWaits();
   }
 
   const tables = async () => ({
     channels: await rows("SELECT * FROM channels ORDER BY rowid"),
+    content_overrides: await rows("SELECT * FROM content_overrides ORDER BY rowid"),
     genres: await rows("SELECT * FROM genres ORDER BY rowid"),
     config_profiles: await rows("SELECT * FROM config_profiles ORDER BY id"),
     epg_cache: await rows("SELECT * FROM epg_cache ORDER BY id"),
@@ -231,6 +239,9 @@ async function main() {
     for (const o of sc.old ?? []) {
       const text = JSON.stringify(o.data);
       await sql("INSERT INTO epg_cache (timestamp, data, profileId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)", [dateText(t0 - o.ageMs), o.legacy ? text : gzipB64(text), profile ?? null, dateText(t0 - o.ageMs), dateText(t0 - o.ageMs)]);
+    }
+    for (const [id, other] of Object.entries(sc.choices ?? {})) {
+      await sql("INSERT INTO content_overrides (item_key, item_type, hidden, target_category_id, createdAt, updatedAt) VALUES (?, 'guide', 0, ?, ?, ?)", [`guide_${id}`, other, dateText(t0), dateText(t0)]);
     }
     if (sc.other) await sql("INSERT INTO epg_cache (timestamp, data, profileId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)", [dateText(t0 - HOUR), gzipB64(JSON.stringify({ x: [] })), 77, dateText(t0), dateText(t0)]);
     const key = `epg_empty_${profile ?? "none"}`;

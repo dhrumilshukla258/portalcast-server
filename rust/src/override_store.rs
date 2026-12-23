@@ -6,6 +6,8 @@
 //! - A category's key is `p{profile}:{type}_{id}`; without a profile (none is active, or a row older servers wrote)
 //!   `{type}_{id}`. `vod_{id}` rows hold what provider category `id` holds. A title's key is `{type}_{id}` and has
 //!   no profile: the ids of each profile are in a range of their own (config/profileSlots.ts).
+//! - Which guide a channel shows is a row of its own kind in `content_overrides` (guide_choice.rs): what is said of
+//!   the channel itself is in another row, and neither write touches the other's.
 //! - Every write changes only the columns it names. A rename keeps the row's place in the list, an order keeps
 //!   names and hiding, a move keeps the place. A column written with the value it has is left alone, `updatedAt`
 //!   too, as Sequelize's `update` leaves it. `createdAt` is written once, with the row.
@@ -16,6 +18,7 @@
 //! changes and their order are one step.
 
 use crate::catalog_groups::truthy;
+use crate::guide_choice;
 use crate::time::sequelize_date;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -495,6 +498,27 @@ pub fn place_item(
 pub fn drop_item(c: &Connection, key: &str) -> rusqlite::Result<()> {
     c.execute("DELETE FROM content_overrides WHERE item_key = ?1", [key])?;
     Ok(())
+}
+
+/// The channel shows the guide of `other`, or none (guide_choice.rs).
+pub fn choose_guide(
+    c: &Connection,
+    channel: &str,
+    other: Option<&str>,
+    now: u64,
+) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO content_overrides (item_key, item_type, hidden, target_category_id, createdAt, updatedAt) \
+         VALUES (?1, ?2, 0, ?3, ?4, ?4) \
+         ON CONFLICT (item_key) DO UPDATE SET target_category_id = excluded.target_category_id, updatedAt = excluded.updatedAt",
+        params![guide_choice::key(channel), guide_choice::KIND, other, sequelize_date(now)],
+    )?;
+    Ok(())
+}
+
+/// The channel shows its own guide.
+pub fn own_guide(c: &Connection, channel: &str) -> rusqlite::Result<()> {
+    drop_item(c, &guide_choice::key(channel))
 }
 
 #[cfg(test)]

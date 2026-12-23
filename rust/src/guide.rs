@@ -9,9 +9,14 @@
 //! needs). Nothing else is kept except the built windows of the current hour (gzip, a few
 //! hundred KB each) and, for ten minutes after the last request for it, the whole guide's gzip.
 //!
+//! What an admin chose per channel (guide_choice.rs: another channel's guide, or none) is laid over it: a list
+//! of who shows which channel's programmes, made again when a choice changes. The columns stay as they are,
+//! and every reader (the routes, Sports) goes through that list. The key, and with it every tag and what
+//! Sports keeps, has the choices in it.
+//!
 //! What tells it the guide changed: nothing is sent. Every call reads the newest row's id and
 //! time (an indexed query, never the data column) and compares them with the held guide's; a
-//! new row means a new guide. The old one is dropped before the new one is made, so two are held
+//! new row means a new guide. The choices are read with it. The old one is dropped before the new one is made, so two are held
 //! only while a request that already has the old one finishes.
 //!
 //! Left to Node (None): a request with a Range, a repeated `hours` or `ids`, an `hours` that is not
@@ -22,6 +27,7 @@
 use crate::api::{self, Stamp};
 use crate::body::{self, Body};
 use crate::catalog_route::decoded;
+use crate::guide_choice::Choices;
 use crate::js_json::restringify;
 use crate::time::{iso, parse_sequelize_date};
 use crate::web_app::{Encoding, compress};
@@ -166,8 +172,8 @@ pub enum Current {
     Left,
 }
 
-/// The newest stored guide, as columns. Made by `Guides`; shared by `Arc`.
-pub struct Guide {
+/// The newest stored guide, as columns: every channel's own programmes.
+struct Stored {
     /// `${profile}:${row id}:${stored time in ms}` (epgServe.ts rowKey): names the stored guide.
     row_key: String,
     row_id: i64,
@@ -192,6 +198,16 @@ pub struct Guide {
     blob: Vec<u8>,
     /// The last programme end in the guide (epgServe.ts guideEnd).
     end: u32,
+}
+
+/// The guide as it is shown: the stored one and what the admin chose. Made by `Guides`; shared by `Arc`.
+pub struct Guide {
+    stored: Arc<Stored>,
+    choices: Choices,
+    /// The stored guide's key and the choices' tag.
+    row_key: String,
+    /// Which channel shows which stored channel's programmes. None: each its own.
+    shown: Option<Vec<(String, usize)>>,
     windows: Mutex<Windows>,
     full: Mutex<Option<(Instant, Bytes)>>,
 }
@@ -416,7 +432,7 @@ fn programmes(value: &str, drop_before: u64) -> Option<Kept> {
     Some(kept)
 }
 
-impl Guide {
+impl Stored {
     /// The columns of a stored guide's text. `drop_before`: programmes that ended at or before
     /// it are not kept (windows only move forward).
     fn make(
@@ -425,9 +441,9 @@ impl Guide {
         row_key: String,
         row_id: i64,
         timestamp_ms: u64,
-    ) -> Option<Guide> {
+    ) -> Option<Stored> {
         let list = channels(text)?;
-        let mut guide = Guide {
+        let mut guide = Stored {
             row_key,
             row_id,
             timestamp_json: format!("\"{}\"", iso(timestamp_ms)),
@@ -441,8 +457,6 @@ impl Guide {
             at: Vec::new(),
             blob: Vec::new(),
             end: 0,
-            windows: Mutex::new(Windows::default()),
-            full: Mutex::new(None),
         };
         for (id, value) in list {
             let kept = programmes(value, drop_before)?;
@@ -475,26 +489,8 @@ impl Guide {
         Some(guide)
     }
 
-    pub fn row_key(&self) -> &str {
-        &self.row_key
-    }
-
-    pub fn channel_count(&self) -> usize {
-        self.ids.len()
-    }
-
-    pub fn programme_count(&self) -> usize {
-        self.start.len()
-    }
-
-    /// The last programme end in the guide, in seconds (epgServe.ts guideEnd): games after it
-    /// cannot match.
-    pub fn end(&self) -> u32 {
-        self.end
-    }
-
     /// What is held, in bytes (for the log).
-    pub fn bytes(&self) -> usize {
+    fn bytes(&self) -> usize {
         let numbers = self.start.len() * 4 * 4
             + (self.chan_off.len() + self.block_off.len() + self.raw_len.len()) * 4;
         numbers + self.blob.len() + self.ids.iter().map(|i| i.len() + 24).sum::<usize>()
@@ -532,6 +528,74 @@ impl Guide {
         };
         block.get(from..to).unwrap_or(&[])
     }
+}
+
+/// A programme for Admin: its name and its times in seconds.
+#[derive(Debug, PartialEq)]
+pub struct Programme {
+    pub name: String,
+    pub start: u32,
+    pub stop: u32,
+}
+
+impl Guide {
+    fn of(stored: Arc<Stored>, choices: Choices) -> Guide {
+        Guide {
+            row_key: format!("{}{}", stored.row_key, choices.tag()),
+            shown: (!choices.is_empty()).then(|| choices.shown(&stored.ids)),
+            stored,
+            choices,
+            windows: Mutex::default(),
+            full: Mutex::default(),
+        }
+    }
+
+    pub fn row_key(&self) -> &str {
+        &self.row_key
+    }
+
+    /// The last programme end in the stored guide, in seconds (epgServe.ts guideEnd): games after it
+    /// cannot match.
+    pub fn end(&self) -> u32 {
+        self.stored.end
+    }
+
+    /// Each channel that has a guide, and whose programmes in `stored` it shows.
+    fn channels(&self) -> impl Iterator<Item = (&str, usize)> {
+        let own = self.shown.is_none().then_some(&self.stored.ids);
+        let own = own.into_iter().flatten().enumerate();
+        let chosen = self.shown.iter().flatten();
+        own.map(|(c, id)| (id.as_str(), c))
+            .chain(chosen.map(|(id, c)| (id.as_str(), *c)))
+    }
+
+    /// What the provider gives for a channel, whatever is chosen for it: at most `most` programmes, from the one
+    /// that runs at `now` (seconds) on, a day ahead.
+    pub fn own_programmes(&self, channel: &str, now: u64, most: usize) -> Vec<Programme> {
+        let stored = &self.stored;
+        let mut block = Vec::new();
+        let Some(c) = stored.ids.iter().position(|id| id == channel) else {
+            return Vec::new();
+        };
+        let hits = stored.hits(c, now, now + 24 * HOUR);
+        if hits.is_empty() || stored.inflate(c, &mut block).is_none() {
+            return Vec::new();
+        }
+        hits.into_iter()
+            .take(most)
+            .map(|i| {
+                let fields = serde_json::from_slice::<Value>(stored.text(c, &block, i));
+                let name = fields
+                    .ok()
+                    .and_then(|f| f["name"].as_str().map(String::from));
+                Programme {
+                    name: name.unwrap_or_default(),
+                    start: stored.start[i],
+                    stop: stored.stop[i],
+                }
+            })
+            .collect()
+    }
 
     /// Calls `visit(channel id, name, start, stop)` for every programme on any channel that
     /// overlaps [from, to) (seconds) and has a name that is a non-empty string, channel by
@@ -539,21 +603,22 @@ impl Guide {
     /// Opens only the channels that have something in range; takes a moment on a whole guide, so
     /// call it from a thread that may block.
     pub fn for_each(&self, from: u64, to: u64, mut visit: impl FnMut(&str, &str, u32, u32)) {
+        let stored = &self.stored;
         let mut block = Vec::new();
-        for c in 0..self.ids.len() {
-            let hits = self.hits(c, from, to);
-            if hits.is_empty() || self.inflate(c, &mut block).is_none() {
+        for (id, c) in self.channels() {
+            let hits = stored.hits(c, from, to);
+            if hits.is_empty() || stored.inflate(c, &mut block).is_none() {
                 continue;
             }
             for i in hits {
-                let Ok(Value::Object(fields)) = serde_json::from_slice(self.text(c, &block, i))
+                let Ok(Value::Object(fields)) = serde_json::from_slice(stored.text(c, &block, i))
                 else {
                     continue;
                 };
                 if let Some(Value::String(name)) = fields.get("name")
                     && !name.is_empty()
                 {
-                    visit(&self.ids[c], name, self.start[i], self.stop[i]);
+                    visit(id, name, stored.start[i], stored.stop[i]);
                 }
             }
         }
@@ -562,33 +627,34 @@ impl Guide {
     /// `{"timestamp":..,"windowStart":..,"windowEnd":..,"data":{..}}` for [from, to), for the
     /// channels in `only` or all (epgServe.ts windowJson).
     fn window_bytes(&self, from: u64, to: u64, only: Option<&HashSet<&str>>) -> Option<Vec<u8>> {
+        let stored = &self.stored;
         let mut out = format!(
             "{{\"timestamp\":{},\"windowStart\":{from},\"windowEnd\":{to},\"data\":{{",
-            self.timestamp_json
+            stored.timestamp_json
         )
         .into_bytes();
         let mut block = Vec::new();
         let mut first = true;
-        for c in 0..self.ids.len() {
-            if only.is_some_and(|set| !set.contains(self.ids[c].as_str())) {
+        for (id, c) in self.channels() {
+            if only.is_some_and(|set| !set.contains(id)) {
                 continue;
             }
-            let hits = self.hits(c, from, to);
+            let hits = stored.hits(c, from, to);
             if hits.is_empty() {
                 continue;
             }
-            self.inflate(c, &mut block)?;
+            stored.inflate(c, &mut block)?;
             if !first {
                 out.push(b',');
             }
             first = false;
-            out.extend_from_slice(serde_json::to_string(&self.ids[c]).ok()?.as_bytes());
+            out.extend_from_slice(serde_json::to_string(id).ok()?.as_bytes());
             out.extend_from_slice(b":[");
             for (n, i) in hits.into_iter().enumerate() {
                 if n > 0 {
                     out.push(b',');
                 }
-                out.extend_from_slice(self.text(c, &block, i));
+                out.extend_from_slice(stored.text(c, &block, i));
             }
             out.push(b']');
         }
@@ -626,11 +692,26 @@ impl Guide {
         }
     }
 
-    /// `{"timestamp":..,"data":<the stored text as it is>}`: written in pieces to `sink`.
+    /// `{"timestamp":..,"data":<the stored text>}`: written in pieces to `sink`. As it is, or each channel with
+    /// what it shows.
     fn write_full(&self, conn: &Connection, sink: &mut impl Write) -> Option<()> {
-        let text = stored_text(conn, self.row_id)?;
-        write!(sink, "{{\"timestamp\":{},\"data\":", self.timestamp_json).ok()?;
-        sink.write_all(text.as_bytes()).ok()?;
+        let text = stored_text(conn, self.stored.row_id)?;
+        let stamp = &self.stored.timestamp_json;
+        write!(sink, "{{\"timestamp\":{stamp},\"data\":").ok()?;
+        if self.shown.is_none() {
+            sink.write_all(text.as_bytes()).ok()?;
+        } else {
+            // In the order of `stored.ids`, which came from the same text.
+            let list = channels(&text)?;
+            let mut before = "{";
+            for (id, c) in self.channels() {
+                let id = serde_json::to_string(id).ok()?;
+                write!(sink, "{before}{id}:{}", list.get(c)?.1).ok()?;
+                before = ",";
+            }
+            let end = if before == "{" { "{}" } else { "}" };
+            sink.write_all(end.as_bytes()).ok()?;
+        }
         sink.write_all(b"}").ok()
     }
 
@@ -705,8 +786,8 @@ fn stored_text(conn: &Connection, id: i64) -> Option<String> {
 /// The newest stored guide's row.
 struct Row {
     id: i64,
-    /// The active profile's id as text, or "none" (epgServe.ts profileKey).
-    profile: String,
+    /// The active profile.
+    profile: Option<i64>,
     timestamp_ms: u64,
 }
 
@@ -737,7 +818,7 @@ fn newest(conn: &Connection) -> Option<Option<Row>> {
     };
     Some(Some(Row {
         id,
-        profile: profile.map_or_else(|| "none".to_string(), |p| p.to_string()),
+        profile,
         timestamp_ms: parse_sequelize_date(&stamp)?,
     }))
 }
@@ -758,7 +839,7 @@ pub struct Guides {
 }
 
 impl Guides {
-    /// The guide to serve now. Reads the newest row's id and time; when they are not the held
+    /// The guide to serve now. Reads the newest row's id and time, and the choices; when they are not the held
     /// guide's, drops it and makes the new one (a second or two for a big guide: call from a
     /// thread that may block; other callers wait for it).
     pub fn current(&self, conn: &Connection, now_ms: u64) -> Current {
@@ -770,7 +851,14 @@ impl Guides {
             *slot = Slot::default();
             return Current::Absent;
         };
-        let key = format!("{}:{}:{}", row.profile, row.id, row.timestamp_ms);
+        let Ok(choices) = Choices::read(conn, row.profile) else {
+            return Current::Left;
+        };
+        // epgServe.ts profileKey.
+        let profile = row
+            .profile
+            .map_or_else(|| "none".to_string(), |p| p.to_string());
+        let key = format!("{profile}:{}:{}", row.id, row.timestamp_ms);
         if let Some((ended, at)) = &slot.ended
             && *ended == key
             && now_ms >= *at
@@ -778,20 +866,25 @@ impl Guides {
             return Current::Absent;
         }
         let is_fresh = i128::from(now_ms) - i128::from(row.timestamp_ms) <= STALE_MS;
-        let is_served = |guide: &Guide| is_fresh || u64::from(guide.end()) * 1000 > now_ms;
+        let is_served = |guide: &Stored| is_fresh || u64::from(guide.end) * 1000 > now_ms;
         let over = || Slot {
             ended: Some((key.clone(), now_ms)),
             ..Slot::default()
         };
         if let Some(guide) = &slot.guide
-            && guide.row_key == key
+            && guide.stored.row_key == key
         {
-            if !is_served(guide) {
+            if !is_served(&guide.stored) {
                 *slot = over();
                 return Current::Absent;
             }
             guide.trim();
-            return Current::Ready(guide.clone());
+            if guide.choices == choices {
+                return Current::Ready(guide.clone());
+            }
+            let guide = Arc::new(Guide::of(guide.stored.clone(), choices));
+            slot.guide = Some(guide.clone());
+            return Current::Ready(guide);
         }
         if slot.left.as_deref() == Some(key.as_str()) {
             return Current::Left;
@@ -801,7 +894,7 @@ impl Guides {
         let now = now_ms / 1000;
         let started = std::time::Instant::now();
         let made = stored_text(conn, row.id).and_then(|text| {
-            Guide::make(
+            Stored::make(
                 &text,
                 now - now % HOUR,
                 key.clone(),
@@ -813,8 +906,8 @@ impl Guides {
             Some(guide) => {
                 crate::front::log(serde_json::json!({
                     "event": "guide_made",
-                    "channels": guide.channel_count(),
-                    "programmes": guide.programme_count(),
+                    "channels": guide.ids.len(),
+                    "programmes": guide.start.len(),
                     "bytes": guide.bytes(),
                     "ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 }));
@@ -822,7 +915,7 @@ impl Guides {
                     *slot = over();
                     return Current::Absent;
                 }
-                let guide = Arc::new(guide);
+                let guide = Arc::new(Guide::of(Arc::new(guide), choices));
                 slot.guide = Some(guide.clone());
                 Current::Ready(guide)
             }
@@ -837,7 +930,7 @@ impl Guides {
     #[cfg(test)]
     pub fn bytes(&self) -> usize {
         let slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
-        slot.guide.as_ref().map_or(0, |g| g.bytes())
+        slot.guide.as_ref().map_or(0, |g| g.stored.bytes())
     }
 
     /// The answer, or None when Node must give it. `http` is what the envelope depends on in the
@@ -1040,7 +1133,11 @@ mod tests {
 
     fn guide_of(text: &str, now: u64) -> Guide {
         let drop_before = now - now % HOUR;
-        Guide::make(text, drop_before, "k".into(), 1, 1_000).expect("a readable guide")
+        let stored = Stored::make(text, drop_before, "k".into(), 1, 1_000);
+        Guide::of(
+            Arc::new(stored.expect("a readable guide")),
+            Choices::default(),
+        )
     }
 
     #[test]
@@ -1169,8 +1266,8 @@ mod tests {
             "a":[{"name":"Café 日本","start_timestamp":"3800","stop_timestamp":"4200.5"}],"c":[]}"#;
         let guide = guide_of(text, 3700);
         // "Gone" ended at 3600, the start of the hour the guide was made in.
-        assert_eq!(guide.channel_count(), 3);
-        assert_eq!(guide.programme_count(), 5);
+        assert_eq!(guide.stored.ids.len(), 3);
+        assert_eq!(guide.stored.start.len(), 5);
         assert_eq!(guide.end(), 9999);
         let mut seen = Vec::new();
         guide.for_each(3900, 7300, |c, n, s, e| {
@@ -1203,7 +1300,7 @@ mod tests {
             r#"{"a":[1,2"#,
         ] {
             assert!(
-                Guide::make(text, 3600, "k".into(), 1, 0).is_none(),
+                Stored::make(text, 3600, "k".into(), 1, 0).is_none(),
                 "{text}"
             );
         }
@@ -1264,6 +1361,88 @@ mod tests {
         assert!(!is_served(end));
     }
 
+    /// A guide of three channels that show matches and films, all of them now, in a database with choices.
+    fn chosen(choices: &[(&str, Option<&str>)]) -> (Connection, u64) {
+        let conn = crate::guide_choice::tests::database(&["1", "2", "3", "4"], choices);
+        let start = parse_sequelize_date("2026-12-22 10:00:00.000 +00:00").unwrap();
+        let one = |name: &str| json!([{ "name": name, "start_timestamp": start / 1000, "stop_timestamp": start / 1000 + 7200 }]);
+        let guide = json!({ "1": one("Live Football: Northtown v Southtown"), "2": one("A film"), "3": one("The news") });
+        conn.execute(
+            "INSERT INTO epg_cache (id, timestamp, data, profileId, createdAt, updatedAt) VALUES (7, '2026-12-22 10:00:00.000 +00:00', ?1, 1, '', '')",
+            [guide.to_string()],
+        )
+        .unwrap();
+        (conn, start + 60_000)
+    }
+
+    /// What each channel shows, by for_each: what Live TV's window and Sports go through too.
+    fn names(guide: &Guide, now_ms: u64) -> Vec<(String, String)> {
+        let mut seen = Vec::new();
+        guide.for_each(now_ms / 1000, now_ms / 1000 + 1, |channel, name, _, _| {
+            seen.push((channel.to_string(), name.to_string()));
+        });
+        seen
+    }
+
+    #[test]
+    fn a_choice_counts_at_once_and_so_does_taking_it_back() {
+        let (conn, now) = chosen(&[]);
+        let guides = Guides::default();
+        let current = || match guides.current(&conn, now) {
+            Current::Ready(guide) => guide,
+            _ => panic!("a guide"),
+        };
+        let before = current();
+        crate::override_store::choose_guide(&conn, "4", Some("2"), 5).unwrap();
+        crate::override_store::choose_guide(&conn, "3", None, 5).unwrap();
+        let after = current();
+        let pair = |channel: &str, name: &str| (channel.to_string(), name.to_string());
+        let game = "Live Football: Northtown v Southtown";
+        let want = [pair("1", game), pair("2", "A film"), pair("4", "A film")];
+        assert_eq!(names(&after, now), want);
+        // Every tag and what Sports keeps is made from it. The columns are not read again.
+        assert_ne!(before.row_key(), after.row_key());
+        assert!(Arc::ptr_eq(&before.stored, &after.stored));
+        assert!(
+            Arc::ptr_eq(&after, &current()),
+            "kept while nothing changes"
+        );
+        // Admin sees what the provider gives, whatever is chosen.
+        assert_eq!(after.own_programmes("3", now / 1000, 2)[0].name, "The news");
+        assert!(after.own_programmes("4", now / 1000, 2).is_empty());
+        for channel in ["3", "4"] {
+            crate::override_store::own_guide(&conn, channel).unwrap();
+        }
+        let back = current();
+        assert_eq!(back.row_key(), before.row_key());
+        assert_eq!(names(&back, now), names(&before, now));
+    }
+
+    /// Two channels with one guide both carry the game: it is one game with two channels. The channel whose own
+    /// guide is replaced has none of its matches any more.
+    #[test]
+    fn a_game_on_two_channels_with_one_guide_is_one_game() {
+        use crate::sports_match::guide_games_all;
+        let games = |choices: &[(&str, Option<&str>)]| {
+            let (conn, now) = chosen(choices);
+            let guides = Guides::default();
+            let Current::Ready(guide) = guides.current(&conn, now) else {
+                panic!("a guide");
+            };
+            let now = i64::try_from(now / 1000).unwrap();
+            let games = guide_games_all(&*guide, &std::collections::HashSet::new(), now).unwrap();
+            let on = games.iter().map(|g| {
+                let on: Vec<String> = g.channels.iter().map(|c| c.channel_id.clone()).collect();
+                on.join(",")
+            });
+            on.collect::<Vec<_>>()
+        };
+        assert_eq!(games(&[]), ["1"]);
+        assert_eq!(games(&[("2", Some("1"))]), ["1,2"]);
+        assert_eq!(games(&[("1", None), ("2", Some("1"))]), ["2"]);
+        assert!(games(&[("1", Some("3"))]).is_empty());
+    }
+
     fn body_bytes(body: Body) -> Vec<u8> {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -1292,8 +1471,10 @@ mod tests {
             let guides = Guides::default();
             for step in scenario["steps"].as_array().unwrap() {
                 if let Some(set) = step.get("set") {
-                    conn.execute_batch("DELETE FROM epg_cache; DELETE FROM config_profiles;")
-                        .unwrap();
+                    conn.execute_batch(
+                        "DELETE FROM epg_cache; DELETE FROM config_profiles; DELETE FROM channels; DELETE FROM content_overrides;",
+                    )
+                    .unwrap();
                     fill(&conn, &set["tables"]);
                     continue;
                 }

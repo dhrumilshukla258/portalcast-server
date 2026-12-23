@@ -31,6 +31,7 @@ use crate::api::Stamps;
 use crate::body::Body;
 use crate::catalog_route::Catalog;
 use crate::failure_rows::Overrides;
+use crate::guide::Guides;
 use crate::jobs::Jobs;
 use crate::list_source::ProviderLists;
 use crate::live_connection::LiveConnection;
@@ -77,6 +78,7 @@ pub struct Given {
     pub node: Call,
     pub figures: Option<Arc<FiguresHere>>,
     pub overrides: Arc<Overrides>,
+    pub guides: Arc<Guides>,
     /// The broken streams, when their rows are written here.
     pub failures: Option<FailuresHere>,
     /// The titles, when they are kept here.
@@ -282,10 +284,15 @@ impl Desk {
         let query = asked.query.as_deref();
         let asked = admin_content::Asked::read(&asked.method, &asked.path, query, &body);
         let (db, who) = (self.given.db.clone(), who.clone());
+        let guides = self.given.guides.clone();
         let made = tokio::task::spawn_blocking(move || {
             let own = is_read.then(|| admin_content::reader(&db)).flatten();
             let db = own.as_ref().unwrap_or(&db);
-            admin_content::answer(db, &asked, &who, &admin_content::Ctx { now: &now_ms })
+            let x = admin_content::Ctx {
+                now: &now_ms,
+                guides: &guides,
+            };
+            admin_content::answer(db, &asked, &who, &x)
         });
         match made.await {
             Ok(Some(said)) => said,

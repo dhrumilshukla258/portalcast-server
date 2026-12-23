@@ -9,6 +9,10 @@
 //! most of whose channels were refused is stored as 5 hours old (and not at all when nobody answered),
 //! a failed store leaves the old rows.
 //!
+//! A channel whose own guide nobody sees, by an admin's choice (guide_choice.rs `unseen`), is not asked for, by
+//! hand neither, and keeps the programmes it had, so that taking the choice back shows them at once. A guide in
+//! memory (`local`) costs no question: there all are asked.
+//!
 //! Differences from Node, on purpose:
 //! - A channel refused twice keeps every programme of the stored guide's row (read back from it, only
 //!   those channels), where Node keeps the running and upcoming ones from the served guide (a window,
@@ -38,6 +42,7 @@
 
 #![allow(dead_code)] // wired by the lead
 
+use crate::guide_choice::Choices;
 use crate::js_json::{JsObject, falsy};
 use crate::list_source::{ListSource, NO_SLOT, Pace, Reply};
 use crate::list_store;
@@ -92,7 +97,8 @@ pub struct Knobs {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum End {
-    /// The guide was stored. `asked`: channels asked; `skipped`: left out as empty; `refused`: refused at first.
+    /// The guide was stored. `asked`: channels asked; `skipped`: left out as empty or as not shown; `refused`:
+    /// refused at first.
     Stored {
         asked: usize,
         skipped: usize,
@@ -646,6 +652,13 @@ fn listed_channels(
     Ok(out)
 }
 
+/// The channels whose own guide nobody sees.
+fn unseen_channels(db: &Path, profile: Option<i64>) -> Result<HashSet<String>, String> {
+    let choices = Choices::read(&open(db)?, profile)
+        .map_err(|e| format!("the guides chosen could not be read: {e}"))?;
+    Ok(choices.unseen().into_iter().map(String::from).collect())
+}
+
 fn read_empty(db: &Path, key: &str) -> Result<Empty, String> {
     let c = open(db)?;
     let text: Option<Option<String>> = c
@@ -857,9 +870,18 @@ pub async fn refresh<S: ListSource, P: Pace>(
     // The profile this refresh is for: one slot, asked once.
     let slot = source.slot();
     let path: PathBuf = db.to_path_buf();
-    let listed = {
-        let (path, groups) = (path.clone(), k.groups.clone());
-        blocking(move || listed_channels(&path, profile, &groups)).await?
+    let (listed, unseen) = {
+        let (path, groups, is_local) = (path.clone(), k.groups.clone(), k.local);
+        blocking(move || {
+            let listed = listed_channels(&path, profile, &groups)?;
+            let unseen = if is_local {
+                HashSet::new()
+            } else {
+                unseen_channels(&path, profile)?
+            };
+            Ok((listed, unseen))
+        })
+        .await?
     };
     if listed.is_empty() {
         return Ok(End::NoChannels);
@@ -876,8 +898,12 @@ pub async fn refresh<S: ListSource, P: Pace>(
     let fetch_now = pace.now_ms();
     let mut pieces = Pieces::default();
     let mut to_fetch: Vec<&str> = Vec::new();
+    let mut not_shown: Vec<&str> = Vec::new();
     for id in &listed {
-        if !full && empty.skip(id, k.recheck_ms, fetch_now) {
+        if unseen.contains(id) {
+            pieces.set(id, "[]");
+            not_shown.push(id);
+        } else if !full && empty.skip(id, k.recheck_ms, fetch_now) {
             pieces.set(id, "[]");
         } else {
             to_fetch.push(id);
@@ -923,13 +949,14 @@ pub async fn refresh<S: ListSource, P: Pace>(
             }
         }
     }
-    if !kept.is_empty() {
+    if !kept.is_empty() || !not_shown.is_empty() {
+        let as_before = || kept.iter().chain(&not_shown);
         let (path, wanted) = (
             path.clone(),
-            kept.iter().map(|id| id.to_string()).collect::<HashSet<_>>(),
+            as_before().map(|id| id.to_string()).collect::<HashSet<_>>(),
         );
         let old = blocking(move || old_programmes(&path, profile, &wanted)).await?;
-        for id in &kept {
+        for id in as_before() {
             match old.get(*id) {
                 Some(held) => pieces.set_packed(id, held),
                 None => pieces.set(id, "[]"),

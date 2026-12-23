@@ -23,6 +23,8 @@
 //       chanOff      Uint32Array(C+1) programme index range per channel
 //     Memory: ~the JSON size of the remaining programmes (off-heap) + 5 x 4 bytes per programme,
 //     instead of ~549k JS objects.
+//   - shown: which channel shows which stored channel's programmes: each its own, or what an admin
+//     chose (content/guideChoice.ts). A changed choice is another rowKey, so another snapshot.
 //   - Window query [from, to): per channel, lo = first i with maxStop[i] > from (binary search),
 //     hi = first i with start[i] >= to (binary search), then emit i in [lo, hi) with
 //     stop[i] > from. O(C log P + K) for C channels, P programmes per channel, K emitted.
@@ -36,6 +38,7 @@ import crypto from "crypto";
 import { EpgCache } from "@/models/EpgCache";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { logger } from "@/infra/logger";
+import { choicesTag, guideChoices, shownGuides, type GuideChoice } from "@/content/guideChoice";
 import { behindFrontDoor } from "@/infra/frontDoor";
 
 const gzip = promisify(zlib.gzip);
@@ -51,7 +54,6 @@ const HOUR = 3600;
 
 interface Columns {
   channelIds: string[];
-  keyPrefix: Buffer[];   // `"<id>":[` per channel
   chanOff: Uint32Array;  // C+1
   start: Uint32Array;
   stop: Uint32Array;
@@ -61,15 +63,19 @@ interface Columns {
   buf: Buffer;
 }
 
+/** A channel with a guide: whose programmes in the columns it shows, and `"<id>":[`. */
+interface Shown { id: string; c: number; keyPrefix: Buffer }
+
 export interface BuiltBody { gz: Buffer; etag: string; rawBytes: number }
 
 export interface Snapshot {
   profileKey: string;
-  rowKey: string;           // EpgCache id + timestamp: identifies the stored guide
+  rowKey: string;           // EpgCache id + timestamp + the choices' tag: identifies what is shown
   timestamp: Date;
   timestampJson: string;    // JSON.stringify(timestamp)
   full: BuiltBody;
   cols: Columns;
+  shown: Shown[];
   windows: Map<string, Promise<BuiltBody>>; // `${hours}:${from}` for the current hour only
   windowsHour: number;
   /** Channel id -> its index in cols, made on first use (programmesOf). */
@@ -163,7 +169,6 @@ async function buildColumns(data: Record<string, any[]>, dropBefore: number): Pr
   const maxStop = new Uint32Array(P);
   const byteStart = new Uint32Array(P);
   const byteEnd = new Uint32Array(P);
-  const keyPrefix: Buffer[] = new Array(C);
   const parts: string[] = [];
   const bufChunks: Buffer[] = [];
   let partsLen = 0;
@@ -173,7 +178,6 @@ async function buildColumns(data: Record<string, any[]>, dropBefore: number): Pr
   for (let c = 0; c < C; c++) {
     chanOff[c] = n;
     const id = channelIds[c];
-    keyPrefix[c] = Buffer.from(`${JSON.stringify(id)}:[`);
     const list = Array.isArray(data[id]) ? data[id] : [];
     // Keep programmes with usable timestamps that are still running or upcoming, by start.
     const keep: { s: number; e: number; p: any }[] = [];
@@ -212,7 +216,7 @@ async function buildColumns(data: Record<string, any[]>, dropBefore: number): Pr
   bufChunks.push(Buffer.from(parts.join("")));
   const buf = Buffer.concat(bufChunks);
   return {
-    channelIds, keyPrefix, chanOff,
+    channelIds, chanOff,
     start: start.slice(0, n), stop: stop.slice(0, n), maxStop: maxStop.slice(0, n),
     byteStart: byteStart.slice(0, n), byteEnd: byteEnd.slice(0, n), buf,
   };
@@ -231,18 +235,16 @@ function firstAtLeast(arr: Uint32Array, lo: number, hi: number, x: number): numb
 
 /**
  * Serialises `{timestamp, windowStart, windowEnd, data}` for programmes overlapping [from, to).
- * `only` restricts it to the given channel indices. Channels with nothing in range are omitted.
+ * `only` restricts it to the given channels. Channels with nothing in range are omitted.
  */
-function windowJson(snap: Snapshot, from: number, to: number, only?: number[]): Buffer {
+function windowJson(snap: Snapshot, from: number, to: number, only?: Set<string>): Buffer {
   const { cols } = snap;
   const out: Buffer[] = [Buffer.from(`{"timestamp":${snap.timestampJson},"windowStart":${from},"windowEnd":${to},"data":{`)];
   const comma = Buffer.from(",");
   const close = Buffer.from("]");
   let first = true;
-  const C = cols.channelIds.length;
-  const count = only ? only.length : C;
-  for (let j = 0; j < count; j++) {
-    const c = only ? only[j] : j;
+  for (const { id, c, keyPrefix } of snap.shown) {
+    if (only && !only.has(id)) continue;
     const cLo = cols.chanOff[c], cHi = cols.chanOff[c + 1];
     if (cLo === cHi) continue;
     const lo = firstGreater(cols.maxStop, cLo, cHi, from);
@@ -265,13 +267,13 @@ function windowJson(snap: Snapshot, from: number, to: number, only?: number[]): 
     }
     if (!first) out.push(comma);
     first = false;
-    out.push(cols.keyPrefix[c], ...pieces, close);
+    out.push(keyPrefix, ...pieces, close);
   }
   out.push(Buffer.from("}}"));
   return Buffer.concat(out);
 }
 
-async function buildSnapshot(profileId: number | undefined, profileKey: string, rowKey: string): Promise<Snapshot | null> {
+async function buildSnapshot(profileId: number | undefined, profileKey: string, rowKey: string, choices: GuideChoice[]): Promise<Snapshot | null> {
   const t0 = Date.now();
   const row = await EpgCache.findOne({
     where: profileId !== undefined ? { profileId } : {},
@@ -286,17 +288,22 @@ async function buildSnapshot(profileId: number | undefined, profileKey: string, 
   }
   const timestamp = new Date(row.timestamp);
   const timestampJson = JSON.stringify(timestamp);
+  const data = JSON.parse(text) as Record<string, any[]>;
+  const ids = Object.keys(data);
+  const shown = shownGuides(ids, choices);
+  // Written by hand: an object would put whole-number ids first.
+  if (choices.length > 0) text = `{${shown.map(([id, c]) => `${JSON.stringify(id)}:${JSON.stringify(data[ids[c]])}`).join(",")}}`;
   // The whole-guide response, byte-for-byte what `return cache` used to serialise.
   const fullRaw = Buffer.from(`{"timestamp":${timestampJson},"data":${text}}`);
   const fullGzP = gzip(fullRaw);
-  const data = JSON.parse(text) as Record<string, any[]>;
   text = "";
   const nowSec = Math.floor(Date.now() / 1000);
   const cols = await buildColumns(data, nowSec - (nowSec % HOUR));
   const snap: Snapshot = {
     profileKey, rowKey, timestamp, timestampJson,
     full: { gz: await fullGzP, etag: etagOf(`full:${rowKey}`), rawBytes: fullRaw.length },
-    cols, windows: new Map(), windowsHour: 0,
+    cols, shown: shown.map(([id, c]) => ({ id, c, keyPrefix: Buffer.from(`${JSON.stringify(id)}:[`) })),
+    windows: new Map(), windowsHour: 0,
   };
   logger.info(
     `[EPG] snapshot built in ${Date.now() - t0} ms: ${cols.channelIds.length} channels, ` +
@@ -308,8 +315,8 @@ async function buildSnapshot(profileId: number | undefined, profileKey: string, 
 
 /**
  * The snapshot for the active profile's current stored guide, or null when there is none, or it is older
- * than 12 h and all of it has ended (rust/src/guide.rs `current`). Cost per call: two small indexed queries; a rebuild happens only when the
- * stored guide changed (once per EPG refresh), shared by concurrent callers.
+ * than 12 h and all of it has ended (rust/src/guide.rs `current`). Cost per call: three small indexed queries; a rebuild happens only when the
+ * stored guide (once per EPG refresh) or an admin's choice changed, shared by concurrent callers.
  */
 export async function getEpgSnapshot(): Promise<Snapshot | null> {
   const snap = await newestSnapshot();
@@ -328,14 +335,15 @@ async function newestSnapshot(): Promise<Snapshot | null> {
   const meta = await latestRowMeta(profileId);
   if (!meta) { snapshots.delete(profileKey); return null; }
   const ts = new Date(meta.timestamp);
-  const rowKey = `${profileKey}:${meta.id}:${ts.getTime()}`;
+  const choices = await guideChoices(profileId);
+  const rowKey = `${profileKey}:${meta.id}:${ts.getTime()}${choicesTag(choices)}`;
   if (ended?.rowKey === rowKey && Date.now() >= ended.at) return null;
   const have = snapshots.get(profileKey);
   if (have && have.rowKey === rowKey) { touch(profileKey); return have; }
 
   const inflight = building.get(rowKey);
   if (inflight) return inflight;
-  const p = buildSnapshot(profileId, profileKey, rowKey)
+  const p = buildSnapshot(profileId, profileKey, rowKey, choices)
     .then((snap) => {
       if (snap) {
         snapshots.set(profileKey, snap);
@@ -383,9 +391,7 @@ export function getWindow(snap: Snapshot, hours: number): Promise<BuiltBody> {
 export function getWindowForIds(snap: Snapshot, hours: number, ids: string[]): { raw: Buffer; etag: string } {
   const [from, to] = windowBounds(hours);
   const want = new Set(ids.slice(0, MAX_IDS));
-  const only: number[] = [];
-  snap.cols.channelIds.forEach((id, c) => { if (want.has(id)) only.push(c); });
-  const raw = windowJson(snap, from, to, only);
+  const raw = windowJson(snap, from, to, want);
   const idsKey = crypto.createHash("sha1").update([...want].sort().join(",")).digest("hex");
   return { raw, etag: etagOf(`win:${snap.rowKey}:${hours}:${from}:${idsKey}`) };
 }
@@ -411,9 +417,9 @@ export async function forEachProgramme(
   snap: Snapshot, from: number, to: number,
   visit: (channelId: string, name: string, start: number, stop: number) => void,
 ): Promise<void> {
-  const { cols } = snap;
-  const C = cols.channelIds.length;
-  for (let c = 0; c < C; c++) {
+  const { cols, shown } = snap;
+  for (let n = 0; n < shown.length; n++) {
+    const { id, c } = shown[n];
     const cLo = cols.chanOff[c], cHi = cols.chanOff[c + 1];
     if (cLo !== cHi) {
       const lo = firstGreater(cols.maxStop, cLo, cHi, from);
@@ -422,17 +428,17 @@ export async function forEachProgramme(
         if (cols.stop[i] <= from) continue;
         let name: unknown;
         try { name = JSON.parse(cols.buf.toString("utf8", cols.byteStart[i], cols.byteEnd[i]))?.name; } catch { continue; }
-        if (typeof name === "string" && name) visit(cols.channelIds[c], name, cols.start[i], cols.stop[i]);
+        if (typeof name === "string" && name) visit(id, name, cols.start[i], cols.stop[i]);
       }
     }
-    if (c % 1000 === 999) await yieldLoop();
+    if (n % 1000 === 999) await yieldLoop();
   }
 }
 
 /**
  * One channel's programmes that are still running or upcoming, as the portal sent them: the guide
- * refresh keeps these for a channel the portal refuses (content/epg.ts), without reading the whole
- * stored guide back into memory.
+ * refresh keeps these for a channel the portal refuses or is not asked for (content/epg.ts), without
+ * reading the whole stored guide back into memory. The channel's own, whatever an admin chose for it.
  */
 export function programmesOf(snap: Snapshot, channelId: string): any[] {
   const { cols } = snap;

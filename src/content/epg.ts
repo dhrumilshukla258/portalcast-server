@@ -12,6 +12,7 @@ import { initialConfig } from "@/config/server";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { logger } from "@/infra/logger";
 import { primeEpgSnapshot, getEpgSnapshot, guideEnd, programmesOf, dropEpgSnapshots } from "@/content/epgServe";
+import { guideChoices, unseenGuides } from "@/content/guideChoice";
 import { inBackground } from "@/services/portalPace";
 import { SystemConfig } from "@/models/SystemConfig";
 import { guideRefreshed, guideEmpty, guideRefused, guideWaitOver } from "@/content/guideWait";
@@ -115,7 +116,8 @@ export class GuidePieces {
  * Its portal requests go through the background queue (services/portalPace.ts): one at a time,
  * paced, waiting out "too many requests" — on a big portal the first guide takes hours.
  * Channels known to have no guide are asked again only every epgEmptyRecheckHours (below);
- * `full` (Admin's "Refresh guide") asks every channel.
+ * `full` (Admin's "Refresh guide") asks these too. A channel whose own guide nobody sees, by an
+ * admin's choice (content/guideChoice.ts), is never asked and keeps the programmes it had.
  * When the front door keeps the lists it downloads the guide, and this only starts it.
  */
 export async function fetchAndCacheEpg(options: { full?: boolean } = {}): Promise<EpgRefreshed> {
@@ -185,15 +187,21 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
   // Channels without a guide at the last refreshes keep their empty list without being asked.
   const recheckMs = Math.max(0, Number(setting<number>("epgEmptyRecheckHours")) || 0) * 3600_000;
   const empty = await readEmpty(profileId);
+  // A guide in memory costs no question.
+  const unseen = serverManager.getProvider().localGuide ? new Set<string>() : unseenGuides(await guideChoices(profileId));
+  const notShown: string[] = [];
   const fetchNow = Date.now();
   const toFetch: Channel[] = [];
   for (const channel of filteredChannels) {
-    if (!options.full && skipEmpty(empty, String(channel.id), recheckMs, fetchNow)) epgData.set(channel.id, []);
+    if (unseen.has(String(channel.id))) {
+      epgData.set(channel.id, []);
+      notShown.push(String(channel.id));
+    } else if (!options.full && skipEmpty(empty, String(channel.id), recheckMs, fetchNow)) epgData.set(channel.id, []);
     else toFetch.push(channel);
   }
-  const skipped = filteredChannels.length - toFetch.length;
+  const skipped = filteredChannels.length - toFetch.length - notShown.length;
 
-  logger.info(`Starting EPG fetch for ${toFetch.length} channels${skipped ? ` (${skipped} without a guide not asked this time; asked again every ${recheckMs / 3600_000} h)` : ""}...`);
+  logger.info(`Starting EPG fetch for ${toFetch.length} channels${skipped ? ` (${skipped} without a guide not asked this time; asked again every ${recheckMs / 3600_000} h)` : ""}${notShown.length ? ` (${notShown.length} show another guide or none)` : ""}...`);
 
   // Channels the portal refused (a 429 that outlasted the retries, a failed sign-in) are asked
   // once more after the rest; any still refused keep the programmes they had.
@@ -259,6 +267,12 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
         if (isProviderDown(error) || (error as any)?.signInPaused) away++;
       }
     }
+  }
+
+  if (notShown.length > 0) {
+    // So that taking the choice back shows a guide at once.
+    const served = await getEpgSnapshot().catch(() => null);
+    for (const id of notShown) epgData.set(id, served ? programmesOf(served, id) : []);
   }
 
   // Answers, and not one programme in them (or nobody was asked): more likely the provider's trouble than the end of a

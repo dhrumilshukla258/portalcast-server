@@ -376,6 +376,7 @@ async fn serve() -> ExitCode {
             turn: crate::admin_profiles::Turn::default(),
         }
     });
+    let guides: Arc<crate::guide::Guides> = Arc::default();
     let desk = security.db().zip(secret.get().cloned());
     let desk = desk.map(|(db, secret)| {
         let given = crate::admin_desk::Given {
@@ -390,6 +391,7 @@ async fn serve() -> ExitCode {
             node,
             figures: figures.clone(),
             overrides,
+            guides: guides.clone(),
             failures,
             titles: titles_here.clone(),
             profiles,
@@ -583,7 +585,7 @@ async fn serve() -> ExitCode {
         online,
         counts: counts.clone(),
         writer,
-        guides: Arc::default(),
+        guides,
         sports,
         tokens: tokens.clone(),
         calls,

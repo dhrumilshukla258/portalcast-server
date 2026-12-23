@@ -42,6 +42,7 @@ mod episode_info;
 mod failure_rows;
 mod front;
 mod guide;
+mod guide_choice;
 mod guide_download;
 mod home;
 mod home_facts;

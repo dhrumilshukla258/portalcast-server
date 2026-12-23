@@ -39,6 +39,7 @@ Three tabs: **Live**, **VOD**, **Series**.
 | Hide | `ContentOverride.hidden = true` |
 | Move | Sets `target_category_id` (saves `original_category_id` for restore); moves item in all API responses |
 | Reorder | `ContentOverride.sort_order` within category |
+| TV guide (channels) | Its own, that of another channel, or none: a row of its own kind in `content_overrides` (`item_key` `guide_<channel>`, `item_type` `guide`, `target_category_id` the other channel or null). Rules: [[skill-profiles-epg]]. Resetting the channel drops it |
 | Multi-select | Shift+click for range selection; same operation applied to all selected items |
 
 ---
@@ -101,6 +102,11 @@ Category and item IDs come from the upstream portal and are interpolated into `r
 | `PUT` | `/api/admin/items/{type}/{id}` | Update item (rename/hide/move) |
 | `PUT` | `/api/admin/items/{type}/{category_id}/reorder` | Bulk-set item sort order |
 | `DELETE` | `/api/admin/items/{type}/{id}` | Remove item override |
+| `GET` | `/api/admin/channel-guides?search=` | Channels of the active profile whose shown name has all the words (50 at most): `{items: [{id, name, group}], more}` |
+| `GET` | `/api/admin/channel-guides/{id}` | Which guide a channel shows (`own`, `none`, `channel`, or `gone`: that channel is not in the list any more), and the running and next programme of its own guide |
+| `PUT` | `/api/admin/channel-guides/{id}` | `{guide: "own" \| "none" \| "channel", channel}` |
+
+The three `channel-guides` routes are Rust's alone (`rust/src/admin_content.rs`); with `RUST_LEAVE=content` they are not there, and the web app leaves the choice out. In the list of channels (`GET /api/admin/items?type=channel`) one that does not show its own guide has `guide`: `channel`, `gone` or `none`.
 
 `type` param values: `channel`, `movie`, `series`.
 
