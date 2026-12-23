@@ -23,7 +23,7 @@
 //! this night's. "Run now" always makes one.
 //!
 //! **A backup that failed** is tried again after an hour, then 2, 4 and 8, until the next night's: a full disk or a
-//! folder that was away does not cost a day. And a server that is off at night still gets one: with the last copy
+//! folder that was away does not cost a day (a damaged database waits for the night). And a server that is off at night still gets one: with the last copy
 //! `TOO_OLD`, the backup is due 10 minutes after the start. An install without a copy waits for its first night.
 //!
 //! **The clock**: no job waits for it. The backup runs every night, as Node's does, and names and removes
@@ -441,7 +441,10 @@ impl Core {
         s.by_hand = false;
         s.last_end = Some(now);
         s.next_due = DEFS[i].next_due(&self.zone, now);
-        if DEFS[i].name == BACKUP && s.failures > 0 {
+        // A damaged database is as damaged an hour later, and reading all of it costs.
+        let is_damaged = |why: &String| why.starts_with(crate::backup::DAMAGED);
+        let is_worth_it = !s.last_error.as_ref().is_some_and(is_damaged);
+        if DEFS[i].name == BACKUP && s.failures > 0 && is_worth_it {
             let again = now + (BACKUP_AGAIN_MS << (s.failures - 1).min(3));
             s.next_due = s.next_due.min(again);
         }
@@ -1251,6 +1254,10 @@ mod tests {
         }
         core.finish(0, now + 60_000, Outcome::Done(String::new()));
         assert_eq!(core.state[0].next_due, at(2, 4, 0));
+        // Damage does not go away in an hour.
+        let damaged = format!("{}: a page", crate::backup::DAMAGED);
+        core.finish(0, at(2, 4, 1), Outcome::Failed(damaged));
+        assert_eq!(core.state[0].next_due, at(3, 4, 0));
         // Another job waits for its own time.
         let i = DEFS.iter().position(|d| d.name == "page-cache").unwrap();
         core.finish(i, at(5, 5, 0), Outcome::Failed("busy".into()));

@@ -32,6 +32,8 @@ fn is_daily(name: &str) -> bool {
 
 /// How an error begins that says that the database itself is damaged.
 pub const DAMAGED: &str = "the database is damaged";
+/// How one begins that says that the disk has no room for a copy.
+pub const NO_ROOM: &str = "not enough room";
 
 /// An error of the database, in words.
 fn said(error: &rusqlite::Error) -> String {
@@ -120,7 +122,7 @@ fn has_room(database: &Path, folder: &Path, space: Option<Space>) -> Result<(), 
     let need = size(database) + size(Path::new(&log));
     match space {
         Some(space) if space.free < need + LEFT_FREE => Err(format!(
-            "not enough room in {}: {} MB are free, a copy takes {} MB",
+            "{NO_ROOM} in {}: {} MB are free, a copy takes {} MB",
             folder.display(),
             space.free >> 20,
             (need >> 20) + 1

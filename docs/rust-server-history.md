@@ -1237,3 +1237,8 @@ Tests: in each file named here, `provider_*_tests.rs`, `mail_tests.rs`, `rust/te
 
 Tests: one for each in the files named; `test/owner-notices.test.ts` and `the_owner_is_told_where_node_answers_admin` have the owner's settings.
 Type-checked (Node) and formatted (Rust) only; not compiled or run when this was written.
+
+2026-12-23, second review: a full disk and a database that cannot be written are mailed though that cannot be noted, once per run; a letter is
+noted as "sending" and then as "sent", and one a stop cut off goes once more after an hour; what a provider wrote is cut to 100 characters
+before Node passes it on, and a message the front door refuses is not repeated by itself; no daytime retry of the backup of a damaged
+database; "make room" is only said when there is none. Tests beside each. Not run when this was written.

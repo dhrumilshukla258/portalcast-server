@@ -11,7 +11,9 @@ import axios from "axios";
 const NOTICES = [{ id: "disk", what: "The disk is nearly full", toDo: "Make room on it.", since: "2026-12-23T10:00:00.000Z" }];
 const told: any[] = [];
 let isAway = false;
+let isGone = false;
 const frontDoor = http.createServer((req, res) => {
+  if (isGone) return void req.socket.destroy();
   let text = "";
   req.on("data", (c) => (text += c));
   req.on("end", () => {
@@ -109,6 +111,35 @@ test("a provider that is away is told, and what could not be said is said with t
   noteJob("sports", "it failed");
   noteJob("backup", "not enough room");
   assert.deepEqual((await saidUntil((s) => s.jobs.backup)).jobs, { backup: "not enough room" });
+});
+
+test("what a provider wrote is cut, and a message that is refused is not said again and again", async () => {
+  const { noteKey, noteProvider } = await import("../src/services/ownerNotices");
+  noteProvider({ ends: "9".repeat(70_000), status: { odd: 1 } });
+  const { provider } = await saidUntil((s) => s.provider.ends);
+  assert.deepEqual(provider, { ends: "9".repeat(100) });
+
+  const waits: unknown[] = [];
+  const real = globalThis.setTimeout;
+  (globalThis as any).setTimeout = (f: () => void, ms?: number) => { waits.push(ms); return real(f, ms); };
+  try {
+    isAway = true;
+    noteKey("omdb", "refused message", true);
+    await new Promise((resolve) => real(resolve, 200));
+    assert.ok(!waits.includes(10_000), "it was answered: not again by itself");
+    isAway = false;
+    noteKey("omdb", "the next change", true);
+    const { keys } = await saidUntil((s) => s.keys.some((k: any) => k.key === "the next change"));
+    assert.ok(keys.some((k: any) => k.key === "refused message"), "nothing is lost by it");
+    // Nobody there: that is tried again.
+    isGone = true;
+    noteKey("omdb", "nobody there", true);
+    await new Promise((resolve) => real(resolve, 200));
+    assert.ok(waits.includes(10_000));
+  } finally {
+    isGone = false;
+    globalThis.setTimeout = real;
+  }
 });
 
 test("a brake says how often the account was refused in a row", async () => {

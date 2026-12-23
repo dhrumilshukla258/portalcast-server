@@ -19,6 +19,8 @@ export interface OwnerNotice { id: string; what: string; toDo: string; since: st
 interface ProviderSaid { isXtream?: true; ends?: unknown; status?: unknown; refusals?: number; isBlocked?: true }
 
 const AGAIN_MS = 10_000;
+/** More than any date or word a provider means; what it sends may be anything. */
+const LONGEST = 100;
 /** A sign of trouble elsewhere, not a list to grow. */
 const MOST_KEYS = 20;
 
@@ -37,16 +39,21 @@ async function send(): Promise<void> {
   if (again) clearTimeout(again);
   again = null;
   isSending = true;
+  let now = all();
   try {
     // What changes meanwhile goes next.
-    for (let now = all(); now !== sent; now = all()) {
+    for (; now !== sent; now = all()) {
       await frontDoorCall("POST", "/notices/told", JSON.parse(now));
       sent = now;
     }
   } catch (e) {
     logger.warn(`[notices] the front door was not told: ${reasonOf(e)}`);
-    again = setTimeout(() => void send(), AGAIN_MS);
-    again.unref?.();
+    // Refused: it would be again. The next change says everything anew.
+    if ((e as { status?: number }).status) sent = now;
+    else {
+      again = setTimeout(() => void send(), AGAIN_MS);
+      again.unref?.();
+    }
   } finally {
     isSending = false;
   }
@@ -58,8 +65,13 @@ export function forgetProvider(isXtream: boolean): void {
   void send();
 }
 
+/** A text no longer than `LONGEST`, a number or null; anything else is not said. */
+const short = (value: unknown) => typeof value === "string" ? value.slice(0, LONGEST) : typeof value === "number" || value === null ? value : undefined;
+
 export function noteProvider(said: ProviderSaid): void {
   provider = { ...provider, ...said };
+  if ("ends" in said) provider.ends = short(said.ends);
+  if ("status" in said) provider.status = short(said.status);
   void send();
 }
 

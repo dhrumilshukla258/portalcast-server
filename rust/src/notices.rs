@@ -12,7 +12,8 @@
 //!   takes, and no new one is kept until there is room again (`disk::PICTURES`). When that makes no room it ends, until
 //!   the disk was well again. Nothing else is deleted here.
 //! - **A folder on a share that hangs** costs a look a few seconds (`disk::within`), and what is on it is not known.
-//! - **A letter is noted before it goes**, and does not go when it cannot be noted. One that could not be sent is tried
+//! - **A letter is noted before it goes, and after**, and does not go when it cannot be noted; but for a full disk and a
+//!   database that cannot be written, which are mailed once per run (`UNNOTED`). One that could not be sent is tried
 //!   again after an hour. Without a mail server it waits for one.
 
 use crate::admin_desk::Call;
@@ -25,13 +26,14 @@ use crate::security::Security;
 use crate::settings::Settings;
 use crate::storage_steps::{note, save_note};
 use crate::time::now_ms;
-use portalcast_admin::owner_notices::{Due, Facts, KEY, Memory, Notices, matters};
+use portalcast_admin::owner_notices::{Due, Facts, KEY, Matter, Memory, Notices, UNNOTED, matters};
 use portalcast_base::backup::DAMAGED;
 use portalcast_base::disk::{self, Room, Space, within};
 use portalcast_base::refused_keys::is_refused;
 use portalcast_provider::provider_standing::{Standing, day_at};
 use rusqlite::ErrorCode;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
@@ -96,9 +98,23 @@ struct State {
     kills: (u64, u64),
     /// No letter before.
     mail_after: u64,
+    /// What was mailed in this run and could not be noted (`Matter::key`).
+    unnoted: BTreeSet<String>,
     /// Pictures gave way for nothing: no more do until the disk was well again.
     is_useless: bool,
     told: Told,
+}
+
+/// A letter that may go.
+struct Letter {
+    due: Due,
+    is_noted: bool,
+}
+
+/// Whether an error says that nothing can be written: a read-only folder may not even let the database be opened.
+fn is_read_only(error: &rusqlite::Error) -> bool {
+    let code = error.sqlite_error_code();
+    matches!(code, Some(ErrorCode::ReadOnly | ErrorCode::CannotOpen))
 }
 
 /// Who asks the provider when its account ends.
@@ -209,14 +225,12 @@ impl NoticesHere {
             me.gather();
             me.claim()
         });
-        let Ok(Some(due)) = due.await else {
+        let Ok(Some(Letter { due, is_noted })) = due.await else {
             return;
         };
         let settings = self.security.settings();
         let sent = crate::mail::tell_owner(&settings, &due.subject, &due.text).await;
-        if sent == Ok(true) {
-            return;
-        }
+        let is_sent = sent == Ok(true);
         if let Err(why) = &sent {
             log::say(
                 Level::Warn,
@@ -227,34 +241,52 @@ impl NoticesHere {
         let _ = tokio::task::spawn_blocking(move || {
             {
                 let mut state = me.state();
-                state.notices.mailed(&due.keys, false);
-                state.mail_after = now_ms() + MAIL_AGAIN_MS;
+                if is_noted {
+                    state.notices.mailed(&due.keys, is_sent);
+                } else if !is_sent {
+                    state.unnoted.retain(|key| !due.keys.contains(key));
+                }
+                if !is_sent {
+                    state.mail_after = now_ms() + MAIL_AGAIN_MS;
+                }
             }
             me.store();
         })
         .await;
     }
 
-    /// The letter that is due, noted as sent. None: there is none, nobody could get it, or it could not be noted.
-    fn claim(&self) -> Option<Due> {
+    /// The letter that is due, noted as under way. None: there is none, nobody could get it, or it could not be noted.
+    fn claim(&self) -> Option<Letter> {
         if !crate::mail::has_owner(&self.security.settings()) {
             return None;
         }
         let now = now_ms();
         let due = {
             let mut state = self.state();
-            if state.stored.is_none() || now < state.mail_after {
+            if now < state.mail_after {
                 return None;
             }
-            let due = state.notices.letter(now)?;
-            state.notices.mailed(&due.keys, true);
+            let is_new = |matter: &Matter| !state.unnoted.contains(&matter.key);
+            let due = state.notices.letter_of(now, is_new)?;
+            state.notices.sending(&due.keys, now);
             due
         };
         if self.store() {
-            return Some(due);
+            return Some(Letter {
+                due,
+                is_noted: true,
+            });
         }
-        self.state().notices.mailed(&due.keys, false);
-        None
+        let mut state = self.state();
+        state.notices.mailed(&due.keys, false);
+        let is_urgent =
+            |matter: &Matter| UNNOTED.contains(&matter.id) && !state.unnoted.contains(&matter.key);
+        let due = state.notices.letter_of(now, is_urgent)?;
+        state.unnoted.extend(due.keys.iter().cloned());
+        Some(Letter {
+            due,
+            is_noted: false,
+        })
     }
 
     /// Whether Node asks the provider of the active profile.
@@ -275,6 +307,7 @@ impl NoticesHere {
                     state.stored = Some(stored);
                 }
                 Err(error) => {
+                    state.is_read_only = is_read_only(&error);
                     let error = error.to_string();
                     log::say(
                         Level::Warn,
@@ -384,8 +417,7 @@ impl NoticesHere {
             crate::db::open(&self.database).and_then(|c| save_note(&c, KEY, &new, now_ms()));
         let mut state = self.state();
         let error = written.err();
-        let code = error.as_ref().and_then(|error| error.sqlite_error_code());
-        state.is_read_only = code == Some(ErrorCode::ReadOnly);
+        state.is_read_only = error.as_ref().is_some_and(is_read_only);
         let Some(error) = error else {
             state.stored = Some(new);
             return true;
@@ -604,10 +636,38 @@ mod tests {
         conn.execute_batch(full).unwrap();
         assert!(here.claim().is_none());
         conn.execute_batch("DROP TRIGGER full").unwrap();
-        let due = here.claim().expect("a letter");
-        assert!(due.subject.ends_with("blocked"), "{}", due.subject);
+        let letter = here.claim().expect("a letter");
+        let subject = letter.due.subject;
+        assert!(letter.is_noted && subject.ends_with("blocked"), "{subject}");
         let stored = note(&conn, KEY).unwrap();
-        assert_eq!(stored["matters"]["account"]["mailed"], true, "{stored}");
+        let account = &stored["matters"]["account"];
+        assert!(account["sending"].is_u64(), "{stored}");
+        assert_eq!(account["mailed"], false, "not before it was sent");
+        assert!(here.claim().is_none(), "once");
+    }
+
+    /// The reason that nothing can be noted is mailed all the same: once in this run, and without the rest.
+    #[tokio::test]
+    async fn a_database_that_cannot_be_written_is_mailed_once() {
+        let folder = TempFolder::new("notices-unnoted");
+        let database = folder.0.join("database.db");
+        let conn = crate::db::for_tests(&database);
+        conn.execute_batch(SCHEMA).unwrap();
+        save(&conn, "smtpHost", &json!("127.0.0.1"));
+        save(&conn, "adminEmail", &json!("a@x.org"));
+        let here = here(&database, false, &Arc::default());
+        here.told(&json!({ "provider": { "isBlocked": true } }));
+        here.who_asks();
+        let full = "CREATE TRIGGER full BEFORE INSERT ON system_config BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+        conn.execute_batch(full).unwrap();
+        here.state().is_read_only = true;
+        here.gather();
+        let letter = here.claim().expect("a letter");
+        assert!(!letter.is_noted);
+        // This machine's own disk may be full too.
+        let is_reason = |key: &String| key == "read-only" || key.starts_with("disk ");
+        assert!(letter.due.keys.contains(&"read-only".to_string()));
+        assert!(letter.due.keys.iter().all(is_reason), "{:?}", letter.due);
         assert!(here.claim().is_none(), "once");
     }
 

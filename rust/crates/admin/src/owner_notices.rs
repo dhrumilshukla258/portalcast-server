@@ -7,13 +7,15 @@
 //!   gone for `GONE_FOR` is solved, and is mailed again when it comes back; one that comes and goes sooner is the same.
 //! - **The subscription** is mailed 14, 3 and 0 days before its end: each is a matter of its own (`Matter::key`), whatever
 //!   the date: some providers move it every day. Days are the server's own (local_time.rs).
-//! - **Nothing is mailed that cannot be noted** (rust/src/notices.rs): each restart would mail it again.
+//! - **Nothing is mailed that cannot be noted** (rust/src/notices.rs): each restart would mail it again. But for what is
+//!   the reason that nothing can be (`UNNOTED`): that is mailed once per run of the program.
+//! - **"Sending" is noted first, "sent" after.** One that a stop left at "sending" goes once more after an hour.
 //! - **Kept in `system_config`** (`KEY`): since when, what was mailed, and the last day the provider named, so that a
 //!   restart neither forgets nor mails again. When it cannot be written it holds in memory.
 
 use crate::log;
 use crate::time::iso;
-use portalcast_base::backup::DAMAGED;
+use portalcast_base::backup::{DAMAGED, NO_ROOM};
 use portalcast_base::disk::Space;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -22,6 +24,10 @@ use std::path::Path;
 pub const KEY: &str = "owner_notices";
 const HOUR_MS: u64 = 3_600_000;
 const DAY_MS: u64 = 24 * HOUR_MS;
+/// The matters that are mailed though it cannot be noted.
+pub const UNNOTED: [&str; 2] = ["disk", "read-only"];
+/// A letter that is under way for longer was lost with the program.
+const LOST_AFTER: u64 = HOUR_MS;
 /// Away for this long, a matter is solved.
 const GONE_FOR: u64 = DAY_MS;
 /// A provider that is away for a while is nobody's to do anything about.
@@ -252,10 +258,17 @@ pub fn matters(f: &Facts, now: u64) -> Vec<Matter> {
     if let Some(found) = [check, backup].iter().find(|why| why.starts_with(DAMAGED)) {
         all.push(damage(found, f.last_backup.as_deref()));
     } else if !backup.is_empty() {
+        // SQLite's own words for it: "database or disk is full".
+        let is_full = backup.starts_with(NO_ROOM) || backup.contains("disk is full");
+        let to_do = if is_full {
+            "Make room in the backup folder, or choose another in Admin › Settings › Backups. Earlier backups stay, and it is tried again after some hours."
+        } else {
+            "Check the backup folder: whether it is there and can be written (Admin › Settings › Backups). Earlier backups stay, and it is tried again after some hours."
+        };
         all.push(matter(
             "backup",
             format!("The nightly backup fails: {backup}"),
-            "Make room in the backup folder, or choose another in Admin › Settings › Backups. Earlier backups stay, and it is tried again after some hours.",
+            to_do,
             // The second try comes after one hour, the third two hours later.
             4 * HOUR_MS,
         ));
@@ -282,12 +295,31 @@ pub fn matters(f: &Facts, now: u64) -> Vec<Matter> {
     all
 }
 
+/// How far the letter about a matter is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mail {
+    No,
+    /// Since when, and the how manieth try it is.
+    Sending(u64, u64),
+    Sent,
+}
+
+impl Mail {
+    fn is_due(self, now: u64) -> bool {
+        match self {
+            Mail::No => true,
+            Mail::Sending(at, tries) => tries < 2 && now.saturating_sub(at) >= LOST_AFTER,
+            Mail::Sent => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Kept {
     since: u64,
     /// Since when it is gone.
     gone: Option<u64>,
-    is_mailed: bool,
+    mail: Mail,
 }
 
 /// A letter that is due.
@@ -318,7 +350,11 @@ impl Notices {
             let kept = Kept {
                 since: kept["since"].as_u64()?,
                 gone: kept["gone"].as_u64(),
-                is_mailed: kept["mailed"] == true,
+                mail: match (kept["mailed"] == true, kept["sending"].as_u64()) {
+                    (true, _) => Mail::Sent,
+                    (_, Some(at)) => Mail::Sending(at, kept["tries"].as_u64().unwrap_or(1)),
+                    _ => Mail::No,
+                },
             };
             Some((key.clone(), kept))
         });
@@ -332,7 +368,15 @@ impl Notices {
 
     pub fn json(&self) -> Value {
         let kept = self.kept.iter().map(|(key, kept)| {
-            let kept = json!({ "since": kept.since, "gone": kept.gone, "mailed": kept.is_mailed });
+            let is_mailed = kept.mail == Mail::Sent;
+            let (sending, tries) = match kept.mail {
+                Mail::Sending(at, tries) => (Some(at), Some(tries)),
+                _ => (None, None),
+            };
+            let kept = json!({
+                "since": kept.since, "gone": kept.gone, "mailed": is_mailed,
+                "sending": sending, "tries": tries,
+            });
             (key.clone(), kept)
         });
         json!({
@@ -369,6 +413,9 @@ impl Notices {
             // The clock was ahead.
             kept.since = kept.since.min(now);
             kept.gone = kept.gone.map(|gone| gone.min(now));
+            if let Mail::Sending(at, _) = &mut kept.mail {
+                *at = (*at).min(now);
+            }
         }
         let is_solved = |kept: &Kept| kept.gone.is_some_and(|gone| now - gone >= GONE_FOR);
         self.kept.retain(|_, kept| !is_solved(kept));
@@ -381,7 +428,7 @@ impl Notices {
             let new = Kept {
                 since: matter.since.unwrap_or(now).min(now),
                 gone: None,
-                is_mailed: false,
+                mail: Mail::No,
             };
             let kept = self.kept.entry(matter.key.clone()).or_insert(new);
             kept.gone = None;
@@ -395,10 +442,16 @@ impl Notices {
 
     /// None: there is nothing that was not mailed yet.
     pub fn letter(&self, now: u64) -> Option<Due> {
+        self.letter_of(now, |_| true)
+    }
+
+    /// The same about those matters alone that `is_meant` says.
+    pub fn letter_of(&self, now: u64, is_meant: impl Fn(&Matter) -> bool) -> Option<Due> {
         let is_due = |matter: &&Matter| {
-            self.kept.get(&matter.key).is_some_and(|kept| {
-                !kept.is_mailed && now.saturating_sub(kept.since) >= matter.mail_after
-            })
+            let is_time = self.kept.get(&matter.key).is_some_and(|kept| {
+                kept.mail.is_due(now) && now.saturating_sub(kept.since) >= matter.mail_after
+            });
+            is_time && is_meant(matter)
         };
         let due: Vec<&Matter> = self.now.iter().filter(is_due).collect();
         let first = due.first()?;
@@ -424,7 +477,20 @@ impl Notices {
     pub fn mailed(&mut self, keys: &[String], is_mailed: bool) {
         for key in keys {
             if let Some(kept) = self.kept.get_mut(key) {
-                kept.is_mailed = is_mailed;
+                kept.mail = if is_mailed { Mail::Sent } else { Mail::No };
+            }
+        }
+    }
+
+    /// Notes that these are under way.
+    pub fn sending(&mut self, keys: &[String], now: u64) {
+        for key in keys {
+            if let Some(kept) = self.kept.get_mut(key) {
+                let before = match kept.mail {
+                    Mail::Sending(_, tries) => tries,
+                    _ => 0,
+                };
+                kept.mail = Mail::Sending(now, before + 1);
             }
         }
     }
@@ -630,6 +696,38 @@ mod tests {
         assert!(!mails(&mut notices, false, 54));
         assert!(mails(&mut notices, true, 55));
         assert_eq!(notices.shown()[0]["since"], iso(NOW + 55 * HOUR_MS));
+    }
+
+    /// The program was stopped between the note and the letter, or between the letter and its note.
+    #[test]
+    fn a_letter_that_was_under_way_goes_once_more() {
+        let full = || vec![matter("disk", "The disk is full", "Make room.", 0)];
+        let mut notices = Notices::default();
+        notices.take(full(), NOW);
+        for tries in 1..=2 {
+            let now = NOW + (tries - 1) * LOST_AFTER;
+            let due = notices.letter(now).expect("a letter");
+            notices.sending(&due.keys, now);
+            notices = Notices::read(&notices.json());
+            notices.take(full(), now + LOST_AFTER - 1);
+            assert_eq!(notices.letter(now + LOST_AFTER - 1), None);
+        }
+        assert_eq!(notices.letter(NOW + 9 * LOST_AFTER), None, "only once");
+    }
+
+    #[test]
+    fn a_failed_backup_says_make_room_only_when_there_is_none() {
+        let to_do = |why: &str| {
+            let facts = Facts {
+                backup: Some(why.into()),
+                ..Facts::default()
+            };
+            matters(&facts, NOW)[0].to_do
+        };
+        for full in ["not enough room in /b", "database or disk is full"] {
+            assert!(to_do(full).starts_with("Make room"), "{full}");
+        }
+        assert!(to_do("/b: Permission denied").starts_with("Check the backup folder"));
     }
 
     #[test]
