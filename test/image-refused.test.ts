@@ -56,6 +56,23 @@ test("refused, missing and unreachable images are 404s that never ban; a bad sig
   } finally { globalThis.fetch = real; names.restore(); }
 });
 
+test("an app of somebody signed in may ask for what this server does not have; a stranger who probes is banned", async () => {
+  const { createJWT } = await import("@/auth/jwt");
+  const server = Hapi.server();
+  await server.register(Inert);
+  registerWebApp(server);
+  const ask = async (ip: string, authorization?: string) => {
+    for (let i = 0; i < MANY; i++) {
+      const res = await server.inject({ url: `/api/admin/channel-guides/${i}`, remoteAddress: ip, headers: authorization ? { authorization } : {} });
+      assert.equal(res.statusCode, 404);
+    }
+    return isBanned(ip);
+  };
+  assert.equal(await ask("198.51.100.20", `Bearer ${createJWT({ role: "admin" } as any)}`), false);
+  assert.equal(await ask("198.51.100.21", "Bearer a.b.c"), true);
+  assert.equal(await ask("198.51.100.22"), true);
+});
+
 test("a logo bound to be refused is empty, without a lookup", () => {
   const names = stubNames({});
   try {

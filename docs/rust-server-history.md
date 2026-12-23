@@ -1199,3 +1199,7 @@ Tests: `test/heavy-turn.test.ts`; `heavy_turn.rs`, `lists_are_written_in_their_t
 
 `known_and_unknown_addresses_look_alike` failed once side by side with other programs (job 2998: sign-up 5.8 ms, the hash alone 19.0 ms): the
 four tries of the hash alone had all met a busy moment. Both are now measured in turns, and up to 40 times while the hash looks slower.
+
+2026-12-22: An unknown `/api/` path is no longer held against somebody signed in (src/infra/webApp.ts): the web app asks for a channel's guide, which
+a server with `RUST_LEAVE=content` does not have, and a newer app asks an older server for more. A stranger who probes is banned as before.
+Found by the review before the release. Test: `test/image-refused.test.ts`.
