@@ -93,6 +93,7 @@ pub async fn authenticate(
     let (url, headers, body) = sign_in_request(base, username, password, device);
     let headers: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let answer = crate::http_out::request(
+        crate::outbound_way::By::Fetch,
         &url,
         hyper::Method::POST,
         &headers,

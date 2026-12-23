@@ -29,6 +29,7 @@ import { forgetSubtitleKeys } from "@/content/subtitleKeys";
 import { forgetOpenSubtitlesSession } from "@/content/opensubtitles";
 import { sendAnswerStampNow } from "@/infra/answerStamp";
 import { overridesWrittenByFront } from "@/content/overrides";
+import { fetchDueGuides } from "@/content/epg";
 import { clearDiscoverCache } from "@/services/discoverCache";
 import { User } from "@/models/User";
 import { socketService } from "@/services/SocketService";
@@ -79,6 +80,18 @@ export function registerViewerSync(server: Server): void {
       // The version moved with the write; it is known here before the stamp goes.
       await noteVersion("override");
       await sendAnswerStampNow();
+      return { ok: true };
+    },
+  });
+  // An admin chose which guide a channel shows (rust/src/admin_content.rs): one that is seen again may have run out.
+  server.route({
+    method: "POST",
+    path: "/__front/guide-chosen",
+    handler: async (request, h) => {
+      if (!isFrontToken(request.headers["x-portalcast-call"])) {
+        return h.response({ statusCode: 404, error: "Not Found", message: "Not Found" }).code(404);
+      }
+      void fetchDueGuides();
       return { ok: true };
     },
   });

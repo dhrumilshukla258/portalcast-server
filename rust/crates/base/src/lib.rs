@@ -1,7 +1,6 @@
 //! What every part of the server stands on: no routes, no requests to others.
 
 pub mod access_log;
-pub mod alone_switch;
 pub mod backup;
 pub mod body;
 pub mod catalog_build_json;
@@ -11,6 +10,7 @@ pub mod crypto;
 pub mod db;
 pub mod disk;
 pub mod env_file;
+pub mod guide_choice;
 pub mod home_names;
 pub mod hygiene;
 pub mod integrity;
@@ -28,6 +28,7 @@ pub mod private_address;
 pub mod provider_ids;
 pub mod provider_json;
 pub mod query;
+pub mod rust_switch;
 pub mod schema;
 pub mod sealed_cmd;
 pub mod search_fold;

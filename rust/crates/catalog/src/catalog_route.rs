@@ -436,7 +436,7 @@ impl Catalog {
                 // The old list goes first: two are never held.
                 *kept = None;
                 let series = asked.kind == Kind::Series;
-                let is_alone = crate::alone_switch::is_on();
+                let is_alone = crate::rust_switch::is_on();
                 let list = Arc::new(
                     all_list(conn, file, series, profile, active, &self.checks, is_alone)
                         .or_else(|| why("list_changed"))?,

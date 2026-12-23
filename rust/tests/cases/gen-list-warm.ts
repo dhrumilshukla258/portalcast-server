@@ -1,7 +1,7 @@
 // Writes rust/tests/cases/list-warm.json: what Node's real warm-up, catch-up, series info, clean-up and sweep
 // (services/xtreamCache.ts, content/metaEnrichment.ts sweepStaleContent) ask of a made-up provider and leave
 // in the tables, on a temp database with a set clock. Per case: the rows it starts from, then per step every
-// question in its order with its time and answer, and all rows after it. rust/src/list_warm.rs and
+// question in its order with its time and answer, and all rows after it. rust/crates/lists/src/list_warm.rs and
 // list_catchup.rs must ask the same and leave the same (list_warm_tests.rs, list_catchup_tests.rs). A case with
 // `differs` is one where Rust does it otherwise on purpose: it says how, and a test of its own checks both.
 // Films and series are warmed one after the other, as Rust does it. Invented data only.

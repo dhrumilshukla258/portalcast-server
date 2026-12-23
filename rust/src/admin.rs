@@ -33,6 +33,8 @@ pub enum After {
     Setting(String),
     /// Names, places or hidden titles changed: apps must not keep their lists.
     Overrides,
+    /// Which guide a channel shows changed: one that is seen again may have run out. No list of the apps shows it.
+    Guide,
     /// What is stored about titles changed.
     Titles,
     /// The provider's configuration changed: apps are told.
@@ -158,6 +160,9 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("content", "PUT", "/api/admin/items/*/*/reorder"),
     ("content", "PUT", "/api/admin/items/*/*"),
     ("content", "DELETE", "/api/admin/items/*/*"),
+    ("content", "GET", "/api/admin/channel-guides"),
+    ("content", "GET", "/api/admin/channel-guides/*"),
+    ("content", "PUT", "/api/admin/channel-guides/*"),
     ("failures", "GET", "/api/admin/stream-failures"),
     ("failures", "POST", "/api/admin/stream-failures/*/test"),
     ("failures", "POST", "/api/admin/stream-failures/*/unhide"),

@@ -6,7 +6,7 @@ Related: [[skill-stalker-provider]], [[skill-content-lifecycle]], [[skill-conten
 
 > **Scope.** This server does not emulate the Xtream Codes API towards players, export M3U/XMLTV playlists or generate `.strm` files. Every client logs in through the server's own user system and uses `/api/v2/*`. This doc covers only the **upstream provider** and its **cache**.
 >
-> **Which side asks.** Node (`xtream-client.ts`), or Rust (`rust/src/provider_xtream.rs`) with `PORTALCAST_PROVIDER=rust`: see "Which side asks the portal" in [[skill-stalker-provider]]. Downloads stay in Node; the account's end is asked by Rust and written as text by Node. `rust/tests/cases/provider-xtream.json` records what Node asks: change both together. Rust's title opening reads `portal_series_source` (`title_open.rs`).
+> **Which side asks.** Node (`xtream-client.ts`), or Rust (`rust/crates/provider/src/provider_xtream.rs`) with `PORTALCAST_PROVIDER=rust`: see "Which side asks the portal" in [[skill-stalker-provider]]. Downloads stay in Node; the account's end is asked by Rust and written as text by Node. `rust/tests/cases/provider-xtream.json` records what Node asks: change both together. Rust's title opening reads `portal_series_source` (`title_open.rs`).
 
 ---
 
@@ -16,9 +16,9 @@ Related: [[skill-stalker-provider]], [[skill-content-lifecycle]], [[skill-conten
 
 | | Unset (default) | `rust` |
 |---|---|---|
-| Daily warm-up, clean-up, series info, comparison | `server.ts` timers, the code below | `rust/src/list_side.rs` in the order of `list_day.rs`; then it asks Node to enrich and to hide what is gone (`src/infra/listCalls.ts`) |
-| The guide | `src/content/epg.ts` | `rust/src/guide_download.rs` |
-| `/api/v2/refresh-*` | Node | `rust/src/list_routes.rs` |
+| Daily warm-up, clean-up, series info, comparison | `server.ts` timers, the code below | `rust/crates/lists/src/list_side.rs` in the order of `list_day.rs`; then it asks Node to enrich and to hide what is gone (`src/infra/listCalls.ts`) |
+| The guide | `src/content/epg.ts` | `rust/crates/lists/src/guide_download.rs` |
+| `/api/v2/refresh-*` | Node | `rust/crates/lists/src/list_routes.rs` |
 | Admin's runs by hand, a category nobody opened yet, a watched series, a hidden title, an edited profile | directly | Node asks Rust (`askLists`, `src/content/listsFromRust.ts`) |
 
 - **Never both.** Every writer in Node calls `refuseListWrite`, which throws and logs while Rust has them (`test/ownership.test.ts`).
@@ -155,4 +155,4 @@ Manual (`POST /api/v2/catchup-scan`, `src/routes/stalkerV2/maintenance.ts`) and 
 - `src/models/XtreamCache.ts` — Sequelize model
 - `src/routes/stalkerV2/movies.ts`, `series.ts`, `maintenance.ts` — the `/api/v2` consumers of the cache (browse, warm/catchup/clear endpoints)
 - `src/streaming/circuitBreaker.ts` — Reusable `CircuitBreaker` class (configurable via `CB_*` env vars)
-- `rust/src/provider_xtream.rs` — Rust's client; `src/providers/rust.ts` — the way there from Node
+- `rust/crates/provider/src/provider_xtream.rs` — Rust's client; `src/providers/rust.ts` — the way there from Node

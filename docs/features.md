@@ -54,8 +54,13 @@ Every variable below except the server-start ones (`PORT`, `TLS_*`, `SQLITE_DB_P
 | `PUBLIC_BASE_URL` | — | Hard override for all generated URLs (e.g. `https://iptv.example.com`). If unset, URLs are derived per-request from `X-Forwarded-*` headers or the request host |
 | `STREAM_IDLE_TIMEOUT_MS` | `60000` | How long a stream session can go quiet (no request) before the admin "active streams" view drops it — see [[skill-stream-tokens]] |
 | `GOOGLE_CLIENT_ID` | — | Google OAuth client ID — enables Google sign-in for users and TV pairing |
-| `TLS_CERT_PATH` | — | TLS certificate path (enables HTTPS on the server) |
-| `TLS_KEY_PATH` | — | TLS key path |
+| `TLS_CERT_PATH` | — | TLS certificate path, PEM with the whole chain (with `TLS_KEY_PATH`: HTTPS on the server's own port) |
+| `TLS_KEY_PATH` | — | TLS key path, PEM without a password |
+| `PORTALCAST_TLS` | — | `rust`: the Rust server answers over HTTPS and Node stays behind it. A renewed certificate is then taken within a minute, without a restart; a file that is missing or cannot be used ends the start. Unset: Node serves HTTPS alone. Without Node (`PORTALCAST_ALONE=1`) always as `rust` |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` | — | Outbound proxy for http and https addresses, `http://user:password@host:port` or `https://...`. Jellyfin, M3U playlists and the provider's images go through it only with `NODE_USE_ENV_PROXY=1`; mail never does |
+| `PORTALCAST_PROXY_RESOLVES` | — | With an outbound proxy this server looks names up and checks them itself, and has the proxy connect (`CONNECT`) to the checked address, for http too. A name without an address here is refused (not the provider's own host and its guide's). `1`, for a server without a name server or a proxy that allows `CONNECT` to port 443 only: names without an address here are left to the proxy, and http addresses go to it by name. The proxy's name server then decides where they lead, so keep the proxy from reaching your home network |
+| `NO_PROXY` | — | What is reached without the proxy, separated by commas: `example.org`, `.example.org`, `*.example.org`, `host:8080`, `10.0.0.0/8`, `*` |
+| `NODE_EXTRA_CA_CERTS` | — | A PEM file with certificates to trust besides the usual ones |
 
 ### Content
 
@@ -108,7 +113,7 @@ Both `XtreamClient` and `StalkerAPI` use a circuit breaker. Auth errors (401/403
 |----------|---------|-------------|
 | `PORTAL_BACKGROUND_GAP_MS` | `1000` | Pause between background portal requests (guide download, catalog warm, catch-up), sent one at a time. A 429 pauses them (Retry-After, else 1 min doubling to 30 min) and widens the pause until the portal answers again. Play links never wait |
 | `EPG_FETCH_BATCH_DELAY_MS` | `500` | Extra pause after every 5 guide channels |
-| `EPG_EMPTY_RECHECK_HOURS` | `72` | A channel without a guide at two refreshes in a row is asked again only after this many hours (on one large portal 80% of the channels have none). Admin's Refresh guide asks every channel; `0` asks every channel every time |
+| `EPG_EMPTY_RECHECK_HOURS` | `72` | A channel without a guide at two refreshes in a row is asked again only after this many hours (on one large portal 80% of the channels have none). Admin's Refresh guide asks these too; `0` asks them every time |
 
 ---
 

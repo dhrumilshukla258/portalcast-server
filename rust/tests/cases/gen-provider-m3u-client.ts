@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/provider-m3u-client.json: what the M3U client downloads, when, and what it answers,
-// for rust/src/provider_m3u.rs. The REAL providers/m3u/provider.ts and profileIds.ts, on a clock of our own,
+// for rust/crates/provider/src/provider_m3u.rs. The REAL providers/m3u/provider.ts and profileIds.ts, on a clock of our own,
 // with files from this process in place of the network.
 //
 // A sequence is steps in turn: `pass` lets time go by first, `pages` changes what the addresses give from then

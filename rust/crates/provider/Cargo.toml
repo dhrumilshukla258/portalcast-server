@@ -1,0 +1,42 @@
+# What is asked of the providers: Stalker portals, Xtream, M3U, their pace, wire and session (docs/rust-crates-plan.md).
+[package]
+name = "portalcast-provider"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+doctest = false
+
+[features]
+# What tests share, also those of other crates; never in the shipped program.
+testing = ["portalcast-base/testing", "portalcast-net/testing"]
+# Time and memory of the M3U client with large made-up files (kiln platform `measure`); nothing in the program.
+measure = []
+
+[dependencies]
+portalcast-base = { path = "../base" }
+portalcast-net = { path = "../net" }
+tokio.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+serde_json.workspace = true
+getrandom.workspace = true
+rusqlite.workspace = true
+url.workspace = true
+regex.workspace = true
+flate2.workspace = true
+httpdate.workspace = true
+sha2.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+
+[dev-dependencies]
+portalcast-base = { path = "../base", features = ["testing"] }
+portalcast-net = { path = "../net", features = ["testing"] }
+
+[lints]
+workspace = true

@@ -1,5 +1,5 @@
 // The provider when the Rust front door asks it (its start-up value PORTALCAST_PROVIDER=rust): every
-// question goes to rust/src/provider_side.rs on the control socket, and nothing here talks to the
+// question goes to rust/crates/provider/src/provider_side.rs on the control socket, and nothing here talks to the
 // provider. One portal account is one device, so there is no way back from here to stalker.ts or
 // xtream-client.ts: what fails in Rust has failed.
 //
@@ -93,7 +93,7 @@ export class RustProvider implements IProvider {
 }
 
 /**
- * A portal's file, by its title's id or by a path at the portal (rust/src/provider_downloads.rs). `ending`:
+ * A portal's file, by its title's id or by a path at the portal (rust/crates/provider/src/provider_downloads.rs). `ending`:
  * how its name ends. null: the portal has no such file.
  */
 export async function portalFile(asked: { id?: string; series?: string; isSeries?: boolean; cmd?: string; path?: string }, open: typeof frontDoorStream = frontDoorStream): Promise<{ file: IncomingMessage; ending: string } | null> {

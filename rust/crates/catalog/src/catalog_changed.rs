@@ -198,6 +198,10 @@ impl Changed {
         self.items.ends.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// The item's `JSON.stringify` text.
     pub fn json(&self, i: usize) -> &str {
         self.items.get(i)
@@ -266,6 +270,10 @@ impl ExtraSet {
 
     pub fn len(&self) -> usize {
         self.total as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     pub fn parts(&self) -> &[(u32, Arc<Changed>)] {

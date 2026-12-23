@@ -1,5 +1,5 @@
 // The provider's lists in both real programs, on one data folder: kept by Node, then by the Rust front door
-// (PORTALCAST_LISTS=rust, rust/src/list_side.rs), then by Node again, against a stand-in portal. The same days are
+// (PORTALCAST_LISTS=rust, rust/crates/lists/src/list_side.rs), then by Node again, against a stand-in portal. The same days are
 // lived once by Node alone. Then:
 //   - the rows are the same: categories, channels, lists, seasons and episodes, the guide;
 //   - no title is lost but the one the portal took out, and no viewer's progress;

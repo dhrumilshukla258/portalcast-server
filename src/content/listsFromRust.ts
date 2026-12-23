@@ -1,5 +1,5 @@
 // The provider's lists when the Rust front door keeps them (its start-up value PORTALCAST_LISTS=rust, which it
-// hands on to this process; rust/src/list_side.rs): channels, categories, the films and series of each
+// hands on to this process; rust/crates/lists/src/list_side.rs): channels, categories, the films and series of each
 // category, seasons and episodes, the guide. One side writes them, never both:
 //
 //   - Rust warms, compares and cleans them by itself, downloads the guide, and answers the refresh routes.
@@ -33,7 +33,7 @@ export function setListsForTest(ask: typeof frontDoorCall | null): void {
   call = ask ?? frontDoorCall;
 }
 
-/** The keys of xtream_cache that hold the lists (rust/src/list_side.rs LIST_KEYS): how they begin, or whole. */
+/** The keys of xtream_cache that hold the lists (rust/crates/lists/src/list_side.rs LIST_KEYS): how they begin, or whole. */
 const LIST_KEY_STARTS = ["vod_streams_", "series_list_", "series_info_", "portal_series_source"];
 const LIST_KEYS = ["vod_cats", "series_cats"];
 export const isListKey = (key: string): boolean => LIST_KEY_STARTS.some((start) => key.startsWith(start)) || LIST_KEYS.includes(key);
@@ -47,7 +47,7 @@ export function refuseListWrite(what: string): void {
   throw new Error(`The front door keeps the provider's lists: ${what} is not written here`);
 }
 
-/** Asks the front door (rust/src/list_side.rs `Lists::answer`), and gives its `ok`. */
+/** Asks the front door (rust/crates/lists/src/list_side.rs `Lists::answer`), and gives its `ok`. */
 export async function askLists(what: "category" | "series-info" | "hide" | "run" | "forget" | "clear", message: Record<string, unknown>): Promise<any> {
   const answer = await call("POST", `/lists/${what}`, message, ASK_MS);
   if (!answer || !("ok" in answer)) throw failure(answer ?? {}, `/lists/${what}`);

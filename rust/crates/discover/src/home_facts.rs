@@ -498,6 +498,10 @@ impl Facts {
         self.year.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// The rank of a TMDB title ("movie:603").
     pub fn rank_of_tmdb(&self, kind: Kind, id: u32) -> Option<u32> {
         let key = tmdb_key(kind == Kind::Series, u64::from(id));

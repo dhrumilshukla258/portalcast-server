@@ -1,6 +1,6 @@
 // Writes rust/tests/cases/provider-wire.json: one request of the Stalker client as it is on the wire, and
 // what the real HTTP client (streaming/httpClient.ts, axios) makes of what comes back, for
-// rust/src/provider_wire.rs. Also what the client's texts (Number, String, encoding) come to.
+// rust/crates/provider/src/provider_wire.rs. Also what the client's texts (Number, String, encoding) come to.
 //
 // The stand-in portal is a TCP server on this machine: every name leads to it (`dns.lookup` is replaced),
 // so nothing leaves the machine. A case: `sends`: per request the pieces of the answer ({b64, wait: ms

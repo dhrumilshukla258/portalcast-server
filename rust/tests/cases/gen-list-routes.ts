@@ -2,7 +2,7 @@
 // movies.ts, series.ts: refresh-groups, refresh-channels, refresh-movie-groups, refresh-series-groups) answer and
 // leave in the tables, with a made-up provider that answers, fails or answers with something odd, on a temp
 // database with a set clock. Per case: the rows it starts from, then per step the provider's reply, the status and
-// body Node sent, which warm-up it started, and the rows before and after. rust/src/list_routes.rs must give the
+// body Node sent, which warm-up it started, and the rows before and after. rust/crates/lists/src/list_routes.rs must give the
 // same (its tests replay this file). A step with `rust` is one where Rust answers otherwise on purpose: `differs`
 // says why, `rust` is what Rust must give (`same`: the rows stay as they were before the step).
 // No network: provider-stand-in.ts blocks it before anything else is loaded; the provider here is a function in

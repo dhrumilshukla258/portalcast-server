@@ -639,6 +639,10 @@ impl DiscoverIndex {
         self.kind.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// The id at a rank (0 = newest enriched).
     pub fn id_at(&self, rank: usize) -> &str {
         self.ids.strings.get(rank)

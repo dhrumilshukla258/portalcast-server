@@ -122,7 +122,7 @@ pub struct Run<'a, W> {
 }
 
 impl<W> Run<'_, W> {
-    pub(crate) fn with_db<T>(
+    pub fn with_db<T>(
         &self,
         work: impl FnOnce(&mut Connection) -> rusqlite::Result<T>,
     ) -> Result<T, Trouble> {

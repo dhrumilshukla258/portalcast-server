@@ -46,7 +46,8 @@ client --> Rust (public port) --> areas Rust answers
 
 ### Ways back
 
-- **Without Node (off):** `PORTALCAST_ALONE=1` starts no Node (`rust/src/alone.rs`, `start_up.rs`). Every switch counts as "rust"; `RUST_LEAVE`, HTTPS by `TLS_CERT_PATH` or an outbound proxy end the start with a line that says so; what only the `.env` file has is taken from there. The catalog's packed copy is always kept, whatever `catalogSnapshot` says. What nobody answers yet gets 501, is counted in the `routes` line (`no_node`) and named once (`nobody_answers`). Taking the variable out is the way back.
+- **Without Node (off):** `PORTALCAST_ALONE=1` starts no Node (`rust/src/alone.rs`, `start_up.rs`). Every switch counts as "rust"; `RUST_LEAVE`, or a certificate, key or proxy address that cannot be used, ends the start with a line that says so; HTTPS (`tls_listener.rs`), an outbound proxy (`outbound_way.rs`) and `NODE_EXTRA_CA_CERTS` (`http_out.rs`) are followed here then, and `NODE_TLS_REJECT_UNAUTHORIZED=0` is not (one line says so); what only the `.env` file has is taken from there. The catalog's packed copy is always kept, whatever `catalogSnapshot` says. What nobody answers yet gets 501, is counted in the `routes` line (`no_node`) and named once (`nobody_answers`). Taking the variable out is the way back.
+- **HTTPS:** with `TLS_CERT_PATH` and `TLS_KEY_PATH` Node serves the port alone, as ever. `PORTALCAST_TLS=rust` puts Rust in front there too; taking it out is the way back.
 - **One area:** `RUST_LEAVE=<area,...>` in the service's environment leaves it to Node at the next start. Areas: `tokens`, `relays`, `playlists`, `live`, `portal-live`, `channels`, `links`, `titles`, `small`, `library`, `subtitles`, `sockets`, `downloads`, `local-hls`, `jobs`, `imdb`, `online`, `accounts`, `settings`, `users`, `content`, `profiles`, `failures`, `figures` (what each covers: the table below).
 - **No Rust at all:** `command: ["node", "dist/server.js"]` in the compose service.
 - **Previous image:** note the running image's digest before a deploy and put it back in the `image:` line.
@@ -80,10 +81,9 @@ A `rust/` folder inside this repo: `Cargo.toml` at the root, the program in `rus
 
 ### Guide fixes that go with Phase 4 (open)
 
-The provider's guide is wrong for some channels; the move fixes these instead of copying them:
+The provider's guide is wrong for some channels. An admin can give a channel the guide of another one, or none (`guide_choice.rs`; `skill-profiles-epg.md`). Open:
 
-- **A channel's guide is another channel's.** Admin gets "use the guide of channel X" per channel (or "no guide"), applied to Live TV, the guide and Sports alike.
-- **Two channels' guides merged into one.** Today's fix is Admin > Settings > Sports, "channels not used" (`sportsExcludedChannels`). Detecting it automatically needs care: on the measured guide a quarter of the channels with a guide have overlapping programmes, so overlap alone cannot be the rule. Candidates, measured before choosing: a track of the guide that matches another channel's guide exactly; a news or business group never hosting a match.
+- **Two channels' guides merged into one.** Today's fix is "none" for that channel, or Admin > Settings > Sports, "channels not used" (`sportsExcludedChannels`), which keeps its guide. Detecting it automatically needs care: on the measured guide a quarter of the channels with a guide have overlapping programmes, so overlap alone cannot be the rule. Candidates, measured before choosing: a track of the guide that matches another channel's guide exactly; a news or business group never hosting a match.
 
 ### After Node is gone: plot-based "More like this" (open)
 
@@ -124,7 +124,7 @@ true now; update it in place and add the step to the history.
 | One provider category browsed, from the snapshot, while its list is fresh | catalog_category.rs |
 | Provider lists changed since the snapshot, read once from the cache and kept packed (at most 40 MB) | catalog_changed.rs |
 | What a viewer changes: progress, watched, "Not interested", preferences, clear history, on a connection of its own; the Home version counted with Node's part | viewer_writes.rs, home_version.rs (Node: src/infra/viewerSync.ts) |
-| The TV guide: read once when it changes, packed (21-24 MB estimated for 550k programmes), windows of the current hour kept compressed | guide.rs |
+| The TV guide: read once when it changes, packed (21-24 MB estimated for 550k programmes), windows of the current hour kept compressed; what an admin chose per channel laid over it | guide.rs, guide_choice.rs (Node: src/content/guideChoice.ts) |
 | Sports: games matched to channels over the guide, the leagues list; the league files: the row "Online lists" | sports.rs, sports_match.rs, sports_leagues.rs (Node: src/infra/sportsOnline.ts) |
 | Stream links: who holds them. Node still makes them and serves the streams; each goes to Rust at once (`POST /tokens/put`), Rust resolves it and tells Node in `x-portalcast-stream`. `RUST_LEAVE=tokens` keeps them in Node | stream_tokens.rs, stream_events.rs (reports, used once the relays move) (Node: src/infra/streamTokenOwner.ts) |
 | Pictures: TMDB images, portal images and the signed image proxy, with the disk cache shared with Node (Node evicts). Installs with an outbound proxy or own certificates: Node | image_relay.rs, image_cache.rs, sniff_image.rs, upstream.rs (checked connections, also for the later video relays), private_address.rs (Node: src/infra/upstreamGuard.ts upstreamFacts) |

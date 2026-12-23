@@ -47,6 +47,8 @@ Loose matching is ruled out as buggy. A channel is listed only when:
 Teams under 3 letters and one-word events are never matched. Examples that match: "Live-Liverpool vs. Villarreal CF-UEFA Champions League", "Boston Celtics at Detroit Pistons"; "UCL HL 26/27: Lille v Galatasaray" is highlights, hence "HL" in `NOT_LIVE`. The match is computed once per
 guide, schedule version and hour, and logged (`[sports] guide match: …`). Channels listed in the setting `sportsExcludedChannels` (Admin › Settings › Sports) are never used.
 
+The guide is the one each channel shows: where an admin chose another channel's or none ([[skill-profiles-epg]]), that counts. Two channels with one guide both carry the game: it is one game with both channels, as when the provider lists it on two.
+
 Answers carry channel ids only; the apps take names and logos from their own channel list, so
 hidden and renamed channels follow the admin's overrides. No match: the apps show the
 broadcasters from the schedule and "Find channel" (Search on Live TV for the first one).

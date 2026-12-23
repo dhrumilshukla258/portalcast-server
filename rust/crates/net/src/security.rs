@@ -220,9 +220,12 @@ impl Security {
     }
 
     /// The client address for a request (clientIp.ts).
-    /// src/infra/clientIp.ts isSecureRequest behind the front door without TLS: the peer is a
-    /// trusted proxy and its X-Forwarded-Proto (first value) says https.
+    /// src/infra/clientIp.ts isSecureRequest: the server's own HTTPS, or the peer is a trusted proxy
+    /// and its X-Forwarded-Proto (first value) says https.
     pub fn secure_request(&self, peer: &str, forwarded_proto: Option<&str>) -> bool {
+        if crate::tls_listener::is_https() {
+            return true;
+        }
         let config = self.config();
         let peer = crate::client_ip::normalize(peer);
         config.trusted.configured()

@@ -7,7 +7,7 @@
 // Per case: the tables before (channels, genres, stored guides, epg_empty_*, the active profile), every
 // question in order with its time (an ask of one channel, a wait between batches), then the tables after:
 // the stored guide as its unpacked JSON text (Node's and Rust's gzip bytes differ) and the epg_empty_*
-// rows. rust/src/guide_download.rs replays them; a question it asks that Node did not fails the test.
+// rows. rust/crates/lists/src/guide_download.rs replays them; a question it asks that Node did not fails the test.
 //   - `kept`: channels the provider refused twice. Node keeps only their programmes that are still
 //     running or upcoming (the served guide holds a window); Rust keeps every old programme, from the
 //     stored row, so the test replaces those channels' texts with the stored row's.
@@ -76,6 +76,10 @@ interface Scenario {
   empty?: Record<string, [number, number | string]>; // [answers in a row, ms ago | text]
   emptyRaw?: string; // a stored value as it is
   answers?: Record<string, Ans[]>;
+  /** What an admin chose: channel -> the channel whose guide it shows, null: none. */
+  choices?: Record<string, string | null>;
+  /** What an admin chooses ("own": nothing any more) while the refresh is under way: at the `after`th question. */
+  during?: { after: number; choices: Record<string, string | null> };
   left?: boolean;
   // The stored guide stays on both sides, but Rust asks again where Node takes the answer.
   differs?: boolean;
@@ -140,6 +144,19 @@ const SCENARIOS: Scenario[] = [
   { name: "batches of five, a pause between", profile: 3, batch: true, channels: chans(Array.from({ length: 12 }, (_, i) => String(20 - i))) },
   { name: "a local guide has no pause", profile: 3, batch: true, local: true, channels: chans(["1", "2", "3", "4", "5", "6", "7"]) },
   { name: "exactly five channels, no pause", profile: 3, batch: true, channels: chans(["1", "2", "3", "4", "5"]) },
+  { name: "a channel that shows another guide is not asked and keeps its own", profile: 3, full: true, channels: chans(["1", "2", "3", "4", "5", "6"]),
+    // 1 and 2 are swapped: both are seen. 3 shows 1's; 4 has none; 5 shows one that is gone.
+    choices: { "1": "2", "2": "1", "3": "1", "4": null, "5": "99" },
+    old: [{ ageMs: HOUR, data: { "3": [prog("Own three", 0, YEAR)], "4": [prog("Own four", 0, YEAR)], "6": [prog("Old six", 0, YEAR)] } }] },
+  { name: "a guide that is shown is asked for past the group filter", profile: 3, groups: ["News"], genres: [{ id: "10", title: "News" }, { id: "11", title: "Sport" }],
+    // 3 shows 1's. 5 is not shown itself: nobody needs 4's for it.
+    channels: [{ id: "1", genre: "11" }, { id: "2", genre: "10" }, { id: "3", genre: "10" }, { id: "4", genre: "11" }, { id: "5", genre: "11" }], choices: { "3": "1", "5": "4" } },
+  { name: "what is chosen while the guide is fetched is asked for at the end", profile: 3, groups: ["News"], genres: [{ id: "10", title: "News" }, { id: "11", title: "Sport" }],
+    channels: [{ id: "1", genre: "10" }, { id: "2", genre: "10" }, { id: "3", genre: "10" }, { id: "4", genre: "10" }, { id: "8", genre: "11" }, { id: "9", genre: "11" }],
+    // 1 is its own again; 2 and 3 show others from outside the groups, one of which is refused; 4 stays without.
+    choices: { "1": null, "4": null }, during: { after: 2, choices: { "1": "own", "2": "8", "3": "9" } },
+    old: [{ ageMs: HOUR, data: { "4": [prog("Own four", 0, YEAR)], "9": [prog("Own nine", 0, YEAR)] } }], answers: { "9": [{ failed: 500 }] } },
+  { name: "a local guide is asked for all, whatever is shown", profile: 3, local: true, channels: chans(["1", "2"]), choices: { "1": "2", "2": null } },
   { name: "another profile's guide stays", profile: 3, other: true, channels: chans(["1", "2"]) },
 ];
 
@@ -158,6 +175,13 @@ async function main() {
   const gzipB64 = (text: string) => zlib.gzipSync(Buffer.from(text)).toString("base64");
   const unpack = (data: string) => { try { return zlib.gunzipSync(Buffer.from(data, "base64")).toString(); } catch { return data; } };
 
+  let during: Scenario["during"];
+  const choose = async (choices: Record<string, string | null>) => {
+    for (const [id, other] of Object.entries(choices)) {
+      await sql("DELETE FROM content_overrides WHERE item_key = ?", [`guide_${id}`]);
+      if (other !== "own") await sql("INSERT INTO content_overrides (item_key, item_type, hidden, target_category_id, createdAt, updatedAt) VALUES (?, 'guide', 0, ?, ?, ?)", [`guide_${id}`, other, dateText(START), dateText(START)]);
+    }
+  };
   // What the provider is asked and gives.
   let answers: Record<string, Ans[]> = {};
   let counts: Record<string, number> = {};
@@ -185,6 +209,7 @@ async function main() {
   async function answer(id: string): Promise<unknown> {
     {
       events.push({ ask: id, at: clock - begun });
+      if (during && events.filter((e) => "ask" in e).length === during.after) await choose(during.choices);
       const list = answers[id];
       const n = counts[id] = (counts[id] ?? -1) + 1;
       const one: Ans = list?.length ? list[Math.min(n, list.length - 1)] : { ok: guide(`Channel ${id}`) };
@@ -199,13 +224,14 @@ async function main() {
   (serverManager as any).getProvider = () => provider;
 
   async function reset() {
-    for (const t of ["channels", "genres", "epg_cache", "config_profiles"]) await sql(`DELETE FROM ${t}`);
+    for (const t of ["channels", "genres", "epg_cache", "config_profiles", "content_overrides"]) await sql(`DELETE FROM ${t}`);
     await sql("DELETE FROM system_config WHERE key LIKE 'epg_empty_%'");
     waitsNode.forgetGuideWaits();
   }
 
   const tables = async () => ({
     channels: await rows("SELECT * FROM channels ORDER BY rowid"),
+    content_overrides: await rows("SELECT * FROM content_overrides ORDER BY rowid"),
     genres: await rows("SELECT * FROM genres ORDER BY rowid"),
     config_profiles: await rows("SELECT * FROM config_profiles ORDER BY id"),
     epg_cache: await rows("SELECT * FROM epg_cache ORDER BY id"),
@@ -232,6 +258,7 @@ async function main() {
       const text = JSON.stringify(o.data);
       await sql("INSERT INTO epg_cache (timestamp, data, profileId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)", [dateText(t0 - o.ageMs), o.legacy ? text : gzipB64(text), profile ?? null, dateText(t0 - o.ageMs), dateText(t0 - o.ageMs)]);
     }
+    await choose(sc.choices ?? {});
     if (sc.other) await sql("INSERT INTO epg_cache (timestamp, data, profileId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)", [dateText(t0 - HOUR), gzipB64(JSON.stringify({ x: [] })), 77, dateText(t0), dateText(t0)]);
     const key = `epg_empty_${profile ?? "none"}`;
     const value = sc.emptyRaw ?? (sc.empty ? JSON.stringify(Object.fromEntries(Object.entries(sc.empty).map(([id, [n, ago]]) => [id, [n, t0 - (ago as number)]]))) : undefined);
@@ -247,6 +274,7 @@ async function main() {
     events = [];
     pausing = true;
     const before = await tables();
+    during = sc.during;
     let threw: string | null = null;
     let result: Date | null = null;
     try { result = (await fetchAndCacheEpg({ full: sc.full })).timestamp; } catch (e: any) { threw = String(e?.message ?? e); }
@@ -256,9 +284,14 @@ async function main() {
 
     // epg.ts filteredChannels: with a group filter only the channels of those groups count.
     const titleOf = new Map((sc.genres ?? []).map((g) => [g.id, g.title]));
-    const inGroups = sc.channels.filter((c: any) => !sc.groups?.length || sc.groups.includes(titleOf.get(c.genre) ?? ""));
+    const shown = new Set(sc.channels.filter((c: any) => !sc.groups?.length || sc.groups.includes(titleOf.get(c.genre) ?? "")).map((c) => c.id));
+    // And those whose guide one of them shows.
+    const sources = new Set(Object.entries({ ...sc.choices, ...sc.during?.choices }).filter(([id]) => shown.has(id)).map(([, other]) => other));
+    const inGroups = sc.channels.filter((c) => shown.has(c.id) || sources.has(c.id));
     const asked = [...new Set(events.filter((e) => "ask" in e).map((e) => e.ask))];
-    const twice = asked.filter((id) => events.filter((e) => e.ask === id).length > 1);
+    // Asked at the end, a refused one is not asked again.
+    const late = new Set(Object.values(sc.during?.choices ?? {}));
+    const twice = asked.filter((id) => events.filter((e) => e.ask === id).length > 1 || (late.has(id) && typeof answers[id]?.[0] === "object" && "failed" in (answers[id][0] as object)));
     // Refused twice: the second answer was a refusal (or an answer Node cannot read: null).
     const second = (id: string) => { const l = answers[id] ?? []; return l.length ? l[Math.min(1, l.length - 1)] : undefined; };
     const bad = (a: Ans | undefined) => a === "down" || a === "paused" || (typeof a === "object" && ("failed" in a || (a as any).ok === null));
@@ -268,6 +301,7 @@ async function main() {
     cases.push({
       name: sc.name, differs: !!sc.differs, now: t0, profile: profile ?? null, full: !!sc.full, left: !!sc.left,
       knobs: { batch_delay_ms: sc.batch ? BATCH_MS : 0, recheck_ms: (sc.recheckHours ?? 72) * HOUR, groups: sc.groups ?? [], local: !!sc.local },
+      ...(sc.during ? { during: sc.during } : {}),
       answers: served,
       before, events, kept, wrote, threw,
       end: { asked: asked.length, skipped: inGroups.length - asked.length, refused: twice.length },

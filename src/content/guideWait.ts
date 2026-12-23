@@ -30,4 +30,16 @@ export function guideEmpty(profileId: number | undefined): void {
 export const guideRefreshed = (profileId: number | undefined): boolean => waits.delete(profileId);
 
 /** An admin's action (a saved or switched profile, clearing the cache): the next check may try at once. */
-export const forgetGuideWaits = (): void => waits.clear();
+export const forgetGuideWaits = (): void => { waits.clear(); lastAsked.clear(); };
+
+/** A guide that is due (content/epg.ts fetchDueGuides) is not asked for sooner after the channel's last question. */
+const ASKED_LATELY_MS = 30 * 60_000;
+/** "<profile>:<channel>" -> when the provider was asked for it last (monotonicMs), by a refresh or alone. */
+const lastAsked = new Map<string, number>();
+
+export const guideAsked = (profileId: number | undefined, channel: string): void => { lastAsked.set(`${profileId}:${channel}`, monotonicMs()); };
+export const askedLately = (profileId: number | undefined, channel: string): boolean => monotonicMs() - (lastAsked.get(`${profileId}:${channel}`) ?? -Infinity) < ASKED_LATELY_MS;
+export function forgetOldQuestions(): void {
+  const now = monotonicMs();
+  for (const [key, at] of lastAsked) if (now - at >= ASKED_LATELY_MS) lastAsked.delete(key);
+}

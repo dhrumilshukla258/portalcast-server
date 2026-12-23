@@ -313,6 +313,10 @@ impl CategoryList {
         self.items.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// Items `offset..offset + count` as JSON text (JSON.stringify of each item), before
     /// enrichArtworkFromTmdb; None when one cannot be written as Node writes it.
     pub fn page(&self, cat: &CatalogFile, offset: usize, count: usize) -> Option<Vec<String>> {

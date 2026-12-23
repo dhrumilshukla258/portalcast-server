@@ -14,6 +14,7 @@ pub mod catalog_search;
 pub mod episode_info;
 pub mod local_art;
 pub mod local_titles;
+pub mod override_store;
 pub mod progress;
 pub mod season_merge;
 pub mod title_details;
@@ -22,7 +23,7 @@ pub mod title_details;
 #[cfg(any(test, feature = "testing"))]
 use portalcast_base::db;
 use portalcast_base::{
-    alone_switch, home_names, js_json, left_to_node, md5, sealed_cmd, secret, settings, time,
+    home_names, js_json, left_to_node, md5, rust_switch, sealed_cmd, secret, settings, time,
     title_clean,
 };
 use portalcast_net::{api, outcome, viewer};

@@ -70,7 +70,7 @@ export function addFrontOutbound(message: any): void {
   for (const { ok, status, n } of Array.isArray(message?.live) ? message.live : []) {
     for (let i = 0; i < Math.min(Number(n) || 0, 10_000); i++) requestMetrics.record("live", ok ? "success" : "error", status ?? undefined);
   }
-  // What it asked the provider, when it is the side that asks (rust/src/provider_counts.rs).
+  // What it asked the provider, when it is the side that asks (rust/crates/provider/src/provider_counts.rs).
   for (const { category, ok, status, n } of Array.isArray(message?.portal) ? message.portal : []) {
     for (let i = 0; i < Math.min(Number(n) || 0, 10_000); i++) requestMetrics.record(category, ok ? "success" : "error", status ?? undefined);
   }

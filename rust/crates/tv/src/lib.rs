@@ -10,8 +10,10 @@ pub mod sports_skip;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
 use portalcast_base::{
-    body, channel_order, db, hygiene, js_json, log, private_address, secret, settings, time,
-    web_app,
+    body, channel_order, db, guide_choice, hygiene, js_json, log, private_address, secret,
+    settings, time, web_app,
 };
+#[cfg(test)]
+use portalcast_catalog::override_store;
 use portalcast_catalog::{catalog_groups, catalog_page, catalog_route};
 use portalcast_net::{api, stream_tokens, tmdb_http, upstream};

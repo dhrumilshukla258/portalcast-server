@@ -16,14 +16,15 @@ dependencies; this split was checked against them, and what points the wrong way
 
 | Crate (`rust/crates/…`) | Lines | Modules | Uses |
 |---|---|---|---|
-| `base` | 10,956 | alone_switch, time, kind, search_fold, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, language_names, js_number, query, log, setting_list, title_clean | – |
+| `base` | 10,956 | time, kind, search_fold, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, language_names, js_number, query, log, setting_list, title_clean | – |
 | `net` | 13,726 | http_out, list_store, list_source, provider_door, upstream, tmdb_http, api, hapi_bytes, outcome, small_facts, home_version, watching, security, route_gate, engine_polling, stream_tokens, stream_events, stream_playlist, stream_relay, viewer | base |
 | `accounts` | 9,765 | auth, account, accounts_write, mail, google, jellyfin, sign_in_page, viewer_writes, media_info, live_connection | net |
 | `titles` | 23,520 | match_rules, imdb_match, imdb_build, tmdb_meta, title_people, catalog_build, catalog_build_store, library_names, library_nfo, enrich_run, enrich_sources, enrich_fixups, title_store, match_fix, people_jobs | base, net (with `list_store`, `list_source`, `provider_door`) |
 | `catalog` | 10,442 | catalog_all, catalog_category, catalog_changed, catalog_file, catalog_groups, catalog_page, catalog_route, catalog_search, answer_version, cards, local_art, local_titles, episode_info, season_merge, title_details, progress | base, net |
 | `discover` | 9,571 | discover_index, discover_route, person, people_search, similar, home, home_facts, home_themes, online_lists | catalog, base, net |
 | `tv` | 6,444 | guide, channel_list, sports, sports_fetch, sports_leagues, sports_match, sports_skip | catalog, base, net |
-| `provider` | 21,970 | the other provider_*, list_* (not list_store, list_source), provider_lists, guide_download | net |
+| `provider` | 13,930 | provider_brake, counts, downloads, http, m3u, m3u_parse, pace, profile, side, stalker, values, wire, xmltv, xtream | base, net |
+| `lists` | 8,027 | list_catchup, list_day, list_routes, list_side, list_warm, provider_lists, guide_download | provider, net, base |
 | `media` | 19,286 | image_*, local_files, local_images, jellyfin_relay, media_probe, subtitle*, live, live_portal, live_channel, live_segments | net |
 | `portalcast` (the program, `rust/src`) | 35,600 | front, control, jobs, cleanup, poster_prefill, title_open, play_link, small_routes, admin_*, start_up, storage_steps, stream_failures, title_side, channel_logos, custom_art, library_scan, library_probe, jellyfin_sync, what joins two crates | all |
 
@@ -54,7 +55,7 @@ program itself is found only by a build without tests (`rust-release`, `both`).
 | `PortalCalls` (live_portal) | stays in media | its other user, title_open, is in the program |
 | help inside `catalog_route::tests`, `subtitles::tests`, `image_cache::tests` | `base::testing`, `net::testing`, `media::testing` (done) | other areas' tests use it |
 | what the replay of local_files read with play_link | a test of play_link that compares the two readings (done) | it joined two crates |
-| `alone::is_on` (the one switch `PORTALCAST_ALONE` that `catalog_route` reads; `alone` passes it on) | `base::alone_switch` (done) | the catalog must not use the program's `alone` |
+| `alone::is_on` (the one switch `PORTALCAST_ALONE` that `catalog_route` reads; `alone` passes it on) | `base::rust_switch` (theirs; `alone` passes it on) (done) | the catalog must not use the program's `alone` |
 | `Clock` and `allowed` (online_lists; `online_lists` passes them on) | `net::upstream` (done) | `sports_fetch` (tv) used them, and tv must not use discover |
 | `crate::front::log` in `guide`, `online_lists`, `sports_fetch` | `crate::log::log` (done) | the one place the front door was named; it is the same function |
 | `use crate::auth::{Outcome, reply}` in catalog and discover files | `crate::outcome::{Outcome, reply}` (done) | `auth` is `accounts`; `auth` only passed them on |

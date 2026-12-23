@@ -297,7 +297,7 @@ fn failed(error: &str) -> ExitCode {
 /// The caller's side: starts `program imdb-build`, hands it the folder, passes its progress on to
 /// `say`, and gives back the result (the file is still under its temporary name). A program that
 /// is silent for 30 minutes is killed. The environment is cleared (nothing secret reaches it), except
-/// where it looks for the system's certificates.
+/// where it looks for certificates and, without Node, for the outbound proxy.
 pub fn run_child(
     program: &Path,
     dir: &Path,
@@ -326,7 +326,12 @@ fn run_program(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
-    for name in ["PATH", "SSL_CERT_FILE", "SSL_CERT_DIR"] {
+    let ways: &[&str] = if crate::rust_switch::is_on() {
+        &crate::outbound_way::VARIABLES
+    } else {
+        &[]
+    };
+    for name in ["PATH", "SSL_CERT_FILE", "SSL_CERT_DIR"].iter().chain(ways) {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }

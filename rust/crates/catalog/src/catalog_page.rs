@@ -74,6 +74,12 @@ pub enum Owner<'a> {
 /// normal, so a yes is kept; a no is looked at again after a minute.
 pub struct MediaIds(Mutex<Option<(Instant, bool)>>);
 
+impl Default for MediaIds {
+    fn default() -> MediaIds {
+        MediaIds::new()
+    }
+}
+
 impl MediaIds {
     pub fn new() -> MediaIds {
         MediaIds(Mutex::new(None))

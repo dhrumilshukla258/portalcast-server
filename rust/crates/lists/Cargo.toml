@@ -1,0 +1,35 @@
+# The provider's lists, kept and warmed: categories, films, series, channels, the guide's download (docs/rust-crates-plan.md).
+[package]
+name = "portalcast-lists"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+doctest = false
+
+[features]
+# What tests share, also those of other crates; never in the shipped program.
+testing = ["portalcast-base/testing", "portalcast-net/testing", "portalcast-provider/testing"]
+# The guide's tests with large made-up files (kiln platform `measure`); nothing in the program.
+measure = []
+
+[dependencies]
+portalcast-base = { path = "../base" }
+portalcast-net = { path = "../net" }
+portalcast-provider = { path = "../provider" }
+tokio.workspace = true
+hyper.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+flate2.workspace = true
+
+[dev-dependencies]
+portalcast-base = { path = "../base", features = ["testing"] }
+portalcast-net = { path = "../net", features = ["testing"] }
+portalcast-provider = { path = "../provider", features = ["testing"] }
+
+[lints]
+workspace = true

@@ -48,6 +48,10 @@ impl AllList {
         self.browse.as_ref().map_or(self.raw.len(), Vec::len)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// Browse items `offset..offset + count` as JSON text (JSON.stringify of each item); None
     /// when one cannot be written as Node writes it.
     pub fn page(&self, cat: &CatalogFile, offset: usize, count: usize) -> Option<Vec<String>> {

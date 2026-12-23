@@ -107,8 +107,22 @@ await alone;
 
 console.log(`\n${results.join("\n")}`);
 
+/** What building the tests took: our crates by time, and when each could begin (cargo's own report). */
+function sayTimes() {
+  try {
+    const page = fs.readFileSync(path.join(process.env.CARGO_TARGET_DIR ?? "target", "cargo-timings/cargo-timing.html"), "utf8");
+    const units = JSON.parse(page.match(/UNIT_DATA\s*=\s*(\[[\s\S]*?\]);/)[1]);
+    const lines = units.filter((u) => u.duration >= 1).sort((a, b) => b.duration - a.duration).slice(0, 12)
+      .map((u) => `  ${u.duration.toFixed(1).padStart(6)} s from ${u.start.toFixed(1).padStart(5)} s  ${u.name}${(u.target ?? "").trim() && ` ${u.target.trim()}`}`);
+    console.log(`Compiled: ${units.length} units, those of a second and more:\n${lines.join("\n") || "  none"}`);
+  } catch (error) {
+    console.log(`What was compiled is not known: ${error.message}`);
+  }
+}
+
 async function tests() {
-  const { ok: built, programs } = await compile(["test", "--locked", "--workspace", "--no-run"]);
+  const { ok: built, programs } = await compile(["test", "--locked", "--workspace", "--no-run", "--timings"]);
+  sayTimes();
   if (!built) return { ok: false, note: "the tests do not compile" };
   alone = checkAlone();
 
