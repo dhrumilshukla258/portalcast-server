@@ -1149,3 +1149,11 @@ end, and the result was written behind it in the same line. `rust-check.mjs` now
 An end-to-end test failed after 0.001 s with a reset connection (job 2888, `the_first_set_up_is_answered_here`): to find a free port the
 tests listened on it for a moment, and a program that another test started just then kept that listening port until it ran, so the test
 took it for its own server. The port is now only asked for an answer. Read from the code and the time; it can't be repeated on purpose.
+
+## A title in two categories (2026-12-22)
+
+With `catalogHold` = `onDemand` Node takes a title's category from its row in `content_meta`; with the snapshot held it is the first category
+shown, in genre order, whose list has the title. For a title in two categories these can differ: the category the portal is asked in, and the
+label of a play link of an app that sends none. Measured on a database copy of 2026-12-04 (100,158 films in 52 lists, 31,744 shows in 50): no title
+is in two. A look through the earlier categories first was written and dropped: up to 0.44 s for each play link on a PC, for both
+answers being right, and Rust takes the row's category anyway.
