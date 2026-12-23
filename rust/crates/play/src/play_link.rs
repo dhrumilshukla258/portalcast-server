@@ -209,6 +209,8 @@ impl Play {
         if !self.id.is_empty()
             && lacks_label
             && is_series
+            // Without Node the link has no name of its own then: only Admin's list of who watches shows it.
+            && !crate::rust_switch::is_on()
             && is_known_episode(conn, &self.id, &self.series)?
         {
             return Err("episode_label");

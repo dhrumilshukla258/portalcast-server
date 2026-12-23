@@ -27,7 +27,7 @@ use crate::api::{self, Stamp};
 use crate::body::Body;
 use crate::catalog_groups::{active_profile, strip_id, truthy};
 use crate::catalog_page::{ImageCtx, json_str, proxied_image_url};
-use crate::channel_order::sort_key;
+use crate::channel_order::{nearest_key, sort_key};
 use crate::secret::Secret;
 use crate::stream_tokens::{ItemType, Kind, Meta, Resolve, StreamTokens, Token, network_of};
 use crate::upstream::{Facts, Place, host_key};
@@ -839,6 +839,8 @@ fn make(
     }
     let categories = categories(conn, from.profile)?;
     let changes = changes(conn)?;
+    // Without Node nobody else makes the list: one odd channel must not take all the others with it.
+    let is_alone = crate::rust_switch::is_on();
     let known: HashMap<&str, &Arc<Meta>> = before
         .iter()
         .filter_map(|meta| Some((meta.item_id.as_deref()?, meta)))
@@ -884,9 +886,17 @@ fn make(
         // Node sorts by it, which fails without one.
         let name = match new_name {
             Some(name) => name,
-            None => text(value(1)?)?.ok_or("no_name")?,
+            None => match text(value(1)?)? {
+                Some(name) => name,
+                None if is_alone => continue,
+                None => return Err("no_name"),
+            },
         };
-        let cmd = text(value(2)?)?.ok_or("no_address")?;
+        let cmd = match text(value(2)?)? {
+            Some(cmd) => cmd,
+            None if is_alone => continue,
+            None => return Err("no_address"),
+        };
         let same = known.get(id.as_str()).filter(|meta| {
             meta.label.as_deref() == Some(name.as_str())
                 && meta.category == title
@@ -909,7 +919,11 @@ fn make(
             }),
         };
         shown.push(Shown {
-            key: sort_key(&name).ok_or("odd_name")?,
+            key: match sort_key(&name) {
+                Some(key) => key,
+                None if is_alone => nearest_key(&name),
+                None => return Err("odd_name"),
+            },
             meta,
             id,
             name,
@@ -942,7 +956,12 @@ fn make(
 /// One channel's JSON (mapChannel).
 fn put(list: &mut List, channel: Shown, from: &Basis, secret: &Secret) -> Result<(), Left> {
     let raw = channel.logo.as_deref().unwrap_or("");
-    let (image, ours) = logo(raw, from, secret)?;
+    let (image, ours) = match logo(raw, from, secret) {
+        Ok(logo) => logo,
+        // Without Node such a channel is shown without its logo.
+        Err(_) if crate::rust_switch::is_on() => (String::new(), false),
+        Err(why) => return Err(why),
+    };
     let image = json_str(&image);
     let put_logo = |list: &mut List| {
         list.text.push('"');

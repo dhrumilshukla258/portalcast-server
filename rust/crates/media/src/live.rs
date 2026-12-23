@@ -104,7 +104,8 @@ impl Slot {
 
     /// Remembers that the channel is Node's, unless that passes by itself or is about its host.
     fn leave(&self, why: &str) {
-        if matches!(why, "busy" | "address" | "tls") {
+        // Without Node nobody else has the channel: the next request tries again.
+        if crate::rust_switch::is_on() || matches!(why, "busy" | "address" | "tls") {
             return;
         }
         let mut left = locked(&self.left);

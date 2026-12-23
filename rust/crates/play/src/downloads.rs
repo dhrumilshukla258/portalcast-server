@@ -598,7 +598,7 @@ impl Downloads {
         if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
             return Err("command");
         }
-        if !url.username().is_empty() || url.password().is_some() {
+        if crate::upstream::has_account(&url) && !crate::rust_switch::is_on() {
             return Err("account");
         }
         let hops = Hops {

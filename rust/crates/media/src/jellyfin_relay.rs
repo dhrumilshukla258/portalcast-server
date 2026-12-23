@@ -380,7 +380,11 @@ impl Jellyfin {
         let is_odd = odd
             .as_ref()
             .is_some_and(|(base, since)| *base == server.base && since.elapsed() < ODD_FOR);
-        if is_odd { Err("odd_host") } else { Ok(()) }
+        if is_odd && !crate::rust_switch::is_on() {
+            Err("odd_host")
+        } else {
+            Ok(())
+        }
     }
 
     /// jellyfinFetch.

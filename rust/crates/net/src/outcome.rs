@@ -92,7 +92,11 @@ pub fn base_url(url: &str, api_key: &str) -> Option<String> {
 /// where Node may read the headers another way (repeated, or a host with unusual characters).
 pub fn origin(configured: &str, headers: &HeaderMap) -> Option<String> {
     if !configured.is_empty() {
-        return public_origin(configured);
+        let set = public_origin(configured);
+        // Node takes the request's when the setting is no address (`play.example.org`), and says so in its log.
+        if set.is_some() || !crate::env_file::is_alone() {
+            return set;
+        }
     }
     // The header's only value: Some(None) when it is not sent.
     let only = |name: &str| -> Option<Option<&str>> {

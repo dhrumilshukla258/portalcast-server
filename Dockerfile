@@ -26,7 +26,10 @@ FROM rust:1.100.1-alpine AS rust
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY rust ./rust
-RUN cargo build --release --locked && cp target/release/portalcast /portalcast
+# The same key for the server without Node (PORTALCAST_ALONE=1, rust/src/alone.rs), which has nobody to get it from.
+RUN --mount=type=secret,id=opensubtitles_key,required=false \
+    PORTALCAST_OPENSUBTITLES_KEY="$(cat /run/secrets/opensubtitles_key 2>/dev/null || true)" cargo build --release --locked \
+    && cp target/release/portalcast /portalcast
 
 # ─────────────────────────────────────────────────────────────────────────────
 

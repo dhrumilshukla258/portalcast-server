@@ -104,13 +104,7 @@ impl Proxy {
         let authorization = if url.username().is_empty() {
             None
         } else {
-            let mut account = percent_decoded(url.username());
-            account.push(b':');
-            account.extend(percent_decoded(url.password().unwrap_or_default()));
-            let text = format!("Basic {}", portalcast_base::crypto::base64(&account));
-            let mut value = HeaderValue::from_str(&text).map_err(|_| wrong())?;
-            value.set_sensitive(true);
-            Some(value)
+            Some(account_header(&url).ok_or_else(wrong)?)
         };
         Ok(Proxy {
             host,
@@ -266,6 +260,17 @@ fn refused_for_http(status: u16, port: u16) -> Failed {
     Failed::Proxy(format!(
         "it opens no connection to port {port} (status {status}). PORTALCAST_PROXY_RESOLVES=1 gives it http addresses by name instead"
     ))
+}
+
+/// The name and password in an address, as a request says them. None: they are no header.
+pub fn account_header(url: &Url) -> Option<HeaderValue> {
+    let mut account = percent_decoded(url.username());
+    account.push(b':');
+    account.extend(percent_decoded(url.password().unwrap_or_default()));
+    let text = format!("Basic {}", portalcast_base::crypto::base64(&account));
+    let mut value = HeaderValue::from_str(&text).ok()?;
+    value.set_sensitive(true);
+    Some(value)
 }
 
 /// decodeURIComponent, but for what is no code, which stays as it is.

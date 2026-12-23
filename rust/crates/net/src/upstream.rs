@@ -24,6 +24,7 @@
 //! machine without IPv6 may try an IPv6 address first; it fails at once and the next one is used.
 
 use crate::body::{self, Body, BoxError};
+use crate::env_file::is_alone;
 use crate::outbound_way::{By, Near, Proxy, Ways, near};
 use crate::private_address::{is_home, is_not_public};
 use bytes::Bytes;
@@ -191,7 +192,12 @@ pub fn allowed(left: bool) -> bool {
 /// Whether this program reaches others as the environment wants it: with Node, only when that is directly and with the
 /// usual certificates; without Node, whatever it says (outbound_way.rs, http_out.rs).
 pub fn environment_is_direct() -> bool {
-    crate::env_file::is_alone() || direct_in(|name| std::env::var(name).ok())
+    is_alone() || direct_in(|name| std::env::var(name).ok())
+}
+
+/// Whether an address names an account (`http://name:password@host/`).
+pub fn has_account(url: &Url) -> bool {
+    !url.username().is_empty() || url.password().is_some()
 }
 
 fn direct_in(get: impl Fn(&str) -> Option<String>) -> bool {
@@ -645,13 +651,23 @@ impl Upstream {
         if !self.has_ready(&key, reach) {
             allowed = Some(self.allowed(url, reach, facts).await?);
         }
-        if !url.username().is_empty() || url.password().is_some() {
-            return Err(Failed::Address("account"));
+        let mut account = None;
+        if has_account(url) {
+            // With Node such an address is Node's; one that anybody may name gets no account at all.
+            if !is_alone() || matches!(reach, Reach::Public) {
+                return Err(Failed::Address("account"));
+            }
+            account = crate::outbound_way::account_header(url);
         }
         let turn = self.turn(&key).await?;
         let first_byte = ask.first_byte.unwrap_or(self.limits.first_byte);
         let again = ask.body.is_none() && matches!(ask.method, Method::GET | Method::HEAD);
-        let head = Head::of(&ask, way.is_some() && !key.0)?;
+        let mut head = Head::of(&ask, way.is_some() && !key.0)?;
+        if let Some(account) = account {
+            // What the caller says itself counts, as with axios's `auth`.
+            let headers = &mut head.headers;
+            headers.entry(header::AUTHORIZATION).or_insert(account);
+        }
         let mut sent = ask.body.unwrap_or_else(body::empty);
         // One kept connection at most: when it is dead, those kept beside it probably are too.
         if let Some(kept) = self.take_idle(&key, reach, allowed.as_deref()) {

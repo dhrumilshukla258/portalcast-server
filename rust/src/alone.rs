@@ -5,12 +5,16 @@
 //! - what Node says of itself in its answer stamp (src/infra/answerStamp.ts) is made here (`Alone::renew`), every
 //!   few seconds and before anything that would have waited for Node's answer goes on;
 //! - what was said to Node (`/__front/...`) is answered here (`Alone::answer`);
-//! - a request nobody here answers gets 501. It is counted in the `routes` line and named once in the log
-//!   (`Alone::missing`), so that it is seen what is not there yet.
+//! - what an area here could not answer gets an error that says whose fault it is (`answer_to`): with Node it would
+//!   have been asked next;
+//! - a route Node had and nobody has here (`LEFT_OUT`) gets 501. It is counted in the `routes` line and named once in
+//!   the log (`Alone::missing`). Any other path is not there: 404, by which the apps know an older server;
+//! - what Node did by the clock and no job does: the daily clean-up (`clean_up`).
 
 use crate::admin_desk::FiguresHere;
 use crate::api::{Stamp, Stamps};
 use crate::catalog_keeper::Keeper;
+use crate::live_connection::LiveConnection;
 use crate::local_time::Zone;
 use crate::online_lists::OnlineLists;
 use crate::profile_secrets::{open, stored_config};
@@ -20,6 +24,7 @@ use crate::settings::{Settings, js_string};
 use crate::time::now_ms;
 use crate::upstream::host_key;
 use http_body_util::BodyExt;
+use hyper::{Method, StatusCode};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -27,6 +32,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
+use tokio::sync::Notify;
 
 /// How often the stamp is made again without being asked for: the portal's health, the day, the catalog's version.
 const LOOK: Duration = Duration::from_secs(2);
@@ -34,6 +40,37 @@ const LOOK: Duration = Duration::from_secs(2);
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 /// Kinds of requests that are named in the log.
 const NAMED: usize = 200;
+/// The clean-up waits for the start's own work, comes once a day, and an hour after one that failed.
+const CLEAN_AFTER: Duration = Duration::from_secs(10);
+const CLEAN_EVERY: Duration = Duration::from_secs(24 * 3600);
+const CLEAN_AGAIN: Duration = Duration::from_secs(3600);
+
+/// What Node answered and nobody does here; no released app asks for any of it. A `/` at the end: all below it.
+const LEFT_OUT: [&str; 17] = [
+    "/api/user/avatar",
+    "/api/admin/content-meta/",
+    "/api/v2/channel-link",
+    "/api/v2/debug/",
+    "/api/v2/refresh-epg",
+    "/api/v2/catchup-scan",
+    "/api/v2/get-token",
+    "/api/v2/clear-tokens",
+    "/api/v2/warm-xtream-vod",
+    "/api/v2/warm-xtream-series",
+    "/api/v2/cleanup-genres",
+    "/api/v2/clear-xtream-cache",
+    "/api/v2/clear-content-cache",
+    "/api/v2/reset-movies",
+    "/portal/proxy",
+    "/uploads/",
+    "/contentmanager",
+];
+
+/// The OpenSubtitles key an official build has, given to the build as it is to Node's (src/content/builtInKeys.ts).
+/// Empty: none. Never logged.
+pub fn subtitle_key() -> &'static str {
+    option_env!("PORTALCAST_OPENSUBTITLES_KEY").unwrap_or_default()
+}
 pub use portalcast_base::rust_switch::{is_on, is_rust};
 
 /// Whether the catalog's packed copy is kept, which Home, Discover and the "All" lists are answered from: the setting
@@ -62,6 +99,8 @@ pub struct Parts {
     pub side: Arc<Side>,
     /// start_up.rs `Started::defaults`: what a profile that leaves something out has.
     pub defaults: Value,
+    /// Woken when a setting was saved: the gates read them again.
+    pub settings_changed: Arc<Notify>,
 }
 
 /// What is started later than this.
@@ -69,6 +108,7 @@ pub struct Later {
     pub figures: Arc<FiguresHere>,
     pub keeper: Option<Keeper>,
     pub online: Arc<OnlineLists>,
+    pub live: Arc<LiveConnection>,
 }
 
 pub struct Alone {
@@ -165,15 +205,57 @@ impl Alone {
     }
 
     fn read(&self) -> rusqlite::Result<Profile> {
+        self.on_database(|c| self.profile_in(c))
+    }
+
+    fn on_database<T>(
+        &self,
+        work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
         let mut held = self.db.lock().unwrap_or_else(PoisonError::into_inner);
         let c = match held.take() {
             Some(c) => c,
             None => crate::db::open(&self.parts.database)?,
         };
-        let profile = self.profile_in(&c)?;
+        let done = work(&c)?;
         // Not after an error: it is opened anew then.
         *held = Some(c);
-        Ok(profile)
+        Ok(done)
+    }
+
+    /// The other open pages of whoever saved preferences hear of it, with what is stored now (viewerSync.ts).
+    async fn tell_preferences(self: &Arc<Self>, message: &Value) {
+        let saved = message["preferences"].as_array().into_iter().flatten();
+        let saved: Vec<i64> = saved.filter_map(Value::as_i64).collect();
+        let live = self.later.get().map(|later| later.live.clone());
+        let Some(live) = live.filter(|_| !saved.is_empty()) else {
+            return;
+        };
+        let me = self.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            me.on_database(|c| {
+                let sql = "SELECT preferences FROM users WHERE id = ?1";
+                let mut statement = c.prepare_cached(sql)?;
+                let mut all = Vec::with_capacity(saved.len());
+                for id in saved {
+                    let row = statement.query_row([id], |r| r.get::<_, Option<String>>(0));
+                    let text = row.optional()?.flatten();
+                    all.push((id, text.unwrap_or_else(|| "null".into())));
+                }
+                Ok(all)
+            })
+        });
+        let Ok(Ok(all)) = read.await else {
+            // They read them again when they are looked at.
+            return;
+        };
+        for (id, text) in all {
+            // As it is stored: numbers and the order of the members stay.
+            let message = format!(
+                r#"{{"room":"user:{id}","event":"preferences_changed","data":{{"preferences":{text}}}}}"#
+            );
+            live.push(message.as_bytes());
+        }
     }
 
     fn profile_in(&self, c: &Connection) -> rusqlite::Result<Profile> {
@@ -280,7 +362,7 @@ impl Alone {
             "small": {
                 "provider": format!("{kind}_{hash}"),
                 "since": health["since"], "checkedAt": health["checkedAt"],
-                "openSubtitles": !settings.text("openSubtitlesKey").is_empty(),
+                "openSubtitles": !(settings.text("openSubtitlesKey").is_empty() && subtitle_key().is_empty()),
                 "subdl": !settings.text("subdlKey").is_empty(),
             },
         })
@@ -288,6 +370,9 @@ impl Alone {
 
     /// What Node answered to a `/__front/...` call. What told it of a change is answered once the stamp has it.
     pub async fn answer(self: &Arc<Self>, path: &str, message: &Value) -> Result<Value, String> {
+        if path == "/__front/setting-saved" {
+            self.parts.settings_changed.notify_one();
+        }
         match path {
             "/__front/setting-saved"
             | "/__front/overrides-changed"
@@ -299,11 +384,14 @@ impl Alone {
                 self.renew().await;
                 Ok(json!({ "ok": true }))
             }
+            "/__front/viewer-changed" => {
+                self.tell_preferences(message).await;
+                Ok(json!({ "ok": true }))
+            }
             // Nobody else holds anything of these.
-            "/__front/viewer-changed"
-            | "/__front/viewer-ended"
-            | "/__front/stream-events"
-            | "/__front/outbound" => Ok(json!({ "ok": true })),
+            "/__front/viewer-ended" | "/__front/stream-events" | "/__front/outbound" => {
+                Ok(json!({ "ok": true }))
+            }
             // The leagues are fetched here; the two jobs after an index are put in the queue here too.
             "/__front/sports-wanted" | "/__front/imdb-built" => Ok(json!({ "ok": true })),
             "/__front/date" => {
@@ -347,6 +435,77 @@ impl Alone {
         if named.len() < NAMED && named.insert(kind.clone()) {
             crate::front::log(json!({ "event": "nobody_answers", "request": kind }));
         }
+    }
+}
+
+/// What a request gets that an area here could not answer (`why`: left_to_node.rs), or that no area takes.
+pub fn answer_to(why: Option<&str>, method: &Method, path: &str) -> (StatusCode, &'static str) {
+    let Some(why) = why else {
+        return if is_left_out(path) {
+            let message = "This server runs without Node, and cannot answer this";
+            (StatusCode::NOT_IMPLEMENTED, message)
+        } else if *method == Method::POST && path.starts_with("/api/auth/") {
+            // Its route would have taken it in the usual form.
+            (StatusCode::BAD_REQUEST, "Send JSON")
+        } else {
+            (StatusCode::NOT_FOUND, "Not Found")
+        };
+    };
+    match why {
+        // The request itself.
+        "shape" | "headers" | "range" | "odd_header" | "odd_id" | "sealed" | "download"
+        | "token" | "path" | "large" => (StatusCode::BAD_REQUEST, "Bad Request"),
+        // It passes: the copies are being made, or somebody else has the database.
+        "busy" | "database" | "memory" | "no_stamp" | "no_secret" | "no_profile" | "not_ready"
+        | "index_missing" | "online_expired" | "list_changed" | "provider_changed" => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The server is not ready for this yet. Please try again in a moment.",
+        ),
+        // The provider, or whoever else was asked.
+        "tls" | "http" | "address" | "account" | "encoding" | "length" | "status" | "line"
+        | "segment" | "json" | "number" | "times" | "command" | "referer" | "provider"
+        | "portal" | "site" | "proxy" | "odd_host" | "odd_channel" | "odd_answer" => {
+            (StatusCode::BAD_GATEWAY, "The source gave no usable answer")
+        }
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"),
+    }
+}
+
+fn is_left_out(path: &str) -> bool {
+    let is_it = |route: &str| {
+        if route.ends_with('/') {
+            path.starts_with(route)
+        } else {
+            path == route
+        }
+    };
+    LEFT_OUT.into_iter().any(is_it)
+}
+
+/// The daily clean-up of the database, by the rules of cleanup.rs; Node asked for it at its start and each day.
+pub async fn clean_up(database: PathBuf) {
+    let mut wait = CLEAN_AFTER;
+    loop {
+        tokio::time::sleep(wait).await;
+        let database = database.clone();
+        let work = tokio::task::spawn_blocking(move || {
+            crate::cleanup::answer("/cleanup/daily", &json!({}), &database)
+        });
+        let done = match work.await {
+            Ok(Some(done)) => done,
+            Ok(None) => Err("no such clean-up".into()),
+            Err(error) => Err(error.to_string()),
+        };
+        wait = match done {
+            Ok(summary) => {
+                crate::front::log(json!({ "event": "cleaned_up", "summary": summary }));
+                CLEAN_EVERY
+            }
+            Err(error) => {
+                crate::front::log(json!({ "event": "clean_up_failed", "error": error }));
+                CLEAN_AGAIN
+            }
+        };
     }
 }
 
@@ -488,6 +647,32 @@ mod tests {
             };
             assert_eq!(link["events"], events, "{url}");
             assert_eq!(want["stamped"], path.starts_with("/api/"), "{url}");
+        }
+    }
+
+    #[test]
+    fn what_nobody_answers_says_why() {
+        let of = |why: Option<&str>, method: Method, path: &str| {
+            answer_to(why, &method, path).0.as_u16()
+        };
+        let (get, post) = (Method::GET, Method::POST);
+        // The apps take a 404 for a server that does not have the route yet.
+        assert_eq!(of(None, get.clone(), "/api/v2/from-a-newer-app"), 404);
+        assert_eq!(of(None, get.clone(), "/api/auth/login"), 404);
+        assert_eq!(of(None, post, "/api/auth/login"), 400);
+        for path in ["/api/v2/debug/epg", "/uploads/a.png", "/contentmanager"] {
+            assert_eq!(of(None, get.clone(), path), 501, "{path}");
+        }
+        assert_eq!(of(None, get.clone(), "/contentmanager2"), 404);
+        for (why, status) in [
+            ("shape", 400),
+            ("not_ready", 503),
+            ("busy", 503),
+            ("tls", 502),
+            ("odd_value", 500),
+            ("a new one", 500),
+        ] {
+            assert_eq!(of(Some(why), get.clone(), "/api/v2/home"), status, "{why}");
         }
     }
 

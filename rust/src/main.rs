@@ -14,8 +14,8 @@ mod title_side;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
 use portalcast_accounts::{
-    account, accounts_write, auth, google, jellyfin, live_connection, mail, media_info,
-    sign_in_page, viewer_writes,
+    account, accounts_write, auth, first_sign_in, google, jellyfin, live_connection, mail,
+    media_info, sign_in_page, viewer_writes,
 };
 use portalcast_admin::{
     admin, admin_content, admin_libraries, admin_overview, admin_profiles, admin_security,
@@ -29,7 +29,8 @@ use portalcast_base::{
     local_time, log, password, schema, secret, settings, time, title_clean, web_app,
 };
 use portalcast_catalog::{
-    answer_version, catalog_groups, catalog_page, catalog_route, override_store, title_details,
+    answer_version, catalog_category, catalog_groups, catalog_page, catalog_route, override_store,
+    title_details,
 };
 use portalcast_discover::{discover_route, home_facts, online_lists};
 use portalcast_library::{jellyfin_sync, library_probe, library_scan};

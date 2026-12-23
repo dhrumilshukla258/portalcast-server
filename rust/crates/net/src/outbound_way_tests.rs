@@ -489,3 +489,18 @@ async fn an_opened_connection_leads_through() {
     // The account is for the proxy only.
     assert_eq!(heard[1], "GET / HTTP/1.1");
 }
+
+#[test]
+fn an_account_in_an_address_goes_out_as_a_header() {
+    let of = |address: &str| {
+        let header = account_header(&Url::parse(address).unwrap()).unwrap();
+        assert!(header.is_sensitive());
+        header.to_str().unwrap().to_string()
+    };
+    // As it is read, not as it is written: `ann:p@ss`.
+    assert_eq!(
+        of("http://ann:p%40ss@host.invalid/a.ts"),
+        "Basic YW5uOnBAc3M="
+    );
+    assert_eq!(of("http://ann@host.invalid/a.ts"), "Basic YW5uOg==");
+}
