@@ -177,8 +177,11 @@ async function tests() {
     if (mine.length === 0) continue;
     const isAll = mine.length === known.filter((t) => t.program === program).length;
     console.log(`\n$ ${path.basename(program.file)}: ${mine.length} tests`);
+    const names = new Set(mine.map((t) => t.name));
     const online = (line) => {
-      const m = /^test (.+?)(?: - should panic)? \.\.\. (ok|ignored|FAILED)\b(?:.*<([\d.]+)s>)?/.exec(line);
+      // Not only at the start of a line: a server under test may have written half a line just before.
+      const found = /test (\S+)(?: - should panic)? \.\.\. (ok|ignored|FAILED)\b(?:.*<([\d.]+)s>)?/.exec(line);
+      const m = found && names.has(found[1]) ? found : null;
       if (m) seen.set(`${program.file} ${m[1]}`, m[2]);
       if (m?.[3]) times.push([Number(m[3]), m[1]]);
       if (m?.[2] !== "ok") console.log(line);

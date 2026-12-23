@@ -1134,3 +1134,18 @@ memory, not asked for. Not compiled or run on kiln yet when this was written.
 2026-12-22: A deleted profile takes the marks of its due guides (`epg_due_<profile>_<channel>`) along, in both servers. They were left
 behind; they caused no questions. Found by the review of the guide choice. Tests: `admin_profiles_tests.rs`
 (a_deleted_profile_takes_its_due_guides_along), `test/profile-passwords.test.ts`.
+## The split server, measured (2026-12-22)
+
+The program went from about 116,000 lines to 11,793; fifteen crates beside it, the largest `titles` with 23,525 lines. The names of all
+1,175 tests of before are still there (compared from the sources), with 11 new ones of the guide choice. Measured on kiln, each with one
+changed number and what was built before still there: `accounts` 48.4 s and 326 MB written (job 2840; before the split 92.1 s and 456 MB,
+job 2679), `titles` 44.6 s and 428 MB (job 2842). The two programs of the main crate: 12 and 7 s after a move of code (job 2826), 34 and
+46 s before (job 2782). What is left of the time: the end-to-end tests that a change of a lower crate reaches (10.5 s for the slowest),
+the lints twice, linking.
+
+The full run once counted a test as not run that had passed (job 2844): the launcher's test passes on a child's last line without its
+end, and the result was written behind it in the same line. `rust-check.mjs` now finds a result anywhere in a line, but only of a test it chose.
+
+An end-to-end test failed after 0.001 s with a reset connection (job 2888, `the_first_set_up_is_answered_here`): to find a free port the
+tests listened on it for a moment, and a program that another test started just then kept that listening port until it ran, so the test
+took it for its own server. The port is now only asked for an answer. Read from the code and the time; it can't be repeated on purpose.

@@ -57,7 +57,8 @@ fn is_up(port: u16) -> bool {
         .is_ok_and(|from| !PORTS.contains(&from.port()))
 }
 
-/// A free port, another for each server of this run.
+/// A free port, another for each server of this run. It is asked, not taken for a moment to see: a program that
+/// another test starts in that moment has the listening port too until it runs, and `is_up` took it for the server.
 fn free_port() -> u16 {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     (0..10_000)
@@ -66,7 +67,10 @@ fn free_port() -> u16 {
             let place = (std::process::id() % 1000 * 64 + n) % u32::from(PORTS.end - PORTS.start);
             PORTS.start + u16::try_from(place).unwrap()
         })
-        .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
+        .find(|port| {
+            let place = std::net::SocketAddr::from(([127, 0, 0, 1], *port));
+            TcpStream::connect_timeout(&place, Duration::from_millis(50)).is_err()
+        })
         .expect("a free port")
 }
 
