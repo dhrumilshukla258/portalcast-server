@@ -19,6 +19,7 @@ import { ofOtherProfile } from "@/providers/profileIds";
 import { UserProgress } from "@/models/UserProgress";
 import { readGenres } from "@/infra/storage";
 import { inHeavyTurn } from "@/infra/heavyTurn";
+import { doubtedLists } from "@/services/listDoubts";
 import { logger } from "@/infra/logger";
 import { lookupMovie, lookupTV, lookupByTmdbId, fetchMetaByTmdbId, TmdbMeta, type TmdbLookup } from "@/content/tmdb";
 import { tmdbMetaViaImdb, matchImdb, imdbMatchingOn, imdbBuiltAt, creditsOf, peopleEvidence, portalPeopleHashes, imdbTitleYears, yearDecides, nameFits, type PortalPeople } from "@/content/imdbIndex";
@@ -952,9 +953,13 @@ export async function sweepStaleContent(): Promise<void> {
   const sliceSize = Math.min(SWEEP_CATEGORIES_PER_RUN, allIds.length);
   const slice = Array.from({ length: sliceSize }, (_, i) => allIds[(startIdx + i) % allIds.length]);
 
+  // Those in doubt are looked at again the next day, not after a whole round (services/listDoubts.ts), 20 at most.
+  const inDoubt = new Set((await doubtedLists()).map((key) => key.replace(/^(vod_streams|series_list)_/, "")));
+  const doubted = allIds.filter((id) => inDoubt.has(id) && !slice.includes(id)).slice(0, 20);
+
   let prunedCount = 0;
   const didRun = await catchupScan({
-    genreIds: slice,
+    genreIds: [...slice, ...doubted],
     throttleMs: THROTTLE_MS,
     onRemoved: async (contentId, categoryId) => {
       await hideTitle(contentId, categoryId);

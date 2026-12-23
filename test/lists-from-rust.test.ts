@@ -86,6 +86,35 @@ test("what is wanted is asked for", async () => {
   assert.deepEqual(asked, [["/lists/category", { series: true, id: "11" }]]);
 });
 
+test("a list older than a day is given as it is here, and the front door only looks for what is new", async () => {
+  const old = new Date(Date.now() - 3600_000), later = new Date(Date.now() + 3600_000);
+  const expires = async (expiresAt: Date) => { await XtreamCache.update({ expiresAt } as any, { where: { key: "vod_streams_10" } }); };
+  const settled = () => new Promise((r) => setImmediate(r));
+  await expires(old);
+  cache.clearXtreamMem();
+  const version = cache.xtreamCacheKeyVersion("vod_streams_10");
+  assert.deepEqual(await cache.getOrRefreshVodStreams("10"), FILMS);
+  assert.deepEqual(asked, [["/lists/refresh", { series: false, id: "10" }]]);
+  assert.equal(cache.xtreamCacheKeyVersion("vod_streams_10"), version, "what was built from it stays");
+  // Nothing was new, and it was looked for: its new time is read from the table.
+  await settled();
+  await expires(later);
+  asked = [];
+  assert.deepEqual(await cache.getOrRefreshVodStreams("10"), FILMS);
+  assert.deepEqual(asked, []);
+  // The provider is away, or nobody answers: the copy here stays, and the table is not read for every open.
+  await expires(old);
+  cache.clearXtreamMem();
+  for (const without of [() => ({ ok: false }), () => { throw new Error("no front door"); }]) {
+    answer = without;
+    assert.deepEqual(await cache.getOrRefreshVodStreams("10"), FILMS);
+    await settled();
+    await XtreamCache.update({ value: "[]" } as any, { where: { key: "vod_streams_10" } });
+    assert.deepEqual(await cache.getOrRefreshVodStreams("10"), FILMS, "from the copy");
+    await settled();
+  }
+});
+
 test("a question without a result fails as the provider's own", async () => {
   answer = () => ({ down: true });
   await assert.rejects(cache.fetchSeriesInfo(7), (e: any) => e.providerDown === true);

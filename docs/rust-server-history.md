@@ -1298,3 +1298,33 @@ the server's headers, which that 500 has not. Three points more:
   as it was: an open stream of a server without the front door or with `RUST_LEAVE=tokens` runs to its end.
 Tests: `node_news.rs`, `open_streams.rs` by way of `stream_tokens.rs`, `ended_links_are_not_given_again`, `streams_end_with_the_account_or_its_password`,
 `what_is_open_ends_with_the_account`, `test/setting-secrets.test.ts`, `test/admin-from-rust.test.ts`. Type-checked and formatted only; not compiled or run when this was written.
+## The hand-over of the lists, gone through once more (2026-12-23)
+
+2026-12-23: Every write and delete of `PORTALCAST_LISTS=rust` was read beside Node's, and measured on a database copy of 2026-12-04 (61 categories,
+135,642 titles, 31,744 series, 2,072 channels with a guide). No sequence was found in which Rust takes out what Node would keep. Changed:
+- A list older than a day that Node had was asked for again and came over the control socket whole (the largest has 24.8 million characters), for
+  every page a viewer opened while the provider was away. Node serves its own now, and the front door only looks for what is new (`/lists/refresh`).
+- Which series have no episodes stored was looked up with a database connection for each: 5,000 took 11.6 s that way and 0.12 s on one
+  connection (Node's SQLite on a Windows PC; not measured in Rust). Now one for each category; just before a series is read it is looked up again.
+- More than 200 titles of a list are doubted however long it is: a tenth of the largest is 3,266 titles, which a short answer that looks whole took at once.
+
+Left as it is: the two programs' lines of heavy work do not know each other, so one of each can run at once. A category whose stored list has a title
+twice (6 lists here) is read to its end at its turn, until the title that was missed is found; Node takes it for complete.
+
+The rehearsal (`rust/tests/both/lists.test.mjs`) had Admin's pages in Rust only. New: the three days and both changes of a profile with them in Node; half
+an answer, a wrong one or none, with lists that ran out; a portal's 429 and one question at a time; a title that goes, by the comparison or by an open,
+and comes back with its row, progress and My List; and Node taking the lists back when all have run out, with one page asked per category.
+
+Tests: `a list older than a day is given as it is here` (test/lists-from-rust.test.ts), `nodes_questions`, `a_series_opened_meanwhile_is_not_read_again` (it
+guards the new look-up; the time itself has no test), `much_of_a_list_goes_only_when_it_is_said_twice`. Type-checked (Node) and formatted (Rust) only; not
+compiled or run when this was written.
+
+2026-12-23, after the review: a doubt about a list now names the titles that were missing, and only those missing both times go; until now two short
+answers of similar length confirmed each other whatever was in them. More than half of a list's films or series never go at the first look, however short
+the list (19 of 20 went at once). Node has the same rule and record now (`src/services/listDoubts.ts`), so the lists can be handed back at any time;
+its sweep, too, looks at doubted lists again the next day. The record takes 13 KB for 3,266 titles whose numbers lie 300 apart; at most 10,000 films and as
+many series are noted for a list. Node drops its copy of an old list only once the front door has looked for what is new: while the provider is away the
+copy stays (a list too long to be held in memory is read from the table each time, as before). `list-warm.json` recorded again: two cases lose most of a
+short list, now at the second look. Tests: `test/list-doubts.test.ts`, `only_what_was_missing_both_times_goes`, `most_of_a_small_list_is_doubted_too`,
+`a_look_in_between_only_takes_out_of_the_doubt`, `a_doubt_is_small`; in the rehearsal Node takes over a doubt of Rust's. Type-checked and formatted; the
+generator ran Node's half, the rest was not compiled or run when this was written.

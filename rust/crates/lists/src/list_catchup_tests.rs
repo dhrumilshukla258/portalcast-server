@@ -163,6 +163,11 @@ async fn much_of_a_list_goes_only_when_it_is_said_twice() {
     assert_eq!(left(&a_long_list(100), 0, 79).await, 100);
     assert_eq!(left(&a_long_list(300), 0, 270).await, 270);
     assert_eq!(left(&a_long_list(300), 0, 269).await, 300);
+    // Many do not, however long the list.
+    assert_eq!(left(&a_long_list(4000), 0, 3800).await, 3800);
+    let world = a_long_list(4000);
+    assert_eq!(left(&world, 0, 3799).await, 4000);
+    assert_eq!(left(&world, 24, 3799).await, 3799);
 }
 
 /// Two outages with something else between them, or far apart, or not alike, are no confirmation.
@@ -188,9 +193,84 @@ async fn two_outages_do_not_add_up() {
     }
     // Too long ago.
     assert_eq!(left(&world, 73, 10).await, 200);
-    // Another length.
-    assert_eq!(left(&world, 24, 60).await, 200);
-    assert_eq!(left(&world, 24, 62).await, 62);
+    // Shorter then than now: those that are missing now were missing then.
+    assert_eq!(left(&world, 24, 60).await, 60);
+    assert!(!is_in_doubt(&world));
+}
+
+/// Two short answers of the same length with other titles: only what both miss goes, the rest a day later.
+#[tokio::test]
+async fn only_what_was_missing_both_times_goes() {
+    let world = a_long_list(200);
+    let say = |hours: u64, ids: std::ops::RangeInclusive<i64>| {
+        world.now.fetch_add(hours * HOUR, Ordering::SeqCst);
+        answer(&world, vec![("movies 10", vec![ids.map(film).collect()])]);
+        compare(&world)
+    };
+    let left = || world.ids(Kind::Films, "10").unwrap();
+    assert!(say(0, 1..=100).await.1.is_empty());
+    assert!(
+        say(24, 101..=200).await.1.is_empty(),
+        "none was missing twice"
+    );
+    assert_eq!(left().len(), 200);
+    // Of 1 to 100, which were missing a day ago, 1 to 60 still are; 161 to 200 are for the first time.
+    assert_eq!(say(24, 61..=160).await.1.len(), 60);
+    assert_eq!(left(), (61..=200).collect::<Vec<i64>>());
+    assert!(is_in_doubt(&world));
+    assert_eq!(say(24, 61..=160).await.1.len(), 40);
+    assert_eq!(left(), (61..=160).collect::<Vec<i64>>());
+    assert!(!is_in_doubt(&world));
+}
+
+/// One that is back at a look in between has to be missing twice anew.
+#[tokio::test]
+async fn a_look_in_between_only_takes_out_of_the_doubt() {
+    let world = a_long_list(200);
+    assert_eq!(left(&world, 0, 10).await, 200);
+    assert_eq!(left(&world, 1, 90).await, 200);
+    assert_eq!(left(&world, 23, 10).await, 90);
+    assert!(is_in_doubt(&world));
+    assert_eq!(left(&world, 24, 10).await, 10);
+}
+
+/// However short the list: more than half of its films or of its series never go at the first look.
+#[tokio::test]
+async fn most_of_a_small_list_is_doubted_too() {
+    let world = a_long_list(20);
+    assert_eq!(left(&world, 0, 1).await, 20);
+    assert_eq!(left(&world, 24, 1).await, 1);
+    assert_eq!(left(&a_long_list(20), 0, 10).await, 10);
+    assert_eq!(left(&a_long_list(20), 0, 9).await, 20);
+
+    // All the films of a category whose many series are there.
+    let world = World::new();
+    world.genre(Kind::Films, "10");
+    world.list(Kind::Films, "10", [1, 2]);
+    world.list(Kind::Shows, "10", 11..=40);
+    let series = || vec![("movies 10", vec![(11..=40).map(show).collect()])];
+    answer(&world, series());
+    compare(&world).await;
+    assert_eq!(world.ids(Kind::Films, "10"), Some(vec![1, 2]));
+    world.now.fetch_add(24 * HOUR, Ordering::SeqCst);
+    answer(&world, series());
+    compare(&world).await;
+    assert_eq!(world.ids(Kind::Films, "10"), Some(vec![]));
+}
+
+/// The record as src/services/listDoubts.ts reads it, and what it takes: a tenth of the largest list that was seen.
+#[test]
+fn a_doubt_is_small() {
+    let base = 3_i64 << 48;
+    assert_eq!(steps(&[base + 9, base + 2]), [base + 2, 7]);
+    let doubt = json!({ "at": 5, "films": steps(&[504, 501]), "shows": [] });
+    assert_eq!(
+        noted(&doubt),
+        (5, [HashSet::from([501, 504]), HashSet::new()])
+    );
+    let ids: Vec<i64> = (1..=3266).map(|n| n * 300).collect();
+    assert!(json!(steps(&ids)).to_string().len() < 14_000);
+    assert_eq!(steps(&(1..=20_000).collect::<Vec<i64>>()).len(), NOTED);
 }
 
 /// The doubt ends when the titles have left, not when that begins.

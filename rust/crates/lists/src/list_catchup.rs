@@ -11,9 +11,11 @@
 //!   removes that one. Here different titles count. (It follows that nothing can be gone while the provider
 //!   has more than the list: as many new ones as the difference come first. So that way only adds.)
 //! - A total that is no number, or below one, compares nothing (Node: removes what page 1 does not show).
-//! - A list that would lose more than a tenth of its titles, and more than 20, loses them only when a second scan
-//!   says so again, 20 hours to 3 days later, with about as many titles: a provider that is being repaired gives
-//!   short lists that look whole. The day's sweep looks at such a list again, beside its own few; any scan
+//! - **Much of a list goes only when it was missing twice** (Node has the same rule and record, listDoubts.ts): more
+//!   than half of the films or of the series, more than 20 titles and a tenth, or more than 200. Those go that a
+//!   second scan misses again, 20 hours to 3 days later, and only those; what is newly missing then waits for
+//!   its own second time. A provider that is being repaired gives short lists that look whole. A total of 0 proves
+//!   nothing, however often it is said. The day's sweep looks at such a list again, beside its own few; any scan
 //!   in between that says otherwise, or proves nothing, ends the doubt.
 //! - A title that a list holds twice counts once: else it hides one that was missed.
 //! - A title whose removal failed elsewhere stays in the list until the next turn.
@@ -45,11 +47,16 @@ use std::future::Future;
 const PER_TURN: usize = 5;
 const TURN_GAP_MS: u64 = 350;
 const CURSOR: &str = "content_sweep_cursor";
-/// Lists that shrank too much to believe it at once: `{"vod_streams_12": {"at": milliseconds, "titles": 14}}`,
-/// when that was first seen and how many titles there were then.
+/// Lists that shrank too much to believe it at once: `{"vod_streams_12": {"at": milliseconds, "films": [501, 3],
+/// "shows": []}}`, when that was first seen and which titles were missing (501 and 504: each id is written as what it
+/// is more than the one before, 3 to 4 bytes each). src/services/listDoubts.ts reads and writes the same.
 const DOUBTS: &str = "content_sweep_doubts";
 /// So many may go at once.
 const FEW: usize = 20;
+/// More are doubted, however small a part of the list they are.
+const MANY: usize = 200;
+/// So many films and as many series are noted for a list; the rest waits for the next time.
+const NOTED: usize = 10_000;
 const HOUR_MS: u64 = 60 * 60 * 1000;
 const DOUBTED_FOR_MS: u64 = 20 * HOUR_MS;
 const DOUBT_ENDS_MS: u64 = 72 * HOUR_MS;
@@ -318,7 +325,7 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
         // Before anything is hidden: until the list is written the title is in it, and would be taken for new.
         let _turn = heavy_turn::take_with("lists", self.patience).await;
         let removed = self
-            .tell(missing, (different, walk.seen.len()), gone)
+            .tell(missing, (lists.films.len(), lists.shows.len()), gone)
             .await?;
         let end = if removed.is_whole && !removed.is_partial {
             End::Compared
@@ -329,12 +336,12 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
         Ok(end)
     }
 
-    /// Those of `missing` that may leave their lists: it is believed, and `gone` has taken it in. `local`, `came`:
-    /// how many titles the lists have, and the provider.
+    /// Those of `missing` that may leave their lists: it is believed, and `gone` has taken it in. `films`, `shows`:
+    /// how many titles the lists have.
     async fn tell<G: Gone>(
         &self,
         missing: Removed,
-        (local, came): (usize, usize),
+        (films, shows): (usize, usize),
         gone: &G,
     ) -> Result<Removed, Missed> {
         let mut removed = Removed {
@@ -342,26 +349,36 @@ impl<S: ListSource, P: Pace> Category<'_, S, P> {
             ..Removed::default()
         };
         let count = missing.films.len() + missing.shows.len();
-        let is_much = count > FEW && count * 10 > local;
+        let is_much = is_much((missing.films.len(), films), (missing.shows.len(), shows));
+        let missing = [missing.films, missing.shows];
         let key = self.kind.key(&self.genre.id);
         let now = self.x.pace.now_ms();
         let of = [self.genre.clone()];
-        let is_sure = on_db(self.x.db, move |c| {
+        let believed = on_db(self.x.db, move |c| {
             // Written again since: these pages may be of two portals.
             if !is_as_it_was(c, &of)? {
                 return Err(Missed::Edited);
             }
-            Ok(!is_much || is_said_twice(c, &key, came, now)?)
+            if !is_much {
+                return Ok(missing);
+            }
+            Ok(missing_twice(c, &key, missing, now)?)
         });
-        if !is_sure.await? {
+        let [gone_films, gone_shows] = believed.await?;
+        let sure = gone_films.len() + gone_shows.len();
+        if sure < count {
             crate::log(json!({
-                "event": "lists_doubted", "category": self.genre.id, "missing": count, "of": local,
+                "event": "lists_doubted", "category": self.genre.id, "missing": count - sure,
+                "of": films + shows,
             }));
-            return Ok(Removed::default());
+            if sure == 0 {
+                return Ok(Removed::default());
+            }
+            removed.is_partial = true;
         }
         for (name, ids, left) in [
-            ("movie", missing.films, &mut removed.films),
-            ("series", missing.shows, &mut removed.shows),
+            ("movie", gone_films, &mut removed.films),
+            ("series", gone_shows, &mut removed.shows),
         ] {
             for id in ids {
                 if self.x.source.slot() != self.slot {
@@ -472,7 +489,7 @@ struct Removed {
     shows: Vec<i64>,
     /// The lists are what the provider has now, and are written even when nothing is new.
     is_whole: bool,
-    /// Some could not be taken out.
+    /// Some could not be taken out, or were missing for the first time.
     is_partial: bool,
 }
 
@@ -519,22 +536,76 @@ fn doubts(c: &Connection, now: u64) -> rusqlite::Result<Map<String, Value>> {
     Ok(doubts)
 }
 
-/// Whether a scan long enough ago already gave this list so short: `came` titles, about as many as now. If none
-/// did, this is the first. The doubt stays until the titles have left (`forget_doubt`).
-fn is_said_twice(c: &Connection, key: &str, came: usize, now: u64) -> rusqlite::Result<bool> {
-    let mut doubts = doubts(c, now)?;
-    if let Some(doubt) = doubts.get(key) {
-        let before = doubt["titles"].as_u64().unwrap_or(0);
-        let is_alike = before.abs_diff(came as u64) * 10 <= before;
-        if is_alike {
-            let at = doubt["at"].as_u64().unwrap_or(now);
-            return Ok(now - at >= DOUBTED_FOR_MS);
+/// Whether so many of the films and of the series are missing that one answer is not enough: `(missing, listed)`.
+fn is_much(films: (usize, usize), shows: (usize, usize)) -> bool {
+    let (count, local) = (films.0 + shows.0, films.1 + shows.1);
+    let is_most = |(missing, listed): (usize, usize)| missing * 2 > listed;
+    count > MANY || (count > FEW && count * 10 > local) || is_most(films) || is_most(shows)
+}
+
+/// Those of the films and series `missing` now that a scan long enough ago missed too; none, if there was no such
+/// scan. The doubt stays until the titles have left (`forget_doubt`); with others missing for the first time, it
+/// begins anew, for all.
+fn missing_twice(
+    c: &Connection,
+    key: &str,
+    missing: [Vec<i64>; 2],
+    now: u64,
+) -> rusqlite::Result<[Vec<i64>; 2]> {
+    let mut all = doubts(c, now)?;
+    let before = all.get(key).map(noted);
+    let mut keep = |at: u64, [films, shows]: &[Vec<i64>; 2]| {
+        let doubt = json!({ "at": at, "films": steps(films), "shows": steps(shows) });
+        all.insert(key.to_string(), doubt);
+        set_config(c, DOUBTS, &Value::Object(all.clone()), now)
+    };
+    let count = |[films, shows]: &[Vec<i64>; 2]| films.len() + shows.len();
+    if let Some((at, before)) = before {
+        let mut again = missing.clone();
+        for (ids, before) in again.iter_mut().zip(&before) {
+            ids.retain(|id| before.contains(id));
+        }
+        if count(&again) > 0 {
+            if now - at < DOUBTED_FOR_MS {
+                keep(at, &again)?;
+                return Ok(Default::default());
+            }
+            if count(&again) < count(&missing) {
+                keep(now, &missing)?;
+            }
+            return Ok(again);
         }
     }
-    doubts.insert(key.to_string(), json!({ "at": now, "titles": came }));
-    set_config(c, DOUBTS, &Value::Object(doubts), now)?;
+    keep(now, &missing)?;
     log_doubt("began", key, "much of the list is missing");
-    Ok(false)
+    Ok(Default::default())
+}
+
+/// A doubt: since when, and the films and the series it is about.
+fn noted(doubt: &Value) -> (u64, [HashSet<i64>; 2]) {
+    let ids = |name: &str| {
+        let mut last = 0_i64;
+        let steps = doubt[name].as_array().into_iter().flatten();
+        let ids = steps.filter_map(Value::as_i64).map(|step| {
+            last = last.saturating_add(step);
+            last
+        });
+        ids.collect()
+    };
+    let at = doubt["at"].as_u64().unwrap_or(0);
+    (at, [ids("films"), ids("shows")])
+}
+
+/// The ids in their order, each as what it is more than the one before.
+fn steps(ids: &[i64]) -> Vec<i64> {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.truncate(NOTED);
+    let mut last = 0;
+    for id in &mut ids {
+        (last, *id) = (*id, *id - last);
+    }
+    ids
 }
 
 fn log_doubt(what: &str, key: &str, why: &str) {

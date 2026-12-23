@@ -48,7 +48,7 @@ export function refuseListWrite(what: string): void {
 }
 
 /** Asks the front door (rust/crates/lists/src/list_side.rs `Lists::answer`), and gives its `ok`. */
-export async function askLists(what: "category" | "series-info" | "hide" | "run" | "forget" | "clear", message: Record<string, unknown>): Promise<any> {
+export async function askLists(what: "category" | "refresh" | "series-info" | "hide" | "run" | "forget" | "clear", message: Record<string, unknown>): Promise<any> {
   const answer = await call("POST", `/lists/${what}`, message, ASK_MS);
   if (!answer || !("ok" in answer)) throw failure(answer ?? {}, `/lists/${what}`);
   return answer.ok;

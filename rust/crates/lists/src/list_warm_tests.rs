@@ -1006,6 +1006,27 @@ async fn an_answer_with_nothing_is_not_a_series_without_episodes() {
     assert_eq!(episodes.as_array().unwrap().len(), 3);
 }
 
+/// Which series have no episodes is looked up before the first of them is read, which can take hours.
+#[tokio::test]
+async fn a_series_opened_meanwhile_is_not_read_again() {
+    let world = std::sync::Arc::new(World::new());
+    world.genre(Kind::Shows, "10");
+    world.list(Kind::Shows, "10", [7, 8, 9]);
+    let whole =
+        json!({ "info": {}, "episodes": { "1": [{ "id": "81" }] }, "seasons": [{ "id": 1 }] });
+    world.store("series_info_9", &whole);
+    let (other, shelves) = (std::sync::Arc::downgrade(&world), a_series());
+    world.answer(move |nth, op, args| {
+        if nth == 0 {
+            other.upgrade().unwrap().store("series_info_8", &whole);
+        }
+        page_of(&shelves, op, args)
+    });
+    assert_eq!(warm_info(&world.ctx()).await, 1);
+    let asked = locked(&world.asked);
+    assert!(asked.iter().all(|(_, _, args)| args["movieId"] == 7));
+}
+
 // ---- values ----
 
 #[test]
