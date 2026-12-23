@@ -276,7 +276,7 @@ fn sign_up(db: &Mutex<Connection>, ctx: &Context, config: &Config, body: &Value)
     let (Some(email), Some(name)) = (text(body, "email"), text(body, "name")) else {
         return Some(broken("signup", "an email or name that is not text").into());
     };
-    let (email, name) = (normalized_email(email)?, js_trim(name));
+    let (email, name) = (normalized_email(email), js_trim(name));
     let password = body.get("password").unwrap_or(&Value::Null);
     if email.is_empty() || name.is_empty() || !truthy(password) {
         return Some(refused("Missing email, name, or password").into());
@@ -309,7 +309,7 @@ fn forgotten(db: &Mutex<Connection>, ctx: &Context, config: &Config, body: &Valu
     let Some(email) = text(body, "email") else {
         return Some(broken("forgot-password", "an email that is not text").into());
     };
-    let email = normalized_email(email)?;
+    let email = normalized_email(email);
     if email.is_empty() {
         return Some(refused("Missing email").into());
     }
@@ -454,9 +454,10 @@ fn looks_like_email(email: &str) -> bool {
     let Some((local, domain)) = email.split_once('@') else {
         return false;
     };
-    let has_inner_dot = domain
-        .get(1..domain.len().saturating_sub(1))
-        .is_some_and(|inner| inner.contains('.'));
+    // Not at its beginning or end.
+    let mut inner = domain.chars();
+    let _ = (inner.next(), inner.next_back());
+    let has_inner_dot = inner.as_str().contains('.');
     !local.is_empty()
         && has_inner_dot
         && !domain.contains('@')
@@ -483,7 +484,7 @@ fn set_up(db: &Mutex<Connection>, ctx: &Context, config: &Config, body: &Value) 
             .filter(|v| truthy(v))
             .map_or(String::new(), js_string)
     };
-    let email = normalized_email(&given("email"))?;
+    let email = normalized_email(&given("email"));
     let name = first_units(js_trim(&given("name")), 80);
     let name = if name.is_empty() {
         "Administrator"

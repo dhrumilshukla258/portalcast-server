@@ -4209,10 +4209,17 @@ async fn answer_here(
     };
     // Google's keys (fetched over HTTPS when stale); without them Node answers.
     let google_keys = if path == "/api/auth/google" {
-        match state.google.get().await {
+        let keys = if crate::alone::is_on() {
+            let token = body.get("idToken").and_then(serde_json::Value::as_str);
+            state.google.for_token(token.unwrap_or("")).await
+        } else {
+            state.google.get().await
+        };
+        match keys {
             Some(keys) => Some(keys),
             None if crate::alone::is_on() => {
-                let message = "Google cannot be reached right now";
+                // No event: it may be a good token, and events count toward a ban.
+                let message = "The sign-in with Google cannot be checked right now. Please try again in a few minutes.";
                 let status = StatusCode::SERVICE_UNAVAILABLE;
                 return Some(sent_away(parts, state, peer, status, message));
             }

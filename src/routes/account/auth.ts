@@ -72,6 +72,10 @@ export const authRoutes: ServerRoute[] = [
         if (!googlePayload || !googlePayload.email) {
           return h.response({ error: "Failed to parse Google user payload" }).code(400);
         }
+        // The address says whose account it is: only one that Google has confirmed counts.
+        if (googlePayload.email_verified !== true) {
+          return h.response({ error: "Google has not confirmed this account's email address yet. Confirm it with Google, then sign in again." }).code(403);
+        }
 
         const email = googlePayload.email.toLowerCase();
         const name = googlePayload.name || googlePayload.email.split("@")[0];

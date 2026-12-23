@@ -4,7 +4,9 @@
 
 use crate::accounts_write::PREFERENCES;
 use crate::api::error;
-use crate::auth::{Context, JellyfinConfig, LoginConfig, Outcome, reply, truthy};
+use crate::auth::{
+    Context, JellyfinConfig, LoginConfig, Outcome, UNCONFIRMED_EMAIL, reply, truthy,
+};
 use crate::google::Verdict;
 use crate::jellyfin::SignIn;
 use crate::mail::{Letter, approval_requests};
@@ -78,7 +80,8 @@ pub fn google(
 ) -> Option<Waiting> {
     let claims = match verify(body.get("idToken")?.as_str()?) {
         Verdict::Valid(claims) => claims,
-        // A token this cannot read is none of Google's.
+        // A token this cannot read is none of Google's. One signed with a key that is not known does not come
+        // here (`GoogleKeys::for_token`): it may be good.
         Verdict::Invalid | Verdict::Unsure => {
             return Some(Waiting {
                 outcome: Outcome {
@@ -96,6 +99,13 @@ pub fn google(
             .and_then(Value::as_str)
     };
     let raw = text("email")?;
+    // As `auth::google`: anybody can name an address that is not confirmed.
+    if claims.get("email_verified") != Some(&Value::Bool(true)) {
+        return Some(Waiting {
+            outcome: reply(StatusCode::FORBIDDEN, error(UNCONFIRMED_EMAIL)),
+            letters: Vec::new(),
+        });
+    }
     let email = raw.to_lowercase();
     let mut admins = config.admin_emails.iter().chain([&config.admin_email]);
     if admins.any(|admin| admin.to_lowercase() == email) {
@@ -195,7 +205,13 @@ mod tests {
         let body = json!({ "idToken": "one" });
         let claims =
             |claims: Value| move |_: &str| Verdict::Valid(claims.as_object().unwrap().clone());
-        let anna = json!({ "email": "Anna@Example.org", "picture": "https://pictures.example/a" });
+        let mut anna =
+            json!({ "email": "Anna@Example.org", "picture": "https://pictures.example/a" });
+        let said = google(&db, &ctx, &config(), &body, &claims(anna.clone())).unwrap();
+        assert_eq!(said.outcome.status, StatusCode::FORBIDDEN);
+        assert!(said.outcome.json.contains("not confirmed") && said.letters.is_empty());
+        assert!(users(&db).is_empty());
+        anna["email_verified"] = true.into();
         let said = google(&db, &ctx, &config(), &body, &claims(anna.clone())).unwrap();
         assert_eq!(said.outcome.status, StatusCode::FORBIDDEN);
         assert!(said.outcome.json.contains("has been submitted"));
@@ -211,7 +227,7 @@ mod tests {
         // `auth::google` knows the account from now on; nothing is made or sent twice.
         assert!(google(&db, &ctx, &config(), &body, &claims(anna)).is_none());
         // An admin is not made to wait, and a token that is none makes no account.
-        let boss = json!({ "email": "second@example.org" });
+        let boss = json!({ "email": "second@example.org", "email_verified": true });
         assert!(google(&db, &ctx, &config(), &body, &claims(boss)).is_none());
         let bad = google(&db, &ctx, &config(), &body, &|_| Verdict::Unsure).unwrap();
         assert_eq!(bad.outcome.status, StatusCode::UNAUTHORIZED);

@@ -1447,6 +1447,10 @@ an area here leaves to Node: without Node each was a 501. Written, all of it wit
 - **The rest has an answer that fits:** 404 for a path nobody has (the apps know an older server by it), 400 for a form this does not read, 503 while a copy is being
   made, 502 when the source gave nothing usable. A body without a length is read like any other.
 
+- **After the review:** without Node a Google token signed with a key that is not in our copy has the keys fetched once anew, every 5 minutes at most; still unknown, it gets a 503
+  and no event, for events count toward a ban. In both ways of running, an address with letters outside ASCII is compared as Node does (`toLowerCase`), so such an account is
+  found; with Google a letter that only becomes a plain one that way (the Kelvin sign) is refused. The first sign-in, too, needs an address Google has confirmed.
+
 Not as Node: a new title order in the admin's own category is not applied (nor was it by Node); a category that is empty at the provider is an empty page.
 
 Tests: in `rust/tests/front/alone.rs` the new install asks for all of these, and `a_folder_of_a_server_with_node_goes_on_without_it` starts on recorded databases of 1.0.0 and 1.6.1;
@@ -1454,3 +1458,5 @@ Tests: in `rust/tests/front/alone.rs` the new install asks for all of these, and
 `alone_a_choice_of_leagues_is_cleaned_here`, `who_comes_with_google_first_waits_for_an_admin`, `who_comes_with_jellyfin_first_waits_for_an_admin`,
 `a_name_without_a_place_goes_by_the_rest_of_it`, `an_account_in_an_address_goes_out_as_a_header`, `a_portals_command_is_sent_to_the_live_route`, `what_nobody_answers_says_why`.
 Formatted only; not compiled or run when this was written, and nothing of it was measured.
+2026-12-23: A sign-in with Google counts only with an email address that Google has confirmed (`email_verified`), in both servers. Three cases more in
+`auth-google.json`.
