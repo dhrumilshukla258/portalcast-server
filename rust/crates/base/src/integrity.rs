@@ -1,5 +1,6 @@
 //! The nightly data check (src/services/integrity.ts): counts what should never exist, on its own
-//! read-only connection, and keeps the report Admin › Overview shows.
+//! read-only connection, and keeps the report Admin › Overview shows. First of all whether the file itself is sound
+//! (SQLite's quick_check): in a damaged one nothing is counted or repaired, and the owner is told (owner_notices.rs).
 //!
 //! **The repairs stay Node's**: it owns those tables (content/tags.ts removeOrphanTags, content/people.ts
 //! mergeNameOnlyPeople). When the counts say something is repairable, `repair` asks Node
@@ -136,6 +137,7 @@ pub fn run(
     now: u64,
     repair: &dyn Fn(Repair) -> Result<Repaired, String>,
 ) -> Result<(String, Report), String> {
+    crate::backup::is_sound(database)?;
     let before = read_counts(database).map_err(|e| e.to_string())?;
     let mut repaired = Repaired::default();
     if before.orphan_tags > 0 || before.name_only_duplicates > 0 {
@@ -246,6 +248,34 @@ mod tests {
             drop(conn);
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn nothing_is_repaired_in_a_damaged_database() {
+        let dir =
+            crate::db::test_folder().join(format!("pc-integrity-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("database.db");
+        let conn = crate::db::for_tests(&file);
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
+            .unwrap();
+        // Something to repair, and a table nobody counts, over many pages.
+        conn.execute_batch(
+            "PRAGMA foreign_keys=OFF; INSERT INTO content_genres (contentId, value) VALUES ('gone', 'Drama');
+             CREATE TABLE much (x);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+             INSERT INTO much SELECT hex(randomblob(2000)) FROM n;",
+        )
+        .unwrap();
+        drop(conn);
+        let mut bytes = std::fs::read(&file).unwrap();
+        let end = bytes.len();
+        bytes[end - 40_000..end - 20_000].fill(0x5a);
+        std::fs::write(&file, bytes).unwrap();
+        let said = run(&file, 0, &|_| Err("asked to repair".into())).unwrap_err();
+        assert!(said.starts_with(crate::backup::DAMAGED), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

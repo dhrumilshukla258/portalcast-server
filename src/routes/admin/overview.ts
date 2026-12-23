@@ -22,6 +22,7 @@ import { setting } from "@/config/settings";
 import { heldCatalog } from "@/content/catalog/store";
 import { shadowStatus } from "@/content/catalog/shadow";
 import { memoryNow } from "@/infra/memory";
+import { ownerNotices } from "@/services/ownerNotices";
 
 // Admin > Overview: everything the front page shows, in one small answer. The counts that
 // need the database are cached for 15 s (several open admin tabs polling cost one set of
@@ -97,7 +98,7 @@ export const overviewRoutes: ServerRoute[] = [
         const runningJobs = jobs.filter((j) => j.running).map((j) => j.label);
         const metrics = requestMetrics.snapshot();
         const health = iptvHealth();
-        const pace = await providerPace();
+        const [pace, notices] = await Promise.all([providerPace(), ownerNotices()]);
         const mem = memoryNow();
         const snap = setting<boolean>("catalogSnapshot") ? heldCatalog() : null;
         const shadow = shadowStatus();
@@ -115,6 +116,8 @@ export const overviewRoutes: ServerRoute[] = [
           },
           // Only what needs the admin; the page shows nothing here when all is well.
           needs: {
+            // What only the owner can do; the front door collects it (services/ownerNotices.ts).
+            notices,
             pendingUsers: c.pendingUsers,
             brokenStreams: c.brokenStreams,
             securityAlerts: c.securityAlerts,

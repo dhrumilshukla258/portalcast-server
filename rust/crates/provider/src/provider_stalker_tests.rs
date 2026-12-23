@@ -1375,6 +1375,32 @@ async fn only_an_admin_lifts_the_brake() {
     assert_eq!(world.portal.heard().len(), 2);
 }
 
+/// The day the subscription ends comes with the session's renewal, and nothing is asked for it.
+#[tokio::test]
+async fn a_portal_says_when_the_subscription_ends() {
+    let says: Says = Box::new(|heard| {
+        let body = if heard.1.contains("action=handshake") {
+            r#"{"js":{"token":"new"}}"#
+        } else {
+            r#"{"js":{"id":7,"expire_billing_date":"2027-03-01 00:00:00"}}"#
+        };
+        said(10, 200, body)
+    });
+    let world = world(START, None, Knobs::default(), says);
+    world.stalker.switch(usual_profile());
+    assert_eq!(world.stalker.standing(), Standing::default());
+    let session = world.stalker.session().unwrap();
+    let token = tokio::spawn(async move { session.token(false).await });
+    world.clock.pass(1000).await;
+    assert!(token.await.unwrap().is_ok());
+    let want = Standing {
+        ends: Some(Some(End::Day(20_878))),
+        refused: None,
+    };
+    assert_eq!(world.stalker.standing(), want);
+    assert_eq!(world.portal.heard().len(), 2);
+}
+
 /// What can't be noted does not begin: no handshake goes out.
 #[tokio::test]
 async fn no_sign_in_without_its_note() {

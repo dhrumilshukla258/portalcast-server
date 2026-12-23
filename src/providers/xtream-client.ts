@@ -20,6 +20,7 @@ import { CircuitBreaker } from "@/streaming/circuitBreaker";
 import { requestMetrics, PortalRequestCategory } from "@/services/RequestMetrics";
 import { pacedRequest } from "@/services/portalPace";
 import { assertAskedHere } from "@/providers/askedHere";
+import { noteProvider } from "@/services/ownerNotices";
 
 // Xtream's action names are explicit about what they're for, unlike the Stalker
 // portal's shared type:"vod" — so this classification is exact, not best-effort.
@@ -198,6 +199,9 @@ export class XtreamClient implements IProvider {
       }))
       .then((response) => {
         this.breaker.recordSuccess();
+        // The account's own page says when it ends.
+        const account = params.action ? null : response.data?.user_info;
+        if (account && typeof account === "object") noteProvider({ ends: account.exp_date ?? null, status: account.status });
         if (useCache) {
           const isPage = LISTS.has(params.action) && !Array.isArray(response.data);
           this.cache.set(cacheKey, response.data, isPage ? PAGE_TTL_S : LIST_TTL_S);

@@ -7,6 +7,7 @@ mod alone;
 mod control;
 mod front;
 mod launch;
+mod notices;
 mod small_routes;
 mod start_up;
 mod title_side;

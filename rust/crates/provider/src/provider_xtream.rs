@@ -42,6 +42,7 @@ use crate::provider_stalker::{
     Answered, Given, Got, LinkAsk, Params, Told, answer_of, door_answer, js_number, own_id, shared,
     under_way,
 };
+use crate::provider_standing::{End, Standing, day_in, is_barred};
 use crate::provider_values::{
     Js, Object, THROWN, as_number, is_array, is_true, maybe, of, or, pairs, parse_int, slice,
     template, text_of, trimmed, year_of,
@@ -150,6 +151,9 @@ struct State {
     /// The last question the provider refused, until it answers one.
     refused_question: Option<String>,
     last_asked_at: u64,
+    /// When the subscription ends (`Standing::ends`), and whether the account page calls it banned or disabled.
+    ends: Option<Option<End>>,
+    is_barred: bool,
 }
 
 /// What outlives a profile.
@@ -257,6 +261,18 @@ impl Xtream {
         let account = self.account()?;
         let now = account.now();
         account.state().brake.left(now)
+    }
+
+    /// What it said of the account, without asking: only its account page says it (`expiry`).
+    pub fn standing(&self) -> Standing {
+        self.account().map_or_else(Standing::default, |account| {
+            let state = account.state();
+            let barred = state.is_barred.then_some("blocked");
+            Standing {
+                ends: state.ends,
+                refused: barred.or(state.brake.refused()),
+            }
+        })
     }
 
     /// Whether it is known to be away or to want quiet: a failed sign-in is waited out, requests are paused, or
@@ -470,6 +486,13 @@ impl Account {
                 state.breaker.success();
                 state.refused_question = None;
                 state.brake.reset();
+                if action.is_empty() {
+                    let user = member(json, "user_info");
+                    let of = |name: &str| member(user?, name);
+                    state.ends = Some(of("exp_date").and_then(day_in));
+                    let status = of("status").map(|status| status.trim_matches('"'));
+                    state.is_barred = status.is_some_and(is_barred);
+                }
                 return;
             }
             // The provider is up, but wants fewer requests; or gave a page.

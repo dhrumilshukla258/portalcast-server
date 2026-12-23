@@ -1203,3 +1203,37 @@ four tries of the hash alone had all met a busy moment. Both are now measured in
 2026-12-22: An unknown `/api/` path is no longer held against somebody signed in (src/infra/webApp.ts): the web app asks for a channel's guide, which
 a server with `RUST_LEAVE=content` does not have, and a newer app asks an older server for more. A stranger who probes is banned as before.
 Found by the review before the release. Test: `test/image-refused.test.ts`.
+
+## The server looks after itself (2026-12-23)
+
+Read case by case what happens when the provider, the network or the disk goes away. Already right, and left as it is: the brake on signing
+in with its growing pauses, over a restart too; lists, channels and categories that an empty or odd answer never replaces; titles that leave
+only when the provider was read to the end without them; the guide's waits; Home's and Sports' lists kept from before; every file written
+beside its place and renamed; the clean-up that waits for a clock it can believe; the catalog's build, tried again when its program was killed.
+
+Added:
+- `disk.rs` (`Room`), `cleanup.rs` `give_way`, image_cache.rs, poster_prefill.rs: pictures give way on a nearly full disk, and are kept again without a restart.
+- `backup.rs`, `jobs.rs`: no copy is begun without room for it (it took the last of the disk from the server and failed all the same); a
+  failed one waited for the next night, now 1, 2, 4 and 8 hours; a server that is off at 04:00 never had one, now 10 minutes after the start.
+- `integrity.rs`: `quick_check` of the live file before the counts. Until now damage only showed as a failed backup.
+- `provider_side.rs`: `provider.lock` is taken read-only on a disk that became so; until then nobody asked the provider after a restart.
+- `owner_notices.rs`, `notices.rs`, `provider_standing.rs`, `refused_keys.rs`, `mail.rs` `tell_owner`: what only the owner can do, in the overview
+  and mailed once. The subscription's end comes with a portal's own `get_profile`; an Xtream provider is asked for its account page once a day.
+
+Not done: a database another program locks for more than 5 s at a start with Node leaves that run without what needs it; a mount that hangs
+holds the look up until it is back. The thresholds (1 GB, a twentieth, 100 MB for a backup, three refusals) are chosen, not measured.
+
+Tests: in each file named here, `provider_*_tests.rs`, `mail_tests.rs`, `rust/tests/front/alone.rs`. Formatted only; not compiled or run when this was written.
+
+2026-12-23, after an independent review and for the owner's settings (`PORTALCAST_PROVIDER=rust`, Admin's overview Node's):
+- The notices and the pictures' giving way were tied to `PORTALCAST_FIGURES=rust` and would not have run. They now run with the front door;
+  Node asks for them and tells what only it knows (`src/services/ownerNotices.ts`).
+- `quick_check` also names values that break a rule in a sound file; those would have been called damage. The notice no longer says to put the
+  backup back. The check comes before each copy too: a copy of a damaged database can look sound.
+- The jobs' constructor read the backup folder: a share that hangs would have held the start up. Folders that may hang have a time limit.
+- `provider.lock` opened only to read must give a lock, else nobody asks: on NFS two servers might have.
+- A subscription's end that moves every day would have been mailed every day; what could not be noted would have been mailed at each restart.
+- Pictures stop giving way when that makes no room. The subscription's days are the server's own.
+
+Tests: one for each in the files named; `test/owner-notices.test.ts` and `the_owner_is_told_where_node_answers_admin` have the owner's settings.
+Type-checked (Node) and formatted (Rust) only; not compiled or run when this was written.

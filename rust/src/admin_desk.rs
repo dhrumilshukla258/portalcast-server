@@ -36,6 +36,7 @@ use crate::jobs::Jobs;
 use crate::list_side::Lists;
 use crate::live_connection::LiveConnection;
 use crate::log::{self, Level};
+use crate::notices::NoticesHere;
 use crate::password::ITERATIONS;
 use crate::portal_figures::Figures;
 use crate::portal_health::{self, Health, Knock};
@@ -509,6 +510,7 @@ pub struct FiguresHere {
     started: Instant,
     /// What the start left undone (start_up.rs), for the overview.
     problems: Vec<String>,
+    notices: Arc<NoticesHere>,
 }
 
 /// What a count on the overview is when nobody knows it.
@@ -537,13 +539,16 @@ impl FiguresHere {
         provider: Arc<Side>,
         catalog: Arc<Catalog>,
         live: Arc<LiveConnection>,
+        notices: Arc<NoticesHere>,
         problems: Vec<String>,
     ) -> Arc<FiguresHere> {
         let now = now_ms();
+        let health = Arc::new(Health::new(now));
+        notices.use_health(health.clone());
         let here = Arc::new(FiguresHere {
             watching: Arc::new(Watching::new(DEFAULT_IDLE_MS)),
             figures: Arc::new(Figures::new(now)),
-            health: Arc::new(Health::new(now)),
+            health,
             counts: CountsCache::default(),
             provider: provider.clone(),
             security,
@@ -551,6 +556,7 @@ impl FiguresHere {
             live: live.clone(),
             started: Instant::now(),
             problems,
+            notices,
         });
         // Before the first probe: nobody can be asked until the profile is known.
         here.look();
@@ -682,6 +688,7 @@ impl FiguresHere {
             },
             sign_in: pace["signIn"].clone(),
             data_issues: issues,
+            notices: self.notices.shown(),
             // What Node's comparison of its answers found is not known here.
             catalog: crate::alone::keeps_catalog(&settings).then(|| CatalogFacts {
                 version: number(&held["modifiedMs"]),

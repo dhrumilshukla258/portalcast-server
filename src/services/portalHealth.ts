@@ -15,6 +15,7 @@ import { initialConfig } from "@/config/server";
 import { logger } from "@/infra/logger";
 import { isRustKind, providerAnswers } from "@/providers/rust";
 import { figuresByRust, healthFromRust } from "@/services/figuresFromRust";
+import { noteAway } from "@/services/ownerNotices";
 
 /** Where the front door keeps the figures it is asked, which costs nothing: it probes the portal, not this. */
 const EVERY_MS = figuresByRust ? 5_000 : 60_000;
@@ -53,6 +54,7 @@ export function providerIsMissing(missing: boolean): void {
   online = !missing;
   since = Date.now();
   fails = 0;
+  noteAway(missing ? since : null);
   if (!missing) void check();
 }
 
@@ -99,11 +101,13 @@ async function check(): Promise<void> {
     if (!online) {
       online = true;
       since = Date.now();
+      noteAway(null);
       logger.info("[health] IPTV portal reachable again");
     }
   } else if (++fails >= FAILS_TO_OFFLINE && online) {
     online = false;
     since = Date.now();
+    noteAway(since);
     logger.warn("[health] IPTV portal unreachable: apps show IPTV as offline; the local library keeps playing");
   }
 }

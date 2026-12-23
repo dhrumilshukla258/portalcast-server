@@ -10,6 +10,7 @@ pub mod provider_pace;
 pub mod provider_profile;
 pub mod provider_side;
 pub mod provider_stalker;
+pub mod provider_standing;
 pub mod provider_values;
 pub mod provider_wire;
 pub mod provider_xmltv;

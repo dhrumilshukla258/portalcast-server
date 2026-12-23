@@ -168,6 +168,84 @@ fn admins_figures_are_kept_here_when_asked_for() {
     assert_eq!(page["needs"]["iptvOffline"], true);
 }
 
+/// The settings of the owner's server: Rust asks portals but no playlists, and Node answers Admin's overview. The
+/// notices are collected and mailed here all the same, and Node gets them for its page.
+#[test]
+fn the_owner_is_told_where_node_answers_admin() {
+    let secret = random_text();
+    let (relay, letters) = mail_relay();
+    let front = start_with(&[
+        ("JWT_SECRET", secret.as_str()),
+        ("PORTALCAST_PROVIDER", "rust"),
+        ("PORTALCAST_M3U", ""),
+        ("PORTALCAST_FIGURES", ""),
+        ("RUST_LEAVE", "settings,users,content,downloads"),
+        ("PORTALCAST_TEST_NOTICES_MS", "50"),
+        ("ADMIN_EMAIL", "boss@example.org"),
+        ("SMTP_HOST", "127.0.0.1"),
+        ("SMTP_PORT", relay.as_str()),
+        ("SMTP_USER", ""),
+        ("SMTP_PASS", ""),
+        ("SMTP_FROM", "tv@example.org"),
+    ]);
+    stamped(&front);
+    with_accounts(&front);
+    let conn = rusqlite::Connection::open(front.data.join("database.db")).unwrap();
+    let playlist = r#"{"providerType":"m3u","m3uUrl":"http://list.invalid/a"}"#;
+    conn.execute(
+        "INSERT INTO config_profiles (id, name, config, isActive, createdAt, updatedAt) VALUES (1, 'P', ?1, 1, '', '')",
+        [playlist],
+    )
+    .unwrap();
+    let get = |path: &str| {
+        let answer = exchange(front.port, &format!("GET {path} HTTP/1.1\r\n"), "");
+        json_body(&answer)
+    };
+    let took = get("/test/provider");
+    assert_eq!(took["took"]["text"], r#"{"now":"node","ok":true}"#);
+    let overview = format!(
+        "GET /api/admin/overview HTTP/1.1\r\n{}",
+        as_admin(&secret, r#""userId":1,"#)
+    );
+    let answer = exchange(front.port, &overview, "");
+    assert!(answer.contains("x-from: fake-node"), "{answer}");
+
+    // Away for seven hours: that is mailed.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let since = now.unwrap().as_millis() - 7 * 3_600_000;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let said = get(&format!("/test/notices?away={since}"));
+        assert_eq!(said["told"], 204, "{said}");
+        let shown = said["shown"].as_array().unwrap();
+        if let Some(notice) = shown.iter().find(|notice| notice["id"] == "provider") {
+            assert_eq!(notice["what"], "The provider does not answer");
+            assert!(notice["toDo"].as_str().unwrap().contains("internet"));
+            break;
+        }
+        assert!(Instant::now() < deadline, "{said}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // One mail, however often it is looked at (this machine may have matters of its own).
+    let of_provider = |letter: &str| letter.contains("The provider does not answer");
+    let mut count = usize::from(of_provider(&next_letter(&letters)));
+    while let Ok(letter) = letters.recv_timeout(Duration::from_secs(1)) {
+        count += usize::from(of_provider(&letter));
+    }
+    assert_eq!(count, 1);
+    // It is over once Node says so.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !get("/test/notices?away=")["shown"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|notice| notice["id"] != "provider")
+    {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn broken_streams_are_written_and_shown_here_where_the_provider_is() {
     let secret = random_text();

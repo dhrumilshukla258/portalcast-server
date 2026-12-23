@@ -5,6 +5,7 @@ import { stripReleaseNoise } from "@/content/titleClean";
 import { logger } from "@/infra/logger";
 import { decryptSecret } from "@/auth/crypto";
 import { User } from "@/models/User";
+import { noteKey } from "@/services/ownerNotices";
 
 const OS_BASE = "https://api.opensubtitles.com/api/v1";
 
@@ -130,6 +131,8 @@ export async function searchSubtitles(params: {
       params: query,
       timeout: 8000,
     });
+    // A viewer's own key is not the owner's matter.
+    if (apiKey === setting<string>("openSubtitlesKey")) noteKey("opensubtitles", apiKey, false);
 
     const results: any[] = data?.data || [];
     return results
@@ -150,6 +153,7 @@ export async function searchSubtitles(params: {
       .filter((r): r is SubtitleResult => r !== null)
       .sort((a, b) => Number(!!b.exactMatch) - Number(!!a.exactMatch) || b.downloadCount - a.downloadCount);
   } catch (err: any) {
+    if ([401, 403].includes(err?.response?.status) && apiKey === setting<string>("openSubtitlesKey")) noteKey("opensubtitles", apiKey, true);
     logger.error(`[OpenSubtitles] search failed for "${params.title}": ${err?.response?.status ?? ""} ${err?.response?.data ? JSON.stringify(err.response.data) : err?.message}`);
     return [];
   }

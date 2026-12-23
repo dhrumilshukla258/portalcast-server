@@ -504,6 +504,35 @@ async fn the_end_is_a_time_or_the_providers_own_words() {
     }
 }
 
+#[tokio::test]
+async fn the_account_page_says_how_the_account_stands() {
+    let at = Some(End::At(1_830_000_000_000));
+    for (body, ends, refused) in [
+        (
+            r#"{"user_info":{"auth":1,"status":"Active","exp_date":"1830000000"}}"#,
+            Some(at),
+            None,
+        ),
+        (
+            r#"{"user_info":{"auth":1,"status":"Banned","exp_date":null}}"#,
+            Some(None),
+            Some("blocked"),
+        ),
+        (r#"{"user_info":{"auth":0}}"#, None, None),
+    ] {
+        let world = world(START, Box::new(move |_, _| (0, reply(200, body, None))));
+        world.xtream.switch(xtream_profile(&Value::Null, 0));
+        assert_eq!(world.xtream.standing(), Standing::default());
+        let account = world.xtream.account().unwrap();
+        let asked = tokio::spawn(async move { account.expiry().await });
+        settle().await;
+        world.clock.pass(10).await;
+        let _ = asked.await.unwrap();
+        let want = Standing { ends, refused };
+        assert_eq!(world.xtream.standing(), want, "{body}");
+    }
+}
+
 /// The door leaves the subscription's end to Node, without a request.
 #[tokio::test]
 async fn the_door_does_not_ask_for_the_end() {

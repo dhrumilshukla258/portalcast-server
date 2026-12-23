@@ -19,11 +19,13 @@ use crate::provider_m3u::M3u;
 use crate::provider_pace::{Knobs, KnobsNow, SystemClock, Way, locked};
 use crate::provider_profile::{Defaults, Kept, Kind, Profile};
 use crate::provider_stalker::{Given, LinkAsk, ListAsk, Stalker, door_answer, param_of};
+use crate::provider_standing::Standing;
 use crate::provider_wire::{HttpWire, Power, Trouble};
 use crate::provider_xtream::{Expiry, TitleAsk, Xtream};
 use crate::security::Security;
 use serde_json::{Value, json};
 use std::fs::{File, TryLockError};
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -215,6 +217,31 @@ impl Side {
         }
     }
 
+    /// What the provider said of the account so far.
+    pub fn standing(&self) -> Standing {
+        match self.now() {
+            Now::Stalker => self.stalker.standing(),
+            Now::Xtream => self.xtream.standing(),
+            Now::M3u => Standing {
+                ends: None,
+                refused: self.m3u.list().and_then(|list| list.refused()),
+            },
+            Now::Nobody | Now::Node => Standing::default(),
+        }
+    }
+
+    /// Has an Xtream provider say when the account ends. False: it was not asked, for a portal says it by itself, a
+    /// playlist never, and one that is away or refuses the account is left alone.
+    pub async fn ask_standing(&self) -> bool {
+        if self.now() != Now::Xtream || self.is_away() {
+            return false;
+        }
+        match self.xtream.account() {
+            Some(account) => account.expiry().await.is_ok(),
+            None => false,
+        }
+    }
+
     /// The slot of the profile that is asked now. None: nobody is, or by Node.
     pub fn slot(&self) -> Option<u64> {
         match self.now() {
@@ -237,18 +264,22 @@ impl Side {
             .create(true)
             .truncate(false)
             .write(true)
-            .open(path);
+            .open(&path);
+        // On a disk that became read-only the one of before can still be locked, and films go on.
+        let is_read_only = file.as_ref().is_err_and(|error| {
+            let kind = error.kind();
+            matches!(
+                kind,
+                ErrorKind::ReadOnlyFilesystem | ErrorKind::PermissionDenied
+            )
+        });
+        let file = match file {
+            Err(error) if is_read_only => File::open(&path).map_err(|_| error),
+            file => file,
+        };
         let file = file.map_err(|error| format!("{LOCK} in the data folder: {error}"))?;
-        let locked = file.try_lock();
-        if let Err(TryLockError::WouldBlock) = locked {
-            return Err("another server on this data folder asks the provider".into());
-        }
-        if let Err(TryLockError::Error(error)) = &locked {
-            crate::log(json!({
-                "event": "provider_lock_unknown", "error": error.to_string(),
-            }));
-        }
-        self.has_no_locks.store(locked.is_err(), Ordering::Release);
+        let has_lock = is_locked(file.try_lock(), is_read_only)?;
+        self.has_no_locks.store(!has_lock, Ordering::Release);
         *lock = Some(file);
         Ok(())
     }
@@ -592,6 +623,27 @@ impl Side {
                 Some(Err("the provider is not asked now".into()))
             }
             _ => None,
+        }
+    }
+}
+
+/// Whether the lock holds. False: the file system has none, and a second server would not be noticed. Err: nobody asks
+/// the provider from here. A file that could only be opened to read must give a lock: a share (NFS) refuses one
+/// there and may well have one for a server that can write.
+fn is_locked(locked: Result<(), TryLockError>, is_read_only: bool) -> Result<bool, String> {
+    match locked {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => {
+            Err("another server on this data folder asks the provider".into())
+        }
+        Err(TryLockError::Error(error)) if is_read_only => Err(format!(
+            "{LOCK} in the data folder can only be read, and gives no lock: {error}"
+        )),
+        Err(TryLockError::Error(error)) => {
+            crate::log(json!({
+                "event": "provider_lock_unknown", "error": error.to_string(),
+            }));
+            Ok(false)
         }
     }
 }

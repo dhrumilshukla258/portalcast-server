@@ -13,6 +13,7 @@ pub mod channel_logos;
 pub mod custom_art;
 pub mod failure_rows;
 pub mod multipart;
+pub mod owner_notices;
 pub mod portal_figures;
 pub mod portal_health;
 pub mod profile_secrets;

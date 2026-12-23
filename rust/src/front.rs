@@ -347,7 +347,6 @@ async fn serve() -> ExitCode {
         .as_ref()
         .map_or_else(Vec::new, |s| s.problems.clone());
     let live = live_connection.as_ref();
-    let figures = start_figures(&security, whole, live, &catalog, problems);
     let node: crate::admin_desk::Call = {
         let calls = calls.clone();
         Arc::new(move |path, message, limit| {
@@ -355,6 +354,15 @@ async fn serve() -> ExitCode {
             Box::pin(async move { calls.ask(path, message, limit).await })
         })
     };
+    // Whoever answers Admin's pages.
+    let notices = crate::notices::NoticesHere::new(
+        provider.clone(),
+        security.clone(),
+        jobs.clone(),
+        node.clone(),
+        crate::db::database_path(),
+    );
+    let figures = start_figures(&security, whole, live, &catalog, notices.clone(), problems);
     // Compares its own catalog versions with Node's and logs where they differ; it writes nothing.
     let is_shadow = titles_here.is_none() && env("PORTALCAST_KEEPER").as_deref() == Some("shadow");
     let shadow = is_shadow.then(|| {
@@ -480,6 +488,7 @@ async fn serve() -> ExitCode {
         jobs: jobs.clone(),
         events: events.clone(),
         figures: figures.clone(),
+        notices: notices.clone(),
     });
     let upstream = sockets.upstream;
     let mut child = None;
@@ -504,6 +513,7 @@ async fn serve() -> ExitCode {
         secret.clone(),
         jobs.clone(),
     );
+    tokio::spawn(notices.keep());
     let listener = match TcpListener::bind(("0.0.0.0", port)).await {
         Ok(listener) => listener,
         Err(error) => {
@@ -854,6 +864,7 @@ fn start_figures(
     provider: Option<&Arc<crate::provider_side::Side>>,
     live: Option<&Arc<LiveConnection>>,
     catalog: &Arc<Catalog>,
+    notices: Arc<crate::notices::NoticesHere>,
     problems: Vec<String>,
 ) -> Option<Arc<FiguresHere>> {
     let wanted = FiguresHere::is_wanted(provider.is_some(), live.is_some());
@@ -877,6 +888,7 @@ fn start_figures(
         provider?.clone(),
         catalog,
         live?.clone(),
+        notices,
         problems,
     ))
 }

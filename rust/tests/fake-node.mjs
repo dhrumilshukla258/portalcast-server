@@ -231,6 +231,17 @@ const server = http.createServer((req, res) => {
       });
     return;
   }
+  // What only the owner can do (src/services/ownerNotices.ts): the provider is away since `away`, and what is shown.
+  if (req.url?.startsWith("/test/notices?")) {
+    const awaySince = Number(new URL(req.url, "http://x").searchParams.get("away")) || undefined;
+    control("POST", "/notices/told", { provider: {}, awaySince, keys: [], jobs: {} })
+      .then((told) => control("GET", "/notices").then((shown) => [told, shown]))
+      .then(([told, shown]) => {
+        const out = JSON.stringify({ told: told.status, shown: shown.text ? JSON.parse(shown.text) : null });
+        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(out) }).end(out);
+      });
+    return;
+  }
   if (req.url === "/test/bans") {
     control("GET", "/security/bans").then((r) => res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(r.text) }).end(r.text));
     return;

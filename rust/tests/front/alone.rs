@@ -160,6 +160,10 @@ fn a_new_install_runs_without_node_and_starts_again() {
     let head = sign_in(&front);
     every_area_answers(&front, &head);
 
+    // Nothing needs the owner of a new install (notices.rs has not looked yet).
+    let (_, overview) = asked(&front, "GET /api/admin/overview", &head);
+    assert_eq!(overview["needs"]["notices"], json!([]), "{overview}");
+
     // The gates decide as with Node.
     assert_eq!(asked(&front, "GET /api/admin/settings", "").0, 401);
     // A link nobody made, and a browser that asks first.

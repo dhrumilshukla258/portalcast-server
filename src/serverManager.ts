@@ -11,6 +11,7 @@ import { activeSlot } from "@/config/profileSlots";
 import { askedByRust, playlistsByRust } from "@/providers/askedHere";
 import { isRustKind, RustProvider, takeProfile } from "@/providers/rust";
 import { providerIsMissing } from "@/services/portalHealth";
+import { forgetProvider } from "@/services/ownerNotices";
 
 class ServerManager {
   private static instance: ServerManager;
@@ -40,6 +41,7 @@ class ServerManager {
     // The portal's client is always there: whoever comes now, it lets the profile of before go.
     stalkerApi.stopWatchdog();
     stalkerApi.clearCache();
+    forgetProvider(!isRustKind() && initialConfig.providerType === "xtream");
     if (isRustKind()) {
       this.slot = activeSlot();
       this.provider = new RustProvider(this.slot);

@@ -31,6 +31,8 @@
 //!   GET  /figures/health    whether the portal is there (admin_desk.rs)       -> {iptv, since, checkedAt}
 //!   POST /figures/noted     {counts, portalAnsweredAt, portalFailedAt, touches}: what Node asked and streamed itself -> 204
 //!   (these two: 404 when Node keeps the figures itself)
+//!   GET  /notices           what only the owner can do, for the overview Node answers (notices.rs) -> [{id, what, toDo, since}]
+//!   POST /notices/told      {provider, awaySince, keys, jobs}: all that Node alone knows for them now, in place of what it said before (src/services/ownerNotices.ts). A refused key is in it: never logged -> 204
 //!   POST /failures/told     {ok, attempt, meta, status, error, host}: a stream Node serves itself played or failed (failure_rows.rs) -> 204; 404 when Node writes these rows
 //!   POST /mail/send         {kind: "test", to} waits for the mail server -> {ok: true} or {ok: false, error}; {kind: "approved" | "approval", name, email} -> {ok: true} (mail.rs)
 //!   /jobs/hello, /jobs/list, /jobs/turn, /jobs/done, /jobs/run   the nightly jobs and the one queue (jobs.rs)
@@ -94,6 +96,7 @@ pub struct Control {
     pub events: Arc<crate::stream_events::StreamEvents>,
     /// Admin's figures, when they are kept here.
     pub figures: Option<Arc<crate::admin_desk::FiguresHere>>,
+    pub notices: Arc<crate::notices::NoticesHere>,
 }
 
 /// Where Node reaches the control socket.
@@ -503,6 +506,14 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 return status(StatusCode::BAD_REQUEST);
             };
             figures.noted(&message);
+            status(StatusCode::NO_CONTENT)
+        }
+        (Method::GET, "/notices") => json(&control.notices.shown().into()),
+        (Method::POST, "/notices/told") => {
+            let Some(message) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            control.notices.told(&message);
             status(StatusCode::NO_CONTENT)
         }
         (Method::POST, "/failures/told") => {

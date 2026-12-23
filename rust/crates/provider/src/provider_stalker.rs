@@ -55,6 +55,7 @@ use crate::provider_json::{
 };
 use crate::provider_pace::{Breaker, Clock, Knobs, KnobsNow, Later, Paces, Turns, Way, locked};
 use crate::provider_profile::{Kind, Memory, Profile, SignInNote, Stored, Unfinished};
+use crate::provider_standing::{End, Standing, day_in};
 use crate::provider_wire::{Param, Trouble, Wire, WireAsk, codings, header_text, query};
 use crate::upstream::Facts;
 use serde_json::Value;
@@ -394,6 +395,8 @@ struct State {
     random: Param,
     /// The device's number at the portal, from its profile.
     uid: String,
+    /// When the subscription ends, by the last profile that said something of it (`Standing::ends`).
+    ends: Option<Option<End>>,
     /// Counts the sign-ins, to tell a refused session from a newer one: portals give the same token twice.
     session: u64,
     /// When the portal last said that the session is good; None: not known (one from before a restart).
@@ -437,6 +440,7 @@ impl State {
             wants_new: false,
             random: "".into(),
             uid: String::new(),
+            ends: None,
             session: 0,
             proven_at: None,
             refused_question: None,
@@ -655,6 +659,17 @@ impl Stalker {
         let session = self.session()?;
         let now = session.now();
         session.state().brake.left(now)
+    }
+
+    /// What it said of the account, without asking.
+    pub fn standing(&self) -> Standing {
+        self.session().map_or_else(Standing::default, |session| {
+            let state = session.state();
+            Standing {
+                ends: state.ends,
+                refused: state.brake.refused(),
+            }
+        })
     }
 
     /// Whether it is known to be away or to want quiet: a failed sign-in is waited out, requests are paused, or
@@ -1300,6 +1315,9 @@ impl Session {
                 let mut state = self.wanted(generation)?;
                 if let Some(uid) = uid {
                     state.uid = uid;
+                }
+                if let Some(ends) = member(js, "expire_billing_date") {
+                    state.ends = Some(day_in(ends));
                 }
             }
             if matches!(member(js, "blocked"), Some("1" | "\"1\"")) {

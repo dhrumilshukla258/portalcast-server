@@ -32,6 +32,10 @@ pub trait Outside {
     fn pause(&mut self, how_long: Duration);
     /// Time since the pass began.
     fn elapsed(&self) -> Duration;
+    /// The pictures' disk is nearly full: the pass ends.
+    fn is_disk_full(&self) -> bool {
+        false
+    }
 }
 
 /// imageCache.ts FILE_RE: `^[A-Za-z0-9_-]{4,80}\.(jpg|jpeg|png|svg|webp)$`.
@@ -130,7 +134,7 @@ pub fn run(
         .collect::<Result<_, _>>()?;
     let (mut fetched, mut cached, mut missing, mut done) = (0usize, 0usize, 0usize, 0usize);
     for poster in &posters {
-        if outside.elapsed() > budget {
+        if outside.elapsed() > budget || outside.is_disk_full() {
             break;
         }
         let Some(file) = tmdb_file(poster) else {
@@ -193,9 +197,14 @@ mod tests {
         clock: Duration,
         /// Time that passes with each pause.
         each: Duration,
+        /// The disk is full after so many.
+        full_after: usize,
     }
 
     impl Outside for Stand {
+        fn is_disk_full(&self) -> bool {
+            self.asked.len() >= self.full_after
+        }
         fn fetch(&mut self, file: &str) -> Fetched {
             self.asked.push(file.to_string());
             if self.has.iter().any(|f| f == file) {
@@ -273,6 +282,7 @@ mod tests {
             asked: vec![],
             paused: Duration::ZERO,
             clock: Duration::ZERO,
+            full_after: usize::MAX,
             each: Duration::from_secs(1),
         };
         // Newest first: 5 (cached, no wait), 4 (fetched), 3 (missing), then the budget of 1.5 s ends it.
@@ -291,6 +301,7 @@ mod tests {
         // The next night: only what is not there.
         let mut stand = Stand {
             clock: Duration::ZERO,
+            full_after: usize::MAX,
             each: Duration::ZERO,
             asked: vec![],
             paused: Duration::ZERO,
@@ -301,6 +312,12 @@ mod tests {
             said,
             "1 fetched, 2 already cached, 3 unavailable, 0 left for the next night"
         );
+        // A disk that is nearly full gets no more.
+        std::fs::remove_file(dir.join("w500/file2xyz.jpg")).unwrap();
+        (stand.asked, stand.full_after) = (vec![], 0);
+        let said = run(&conn, &dir, 200.0, BUDGET, &mut stand).unwrap();
+        assert!(said.ends_with("6 left for the next night"), "{said}");
+        assert!(stand.asked.is_empty());
         assert_eq!(
             run(&conn, &dir, 0.0, BUDGET, &mut stand).unwrap(),
             "image cache is off"
@@ -342,6 +359,7 @@ mod tests {
             asked: vec![],
             paused: Duration::ZERO,
             clock: Duration::ZERO,
+            full_after: usize::MAX,
             each: Duration::ZERO,
         };
         let said = run(&conn, &dir, 200.0, BUDGET, &mut stand).unwrap();
