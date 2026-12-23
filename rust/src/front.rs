@@ -3497,7 +3497,7 @@ async fn hash_turn(
         });
         asked.await.unwrap_or(false)
     });
-    crate::accounts_write::hash_turn(path, is_known).await.ok()
+    crate::accounts_write::hash_turn(path, is_known).await
 }
 
 /// How long the body of a request that will hash a password may take: it has no turn before it is here.

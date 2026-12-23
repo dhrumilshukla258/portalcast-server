@@ -1,5 +1,5 @@
 // A viewer's preferences are one JSON value that both programs change, each its own part of it. A change is one
-// transaction, begun as a writer, and reads the value inside it: what the other program (rust/src/viewer_writes.rs does
+// transaction, begun as a writer, and reads the value inside it: what the other program (rust/crates/accounts/src/viewer_writes.rs does
 // the same) or another device saved a moment before is still there afterwards.
 
 import { Transaction } from "sequelize";

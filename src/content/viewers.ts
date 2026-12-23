@@ -8,7 +8,7 @@
 // (a pruned title, merged duplicates, sealing old stream links) reload the store: the table is
 // small (78 rows for 5 viewers on the live data, ~37 KB).
 //
-// Behind the Rust front door Rust writes most rows itself (rust/src/viewer_writes.rs), so memory
+// Behind the Rust front door Rust writes most rows itself (rust/crates/accounts/src/viewer_writes.rs), so memory
 // would go stale: the table is read whenever someone asks, and nothing is trusted from before. The
 // counters below are then two halves: what this server changed and what the front door reported
 // (addFrontCounts, infra/viewerSync.ts). Each half only grows and the versions use the sum, so

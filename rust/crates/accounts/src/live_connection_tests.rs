@@ -9,7 +9,6 @@
 
 use super::*;
 use std::collections::HashMap;
-use std::path::Path;
 use tokio::task::JoinHandle;
 
 const SECRET: &str = "a secret of the tests, for tokens they make themselves";
@@ -17,14 +16,14 @@ const POLL: &str = "?EIO=4&transport=polling";
 const UNKNOWN: &str = r#"{"code":1,"message":"Session ID unknown"}"#;
 
 fn recorded() -> Value {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+    let folder = portalcast_base::testing::cases();
     serde_json::from_str(&std::fs::read_to_string(folder.join("sockets.json")).unwrap()).unwrap()
 }
 
 /// A database with the recording's accounts.
 fn database(accounts: &Value) -> Arc<Mutex<Connection>> {
     let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(include_str!("../schema/schema.sql"))
+    conn.execute_batch(include_str!("../../../schema/schema.sql"))
         .unwrap();
     for account in accounts.as_array().unwrap() {
         conn.execute(

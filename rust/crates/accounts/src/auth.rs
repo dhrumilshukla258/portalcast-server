@@ -294,7 +294,7 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
             )?;
             tx.commit()?;
             if n > 0 {
-                crate::front::log(
+                crate::log(
                     serde_json::json!({ "event": "sessions_revoked", "userId": user_id, "count": n, "reason": "account disabled" }),
                 );
             }
@@ -330,7 +330,7 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
         })
     };
     Some(run(conn).unwrap_or_else(|e| {
-        crate::front::log(serde_json::json!({ "event": "refresh_failed", "error": e.to_string() }));
+        crate::log(serde_json::json!({ "event": "refresh_failed", "error": e.to_string() }));
         reply(
             StatusCode::INTERNAL_SERVER_ERROR,
             error("Internal Server Error"),
@@ -379,7 +379,7 @@ const TV_TTL_S: u64 = 6 * 30 * 24 * 3600;
 const WEB_TTL_S: u64 = 30 * 24 * 3600;
 
 /// RefreshTokens.ts issueRefreshToken: a new session family. Returns the token.
-pub(crate) fn issue_refresh_token(
+pub fn issue_refresh_token(
     conn: &Connection,
     ctx: &Context,
     user_id: i64,
@@ -463,7 +463,7 @@ fn account_where(
 
 /// The second an access token made now counts from (accessToken.ts): never one in which the account's
 /// sign-ins were ended, whose tokens are refused.
-pub(crate) fn made_at(ctx: &Context, ended_s: Option<u64>) -> u64 {
+pub fn made_at(ctx: &Context, ended_s: Option<u64>) -> u64 {
     let now_s = ctx.now_ms / 1000;
     ended_s.map_or(now_s, |ended| now_s.max(ended + 1))
 }
@@ -548,7 +548,7 @@ pub fn login(
         _ => "web".to_string(),
     };
     let failed = |e: rusqlite::Error| {
-        crate::front::log(
+        crate::log(
             serde_json::json!({ "event": "login_failed_internally", "error": e.to_string() }),
         );
         reply(
@@ -756,7 +756,7 @@ pub fn google(
     Some(match made {
         Ok(json) => reply(StatusCode::OK, json),
         Err(e) => {
-            crate::front::log(
+            crate::log(
                 serde_json::json!({ "event": "google_sign_in_failed_internally", "error": e.to_string() }),
             );
             reply(
@@ -865,7 +865,7 @@ pub fn jellyfin_finish(
 ) -> Option<Outcome> {
     let jf = match answer {
         Err(problem) => {
-            crate::front::log(
+            crate::log(
                 serde_json::json!({ "event": "jellyfin_sign_in_unreachable", "error": problem }),
             );
             return Some(reply(
@@ -937,7 +937,7 @@ pub fn jellyfin_finish(
     match made {
         Ok(outcome) => outcome,
         Err(e) => {
-            crate::front::log(
+            crate::log(
                 serde_json::json!({ "event": "jellyfin_sign_in_failed_internally", "error": e.to_string() }),
             );
             Some(reply(
@@ -1158,7 +1158,7 @@ pub fn logout(conn: &Connection, ctx: &Context, body: &Value) -> Outcome {
             Ok(())
         };
         if let Err(e) = revoke() {
-            crate::front::log(
+            crate::log(
                 serde_json::json!({ "event": "logout_revoke_failed", "error": e.to_string() }),
             );
         }
@@ -1205,7 +1205,7 @@ mod tests {
     /// The successors Node made (gen-auth-refresh.ts): the same bytes.
     #[test]
     fn a_successor_is_nodes_to_the_byte() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let text = std::fs::read_to_string(dir.join("auth-refresh.json")).unwrap();
         let data: Value = serde_json::from_str(&text).unwrap();
         let secret = Secret::from_value(data["secret"].as_str().unwrap());
@@ -1227,7 +1227,7 @@ mod tests {
     /// Every case in rust/tests/cases/auth-refresh.json (Node's own outcomes, gen-auth-refresh.ts).
     #[test]
     fn refresh_and_logout_match_node() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let data: Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("auth-refresh.json")).unwrap())
                 .unwrap();
@@ -1237,7 +1237,7 @@ mod tests {
         for case in data["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let mut conn = Connection::open_in_memory().unwrap();
-            conn.execute_batch(include_str!("../schema/schema.sql"))
+            conn.execute_batch(include_str!("../../../schema/schema.sql"))
                 .unwrap();
             let now_ms = crate::time::now_ms();
             let now_s = now_ms / 1000;
@@ -1405,7 +1405,7 @@ mod tests {
     /// Every case in rust/tests/cases/auth-login.json (Node's own outcomes, gen-auth-login.ts).
     #[test]
     fn login_matches_node() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let data: Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("auth-login.json")).unwrap())
                 .unwrap();
@@ -1415,7 +1415,7 @@ mod tests {
         for case in data["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let conn = Connection::open_in_memory().unwrap();
-            conn.execute_batch(include_str!("../schema/schema.sql"))
+            conn.execute_batch(include_str!("../../../schema/schema.sql"))
                 .unwrap();
             let now_ms = crate::time::now_ms();
             let now_s = now_ms / 1000;
@@ -1609,7 +1609,7 @@ mod tests {
     /// Every case in rust/tests/cases/auth-pairing.json (gen-auth-pairing.ts).
     #[test]
     fn pairing_matches_node() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let data: Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("auth-pairing.json")).unwrap())
                 .unwrap();
@@ -1618,7 +1618,7 @@ mod tests {
         for case in data["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let mut conn = Connection::open_in_memory().unwrap();
-            conn.execute_batch(include_str!("../schema/schema.sql"))
+            conn.execute_batch(include_str!("../../../schema/schema.sql"))
                 .unwrap();
             let now_ms = crate::time::now_ms();
             let now_s = now_ms / 1000;
@@ -1760,7 +1760,7 @@ mod tests {
     #[test]
     fn google_sign_in_matches_node() {
         use crate::google::Verdict;
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let data: Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("auth-google.json")).unwrap())
                 .unwrap();
@@ -1768,7 +1768,7 @@ mod tests {
         let ip = data["ip"].as_str().unwrap();
         let fresh = || {
             let conn = Connection::open_in_memory().unwrap();
-            conn.execute_batch(include_str!("../schema/schema.sql"))
+            conn.execute_batch(include_str!("../../../schema/schema.sql"))
                 .unwrap();
             conn
         };
@@ -1954,7 +1954,7 @@ mod tests {
     /// sent to Jellyfin, how its answer is read, and what the sign-in does.
     #[test]
     fn jellyfin_sign_in_matches_node() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let data: Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("auth-jellyfin.json")).unwrap())
                 .unwrap();
@@ -1973,7 +1973,7 @@ mod tests {
                 admins: c["admins"].as_bool() == Some(true),
             };
             let conn = Connection::open_in_memory().unwrap();
-            conn.execute_batch(include_str!("../schema/schema.sql"))
+            conn.execute_batch(include_str!("../../../schema/schema.sql"))
                 .unwrap();
             let now_ms = crate::time::now_ms();
             let now_s = now_ms / 1000;
@@ -2178,7 +2178,7 @@ mod tests {
             let file = folder.join(format!("{name}.db"));
             let admin = crate::db::for_tests(&file);
             admin
-                .execute_batch(include_str!("../schema/schema.sql"))
+                .execute_batch(include_str!("../../../schema/schema.sql"))
                 .unwrap();
             admin.execute_batch("PRAGMA journal_mode=WAL").unwrap();
             let ctx = Context {
@@ -2246,7 +2246,7 @@ mod tests {
     fn odd_ids_are_left_to_node() {
         let secret = Secret::from_value("odd-ids-are-left-to-node-only-a-test-value");
         let mut conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         let now_ms = crate::time::now_ms();
         let t = secret.sign(

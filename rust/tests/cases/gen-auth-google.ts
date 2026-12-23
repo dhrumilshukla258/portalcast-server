@@ -3,7 +3,7 @@
 //   tokens: ID tokens and whether Google's library accepts them (signature, times, issuer,
 //           audience), checked against a throwaway RSA key made here.
 //   routes: the answer, users and refresh_tokens rows and events for a verified sign-in.
-// rust/src/google.rs and auth.rs google() must do the same.
+// rust/crates/accounts/src/google.rs and auth.rs google() must do the same.
 // Run: npx tsx rust/tests/cases/gen-auth-google.ts
 //
 // No token is stored whole: each is its header and payload text and its signature in hex; the

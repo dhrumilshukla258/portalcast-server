@@ -15,7 +15,7 @@ import { logger } from "@/infra/logger";
 // to finish it becomes admin, so finish it right after installing. Once any admin exists
 // (or ADMIN_PASSWORD is set) both routes refuse, permanently.
 
-/** The system_config row that remembers it, also when that admin is gone (rust/src/sign_in_page.rs DONE_KEY). */
+/** The system_config row that remembers it, also when that admin is gone (rust/crates/accounts/src/sign_in_page.rs DONE_KEY). */
 const SETUP_DONE = "setupDone";
 
 export async function needsSetup(transaction?: Transaction): Promise<boolean> {

@@ -658,7 +658,7 @@ pub fn write(
     let who = Who {
         user,
         // This file's active profile falls back to 1, unlike Home's.
-        profile: crate::catalog_groups::active_profile(&tx)?
+        profile: crate::db::active_profile(&tx)?
             .filter(|id| *id != 0)
             .unwrap_or(1),
         now_ms: i64::try_from(now_ms).ok()?,
@@ -814,13 +814,13 @@ impl Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog_route::tests::fill;
     use crate::home_version::HomeParts;
+    use portalcast_base::testing::fill;
     use rusqlite::types::ValueRef;
     use std::collections::HashMap;
 
     fn recorded() -> Value {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases");
+        let dir = portalcast_base::testing::cases();
         let text = std::fs::read_to_string(dir.join("viewer-writes.json")).unwrap();
         serde_json::from_str(&text).unwrap()
     }
@@ -879,7 +879,7 @@ mod tests {
         let data = recorded();
         let secret = Secret::from_value(data["secret"].as_str().unwrap());
         let mut conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(include_str!("../schema/schema.sql"))
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         fill(&conn, &data["tables"]);
         let catalog = data["catalogVersion"].as_str().unwrap();
@@ -1074,7 +1074,7 @@ mod tests {
         let path = dir.join("database.db");
         let _ = std::fs::remove_file(&path);
         crate::db::for_tests(&path)
-            .execute_batch(include_str!("../schema/schema.sql"))
+            .execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         let counters = Arc::new(HomeCounters::default());
         let writer = Writer::new(path, counters.clone());
