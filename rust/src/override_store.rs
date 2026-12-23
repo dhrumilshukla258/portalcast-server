@@ -6,6 +6,8 @@
 //! - A category's key is `p{profile}:{type}_{id}`; without a profile (none is active, or a row older servers wrote)
 //!   `{type}_{id}`. `vod_{id}` rows hold what provider category `id` holds. A title's key is `{type}_{id}` and has
 //!   no profile: the ids of each profile are in a range of their own (config/profileSlots.ts).
+//! - Which guide a channel shows is a row of its own kind in `content_overrides` (guide_choice.rs): what is said of
+//!   the channel itself is in another row, and neither write touches the other's.
 //! - Every write changes only the columns it names. A rename keeps the row's place in the list, an order keeps
 //!   names and hiding, a move keeps the place. A column written with the value it has is left alone, `updatedAt`
 //!   too, as Sequelize's `update` leaves it. `createdAt` is written once, with the row.
@@ -496,6 +498,8 @@ pub fn drop_item(c: &Connection, key: &str) -> rusqlite::Result<()> {
     c.execute("DELETE FROM content_overrides WHERE item_key = ?1", [key])?;
     Ok(())
 }
+
+pub use portalcast_base::guide_choice::{choose_guide, own_guide};
 
 #[cfg(test)]
 mod tests {

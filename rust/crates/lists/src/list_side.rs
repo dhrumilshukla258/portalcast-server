@@ -37,6 +37,7 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, oneshot, watch};
@@ -104,6 +105,8 @@ pub struct Lists {
     began_at_ms: u64,
     is_ending: watch::Sender<bool>,
     work: Mutex<JoinSet<()>>,
+    /// An admin chose a guide while the last ones that were due were looked at.
+    is_guide_chosen: AtomicBool,
 }
 
 #[derive(Default)]
@@ -280,6 +283,7 @@ impl Lists {
             began_at_ms: crate::time::now_ms(),
             is_ending: watch::Sender::new(false),
             work: Mutex::default(),
+            is_guide_chosen: AtomicBool::new(false),
         });
         let me = Arc::downgrade(&lists);
         lists.turns.listen(move |ran| {
@@ -507,6 +511,8 @@ impl Lists {
             let is_idle = self.side.is_idle(IDLE_MS).await;
             if is_due(at, crate::time::now_ms(), is_over, is_idle) {
                 self.guide(false).await;
+            } else if is_over {
+                self.due_guides().await;
             }
         }
     }
@@ -520,8 +526,63 @@ impl Lists {
         stamp.await.ok().flatten()
     }
 
-    /// fetchAndCacheEpg; `full`: the channels known to have no guide too.
+    /// The whole guide, then what came back into use while it was fetched.
     async fn guide(&self, full: bool) {
+        self.whole_guide(full).await;
+        self.due_guides().await;
+    }
+
+    /// An admin chose which guide a channel shows: what is seen again and has run out is fetched, nobody waits.
+    pub fn guide_chosen(self: &Arc<Self>) {
+        self.is_guide_chosen.store(true, SeqCst);
+        let me = self.clone();
+        self.go(async move { me.due_guides().await });
+    }
+
+    /// While a refresh is under way it is left to that one's end.
+    async fn due_guides(&self) {
+        let Some(_turn) = self.turns.take("guide") else {
+            return;
+        };
+        loop {
+            self.is_guide_chosen.store(false, SeqCst);
+            let begun = self.begin(true).await;
+            if begun.source.slot() == NO_SLOT {
+                return;
+            }
+            let (db, source) = (&self.database, &begun.source);
+            let (profile, knobs) = (begun.facts.profile, self.guide_knobs(&begun));
+            let mono = || self.mono();
+            let clocks = Clocks {
+                pace: &RealPace,
+                mono: &mono,
+            };
+            let waits = &self.waits;
+            match guide_download::fetch_due(db, source, clocks, profile, &knobs, waits).await {
+                Ok(false) => {}
+                Ok(true) => self.tell_or_log(&Changed::default(), true).await,
+                Err(why) => crate::log(json!({ "event": "due_guide_not_fetched", "why": why })),
+            }
+            if !self.is_guide_chosen.load(SeqCst) {
+                return;
+            }
+        }
+    }
+
+    fn guide_knobs(&self, begun: &Begun) -> Knobs {
+        let settings = self.security.settings();
+        let number = |key: &str| settings.number(key).max(0.0);
+        let asked = self.side.asked();
+        Knobs {
+            batch_delay_ms: number("epgBatchDelayMs") as u64,
+            recheck_ms: (number("epgEmptyRecheckHours") * 3_600_000.0) as u64,
+            groups: begun.config.groups.clone(),
+            local: asked.is_some_and(|asked| asked.kind == Kind::M3u),
+        }
+    }
+
+    /// fetchAndCacheEpg; `full`: the channels known to have no guide too.
+    async fn whole_guide(&self, full: bool) {
         let Some(_turn) = self.turns.take("guide") else {
             return;
         };
@@ -529,19 +590,7 @@ impl Lists {
         if begun.source.slot() == NO_SLOT {
             return;
         }
-        let knobs = {
-            let settings = self.security.settings();
-            let number = |key: &str| settings.number(key).max(0.0);
-            Knobs {
-                batch_delay_ms: number("epgBatchDelayMs") as u64,
-                recheck_ms: (number("epgEmptyRecheckHours") * 3_600_000.0) as u64,
-                groups: begun.config.groups.clone(),
-                local: self
-                    .side
-                    .asked()
-                    .is_some_and(|asked| asked.kind == Kind::M3u),
-            }
-        };
+        let knobs = self.guide_knobs(&begun);
         let mono = || self.mono();
         let clocks = Clocks {
             pace: &RealPace,

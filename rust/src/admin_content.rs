@@ -1,4 +1,5 @@
-//! Admin › Content manager, as src/routes/contentmanager/genres.ts and items.ts answer it: the categories of a
+//! Admin › Content manager: which guide a channel shows (`/api/admin/channel-guides`, only here; guide_choice.rs has
+//! the rules), and the rest as src/routes/contentmanager/genres.ts and items.ts answer it: the categories of a
 //! list (GET /api/admin/genres), the titles of a category (GET /api/admin/items), a new own category, a new order,
 //! a rename, hiding and move, a reset (rust/tests/cases/admin-content.json is recorded from Node; its `differs`
 //! says where this does otherwise and why, its `left` where Node's answer is not given here).
@@ -21,19 +22,22 @@
 use crate::admin::{Admin, After, Refused, Said, must_be_admin, part};
 use crate::api::object;
 use crate::catalog_groups::truthy;
+use crate::guide::{Current, Guides};
+use crate::guide_choice::{Choices, mark_due, row_prefix};
 use crate::list_store;
 use crate::override_store::{
-    ContentRow, GenreKind, GenreRow, ID_MAX, NAME_MAX, NewGenre, NewItem, ORDER_MAX, content_key,
-    content_rows, count_moved_into, drop_genres, drop_item, genre_key, genre_row_of, genre_rows,
-    has_genre, hold_genre, holds, insert_genre, json_of, moved_into, name_genre, place_genre,
-    place_item, place_of, profile, release_titles, reset_order, title_genre, units, upsert_item,
+    ContentRow, GenreKind, GenreRow, ID_MAX, NAME_MAX, NewGenre, NewItem, ORDER_MAX, choose_guide,
+    content_key, content_rows, count_moved_into, drop_genres, drop_item, genre_key, genre_row_of,
+    genre_rows, has_genre, hold_genre, holds, insert_genre, json_of, moved_into, name_genre,
+    own_guide, place_genre, place_item, place_of, profile, release_titles, reset_order,
+    title_genre, units, upsert_item,
 };
 use crate::security::Event;
 use crate::settings::js_trim;
 use hyper::Method;
 use rusqlite::types::Value as Sql;
-use rusqlite::{Connection, Transaction, TransactionBehavior};
-use serde_json::{Map, Value};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, PoisonError};
 
@@ -45,6 +49,11 @@ const BAD_ORDER: &str = "Invalid order";
 const BAD_BODY: &str = "Invalid request body";
 const BAD_NAME: &str = "Invalid name";
 const BAD_CATEGORY: &str = "Invalid category";
+const NO_CHANNEL: &str = "No such channel in this profile";
+/// Channels one search gives.
+const FOUND_MAX: usize = 50;
+/// Programmes shown of a guide: the one that runs and the next.
+const SHOWN_PROGRAMMES: usize = 2;
 const BAD_HIDDEN: &str = "hidden must be true or false";
 /// `Number.isSafeInteger`.
 const SAFE: i64 = (1 << 53) - 1;
@@ -53,6 +62,8 @@ const SAFE: i64 = (1 << 53) - 1;
 pub struct Ctx<'a> {
     /// The time now, each time it is asked.
     pub now: &'a dyn Fn() -> u64,
+    /// The TV guide held for the apps.
+    pub guides: &'a Guides,
 }
 
 /// How many titles each provider category has of each type (discoverIndex.ts titlesPerCategory), for the
@@ -118,6 +129,15 @@ pub struct ItemChange {
     pub original_category_id: Option<String>,
 }
 
+/// Which guide a channel is to show.
+#[derive(Debug, PartialEq)]
+pub enum GuideChange {
+    Own,
+    Without,
+    /// That of this channel.
+    Of(String),
+}
+
 /// What a new order is for.
 pub enum Target<'a> {
     /// The categories of a list, of the active profile.
@@ -138,6 +158,10 @@ pub enum Asked {
     ChangeItem(GenreKind, String, ItemChange),
     OrderItems(GenreKind, String, Vec<(String, i64)>),
     ResetItem(GenreKind, String),
+    /// The profile's channels with these words in their name.
+    FindChannels(String),
+    Guide(String),
+    ChooseGuide(String, GuideChange),
     Refuse(Refused),
 }
 
@@ -226,6 +250,19 @@ impl ItemChange {
             target_category_id: text_in(map.get("target_category_id"), BAD_CATEGORY)?,
             original_category_id: text_in(map.get("original_category_id"), BAD_CATEGORY)?,
         })
+    }
+}
+
+impl GuideChange {
+    fn read(body: &Value) -> Result<GuideChange, Refused> {
+        let channel = body.get("channel").and_then(Value::as_str);
+        match (body.get("guide").and_then(Value::as_str), channel) {
+            (Some("own"), _) => Ok(GuideChange::Own),
+            (Some("none"), _) => Ok(GuideChange::Without),
+            (Some("channel"), Some(id)) if !id.is_empty() => Ok(GuideChange::Of(id.to_string())),
+            (Some("channel"), _) => Err(Refused::bad("Choose a channel")),
+            _ => Err(Refused::bad("guide: own, none or channel")),
+        }
     }
 }
 
@@ -319,6 +356,14 @@ impl Asked {
                 Ok(Asked::ChangeItem(kind, at(4)?, ItemChange::read(body)?))
             }
             ("DELETE", "items", 5) => Ok(Asked::ResetItem(kind_at(3)?, at(4)?)),
+            ("GET", "channel-guides", 3) => {
+                let words = field(query, "search").map_err(|()| Refused::bad("Invalid search"))?;
+                Ok(Asked::FindChannels(words.unwrap_or_default()))
+            }
+            ("GET", "channel-guides", 4) => Ok(Asked::Guide(at(3)?)),
+            ("PUT", "channel-guides", 4) => {
+                Ok(Asked::ChooseGuide(at(3)?, GuideChange::read(body)?))
+            }
             _ => Err(Refused::bad("Unknown request")),
         }
     }
@@ -578,6 +623,8 @@ struct Item {
     hidden: Value,
     target: Value,
     place: Option<i64>,
+    /// A channel that does not show its own guide: "channel", "gone" or "none".
+    guide: Option<&'static str>,
 }
 
 impl Item {
@@ -593,6 +640,7 @@ impl Item {
                 "sort_order",
                 Some(self.place.map_or(Value::Null, Into::into)),
             ),
+            ("guide", self.guide.map(Value::from)),
         ])
     }
 }
@@ -656,6 +704,7 @@ impl<'a> Sources<'a> {
             hidden: shown(&ov.hidden, false.into())?,
             target: Value::String(target.to_string()),
             place: place_of(&ov.sort_order).ok_or(Stop::Left)?,
+            guide: None,
         })
     }
 
@@ -780,6 +829,11 @@ fn listed_items(c: &Connection, kind: GenreKind, category: Option<&str>) -> Resu
 
     let keys: Vec<String> = raw.iter().map(|r| content_key(kind, &r.id)).collect();
     let overrides = content_rows(c, &keys)?;
+    let guides = if kind == GenreKind::Channel {
+        Choices::read(c, profile(c)?)?
+    } else {
+        Choices::default()
+    };
     let mut items = Vec::with_capacity(raw.len());
     for r in &raw {
         let ov = overrides.get(&content_key(kind, &r.id));
@@ -800,6 +854,7 @@ fn listed_items(c: &Connection, kind: GenreKind, category: Option<&str>) -> Resu
             hidden,
             target,
             place,
+            guide: guides.of(&r.id).map(|choice| choice.word()),
         });
     }
 
@@ -815,6 +870,91 @@ fn listed_items(c: &Connection, kind: GenreKind, category: Option<&str>) -> Resu
         }
     }
     Ok(items_json(items))
+}
+
+/// The name the apps show for a channel of the profile; None: it is not in the list.
+fn channel_name(
+    c: &Connection,
+    profile: Option<i64>,
+    id: &str,
+) -> rusqlite::Result<Option<String>> {
+    c.query_row(
+        "SELECT COALESCE(NULLIF(o.display_name, ''), ch.name, '') FROM channels ch \
+         LEFT JOIN content_overrides o ON o.item_key = 'channel_' || ?2 WHERE ch.id = ?1 || ?2",
+        [row_prefix(profile).as_str(), id],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+/// The first channels of the profile whose name has all these words, each with its category:
+/// `{items: [{id, name, group}], more}`.
+fn find_channels(c: &Connection, words: &str) -> Result<String, Refused> {
+    check_name(Some(words))?;
+    let words = words.to_lowercase();
+    let words: Vec<&str> = words.split_whitespace().collect();
+    let mut found: Vec<Value> = Vec::new();
+    if words.is_empty() {
+        return Ok(json!({ "items": found, "more": false }).to_string());
+    }
+    let profile = profile(c)?;
+    let prefix = row_prefix(profile);
+    let mut statement = c.prepare_cached(
+        "SELECT substr(ch.id, length(?1) + 1), COALESCE(NULLIF(o.display_name, ''), ch.name, ''), g.title FROM channels ch \
+         LEFT JOIN content_overrides o ON o.item_key = 'channel_' || substr(ch.id, length(?1) + 1) \
+         LEFT JOIN genres g ON g.id = ?1 || 'channel_' || ch.tv_genre_id \
+         WHERE ch.profileId IS ?2 OR ?2 IS NULL ORDER BY ch.rowid",
+    )?;
+    let mut rows = statement.query((prefix, profile))?;
+    let mut has_more = false;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        let lower = name.to_lowercase();
+        if !words.iter().all(|word| lower.contains(word)) {
+            continue;
+        }
+        if found.len() == FOUND_MAX {
+            has_more = true;
+            break;
+        }
+        let (id, group): (String, Option<String>) = (row.get(0)?, row.get(2)?);
+        found.push(json!({ "id": id, "name": name, "group": group }));
+    }
+    Ok(json!({ "items": found, "more": has_more }).to_string())
+}
+
+/// What is chosen for a channel, and what the provider's own guide has for it now, whatever is chosen (so that the
+/// guide of a channel can be looked at before it is chosen): `{id, name, guide, channel, programmes}`, `guide` "own",
+/// "none", "channel" or "gone" (that channel is not in the list any more).
+fn guide_of(c: &Connection, id: &str, guides: &Guides, now: u64) -> Result<String, Refused> {
+    check_id(Some(id))?;
+    let profile = profile(c)?;
+    let no_channel = || Refused::new(404, NO_CHANNEL);
+    let name = channel_name(c, profile, id)?.ok_or_else(no_channel)?;
+    let choices = Choices::read(c, profile)?;
+    let choice = choices.of(id);
+    let other = match choice.and_then(|choice| choice.other.as_deref()) {
+        Some(other) => {
+            json!({ "id": other, "name": channel_name(c, profile, other)? })
+        }
+        None => Value::Null,
+    };
+    let programmes = match guides.current(c, now) {
+        Current::Ready(guide) => guide.own_programmes(id, now / 1000, SHOWN_PROGRAMMES),
+        Current::Absent | Current::Left => Vec::new(),
+    };
+    let programmes: Vec<Value> = programmes
+        .iter()
+        .map(|p| json!({ "name": p.name, "start": p.start, "stop": p.stop }))
+        .collect();
+    let said = json!({
+        "id": id,
+        "name": name,
+        "guide": choice.map_or("own", |choice| choice.word()),
+        "channel": other,
+        "programmes": programmes,
+    });
+    Ok(said.to_string())
 }
 
 // ---- changing ----
@@ -854,22 +994,27 @@ fn named(id: &str) -> &str {
 
 /// What follows a change that is stored: apps must not keep their lists, and the log names what was done.
 fn done(json: &str, who: &Admin, path: &str, detail: String) -> Said {
-    let event = Event {
+    Said::ok(json.into())
+        .then(After::Overrides)
+        .then(noted(who, path, detail))
+}
+
+/// The line of a change in the security log.
+fn noted(who: &Admin, path: &str, detail: String) -> After {
+    After::Event(Event {
         kind: CHANGED.into(),
         ip: who.ip.clone(),
         user_id: who.user,
         path: Some(path.into()),
         detail: Some(detail),
         user_agent: who.agent.clone(),
-    };
-    Said::ok(json.into())
-        .then(After::Overrides)
-        .then(After::Event(event))
+    })
 }
 
 const SUCCESS: &str = r#"{"success":true}"#;
 const GENRES: &str = "/api/admin/genres";
 const ITEMS: &str = "/api/admin/items";
+const CHANNEL_GUIDES: &str = "/api/admin/channel-guides";
 
 /// A new own category (genres.ts POST): its id and key. The id is `vcat_` and the time in milliseconds, the next
 /// free one if that is taken.
@@ -1078,15 +1223,57 @@ pub fn reset_category(
     Ok(())
 }
 
-/// A title is as the provider has it.
+/// A title is as the provider has it. Whether it was a channel that shows its own guide again.
 pub fn reset_item(
     c: &mut Connection,
     kind: GenreKind,
     id: &str,
     who: &Admin,
-) -> Result<(), Refused> {
+    now: u64,
+) -> Result<bool, Refused> {
     let tx = begin(c, who)?;
     drop_item(&tx, &content_key(kind, id))?;
+    let is_own_again = kind == GenreKind::Channel && own_guide(&tx, id)?;
+    if is_own_again {
+        mark_due(&tx, profile(&tx)?, id, now)?;
+    }
+    tx.commit()?;
+    Ok(is_own_again)
+}
+
+/// Which guide a channel shows. Both channels must be in the profile's list.
+pub fn change_guide(
+    c: &mut Connection,
+    id: &str,
+    change: &GuideChange,
+    who: &Admin,
+    now: u64,
+) -> Result<(), Refused> {
+    let tx = begin(c, who)?;
+    check_id(Some(id))?;
+    let profile = profile(&tx)?;
+    if channel_name(&tx, profile, id)?.is_none() {
+        return Err(Refused::new(404, NO_CHANNEL));
+    }
+    match change {
+        GuideChange::Own => {
+            if own_guide(&tx, id)? {
+                mark_due(&tx, profile, id, now)?;
+            }
+        }
+        GuideChange::Without => choose_guide(&tx, id, None, now)?,
+        GuideChange::Of(other) => {
+            check_id(Some(other))?;
+            if other == id {
+                return Err(Refused::bad("Choose another channel"));
+            }
+            if channel_name(&tx, profile, other)?.is_none() {
+                return Err(Refused::bad(NO_CHANNEL));
+            }
+            choose_guide(&tx, id, Some(other), now)?;
+            mark_due(&tx, profile, other, now)?;
+        }
+    }
     tx.commit()?;
     Ok(())
 }
@@ -1153,9 +1340,34 @@ fn run(c: &mut Connection, asked: &Asked, who: &Admin, x: &Ctx) -> Result<Option
             Ok(Some(done(SUCCESS, who, ITEMS, detail)))
         }
         Asked::ResetItem(kind, id) => {
-            reset_item(c, *kind, id, who)?;
+            let is_own_again = reset_item(c, *kind, id, who, now)?;
             let detail = format!("{} title {} reset", kind.name(), named(id));
-            Ok(Some(done(SUCCESS, who, ITEMS, detail)))
+            let said = done(SUCCESS, who, ITEMS, detail);
+            Ok(Some(if is_own_again {
+                said.then(After::Guide)
+            } else {
+                said
+            }))
+        }
+        Asked::FindChannels(words) => {
+            read_by(c, who)?;
+            Ok(Some(Said::ok(find_channels(c, words)?)))
+        }
+        Asked::Guide(id) => {
+            read_by(c, who)?;
+            Ok(Some(Said::ok(guide_of(c, id, x.guides, now)?)))
+        }
+        Asked::ChooseGuide(id, change) => {
+            change_guide(c, id, change, who, now)?;
+            let shown = match change {
+                GuideChange::Own => "its own".to_string(),
+                GuideChange::Without => "none".to_string(),
+                GuideChange::Of(other) => format!("that of channel {}", named(other)),
+            };
+            let detail = format!("guide of channel {}: {shown}", named(id));
+            // The apps' lists stay: the guide has a tag of its own (guide.rs).
+            let said = Said::ok(SUCCESS.into()).then(After::Guide);
+            Ok(Some(said.then(noted(who, CHANNEL_GUIDES, detail))))
         }
     }
 }
@@ -1186,7 +1398,6 @@ pub fn answer(db: &Mutex<Connection>, asked: &Asked, who: &Admin, x: &Ctx) -> Op
 mod tests {
     use super::*;
     use crate::catalog_route::tests::fill;
-    use serde_json::json;
 
     fn who(user: i64) -> Admin {
         Admin {
@@ -1298,7 +1509,11 @@ mod tests {
             serde_json::from_str(include_str!("../tests/cases/admin-content.json")).unwrap();
         let recorded_at = data["now"].as_u64().unwrap();
         let now = || recorded_at;
-        let x = Ctx { now: &now };
+        let guides = Guides::default();
+        let x = Ctx {
+            now: &now,
+            guides: &guides,
+        };
         let (mut answered, mut left) = (0, 0);
         for case in data["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
@@ -1407,10 +1622,125 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_gets_another_guide_or_none() {
+        let start: u64 = 1_800_000_000;
+        let c = crate::guide_choice::tests::database(&["1", "2", "3"], &[]);
+        c.execute_batch(
+            "INSERT INTO users (id, email, role, isActive, createdAt, updatedAt) VALUES (1, 'a@example.org', 'admin', 1, '', '');
+             INSERT INTO genres (id, title, type, profileId, createdAt, updatedAt) VALUES ('1_channel_9', 'News', 'channel', 1, '', '');
+             UPDATE channels SET tv_genre_id = '9' WHERE id = '1_2';
+             INSERT INTO content_overrides (item_key, item_type, display_name, createdAt, updatedAt) VALUES ('channel_2', 'channel', 'Two Renamed', '', '');
+             INSERT INTO channels (id, name, profileId, createdAt, updatedAt) VALUES ('2_8', 'Channel of another profile', 2, '', '');",
+        )
+        .unwrap();
+        let show = |name: &str, from: u64| json!({ "name": name, "start_timestamp": start + from, "stop_timestamp": start + from + 1800 });
+        let guide = json!({ "2": [show("Now", 0), show("Next", 1800), show("Later", 3600)] });
+        c.execute(
+            "INSERT INTO epg_cache (id, timestamp, data, profileId, createdAt, updatedAt) VALUES (1, ?1, ?2, 1, '', '')",
+            [crate::time::sequelize_date(start * 1000), guide.to_string()],
+        )
+        .unwrap();
+        let db = Mutex::new(c);
+        let now = || (start + 60) * 1000;
+        let guides = Guides::default();
+        let x = Ctx {
+            now: &now,
+            guides: &guides,
+        };
+        let ask = |method: &str, path: &str, query: Option<&str>, body: Value| {
+            let path = format!("/api/admin/{path}");
+            let asked = Asked::read(&method.parse().unwrap(), &path, query, &body);
+            let said = answer(&db, &asked, &who(1), &x).unwrap();
+            let json: Value = serde_json::from_str(&said.json).unwrap();
+            (said.status, json, said.after)
+        };
+        let get = |path: &str, query| ask("GET", path, query, Value::Null).1;
+        let choose =
+            |id: &str, body: Value| ask("PUT", &format!("channel-guides/{id}"), None, body);
+
+        // Found by the name the apps show, in this profile only.
+        let found = get("channel-guides", Some("search=renamed%20TWO"));
+        let two = json!({ "id": "2", "name": "Two Renamed", "group": "News" });
+        assert_eq!(found, json!({ "items": [two], "more": false }));
+        let all = get("channel-guides", Some("search=channel"));
+        assert_eq!(all["items"].as_array().unwrap().len(), 2, "{all}");
+        assert_eq!(get("channel-guides", None)["items"], json!([]));
+
+        // What runs in a guide is seen before it is chosen.
+        let two = get("channel-guides/2", None);
+        assert_eq!(two["guide"], "own");
+        assert_eq!(two["programmes"][0]["name"], "Now");
+        assert_eq!(two["programmes"].as_array().unwrap().len(), 2);
+
+        let (status, _, after) = choose("1", json!({ "guide": "channel", "channel": "2" }));
+        assert_eq!(status, 200);
+        assert!(
+            matches!(&after[0], After::Guide),
+            "the apps' lists do not move"
+        );
+        let due = || crate::guide_choice::due(&db.lock().unwrap(), Some(1)).unwrap();
+        assert_eq!(due(), ["2"]);
+        assert!(
+            matches!(&after[1], After::Event(e) if e.kind == CHANGED && e.detail.as_deref() == Some("guide of channel 1: that of channel 2"))
+        );
+        let one = get("channel-guides/1", None);
+        assert_eq!(one["guide"], "channel");
+        assert_eq!(one["channel"], json!({ "id": "2", "name": "Two Renamed" }));
+        assert_eq!(one["programmes"], json!([]), "its own has nothing");
+        assert_eq!(choose("3", json!({ "guide": "none" })).0, 200);
+        let words = || {
+            let items = get("items", Some("type=channel"));
+            let words = items.as_array().unwrap().iter().map(|i| i["guide"].clone());
+            words.collect::<Vec<_>>()
+        };
+        assert_eq!(words()[..3], [json!("channel"), Value::Null, json!("none")]);
+
+        // The other channel leaves the list: Admin can say why there is no guide.
+        db.lock()
+            .unwrap()
+            .execute("DELETE FROM channels WHERE id = '1_2'", [])
+            .unwrap();
+        let one = get("channel-guides/1", None);
+        assert_eq!(one["guide"], "gone");
+        assert_eq!(one["channel"], json!({ "id": "2", "name": null }));
+
+        // Back to its own, and a channel that is reset shows its own, too.
+        assert_eq!(choose("1", json!({ "guide": "own" })).0, 200);
+        let (status, _, after) = ask("DELETE", "items/channel/3", None, Value::Null);
+        assert_eq!(status, 200);
+        assert!(matches!(after.last(), Some(After::Guide)));
+        assert_eq!(due(), ["1", "2", "3"]);
+        assert_eq!(words()[..2], [Value::Null, Value::Null]);
+
+        // Not of this profile, itself, gone, too long, not understood: nothing is stored.
+        let long = "1".repeat(101);
+        for (id, body, status) in [
+            ("8", json!({ "guide": "none" }), 404),
+            ("1", json!({ "guide": "channel", "channel": "8" }), 400),
+            ("1", json!({ "guide": "channel", "channel": "1" }), 400),
+            ("1", json!({ "guide": "channel", "channel": "2" }), 400),
+            ("1", json!({ "guide": "channel", "channel": long }), 400),
+            ("1", json!({ "guide": "channel" }), 400),
+            ("1", json!({ "guide": 5 }), 400),
+            ("1", Value::Null, 400),
+            (long.as_str(), json!({ "guide": "none" }), 400),
+        ] {
+            let (said, json, after) = choose(id, body.clone());
+            assert_eq!(said, status, "{id} {body}: {json}");
+            assert!(after.is_empty());
+        }
+        assert_eq!(words()[..2], [Value::Null, Value::Null]);
+    }
+
+    #[test]
     fn nobody_but_an_admin_changes_or_reads_anything() {
         let db = database(&json!({ "profile": 1 }), &no_overrides(), 5);
         let now = || 5;
-        let x = Ctx { now: &now };
+        let guides = Guides::default();
+        let x = Ctx {
+            now: &now,
+            guides: &guides,
+        };
         let list = vec![("1".to_string(), 1)];
         let asks = [
             Asked::Categories(GenreKind::Movie),
@@ -1420,6 +1750,9 @@ mod tests {
             Asked::OrderItems(GenreKind::Movie, "10".into(), list),
             Asked::ResetOrder(GenreKind::Movie),
             Asked::ResetItem(GenreKind::Movie, "1".into()),
+            Asked::FindChannels("one".into()),
+            Asked::Guide("1".into()),
+            Asked::ChooseGuide("1".into(), GuideChange::Without),
             Asked::Refuse(Refused::bad("x")),
         ];
         // Account 2 is no admin, 9 is none, and an admin who was switched off is none.

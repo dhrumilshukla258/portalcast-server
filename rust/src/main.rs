@@ -81,9 +81,9 @@ use portalcast_accounts::{
 };
 use portalcast_base::{
     access_log, backup, body, catalog_build_json, channel_order, client_ip, crypto, db, env_file,
-    home_names, hygiene, integrity, js_json, js_math, left_to_node, local_time, log, md5, password,
-    private_address, provider_ids, provider_json, schema, sealed_cmd, secret, setting_list,
-    settings, sniff_image, time, title_clean, web_app,
+    guide_choice, home_names, hygiene, integrity, js_json, js_math, left_to_node, local_time, log,
+    md5, password, private_address, provider_ids, provider_json, schema, sealed_cmd, secret,
+    setting_list, settings, sniff_image, time, title_clean, web_app,
 };
 use portalcast_lists::{list_routes, list_side, provider_lists};
 use portalcast_media::{

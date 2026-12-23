@@ -1,5 +1,5 @@
 import { memoryNow } from "@/infra/memory";
-import { fetchAndCacheEpg, guideMayRefresh } from "@/content/epg";
+import { fetchAndCacheEpg, fetchDueGuides, guideMayRefresh } from "@/content/epg";
 import { epgGuideStamp } from "@/content/epgServe";
 import { serverManager } from "@/serverManager";
 import { logger } from "@/infra/logger";
@@ -81,6 +81,8 @@ class BackgroundJobService {
           "[BackgroundJobService] EPG needs update but server is busy. Skipping for now.",
         );
       }
+    } else if (await guideMayRefresh()) {
+      await fetchDueGuides();
     }
   }
 }

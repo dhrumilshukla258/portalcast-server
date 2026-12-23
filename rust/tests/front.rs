@@ -13,6 +13,8 @@ mod accounts;
 mod admin;
 #[path = "front/alone.rs"]
 mod alone;
+#[path = "front/channel_guide.rs"]
+mod channel_guide;
 #[path = "front/door.rs"]
 mod door;
 #[path = "front/env_file.rs"]

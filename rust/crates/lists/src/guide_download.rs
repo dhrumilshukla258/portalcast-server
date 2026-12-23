@@ -9,6 +9,12 @@
 //! most of whose channels were refused is stored as 5 hours old (and not at all when nobody answered),
 //! a failed store leaves the old rows.
 //!
+//! A channel whose own guide nobody sees, by an admin's choice (guide_choice.rs `unseen`), is not asked for, by
+//! hand neither, and keeps the programmes it had, so that taking the choice back shows them at once. A guide in
+//! memory (`local`) costs no question: there all are asked. One that is shown on another channel is asked for also
+//! where the group filter leaves its own channel out. A refresh takes long: the choices are read again at its end,
+//! and what came into use meanwhile is asked for then. In between, `fetch_due` asks for such a guide alone.
+//!
 //! Differences from Node, on purpose:
 //! - A channel refused twice keeps every programme of the stored guide's row (read back from it, only
 //!   those channels), where Node keeps the running and upcoming ones from the served guide (a window,
@@ -38,6 +44,7 @@
 
 #![allow(dead_code)] // wired by the lead
 
+use crate::guide_choice::{self, Choices};
 use crate::js_json::{JsObject, falsy};
 use crate::list_source::{ListSource, NO_SLOT, Pace, Reply};
 use crate::list_store;
@@ -71,6 +78,8 @@ const KEEP_PLAIN_BELOW: usize = 200;
 /// guideWait.ts FIRST_MS and LONGEST_MS.
 const FIRST_WAIT_MS: u64 = 30 * 60_000;
 const LONGEST_WAIT_MS: u64 = 3 * 60 * 60_000;
+/// guideWait.ts ASKED_LATELY_MS: a guide that is due is not asked for sooner after the channel's last question.
+const ASKED_LATELY_MS: u64 = 30 * 60_000;
 /// withBusyRetry: tries, and the wait after the n-th.
 const STORE_TRIES: u32 = 6;
 const STORE_WAIT_MS: u64 = 3000;
@@ -92,7 +101,8 @@ pub struct Knobs {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum End {
-    /// The guide was stored. `asked`: channels asked; `skipped`: left out as empty; `refused`: refused at first.
+    /// The guide was stored. `asked`: channels asked; `skipped`: left out as empty or as not shown; `refused`:
+    /// refused at first.
     Stored {
         asked: usize,
         skipped: usize,
@@ -106,7 +116,11 @@ pub enum End {
 
 /// guideWait.ts: the wait after a refresh that was mostly refused, per profile, in memory.
 #[derive(Default)]
-pub struct Waits(Mutex<HashMap<Option<i64>, (u32, u64)>>);
+pub struct Waits(
+    Mutex<HashMap<Option<i64>, (u32, u64)>>,
+    /// When each channel was asked for last.
+    Mutex<HashMap<(Option<i64>, String), u64>>,
+);
 
 impl Waits {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Option<i64>, (u32, u64)>> {
@@ -144,6 +158,29 @@ impl Waits {
     /// `forgetGuideWaits`: an admin's action; the next check may try at once.
     pub fn forget(&self) {
         self.lock().clear();
+        self.last_asked().clear();
+    }
+
+    fn last_asked(&self) -> std::sync::MutexGuard<'_, HashMap<(Option<i64>, String), u64>> {
+        self.1.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `guideAsked`: the provider was asked for this channel, whatever it said.
+    fn asked(&self, profile: Option<i64>, channel: &str, mono: u64) {
+        self.last_asked()
+            .insert((profile, channel.to_string()), mono);
+    }
+
+    /// `askedLately`: in the last half hour, by a refresh or alone.
+    fn asked_lately(&self, profile: Option<i64>, channel: &str) -> bool {
+        self.last_asked()
+            .contains_key(&(profile, channel.to_string()))
+    }
+
+    /// `forgetOldQuestions`.
+    fn forget_old_questions(&self, mono: u64) {
+        self.last_asked()
+            .retain(|_, at| mono.saturating_sub(*at) < ASKED_LATELY_MS);
     }
 }
 
@@ -596,14 +633,20 @@ fn bare_id(id: &str) -> &str {
     }
 }
 
-/// The channels to ask for, in the table's order: the profile's (all when there is none), narrowed to
-/// the groups when there are any.
-fn listed_channels(
-    db: &Path,
-    profile: Option<i64>,
-    groups: &[String],
-) -> Result<Vec<String>, String> {
+/// Whose guides are needed.
+struct Plan {
+    /// The channels, in the table's order: the profile's (all when there is none), narrowed to the groups when there
+    /// are any, and those whose guide is shown on one of them.
+    listed: Vec<String>,
+    /// Of any channels, those whose own guide nobody sees.
+    unseen: HashSet<String>,
+    /// Those whose own guide is shown on another.
+    sources: HashSet<String>,
+}
+
+fn plan_of(db: &Path, profile: Option<i64>, k: &Knobs) -> Result<Plan, String> {
     let c = open(db)?;
+    let groups = &k.groups;
     let wanted: HashSet<&str> = groups.iter().map(String::as_str).collect();
     let genre_ok: HashMap<String, bool> = if groups.is_empty() {
         HashMap::new()
@@ -627,23 +670,44 @@ fn listed_channels(
     };
     let mut statement = c.prepare(sql).map_err(|e| e.to_string())?;
     let mut rows = statement.query([profile]).map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
+    // Each with whether the groups have it.
+    let mut all: Vec<(String, bool)> = Vec::new();
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
         let ValueRef::Text(id) = row.get_ref(0).map_err(|e| e.to_string())? else {
             continue;
         };
         let id = bare_id(&String::from_utf8_lossy(id)).to_string();
-        if !groups.is_empty() {
-            let ValueRef::Text(genre) = row.get_ref(1).map_err(|e| e.to_string())? else {
-                continue;
+        let is_in = groups.is_empty()
+            || match row.get_ref(1).map_err(|e| e.to_string())? {
+                ValueRef::Text(genre) => {
+                    genre_ok.get(String::from_utf8_lossy(genre).as_ref()) == Some(&true)
+                }
+                _ => false,
             };
-            if genre_ok.get(String::from_utf8_lossy(genre).as_ref()) != Some(&true) {
-                continue;
-            }
-        }
-        out.push(id);
+        all.push((id, is_in));
     }
-    Ok(out)
+    let choices = Choices::read(&c, profile)
+        .map_err(|e| format!("the guides chosen could not be read: {e}"))?;
+    let shown: HashSet<&str> = all
+        .iter()
+        .filter(|(_, is_in)| *is_in)
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let sources = choices.sources(|id| shown.contains(id));
+    let owned = |ids: HashSet<&str>| ids.into_iter().map(String::from).collect::<HashSet<_>>();
+    let unseen = if k.local {
+        HashSet::new()
+    } else {
+        owned(choices.unseen(&sources))
+    };
+    let sources = owned(sources);
+    let is_needed = |(id, is_in): &(String, bool)| *is_in || sources.contains(id);
+    all.retain(is_needed);
+    Ok(Plan {
+        listed: all.into_iter().map(|(id, _)| id).collect(),
+        unseen,
+        sources,
+    })
 }
 
 fn read_empty(db: &Path, key: &str) -> Result<Empty, String> {
@@ -726,6 +790,16 @@ fn old_programmes(
     })
 }
 
+/// Whether one of these programmes (JSON text) has not ended.
+fn has_upcoming(programmes: &str, now_ms: u64) -> bool {
+    let runs = |programme: &Value| {
+        let stop = &programme["stop_timestamp"];
+        let stop = stop.as_f64().or_else(|| stop.as_str()?.trim().parse().ok());
+        stop.is_some_and(|stop| stop * 1000.0 > now_ms as f64)
+    };
+    serde_json::from_str::<Vec<Value>>(programmes).is_ok_and(|all| all.iter().any(runs))
+}
+
 /// Whether the stored guide has a programme that has not ended (epg.ts hasProgrammesLeft).
 fn has_programmes(db: &Path, profile: Option<i64>, now_ms: u64) -> Result<bool, String> {
     let data: Option<String> = open(db)?
@@ -739,19 +813,12 @@ fn has_programmes(db: &Path, profile: Option<i64>, now_ms: u64) -> Result<bool, 
     let Some(data) = data else {
         return Ok(false);
     };
-    let runs = |programme: &Value| {
-        let stop = &programme["stop_timestamp"];
-        let stop = stop.as_f64().or_else(|| stop.as_str()?.trim().parse().ok());
-        stop.is_some_and(|stop| stop * 1000.0 > now_ms as f64)
-    };
     let mut has = false;
     members(
         &mut *stored_reader(&data),
         &mut |_| true,
         &mut |_, value| {
-            has = has
-                || serde_json::from_str::<Vec<Value>>(&value)
-                    .is_ok_and(|programmes| programmes.iter().any(runs));
+            has = has || has_upcoming(&value, now_ms);
         },
     );
     Ok(has)
@@ -857,10 +924,12 @@ pub async fn refresh<S: ListSource, P: Pace>(
     // The profile this refresh is for: one slot, asked once.
     let slot = source.slot();
     let path: PathBuf = db.to_path_buf();
-    let listed = {
-        let (path, groups) = (path.clone(), k.groups.clone());
-        blocking(move || listed_channels(&path, profile, &groups)).await?
+    let plan = || {
+        let (path, k) = (path.clone(), k.clone());
+        blocking(move || plan_of(&path, profile, &k))
     };
+    let first = plan().await?;
+    let listed = &first.listed;
     if listed.is_empty() {
         return Ok(End::NoChannels);
     }
@@ -876,14 +945,13 @@ pub async fn refresh<S: ListSource, P: Pace>(
     let fetch_now = pace.now_ms();
     let mut pieces = Pieces::default();
     let mut to_fetch: Vec<&str> = Vec::new();
-    for id in &listed {
-        if !full && empty.skip(id, k.recheck_ms, fetch_now) {
+    for id in listed {
+        if first.unseen.contains(id) || (!full && empty.skip(id, k.recheck_ms, fetch_now)) {
             pieces.set(id, "[]");
         } else {
             to_fetch.push(id);
         }
     }
-    let skipped = listed.len() - to_fetch.len();
 
     // Channels refused (a failed sign-in, a 429 that outlasted the retries) are asked once more after
     // the rest; any still refused keep the programmes they had.
@@ -891,7 +959,9 @@ pub async fn refresh<S: ListSource, P: Pace>(
     let mut with_programmes = 0usize;
     for (n, batch) in to_fetch.chunks(BATCH).enumerate() {
         for &id in batch {
-            match ask_one(source, id, slot).await? {
+            let got = ask_one(source, id, slot).await?;
+            waits.asked(profile, id, mono());
+            match got {
                 Got::Programmes(text, has) => {
                     with_programmes += usize::from(has);
                     empty.note(id, has, pace.now_ms());
@@ -911,7 +981,9 @@ pub async fn refresh<S: ListSource, P: Pace>(
     let mut kept: Vec<&str> = Vec::new();
     let mut away = 0;
     for &id in &refused {
-        match ask_one(source, id, slot).await? {
+        let got = ask_one(source, id, slot).await?;
+        waits.asked(profile, id, mono());
+        match got {
             Got::Programmes(text, has) => {
                 with_programmes += usize::from(has);
                 pieces.set(id, &text);
@@ -923,13 +995,57 @@ pub async fn refresh<S: ListSource, P: Pace>(
             }
         }
     }
-    if !kept.is_empty() {
+
+    // What an admin chose meanwhile. What cannot be read again is as it was.
+    let last = plan().await.ok();
+    let last = last.as_ref().unwrap_or(&first);
+    let was_listed: HashSet<&str> = listed.iter().map(String::as_str).collect();
+    let was_asked: HashSet<&str> = to_fetch.iter().copied().collect();
+    let mut not_shown: Vec<&str> = Vec::new();
+    let (mut asked, mut counted) = (to_fetch.len(), listed.len());
+    let mut late_refused = 0;
+    for id in &last.listed {
+        let is_new = !was_listed.contains(id.as_str());
+        if was_asked.contains(id.as_str()) || (is_new && !last.sources.contains(id)) {
+            continue;
+        }
+        counted += usize::from(is_new);
+        if last.unseen.contains(id) {
+            not_shown.push(id);
+            continue;
+        }
+        if !is_new && !first.unseen.contains(id) {
+            continue; // left out as one without a guide
+        }
+        pieces.set(id, "[]");
+        if !full && empty.skip(id, k.recheck_ms, fetch_now) {
+            continue;
+        }
+        asked += 1;
+        let got = ask_one(source, id, slot).await?;
+        waits.asked(profile, id, mono());
+        match got {
+            Got::Programmes(text, has) => {
+                with_programmes += usize::from(has);
+                pieces.set(id, &text);
+                empty.note(id, has, pace.now_ms());
+            }
+            Got::Refused { away: gone } => {
+                late_refused += 1;
+                kept.push(id);
+                away += usize::from(gone);
+            }
+        }
+    }
+    let skipped = counted - asked;
+    if !kept.is_empty() || !not_shown.is_empty() {
+        let as_before = || kept.iter().chain(&not_shown);
         let (path, wanted) = (
             path.clone(),
-            kept.iter().map(|id| id.to_string()).collect::<HashSet<_>>(),
+            as_before().map(|id| id.to_string()).collect::<HashSet<_>>(),
         );
         let old = blocking(move || old_programmes(&path, profile, &wanted)).await?;
-        for id in &kept {
+        for id in as_before() {
             match old.get(*id) {
                 Some(held) => pieces.set_packed(id, held),
                 None => pieces.set(id, "[]"),
@@ -937,7 +1053,6 @@ pub async fn refresh<S: ListSource, P: Pace>(
         }
     }
 
-    let asked = to_fetch.len();
     let failed = most_refused(kept.len(), asked);
     // Not one channel has programmes (`{"js":[]}` for all, or all left out): nothing worth replacing the
     // guide with.
@@ -1022,7 +1137,8 @@ pub async fn refresh<S: ListSource, P: Pace>(
             .unwrap_or(true)
     };
     if keep_empty && !is_hollow {
-        empty.keep_listed(&listed.iter().map(String::as_str).collect());
+        let all = listed.iter().chain(&last.listed);
+        empty.keep_listed(&all.map(String::as_str).collect());
         let (value, at) = (empty.to_json(), pace.now_ms());
         // Not kept: asked again next time, nothing else.
         let _ = blocking(move || write_empty(&path, &key, &value, at)).await;
@@ -1031,11 +1147,160 @@ pub async fn refresh<S: ListSource, P: Pace>(
         End::Stored {
             asked,
             skipped,
-            refused: refused.len(),
+            refused: refused.len() + late_refused,
         }
     } else {
         End::Kept
     })
+}
+
+/// The stored guide with other programmes for some channels: a new row with the old one's time, so that the next
+/// refresh comes when it would. False: the guide is another one by now, and nothing is changed.
+fn put_into_guide(
+    db: &Path,
+    profile: Option<i64>,
+    answers: &[(String, String)],
+    now: u64,
+) -> Result<bool, String> {
+    let mut c = open(db)?;
+    let row: Option<(i64, String, String)> = c
+        .query_row(
+            "SELECT id, timestamp, data FROM epg_cache WHERE profileId IS ?1 ORDER BY timestamp DESC LIMIT 1",
+            [profile],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((id, stamp, data)) = row else {
+        return Ok(false);
+    };
+    let mut pieces = Pieces::default();
+    members(
+        &mut *stored_reader(&data),
+        &mut |_| true,
+        &mut |key, value| {
+            pieces.set(&key, &value);
+        },
+    )
+    .ok_or("the stored guide could not be read")?;
+    drop(data);
+    for (channel, programmes) in answers {
+        pieces.set(channel, programmes);
+    }
+    let packed = pieces.gzip().map_err(|e| e.to_string())?;
+    drop(pieces);
+    let data = base64(&packed);
+    let at = sequelize_date(now);
+    let mut store = || -> rusqlite::Result<bool> {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute("DELETE FROM epg_cache WHERE id = ?1", [id])? == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO epg_cache (timestamp, data, profileId, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![stamp, data, profile, at],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    };
+    store().map_err(|e| format!("the guide could not be stored: {e}"))
+}
+
+/// Asks for the guides that came back into use (guide_choice.rs `due`) and have no programme left: one question
+/// each. Not while the wait after a refused refresh goes on, nor within half an hour of the channel's last question,
+/// whoever asked it: such a channel stays due, as one the provider refuses. An empty answer settles it, and does not
+/// count towards leaving the channel out as one without a guide. Whether the stored guide changed. The caller keeps
+/// this and a refresh apart.
+pub async fn fetch_due<S: ListSource, P: Pace>(
+    db: &Path,
+    source: &S,
+    clocks: Clocks<'_, P>,
+    profile: Option<i64>,
+    k: &Knobs,
+    waits: &Waits,
+) -> Result<bool, String> {
+    let Clocks { pace, mono } = clocks;
+    waits.forget_old_questions(mono());
+    if !waits.over(profile, mono()) {
+        return Ok(false);
+    }
+    let slot = source.slot();
+    let (path, key, now) = (db.to_path_buf(), empty_key(profile), pace.now_ms());
+    let found = {
+        let (path, key, k) = (path.clone(), key.clone(), k.clone());
+        blocking(move || {
+            let due = guide_choice::due(&open(&path)?, profile).map_err(|e| e.to_string())?;
+            // Without a guide a refresh is due, which asks for these too.
+            if due.is_empty() || stored_stamp(&path, profile)?.is_none() {
+                return Ok(None);
+            }
+            let plan = plan_of(&path, profile, &k)?;
+            let empty = read_empty(&path, &key)?;
+            let data: String = open(&path)?
+                .query_row(
+                    "SELECT data FROM epg_cache WHERE profileId IS ?1 ORDER BY timestamp DESC LIMIT 1",
+                    [profile],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let mut has_some: HashSet<String> = HashSet::new();
+            members(
+                &mut *stored_reader(&data),
+                &mut |id| due.iter().any(|one| one == id),
+                &mut |id, programmes| {
+                    if has_upcoming(&programmes, now) {
+                        has_some.insert(id);
+                    }
+                },
+            );
+            let (ask, settled): (Vec<String>, Vec<String>) = due.into_iter().partition(|id| {
+                plan.listed.contains(id)
+                    && !plan.unseen.contains(id)
+                    && !has_some.contains(id)
+                    && !empty.skip(id, k.recheck_ms, now)
+            });
+            Ok(Some((ask, settled, empty)))
+        })
+        .await?
+    };
+    let Some((ask, mut settled, mut empty)) = found else {
+        return Ok(false);
+    };
+    let mut answers: Vec<(String, String)> = Vec::new();
+    for id in ask {
+        if waits.asked_lately(profile, &id) {
+            continue;
+        }
+        let got = ask_one(source, &id, slot).await?;
+        waits.asked(profile, &id, mono());
+        let Got::Programmes(text, has) = got else {
+            continue;
+        };
+        if has {
+            empty.note(&id, true, pace.now_ms());
+            answers.push((id.clone(), text));
+        }
+        settled.push(id);
+    }
+    if source.slot() != slot {
+        return Err(SWITCHED.to_string());
+    }
+    let at = pace.now_ms();
+    blocking(move || {
+        let has_answers = !answers.is_empty();
+        if has_answers {
+            if !put_into_guide(&path, profile, &answers, at)? {
+                return Ok(false); // they stay due
+            }
+            write_empty(&path, &key, &empty.to_json(), at)?;
+        }
+        let c = open(&path)?;
+        for id in &settled {
+            guide_choice::forget_due(&c, profile, id).map_err(|e| e.to_string())?;
+        }
+        Ok(has_answers)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -1085,6 +1350,9 @@ mod tests {
         /// Where Rust asks again what Node asked once (a refusal Node takes as an answer): the last
         /// answer goes on.
         repeat: bool,
+        /// What an admin chooses in the middle: after how many questions, the choices, and the database.
+        during: Option<(usize, Value)>,
+        db: Mutex<PathBuf>,
     }
 
     const SLOT: u64 = 5;
@@ -1106,6 +1374,10 @@ mod tests {
                 slot: AtomicU64::new(SLOT),
                 switch_after: usize::MAX,
                 repeat: case["differs"] == true,
+                during: case["during"]["after"]
+                    .as_u64()
+                    .map(|after| (after as usize, case["during"]["choices"].clone())),
+                db: Mutex::default(),
             }
         }
 
@@ -1130,6 +1402,18 @@ mod tests {
                 events.push(Ev::Ask(id.clone(), at));
                 events.len()
             };
+            if let Some((after, choices)) = &self.during
+                && *after == asked
+            {
+                let c = Connection::open(&*self.db.lock().unwrap()).unwrap();
+                for (channel, other) in choices.as_object().unwrap() {
+                    if other == "own" {
+                        guide_choice::own_guide(&c, channel).unwrap();
+                    } else {
+                        guide_choice::choose_guide(&c, channel, other.as_str(), 1).unwrap();
+                    }
+                }
+            }
             if asked == self.switch_after {
                 self.slot.store(SLOT + 1, Ordering::SeqCst);
             }
@@ -1271,6 +1555,7 @@ mod tests {
     }
 
     fn run_with(db: &Path, replay: &Replay, case: &Value, waits: &Waits) -> Result<End, String> {
+        *replay.db.lock().unwrap() = db.to_path_buf();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
@@ -1541,6 +1826,114 @@ mod tests {
         assert!(runtime.block_on(end).unwrap_err().contains("switched"));
         assert_eq!(after_of(&db), before);
         assert!(waits.over(profile, 0), "an edited profile has no wait");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A guide nobody saw for days is seen again: one question, once, and the rest of the guide and its time stay.
+    #[test]
+    fn a_guide_that_is_seen_again_is_asked_for_alone() {
+        let recording = recorded();
+        let case = case_named(&recording, "exactly five channels, no pause");
+        let mut case = case.clone();
+        let now = case["now"].as_u64().unwrap();
+        let show = |name: &str, end: u64| json!([{ "name": name, "start_timestamp": now / 1000 - 9000, "stop_timestamp": end / 1000 }]);
+        let (over, later) = (now - 1000, now + 3_600_000);
+        let guide = json!({ "1": show("Over", over), "2": show("On", later), "3": show("Over", over), "4": show("Over", over) });
+        case["before"]["epg_cache"] = json!([{
+            "id": 9, "timestamp": sequelize_date(now - 3_600_000), "data": guide.to_string(), "profileId": case["profile"],
+        }]);
+        let dir = folder("due");
+        let db = install(&dir, &case["before"]);
+        let profile = case["profile"].as_i64();
+        let c = Connection::open(&db).unwrap();
+        // 1 has run out; 2 has not; 4 is not seen; 77 is no channel. 3 has run out, too, but nobody chose anything.
+        guide_choice::choose_guide(&c, "4", None, 1).unwrap();
+        for id in ["1", "2", "4", "77"] {
+            guide_choice::mark_due(&c, profile, id, 1).unwrap();
+        }
+        let waits = Waits::default();
+        let fetch_at = |replay: &Replay, minute: u64| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let k = knobs(&case);
+            let clocks = Clocks {
+                pace: replay,
+                mono: &|| minute * 60_000,
+            };
+            runtime.block_on(fetch_due(&db, replay, clocks, profile, &k, &waits))
+        };
+        let fetch = |replay: &Replay| fetch_at(replay, 90);
+        // Not while the wait after a refused refresh goes on (a paused sign-in).
+        let mut away = case.clone();
+        away["answers"]["1"] = json!(["down"]);
+        let replay = Replay::new(&away);
+        waits.refused(profile, true, 0);
+        assert_eq!(fetch_at(&replay, 29), Ok(false));
+        assert!(replay.events().is_empty());
+        // Refused: it stays due, alone, and is not asked again within half an hour, whatever an admin chooses.
+        assert_eq!(fetch_at(&replay, 30), Ok(false));
+        assert_eq!(fetch_at(&replay, 59), Ok(false));
+        assert_eq!(replay.events(), [Ev::Ask("1".into(), 0)]);
+        assert_eq!(guide_choice::due(&c, profile).unwrap(), ["1"]);
+
+        let before = after_of(&db)["epg_cache"][0].clone();
+        let replay = Replay::new(&case);
+        assert_eq!(fetch(&replay), Ok(true));
+        assert_eq!(replay.events(), [Ev::Ask("1".into(), 0)]);
+        let after = after_of(&db)["epg_cache"].clone();
+        assert_eq!(after.as_array().unwrap().len(), 1);
+        assert_eq!(after[0]["timestamp"], before["timestamp"]);
+        let (old, new) = (
+            pairs(before["guide"].as_str().unwrap()),
+            pairs(after[0]["guide"].as_str().unwrap()),
+        );
+        assert_eq!(old[1..], new[1..]);
+        assert!(new[0].1.contains("Channel 1 0"), "{}", new[0].1);
+        // Another row: what is held of the guide is read again (guide.rs).
+        let id: i64 = c
+            .query_row("SELECT id FROM epg_cache", [], |r| r.get(0))
+            .unwrap();
+        assert_ne!(id, 9);
+
+        let replay = Replay::new(&case);
+        assert_eq!(fetch(&replay), Ok(false));
+        assert!(replay.events().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A channel a refresh has just asked for is not asked again right after it; and an empty answer to the one
+    /// question later does not make it one without a guide, left out for days.
+    #[test]
+    fn a_refresh_and_a_due_guide_do_not_ask_twice() {
+        let recording = recorded();
+        let mut case = case_named(&recording, "exactly five channels, no pause").clone();
+        case["answers"]["1"] = json!([{ "ok": r#"{"js":[]}"# }, { "ok": r#"{"js":[]}"# }]);
+        let dir = folder("twice");
+        let db = install(&dir, &case["before"]);
+        let (profile, waits) = (case["profile"].as_i64(), Waits::default());
+        let replay = Replay::new(&case);
+        let end = run_with(&db, &replay, &case, &waits);
+        assert!(matches!(end, Ok(End::Stored { .. })), "{end:?}");
+        let c = Connection::open(&db).unwrap();
+        guide_choice::mark_due(&c, profile, "1", 1).unwrap();
+        replay.events();
+        let noted = after_of(&db)["system_config"][0]["value"].clone();
+        for (minute, asked) in [(1, 0), (29, 0), (31, 1), (32, 0)] {
+            let clocks = Clocks {
+                pace: &replay,
+                mono: &|| minute * 60_000,
+            };
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let k = knobs(&case);
+            let done = runtime.block_on(fetch_due(&db, &replay, clocks, profile, &k, &waits));
+            assert_eq!(done, Ok(false), "{minute}");
+            assert_eq!(replay.events().len(), asked, "{minute}");
+        }
+        assert!(guide_choice::due(&c, profile).unwrap().is_empty());
+        assert_eq!(after_of(&db)["system_config"][0]["value"], noted);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

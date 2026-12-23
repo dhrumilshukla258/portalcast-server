@@ -652,7 +652,7 @@ enum Holds {
 fn holds(c: &Connection, kind: Kind, category: &str) -> rusqlite::Result<Holds> {
     let key = kind.key(category);
     Ok(match stored(c, &key) {
-        Ok(Some(list)) if list.len() == 0 => Holds::Nothing,
+        Ok(Some(list)) if list.is_empty() => Holds::Nothing,
         Ok(Some(_)) => Holds::Titles,
         Ok(None) if !is_there(c, &key)? => Holds::NoList,
         _ => Holds::Unreadable,

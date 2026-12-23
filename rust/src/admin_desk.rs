@@ -31,7 +31,9 @@ use crate::api::Stamps;
 use crate::body::Body;
 use crate::catalog_route::Catalog;
 use crate::failure_rows::Overrides;
+use crate::guide::Guides;
 use crate::jobs::Jobs;
+use crate::list_side::Lists;
 use crate::live_connection::LiveConnection;
 use crate::log::{self, Level};
 use crate::password::ITERATIONS;
@@ -77,6 +79,9 @@ pub struct Given {
     pub node: Call,
     pub figures: Option<Arc<FiguresHere>>,
     pub overrides: Arc<Overrides>,
+    pub guides: Arc<Guides>,
+    /// The provider's lists and the guide's download, when they are here; None: Node's.
+    pub lists: Option<Arc<Lists>>,
     /// The broken streams, when their rows are written here.
     pub failures: Option<FailuresHere>,
     /// The titles, when they are kept here.
@@ -282,10 +287,15 @@ impl Desk {
         let query = asked.query.as_deref();
         let asked = admin_content::Asked::read(&asked.method, &asked.path, query, &body);
         let (db, who) = (self.given.db.clone(), who.clone());
+        let guides = self.given.guides.clone();
         let made = tokio::task::spawn_blocking(move || {
             let own = is_read.then(|| admin_content::reader(&db)).flatten();
             let db = own.as_ref().unwrap_or(&db);
-            admin_content::answer(db, &asked, &who, &admin_content::Ctx { now: &now_ms })
+            let x = admin_content::Ctx {
+                now: &now_ms,
+                guides: &guides,
+            };
+            admin_content::answer(db, &asked, &who, &x)
         });
         match made.await {
             Ok(Some(said)) => said,
@@ -409,6 +419,17 @@ impl Desk {
                 }
             }
             After::Overrides => given.overrides.changed().await,
+            After::Guide => match &given.lists {
+                Some(lists) => lists.guide_chosen(),
+                None => {
+                    let limit = Duration::from_secs(10);
+                    let told = (given.node)("/__front/guide-chosen", json!({}), limit);
+                    if let Err(error) = told.await {
+                        // It looks for what is due every half hour, too.
+                        crate::front::log(json!({ "event": "guide_not_told", "error": error }));
+                    }
+                }
+            },
             After::Titles => {
                 if let Some(titles) = &given.titles {
                     titles.changed().await;

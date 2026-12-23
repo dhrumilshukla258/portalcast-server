@@ -326,7 +326,7 @@ fn run_program(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
-    let ways: &[&str] = if crate::alone::is_on() {
+    let ways: &[&str] = if crate::rust_switch::is_on() {
         &crate::outbound_way::VARIABLES
     } else {
         &[]
