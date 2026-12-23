@@ -368,6 +368,21 @@ impl Place {
         })
     }
 
+    /// Whether a file that could not be opened says nothing of itself: its library's folder is not there or has
+    /// nothing in it, as when a disk is not mounted, or the disk answers with an error. On a blocking thread.
+    fn is_away(&self) -> bool {
+        let first = std::fs::read_dir(&self.folder).map(|mut names| names.next());
+        if !matches!(first, Ok(Some(Ok(_)))) {
+            return true;
+        }
+        let looked = std::fs::metadata(&self.path);
+        let opened = looked.and_then(|about| match about.is_file() {
+            true => File::open(&self.path).map(drop),
+            false => Ok(()),
+        });
+        opened.is_err_and(|e| !is_answer(e.kind()))
+    }
+
     /// Rules 3 and 4, on a blocking thread. `between`: what happens after the path was checked (tests).
     fn open(&self, between: impl FnOnce()) -> Opened {
         let real = |path: &Path| std::fs::canonicalize(path).ok();
@@ -395,6 +410,15 @@ impl Place {
             Opened::Refused
         }
     }
+}
+
+/// Whether an error is about the file, and not about its disk.
+fn is_answer(error: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind::{InvalidFilename, NotADirectory, NotFound, PermissionDenied};
+    matches!(
+        error,
+        NotFound | NotADirectory | PermissionDenied | InvalidFilename
+    )
 }
 
 enum Opened {
@@ -661,7 +685,7 @@ pub enum Whole {
     Bytes(Vec<u8>),
     /// Not there, empty, longer than it may be, or not to be read.
     Gone,
-    /// Its disk does not answer.
+    /// Its disk does not answer, or with an error, or is not mounted.
     Silent,
 }
 
@@ -777,6 +801,7 @@ impl Library {
                     }
                 }
                 Opened::Refused => return None,
+                _ if place.is_away() => Whole::Silent,
                 _ => Whole::Gone,
             };
             Some(whole)

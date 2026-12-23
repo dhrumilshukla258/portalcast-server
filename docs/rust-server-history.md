@@ -1360,6 +1360,11 @@ Tests: `few_requests_wait_for_a_disk_that_hangs`, `a_disk_that_starts_in_time_gi
 `a_picture_keeps_its_version_until_it_changes`, "pictures replaced" in `library-scan.json` (recorded anew), `test/picture-versions.test.ts`. ffmpeg's words are
 tried by `scripts/smoke-media.sh` with the image's own ffmpeg and by `a_real_ffmpeg_takes_the_words` where there is one. The Node tests ran; Rust was not
 compiled when this was written.
+
+2026-12-23, last look: a pass while the library's folder was not mounted noted every missing copy as gone for good. A folder that is missing or empty, or a
+disk error, is "away" now: nothing is noted and the pass comes again (an hour, doubling to a day). Four requests wait for a copy, not eight: a browser has six
+connections to an address. Tests: `pictures_of_a_folder_that_was_away_are_made_when_it_is_back`, `only_an_error_of_the_disk_is_no_answer`. Not compiled when this was written.
+
 ## Node holds the catalog on demand and Rust builds it, by default (2026-12-23)
 
 `catalogHold` is `onDemand` where nothing is saved. As before it counts only behind the Rust front door without TLS in Node; every other

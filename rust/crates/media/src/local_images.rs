@@ -59,8 +59,9 @@ const YEAR: &str = "public, max-age=31536000, immutable";
 const STEPS: usize = 8;
 /// How long a request without a copy waits: a disk takes about 11 s to start.
 const WAIT: Duration = Duration::from_secs(15);
-/// So many requests wait like that at once.
-const WAITING: usize = 8;
+/// So many requests wait like that at once. A browser has six connections to an address, and the page and the
+/// player need some.
+const WAITING: usize = 4;
 /// How long an app keeps an original that is sent because it could not be scaled.
 const PASSING: &str = "public, max-age=600";
 /// ffmpeg has no place free.
@@ -210,6 +211,14 @@ fn all_of(conn: &Connection, has_jellyfin: bool) -> rusqlite::Result<Vec<Origina
         });
     }
     Ok(all)
+}
+
+/// What a pass did.
+#[derive(Debug)]
+pub struct Pass {
+    pub made: usize,
+    /// Nothing is left that may be had later: no disk was away, for one.
+    pub is_whole: bool,
 }
 
 /// A copy the pass is to make.
@@ -571,13 +580,13 @@ impl Library {
         .await
     }
 
-    /// Makes the copies that are missing, for after a scan: the disk is awake then. How many were made.
+    /// Makes the copies that are missing, for after a scan: the disk is awake then.
     pub async fn make_ahead(
         self: &Arc<Self>,
         config: &Config,
         facts: &Facts,
         secret: &Secret,
-    ) -> Result<usize, Left> {
+    ) -> Result<Pass, Left> {
         let has_jellyfin = Server::of(config).is_some();
         let all = self.read(move |conn| all_of(conn, has_jellyfin).map_err(|_| "database"));
         let all = all.await?;
@@ -590,7 +599,7 @@ impl Library {
             let address = name.split('|').next().unwrap_or("");
             name.starts_with('c') || known.contains(address)
         });
-        let mut made = 0;
+        let (mut made, mut is_whole) = (0, true);
         // A Jellyfin that hangs holds up none of the folders'.
         for is_jellyfins in [false, true] {
             let mut work = VecDeque::new();
@@ -631,6 +640,7 @@ impl Library {
                         Made::Yes => (made, away, busy) = (made + 1, 0, 0),
                         Made::No => (away, busy) = (0, 0),
                         Made::Away => {
+                            is_whole = false;
                             away += 1;
                             break;
                         }
@@ -647,7 +657,8 @@ impl Library {
                 drop(turn);
                 notes.write(&file).await;
             }
-            if made > 0 || !work.is_empty() {
+            is_whole &= work.is_empty();
+            if made > 0 || !is_whole {
                 crate::log(serde_json::json!({
                     "event": "library_pictures_made", "made": made, "left": work.len(),
                     "jellyfin": is_jellyfins,
@@ -655,7 +666,7 @@ impl Library {
             }
         }
         notes.write(&file).await;
-        Ok(made)
+        Ok(Pass { made, is_whole })
     }
 
     async fn make_one(

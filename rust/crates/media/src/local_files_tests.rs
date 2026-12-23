@@ -1224,13 +1224,13 @@ async fn few_requests_wait_for_a_disk_that_hangs() {
     let gate: Arc<Gate> = Arc::default();
     hang(&library, &asking.films(), &gate).await;
     let all = ask_all(&asking, &library, &FIVE, &["", "&w=780", "&w=1280"]).await;
-    // None of them may be kept; eight waited, the others were told at once.
+    // None of them may be kept; four waited, the others were told at once.
     assert!(
         all.iter()
             .all(|(status, is_kept, _)| (*status, *is_kept) == (503, false))
     );
     let waited = |at: &&(u16, bool, Duration)| at.2 >= Duration::from_millis(1500);
-    assert_eq!((all.len(), all.iter().filter(waited).count()), (15, 8));
+    assert_eq!((all.len(), all.iter().filter(waited).count()), (15, 4));
     // What needs no disk of the library is not held up: a copy, and a picture chosen in Admin.
     let begun = Instant::now();
     let got = asking.ask(&library, "1.poster.5", "&w=342").await;
@@ -1320,7 +1320,7 @@ async fn what_cannot_be_made_starts_no_disk_again() {
     let facts = facts();
     let make = async |library: &Arc<Library>| {
         let made = library.make_ahead(&asking.config, &facts, &asking.secret);
-        made.await.unwrap()
+        made.await.unwrap().made
     };
     let library = asking.library(1);
     assert!(make(&library).await > 0);
@@ -1346,6 +1346,46 @@ async fn what_cannot_be_made_starts_no_disk_again() {
     assert_eq!(got, (200, true, pattern(0, 1234)));
 }
 
+/// A folder without its disk: not there, or the empty one it is mounted on.
+#[tokio::test]
+async fn pictures_of_a_folder_that_was_away_are_made_when_it_is_back() {
+    for is_empty in [false, true] {
+        let asking = Asking::start(&format!("pictures-away-{is_empty}"), "off").await;
+        let (films, away) = (asking.films(), asking.folder.0.join("away"));
+        let facts = facts();
+        std::fs::rename(&films, &away).unwrap();
+        if is_empty {
+            std::fs::create_dir(&films).unwrap();
+        }
+        let library = asking.library(1);
+        let pass = library.make_ahead(&asking.config, &facts, &asking.secret);
+        assert!(!pass.await.unwrap().is_whole);
+        asking.at_rest(&library).await;
+        if is_empty {
+            std::fs::remove_dir(&films).unwrap();
+        }
+        std::fs::rename(&away, &films).unwrap();
+        // The same library, then one after a start: nothing was noted in either.
+        let again = asking.library(1);
+        let pass = library.make_ahead(&asking.config, &facts, &asking.secret);
+        assert!(pass.await.unwrap().made > 0);
+        asking.at_rest(&library).await;
+        let pass = again.make_ahead(&asking.config, &facts, &asking.secret);
+        assert_eq!(pass.await.unwrap().made, 0);
+        let got = asking.ask(&again, "1.backdrop.5", "&w=1280").await;
+        assert_eq!(got, (200, true, pattern(0, 300_000)));
+    }
+}
+
+#[test]
+fn only_an_error_of_the_disk_is_no_answer() {
+    use std::io::ErrorKind;
+    assert!(is_answer(ErrorKind::NotFound) && is_answer(ErrorKind::PermissionDenied));
+    // EIO.
+    let broken = std::io::Error::from_raw_os_error(5).kind();
+    assert!(cfg!(windows) || !is_answer(broken));
+}
+
 #[tokio::test]
 async fn copies_are_made_ahead_in_their_turn() {
     let asking = Asking::start("pictures-turn", "off").await;
@@ -1358,7 +1398,7 @@ async fn copies_are_made_ahead_in_their_turn() {
         assert_eq!(got.0, 200);
     };
     let made = portalcast_base::heavy_turn::waits_its_turn(work, has_begun, viewer).await;
-    assert!(made.unwrap() > 0);
+    assert!(made.unwrap().made > 0);
 }
 
 #[tokio::test]
@@ -1426,7 +1466,7 @@ async fn after_a_scan_every_copy_is_there() {
     let make = async |library: &Arc<Library>| {
         let facts = facts();
         let made = library.make_ahead(&asking.config, &facts, &asking.secret);
-        let made = made.await.unwrap();
+        let made = made.await.unwrap().made;
         asking.at_rest(library).await;
         made
     };
