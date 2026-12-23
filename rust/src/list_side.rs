@@ -551,7 +551,13 @@ impl Lists {
             }
             let (db, source) = (&self.database, &begun.source);
             let (profile, knobs) = (begun.facts.profile, self.guide_knobs(&begun));
-            match guide_download::fetch_due(db, source, &RealPace, profile, &knobs).await {
+            let mono = || self.mono();
+            let clocks = Clocks {
+                pace: &RealPace,
+                mono: &mono,
+            };
+            let waits = &self.waits;
+            match guide_download::fetch_due(db, source, clocks, profile, &knobs, waits).await {
                 Ok(false) => {}
                 Ok(true) => self.tell_or_log(&Changed::default(), true).await,
                 Err(why) => {

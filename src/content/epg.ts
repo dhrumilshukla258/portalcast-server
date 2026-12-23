@@ -15,7 +15,7 @@ import { primeEpgSnapshot, getEpgSnapshot, guideEnd, guideParts, isNewestGuide, 
 import { dueGuides, forgetDueGuide, guideChoices, guideSources, unseenGuides, type GuideChoice } from "@/content/guideChoice";
 import { inBackground } from "@/services/portalPace";
 import { SystemConfig } from "@/models/SystemConfig";
-import { guideRefreshed, guideEmpty, guideRefused, guideWaitOver } from "@/content/guideWait";
+import { askedLately, forgetOldQuestions, guideAsked, guideRefreshed, guideEmpty, guideRefused, guideWaitOver } from "@/content/guideWait";
 import { isProviderDown } from "@/streaming/providerDown";
 import { askLists, listsByRust } from "@/content/listsFromRust";
 import { EpgCache as StoredGuide } from "@/models/EpgCache";
@@ -143,7 +143,8 @@ let lookAgain = false;
 
 /**
  * Asks for the guides that came back into use by an admin's choice and have no programme left: one question each,
- * once; a channel the portal refuses stays due (rust/src/guide_download.rs `fetch_due`). Looked at after a choice,
+ * not while the wait after a refused refresh goes on, nor within half an hour of the channel's last question; a
+ * channel the portal refuses stays due, an empty answer settles it (rust/src/guide_download.rs `fetch_due`). Looked at after a choice,
  * after a refresh (one under way asks itself) and every half hour. Never rejects.
  */
 export async function fetchDueGuides(): Promise<void> {
@@ -164,6 +165,8 @@ export async function fetchDueGuides(): Promise<void> {
 
 async function fetchDueNow(): Promise<void> {
   const profileId = (await ConfigProfile.findOne({ where: { isActive: true }, attributes: ["id"] }))?.id;
+  forgetOldQuestions();
+  if (!guideWaitOver(profileId)) return;
   const due = await dueGuides(profileId);
   // Without a guide a refresh is due, which asks for these too.
   const snap = due.length ? await getEpgSnapshot() : null;
@@ -177,14 +180,13 @@ async function fetchDueNow(): Promise<void> {
   const hasSome = (id: string) => programmesOf(snap, id).some((p) => Number(p.stop_timestamp) * 1000 > now);
   const answers = new Map<string, unknown[]>();
   const settled: string[] = [];
-  let noted = false;
   for (const id of due) {
     if (needed.has(id) && !unseen.has(id) && !hasSome(id) && !skipEmpty(empty, id, recheckMs, now)) {
+      if (askedLately(profileId, id)) continue;
       let programmes: unknown[];
-      try { programmes = (await serverManager.getProvider().getEPG(id)).js || []; } catch { continue; }
-      noted = true;
+      try { programmes = (await askGuide(profileId, id)).js || []; } catch { continue; }
+      // An empty answer does not count towards leaving the channel out as one without a guide.
       if (programmes.length) { answers.set(id, programmes); delete empty[id]; }
-      else empty[id] = [(empty[id]?.[0] ?? 0) + 1, Date.now()];
     }
     settled.push(id);
   }
@@ -195,9 +197,14 @@ async function fetchDueNow(): Promise<void> {
     await writeEpgCacheParts(snap.timestamp, guideParts(snap, answers), profileId);
     dropEpgSnapshots();
     primeEpgSnapshot();
+    await SystemConfig.upsert({ key: EMPTY_KEY(profileId), value: empty });
   }
-  if (noted) await SystemConfig.upsert({ key: EMPTY_KEY(profileId), value: empty });
   for (const id of settled) await forgetDueGuide(profileId, id);
+}
+
+/** One channel's guide from the portal, and when it was asked for. */
+async function askGuide(profileId: number | undefined, id: string) {
+  try { return await serverManager.getProvider().getEPG(id); } finally { guideAsked(profileId, String(id)); }
 }
 
 const emptyRecheckMs = () => Math.max(0, Number(setting<number>("epgEmptyRecheckHours")) || 0) * 3600_000;
@@ -303,7 +310,7 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
     const chunkResults = await Promise.all(
       chunk.map(async (channel) => {
         try {
-          const epg = await serverManager.getProvider().getEPG(channel.id);
+          const epg = await askGuide(profileId, channel.id);
           noteAnswer(String(channel.id), epg.js || []);
           return { id: channel.id, epg: epg.js || [] };
         } catch (error) {
@@ -340,7 +347,7 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
     const served = await getEpgSnapshot().catch(() => null);
     for (const id of refused) {
       try {
-        const programmes = (await serverManager.getProvider().getEPG(id)).js || [];
+        const programmes = (await askGuide(profileId, id)).js || [];
         epgData.set(id, programmes);
         noteAnswer(String(id), programmes);
       } catch (error) {
@@ -366,7 +373,7 @@ async function fetchAndCacheEpgNow(options: { full?: boolean } = {}): Promise<Ep
     if (!options.full && skipEmpty(empty, id, recheckMs, fetchNow)) continue;
     asked++;
     try {
-      const programmes = (await serverManager.getProvider().getEPG(id)).js || [];
+      const programmes = (await askGuide(profileId, id)).js || [];
       epgData.set(id, programmes);
       noteAnswer(id, programmes);
     } catch (error) {

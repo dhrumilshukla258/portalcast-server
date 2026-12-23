@@ -78,6 +78,8 @@ const KEEP_PLAIN_BELOW: usize = 200;
 /// guideWait.ts FIRST_MS and LONGEST_MS.
 const FIRST_WAIT_MS: u64 = 30 * 60_000;
 const LONGEST_WAIT_MS: u64 = 3 * 60 * 60_000;
+/// guideWait.ts ASKED_LATELY_MS: a guide that is due is not asked for sooner after the channel's last question.
+const ASKED_LATELY_MS: u64 = 30 * 60_000;
 /// withBusyRetry: tries, and the wait after the n-th.
 const STORE_TRIES: u32 = 6;
 const STORE_WAIT_MS: u64 = 3000;
@@ -114,7 +116,11 @@ pub enum End {
 
 /// guideWait.ts: the wait after a refresh that was mostly refused, per profile, in memory.
 #[derive(Default)]
-pub struct Waits(Mutex<HashMap<Option<i64>, (u32, u64)>>);
+pub struct Waits(
+    Mutex<HashMap<Option<i64>, (u32, u64)>>,
+    /// When each channel was asked for last.
+    Mutex<HashMap<(Option<i64>, String), u64>>,
+);
 
 impl Waits {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Option<i64>, (u32, u64)>> {
@@ -152,6 +158,29 @@ impl Waits {
     /// `forgetGuideWaits`: an admin's action; the next check may try at once.
     pub fn forget(&self) {
         self.lock().clear();
+        self.last_asked().clear();
+    }
+
+    fn last_asked(&self) -> std::sync::MutexGuard<'_, HashMap<(Option<i64>, String), u64>> {
+        self.1.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `guideAsked`: the provider was asked for this channel, whatever it said.
+    fn asked(&self, profile: Option<i64>, channel: &str, mono: u64) {
+        self.last_asked()
+            .insert((profile, channel.to_string()), mono);
+    }
+
+    /// `askedLately`: in the last half hour, by a refresh or alone.
+    fn asked_lately(&self, profile: Option<i64>, channel: &str) -> bool {
+        self.last_asked()
+            .contains_key(&(profile, channel.to_string()))
+    }
+
+    /// `forgetOldQuestions`.
+    fn forget_old_questions(&self, mono: u64) {
+        self.last_asked()
+            .retain(|_, at| mono.saturating_sub(*at) < ASKED_LATELY_MS);
     }
 }
 
@@ -930,7 +959,9 @@ pub async fn refresh<S: ListSource, P: Pace>(
     let mut with_programmes = 0usize;
     for (n, batch) in to_fetch.chunks(BATCH).enumerate() {
         for &id in batch {
-            match ask_one(source, id, slot).await? {
+            let got = ask_one(source, id, slot).await?;
+            waits.asked(profile, id, mono());
+            match got {
                 Got::Programmes(text, has) => {
                     with_programmes += usize::from(has);
                     empty.note(id, has, pace.now_ms());
@@ -950,7 +981,9 @@ pub async fn refresh<S: ListSource, P: Pace>(
     let mut kept: Vec<&str> = Vec::new();
     let mut away = 0;
     for &id in &refused {
-        match ask_one(source, id, slot).await? {
+        let got = ask_one(source, id, slot).await?;
+        waits.asked(profile, id, mono());
+        match got {
             Got::Programmes(text, has) => {
                 with_programmes += usize::from(has);
                 pieces.set(id, &text);
@@ -989,7 +1022,9 @@ pub async fn refresh<S: ListSource, P: Pace>(
             continue;
         }
         asked += 1;
-        match ask_one(source, id, slot).await? {
+        let got = ask_one(source, id, slot).await?;
+        waits.asked(profile, id, mono());
+        match got {
             Got::Programmes(text, has) => {
                 with_programmes += usize::from(has);
                 pieces.set(id, &text);
@@ -1172,15 +1207,23 @@ fn put_into_guide(
 }
 
 /// Asks for the guides that came back into use (guide_choice.rs `due`) and have no programme left: one question
-/// each, once. A channel the provider refuses stays due. Whether the stored guide changed. The caller keeps this
-/// and a refresh apart.
+/// each. Not while the wait after a refused refresh goes on, nor within half an hour of the channel's last question,
+/// whoever asked it: such a channel stays due, as one the provider refuses. An empty answer settles it, and does not
+/// count towards leaving the channel out as one without a guide. Whether the stored guide changed. The caller keeps
+/// this and a refresh apart.
 pub async fn fetch_due<S: ListSource, P: Pace>(
     db: &Path,
     source: &S,
-    pace: &P,
+    clocks: Clocks<'_, P>,
     profile: Option<i64>,
     k: &Knobs,
+    waits: &Waits,
 ) -> Result<bool, String> {
+    let Clocks { pace, mono } = clocks;
+    waits.forget_old_questions(mono());
+    if !waits.over(profile, mono()) {
+        return Ok(false);
+    }
     let slot = source.slot();
     let (path, key, now) = (db.to_path_buf(), empty_key(profile), pace.now_ms());
     let found = {
@@ -1224,14 +1267,17 @@ pub async fn fetch_due<S: ListSource, P: Pace>(
         return Ok(false);
     };
     let mut answers: Vec<(String, String)> = Vec::new();
-    let mut is_noted = false;
     for id in ask {
-        let Got::Programmes(text, has) = ask_one(source, &id, slot).await? else {
+        if waits.asked_lately(profile, &id) {
+            continue;
+        }
+        let got = ask_one(source, &id, slot).await?;
+        waits.asked(profile, &id, mono());
+        let Got::Programmes(text, has) = got else {
             continue;
         };
-        empty.note(&id, has, pace.now_ms());
-        is_noted = true;
         if has {
+            empty.note(&id, true, pace.now_ms());
             answers.push((id.clone(), text));
         }
         settled.push(id);
@@ -1241,18 +1287,18 @@ pub async fn fetch_due<S: ListSource, P: Pace>(
     }
     let at = pace.now_ms();
     blocking(move || {
-        let is_changed = !answers.is_empty() && put_into_guide(&path, profile, &answers, at)?;
-        if !answers.is_empty() && !is_changed {
-            return Ok(false); // they stay due
-        }
-        if is_noted {
+        let has_answers = !answers.is_empty();
+        if has_answers {
+            if !put_into_guide(&path, profile, &answers, at)? {
+                return Ok(false); // they stay due
+            }
             write_empty(&path, &key, &empty.to_json(), at)?;
         }
         let c = open(&path)?;
         for id in &settled {
             guide_choice::forget_due(&c, profile, id).map_err(|e| e.to_string())?;
         }
-        Ok(is_changed)
+        Ok(has_answers)
     })
     .await
 }
@@ -1806,18 +1852,29 @@ mod tests {
         for id in ["1", "2", "4", "77"] {
             guide_choice::mark_due(&c, profile, id, 1).unwrap();
         }
-        let fetch = |replay: &Replay| {
+        let waits = Waits::default();
+        let fetch_at = |replay: &Replay, minute: u64| {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .unwrap();
             let k = knobs(&case);
-            runtime.block_on(fetch_due(&db, replay, replay, profile, &k))
+            let clocks = Clocks {
+                pace: replay,
+                mono: &|| minute * 60_000,
+            };
+            runtime.block_on(fetch_due(&db, replay, clocks, profile, &k, &waits))
         };
-        // Refused: it stays due, alone.
+        let fetch = |replay: &Replay| fetch_at(replay, 90);
+        // Not while the wait after a refused refresh goes on (a paused sign-in).
         let mut away = case.clone();
         away["answers"]["1"] = json!(["down"]);
         let replay = Replay::new(&away);
-        assert_eq!(fetch(&replay), Ok(false));
+        waits.refused(profile, true, 0);
+        assert_eq!(fetch_at(&replay, 29), Ok(false));
+        assert!(replay.events().is_empty());
+        // Refused: it stays due, alone, and is not asked again within half an hour, whatever an admin chooses.
+        assert_eq!(fetch_at(&replay, 30), Ok(false));
+        assert_eq!(fetch_at(&replay, 59), Ok(false));
         assert_eq!(replay.events(), [Ev::Ask("1".into(), 0)]);
         assert_eq!(guide_choice::due(&c, profile).unwrap(), ["1"]);
 
@@ -1843,6 +1900,41 @@ mod tests {
         let replay = Replay::new(&case);
         assert_eq!(fetch(&replay), Ok(false));
         assert!(replay.events().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A channel a refresh has just asked for is not asked again right after it; and an empty answer to the one
+    /// question later does not make it one without a guide, left out for days.
+    #[test]
+    fn a_refresh_and_a_due_guide_do_not_ask_twice() {
+        let recording = recorded();
+        let mut case = case_named(&recording, "exactly five channels, no pause").clone();
+        case["answers"]["1"] = json!([{ "ok": r#"{"js":[]}"# }, { "ok": r#"{"js":[]}"# }]);
+        let dir = folder("twice");
+        let db = install(&dir, &case["before"]);
+        let (profile, waits) = (case["profile"].as_i64(), Waits::default());
+        let replay = Replay::new(&case);
+        let end = run_with(&db, &replay, &case, &waits);
+        assert!(matches!(end, Ok(End::Stored { .. })), "{end:?}");
+        let c = Connection::open(&db).unwrap();
+        guide_choice::mark_due(&c, profile, "1", 1).unwrap();
+        replay.events();
+        let noted = after_of(&db)["system_config"][0]["value"].clone();
+        for (minute, asked) in [(1, 0), (29, 0), (31, 1), (32, 0)] {
+            let clocks = Clocks {
+                pace: &replay,
+                mono: &|| minute * 60_000,
+            };
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let k = knobs(&case);
+            let done = runtime.block_on(fetch_due(&db, &replay, clocks, profile, &k, &waits));
+            assert_eq!(done, Ok(false), "{minute}");
+            assert_eq!(replay.events().len(), asked, "{minute}");
+        }
+        assert!(guide_choice::due(&c, profile).unwrap().is_empty());
+        assert_eq!(after_of(&db)["system_config"][0]["value"], noted);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

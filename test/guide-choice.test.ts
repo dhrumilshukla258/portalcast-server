@@ -5,9 +5,17 @@ import assert from "node:assert/strict";
 import { initDB, sequelize } from "../src/db";
 import { writeChannels, writeEpgCache } from "../src/infra/storage";
 import { forEachProgramme, getEpgSnapshot, getWindowForIds, programmesOf } from "../src/content/epgServe";
-import { fetchDueGuides } from "../src/content/epg";
+import { fetchAndCacheEpg, fetchDueGuides } from "../src/content/epg";
+import { guideRefused } from "../src/content/guideWait";
+import { SystemConfig } from "../src/models/SystemConfig";
 import { serverManager } from "../src/serverManager";
 import { dueGuides, guideSources, shownGuides, unseenGuides } from "../src/content/guideChoice";
+
+// The waits go by performance.now (infra/monotonic.ts).
+let shift = 0;
+const elapsed = performance.now.bind(performance);
+performance.now = () => elapsed() + shift;
+const later = (minutes: number) => { shift += minutes * 60_000; };
 
 const now = Math.floor(Date.now() / 1000);
 const show = (name: string) => [{ name, start_timestamp: now - 60, stop_timestamp: now + 7200 }];
@@ -59,15 +67,40 @@ test("a guide that is seen again and has run out is asked for alone, once", asyn
   } });
   // 1 has run out, 2 has not, 77 is no channel. 3 has run out, too, but nobody chose anything for it.
   for (const id of ["1", "2", "77"]) await sequelize.query("INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES (?, 'true', '', '')", { replacements: [`epg_due_none_${id}`] });
+  guideRefused(undefined, true);
+  await fetchDueGuides();
+  assert.deepEqual(asked, [], "not while the wait after a refused refresh goes on");
+  later(31);
   await fetchDueGuides();
   assert.deepEqual([asked, await dueGuides(undefined)], [["1"], ["1"]], "refused: it stays due");
   refuses = false;
+  later(29);
+  await fetchDueGuides();
+  assert.deepEqual(asked, ["1"], "not twice within half an hour");
+  later(2);
   await fetchDueGuides();
   await fetchDueGuides();
   assert.deepEqual([asked, await dueGuides(undefined)], [["1", "1"], []]);
   const snap = (await getEpgSnapshot())!;
   assert.deepEqual(["1", "2", "3"].map((id) => programmesOf(snap, id)[0]?.name), ["New 1", "Two", undefined]);
   assert.equal(snap.timestamp.getTime(), timestamp.getTime(), "the next refresh comes when it would");
+});
+
+test("after a refresh a due guide is not asked for again at once, and its empty answer does not count", async () => {
+  process.env.EPG_FETCH_BATCH_DELAY_MS = "0";
+  const asked: string[] = [];
+  (serverManager as any).getProvider = () => ({ getEPG: async (id: string) => { asked.push(id); return { js: id === "1" ? [] : show(id) }; } });
+  await sequelize.query("INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES ('epg_due_none_1', 'true', '', '')");
+  await fetchAndCacheEpg({ full: true });
+  assert.equal(asked.filter((id) => id === "1").length, 1);
+  assert.deepEqual(await dueGuides(undefined), ["1"]);
+  const noted = async () => ((await SystemConfig.findByPk("epg_empty_none"))!.value as any)["1"];
+  const before = await noted();
+  assert.equal(before[0], 1);
+  later(31);
+  await fetchDueGuides();
+  assert.equal(asked.filter((id) => id === "1").length, 2);
+  assert.deepEqual([await dueGuides(undefined), await noted()], [[], before]);
 });
 
 test("one step, never a circle", () => {
