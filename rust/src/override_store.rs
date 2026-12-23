@@ -516,9 +516,10 @@ pub fn choose_guide(
     Ok(())
 }
 
-/// The channel shows its own guide.
-pub fn own_guide(c: &Connection, channel: &str) -> rusqlite::Result<()> {
-    drop_item(c, &guide_choice::key(channel))
+/// The channel shows its own guide. False: it did already.
+pub fn own_guide(c: &Connection, channel: &str) -> rusqlite::Result<bool> {
+    let key = guide_choice::key(channel);
+    Ok(c.execute("DELETE FROM content_overrides WHERE item_key = ?1", [key])? > 0)
 }
 
 #[cfg(test)]

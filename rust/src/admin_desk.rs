@@ -33,6 +33,7 @@ use crate::catalog_route::Catalog;
 use crate::failure_rows::Overrides;
 use crate::guide::Guides;
 use crate::jobs::Jobs;
+use crate::list_side::Lists;
 use crate::list_source::ProviderLists;
 use crate::live_connection::LiveConnection;
 use crate::log::{self, Level};
@@ -79,6 +80,8 @@ pub struct Given {
     pub figures: Option<Arc<FiguresHere>>,
     pub overrides: Arc<Overrides>,
     pub guides: Arc<Guides>,
+    /// The provider's lists and the guide's download, when they are here; None: Node's.
+    pub lists: Option<Arc<Lists>>,
     /// The broken streams, when their rows are written here.
     pub failures: Option<FailuresHere>,
     /// The titles, when they are kept here.
@@ -416,6 +419,17 @@ impl Desk {
                 }
             }
             After::Overrides => given.overrides.changed().await,
+            After::Guide => match &given.lists {
+                Some(lists) => lists.guide_chosen(),
+                None => {
+                    let limit = Duration::from_secs(10);
+                    let told = (given.node)("/__front/guide-chosen", json!({}), limit);
+                    if let Err(error) = told.await {
+                        // It looks for what is due every half hour, too.
+                        crate::front::log(json!({ "event": "guide_not_told", "error": error }));
+                    }
+                }
+            },
             After::Titles => {
                 if let Some(titles) = &given.titles {
                     titles.changed().await;

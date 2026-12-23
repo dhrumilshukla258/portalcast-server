@@ -42,7 +42,13 @@ const SOURCES: [Source; 10] = [
     source("content_themes", "tags", "@.contentId"),
     source("people", "person", "CAST(@.id AS TEXT)"),
     source("title_people", "credits", "@.titleKey"),
-    source("content_overrides", "override", "@.item_key"),
+    // Which guide a channel shows (guide_choice.rs) is in no catalog answer.
+    Source {
+        table: "content_overrides",
+        tbl: "override",
+        key: "@.item_key",
+        when: Some("@.item_key NOT GLOB 'guide_*'"),
+    },
     source("genre_overrides", "genre_override", "@.genre_key"),
     source("genres", "genres", "@.id"),
     // Only the category lists, not every cached portal answer.
@@ -249,6 +255,28 @@ mod tests {
             .unwrap();
         assert_eq!(Some(table.as_str()), data["logTable"].as_str());
         assert!(wrong_triggers(&conn).unwrap().is_empty());
+    }
+
+    /// The version is what every app fetches its screens again for.
+    #[test]
+    fn a_chosen_guide_is_no_change_of_the_catalog() {
+        let mut conn = database();
+        install_triggers(&mut conn, true).unwrap();
+        let logged = |c: &Connection| {
+            c.query_row("SELECT COUNT(*) FROM catalog_changes", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        crate::override_store::choose_guide(&conn, "1", Some("2"), 5).unwrap();
+        crate::override_store::choose_guide(&conn, "1", None, 6).unwrap();
+        assert!(crate::override_store::own_guide(&conn, "1").unwrap());
+        assert_eq!(logged(&conn), 0);
+        conn.execute_batch(
+            "INSERT INTO content_overrides (item_key, item_type, createdAt, updatedAt) VALUES ('channel_1', 'channel', '', '')",
+        )
+        .unwrap();
+        assert_eq!(logged(&conn), 1);
     }
 
     #[test]

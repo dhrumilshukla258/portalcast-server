@@ -71,7 +71,7 @@ fn a_channel_shows_the_guide_an_admin_chose() {
         "GET /test/overrides HTTP/1.1\r\n",
         "",
     ));
-    assert_eq!(told["changes"], 1, "the apps' lists get a new version");
+    assert_eq!(told["changes"], 0, "the apps keep their lists");
     let (name, chosen) = shown(&before);
     assert_eq!(name.as_deref(), Some("The right show"));
     let (name, _) = asks("/api/v2/epg/window?hours=6", "none");

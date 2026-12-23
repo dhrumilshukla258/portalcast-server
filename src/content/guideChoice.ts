@@ -6,6 +6,7 @@
 import crypto from "crypto";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "@/db";
+import { SystemConfig } from "@/models/SystemConfig";
 
 /** `other`: the channel whose own guide is shown; null: none (chosen, or that channel is not in the list any more). */
 export interface GuideChoice { channel: string; other: string | null }
@@ -45,8 +46,29 @@ export function shownGuides(stored: string[], choices: GuideChoice[]): [string, 
   return out;
 }
 
-/** Channels whose own guide nobody sees: they show another or none, and no other channel shows theirs. */
-export function unseenGuides(choices: GuideChoice[]): Set<string> {
-  const seen = new Set(choices.map((c) => c.other));
-  return new Set(choices.map((c) => c.channel).filter((id) => !seen.has(id)));
+/** The channels whose own guide is shown on another one that `isShown`. */
+export function guideSources(choices: GuideChoice[], isShown: (id: string) => boolean): Set<string> {
+  return new Set(choices.filter((c) => c.other !== null && isShown(c.channel)).map((c) => c.other!));
+}
+
+/** Channels whose own guide nobody sees: they show another or none, and are none of `sources`. */
+export function unseenGuides(choices: GuideChoice[], sources: Set<string>): Set<string> {
+  return new Set(choices.map((c) => c.channel).filter((id) => !sources.has(id)));
+}
+
+// Channels whose own guide came back into use (the front door marks them with the change): it may have run out, as
+// nobody asked for it. content/epg.ts fetchDueGuides asks for them.
+const duePrefix = (profileId: number | undefined) => `epg_due_${profileId ?? "none"}_`;
+
+export async function dueGuides(profileId: number | undefined): Promise<string[]> {
+  const prefix = duePrefix(profileId);
+  const rows = await sequelize.query<{ key: string }>(
+    "SELECT key FROM system_config WHERE substr(key, 1, length(?)) = ? ORDER BY key",
+    { replacements: [prefix, prefix], type: QueryTypes.SELECT },
+  );
+  return rows.map((r) => r.key.slice(prefix.length));
+}
+
+export async function forgetDueGuide(profileId: number | undefined, channel: string): Promise<void> {
+  await SystemConfig.destroy({ where: { key: `${duePrefix(profileId)}${channel}` } });
 }

@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { initDB, sequelize } from "../src/db";
 import { writeChannels, writeEpgCache } from "../src/infra/storage";
 import { forEachProgramme, getEpgSnapshot, getWindowForIds, programmesOf } from "../src/content/epgServe";
-import { shownGuides, unseenGuides } from "../src/content/guideChoice";
+import { fetchDueGuides } from "../src/content/epg";
+import { serverManager } from "../src/serverManager";
+import { dueGuides, guideSources, shownGuides, unseenGuides } from "../src/content/guideChoice";
 
 const now = Math.floor(Date.now() / 1000);
 const show = (name: string) => [{ name, start_timestamp: now - 60, stop_timestamp: now + 7200 }];
@@ -44,8 +46,35 @@ test("a choice counts for every reader at once, and the stored guide stays", asy
   assert.deepEqual([back.all, back.key], [own.all, own.key]);
 });
 
+test("a guide that is seen again and has run out is asked for alone, once", async () => {
+  const over = [{ name: "Over", start_timestamp: now - 9000, stop_timestamp: now - 7200 }];
+  const timestamp = new Date(Date.now() - 3600_000);
+  await writeEpgCache({ timestamp, data: { "1": over, "2": show("Two"), "3": over } });
+  let refuses = true;
+  const asked: string[] = [];
+  (serverManager as any).getProvider = () => ({ getEPG: async (id: string) => {
+    asked.push(id);
+    if (refuses) throw new Error("refused");
+    return { js: show(`New ${id}`) };
+  } });
+  // 1 has run out, 2 has not, 77 is no channel. 3 has run out, too, but nobody chose anything for it.
+  for (const id of ["1", "2", "77"]) await sequelize.query("INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES (?, 'true', '', '')", { replacements: [`epg_due_none_${id}`] });
+  await fetchDueGuides();
+  assert.deepEqual([asked, await dueGuides(undefined)], [["1"], ["1"]], "refused: it stays due");
+  refuses = false;
+  await fetchDueGuides();
+  await fetchDueGuides();
+  assert.deepEqual([asked, await dueGuides(undefined)], [["1", "1"], []]);
+  const snap = (await getEpgSnapshot())!;
+  assert.deepEqual(["1", "2", "3"].map((id) => programmesOf(snap, id)[0]?.name), ["New 1", "Two", undefined]);
+  assert.equal(snap.timestamp.getTime(), timestamp.getTime(), "the next refresh comes when it would");
+});
+
 test("one step, never a circle", () => {
   const choices = [{ channel: "1", other: "2" }, { channel: "2", other: "1" }, { channel: "3", other: "1" }, { channel: "4", other: null }];
   assert.deepEqual(shownGuides(["1", "2", "3", "4"], choices), [["1", 1], ["2", 0], ["3", 0]]);
-  assert.deepEqual([...unseenGuides(choices)], ["3", "4"]);
+  const sources = guideSources(choices, () => true);
+  assert.deepEqual([...unseenGuides(choices, sources)], ["3", "4"]);
+  // Where 1 is not shown itself, nobody needs 2's guide for it.
+  assert.deepEqual([...guideSources(choices, (id) => id !== "1")], ["1"]);
 });

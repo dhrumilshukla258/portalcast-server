@@ -92,7 +92,10 @@ Where the provider's guide of a channel is wrong, an admin chooses that of anoth
 - The guide of X is the one the provider gives for X, whatever is chosen for X: no chain, no circle. X not in the profile's channel list any more: no guide, and Admin says why.
 - The stored guide is not changed; without the choice the channel's own shows again at once.
 - The choices are read with every request (one indexed query) and are in the key of every `ETag` and of what Sports keeps, so an app sees a change the next time it asks for the guide (every 30 minutes at the latest while Live TV is used).
-- A channel whose own guide nobody sees (it shows another or none, and no other channel shows its) is not asked for in a refresh, also not in one by hand. It keeps the programmes it had. Taken back after those have ended (a day or more), it has a guide again from the next refresh. An M3U guide is in memory: all are read.
+- A channel whose own guide nobody sees (it shows another or none, and no other channel shows its) is not asked for in a refresh, also not in one by hand. It keeps the programmes it had. An M3U guide is in memory: all are read.
+- A guide that comes back into use (taken back, or chosen for another channel) is marked due in the same step (`system_config`, `epg_due_<profile>_<channel>`). If its programmes have ended, that channel alone is asked for, at once: one question. One the provider refuses is tried again every half hour. The stored guide keeps its time, so the next refresh comes when it would (`fetch_due` in `rust/src/guide_download.rs`, `fetchDueGuides()` in `src/content/epg.ts`; whoever keeps the lists does it).
+- With a group filter, a channel outside it is asked for when one inside shows its guide. The choices are read again at the end of a refresh, and what came into use meanwhile is asked for then.
+- A choice does not move the catalog's version: the guide has its own tag, and no list of the apps shows it.
 
 ### Fetch strategy
 - **Startup:** fetch immediately if cache is missing or stale (> 12 hours old)

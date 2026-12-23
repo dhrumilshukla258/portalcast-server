@@ -23,7 +23,7 @@ use crate::admin::{Admin, After, Refused, Said, must_be_admin, part};
 use crate::api::object;
 use crate::catalog_groups::truthy;
 use crate::guide::{Current, Guides};
-use crate::guide_choice::{Choices, row_prefix};
+use crate::guide_choice::{Choices, mark_due, row_prefix};
 use crate::list_store;
 use crate::override_store::{
     ContentRow, GenreKind, GenreRow, ID_MAX, NAME_MAX, NewGenre, NewItem, ORDER_MAX, choose_guide,
@@ -994,17 +994,21 @@ fn named(id: &str) -> &str {
 
 /// What follows a change that is stored: apps must not keep their lists, and the log names what was done.
 fn done(json: &str, who: &Admin, path: &str, detail: String) -> Said {
-    let event = Event {
+    Said::ok(json.into())
+        .then(After::Overrides)
+        .then(noted(who, path, detail))
+}
+
+/// The line of a change in the security log.
+fn noted(who: &Admin, path: &str, detail: String) -> After {
+    After::Event(Event {
         kind: CHANGED.into(),
         ip: who.ip.clone(),
         user_id: who.user,
         path: Some(path.into()),
         detail: Some(detail),
         user_agent: who.agent.clone(),
-    };
-    Said::ok(json.into())
-        .then(After::Overrides)
-        .then(After::Event(event))
+    })
 }
 
 const SUCCESS: &str = r#"{"success":true}"#;
@@ -1219,20 +1223,22 @@ pub fn reset_category(
     Ok(())
 }
 
-/// A title is as the provider has it.
+/// A title is as the provider has it. Whether it was a channel that shows its own guide again.
 pub fn reset_item(
     c: &mut Connection,
     kind: GenreKind,
     id: &str,
     who: &Admin,
-) -> Result<(), Refused> {
+    now: u64,
+) -> Result<bool, Refused> {
     let tx = begin(c, who)?;
     drop_item(&tx, &content_key(kind, id))?;
-    if kind == GenreKind::Channel {
-        own_guide(&tx, id)?;
+    let is_own_again = kind == GenreKind::Channel && own_guide(&tx, id)?;
+    if is_own_again {
+        mark_due(&tx, profile(&tx)?, id, now)?;
     }
     tx.commit()?;
-    Ok(())
+    Ok(is_own_again)
 }
 
 /// Which guide a channel shows. Both channels must be in the profile's list.
@@ -1250,7 +1256,11 @@ pub fn change_guide(
         return Err(Refused::new(404, NO_CHANNEL));
     }
     match change {
-        GuideChange::Own => own_guide(&tx, id)?,
+        GuideChange::Own => {
+            if own_guide(&tx, id)? {
+                mark_due(&tx, profile, id, now)?;
+            }
+        }
         GuideChange::Without => choose_guide(&tx, id, None, now)?,
         GuideChange::Of(other) => {
             check_id(Some(other))?;
@@ -1261,6 +1271,7 @@ pub fn change_guide(
                 return Err(Refused::bad(NO_CHANNEL));
             }
             choose_guide(&tx, id, Some(other), now)?;
+            mark_due(&tx, profile, other, now)?;
         }
     }
     tx.commit()?;
@@ -1329,9 +1340,14 @@ fn run(c: &mut Connection, asked: &Asked, who: &Admin, x: &Ctx) -> Result<Option
             Ok(Some(done(SUCCESS, who, ITEMS, detail)))
         }
         Asked::ResetItem(kind, id) => {
-            reset_item(c, *kind, id, who)?;
+            let is_own_again = reset_item(c, *kind, id, who, now)?;
             let detail = format!("{} title {} reset", kind.name(), named(id));
-            Ok(Some(done(SUCCESS, who, ITEMS, detail)))
+            let said = done(SUCCESS, who, ITEMS, detail);
+            Ok(Some(if is_own_again {
+                said.then(After::Guide)
+            } else {
+                said
+            }))
         }
         Asked::FindChannels(words) => {
             read_by(c, who)?;
@@ -1349,7 +1365,9 @@ fn run(c: &mut Connection, asked: &Asked, who: &Admin, x: &Ctx) -> Result<Option
                 GuideChange::Of(other) => format!("that of channel {}", named(other)),
             };
             let detail = format!("guide of channel {}: {shown}", named(id));
-            Ok(Some(done(SUCCESS, who, CHANNEL_GUIDES, detail)))
+            // The apps' lists stay: the guide has a tag of its own (guide.rs).
+            let said = Said::ok(SUCCESS.into()).then(After::Guide);
+            Ok(Some(said.then(noted(who, CHANNEL_GUIDES, detail))))
         }
     }
 }
@@ -1656,7 +1674,12 @@ mod tests {
 
         let (status, _, after) = choose("1", json!({ "guide": "channel", "channel": "2" }));
         assert_eq!(status, 200);
-        assert!(matches!(&after[0], After::Overrides));
+        assert!(
+            matches!(&after[0], After::Guide),
+            "the apps' lists do not move"
+        );
+        let due = || crate::guide_choice::due(&db.lock().unwrap(), Some(1)).unwrap();
+        assert_eq!(due(), ["2"]);
         assert!(
             matches!(&after[1], After::Event(e) if e.kind == CHANGED && e.detail.as_deref() == Some("guide of channel 1: that of channel 2"))
         );
@@ -1683,7 +1706,10 @@ mod tests {
 
         // Back to its own, and a channel that is reset shows its own, too.
         assert_eq!(choose("1", json!({ "guide": "own" })).0, 200);
-        assert_eq!(ask("DELETE", "items/channel/3", None, Value::Null).0, 200);
+        let (status, _, after) = ask("DELETE", "items/channel/3", None, Value::Null);
+        assert_eq!(status, 200);
+        assert!(matches!(after.last(), Some(After::Guide)));
+        assert_eq!(due(), ["1", "2", "3"]);
         assert_eq!(words()[..2], [Value::Null, Value::Null]);
 
         // Not of this profile, itself, gone, too long, not understood: nothing is stored.

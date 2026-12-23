@@ -10,7 +10,11 @@
 //! - "The guide of X" is the one the provider gives for X, whatever is chosen for X: no chain, no circle, and
 //!   two channels whose guides are swapped can each take the other's.
 //! - X no longer in the profile's list: the channel shows no guide.
+//! - A guide that comes back into use may have run out meanwhile, as nobody asked for it: its channel is marked due
+//!   (`system_config`, `epg_due_<profile>_<channel>`) in the step that changes the choice, and asked for soon
+//!   (guide_download.rs `fetch_due`).
 
+use crate::time::sequelize_date;
 use rusqlite::Connection;
 use sha1::{Digest, Sha1};
 use std::collections::{HashMap, HashSet};
@@ -123,12 +127,51 @@ impl Choices {
         known.chain(new).collect()
     }
 
-    /// Channels whose own guide nobody sees: they show another or none, and no other channel shows theirs.
-    pub fn unseen(&self) -> HashSet<&str> {
-        let seen: HashSet<&str> = self.0.iter().filter_map(Choice::shown).collect();
-        let all = self.0.iter().map(|c| c.channel.as_str());
-        all.filter(|channel| !seen.contains(channel)).collect()
+    /// The channels whose own guide is shown on another one that `is_shown`.
+    pub fn sources(&self, is_shown: impl Fn(&str) -> bool) -> HashSet<&str> {
+        let shown = self.0.iter().filter(|c| is_shown(&c.channel));
+        shown.filter_map(Choice::shown).collect()
     }
+
+    /// Channels whose own guide nobody sees: they show another or none, and are none of `sources`.
+    pub fn unseen(&self, sources: &HashSet<&str>) -> HashSet<&str> {
+        let all = self.0.iter().map(|c| c.channel.as_str());
+        all.filter(|channel| !sources.contains(channel)).collect()
+    }
+}
+
+fn due_prefix(profile: Option<i64>) -> String {
+    let profile = profile.map_or_else(|| "none".to_string(), |p| p.to_string());
+    format!("epg_due_{profile}_")
+}
+
+/// The channel's own guide is seen again.
+pub fn mark_due(
+    c: &Connection,
+    profile: Option<i64>,
+    channel: &str,
+    now: u64,
+) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO system_config (key, value, createdAt, updatedAt) VALUES (?1, 'true', ?2, ?2) ON CONFLICT (key) DO NOTHING",
+        [format!("{}{channel}", due_prefix(profile)), sequelize_date(now)],
+    )?;
+    Ok(())
+}
+
+/// The profile's channels that are due.
+pub fn due(c: &Connection, profile: Option<i64>) -> rusqlite::Result<Vec<String>> {
+    let mut statement = c.prepare_cached(
+        "SELECT substr(key, length(?1) + 1) FROM system_config WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key",
+    )?;
+    let rows = statement.query_map([due_prefix(profile)], |r| r.get(0))?;
+    rows.collect()
+}
+
+pub fn forget_due(c: &Connection, profile: Option<i64>, channel: &str) -> rusqlite::Result<()> {
+    let key = format!("{}{channel}", due_prefix(profile));
+    c.execute("DELETE FROM system_config WHERE key = ?1", [key])?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -175,7 +218,10 @@ pub mod tests {
         let want = [("1", 1), ("2", 0), ("3", 0), ("5", 4), ("9", 4)];
         assert_eq!(shown, want.map(|(id, at)| (id.to_string(), at)));
         // 1 and 2 are seen on other channels: only 3, 4 and 9 need not be asked for.
-        assert_eq!(choices.unseen(), HashSet::from(["3", "4", "9"]));
+        let sources = choices.sources(|_| true);
+        assert_eq!(choices.unseen(&sources), HashSet::from(["3", "4", "9"]));
+        // Where 9 is not shown itself, nobody needs 5's guide for it.
+        assert!(sources.contains("5") && !choices.sources(|id| id != "9").contains("5"));
     }
 
     #[test]
@@ -200,9 +246,22 @@ pub mod tests {
     }
 
     #[test]
+    fn marks_are_a_profiles_own() {
+        let c = database(&[], &[]);
+        for (profile, channel) in [(1, "7"), (1, "a_b"), (1, "7"), (11, "8")] {
+            mark_due(&c, Some(profile), channel, 5).unwrap();
+        }
+        assert_eq!(due(&c, Some(1)).unwrap(), ["7", "a_b"]);
+        forget_due(&c, Some(1), "7").unwrap();
+        assert_eq!(due(&c, Some(1)).unwrap(), ["a_b"]);
+        assert_eq!(due(&c, Some(11)).unwrap(), ["8"]);
+        assert!(due(&c, None).unwrap().is_empty());
+    }
+
+    #[test]
     fn without_a_choice_nothing_changes() {
         let none = Choices::read(&database(&["1"], &[]), Some(1)).unwrap();
-        assert!(none.is_empty() && none.tag().is_empty() && none.unseen().is_empty());
+        assert!(none.is_empty() && none.tag().is_empty() && none.sources(|_| true).is_empty());
         assert_eq!(none.shown(&ids(&["7"])), [("7".to_string(), 0)]);
     }
 }

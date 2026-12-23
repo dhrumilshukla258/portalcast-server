@@ -392,6 +392,7 @@ async fn serve() -> ExitCode {
             figures: figures.clone(),
             overrides,
             guides: guides.clone(),
+            lists: lists.clone(),
             failures,
             titles: titles_here.clone(),
             profiles,
