@@ -319,7 +319,8 @@ function followAccessLog() {
   req.on("error", () => {});
   req.end();
 }
-setTimeout(followAccessLog, 100);
+// Started without a front door (HTTPS by Node itself) there is no log to follow, and asking without a token ended it.
+if (process.env.PORTALCAST_FRONT_TOKEN) setTimeout(followAccessLog, 100);
 
 // The control socket refuses a caller without this start's token.
 async function fetchForged() {

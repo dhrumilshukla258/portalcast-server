@@ -190,6 +190,8 @@ fn without_the_switch_node_serves_https() {
         ("PORTALCAST_TLS", ""),
     ];
     let mut front = start_prepared(&env, |_| std::fs::File::create(&log).unwrap().into());
+    // Asked after its first moments: a stand-in that ends by itself is seen every time, not now and then.
+    std::thread::sleep(std::time::Duration::from_millis(300));
     // The stand-in speaks plain HTTP: it is asked without anything between.
     let answer = exchange(front.port, "GET /api/v2/echo HTTP/1.1\r\n", "");
     // Asked to end, it takes Node with it.
