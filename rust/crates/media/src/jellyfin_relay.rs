@@ -549,7 +549,10 @@ impl Jellyfin {
             let kind = kind.and_then(|k| k.to_str().ok()).unwrap_or("");
             let is_picture = matches!(page_kind(kind), Page::No | Page::Drawing);
             if !got.status.is_success() || !is_picture {
-                return Err(Lost::Unreachable("no picture".into()));
+                let status = got.status.as_u16();
+                return Err(Lost::Unreachable(format!(
+                    "no picture: status {status}, type {kind:?}"
+                )));
             }
             let body = http_body_util::Limited::new(got.body, PICTURE_MAX);
             let bytes = body.collect().await;
