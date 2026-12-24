@@ -24,6 +24,7 @@
 use crate::access_log::{AccessLog, logged_query};
 use crate::api::{self, Stamp};
 use crate::body::Body;
+use crate::env_file::is_alone;
 use crate::hapi_bytes::{self, End, Made, Payload};
 use crate::security::Event;
 use crate::stream_events::{StreamEvents, refusal};
@@ -243,6 +244,20 @@ impl Lost {
     }
 }
 
+/// proxy.ts assertHttpUrl.
+fn is_address(resource: &str) -> bool {
+    Url::parse(resource).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+}
+
+/// proxy.ts: a portal's command ("ffmpeg http://localhost/…") is no address. The live route plays it, by a link of its
+/// own that counts as the same play.
+fn live_link(tokens: &StreamTokens, token: &Token, entry: &Entry) -> String {
+    let meta = tokens.child(token, entry);
+    let own = crate::stream_tokens::Own::default();
+    let link = tokens.mint(&entry.resource, &entry.user, None, &meta, own, now_ms());
+    format!("/live.m3u8?t={}", link.hex())
+}
+
 /// An address as it is asked for: no fragment, no lone `?`.
 fn plain(mut url: Url) -> Url {
     url.set_fragment(None);
@@ -419,7 +434,7 @@ impl Relays {
         if !matches!(url.scheme(), "http" | "https") {
             return Err("command");
         }
-        if !url.username().is_empty() || url.password().is_some() {
+        if crate::upstream::has_account(&url) && !is_alone() {
             return Err("account");
         }
         if self.is_odd(&url, used_as(&url)) {
@@ -462,6 +477,15 @@ impl Relays {
                 Use::Film
             }
         };
+        if !is_stream && is_alone() && !is_address(&entry.resource) {
+            // Node sends the app on itself, where there is one.
+            let place = live_link(ctx.tokens, &token, &entry);
+            let response = api::moved(&ctx.request, ctx.stamp, &place);
+            return Ok(Answered {
+                response: logged(ctx, started, response),
+                event: None,
+            });
+        }
         let url = self.address_of(&entry.resource, used_as)?;
         let play = Play {
             ctx,
@@ -682,7 +706,8 @@ impl Relays {
     }
 
     pub fn leave_host(&self, url: &Url, used_as: Use, why: &'static str) {
-        if matches!(why, "busy" | "address") {
+        // Without Node nobody else reads it better: the next request tries again.
+        if is_alone() || matches!(why, "busy" | "address") {
             return;
         }
         let mut odd = self.odd.lock().unwrap_or_else(PoisonError::into_inner);
@@ -843,6 +868,31 @@ mod tests {
         let answer = tokens.put(&given).unwrap();
         assert_eq!(answer["refused"], serde_json::json!([]));
         Token::parse(&id).unwrap()
+    }
+
+    #[test]
+    fn a_portals_command_is_sent_to_the_live_route() {
+        let resource = "ffmpeg http://localhost/ch/12_";
+        assert!(!is_address(resource) && !is_address("/media/12.mpg"));
+        assert!(is_address("HTTPS://cdn.invalid/a.ts"));
+        let tokens = StreamTokens::default();
+        let case = serde_json::json!({
+            "resource": resource, "meta": { "kind": "movie", "itemId": "7", "itemType": "movie", "label": "Amber Tide", "profileId": 1 },
+        });
+        let token = token_of(&case, &tokens);
+        let found =
+            |id: &str| match tokens.resolve(&Token::parse(id).unwrap(), "127.0.0.1", now_ms()) {
+                Found::Entry(entry) => entry,
+                _ => panic!("a link to nothing"),
+            };
+        let place = live_link(&tokens, &token, &found(&token.hex()));
+        let id = place.strip_prefix("/live.m3u8?t=").unwrap();
+        assert_ne!(id, token.hex());
+        let link = found(id);
+        assert_eq!(&*link.resource, resource);
+        assert_eq!(&*link.user, "viewer@example.org");
+        assert_eq!(link.meta.attempt_id.as_deref(), Some(&*token.hex()));
+        assert_eq!(link.meta.item_id.as_deref(), Some("7"));
     }
 
     /// The links in a playlist by their order of appearance, and what each stands for.

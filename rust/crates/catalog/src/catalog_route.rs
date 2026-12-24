@@ -114,7 +114,9 @@ impl Asked {
         let category = given.get("category").cloned()?;
         let provider =
             category.bytes().all(|b| b.is_ascii_digit()) && category.bytes().any(|b| b != b'0');
-        if category != "*" && !provider {
+        // One of the admin's own: only without Node, who answers it else.
+        let is_own = category.starts_with("vcat_") && crate::rust_switch::is_on();
+        if category != "*" && !provider && !is_own {
             return None;
         }
         // A search inside one category is another list in Node (filterBySearch).
@@ -132,6 +134,20 @@ impl Asked {
             opens_title: given.contains_key("seasonId") || given.contains_key("episodeId"),
             local: None,
         })
+    }
+
+    /// What this page needs from the provider first (catalog_category.rs); `conn` reads the server's database.
+    pub fn needs(&self, conn: &Connection, now_ms: u64) -> crate::catalog_category::Needs {
+        if self.local.is_some() || self.search.is_some() {
+            return crate::catalog_category::Needs::Nothing;
+        }
+        let is_series = self.kind == Kind::Series;
+        crate::catalog_category::needs(conn, is_series, &self.category, now_ms)
+    }
+
+    /// Whether it is of the series, and which category.
+    pub fn list(&self) -> (bool, &str) {
+        (self.kind == Kind::Series, &self.category)
     }
 
     /// The version that makes the answer permanent at this address (httpCaching.ts): the one
@@ -403,8 +419,12 @@ impl Catalog {
             Kind::Movie => "movie",
             Kind::Series => "series",
         };
-        // A search never reads content_cache.
-        if asked.search.is_none() && kept_by_node(conn, &asked.cache_key, profile, ctx.now_ms)? {
+        let is_alone = crate::rust_switch::is_on();
+        // A search never reads content_cache. Without Node an answer it once kept is of no use: ours is newer.
+        if !is_alone
+            && asked.search.is_none()
+            && kept_by_node(conn, &asked.cache_key, profile, ctx.now_ms)?
+        {
             return why("kept_answer");
         }
         let offset = (asked.page - 1) * PER_PAGE;
@@ -417,6 +437,7 @@ impl Catalog {
                 ctx.series_flag,
                 &self.checks,
                 ctx.now_ms,
+                is_alone,
             )
             .or_else(|| why("list_changed"))?;
             let items = objects(list.page(file, offset, PER_PAGE)?)?;
@@ -436,7 +457,6 @@ impl Catalog {
                 // The old list goes first: two are never held.
                 *kept = None;
                 let series = asked.kind == Kind::Series;
-                let is_alone = crate::rust_switch::is_on();
                 let list = Arc::new(
                     all_list(conn, file, series, profile, active, &self.checks, is_alone)
                         .or_else(|| why("list_changed"))?,

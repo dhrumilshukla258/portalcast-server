@@ -347,7 +347,12 @@ impl SearchView {
         let q_norm = normalize(query);
         let all_words: Vec<&str> = q_norm.split(' ').filter(|w| !w.is_empty()).collect();
         if all_words.is_empty() {
-            return Err("left to Node".into());
+            // Nothing the search knows (other letters, only signs): Node gives every title, as they are.
+            return if crate::rust_switch::is_on() {
+                Ok((0..n as u32).collect())
+            } else {
+                Err("left to Node".into())
+            };
         }
         let q_year = all_words.iter().copied().find(|w| is_year(w)).unwrap_or("");
         let mut words: Vec<&str> = all_words.iter().copied().filter(|w| *w != q_year).collect();

@@ -1384,5 +1384,89 @@ written, requests left to Node are answered from the lists and a people index of
 Tests: `test/catalog-hold-default.test.ts`, `test/catalog-no-file.test.ts`, `the_owners_young_space_wins`, `the_online_lists_can_be_left_to_node` (how Node is started); the settings' recording changed by hand to the new defaults (`gen-admin-settings.ts` gives the
 same). Type-checked only, not run when this was written.
 
+## The hand-over of the titles, gone through once more (2026-12-23)
+
+2026-12-23: Every write and delete of `PORTALCAST_TITLES=rust` was read beside Node's, and measured on a database copy of 2026-12-04 (132,268
+titles, 12,447 without a match, 1.2 million rows of cast). No sequence was found in which Rust loses an admin's match, picture or merge, or hides what
+Node would keep. In that copy no title has a name, and no list or kept answer of TMDB a value, that Rust leaves alone as not read exactly. Changed:
+- A title hidden by the daily comparison while a pass was looking it up: the answer just kept was thrown away, and TMDB asked again when the title came
+  back. Node keeps it, and so does Rust now. An answer that is not for the admin's match goes, as before.
+- Re-grouping all titles and reading the provider's dates did not take their turn among the heavy work, as they do in Node. They do now. Re-grouping
+  reads row by row and holds only the titles that change (Node held 102 MB for all): 45 to 75 MB if every title changes, next to nothing on a
+  usual day. That is worked out from the sizes of the rows, not measured.
+- Whether anybody's gender was never asked was found by reading every cast list, every ten minutes: 7.3 s on that copy, where nobody is left. The people
+  are looked at first now: 0.1 s. (Node's SQLite on a Windows PC; not measured in Rust. Node's own job is as it was.)
+
+Left as it is: a match an admin chose whose id TMDB no longer has stays open and is asked for once a day; Node stores the title as not found. OMDb's daily
+limit counts for one pass, in both programs: a restart on the same day asks until OMDb refuses the key.
+
+The rehearsal (`rust/tests/both/titles.test.mjs`) had Admin's pages in Rust only, and nobody took back what was chosen in the other program. New: the three
+days with those pages in Node; a merge made on one side and undone on the other, both ways; a chosen match set free by the other side; a title with a
+chosen match and picture that comes back while TMDB is away, after which Node has nothing to ask; and a provider's short list, which hides nothing
+until it is said again a day later.
+
+Tests: `what_was_found_for_a_title_hidden_meanwhile_is_not_asked_for_again`, `all_titles_are_regrouped_in_their_turn`,
+`the_providers_dates_are_read_in_their_turn`, `with_every_gender_asked_no_cast_list_is_read`. Formatted, and the rehearsal's syntax checked, only; nothing was
+compiled or run when this was written.
+
+2026-12-23, after the review (both in Node and in Rust, by the same rules):
+- OMDb's "Error getting data." and other answers that say nothing of a title marked it as checked for 90 days, up to 900 titles in one pass. Only a
+  title OMDb has or says it has not is marked now. After ten unclear answers in a row OMDb is asked for a title it has: unclear titles come first in every
+  pass, and must not end it for good.
+- TMDB's kept answer went by the provider's id alone, so another film under an old id got the old one's details. What a title was called is noted when it
+  goes (`title_was:<id>`), and another name or year has it looked up anew. An admin's match stays and is logged. Titles hidden before this have no note and keep
+  their answer. On the copy of 2026-12-04 no title of a list had another name than its row in the same category; 1,546 have a year more than one from TMDB's,
+  and are looked up again if they go and come back.
+
+Tests: `only_an_answer_about_the_title_counts_for_omdb`, `another_title_under_an_old_id_does_not_get_the_old_answer`, one each in
+`test/omdb-keys.test.ts` and `test/title-keep.test.ts`; `title-store.json` recorded again (the note). Node's tests and type check ran; Rust was only formatted.
+
+2026-12-23, second look, in both programs: with TMDB away a title under a reused id keeps the old details only when its name is the same and just the year differs, and
+is asked for again until there is an answer; with another name they go at once. The notes `title_was:<id>` go in the daily clean-up. The log line of a reused id
+names all of the admin's that hangs on it. Tests: `with_tmdb_away_only_the_same_name_keeps_the_old_details`, `a_name_goes_with_what_is_kept_for_its_id_or_after_a_year`,
+two in `test/title-keep.test.ts`. Node's tests and type check ran; Rust was only formatted.
+
+## The server without Node, gone through for what is still missing (2026-12-23)
+
+2026-12-23: Every route, job, timer and message of Node was looked for in the server without Node (`PORTALCAST_ALONE=1`). The routes, jobs and events of the
+live connection are all there but for those no released app asks for (`LEFT_OUT` in `alone.rs`, 501). What was missing were forms of requests that
+an area here leaves to Node: without Node each was a 501. Written, all of it without effect while Node runs:
+- **Pairing a TV** where no public address is set: the code's address comes from the request. The same for a `PUBLIC_BASE_URL` that is no address: Home, lists and links
+  had no answer then.
+- **A category of the provider**: without a list it is read from the provider first (an app waits 25 s for it), and one older than a day is shown and read again
+  meanwhile. Until now both were a 501, so a day without the provider would have emptied Movies and Series. A category of the admin's own (`vcat_`) is answered,
+  and pages that Node kept before the update stand in nobody's way.
+- **The Live TV list**: one channel whose name has no known place in the order, or with an odd logo, took the whole list with it.
+- **The first sign-in** with Google or Jellyfin of somebody no admin let in yet: the account waits and the admins get their letter (`first_sign_in.rs`).
+- **A choice of sports** (the list of leagues went to `base`), an episode opened from a list without its category, a show whose seasons depend on TMDB's count
+  (it stays unknown), a search with letters the search does not know (all titles, as Node), a film whose link is a portal's command (sent on to the live route).
+- **Streams:** an address with an account in it (`http://name:password@host/`) is asked with it as a header, never on a redirect. A host or channel that gave one odd answer was
+  Node's for ten minutes: now the next request tries again. `allowDirectStreams` has no effect: streams go through the server.
+- **What Node did beside its routes:** the daily clean-up of the database (nobody started it), a viewer's other pages hearing of saved preferences, the admin address of the
+  first set-up counting at once, the OpenSubtitles key of official builds (the Rust build gets the same secret), and My Library's ffmpeg work, which still wanted a switch of its own.
+- **The rest has an answer that fits:** 404 for a path nobody has (the apps know an older server by it), 400 for a form this does not read, 503 while a copy is being
+  made, 502 when the source gave nothing usable. A body without a length is read like any other.
+
+- **After the review:** without Node a Google token signed with a key that is not in our copy has the keys fetched once anew, every 5 minutes at most; still unknown, it gets a 503
+  and no event, for events count toward a ban. In both ways of running, an address with letters outside ASCII is compared as Node does (`toLowerCase`), so such an account is
+  found; with Google a letter that only becomes a plain one that way (the Kelvin sign) is refused. The first sign-in, too, needs an address Google has confirmed.
+
+Not as Node: a new title order in the admin's own category is not applied (nor was it by Node); a category that is empty at the provider is an empty page.
+
+Tests: in `rust/tests/front/alone.rs` the new install asks for all of these, and `a_folder_of_a_server_with_node_goes_on_without_it` starts on recorded databases of 1.0.0 and 1.6.1;
+`what_a_server_without_node_takes` prints start, memory and stop, also for a copy of a real folder (`PORTALCAST_MEASURE_DATA`). Beside the code: `alone_every_category_has_a_page`,
+`alone_a_choice_of_leagues_is_cleaned_here`, `who_comes_with_google_first_waits_for_an_admin`, `who_comes_with_jellyfin_first_waits_for_an_admin`,
+`a_name_without_a_place_goes_by_the_rest_of_it`, `an_account_in_an_address_goes_out_as_a_header`, `a_portals_command_is_sent_to_the_live_route`, `what_nobody_answers_says_why`.
+Formatted only; not compiled or run when this was written, and nothing of it was measured.
 2026-12-23: A sign-in with Google counts only with an email address that Google has confirmed (`email_verified`), in both servers. Three cases more in
 `auth-google.json`.
+
+## My Library's copies are made at night (2026-12-23)
+
+2026-12-23: The media disks of a NAS were at 44 to 45 °C, its owner's limit, and the first pass said nothing until its end. Copies are made ahead between 01:00 and
+06:00 server time only, 2 s after each original, and the next night goes on; what a scan has just found new is made at once. The pass says how many are missing and
+where they go, every hour how far it is, at the end why it ended, and once why it cannot begin. An image cache folder on another device than the data folder is
+mentioned in the log at the start, and the setting's help no longer recommends a NAS folder. (On that NAS the cache, 10.4 GB in 110,000 files, moves to the SSD.)
+
+Tests: `by_day_only_what_is_new_is_made_and_the_rest_at_night`, `the_night_is_from_one_to_six`, `what_keeps_a_pass_from_beginning_is_said`,
+`pictures_on_another_disk_are_mentioned`; the help text is in `admin-settings.json`. Formatted only; not compiled or run when this was written.

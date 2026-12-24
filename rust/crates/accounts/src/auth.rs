@@ -20,8 +20,7 @@
 //! refresh token family (30 days, 180 for TVs).
 //!
 //! Anything these do not handle exactly as Node does (a user id that is not a whole number, a
-//! token whose expiry is not a whole number, an email that is not plain ASCII, a password that
-//! is not text) is left to Node (`None`).
+//! token whose expiry is not a whole number, a password that is not text) is left to Node (`None`).
 
 use crate::api::{error, object};
 use crate::route_gate::{ACCESS_S, ended_second, is_over, js_truthy};
@@ -410,10 +409,9 @@ pub fn issue_refresh_token(
     Ok(token)
 }
 
-/// JavaScript's toLowerCase().trim() for a plain-ASCII email; None for any other (left to Node).
-pub(crate) fn normalized_email(raw: &str) -> Option<String> {
-    raw.is_ascii()
-        .then(|| crate::settings::js_trim(raw).to_ascii_lowercase())
+/// JavaScript's toLowerCase().trim(): how both programs store and compare an address, in any letters.
+pub(crate) fn normalized_email(raw: &str) -> String {
+    crate::settings::js_trim(&raw.to_lowercase()).to_string()
 }
 
 /// A user as the sign-in reads it.
@@ -508,8 +506,7 @@ pub(crate) fn signed_in(
 /// password: such a sign-in hashes nothing.
 pub fn is_admin_sign_in(config: &LoginConfig, body: &Value) -> bool {
     let text = |key: &str| body.get(key).and_then(Value::as_str);
-    let (Some(email), Some(password)) =
-        (text("email").and_then(normalized_email), text("password"))
+    let (Some(email), Some(password)) = (text("email").map(normalized_email), text("password"))
     else {
         return false;
     };
@@ -541,7 +538,7 @@ pub fn login(
             error("Missing email or password"),
         ));
     }
-    let email = normalized_email(email.as_str()?)?;
+    let email = normalized_email(email.as_str()?);
     let password = password.as_str()?;
     let client_type = match body.get("clientType") {
         Some(v) if truthy(v) => v.as_str()?.to_string(),
@@ -656,7 +653,7 @@ pub fn login(
 }
 
 /// An address that Google has not confirmed (src/routes/account/auth.ts has the same words).
-const UNCONFIRMED_EMAIL: &str = "Google has not confirmed this account's email address yet. Confirm it with Google, then sign in again.";
+pub(crate) const UNCONFIRMED_EMAIL: &str = "Google has not confirmed this account's email address yet. Confirm it with Google, then sign in again.";
 
 /// POST /api/auth/google with this JSON body; `verify` judges the ID token (google.rs). An
 /// admin email makes or promotes its admin account; anyone else needs an approved account. A
@@ -700,8 +697,16 @@ pub fn google(
     if claims.get("email_verified") != Some(&Value::Bool(true)) {
         return Some(reply(StatusCode::FORBIDDEN, error(UNCONFIRMED_EMAIL)));
     }
-    let raw_email = raw_email.as_str().filter(|e| e.is_ascii())?;
-    let email = raw_email.to_ascii_lowercase();
+    let raw_email = raw_email.as_str()?;
+    let email = raw_email.to_lowercase();
+    // Not as Node: a letter that only becomes a plain one here (the Kelvin sign, a "k") is another address, and
+    // must not open the account of the plain one.
+    if email.is_ascii() && !raw_email.is_ascii() {
+        return Some(reply(
+            StatusCode::BAD_REQUEST,
+            error("Failed to parse Google user payload"),
+        ));
+    }
     // A claim's text when it is truthy text; None (left to Node) when truthy but not text.
     let text_or = |key: &str| -> Option<Option<String>> {
         match claims.get(key) {
@@ -1594,6 +1599,54 @@ mod tests {
         } else {
             v.into()
         }
+    }
+
+    /// An account whose address has letters outside ASCII is found, as Node stored it.
+    #[test]
+    fn an_address_in_other_letters_reaches_its_account() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
+            .unwrap();
+        let hash = crate::password::pbkdf2_sha512(b"Right-horse9", b"5a17", 1000);
+        let hash: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+        for email in ["zo\u{eb}@example.org", "kim@example.org"] {
+            conn.execute(
+                "INSERT INTO users (email, name, role, isActive, passwordHash, salt, createdAt, updatedAt) VALUES (?1, 'A', 'user', 1, ?2, '5a17', '', '')",
+                params![email, format!("1000${hash}")],
+            )
+            .unwrap();
+        }
+        let db = std::sync::Mutex::new(conn);
+        let secret = Secret::from_value("a secret of the tests");
+        let ctx = Context {
+            secret: &secret,
+            now_ms: crate::time::now_ms(),
+            ip: "203.0.113.5",
+        };
+        let config = LoginConfig {
+            admin_email: "boss@example.org".into(),
+            admin_emails: Vec::new(),
+            admin_password: None,
+            google_client_id: String::new(),
+        };
+        let body =
+            serde_json::json!({ "email": " ZO\u{cb}@Example.org ", "password": "Right-horse9" });
+        let said = login(&db, &ctx, &config, &body).unwrap();
+        assert_eq!(said.status, StatusCode::OK, "{}", said.json);
+
+        let with_google = |email: &str| {
+            let claims = serde_json::json!({ "email": email, "email_verified": true });
+            let verify =
+                move |_: &str| crate::google::Verdict::Valid(claims.as_object().unwrap().clone());
+            let body = serde_json::json!({ "idToken": "one" });
+            google(&db, &ctx, &config, &body, &verify).map(|said| said.status)
+        };
+        assert_eq!(with_google("Zo\u{cb}@example.org"), Some(StatusCode::OK));
+        // Somebody new: first_sign_in.rs, or Node.
+        assert_eq!(with_google("ren\u{e9}@example.org"), None);
+        // The Kelvin sign is no k.
+        let other = with_google("\u{212a}im@example.org");
+        assert_eq!(other, Some(StatusCode::BAD_REQUEST));
     }
 
     #[test]

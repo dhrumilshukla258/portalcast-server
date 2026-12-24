@@ -1,12 +1,15 @@
 // The titles of the catalog in both real programs, on one data folder: kept by Node, then by the Rust front door
 // (PORTALCAST_TITLES=rust, rust/src/title_side.rs), then by Node again, against stand-ins for a portal, TMDB and
-// Jellyfin and a small folder of films. The same days are lived once by Node alone, and once by Rust alone. Then:
+// Jellyfin and a small folder of films. The same days are lived once by Node alone, once by Rust alone, and once more
+// with most of Admin's pages left to Node. Then:
 //   - the rows are the same: titles, tags, people, My Library, merges, what is kept of TMDB;
 //   - what an admin chose (a match, a picture), My List and viewers' progress are all there, also of a title that the
-//     portal took out and gave back;
+//     portal took out and gave back; and one program takes back what was chosen in the other (a merge, a match);
 //   - Rust asks TMDB nothing that Node did not, nor more often;
 // and with Rust alone: the server stopped in the middle of a pass; TMDB away for a whole pass; and the daily comparison
-// (days of two seconds, PORTALCAST_TEST_LISTS_DAY_MS) that hides a title, which then comes back.
+// (days of two seconds, PORTALCAST_TEST_LISTS_DAY_MS) that hides a title, which then comes back, and that believes a
+// provider's short list only the second time; a chosen match that comes back while TMDB is away; and Node after that, which
+// has nothing to ask.
 // The provider's lists are Rust's throughout: lists.test.mjs is about those.
 //
 // Run: node --test rust/tests/both/titles.test.mjs   (after `cargo build` and `npm run build`)
@@ -156,6 +159,7 @@ function withTitles({ folder, start: startWith, api, signUp, sql }) {
       answers: Object.fromEntries(all(`SELECT key, value FROM xtream_cache WHERE ${isTitles} ORDER BY key`).map((row) => [row.key, read(textOf(row.value))])),
       merges: config("title_merges")?.map(({ at, ...merge }) => merge), steps: config("meta_fixup_steps"),
       kept: Object.fromEntries(all("SELECT key, value FROM system_config WHERE key GLOB 'kept_title:*' ORDER BY key").map((row) => [row.key, read(row.value)])),
+      was: Object.fromEntries(all("SELECT key, value FROM system_config WHERE key GLOB 'title_was:*' ORDER BY key").map((row) => [row.key, read(row.value)])),
       hidden: Object.keys(config("hidden_titles") ?? {}).sort(),
       hiddenAt: all("SELECT key FROM system_config WHERE key GLOB 'hidden_at:*' ORDER BY key").map((row) => row.key),
       list: all("SELECT userId, profileId, contentId FROM user_list ORDER BY contentId"),
@@ -197,9 +201,13 @@ function assertKept(install, id, tmdbId) {
 }
 
 // ---- three days ----------------------------------------------------------------------------------
-/** `sides`: who keeps the titles on each of three days. Gives the rows after each, and what TMDB was asked on it. */
-async function threeDays(install, sides) {
-  const { start, stop, setUp, api, set, sql, all, title, config, watched, upload, rows, settled, log } = install;
+/** Admin's settings, users, content and IPTV pages (title words among them), and the downloads, are Node's. */
+const ADMIN_IN_NODE = { RUST_LEAVE: "settings,users,content,downloads,profiles" };
+
+/** `sides`: who keeps the titles on each of three days. `more`: of the environment. Gives the rows after each, and what TMDB was asked on it. */
+async function threeDays(install, sides, more) {
+  const { stop, setUp, api, set, sql, all, title, config, watched, upload, rows, settled, log } = install;
+  const start = (side, films) => install.start(side, films, more);
   const p = await portal("one", {
     12: [film(506, "Nobody Knows Zorblat"), film(505, "Amber Tide"), film(503, "Copper Moon sürüm"), film(502, "Glass Orchard Tamil"), film(501, "Glass Orchard Hindi 4K")],
     13: [film(510, "Lost Compass yapım"), film(508, "Night Ferry"), film(504, "Slate Harbor")],
@@ -226,6 +234,13 @@ async function threeDays(install, sides) {
     assert.equal(done.lastError ?? null, null, name);
   };
   const isRead = (id) => all("SELECT name FROM local_items WHERE matchedAt IS NOT NULL").some((item) => item.name === id);
+  /** The only one there is. */
+  const undoMerge = async () => {
+    const merges = config("title_merges");
+    assert.equal(merges.length, 1);
+    await api("DELETE", `/api/admin/title-merges?from=${encodeURIComponent(merges[0].from)}`);
+    assert.deepEqual(config("title_merges"), []);
+  };
 
   // The first fill. TMDB does not answer for one title, and does not know another.
   films.refused.add("Amber Tide");
@@ -276,6 +291,9 @@ async function threeDays(install, sides) {
   await set("jellyfinApiKey", server.key);
   await upload("movie_507");
   await api("POST", "/api/admin/titles/movie_510/match", { tmdbId: 20509 });
+  await undoMerge();
+  assert.notEqual(title("movie_506").groupKey, title("movie_501").groupKey, "a title of its own again");
+  await api("POST", "/api/admin/titles/movie_507/merge", { into: "movie_505" });
   await api("PUT", "/api/admin/title-words/1", { tags: { add: ["sürüm", "yapım"] } });
   await until("the title with the new word", () => title("movie_510").trimmedName === "Lost Compass");
   p.shelves[13] = p.shelves[13].filter((one) => one.id !== "504");
@@ -301,6 +319,13 @@ async function threeDays(install, sides) {
   p.shelves = { ...p.shelves, 13: [film(511, "Velvet Quarry"), film(504, "Slate Harbor"), ...p.shelves[13]] };
   await start(sides[2], films);
   await settled("the third pass", () => isMatched(title("movie_511"), 20511) && isMatched(title("movie_504"), 20514));
+  assert.equal(title("movie_507").groupKey, title("movie_505").groupKey, "the merge holds");
+  await undoMerge();
+  assert.notEqual(title("movie_507").groupKey, title("movie_505").groupKey);
+  // Free again: TMDB has nothing of its name.
+  await api("POST", "/api/admin/titles/movie_510/match", { tmdbId: null });
+  await settled("the third day", () => true);
+  assert.deepEqual([title("movie_510").tmdbId, title("movie_510").tmdbIdLocked], [null, null]);
   await endDay();
 
   for (const [id, pin] of [["movie_504", 20514], ["movie_508", 20518]]) assertKept(install, id, pin);
@@ -310,13 +335,14 @@ async function threeDays(install, sides) {
   return { days, log: log() };
 }
 
-/** The same days in three installs at once: by Node alone, handed to Rust and back, by Rust alone. */
+/** The same days in four installs at once: by Node alone, handed to Rust and back, so with Admin in Node, by Rust alone. */
 async function sameDays() {
-  const lived = (name, sides) => onNewInstall("titles", `three days: ${name}`, withTitles, (install) => threeDays(install, sides));
-  const [alone, both, rust] = await Promise.all([
-    lived("Node", ["node", "node", "node"]), lived("Node, Rust, Node", ["node", "rust", "node"]), lived("Rust", ["rust", "rust", "rust"]),
+  const lived = (name, sides, more = {}) => onNewInstall("titles", `three days: ${name}`, withTitles, (install) => threeDays(install, sides, more));
+  const [alone, both, inNode, rust] = await Promise.all([
+    lived("Node", ["node", "node", "node"]), lived("Node, Rust, Node", ["node", "rust", "node"]),
+    lived("Node, Rust, Node, with Admin in Node", ["node", "rust", "node"], ADMIN_IN_NODE), lived("Rust", ["rust", "rust", "rust"]),
   ]);
-  for (const [name, one] of [["Node, Rust, Node", both], ["Rust", rust]]) {
+  for (const [name, one] of [["Node, Rust, Node", both], ["Node, Rust, Node, with Admin in Node", inNode], ["Rust", rust]]) {
     for (const [i, day] of one.days.entries()) {
       // Table by table: a difference is then short enough to read.
       for (const [table, its] of Object.entries(day.rows)) assert.deepEqual(its, alone.days[i].rows[table], `day ${i + 1}, ${table}: ${name}`);
@@ -325,10 +351,12 @@ async function sameDays() {
   const count = (asked) => asked.reduce((n, ask) => n.set(ask, (n.get(ask) ?? 0) + 1), new Map());
   const usual = count(alone.days[1].asked);
   assert.ok(usual.size > 4, "TMDB was asked");
-  for (const [ask, n] of count(both.days[1].asked)) assert.ok(n <= (usual.get(ask) ?? 0), `asked ${n} times, by Node ${usual.get(ask) ?? 0}: ${ask}`);
-  const kept = both.log.split("\n").filter((line) => line.includes("titles_kept_by")).map((line) => /"side":"(\w+)"/.exec(line)?.[1]);
-  assert.deepEqual(kept, ["node", "rust", "node"]);
-  for (const one of [both, rust]) assert.ok(!one.log.includes("not written here, the front door keeps them"), "nothing in Node tried to write them");
+  for (const one of [both, inNode]) {
+    for (const [ask, n] of count(one.days[1].asked)) assert.ok(n <= (usual.get(ask) ?? 0), `asked ${n} times, by Node ${usual.get(ask) ?? 0}: ${ask}`);
+    const kept = one.log.split("\n").filter((line) => line.includes("titles_kept_by")).map((line) => /"side":"(\w+)"/.exec(line)?.[1]);
+    assert.deepEqual(kept, ["node", "rust", "node"]);
+  }
+  for (const one of [both, inNode, rust]) assert.ok(!one.log.includes("not written here, the front door keeps them"), "nothing in Node tried to write them");
 }
 
 // ---- Rust alone ----------------------------------------------------------------------------------
@@ -417,6 +445,86 @@ scenarios["the daily comparison hides a title, and it comes back"] = async (inst
   await stop();
 };
 
+const isSearchFor = (name) => (ask) => ask.startsWith(`/search/movie?query=${encodeURIComponent(name)}&`);
+
+scenarios["a chosen match comes back while TMDB is away, and Node then has nothing to ask"] = async (install) => {
+  const { start, stop, setUp, api, sql, all, title, config, upload, settled, log } = install;
+  const p = await portal("one", { 12: many.slice(0, 3), 13: many.slice(3, 6) });
+  const films = await manyFilms();
+  films.films[29000] = "Another Hollow";
+  const [id, name] = ["movie_1004", NAMES[4]];
+  await start("rust", films);
+  await setUp(p, films);
+  await api("POST", "/api/admin/content-meta/enrich");
+  await until("the titles", () => all("SELECT id FROM content_meta WHERE source = 'tmdb'").length === 6);
+  await api("POST", `/api/admin/titles/${id}/match`, { tmdbId: 29000 });
+  await upload(id);
+  const [gone] = p.shelves[13].splice(1, 1);
+  await api("GET", opened(1004, 13));
+  await until("its end", () => !title(id) && config(`kept_title:${id}`));
+  await stop();
+
+  // What was kept of TMDB is gone too, as after an admin emptied the cache.
+  sql((db) => db.prepare("DELETE FROM xtream_cache WHERE key = 'tmdb_movie_1004'").run());
+  p.shelves = { ...p.shelves, 13: [gone, ...p.shelves[13]] };
+  [films.isAway, films.asked] = [true, []];
+  await start("rust", films);
+  await until("its return", () => title(id));
+  const open = title(id);
+  assert.deepEqual([open.tmdbIdLocked, open.enrichedAt, open.source === "tmdb"], [29000, null, false], "open, with its pin");
+  assert.match(open.poster, /^local-art:/, "and its own picture");
+  films.isAway = false;
+  await api("POST", "/api/admin/content-meta/enrich");
+  await until("its match", () => isMatched(title(id), 29000));
+  assertKept(install, id, 29000);
+  assert.ok(!films.asked.some(isSearchFor(name)), "never searched by its name");
+  await settled("the end of the pass", () => true);
+  await stop();
+
+  films.asked = [];
+  await start("node", films);
+  await until("Node's pass", () => log().includes("[MetaEnrich] Series done"));
+  await stop();
+  assert.deepEqual(films.asked, [], "Node goes on where Rust ended");
+  assertKept(install, id, 29000);
+};
+
+scenarios["a provider's short list hides nothing until it is said again a day later"] = async (install) => {
+  const { start, stop, setUp, api, sql, all, config, watched, rows, settled } = install;
+  const p = await portal("one", { 12: many.slice(0, 3), 13: many.slice(3, 10) });
+  const films = await manyFilms();
+  films.films[29000] = "Another Hollow";
+  const id = "movie_1004";
+  await start("rust", films);
+  await setUp(p, films);
+  await api("POST", "/api/admin/content-meta/enrich");
+  await until("the titles", () => all("SELECT id FROM content_meta WHERE source = 'tmdb'").length === 10);
+  await api("POST", `/api/admin/titles/${id}/match`, { tmdbId: 29000 });
+  await api("PUT", `/api/user/list/${id}`);
+  watched([id]);
+  await settled("the first day", () => true);
+  await stop();
+  const before = rows();
+
+  p.shelves = { ...p.shelves, 13: p.shelves[13].filter((one) => ["1003", "1005"].includes(one.id)) };
+  await start("rust", films, { PORTALCAST_TEST_LISTS_DAY_MS: "2000" });
+  await until("the doubt", () => config("content_sweep_doubts")?.vod_streams_13);
+  await stop();
+  assert.deepEqual(rows(), before, "five of seven are missing: nothing is hidden");
+
+  const doubts = config("content_sweep_doubts");
+  doubts.vod_streams_13.at -= 21 * 3_600_000;
+  sql((db) => db.prepare("UPDATE system_config SET value = ? WHERE key = 'content_sweep_doubts'").run(JSON.stringify(doubts)));
+  await start("rust", films, { PORTALCAST_TEST_LISTS_DAY_MS: "2000" });
+  const left = () => all("SELECT id FROM content_meta ORDER BY id").map((row) => row.id);
+  await until("the second look", () => left().length === 5);
+  await stop();
+  assert.deepEqual(left(), ["movie_1000", "movie_1001", "movie_1002", "movie_1003", "movie_1005"]);
+  assert.equal(config(`kept_title:${id}`).tmdbIdLocked, 29000, "the chosen match is kept aside");
+  assert.ok(config("hidden_titles")[id], "noted: a viewer has something of it");
+  assert.deepEqual([rows().list, rows().progress], [before.list, before.progress], "what viewers have stays");
+};
+
 scenarios["not without the provider's lists"] = async ({ start, stop, log }) => {
   await start("rust", { address: "" }, { PORTALCAST_LISTS: "node" });
   await stop();
@@ -426,7 +534,7 @@ scenarios["not without the provider's lists"] = async ({ start, stop, log }) => 
 };
 
 // Each has its own folder, ports and stand-ins, so they all run at once.
-describe("the titles of the catalog", { concurrency: 8 }, () => {
+describe("the titles of the catalog", { concurrency: 10 }, () => {
   test("three days: whoever keeps the titles, the rows are Node's", { timeout: 240_000 }, sameDays);
   for (const [name, body] of Object.entries(scenarios)) test(name, { timeout: 240_000 }, () => onNewInstall("titles", name, withTitles, body));
 });

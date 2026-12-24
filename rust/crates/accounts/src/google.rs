@@ -6,10 +6,11 @@
 //! Google's keys are fetched over HTTPS (www.googleapis.com/oauth2/v3/certs) and kept for as
 //! long as Google's Cache-Control says. A token this cannot judge exactly as Node would (a key
 //! not in our copy, an encoding Node reads more loosely, the keys out of reach) is `Unsure` and
-//! the request goes to Node.
+//! the request goes to Node. Without Node a key that is not known is asked for once more (`for_token`).
 
 use serde_json::{Map, Value};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,6 +22,8 @@ const KEYS_PATH: &str = "/oauth2/v3/certs";
 const MAX_KEYS_BODY: usize = 256 * 1024;
 /// After a failed fetch, Node answers for this long before Rust tries again.
 const RETRY_AFTER_MS: u64 = 30_000;
+/// Keys that still hold are fetched anew for a key that is not among them, at most this often.
+const RENEW_AFTER_MS: u64 = 5 * 60_000;
 
 /// Google's signing keys: kid → (modulus, exponent).
 pub type Keys = HashMap<String, (Vec<u8>, Vec<u8>)>;
@@ -117,6 +120,13 @@ pub fn verify(token: &str, keys: &Keys, audience: &str, now_ms: u64) -> Verdict 
     Verdict::Valid(claims)
 }
 
+/// Whether the token names a signing key that is not among these: Google may have a new one.
+fn names_unknown_key(token: &str, keys: &Keys) -> bool {
+    let head = token.split('.').next().and_then(json_object);
+    let kid = head.as_ref().and_then(|head| head.get("kid")?.as_str());
+    kid.is_some_and(|kid| !keys.contains_key(kid))
+}
+
 /// Google's keys as /oauth2/v3/certs lists them (JWK: kid, n, e).
 pub fn parse_keys(body: &[u8]) -> Option<Keys> {
     let json: Value = serde_json::from_slice(body).ok()?;
@@ -183,41 +193,90 @@ enum Held {
 }
 
 /// Google's keys, fetched when needed and kept while Google says they hold.
-pub struct GoogleKeys(Mutex<Held>);
+pub struct GoogleKeys {
+    held: Mutex<Held>,
+    /// When they were last asked for.
+    asked_ms: AtomicU64,
+}
 
 impl Default for GoogleKeys {
     fn default() -> Self {
-        GoogleKeys(Mutex::new(Held::None))
+        GoogleKeys {
+            held: Mutex::new(Held::None),
+            asked_ms: AtomicU64::new(0),
+        }
     }
 }
 
 impl GoogleKeys {
     /// The current keys, or None (the request goes to Node) when they cannot be had now.
     pub async fn get(&self) -> Option<Arc<Keys>> {
-        let now = crate::time::now_ms();
+        self.get_at(crate::time::now_ms(), fetch).await
+    }
+
+    /// The keys to judge this token by. A key that is not among those held has them fetched once anew. None: they
+    /// cannot be had now, or the key is still unknown: nobody can say whether the token is good.
+    pub async fn for_token(&self, token: &str) -> Option<Arc<Keys>> {
+        self.for_token_at(token, crate::time::now_ms(), fetch).await
+    }
+
+    async fn for_token_at<F, A>(&self, token: &str, now: u64, fetch: F) -> Option<Arc<Keys>>
+    where
+        F: Fn() -> A,
+        A: Future<Output = Result<(Keys, u64), String>>,
+    {
+        let keys = self.get_at(now, &fetch).await?;
+        if !names_unknown_key(token, &keys) {
+            return Some(keys);
+        }
+        let is_due = |asked: u64| (now >= asked.saturating_add(RENEW_AFTER_MS)).then_some(now);
+        // One of those who come at the same moment; what fails leaves the keys that are held.
+        let order = Ordering::SeqCst;
+        self.asked_ms.try_update(order, order, is_due).ok()?;
+        match fetch().await {
+            Ok((keys, hold_ms)) => {
+                let keys = self.hold(keys, now + hold_ms);
+                (!names_unknown_key(token, &keys)).then_some(keys)
+            }
+            Err(error) => {
+                crate::log(
+                    serde_json::json!({ "event": "google_keys_unavailable", "error": error }),
+                );
+                None
+            }
+        }
+    }
+
+    fn hold(&self, keys: Keys, until_ms: u64) -> Arc<Keys> {
+        let keys = Arc::new(keys);
+        *self.held.lock().unwrap_or_else(|e| e.into_inner()) = Held::Keys {
+            keys: keys.clone(),
+            until_ms,
+        };
+        keys
+    }
+
+    async fn get_at<F, A>(&self, now: u64, fetch: F) -> Option<Arc<Keys>>
+    where
+        F: Fn() -> A,
+        A: Future<Output = Result<(Keys, u64), String>>,
+    {
         {
-            let held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let held = self.held.lock().unwrap_or_else(|e| e.into_inner());
             match &*held {
                 Held::Keys { keys, until_ms } if now < *until_ms => return Some(keys.clone()),
                 Held::Failed { until_ms } if now < *until_ms => return None,
                 _ => {}
             }
         }
-        let fetched = fetch().await;
-        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        match fetched {
-            Ok((keys, hold_ms)) => {
-                let keys = Arc::new(keys);
-                *held = Held::Keys {
-                    keys: keys.clone(),
-                    until_ms: now + hold_ms,
-                };
-                Some(keys)
-            }
+        self.asked_ms.store(now, Ordering::SeqCst);
+        match fetch().await {
+            Ok((keys, hold_ms)) => Some(self.hold(keys, now + hold_ms)),
             Err(error) => {
                 crate::log(
                     serde_json::json!({ "event": "google_keys_unavailable", "error": error }),
                 );
+                let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
                 *held = Held::Failed {
                     until_ms: now + RETRY_AFTER_MS,
                 };
@@ -288,6 +347,59 @@ mod tests {
             };
             assert_eq!(got, want, "{name}: Node said {}", case["verdict"]);
         }
+    }
+
+    #[tokio::test]
+    async fn a_new_key_of_googles_is_fetched_once_and_not_all_the_time() {
+        use std::sync::atomic::AtomicUsize;
+        let token = |kid: &str| {
+            let head = serde_json::json!({ "alg": "RS256", "kid": kid }).to_string();
+            format!("{}.e30.AA", crate::secret::b64url(head.as_bytes()))
+        };
+        let keys = |kid: &str| Keys::from([(kid.to_string(), (vec![1], vec![1]))]);
+        let counter = AtomicUsize::new(0);
+        let asked = &counter;
+        let gives = move |kid: &'static str| {
+            move || {
+                asked.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(Ok((keys(kid), 24 * 3_600_000)))
+            }
+        };
+        let fails = || {
+            asked.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(Err("no way".to_string()))
+        };
+        let count = || asked.load(Ordering::SeqCst);
+        let held = GoogleKeys::default();
+        let (start, later) = (1_000_000, RENEW_AFTER_MS);
+        let (old, new) = (token("old"), token("new"));
+        assert!(held.for_token_at(&old, start, gives("old")).await.is_some());
+        // Too soon after the last time: not known, and nobody is asked.
+        assert!(
+            held.for_token_at(&new, start + 1, gives("new"))
+                .await
+                .is_none()
+        );
+        assert_eq!(count(), 1);
+        // Google is away: the keys that are held stay.
+        let at = start + later;
+        assert!(held.for_token_at(&new, at, fails).await.is_none());
+        assert!(held.for_token_at(&old, at + 1, fails).await.is_some());
+        assert!(
+            held.for_token_at(&new, at + 1, gives("new"))
+                .await
+                .is_none()
+        );
+        assert_eq!(count(), 2);
+        let at = at + later;
+        assert!(held.for_token_at(&new, at, gives("new")).await.is_some());
+        assert!(held.for_token_at(&new, at + 1, fails).await.is_some());
+        assert_eq!(count(), 3);
+        // What is no token needs no new key: it is judged, and refused.
+        for odd in ["", "a.b", "e30.e30.AA"] {
+            assert!(held.for_token_at(odd, at + later, fails).await.is_some());
+        }
+        assert_eq!(count(), 3);
     }
 
     #[test]

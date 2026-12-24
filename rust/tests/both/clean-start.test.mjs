@@ -38,8 +38,11 @@ async function freePort() {
   return port;
 }
 
-/** Starts it, lets it settle, stops it: every line both programs wrote until then. */
-async function linesOfAStart(name) {
+/**
+ * Starts it, lets it settle, stops it: every line both programs wrote until then. Another test's server can take the free
+ * port in the moment between, and would answer for it: then once more, on another port.
+ */
+async function linesOfAStart(name, triesLeft = 3) {
   const logFile = path.join(folder, `${name}.log`);
   const log = fs.openSync(logFile, "w");
   const port = await freePort();
@@ -54,7 +57,13 @@ async function linesOfAStart(name) {
   const ended = new Promise((r) => child.on("exit", r).on("error", r));
   const read = () => fs.readFileSync(logFile, "utf8");
   const limit = Date.now() + 60_000;
-  while (!(await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.ok, () => false))) {
+  const isUp = () => fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.ok, () => false);
+  while (!(read().includes("front_listening") && (await isUp()))) {
+    if (triesLeft > 1 && /address (already )?in use|EADDRINUSE/i.test(read())) {
+      child.kill("SIGKILL");
+      await ended;
+      return linesOfAStart(name, triesLeft - 1);
+    }
     assert.ok(child.exitCode === null && Date.now() < limit, `it did not start:\n${read()}`);
     await sleep(50);
   }

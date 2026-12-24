@@ -35,14 +35,15 @@ use crate::list_source::{ListSource, NO_SLOT, Reply};
 use crate::list_store;
 use crate::local_time::{Local, Zone};
 use crate::match_rules::{
-    extract_year, get, list, odd, pick_result, portal_plot, search_path, split_list, text_or_none,
-    title_year_of, tmdb_queries, to_number, truthy, truthy_text,
+    KeyInput, extract_year, get, list, natural_group_key, odd, pick_result, portal_plot,
+    search_path, split_list, text_or_none, title_year_of, tmdb_queries, to_number, truthy,
+    truthy_text,
 };
 use crate::provider_json::{entries, is_list, member, members, plain_text, quoted};
 use crate::settings::js_trim;
 use crate::time::{parse_sequelize_date, sequelize_date};
 use crate::title_clean::{Rules, exact};
-use crate::title_store::{self, Merges, Title};
+use crate::title_store::{self, Merges, Title, Was};
 use crate::tmdb_http::Said;
 use crate::tmdb_meta::{self, Details, Meta, Person, Resolved, build_meta};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -490,6 +491,15 @@ impl<W: Web> Run<'_, W> {
         })
     }
 
+    /// Lists a new title nobody answered for with what is kept for its name (title_store.rs `store_old_listed`).
+    fn store_old(&self, title: &Title<'_>, read_at: u64) -> Result<bool, Trouble> {
+        let now = self.web.now_ms();
+        self.with_db(|c| {
+            let merges = Merges::read(c)?;
+            title_store::store_old_listed(c, self.rules, &merges, title, (read_at, now))
+        })
+    }
+
     /// Lists a new title nobody answered for (title_store.rs `store_open`). Whether anything was stored.
     pub fn store_open(&self, title: &Title<'_>, read_at: u64) -> Result<bool, Trouble> {
         let now = self.web.now_ms();
@@ -703,6 +713,16 @@ pub async fn resolve<W: Web>(
     } else {
         Kept::Nothing
     };
+    resolve_with(x, ask, asks, kept).await
+}
+
+/// `resolve`, with `kept` for what is kept.
+async fn resolve_with<W: Web>(
+    x: &Run<'_, W>,
+    ask: &TitleFacts<'_>,
+    asks: Option<&mut Asks>,
+    kept: Kept,
+) -> Result<Option<Resolved>, Trouble> {
     match kept {
         Kept::Found(meta, has_details) => {
             let mut found = ask.with(Some(&meta));
@@ -782,6 +802,8 @@ pub struct Count {
 struct Listed {
     name: String,
     year: String,
+    /// Only what the list says is its year, not when it was added.
+    own_year: String,
     genres: Vec<String>,
     countries: Vec<String>,
     poster: Option<String>,
@@ -809,6 +831,7 @@ fn listed(item: &str, kind: Kind, id: &str) -> Option<Listed> {
     Some(Listed {
         name: first(&["name"])?.unwrap_or_else(|| format!("{fallback}_{id}")),
         year: extract_year(&first(years)?.unwrap_or_default()),
+        own_year: extract_year(&first(&years[..1])?.unwrap_or_default()),
         genres: split_list(&first(&[genres])?.unwrap_or_default()),
         countries: split_list(&first(&["country"])?.unwrap_or_default()),
         poster: first(&[poster])?,
@@ -848,9 +871,13 @@ fn pin_of(c: &Connection, id: &str) -> rusqlite::Result<Option<i64>> {
 }
 
 /// Takes away a kept answer that is not for the title's pin: "Fix match" keeps its own before it pins, and
-/// a pass may have written over it in between.
+/// a pass may have written over it in between. Without a pin the title was hidden meanwhile, and the answer is as
+/// right when it is back.
 fn forget_other(c: &Connection, title: &Title<'_>) -> rusqlite::Result<()> {
-    let pin = pin_of(c, title.id)?;
+    let pin = pin_of(c, title.id)?.filter(|id| *id != 0);
+    if pin.is_none() {
+        return Ok(());
+    }
     let id = title.id.split_once('_').map_or(title.id, |(_, id)| id);
     let key = kept_key(title.kind, id);
     let kept = list_store::read(c, &key)?.and_then(|held| read_kept(&held.json));
@@ -859,6 +886,82 @@ fn forget_other(c: &Connection, title: &Title<'_>) -> rusqlite::Result<()> {
         list_store::remove(c, &key)?;
     }
     Ok(())
+}
+
+/// What a title of a list is to the one that went under its id.
+#[derive(Clone, Copy, PartialEq)]
+enum Is {
+    Same,
+    /// The same name by the rules, and a year more than one away: another film of the name, or a wrong year.
+    AnotherYear,
+    /// Another name: another title.
+    Another,
+}
+
+/// `(name, year)`: as the list has it. A name that is not read exactly is taken for the same.
+fn compared(rules: &Rules, kind: Kind, was: &Was, (name, year): (&str, &str)) -> Is {
+    let cleaned = |name: &str| {
+        let input = KeyInput {
+            kind: word(kind),
+            name,
+            year: None,
+            tmdb_id: Some(1),
+            category: None,
+        };
+        natural_group_key(rules, &input)
+    };
+    if let (Some(was), Some(is)) = (cleaned(&was.name), cleaned(name))
+        && was != is
+    {
+        return Is::Another;
+    }
+    let year = year.parse().ok();
+    let year: Option<i64> = year.or_else(|| title_year_of(rules, name).flatten());
+    let before = was
+        .year
+        .as_deref()
+        .and_then(|year| year.parse::<i64>().ok());
+    match (before, year) {
+        (Some(a), Some(b)) if (a - b).abs() > 1 => Is::AnotherYear,
+        _ => Is::Same,
+    }
+}
+
+/// metaEnrichment.ts forgetIfAnother: the provider has given the id of a title that went to another one. What was kept
+/// for the old one is not the new one's, but the admin's match stays; the log says so, with what else of the admin's
+/// hangs on the id. With another name it goes at once: no details are better than another title's. With only another
+/// year it goes when there is a new answer. True: that is so, ask anew.
+fn forget_if_another(
+    c: &Connection,
+    rules: &Rules,
+    facts: &TitleFacts<'_>,
+    year: &str,
+) -> rusqlite::Result<bool> {
+    let Some(was) = title_store::was(c, facts.id)? else {
+        return Ok(false);
+    };
+    let is = compared(rules, facts.kind, &was, (facts.name, year));
+    if is == Is::Same {
+        return Ok(false);
+    }
+    let mut is_old_kept = false;
+    if facts.pin().is_none() {
+        let kept = list_store::read(c, facts.kept_as)?.and_then(|held| read_kept(&held.json));
+        is_old_kept = is == Is::AnotherYear && matches!(kept, Some(Kept::Found(..)));
+        if !is_old_kept {
+            list_store::remove(c, facts.kept_as)?;
+        }
+        list_store::remove(c, &odd_key(facts.kept_as))?;
+        list_store::remove(c, &format!("tvmaze_series_{}", facts.id))?;
+    }
+    // Once: the title has a row when it is asked for again.
+    if is_answered(c, facts.id)?.is_none() {
+        crate::log(json!({
+            "event": "title_id_reused", "id": facts.id, "was": was.name, "was_year": was.year, "is": facts.name,
+            "pinned": facts.pin(), "admins": title_store::admins_on(c, facts.id)?,
+        }));
+    }
+    Ok(is_old_kept)
 }
 
 /// One title of a list that is new or open.
@@ -886,11 +989,22 @@ async fn new_title<W: Web>(
         people: Some(&its.people),
         pinned: x.with_db(|c| pin_of(c, &title_id))?,
     };
-    let (found, is_odd) = match resolve(x, &facts, Some(asks)).await {
+    let is_anew = x.with_db(|c| forget_if_another(c, x.rules, &facts, &its.own_year))?;
+    let found = if is_anew {
+        resolve_with(x, &facts, Some(asks), Kept::Nothing).await
+    } else {
+        resolve(x, &facts, Some(asks)).await
+    };
+    let (mut found, is_odd) = match found {
         Err(Trouble::Odd) => (None, true),
         found => (found?, false),
     };
     let is_found = found.is_some();
+    let is_old = is_anew && !is_found;
+    if is_old {
+        // What is kept, which asks nothing.
+        found = resolve(x, &facts, None).await?;
+    }
     let title = Title {
         id: &title_id,
         kind,
@@ -903,7 +1017,11 @@ async fn new_title<W: Web>(
             count.stored += 1;
         }
     } else {
-        x.store_open(&title, read_at)?;
+        if is_old {
+            x.store_old(&title, read_at)?;
+        } else {
+            x.store_open(&title, read_at)?;
+        }
         if is_odd {
             count.odd += 1;
         } else {
@@ -2397,9 +2515,9 @@ mod tests {
             (2, json!({ "status": 401 })),
             (2, json!({ "status": 429 })),
             (2, json!({ "status": 500 })),
-            // Successes that say nothing; for OMDb such a title is done (enrich_sources.rs).
-            (0, json!({ "json": null })),
-            (0, json!({ "json": { "success": false } })),
+            // Successes that say nothing.
+            (2, json!({ "json": null })),
+            (2, json!({ "json": { "success": false } })),
         ] {
             let mut web = Stand::new(NOW, &ratings, Some(other.clone()));
             web.omdb_keys = omdb_keys;
@@ -2675,46 +2793,184 @@ mod tests {
         }
     }
 
+    /// The daily comparison hides titles while a pass runs.
+    #[test]
+    fn what_was_found_for_a_title_hidden_meanwhile_is_not_asked_for_again() {
+        let rules = Rules::new(None);
+        let answer = json!({
+            "poster": null, "overview": null, "rating": null, "imdbId": null, "cast": null, "director": null, "tmdbId": 5,
+            "genres": [], "originalLanguage": null, "countries": [], "keywordIds": [], "releaseYear": null, "details": null,
+        })
+        .to_string();
+        // Hidden with another match of the admin's, the answer is not the title's.
+        for (pin, left) in [(None, 1), (Some(77), 0)] {
+            let mut config =
+                vec![json!({ "key": "hidden_at:movie_5", "value": (NOW + 1).to_string() })];
+            if let Some(pin) = pin {
+                let work = json!({ "artLocked": null, "tmdbIdLocked": pin, "poster": null, "backdrop": null, "backdropHd": null, "logo": null });
+                config.push(json!({ "key": "kept_title:movie_5", "value": work.to_string() }));
+            }
+            let tables = json!({ "system_config": config, "kept": kept_row(&answer) });
+            let db = Mutex::new(one_film(tables));
+            let web = Stand::away(NOW);
+            let Some(Kept::Found(meta, _)) = read_kept(&answer) else {
+                panic!("not read");
+            };
+            let found = tmdb_meta::resolve(Some(&meta), "", &[], &[], None, None);
+            let title = Title {
+                id: "movie_5",
+                kind: Kind::Movie,
+                name: "Glass Orchard",
+                category: "1",
+                found: &found,
+            };
+            assert!(!run(&web, &db, &rules).store(&title, NOW).unwrap());
+            let after = dump(&locked(&db));
+            assert!(after["content_meta"].is_empty(), "{pin:?}: it stays hidden");
+            assert_eq!(after["kept"].len(), left, "{pin:?}");
+        }
+    }
+
     #[tokio::test]
-    async fn an_omdb_answer_that_is_no_json_holds_up_no_other_title() {
+    async fn only_an_answer_about_the_title_counts_for_omdb() {
         let rules = Rules::new(None);
         let film = |n: u32| {
             let about = json!({ "imdbId": format!("tt{n}"), "year": format!("{}", 2030 - n) });
             title(&format!("movie_{n}"), about)
         };
-        let films: Vec<Value> = (1..=6).map(film).collect();
-        let good = |n: u32| json!({ "to": "omdb", "ask": format!("key 1 tt{n}"), "json": { "Response": "True", "Metascore": "50" } });
-        let checked = |db: &Mutex<Connection>| -> i64 {
-            let sql = "SELECT COUNT(*) FROM content_meta WHERE omdbCheckedAt IS NOT NULL";
-            locked(db).query_row(sql, [], |r| r.get(0)).unwrap()
+        let films: Vec<Value> = (1..=12).map(film).collect();
+        let says = |id: &str, json: Value| json!({ "to": "omdb", "ask": format!("key 1 {id}"), "json": json });
+        let no = |error: &str| json!({ "Response": "False", "Error": error });
+        let good = json!({ "Response": "True", "Metascore": "50" });
+        let checked = |db: &Mutex<Connection>| -> Vec<String> {
+            let sql =
+                "SELECT imdbId FROM content_meta WHERE omdbCheckedAt IS NOT NULL ORDER BY imdbId";
+            let c = locked(db);
+            let mut read = c.prepare(sql).unwrap();
+            let ids = read.query_map([], |r| r.get(0)).unwrap();
+            ids.collect::<Result<_, _>>().unwrap()
         };
-        let page = json!({ "unreadable": true });
-        // Bad, good, bad, bad, good, bad: never three in a row.
+        let trouble = || json!({ "json": no("Error getting data.") });
+        // What OMDb does not have is an answer. Ten without one, and OMDb is asked for a title it has.
         let db = Mutex::new(database(&json!({ "content_meta": films })));
-        let mut web = Stand::new(NOW, &[good(2), good(5)], Some(page.clone()));
+        let known = says("tt0111161", good.clone());
+        let last = says("tt12", good);
+        let first = says("tt1", no("Movie not found!"));
+        let mut web = Stand::new(NOW, &[first, known, last], Some(trouble()));
         web.omdb_keys = 1;
         let done = enrich_sources::omdb(&run(&web, &db, &rules)).await.unwrap();
-        assert_eq!((done.looked, done.filled, done.stopped), (6, 2, false));
-        assert_eq!(checked(&db), 6);
-        // Every answer is a page: the pass ends, and the next begins with other titles.
-        for text in [page, json!({ "json": [] })] {
+        assert_eq!((done.looked, done.answered, done.stopped), (12, 2, false));
+        assert_eq!(checked(&db), ["tt1", "tt12"]);
+        // OMDb is out of order, whatever it sends: the pass ends, and nothing is marked.
+        for text in [
+            trouble(),
+            json!({ "unreadable": true }),
+            json!({ "json": [] }),
+            json!({ "json": {} }),
+        ] {
             let db = Mutex::new(database(&json!({ "content_meta": films })));
-            let mut firsts = Vec::new();
-            for _ in 0..2 {
-                let mut web = Stand::new(NOW, &[], Some(text.clone()));
-                web.omdb_keys = 1;
-                let done = enrich_sources::omdb(&run(&web, &db, &rules)).await.unwrap();
-                assert!(done.stopped && web.asked().len() == 3);
-                firsts.push(web.asked().remove(0));
-            }
-            assert_eq!(firsts, ["omdb key 1 tt1", "omdb key 1 tt4"]);
+            let mut web = Stand::new(NOW, &[], Some(text.clone()));
+            web.omdb_keys = 1;
+            let done = enrich_sources::omdb(&run(&web, &db, &rules)).await.unwrap();
+            assert!(done.stopped, "{text}");
+            assert_eq!(web.asked().len(), 11, "{text}");
+            assert!(checked(&db).is_empty(), "{text}");
         }
-        // Nobody there: nothing is marked.
+        // Nobody there.
         let db = Mutex::new(database(&json!({ "content_meta": films })));
         let mut web = Stand::away(NOW);
         web.omdb_keys = 1;
         let done = enrich_sources::omdb(&run(&web, &db, &rules)).await.unwrap();
-        assert!(done.stopped && web.asked().len() == 1 && checked(&db) == 0);
+        assert!(done.stopped && web.asked().len() == 1 && checked(&db).is_empty());
+    }
+
+    /// The provider gives the number of a film that went to another one.
+    #[tokio::test]
+    async fn another_title_under_an_old_id_does_not_get_the_old_answer() {
+        let rules = Rules::new(None);
+        let answer = json!({
+            "poster": null, "overview": null, "rating": null, "imdbId": null, "cast": null, "director": null, "tmdbId": 5,
+            "genres": [], "originalLanguage": null, "countries": [], "keywordIds": [], "releaseYear": "2001", "details": null,
+        });
+        // (what the film that went was called, its year, the admin's match, whether TMDB is asked by name)
+        for (was, year, pin, is_asked) in [
+            ("Glass Orchard 4K", "2001", None, false),
+            ("Glass Orchard", "2002", None, false),
+            ("Copper Moon", "2001", None, true),
+            ("Glass Orchard", "1975", None, true),
+            ("Copper Moon", "2001", Some(5), false),
+        ] {
+            let row = title(
+                "movie_5",
+                json!({ "name": was, "year": year, "tmdbId": 5, "tmdbIdLocked": pin, "source": "tmdb" }),
+            );
+            let tables = json!({ "content_meta": [row], "kept": kept_row(&answer.to_string()) });
+            let mut conn = one_film(tables);
+            let list = json!({ "vod_streams_1": [{ "stream_id": 5, "name": "Glass Orchard", "year": "2001" }] });
+            put_lists(&conn, &list);
+            title_store::hide(&mut conn, "movie_5", None, 0, NOW - 1).unwrap();
+            let db = Mutex::new(conn);
+            let web = Stand::new(NOW, &[], Some(json!({ "json": { "results": [] } })));
+            new_titles(&run(&web, &db, &rules)).await;
+            let label = format!("{was} {year} {pin:?}");
+            assert_eq!(!web.asked().is_empty(), is_asked, "{label}");
+            let after = dump(&locked(&db));
+            let its = after["content_meta"][0]
+                .get("tmdbId")
+                .and_then(Value::as_i64);
+            assert_eq!(its, (!is_asked).then_some(5), "{label}");
+            let notes = after["system_config"].iter();
+            assert!(
+                notes
+                    .clone()
+                    .all(|r| !r["key"].as_str().unwrap().starts_with("title_was:")),
+                "{label}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn with_tmdb_away_only_the_same_name_keeps_the_old_details() {
+        let rules = Rules::new(None);
+        let answer = json!({
+            "poster": null, "overview": "Old.", "rating": null, "imdbId": null, "cast": null, "director": null, "tmdbId": 5,
+            "genres": [], "originalLanguage": null, "countries": [], "keywordIds": [], "releaseYear": "1975", "details": null,
+        });
+        for (was, is_kept) in [("Glass Orchard", true), ("Copper Moon", false)] {
+            let row = title(
+                "movie_5",
+                json!({ "name": was, "year": "1975", "tmdbId": 5, "source": "tmdb" }),
+            );
+            let tables = json!({ "content_meta": [row], "kept": kept_row(&answer.to_string()) });
+            let mut conn = one_film(tables);
+            let list = json!({ "vod_streams_1": [{ "stream_id": 5, "name": "Glass Orchard", "year": "2001" }] });
+            put_lists(&conn, &list);
+            title_store::hide(&mut conn, "movie_5", None, 0, NOW - 1).unwrap();
+            let db = Mutex::new(conn);
+            // Two days without an answer: open, and asked for on both.
+            for _ in 0..2 {
+                let web = Stand::away(NOW);
+                new_titles(&run(&web, &db, &rules)).await;
+                assert_eq!(web.asked().len(), 1, "{was}");
+                let after = dump(&locked(&db));
+                let row = &after["content_meta"][0];
+                assert_eq!(row.get("overview").is_some(), is_kept, "{was}");
+                assert_eq!(row.get("tmdbId").is_some(), is_kept, "{was}");
+                assert!(!row.contains_key("enrichedAt"), "{was}");
+                assert_eq!(after["kept"].len(), usize::from(is_kept), "{was}");
+                assert_eq!(after["system_config"].len(), usize::from(is_kept), "{was}");
+            }
+            let web = Stand::new(NOW, &[], Some(json!({ "json": { "results": [] } })));
+            new_titles(&run(&web, &db, &rules)).await;
+            let after = dump(&locked(&db));
+            let row = &after["content_meta"][0];
+            assert!(
+                row.contains_key("enrichedAt") && !row.contains_key("overview"),
+                "{was}"
+            );
+            assert_eq!(after["kept"][0]["value"], NOT_FOUND, "{was}");
+            assert!(after["system_config"].is_empty(), "{was}");
+        }
     }
 
     #[tokio::test]

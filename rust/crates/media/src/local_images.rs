@@ -10,8 +10,9 @@
 //! A picture chosen in Admin lies in the data folder: it waits for no disk of the library.
 //!
 //! **Copies ahead**: after each scan `make_ahead` makes those that are missing, in the sizes the apps ask for, so a
-//! viewer rarely waits. It works in lots of `LOT`, each in its turn (heavy_turn.rs) and with a pause after it, the
-//! folders' first, then Jellyfin's. What cannot be made is noted (picture_notes.rs).
+//! viewer rarely waits: at night (`is_night`), with `PAUSE` after each original, so that the library's disk stays cool;
+//! what is left waits for the next night. Only what a scan has just found new is made at once. Each is made in its
+//! turn (heavy_turn.rs), the folders' first, then Jellyfin's. What cannot be made is noted (picture_notes.rs).
 //! **A changed picture** has a new version in its address, which the scan writes: nothing here compares files.
 //! A copy that was removed to make room is made again when it is asked for, or after the next scan.
 //!
@@ -43,13 +44,13 @@ use portalcast_base::{disk, heavy_turn};
 use regex::Regex;
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
@@ -84,15 +85,47 @@ const AHEAD: [(&str, &[Option<u32>]); 4] = [
     ("logo", &[None]),
     ("still", &[Some(342), None]),
 ];
-/// So many lots in a row ended by an original out of reach: the disk or Jellyfin is away, and the next scan is soon
-/// enough.
+/// So many originals in a row out of reach: the disk or Jellyfin is away.
 const GIVE_UP: usize = 5;
-/// Copies made in one turn, and the pause before the next.
-const LOT: usize = 20;
-const PAUSE: Duration = Duration::from_secs(10);
-/// So often in a row without a place for ffmpeg ends the lot; so many such lots end the pass.
+/// After each original.
+const PAUSE: Duration = Duration::from_secs(2);
+/// How often a long pass says how far it is.
+const HOUR: Duration = Duration::from_secs(3600);
+/// So many copies of what a scan has just found are made by day.
+const NEW_MOST: usize = 100;
+/// The notes are written after so many.
+const NOTED_EVERY: usize = 20;
+/// So often in a row without a place for ffmpeg makes a longer pause; so many of those end the pass.
 const BUSY_MOST: usize = 5;
-const BUSY_LOTS: usize = 50;
+const BUSY_PAUSES: usize = 50;
+
+/// Whether the library's disk may be read for copies at this hour of the server's day.
+pub fn is_night(hour: i64) -> bool {
+    (1..6).contains(&hour)
+}
+
+/// Why no copies are made ahead. None: they can be.
+pub fn why_not(
+    is_cache_on: bool,
+    has_scan: bool,
+    has_secret: bool,
+    has_facts: bool,
+) -> Option<&'static str> {
+    [
+        (is_cache_on, "the image cache is off (imageCacheGb)"),
+        (has_scan, "no library was scanned yet"),
+        (has_secret, "the server's secret is not known yet"),
+        (has_facts, "the provider's facts are not known yet"),
+    ]
+    .into_iter()
+    .find_map(|(is_there, why)| (!is_there).then_some(why))
+}
+
+/// What a pass goes by, and where its lines go.
+pub struct Pace<'a> {
+    pub is_night: &'a (dyn Fn() -> bool + Send + Sync),
+    pub say: &'a (dyn Fn(Value) + Send + Sync),
+}
 
 /// What the copies are made and kept with.
 pub(crate) struct Pictures {
@@ -107,6 +140,9 @@ pub(crate) struct Pictures {
     waiting: Semaphore,
     pub(crate) wait: Duration,
     pub(crate) pause: Duration,
+    pub(crate) hour: Duration,
+    /// What was missing at the last pass. None: there was none since the start.
+    missing: Mutex<Option<HashSet<String>>>,
     pub(crate) notes: Notes,
 }
 
@@ -121,6 +157,8 @@ impl Pictures {
             waiting: Semaphore::new(WAITING),
             wait: WAIT,
             pause: PAUSE,
+            hour: HOUR,
+            missing: Mutex::default(),
             notes: Notes::default(),
         }
     }
@@ -180,7 +218,7 @@ fn all_of(conn: &Connection, has_jellyfin: bool) -> rusqlite::Result<Vec<Origina
     let mut titles = titles.query([from, ROOT])?;
     while let Some(row) = titles.next()? {
         let (id, art): (i64, Sql) = (row.get(0)?, row.get(1)?);
-        let art = json(art).unwrap_or(Value::Null);
+        let art = json_of(art).unwrap_or(Value::Null);
         for (kind, _) in AHEAD {
             if art[kind].as_str().is_none_or(str::is_empty) {
                 continue;
@@ -200,7 +238,7 @@ fn all_of(conn: &Connection, has_jellyfin: bool) -> rusqlite::Result<Vec<Origina
     let mut files = files.query([from, ROOT])?;
     while let Some(row) = files.next()? {
         let (id, changed): (i64, Option<f64>) = (row.get(0)?, row.get(1)?);
-        let seen = json(row.get(2)?).unwrap_or(Value::Null);
+        let seen = json_of(row.get(2)?).unwrap_or(Value::Null);
         let of_video = (changed.unwrap_or(0.0) / 1000.0).floor();
         let version = seen["v"].as_f64().unwrap_or(of_video);
         all.push(Original {
@@ -217,8 +255,10 @@ fn all_of(conn: &Connection, has_jellyfin: bool) -> rusqlite::Result<Vec<Origina
 #[derive(Debug)]
 pub struct Pass {
     pub made: usize,
-    /// Nothing is left that may be had later: no disk was away, for one.
-    pub is_whole: bool,
+    /// Still missing, and may be had later.
+    pub left: usize,
+    /// A disk or Jellyfin was out of reach.
+    pub is_away: bool,
 }
 
 /// A copy the pass is to make.
@@ -226,6 +266,8 @@ struct Job {
     /// Its place among the originals.
     of: usize,
     width: Option<u32>,
+    /// The last pass did not know of it.
+    is_new: bool,
 }
 
 /// What became of it.
@@ -332,7 +374,7 @@ fn of_title(conn: &Connection, id: i64, kind: &str) -> Result<Found, Left> {
 }
 
 /// JSON as its column holds it.
-fn json(cell: Sql) -> Result<Value, Left> {
+fn json_of(cell: Sql) -> Result<Value, Left> {
     match text(cell)? {
         Some(json) => serde_json::from_str(&json).map_err(|_| "odd_value"),
         None => Ok(Value::Null),
@@ -344,7 +386,7 @@ fn json(cell: Sql) -> Result<Value, Left> {
 fn kept_lock(conn: &Connection, id: &str) -> Result<Value, Left> {
     let sql = "SELECT value FROM system_config WHERE key = ?1";
     match cells(conn, sql, format!("kept_title:{id}"))? {
-        Some([kept]) => Ok(json(kept)?
+        Some([kept]) => Ok(json_of(kept)?
             .get_mut("artLocked")
             .map_or(Value::Null, Value::take)),
         None => Ok(Value::Null),
@@ -357,7 +399,7 @@ fn chosen(conn: &Connection, folder: &Path, id: String, kind: &str) -> Result<Fo
     for _ in 0..STEPS {
         let sql = "SELECT artLocked FROM content_meta WHERE id = ?1";
         let mut lock = match cells(conn, sql, &id)? {
-            Some([lock]) => json(lock)?,
+            Some([lock]) => json_of(lock)?,
             None => kept_lock(conn, &id)?,
         };
         if let Value::String(json) = &lock {
@@ -580,12 +622,13 @@ impl Library {
         .await
     }
 
-    /// Makes the copies that are missing, for after a scan: the disk is awake then.
+    /// Makes the copies that are missing: at night all of them, by day the new ones.
     pub async fn make_ahead(
         self: &Arc<Self>,
         config: &Config,
         facts: &Facts,
         secret: &Secret,
+        pace: &Pace<'_>,
     ) -> Result<Pass, Left> {
         let has_jellyfin = Server::of(config).is_some();
         let all = self.read(move |conn| all_of(conn, has_jellyfin).map_err(|_| "database"));
@@ -599,74 +642,120 @@ impl Library {
             let address = name.split('|').next().unwrap_or("");
             name.starts_with('c') || known.contains(address)
         });
-        let (mut made, mut is_whole) = (0, true);
-        // A Jellyfin that hangs holds up none of the folders'.
-        for is_jellyfins in [false, true] {
-            let mut work = VecDeque::new();
-            for (kind, widths) in AHEAD {
-                for (of, original) in all.iter().enumerate() {
-                    if original.kind != kind || original.is_jellyfins != is_jellyfins {
-                        continue;
-                    }
-                    for width in widths.iter().copied() {
-                        let name = name_of(&original.address, width);
-                        let key = key_with(config, secret, &original.address, width);
-                        if !notes.is_left(&name, &original.is, now_ms())
-                            && !self.pictures.cache.has(&key).await
-                        {
-                            work.push_back(Job { of, width });
-                        }
+        // The folders', then Jellyfin's: one that hangs holds up none of the folders'.
+        let mut lists = [VecDeque::new(), VecDeque::new()];
+        let mut missing = HashSet::new();
+        for (kind, widths) in AHEAD {
+            for (of, original) in all.iter().enumerate().filter(|(_, o)| o.kind == kind) {
+                for width in widths.iter().copied() {
+                    let name = name_of(&original.address, width);
+                    let key = key_with(config, secret, &original.address, width);
+                    if !notes.is_left(&name, &original.is, now_ms())
+                        && !self.pictures.cache.has(&key).await
+                    {
+                        let is_new = false;
+                        lists[usize::from(original.is_jellyfins)].push_back(Job {
+                            of,
+                            width,
+                            is_new,
+                        });
+                        missing.insert(name);
                     }
                 }
             }
-            let (mut away, mut busy_lots, mut is_first) = (0, 0, true);
-            while !work.is_empty()
-                && away < GIVE_UP
-                && busy_lots < BUSY_LOTS
-                && !disk::PICTURES.is_low()
-            {
-                if !std::mem::take(&mut is_first) {
+        }
+        let total = missing.len();
+        let before = {
+            let known = self.pictures.missing.lock();
+            known
+                .unwrap_or_else(PoisonError::into_inner)
+                .replace(missing)
+        };
+        let mut new = 0;
+        if let Some(before) = &before {
+            for job in lists.iter_mut().flatten() {
+                let name = name_of(&all[job.of].address, job.width);
+                job.is_new = new < NEW_MOST && !before.contains(&name);
+                new += usize::from(job.is_new);
+            }
+        }
+        if before.is_none() || total > 0 {
+            (pace.say)(json!({
+                "event": "library_pictures_missing", "missing": total, "folder": file.parent(),
+                "now": if (pace.is_night)() { total } else { new },
+            }));
+        }
+
+        let (mut made, mut failed, mut is_away) = (0, 0, false);
+        let (mut why, mut said) = ("done", Instant::now());
+        for list in &mut lists {
+            let (mut away, mut busy, mut busy_pauses, mut last) = (0, 0, 0, None);
+            while let Some(job) = list.pop_front() {
+                if !job.is_new && !(pace.is_night)() {
+                    why = "the night is over, or not there yet";
+                    continue;
+                }
+                if disk::PICTURES.is_low() {
+                    why = "the disk with the copies is nearly full";
+                    break;
+                }
+                // Its other width is read from the system's memory.
+                if last.is_some_and(|of| of != job.of) {
                     tokio::time::sleep(self.pictures.pause).await;
                 }
+                last = Some(job.of);
                 let turn = heavy_turn::take("pictures").await;
-                let mut busy = 0;
-                for _ in 0..LOT {
-                    let Some(job) = work.pop_front() else {
-                        break;
-                    };
-                    let original = &all[job.of];
-                    let done = self.make_one(original, job.width, config, facts, secret);
-                    match done.await {
-                        Tried::Yes => (made, away, busy) = (made + 1, 0, 0),
-                        Tried::No => (away, busy) = (0, 0),
-                        Tried::Away => {
-                            is_whole = false;
-                            away += 1;
+                let done = self.make_one(&all[job.of], job.width, config, facts, secret);
+                let done = done.await;
+                drop(turn);
+                match done {
+                    Tried::Yes => (made, away, busy) = (made + 1, 0, 0),
+                    Tried::No => (failed, away, busy) = (failed + 1, 0, 0),
+                    Tried::Away => {
+                        (is_away, away) = (true, away + 1);
+                        why = "a disk or Jellyfin is away";
+                        if away == GIVE_UP {
                             break;
                         }
-                        Tried::Busy => {
-                            work.push_back(job);
-                            busy += 1;
-                            if busy == BUSY_MOST {
-                                busy_lots += 1;
+                    }
+                    Tried::Busy => {
+                        list.push_back(job);
+                        busy += 1;
+                        if busy == BUSY_MOST {
+                            (busy, busy_pauses) = (0, busy_pauses + 1);
+                            if busy_pauses == BUSY_PAUSES {
+                                why = "ffmpeg had no place";
                                 break;
                             }
+                            tokio::time::sleep(self.pictures.pause * 5).await;
                         }
                     }
                 }
-                drop(turn);
-                notes.write(&file).await;
-            }
-            is_whole &= work.is_empty();
-            if made > 0 || !is_whole {
-                crate::log(serde_json::json!({
-                    "event": "library_pictures_made", "made": made, "left": work.len(),
-                    "jellyfin": is_jellyfins,
-                }));
+                if (made + failed) % NOTED_EVERY == 0 {
+                    notes.write(&file).await;
+                }
+                if said.elapsed() >= self.pictures.hour {
+                    said = Instant::now();
+                    (pace.say)(json!({
+                        "event": "library_pictures_going", "made": made,
+                        "left": total - made - failed,
+                    }));
+                }
             }
         }
         notes.write(&file).await;
-        Ok(Pass { made, is_whole })
+        let left = total - made - failed;
+        if total > 0 {
+            (pace.say)(json!({
+                "event": "library_pictures_made", "made": made, "failed": failed, "left": left,
+                "why": if left == 0 { "done" } else { why },
+            }));
+        }
+        Ok(Pass {
+            made,
+            left,
+            is_away,
+        })
     }
 
     async fn make_one(
@@ -687,12 +776,15 @@ impl Library {
                 let place = place.filter(|_| picture_kind(&name).is_some());
                 place.map(Source::Here)
             }
-            Ok(Found::None) | Err(_) => None,
-        };
-        let Some(source) = source else {
-            return Tried::No;
+            Ok(Found::None) => None,
+            Err(_) => return Tried::Away,
         };
         let name = name_of(address, width);
+        let Some(source) = source else {
+            // Out of the library, or of no kind that is sent.
+            self.pictures.notes.gone(&name, &original.is);
+            return Tried::No;
+        };
         let wanted = Wanted {
             source,
             name: name.clone(),
@@ -742,6 +834,25 @@ pub fn is_same(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_night_is_from_one_to_six() {
+        let night: Vec<i64> = (0..24).filter(|hour| is_night(*hour)).collect();
+        assert_eq!(night, [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn what_keeps_a_pass_from_beginning_is_said() {
+        assert_eq!(why_not(true, true, true, true), None);
+        let whys = [
+            why_not(false, true, true, true),
+            why_not(true, false, true, true),
+            why_not(true, true, false, true),
+            why_not(true, true, true, false),
+        ];
+        let said: HashSet<&str> = whys.into_iter().flatten().collect();
+        assert_eq!(said.len(), 4);
+    }
 
     #[test]
     fn an_address_is_one_of_three_forms() {

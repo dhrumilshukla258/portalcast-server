@@ -51,7 +51,7 @@ use crate::title_clean::{Edits, Rules};
 use crate::title_store::{TakeOut, choose_shown, hide, hide_for_scan};
 use crate::tmdb_http::Key;
 use crate::upstream::{Resolver, Upstream};
-use crate::{channel_logos, enrich_fixups, enrich_run, match_fix, people_jobs};
+use crate::{channel_logos, enrich_fixups, enrich_run, heavy_turn, match_fix, people_jobs};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashSet};
@@ -868,6 +868,8 @@ impl TitleSide {
     }
 
     async fn dates(self: Arc<Self>) -> Result<String, String> {
+        // The date of every title is in memory, beside the longest list.
+        let _turn = heavy_turn::take("dates").await;
         let mut c = self.open()?;
         let done = provider_dates(&mut c, &self.zone, now_ms()).map_err(text)?;
         if done.changed > 0 {

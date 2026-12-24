@@ -17,7 +17,7 @@
   "dependencies": {
     "@hapi/hapi": "^21.4.10",
     "@hapi/inert": "^7.1.0",
-    "axios": "^1.18.1",
+    "axios": "^1.22.0",
     "dotenv": "^17.4.2",
     "fflate": "0.8.3",
     "follow-redirects": "^1.15.9",

@@ -14,8 +14,8 @@ mod title_side;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
 use portalcast_accounts::{
-    account, accounts_write, auth, google, jellyfin, live_connection, mail, media_info,
-    sign_in_page, viewer_writes,
+    account, accounts_write, auth, first_sign_in, google, jellyfin, live_connection, mail,
+    media_info, sign_in_page, viewer_writes,
 };
 use portalcast_admin::{
     admin, admin_content, admin_libraries, admin_overview, admin_profiles, admin_security,
@@ -25,18 +25,19 @@ use portalcast_admin::{
 #[cfg(test)]
 use portalcast_base::crypto;
 use portalcast_base::{
-    access_log, backup, body, db, env_file, integrity, js_json, left_to_node, local_time, log,
-    password, schema, secret, settings, time, title_clean, web_app,
+    access_log, backup, body, db, env_file, heavy_turn, integrity, js_json, left_to_node,
+    local_time, log, password, schema, secret, settings, time, title_clean, web_app,
 };
 use portalcast_catalog::{
-    answer_version, catalog_groups, catalog_page, catalog_route, override_store, title_details,
+    answer_version, catalog_category, catalog_groups, catalog_page, catalog_route, override_store,
+    title_details,
 };
 use portalcast_discover::{discover_route, home_facts, online_lists};
 use portalcast_library::{jellyfin_sync, library_probe, library_scan};
 use portalcast_lists::{list_routes, list_side, provider_lists};
 use portalcast_media::{
-    image_relay, live, live_portal, local_files, local_hls, media_probe, subtitle_accounts,
-    subtitle_search, subtitles,
+    image_relay, live, live_portal, local_files, local_hls, local_images, media_probe,
+    subtitle_accounts, subtitle_search, subtitles,
 };
 use portalcast_net::{
     api, hapi_bytes, home_version, list_source, list_store, outbound_way, provider_door,

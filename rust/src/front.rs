@@ -258,6 +258,10 @@ async fn serve() -> ExitCode {
     let tokens: Arc<crate::stream_tokens::StreamTokens> = Arc::default();
     let catalog = Arc::new(Catalog::new(crate::db::database_path()));
     let built_in_key: Arc<OnceLock<String>> = Arc::default();
+    if crate::alone::is_on() && !crate::alone::subtitle_key().is_empty() {
+        // Else Node sends it (`POST /keys/subtitles`).
+        let _ = built_in_key.set(crate::alone::subtitle_key().into());
+    }
     // Without Node: all that Node's start did to the database. It holds the data folder's lock until `serve` ends.
     let started = if crate::alone::is_on() {
         let work = tokio::task::spawn_blocking(|| crate::start_up::at_start(VERSION));
@@ -299,6 +303,7 @@ async fn serve() -> ExitCode {
                 stamps: stamps.clone(),
                 side: side.clone(),
                 defaults: started.defaults.clone(),
+                settings_changed: settings_changed.clone(),
             });
             match alone {
                 Ok(alone) => {
@@ -454,8 +459,9 @@ async fn serve() -> ExitCode {
     if let Some(alone) = &alone {
         let titles = titles_here.as_ref().zip(lists.as_ref());
         let all = titles.zip(figures.as_ref()).zip(fetched.as_ref());
-        let is_whole = here.live && here.jobs && here.failures && desk.is_some();
-        let Some(((_, figures), fetched)) = all.filter(|_| is_whole) else {
+        let all = all.zip(live_connection.as_ref());
+        let is_whole = here.jobs && here.failures && desk.is_some();
+        let Some((((_, figures), fetched), live)) = all.filter(|_| is_whole) else {
             return fail(
                 "alone",
                 "a part of the server did not start (the lines before say which)",
@@ -465,11 +471,13 @@ async fn serve() -> ExitCode {
             figures: figures.clone(),
             keeper: keeper.clone(),
             online: fetched.lists.clone(),
+            live: live.clone(),
         });
         tokens.go_alone();
         alone.renew().await;
         tokio::spawn(alone.clone().keep());
         tokio::spawn(crate::alone::print_requests(access_log.clone()));
+        tokio::spawn(crate::alone::clean_up(crate::db::database_path()));
     }
     let control = Arc::new(Control {
         security: security.clone(),
@@ -588,10 +596,8 @@ async fn serve() -> ExitCode {
         tokio::spawn(crate::small_routes::tell_node(small.changes.clone(), call));
     }
     let library = crate::local_files::Library::new(crate::db::database_path(), Arc::default());
-    // Off unless asked for (`PORTALCAST_LOCAL_HLS=rust`) until its tests have run on kiln.
-    if !left_to_node("local-hls")
-        && std::env::var("PORTALCAST_LOCAL_HLS").is_ok_and(|v| v == "rust")
-    {
+    // Off unless asked for (`PORTALCAST_LOCAL_HLS=rust`) until its tests have run on kiln; on without Node.
+    if !left_to_node("local-hls") && crate::alone::is_rust("PORTALCAST_LOCAL_HLS") {
         // Without the titles here nobody here may write a row: Node reads and stores keyframes then.
         let store = titles_here
             .clone()
@@ -690,6 +696,7 @@ async fn serve() -> ExitCode {
         state.catalog.clone(),
         state.sports.clone(),
     );
+    tell_where_pictures_are(&state);
     if state.library.is_some() {
         tokio::spawn(copy_library_pictures(state.clone()));
     }
@@ -1278,10 +1285,20 @@ const SCAN_LOOK: Duration = Duration::from_secs(5 * 60);
 /// The first pause before a pass comes again; it doubles, up to a day.
 const PICTURES_AGAIN: Duration = Duration::from_secs(3600);
 
-/// Makes the copies of My Library's pictures that are missing, after each scan and once after the start. The
-/// scan may be Node's or Rust's, by the night or by hand: the library's row says when it ended, for all of them.
+/// Makes the copies of My Library's pictures that are missing, at night, and after a scan what is new. The scan may
+/// be Node's or Rust's, by the night or by hand: the library's row says when it ended, for all of them.
 async fn copy_library_pictures(state: Arc<State>) {
-    let mut done = None;
+    use crate::local_images::{Pace, is_night, why_not};
+    let zone = crate::local_time::Zone::nearest();
+    let is_night = move || {
+        let now = i64::try_from(crate::time::now_ms()).unwrap_or(0);
+        is_night(zone.fields(now).hour)
+    };
+    let pace = Pace {
+        is_night: &is_night,
+        say: &log,
+    };
+    let (mut done, mut is_left, mut said) = (None, false, None);
     // When a pass that found a disk or Jellyfin away comes again: seldom, for it may start a disk.
     let (mut again, mut pause) = (None::<std::time::Instant>, PICTURES_AGAIN);
     loop {
@@ -1293,30 +1310,55 @@ async fn copy_library_pictures(state: Arc<State>) {
             continue;
         };
         let is_on = state.security.settings().number("imageCacheGb") > 0.0;
-        let is_new = scan != done;
-        let is_due = is_new || again.is_some_and(|at| at <= std::time::Instant::now());
-        if !is_on || scan.is_none() || !is_due {
-            continue;
-        }
         let facts = state.stamps.get().and_then(|stamp| stamp.upstream.clone());
-        let (Some(facts), Some(secret)) = (facts, state.secret.get()) else {
+        let secret = state.secret.get();
+        let why = why_not(is_on, scan.is_some(), secret.is_some(), facts.is_some());
+        if why != said {
+            if let Some(why) = why {
+                log(serde_json::json!({ "event": "library_pictures_wait", "why": why }));
+            }
+            said = why;
+        }
+        let (None, Some(facts), Some(secret)) = (why, facts, secret) else {
             continue;
         };
+        let is_new = scan != done;
+        let is_time = again.is_none_or(|at| at <= std::time::Instant::now());
+        if !is_new && !(is_left && is_time && is_night()) {
+            continue;
+        }
         let config = library_config(&state);
-        match library.make_ahead(&config, &facts, secret).await {
+        match library.make_ahead(&config, &facts, secret, &pace).await {
             Ok(pass) => {
-                if is_new {
-                    pause = PICTURES_AGAIN;
-                }
-                again = (!pass.is_whole).then(|| std::time::Instant::now() + pause);
-                pause = (pause * 2).min(24 * PICTURES_AGAIN);
-                done = scan;
+                again = pass.is_away.then(|| std::time::Instant::now() + pause);
+                pause = if pass.is_away {
+                    (pause * 2).min(24 * PICTURES_AGAIN)
+                } else {
+                    PICTURES_AGAIN
+                };
+                (done, is_left) = (scan, pass.left > 0);
             }
             Err(why) => {
                 log(serde_json::json!({ "event": "library_pictures_not_made", "why": why }));
             }
         }
     }
+}
+
+/// Says once that the picture cache is on another disk than the data folder.
+fn tell_where_pictures_are(state: &State) {
+    use portalcast_base::disk;
+    let database = crate::db::database_path();
+    let settings = state.security.settings();
+    let pictures = settings.text("imageCacheFolder");
+    let pictures = portalcast_media::image_cache::folder(pictures, &database);
+    // A sleeping disk may have to start for this: nothing waits for it.
+    tokio::task::spawn_blocking(move || {
+        let data = database.parent().unwrap_or(std::path::Path::new("."));
+        if let Some(line) = disk::pictures_elsewhere(&pictures, data, disk::device) {
+            log(line);
+        }
+    });
 }
 
 fn follow_catalog(
@@ -2051,8 +2093,10 @@ async fn admin_answer(
     } else {
         MAX_ANSWERED_BODY
     };
+    let is_ours = matches!(area, "users" | "titles-admin" | "profiles");
+    let is_ours = is_ours || state.calls.alone.is_some();
     if !admin_body_is_read_here(parts, most) {
-        if matches!(area, "users" | "titles-admin" | "profiles") {
+        if is_ours {
             // Not Node's: it would let the last admin go, it does not write titles now, and it does not take the
             // provider while it is taken here.
             let message = "Send JSON";
@@ -2081,7 +2125,7 @@ async fn admin_answer(
     };
     // A body that came without a length is judged once it is here, as one with a length is before.
     if !read.is_empty() && !admin_body_is_json(&parts.headers) {
-        if matches!(area, "users" | "titles-admin" | "profiles") {
+        if is_ours {
             let message = "Send JSON";
             return Some(sent_away(
                 parts,
@@ -2191,6 +2235,34 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
     let mut outgoing_body: Body = incoming
         .map_err(|e: hyper::Error| -> BoxError { Box::new(e) })
         .boxed_unsync();
+    // Why an area here left the request: without Node that is the answer (alone.rs `answer_to`).
+    let mut why: Option<&'static str> = None;
+    if state.calls.alone.is_some()
+        && matches!(access, Some(Decision::Allowed { .. } | Decision::Open))
+        && comes_in_pieces(&parts)
+    {
+        // The routes here want to know how long a body is; Node read such a one to its end.
+        let body = std::mem::replace(&mut outgoing_body, body::empty());
+        let read: Sendable<_> = Box::pin(admin_body_within(
+            body,
+            MAX_CONTENT_BODY,
+            HASHED_BODY_WITHIN,
+        ));
+        let bytes = match read.await {
+            Ok(bytes) => bytes,
+            Err(status) => {
+                let message = status.canonical_reason().unwrap_or_default();
+                return sent_away(&parts, state, peer, status, message);
+            }
+        };
+        parts.headers.remove(header::TRANSFER_ENCODING);
+        parts
+            .headers
+            .insert(header::CONTENT_LENGTH, bytes.len().into());
+        outgoing_body = http_body_util::Full::new(bytes)
+            .map_err(|never| match never {})
+            .boxed_unsync();
+    }
     // Routes answered here (auth.rs), for requests they handle exactly as Node would. Approving
     // a pairing code is open to the gate: the handler checks the token itself (authCheck: its
     // signature and expiry), and a caller without a valid one is left to Node.
@@ -2241,12 +2313,16 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                     state.counts.answered("subtitles", took);
                     return response;
                 }
-                Err(reason) => state.counts.left("subtitles", reason),
+                Err(reason) => {
+                    why = Some(reason);
+                    state.counts.left("subtitles", reason);
+                }
             }
             outgoing_body = http_body_util::Full::new(bytes)
                 .map_err(|never| match never {})
                 .boxed_unsync();
         } else {
+            why = Some("shape");
             state.counts.left("subtitles", "shape");
         }
     }
@@ -2261,6 +2337,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         let facts = stamp.and_then(|s| Some((s.iptv, s.small?)));
         let secret = state.secret.get().cloned();
         if !asked.is_read_here(&parts.headers) {
+            why = Some("shape");
             state.counts.left(route, "shape");
         } else if let (Some((iptv, facts)), Some(secret)) = (facts, secret) {
             let started = std::time::Instant::now();
@@ -2293,12 +2370,16 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                     state.counts.answered(route, took);
                     return response;
                 }
-                Err(reason) => state.counts.left(route, reason),
+                Err(reason) => {
+                    why = Some(reason);
+                    state.counts.left(route, reason);
+                }
             }
             outgoing_body = http_body_util::Full::new(bytes)
                 .map_err(|never| match never {})
                 .boxed_unsync();
         } else {
+            why = Some("no_stamp");
             state.counts.left(route, "no_stamp");
         }
     }
@@ -2339,12 +2420,16 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                     state.counts.answered(route, took);
                     return response;
                 }
-                Err(reason) => state.counts.left(route, reason),
+                Err(reason) => {
+                    why = Some(reason);
+                    state.counts.left(route, reason);
+                }
             }
             outgoing_body = http_body_util::Full::new(bytes)
                 .map_err(|never| match never {})
                 .boxed_unsync();
         } else {
+            why = Some("shape");
             state.counts.left(route, "shape");
         }
     }
@@ -2364,6 +2449,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             state.counts.answered("sports", took);
             return response;
         }
+        why = Some("odd_value");
         state.counts.left("sports", "odd_value");
     }
     let image = crate::image_relay::Asked::read(&parts.method, parts.uri.path(), parts.uri.query())
@@ -2383,7 +2469,10 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 state.counts.answered("images", took);
                 return response;
             }
-            Err(reason) => state.counts.left("images", reason),
+            Err(reason) => {
+                why = Some(reason);
+                state.counts.left("images", reason);
+            }
         }
     }
     if let (Some(subtitles), Some(seen)) = (&state.subtitles, &seen)
@@ -2399,7 +2488,10 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 state.counts.answered("media info", took);
                 return response;
             }
-            Err(reason) => state.counts.left("media info", reason),
+            Err(reason) => {
+                why = Some(reason);
+                state.counts.left("media info", reason);
+            }
         }
     }
     if let (Some(library), Some(seen)) = (&state.library, &seen)
@@ -2415,7 +2507,10 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 state.counts.answered("library", took);
                 return response;
             }
-            Err(reason) => state.counts.left("library", reason),
+            Err(reason) => {
+                why = Some(reason);
+                state.counts.left("library", reason);
+            }
         }
     }
     let (method, path) = (&parts.method, parts.uri.path());
@@ -2441,7 +2536,10 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 state.counts.answered(route, took);
                 return response;
             }
-            Err(reason) => state.counts.left(route, reason),
+            Err(reason) => {
+                why = Some(reason);
+                state.counts.left(route, reason);
+            }
         }
     }
     // The link is all it needs: a browser opens it as a page, without a header.
@@ -2459,7 +2557,10 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 state.counts.answered("downloads", took);
                 return response;
             }
-            Err(reason) => state.counts.left("downloads", reason),
+            Err(reason) => {
+                why = Some(reason);
+                state.counts.left("downloads", reason);
+            }
         }
     }
     if let (Some(desk), Some(Decision::Allowed { user }), Some(seen)) =
@@ -2479,6 +2580,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         if let Some(response) = answer.await {
             return response;
         }
+        why = Some("odd_value");
     }
     if let (Some(lists), Some(Decision::Allowed { .. })) = (&state.lists, &access)
         && gate == Gate::Pass
@@ -2519,7 +2621,10 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 state.counts.answered("channels", took);
                 return response;
             }
-            Err(reason) => state.counts.left("channels", reason),
+            Err(reason) => {
+                why = Some(reason);
+                state.counts.left("channels", reason);
+            }
         }
     }
     if let (Some(links), Some(Decision::Allowed { user })) = (&state.links, &access)
@@ -2540,7 +2645,10 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 state.counts.answered("links", took);
                 return response;
             }
-            Err(reason) => state.counts.left("links", reason),
+            Err(reason) => {
+                why = Some(reason);
+                state.counts.left("links", reason);
+            }
         }
     }
     let guide = crate::guide::Asked::read(&parts.method, parts.uri.path(), parts.uri.query())
@@ -2559,6 +2667,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             state.counts.answered("guide", took);
             return response;
         }
+        why = Some("odd_value");
         state.counts.left("guide", "odd_value");
     }
     let mut title_left = false;
@@ -2583,6 +2692,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 return response;
             }
             Err(reason) => {
+                why = Some(reason);
                 state.counts.left(route, reason);
                 title_left = true;
                 // With what Node cannot know of it: the season's number.
@@ -2603,6 +2713,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
     if let (false, false, Some(route), Some(Decision::Allowed { .. })) =
         (here, title_left, route, &access)
     {
+        why = Some("shape");
         state.counts.left(route, "shape");
     }
     if let (true, Some(seen)) = (gate_ok, &seen)
@@ -2618,19 +2729,40 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 return response;
             }
         };
-        if state.calls.alone.is_some() && is_of_catalog(&parts) {
-            wait_for_catalog(state).await;
+        let mut no_page = None;
+        if state.calls.alone.is_some() {
+            if parts.method == hyper::Method::POST && !bytes.is_empty() && !is_json_object(&bytes) {
+                let message = "Invalid request payload JSON format";
+                return sent_away(&parts, state, peer, StatusCode::BAD_REQUEST, message);
+            }
+            if is_of_catalog(&parts) {
+                wait_for_catalog(state).await;
+            }
+            let read: Sendable<_> = Box::pin(read_category(&parts, state));
+            no_page = read.await.err();
         }
         let wanted = Wanted::default();
         let answer = || answer_here(&parts, &bytes, seen, state, peer, signed_in_as, &wanted);
-        let mut answered = answer().await;
-        let countries = wanted.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let mut answered = match no_page {
+            None => answer().await,
+            Some(_) => None,
+        };
+        let held = || wanted.countries.lock().unwrap_or_else(|e| e.into_inner());
+        let countries = held().take();
         if answered.is_none()
             && let Some(countries) = countries
         {
             // The lists Home misses are fetched, here or by Node; then once more.
             let is_ready = match &state.fetched {
-                Some(fetched) => fetched.lists.want(&countries).await,
+                Some(fetched) => {
+                    // Without Node nobody else makes this Home: a slow answer is waited for longer.
+                    let times = if state.calls.alone.is_some() { 3 } else { 1 };
+                    let mut is_ready = false;
+                    for _ in 0..times {
+                        is_ready = is_ready || fetched.lists.want(&countries).await;
+                    }
+                    is_ready
+                }
                 None => {
                     let message = serde_json::json!({ "countries": countries });
                     let limit = Duration::from_secs(10);
@@ -2646,6 +2778,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             }
             if answered.is_none() {
                 state.counts.left("home", "online_expired");
+                why = Some("online_expired");
             }
         }
         if let Some(response) = answered {
@@ -2662,6 +2795,8 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             }
             return response;
         }
+        let said = *wanted.why.lock().unwrap_or_else(|e| e.into_inner());
+        why = why.or(no_page).or(said).or(Some("odd_value"));
         outgoing_body = http_body_util::Full::new(bytes)
             .map_err(|never| match never {})
             .boxed_unsync();
@@ -2691,7 +2826,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         return response;
     }
     if let Some(alone) = &state.calls.alone {
-        let access = access.as_ref();
+        let access = (access.as_ref(), why);
         let answer: Sendable<_> = Box::pin(without_node(
             &parts, state, alone, peer, gate, &seen, access,
         ));
@@ -2809,7 +2944,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
 }
 
 /// What Node would have answered, where there is none: what the gates decided, a stream link that is none, /api/health,
-/// and 501 for all that nobody answers yet.
+/// and an error for the rest (`alone::answer_to`). `why`: what the area said that left the request.
 async fn without_node(
     parts: &hyper::http::request::Parts,
     state: &State,
@@ -2817,7 +2952,7 @@ async fn without_node(
     peer: IpAddr,
     gate: Gate,
     seen: &Option<Seen>,
-    access: Option<&Decision>,
+    (access, why): (Option<&Decision>, Option<&'static str>),
 ) -> Response<Body> {
     let (path, query) = (parts.uri.path(), parts.uri.query());
     let say = |status, message: &str| sent_away(parts, state, peer, status, message);
@@ -2893,14 +3028,18 @@ async fn without_node(
         let user = secret.and_then(|secret| secret.check_bearer(authorization, now));
         let json = alone.health(user.is_some());
         crate::api::answer(&asked, stamp.as_ref(), StatusCode::OK, json)
+    } else if path == "/api/auth/device/authorize" && parts.method == hyper::Method::POST {
+        // Open to the gate; answered above for whoever is signed in.
+        say(StatusCode::UNAUTHORIZED, "Unauthorized")
     } else {
-        let route = crate::left_to_node::route(path, query).unwrap_or("others");
-        state.counts.left(route, "no_node");
-        alone.missing(parts.method.as_str(), path);
-        say(
-            StatusCode::NOT_IMPLEMENTED,
-            "This server runs without Node, and cannot answer this yet",
-        )
+        let (status, message) = crate::alone::answer_to(why, &parts.method, path);
+        if status == StatusCode::NOT_IMPLEMENTED {
+            state.counts.left("others", "no_node");
+        }
+        if status != StatusCode::NOT_FOUND {
+            alone.missing(parts.method.as_str(), path);
+        }
+        say(status, message)
     };
     state.access_log.line(format!(
         "{peer}: {} {path}{} --> {}",
@@ -2982,7 +3121,9 @@ async fn relay_answer(
             downloads.answer(&ctx, state.provider.as_deref()).await?
         }
         FromProvider::Live(relays, live) => {
-            let direct = settings.flag("allowDirectStreams");
+            // Without Node nobody sends an app to the provider: its streams go through the server, as without the
+            // setting.
+            let direct = settings.flag("allowDirectStreams") && state.calls.alone.is_none();
             if !is_portal {
                 let answer: Sendable<_> = Box::pin(live.answer(relays, &ctx, direct));
                 answer.await?
@@ -3807,6 +3948,60 @@ fn is_of_catalog(parts: &hyper::http::request::Parts) -> bool {
         || crate::title_details::Asked::read(path, query).is_some()
 }
 
+/// A body whose length is not known (`Transfer-Encoding: chunked`), for a route here. An uploaded picture is read as it
+/// comes.
+fn comes_in_pieces(parts: &hyper::http::request::Parts) -> bool {
+    let path = parts.uri.path();
+    path.starts_with("/api/")
+        && parts.headers.contains_key(header::TRANSFER_ENCODING)
+        && !crate::admin_titles::is_upload(&parts.method, path)
+}
+
+fn is_json_object(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|body| body.is_object())
+}
+
+/// How long an app waits for a category that is read from the provider for the first time. It is read on after that.
+const CATEGORY_WAIT: Duration = Duration::from_secs(25);
+
+/// Without Node, before a category's page: its list is read from the provider when there is none, and again, while the
+/// page is answered from the old one, when that is over a day old (xtreamCache.ts getOrRefreshVodStreams). Err: there
+/// is no list, and why.
+async fn read_category(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+) -> Result<(), &'static str> {
+    use crate::catalog_category::Needs;
+    let asked = crate::catalog_route::Asked::read(parts.uri.path(), parts.uri.query());
+    let (Some(asked), Some(lists)) = (asked, state.lists.clone()) else {
+        return Ok(());
+    };
+    let (catalog, page) = (state.catalog.clone(), asked.clone());
+    let look = tokio::task::spawn_blocking(move || {
+        catalog.read(|conn, _| Some(page.needs(conn, crate::time::now_ms())))
+    });
+    let needs = look.await.ok().flatten().unwrap_or(Needs::Nothing);
+    let (is_series, id) = asked.list();
+    let message = serde_json::json!({ "id": id, "series": is_series });
+    match needs {
+        Needs::Nothing => Ok(()),
+        Needs::Refresh => {
+            tokio::spawn(async move {
+                let _ = lists.answer("/lists/refresh", &message).await;
+            });
+            Ok(())
+        }
+        Needs::List => {
+            let read = lists.answer("/lists/category", &message);
+            match tokio::time::timeout(CATEGORY_WAIT, read).await {
+                Err(_) | Ok(None) => Err("not_ready"),
+                Ok(Some(Ok(said))) if said.starts_with(r#"{"ok":"#) => Ok(()),
+                Ok(Some(_)) => Err("provider"),
+            }
+        }
+    }
+}
+
 /// Without Node nobody else answers while the copy is made: after the first start, or for another profile.
 async fn wait_for_catalog(state: &State) {
     let is_ready = || {
@@ -3914,8 +4109,15 @@ fn answers_here(parts: &hyper::http::request::Parts, state: &State) -> bool {
         && state.security.db().is_some()
 }
 
-/// The countries whose online lists Home misses (home.rs Made::Wanted).
-type Wanted = Arc<std::sync::Mutex<Option<Vec<String>>>>;
+/// What an answer here lacks.
+#[derive(Default)]
+struct Missing {
+    /// The countries whose online lists Home misses (home.rs Made::Wanted).
+    countries: std::sync::Mutex<Option<Vec<String>>>,
+    /// Why there is none (left_to_node.rs).
+    why: std::sync::Mutex<Option<&'static str>>,
+}
+type Wanted = Arc<Missing>;
 
 /// The answer of a route answered here, or None to leave the request to Node (a body hapi
 /// would read differently: not a JSON object, prototype keys).
@@ -3929,7 +4131,11 @@ async fn answer_here(
     wanted: &Wanted,
 ) -> Option<Response<Body>> {
     let text = std::str::from_utf8(bytes).ok()?;
-    if text.contains("__proto__") || text.contains("constructor") || text.contains("prototype") {
+    // Words hapi may refuse; they mean nothing here (a password can hold one of them).
+    let is_odd = ["__proto__", "constructor", "prototype"]
+        .iter()
+        .any(|word| text.contains(word));
+    if is_odd && !crate::alone::is_on() {
         return None;
     }
     let body: serde_json::Value = if text.is_empty() {
@@ -3947,10 +4153,13 @@ async fn answer_here(
     let now_ms = crate::time::now_ms();
     let settings = state.security.settings();
     let login_config = crate::auth::LoginConfig::from(&settings);
-    let origin = crate::auth::public_origin(settings.text("publicBaseUrl"));
+    let mut origin = crate::auth::public_origin(settings.text("publicBaseUrl"));
     if path == "/api/auth/device/code" && origin.is_none() {
-        // The address comes from the request then: Node works it out.
-        return None;
+        // The address comes from the request then: Node works it out, where there is one.
+        if !crate::alone::is_on() {
+            return None;
+        }
+        origin = Some(crate::catalog_route::origin("", &parts.headers)?);
     }
     // Jellyfin is asked first (its answer can take seconds); the database part follows.
     let jellyfin_config = crate::auth::JellyfinConfig::from(&settings);
@@ -4036,12 +4245,29 @@ async fn answer_here(
     };
     // Google's keys (fetched over HTTPS when stale); without them Node answers.
     let google_keys = if path == "/api/auth/google" {
-        Some(state.google.get().await?)
+        let keys = if crate::alone::is_on() {
+            let token = body.get("idToken").and_then(serde_json::Value::as_str);
+            state.google.for_token(token.unwrap_or("")).await
+        } else {
+            state.google.get().await
+        };
+        match keys {
+            Some(keys) => Some(keys),
+            None if crate::alone::is_on() => {
+                // No event: it may be a good token, and events count toward a ban.
+                let message = "The sign-in with Google cannot be checked right now. Please try again in a few minutes.";
+                let status = StatusCode::SERVICE_UNAVAILABLE;
+                return Some(sent_away(parts, state, peer, status, message));
+            }
+            None => return None,
+        }
     } else {
         None
     };
     let account = is_account_route(&path).then(|| crate::accounts_write::Config::from(&settings));
-    let mail_settings = account.is_some().then(|| settings.clone());
+    // Without Node the first sign-in of somebody new sends letters too.
+    let has_letters = account.is_some() || crate::alone::is_on();
+    let mail_settings = has_letters.then(|| settings.clone());
     let size = bytes.len();
     let afterwards = Afterwards {
         security: state.security.clone(),
@@ -4105,7 +4331,8 @@ async fn answer_here(
                 };
                 let made = discover.answer(&catalog, asked, &ctx);
                 if made.is_none() {
-                    *wants.lock().unwrap_or_else(|e| e.into_inner()) = ctx.wanted.take();
+                    let mut countries = wants.countries.lock().unwrap_or_else(|e| e.into_inner());
+                    *countries = ctx.wanted.take();
                 }
                 let (outcome, current) = made?;
                 is_current.store(current, std::sync::atomic::Ordering::Relaxed);
@@ -4142,17 +4369,31 @@ async fn answer_here(
                 return crate::auth::login(&db, &ctx, &login_config, &body);
             }
             if let Some(jellyfin) = jellyfin {
-                return match jellyfin {
-                    Err(outcome) => Some(outcome),
-                    Ok((start, answer)) => {
-                        crate::auth::jellyfin_finish(&db, &ctx, &jellyfin_config, &start, answer)
-                    }
+                let (start, answer) = match jellyfin {
+                    Err(outcome) => return Some(outcome),
+                    Ok(asked) => asked,
                 };
+                let known = answer.as_ref().ok().cloned().flatten();
+                let config = &jellyfin_config;
+                let made = crate::auth::jellyfin_finish(&db, &ctx, config, &start, answer);
+                if made.is_some() || !crate::alone::is_on() {
+                    return made;
+                }
+                let admins = &login_config.admin_email;
+                let first = crate::first_sign_in::jellyfin(&db, &ctx, config, admins, &known?)?;
+                after = Some((first.letters, false, None));
+                return Some(first.outcome);
             }
             if let Some(keys) = &google_keys {
                 let audience = login_config.google_client_id.clone();
                 let verify = |token: &str| crate::google::verify(token, keys, &audience, now_ms);
-                return crate::auth::google(&db, &ctx, &login_config, &body, &verify);
+                let made = crate::auth::google(&db, &ctx, &login_config, &body, &verify);
+                if made.is_some() || !crate::alone::is_on() {
+                    return made;
+                }
+                let first = crate::first_sign_in::google(&db, &ctx, &login_config, &body, &verify)?;
+                after = Some((first.letters, false, None));
+                return Some(first.outcome);
             }
             if open_get.is_some() {
                 return open_get;
@@ -4195,7 +4436,9 @@ async fn answer_here(
     .await
     .ok()?;
     let Some(outcome) = outcome else {
-        let asks_node = wanted.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        *wanted.why.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
+        let held = || wanted.countries.lock().unwrap_or_else(|e| e.into_inner());
+        let asks_node = held().is_some();
         if !asks_node
             && let Some(route) = crate::left_to_node::route(parts.uri.path(), parts.uri.query())
         {

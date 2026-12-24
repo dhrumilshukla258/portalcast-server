@@ -12,7 +12,7 @@ import { ContentMeta } from "../src/models/ContentMeta";
 import { SystemConfig } from "../src/models/SystemConfig";
 import { xtreamCache } from "../src/services/xtreamCache";
 import { Genre } from "../src/models/Genre";
-import { hideTitle, enrichLocalTitle, enrichMovies, AskState } from "../src/content/metaEnrichment";
+import { hideTitle, enrichLocalTitle, enrichMovies, purgeWas, AskState } from "../src/content/metaEnrichment";
 import { customArtPath, customFile, keptTitleKey } from "../src/content/customArt";
 
 const fail404 = () => { const e: any = new Error("404"); e.response = { status: 404 }; return e; };
@@ -112,4 +112,53 @@ test("a hidden title that comes back with a pin is looked up by the pin, never b
   assert.equal(searched, 0);
   assert.equal(Number(back.tmdbId), 333);
   assert.ok(back.enrichedAt);
+});
+
+test("another film under the id of one that went is looked up anew, the same one is not, and the admin's match stays", async () => {
+  found = true;
+  const comesBackAs = async (id: number, was: Record<string, unknown>, now: Record<string, unknown>) => {
+    await ContentMeta.upsert({ id: `movie_${id}`, ...base, tmdbId: 444, source: "tmdb", ...was } as any);
+    await xtreamCache.set(`tmdb_movie_${id}`, { tmdbId: 444, poster: null, genres: [], countries: [], keywordIds: [], releaseYear: "2001", originalLanguage: "en", rating: null, imdbId: null, details: null });
+    await hideTitle(`movie_${id}`);
+    await xtreamCache.set("vod_streams_5", [{ stream_id: id, genres_str: "Drama", ...now }]);
+    searched = 0;
+    await enrichMovies(new AskState("t"));
+    assert.equal(await SystemConfig.findByPk(`title_was:movie_${id}`), null);
+    return [Number((await row(`movie_${id}`)).tmdbId), searched > 0];
+  };
+  assert.deepEqual(await comesBackAs(940, { name: "Quixel Old" }, { name: "Quixel Old 4K", year: "2002" }), [444, false]);
+  assert.deepEqual(await comesBackAs(941, { name: "Quixel Old" }, { name: "Quixel New" }), [700, true]);
+  assert.deepEqual(await comesBackAs(942, { name: "Quixel Old", year: "1975" }, { name: "Quixel Old", year: "2001" }), [700, true]);
+  assert.deepEqual(await comesBackAs(943, { name: "Quixel Old", tmdbIdLocked: 444 }, { name: "Quixel New" }), [444, false]);
+});
+
+test("while TMDB is away only a film of the same name keeps the old details, open until there is an answer", async () => {
+  found = true;
+  for (const [id, was, isKept] of [[950, "Quixel Twin", true], [951, "Quixel Other", false]] as const) {
+    await ContentMeta.upsert({ id: `movie_${id}`, ...base, name: was, year: "1975", tmdbId: 444, source: "tmdb" } as any);
+    await xtreamCache.set(`tmdb_movie_${id}`, { tmdbId: 444, overview: "Old.", poster: null, genres: [], countries: [], keywordIds: [], releaseYear: "1975", originalLanguage: "en", rating: null, imdbId: null, details: null });
+    await hideTitle(`movie_${id}`);
+    await xtreamCache.set("vod_streams_5", [{ stream_id: id, name: "Quixel Twin", year: "2001", genres_str: "Drama" }]);
+    down = true;
+    for (let day = 0; day < 2; day++) {
+      await enrichMovies(new AskState("t"));
+      const open = await row(`movie_${id}`);
+      assert.deepEqual([open.tmdbId, open.overview, open.enrichedAt], isKept ? [444, "Old.", null] : [null, null, null], was);
+      assert.equal(!!(await SystemConfig.findByPk(`title_was:movie_${id}`)), isKept);
+    }
+    down = false;
+    await enrichMovies(new AskState("t"));
+    assert.equal(Number((await row(`movie_${id}`)).tmdbId), 700, was);
+    assert.equal(await SystemConfig.findByPk(`title_was:movie_${id}`), null);
+  }
+});
+
+test("a note of what a title was called goes with what is kept for its id, or after a year", async () => {
+  for (const key of ["title_was:movie_1", "title_was:series_1", "title_was:movie_2", "title_was:movie_3", "kept_title:movie_3"]) await SystemConfig.upsert({ key, value: {} } as any);
+  for (const key of ["tmdb_movie_1", "tmdb_tv_1", "tmdb_tv_2"]) await xtreamCache.set(key, { _not_found: true });
+  const left = async () => ((await SystemConfig.findAll({ raw: true })) as any[]).map((r) => r.key).filter((key) => /_was:|movie_3$/.test(key)).sort();
+  await purgeWas();
+  assert.deepEqual(await left(), ["kept_title:movie_3", "title_was:movie_1", "title_was:movie_3", "title_was:series_1"]);
+  await purgeWas(Date.now() + 366 * 24 * 60 * 60 * 1000);
+  assert.deepEqual(await left(), ["kept_title:movie_3"]);
 });

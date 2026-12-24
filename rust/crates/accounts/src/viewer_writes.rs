@@ -9,7 +9,7 @@
 //! thread, so writes never use more than one of the few threads for blocking work.
 //!
 //! Left to Node (None), always before anything is written: a body hapi or JavaScript reads in a
-//! way this cannot repeat exactly, a chosen list of leagues (content/sports.ts knows them), and
+//! way this cannot repeat exactly, a chosen list of leagues (not without Node: it is cleaned here then), and
 //! stored rows or preferences of an unexpected form.
 
 use crate::auth::{Outcome, reply};
@@ -22,6 +22,7 @@ use crate::settings::js_trim;
 use crate::viewer::{ProgressRow, is_content_id, progress_row, recent_progress, sequelize_text};
 use bytes::Bytes;
 use hyper::{Method, StatusCode};
+use portalcast_base::league_choice::clean_league_choice;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
@@ -617,13 +618,17 @@ fn set_hidden(
     Some(list)
 }
 
-/// The members of the body this server keeps, in its order.
-fn chosen_preferences(body: &JsObject) -> Option<Vec<(&'static str, String)>> {
+/// The members of the body this server keeps, in its order. `is_alone`: there is no Node.
+fn chosen_preferences(body: &JsObject, is_alone: bool) -> Option<Vec<(&'static str, String)>> {
     let mut chosen = Vec::new();
     for key in PREFERENCE_KEYS {
         let Some(value) = body.get(key) else { continue };
         match key {
             // content/sports.ts cleanLeagueChoice: anything but a list is dropped.
+            "sportsLeagues" if value.starts_with('[') && is_alone => {
+                let list = clean_league_choice(&serde_json::from_str(value).ok()?)?;
+                chosen.push((key, serde_json::to_string(&list).ok()?));
+            }
             "sportsLeagues" if value.starts_with('[') => return why("leagues"),
             "sportsLeagues" => continue,
             "theme" if !THEMES.contains(&value) => continue,
@@ -744,7 +749,7 @@ pub fn write(
         Asked::Preferences => match account(&tx, user)? {
             Some(account) if account.active => {
                 let mut preferences = account.preferences?;
-                for (key, value) in chosen_preferences(&given?)? {
+                for (key, value) in chosen_preferences(&given?, crate::rust_switch::is_on())? {
                     preferences.set(key, Some(value));
                 }
                 let json = preferences.to_json();
@@ -1014,6 +1019,20 @@ mod tests {
         }
         assert!(answered >= 110, "{answered} answered");
         assert!(left >= 20, "{left} left to Node");
+    }
+
+    #[test]
+    fn alone_a_choice_of_leagues_is_cleaned_here() {
+        let body = object_of(
+            br#"{"sportsLeagues":["NBA ","nba","nope","ipl",7],"theme":"none of ours","favorites":["a"]}"#,
+        )
+        .unwrap();
+        assert!(chosen_preferences(&body, false).is_none());
+        let chosen = chosen_preferences(&body, true).unwrap();
+        let leagues = ("sportsLeagues", r#"["nba","ipl"]"#.to_string());
+        assert_eq!(chosen, [("favorites", r#"["a"]"#.to_string()), leagues]);
+        let none = object_of(br#"{"sportsLeagues":"nba"}"#).unwrap();
+        assert_eq!(chosen_preferences(&none, true), Some(Vec::new()));
     }
 
     #[test]

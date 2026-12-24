@@ -20,6 +20,11 @@
 //! read from the cache as Node reads it (catalog_changed.rs), and so is the source list of an
 //! item moved in.
 //!
+//! Without Node (`is_alone`) nobody else answers, so most of this is answered here: a list past its expiry as it
+//! is (the caller has it read again: `needs`), one that is not there or empty as an empty page, one over the
+//! memory for changed lists read for this page alone, a moved-in item with the route's field changes, and a
+//! category of the admin's own (`vcat_`): the items moved into it, in the order they were moved.
+//!
 //! The route's field changes (`id` as text, the `screenshot_uri` fallback, a series' flag and
 //! plot / cast / genre fallbacks) are made here, before the overrides, in Node's order;
 //! page_data makes them again on what this returns, which changes nothing: each is "set the
@@ -27,7 +32,7 @@
 //! second time, and a key that exists keeps its place.
 
 use crate::catalog_all::{ListChecks, kind, parse_int_text, prefix};
-use crate::catalog_changed::{ItemRef, list_state};
+use crate::catalog_changed::{Changed, ItemRef, ListState, cached_text, list_state};
 use crate::catalog_file::CatalogFile;
 use crate::catalog_groups::{order, truthy};
 use crate::js_json::{JsObject, falsy};
@@ -35,6 +40,7 @@ use crate::time::parse_sequelize_date;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// What the overrides did to one item.
 enum Change {
@@ -60,6 +66,7 @@ struct Shown {
 pub struct CategoryList {
     series: bool,
     series_flag: String,
+    is_alone: bool,
     items: Vec<Shown>,
 }
 
@@ -119,9 +126,63 @@ fn route_changes(item: &mut JsObject, series: bool, flag: &str) -> Option<()> {
     Some(())
 }
 
+/// What a category's list needs from the provider before, or while, its page is answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Needs {
+    Nothing,
+    /// It is past its expiry: shown as it is, and read again meanwhile.
+    Refresh,
+    /// There is none: read first.
+    List,
+}
+
+/// Only asked without Node, where the provider's lists are kept here.
+pub fn needs(conn: &Connection, series: bool, category: &str, now: u64) -> Needs {
+    if category == "*" || category.starts_with("vcat_") {
+        return Needs::Nothing;
+    }
+    let key = format!("{}{category}", prefix(series));
+    let found = conn.query_row(
+        "SELECT expiresAt, value IS NULL FROM xtream_cache WHERE key = ?1",
+        [&key],
+        |r| Ok((r.get::<_, Sql>(0)?, r.get::<_, bool>(1)?)),
+    );
+    match found.optional() {
+        Ok(None | Some((_, true))) => Needs::List,
+        Ok(Some((Sql::Text(expires), false)))
+            if parse_sequelize_date(&expires).is_some_and(|expires| expires >= now) =>
+        {
+            Needs::Nothing
+        }
+        Ok(Some(_)) => Needs::Refresh,
+        // The page itself says what is wrong.
+        Err(_) => Needs::Nothing,
+    }
+}
+
+/// A category's items as they are now.
+fn items_of(
+    conn: &Connection,
+    cat: &CatalogFile,
+    series: bool,
+    category: &str,
+    checks: &ListChecks,
+    is_alone: bool,
+) -> Option<Vec<ItemRef>> {
+    let state = list_state(conn, cat, series, category, checks);
+    let state = state.or_else(|| {
+        // Over what is kept in memory for changed lists: held for this page only.
+        let text = cached_text(conn, &format!("{}{category}", prefix(series)));
+        let list = Changed::parse(&text.filter(|_| is_alone)??, series)?;
+        Some(ListState::Changed(Arc::new(list)))
+    });
+    state?.items(cat)
+}
+
 /// The category's browse list as of `now_ms` (its freshness is part of the answer); None leaves
 /// the request to Node. Not per profile: neither the lists nor the item overrides are.
-/// `series_flag` is the setting seriesFlag (read for a series list only).
+/// `series_flag` is the setting seriesFlag (read for a series list only). `is_alone`: there is no Node.
+#[allow(clippy::too_many_arguments)]
 pub fn category_list(
     conn: &Connection,
     cat: &CatalogFile,
@@ -130,32 +191,40 @@ pub fn category_list(
     series_flag: &str,
     checks: &ListChecks,
     now: u64,
+    is_alone: bool,
 ) -> Option<CategoryList> {
-    if category.is_empty() || category == "*" || category.starts_with("vcat_") {
+    let is_own = category.starts_with("vcat_");
+    if category.is_empty() || category == "*" || (is_own && !is_alone) {
         return None;
     }
     let kind = kind(series);
     let key = format!("{}{category}", prefix(series));
     // Fresh: Node answers a list past its expiry from the cache but also refreshes it from the
     // portal (xtreamCache.getWithStaleness, `expiresAt < new Date()`).
-    let expires: Option<Sql> = conn
-        .query_row(
-            "SELECT expiresAt FROM xtream_cache WHERE key = ?1",
-            [&key],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()?;
-    let Some(Sql::Text(expires)) = expires else {
-        return None;
-    };
-    if parse_sequelize_date(&expires)? < now {
-        return None;
+    if !is_alone {
+        let expires: Option<Sql> = conn
+            .query_row(
+                "SELECT expiresAt FROM xtream_cache WHERE key = ?1",
+                [&key],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()?;
+        let Some(Sql::Text(expires)) = expires else {
+            return None;
+        };
+        if parse_sequelize_date(&expires)? < now {
+            return None;
+        }
     }
     // The list as it is now: the snapshot's, or what the cache holds (written since the
     // snapshot, or one it lacks). One that is not there or is empty makes Node ask the portal.
-    let list = list_state(conn, cat, series, category, checks)?.items(cat)?;
-    if list.is_empty() {
+    let list = if is_own {
+        Vec::new()
+    } else {
+        items_of(conn, cat, series, category, checks, is_alone)?
+    };
+    if list.is_empty() && !is_alone {
         return None;
     }
 
@@ -259,7 +328,7 @@ pub fn category_list(
             }
             // Node reads the source list from the cache, as it is now.
             let mut found = None;
-            for entry in list_state(conn, cat, series, &original, checks)?.items(cat)? {
+            for entry in items_of(conn, cat, series, &original, checks, is_alone)? {
                 if entry.id(cat)? == id {
                     found = Some(entry);
                     break;
@@ -277,10 +346,11 @@ pub fn category_list(
         }
     }
 
-    // sort_order, when any override that applies has one (stable; the rest last).
-    if used
-        .values()
-        .any(|&oi| !matches!(ovs[oi].sort_order, Sql::Null))
+    // sort_order, when any override that applies has one (stable; the rest last). Node's own categories have none.
+    if !is_own
+        && used
+            .values()
+            .any(|&oi| !matches!(ovs[oi].sort_order, Sql::Null))
     {
         let mut keyed: Vec<(f64, Shown)> = Vec::with_capacity(result.len());
         for s in result {
@@ -297,12 +367,13 @@ pub fn category_list(
     // An item moved in that page_data would change is known now, not at the page.
     for shown in &result {
         if matches!(shown.change, Change::MovedIn { .. }) {
-            item_json(cat, shown, series, series_flag)?;
+            item_json(cat, shown, series, series_flag, is_alone)?;
         }
     }
     Some(CategoryList {
         series,
         series_flag: series_flag.to_string(),
+        is_alone,
         items: result,
     })
 }
@@ -327,12 +398,18 @@ impl CategoryList {
     }
 
     fn item(&self, cat: &CatalogFile, shown: &Shown) -> Option<String> {
-        item_json(cat, shown, self.series, &self.series_flag)
+        item_json(cat, shown, self.series, &self.series_flag, self.is_alone)
     }
 }
 
 /// One item as JSON text; None when page_data's own field changes would change a moved-in item.
-fn item_json(cat: &CatalogFile, shown: &Shown, series: bool, flag: &str) -> Option<String> {
+fn item_json(
+    cat: &CatalogFile,
+    shown: &Shown,
+    series: bool,
+    flag: &str,
+    is_alone: bool,
+) -> Option<String> {
     let mut o = JsObject::from_js(&shown.entry.json(cat)?)?;
     match &shown.change {
         Change::Plain => route_changes(&mut o, series, flag)?,
@@ -350,7 +427,8 @@ fn item_json(cat: &CatalogFile, shown: &Shown, series: bool, flag: &str) -> Opti
             let written = o.to_json();
             let mut again = JsObject::from_js(&written)?;
             route_changes(&mut again, series, flag)?;
-            return (again.to_json() == written).then_some(written);
+            // Without Node it gets them: a picture and a text it would lack else.
+            return (is_alone || again.to_json() == written).then_some(written);
         }
     }
     Some(o.to_json())
@@ -470,6 +548,7 @@ mod tests {
                 flag,
                 &checks,
                 case["now"].as_u64().unwrap(),
+                false,
             );
             if case["rustNone"].as_bool().unwrap() {
                 assert!(got.is_none(), "{name}: should be left to Node");
@@ -499,5 +578,85 @@ mod tests {
         }
         assert!(answered >= 15, "{answered} answered");
         assert!(pages >= 40, "{pages} pages");
+    }
+
+    /// Without Node each of these has an answer: what Node was asked for is answered here.
+    #[test]
+    fn alone_every_category_has_a_page() {
+        let dir = portalcast_base::testing::cases();
+        let text = std::fs::read_to_string(dir.join("catalog-category.json")).unwrap();
+        let data: Value = serde_json::from_str(&text).unwrap();
+        let file = dir.join("catalog").join(data["file"].as_str().unwrap());
+        let cat = CatalogFile::open(&file, &crate::catalog_file::Tiers::default()).unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
+            .unwrap();
+        conn.execute_batch("CREATE TABLE catalog_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT, key TEXT)").unwrap();
+        let store = |key: &str, json: &str, expires: &str| {
+            conn.execute(
+                "INSERT INTO xtream_cache (key, value, expiresAt) VALUES (?1, ?2, ?3)",
+                [key, json, expires],
+            )
+            .unwrap();
+        };
+        let (old, new) = (
+            "2026-12-01 10:00:00.000 +00:00",
+            "2026-12-24 10:00:00.000 +00:00",
+        );
+        let now = parse_sequelize_date("2026-12-23 10:00:00.000 +00:00").unwrap();
+        // No category of the recorded file.
+        let films = r#"[{"stream_id":71,"name":"Amber Tide","stream_icon":"http://x.invalid/a.jpg"},{"stream_id":72,"name":"Glass Orchard"}]"#;
+        store("vod_streams_9901", films, old);
+        store("vod_streams_9902", "[]", new);
+        for (id, category) in [("72", "vcat_5"), ("71", "vcat_5")] {
+            conn.execute(
+                "INSERT INTO content_overrides (item_key, item_type, original_category_id, target_category_id, hidden, sort_order, createdAt, updatedAt)
+                 VALUES ('movie_' || ?1, 'movie', '9901', ?2, 0, NULL, ?3, ?3)",
+                [id, category, new],
+            )
+            .unwrap();
+        }
+        let checks = ListChecks::default();
+        let list = |category: &str, is_alone| {
+            category_list(
+                &conn,
+                &cat,
+                false,
+                category,
+                "is_series",
+                &checks,
+                now,
+                is_alone,
+            )
+        };
+        let names = |category: &str| -> Vec<String> {
+            let list = list(category, true).unwrap();
+            let page = list.page(&cat, 0, 14).unwrap();
+            let item = |text: &String| serde_json::from_str::<Value>(text).unwrap();
+            page.iter()
+                .map(|text| item(text)["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        for category in ["9901", "9902", "9903", "vcat_5", "vcat_6"] {
+            assert!(list(category, false).is_none(), "{category}: Node's");
+        }
+        // Both were moved away from the first.
+        assert_eq!(names("9901"), [""; 0]);
+        assert_eq!(names("vcat_5"), ["Glass Orchard", "Amber Tide"]);
+        for nothing in ["9902", "9903", "vcat_6"] {
+            assert_eq!(names(nothing), [""; 0], "{nothing}");
+        }
+        conn.execute("DELETE FROM content_overrides", []).unwrap();
+        assert_eq!(names("9901"), ["Amber Tide", "Glass Orchard"]);
+        for (category, want) in [
+            ("9901", Needs::Refresh),
+            ("9902", Needs::Nothing),
+            ("9903", Needs::List),
+            ("vcat_5", Needs::Nothing),
+            ("*", Needs::Nothing),
+        ] {
+            assert_eq!(needs(&conn, false, category, now), want, "{category}");
+        }
+        assert_eq!(needs(&conn, true, "9901", now), Needs::List);
     }
 }

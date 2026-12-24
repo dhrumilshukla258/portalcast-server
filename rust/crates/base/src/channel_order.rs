@@ -161,6 +161,15 @@ pub fn sort_key(name: &str) -> Option<Box<[u8]>> {
     ORDER.key(name)
 }
 
+/// `sort_key`, also for a name it does not know the place of: there what has no place does not count.
+pub fn nearest_key(name: &str) -> Box<[u8]> {
+    let has_place = |c: &char| sort_key(c.encode_utf8(&mut [0; 4])).is_some();
+    sort_key(name)
+        .or_else(|| sort_key(&name.chars().filter(has_place).collect::<String>()))
+        .or_else(|| sort_key(&name.chars().filter(char::is_ascii).collect::<String>()))
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +195,18 @@ mod tests {
         for name in data["left"].as_array().unwrap() {
             assert!(sort_key(name.as_str().unwrap()).is_none(), "{name}");
         }
+    }
+
+    #[test]
+    fn a_name_without_a_place_goes_by_the_rest_of_it() {
+        // Thai, whose vowels change places, and a letter that is not in the table.
+        let odd = ["News \u{e40}\u{e01}", "News \u{20000}"];
+        for name in odd {
+            assert!(sort_key(name).is_none());
+            assert!(nearest_key("Movies") < nearest_key(name));
+            assert!(nearest_key(name) < nearest_key("Sports"));
+        }
+        assert_eq!(nearest_key("Sports"), sort_key("Sports").unwrap());
+        assert!(nearest_key("\u{20000}") < nearest_key("A"));
     }
 }

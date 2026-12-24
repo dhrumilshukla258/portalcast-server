@@ -24,8 +24,8 @@ pub mod testing;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
 use portalcast_base::{
-    access_log, body, crypto, db, home_names, js_json, log, secret, settings, sniff_image, time,
-    title_clean, web_app,
+    access_log, body, crypto, db, home_names, js_json, log, rust_switch, secret, settings,
+    sniff_image, time, title_clean, web_app,
 };
 #[cfg(test)]
 use portalcast_base::{private_address, schema};

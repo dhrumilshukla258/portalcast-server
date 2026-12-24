@@ -657,7 +657,8 @@ impl Slot {
 
     /// Whether the channel is Node's from now on, for this reason.
     fn leave(&self, why: &str, by_segment: bool) -> bool {
-        if why == "busy" {
+        // Without Node nobody else has the channel: the next request tries again.
+        if crate::rust_switch::is_on() || why == "busy" {
             return false;
         }
         let mut held = locked(&self.held);

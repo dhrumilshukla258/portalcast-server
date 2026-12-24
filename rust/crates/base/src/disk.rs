@@ -3,6 +3,7 @@
 //! Nearly full is less than 1 GB, on a small disk less than a twentieth of it; it is over with half as much again.
 //! Meanwhile no picture is kept (image_cache.rs, poster_prefill.rs): what is left is for the database.
 
+use serde_json::json;
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -107,6 +108,41 @@ pub fn free_bytes(folder: &Path) -> Option<u64> {
     space(folder).map(|space| space.free)
 }
 
+/// The device a path is on, as a number of its own. None: it is not there, or not known.
+pub fn device(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(std::fs::metadata(path).ok()?.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        let path = std::fs::canonicalize(path).ok()?;
+        path.components().next()?.hash(&mut hash);
+        Some(hash.finish())
+    }
+}
+
+/// The line for a picture cache on another device than the data folder, which may be one that sleeps. `device`: as
+/// `device` says it. None: it is on the same one, or that is not known.
+pub fn pictures_elsewhere(
+    pictures: &Path,
+    data: &Path,
+    device: impl Fn(&Path) -> Option<u64>,
+) -> Option<serde_json::Value> {
+    // A folder that is not made yet will be where the one above it is.
+    let of = |path: &Path| path.ancestors().find_map(&device);
+    let is_other = of(pictures)? != of(data)?;
+    is_other.then(|| {
+        json!({
+            "event": "pictures_on_another_disk", "folder": pictures,
+            "hint": "on a disk that sleeps, the first pictures after a break take long; a fast disk is better (Admin, Settings, Image cache folder)",
+        })
+    })
+}
+
 /// Whether a disk is nearly full, as it was last seen.
 pub struct Room {
     is_low: AtomicBool,
@@ -167,6 +203,30 @@ impl Default for Room {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_on_another_disk_are_mentioned() {
+        // By the device, not the name: `/data/linked` leads elsewhere, `/mnt/same` does not.
+        let device = |path: &Path| match path.to_str().unwrap() {
+            "/data" | "/mnt/same" => Some(1),
+            "/nas" | "/data/linked" => Some(2),
+            _ => None,
+        };
+        let of = |pictures: &str| {
+            let line = pictures_elsewhere(Path::new(pictures), Path::new("/data"), device);
+            line.map(|line| line["folder"].as_str().unwrap().to_string())
+        };
+        assert_eq!(
+            of("/nas/not made yet").as_deref(),
+            Some("/nas/not made yet")
+        );
+        assert_eq!(of("/data/linked").as_deref(), Some("/data/linked"));
+        for same in ["/data/image-cache", "/mnt/same/pictures", "/not known"] {
+            assert_eq!(of(same), None, "{same}");
+        }
+        let here = std::env::temp_dir();
+        assert!(device(&here).is_none() && super::device(&here).is_some());
+    }
 
     #[test]
     fn what_df_says_is_read() {

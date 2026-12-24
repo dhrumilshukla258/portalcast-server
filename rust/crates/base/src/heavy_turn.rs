@@ -1,5 +1,5 @@
 //! Background work that needs much memory takes turns, as in Node (src/infra/heavyTurn.ts): writing a
-//! category's list anew, enriching a category's titles, the catalog build.
+//! category's list anew, enriching a category's titles, re-grouping all titles, the provider's dates, the catalog build.
 //!
 //! - Never waited for by something a viewer waits for, nor while holding what a viewer may wait for.
 //! - First come, first served. A turn ends when `Held` is dropped, or after `LIMIT`: the work then goes on

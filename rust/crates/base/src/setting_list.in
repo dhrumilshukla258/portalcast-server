@@ -774,7 +774,7 @@
         preset: Preset::Text(""),
         group: "Images",
         label: "Image cache folder",
-        help: Some("Empty: image-cache inside the data folder. A NAS folder mounted into the container is a good choice."),
+        help: Some("Empty: image-cache inside the data folder. A fast disk (SSD) is best: on a disk that sleeps, the first pictures after a break take long."),
         secret: false,
         restart: false,
         env_wins: false,

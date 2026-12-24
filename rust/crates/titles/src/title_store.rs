@@ -17,6 +17,9 @@
 //! When a title was hidden is kept under `hidden_at:<id>`, whoever has progress of it: a pass that read its list
 //! before that does not make it again (`store_listed`), only one that finds it in a list read later.
 //!
+//! What a title was called when it went is kept under `title_was:<id>`, as long as an answer of TMDB's or the admin's match
+//! is kept for its id: the provider may give the id to another title (enrich_run.rs `forget_if_another`).
+//!
 //! Left alone (`is_odd`), nothing written: a name the rules cannot read exactly (match_rules.rs), and a
 //! stored lock, merge list or list of hidden titles that is not the JSON it should be.
 //!
@@ -416,6 +419,77 @@ fn read_work(t: &Transaction, id: &str) -> rusqlite::Result<Option<Kept>> {
     }))
 }
 
+fn was_key(id: &str) -> String {
+    format!("title_was:{id}")
+}
+
+/// A title that went.
+pub struct Was {
+    pub name: String,
+    pub year: Option<String>,
+}
+
+/// metaEnrichment.ts noteWas: before the title's row goes. Only where something is kept for its id.
+fn note_was(t: &Transaction, id: &str, now: u64) -> rusqlite::Result<()> {
+    let (kind, raw) = match id.split_once('_') {
+        Some(("series", raw)) => ("tv", raw),
+        Some((_, raw)) => ("movie", raw),
+        None => return Ok(()),
+    };
+    let was = t
+        .prepare_cached(
+            "SELECT name, year FROM content_meta WHERE id = ?1
+             AND (IFNULL(tmdbIdLocked, 0) != 0 OR EXISTS (SELECT 1 FROM xtream_cache WHERE key = ?2))",
+        )?
+        .query_row(params![id, format!("tmdb_{kind}_{raw}")], |r| {
+            Ok((r.get::<_, Option<String>>(0)?, filled(r.get(1)?)))
+        })
+        .optional()?;
+    let Some((Some(name), year)) = was else {
+        return Ok(());
+    };
+    let year = year.map_or("null".to_string(), |year| quoted(&year));
+    let note = format!("{{\"name\":{},\"year\":{year}}}", quoted(&name));
+    write_config(t, &was_key(id), &note, now)
+}
+
+/// What the title `id` was called when it went. None: that is not known, or it is back.
+pub fn was(c: &Connection, id: &str) -> rusqlite::Result<Option<Was>> {
+    let note = read_config(c, &was_key(id))?;
+    let note = note.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    Ok(note.and_then(|note| {
+        Some(Was {
+            name: note["name"].as_str()?.to_string(),
+            year: note["year"].as_str().map(String::from),
+        })
+    }))
+}
+
+/// What else of the admin's hangs on the id of a title that went: its name, place or hiding, and own pictures.
+pub fn admins_on(c: &Connection, id: &str) -> rusqlite::Result<Vec<&'static str>> {
+    let own = c
+        .prepare_cached(
+            "SELECT IFNULL(display_name, '') != '', IFNULL(target_category_id, '') != '', IFNULL(hidden, 0) != 0
+             FROM content_overrides WHERE item_key = ?1",
+        )?
+        .query_row([id], |r| {
+            Ok([("name", r.get::<_, bool>(0)?), ("category", r.get(1)?), ("hidden", r.get(2)?)])
+        })
+        .optional()?;
+    let own = own.into_iter().flatten().filter(|(_, is_there)| *is_there);
+    let mut all: Vec<&str> = own.map(|(what, _)| what).collect();
+    let kept = read_config(c, &kept_key(id))?;
+    let kept = kept.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    if kept.is_some_and(|kept| {
+        ["poster", "backdrop", "logo"]
+            .iter()
+            .any(|kind| truthy(&kept["artLocked"][*kind]))
+    }) {
+        all.push("pictures");
+    }
+    Ok(all)
+}
+
 // ── tags ───────────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -699,6 +773,18 @@ pub fn store_open_listed(
     write_title(c, rules, merges, t, (read_at, now), How::Open)
 }
 
+/// The same with what was kept for the title that had its id before (enrich_run.rs `forget_if_another`): only a new
+/// row, open, and what that one was called stays noted until there is an answer.
+pub fn store_old_listed(
+    c: &mut Connection,
+    rules: &Rules,
+    merges: &Merges,
+    t: &Title,
+    (read_at, now): (u64, u64),
+) -> rusqlite::Result<bool> {
+    write_title(c, rules, merges, t, (read_at, now), How::Old)
+}
+
 /// The admin's own "Fix match" (metaEnrichment.ts applyMatch): stored whatever was chosen before, with its
 /// new pin in the same transaction. None: a title may be matched by itself again.
 pub fn store_by_hand(
@@ -747,6 +833,8 @@ enum How {
     Certain,
     /// There was no answer.
     Open,
+    /// The same: what is stored was found for another year of the name.
+    Old,
     /// The admin chose it, with this pin.
     ByHand(Option<i64>),
 }
@@ -759,7 +847,7 @@ fn write_title(
     (read_at, now): (u64, u64),
     how: How,
 ) -> rusqlite::Result<bool> {
-    let is_answered = !matches!(how, How::Open);
+    let is_answered = !matches!(how, How::Open | How::Old);
     let Title {
         id,
         kind,
@@ -814,7 +902,7 @@ fn write_title(
     match how {
         How::ByHand(pin) => patch.set("tmdbIdLocked", pin),
         How::Certain => patch.set("tmdbIdLocked", found.tmdb_id),
-        How::Found | How::Open => {}
+        How::Found | How::Open | How::Old => {}
     }
     let known_id = before.as_ref().and_then(|b| b.tmdb_id).filter(|n| *n != 0);
     let lock = before.as_ref().map_or(Lock::default(), |b| b.lock);
@@ -881,6 +969,9 @@ fn write_title(
             "DELETE FROM system_config WHERE key = ?1",
             [hidden_at_key(id)],
         )?;
+    }
+    if !matches!(how, How::Old) {
+        t.execute("DELETE FROM system_config WHERE key = ?1", [was_key(id)])?;
     }
     if is_back {
         t.execute("DELETE FROM system_config WHERE key = ?1", [kept_key(id)])?;
@@ -1087,6 +1178,7 @@ fn hide_until(
     }
     if let Some((_, group, is_shown)) = row {
         keep_work(&t, id, now)?;
+        note_was(&t, id, now)?;
         remove_tags(&t, id)?;
         t.execute("DELETE FROM content_meta WHERE id = ?1", [id])?;
         if let (Some(group), Some(true)) = (group, is_shown) {

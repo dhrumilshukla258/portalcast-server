@@ -26,6 +26,7 @@ import { tmdbMetaViaImdb, matchImdb, imdbMatchingOn, imdbBuiltAt, creditsOf, peo
 import { themesForKeywordIds } from "@/content/themes";
 import { ContentMeta, ContentType, ContentMetaSource } from "@/models/ContentMeta";
 import { ContentGenre } from "@/models/ContentGenre";
+import { ContentOverride } from "@/models/ContentOverride";
 import { replaceTags, removeAllTags, markTagsRepresentative, representativeTagStatements } from "@/content/tags";
 import { ContentCountry } from "@/models/ContentCountry";
 import { ContentTheme } from "@/models/ContentTheme";
@@ -151,6 +152,8 @@ interface Resolved {
    * the title is asked again in a later run.
    */
   unanswered?: boolean;
+  /** With `unanswered`: found for another year of the name (forgetIfAnother); the title stays open and noted. */
+  isOld?: boolean;
 }
 
 /** More than 2 % of a step's titles (and at least 10) got no answer: the step is not done. */
@@ -204,9 +207,11 @@ async function resolveMeta(
   people?: PortalPeople,
   /** The pass this belongs to; when it is stopped, TMDB is not asked (see AskState). */
   ask?: AskState,
+  /** TMDB is asked whatever is kept, which goes only when there is an answer. */
+  anew = false,
 ): Promise<Resolved> {
-  let tmdb = await xtreamCache.get<TmdbMeta | { _not_found: true }>(cacheKey);
-  const startedWith = tmdb;
+  const startedWith = await xtreamCache.get<TmdbMeta | { _not_found: true }>(cacheKey);
+  let tmdb = anew ? undefined : startedWith;
 
   // tmdb_movie_*/tmdb_tv_* cache keys are shared with the pre-existing on-demand detail-page
   // lookups (routes/stalkerV2/shared.ts), which have populated
@@ -316,6 +321,7 @@ async function upsertContent(contentId: string, type: ContentType, name: string,
       if (gone && Number(gone.value) > readAt) return;
       if (gone) await gone.destroy({ transaction });
     }
+    if (!resolved.isOld) await SystemConfig.destroy({ where: { key: wasKey(contentId) }, transaction });
     isNewRow = !before;
     // A title hidden earlier had its locks and pin kept aside (removeTitle): they come back with the row.
     const kept = before ? null : await readKept(contentId, transaction);
@@ -505,6 +511,64 @@ async function pinnedFirst(contentId: string, kind: "movie" | "tv", cacheKey: st
   return null;
 }
 
+/** What a title was called when it went, as long as an answer of TMDB's or the admin's match is kept for its id. */
+const wasKey = (contentId: string) => `title_was:${contentId}`;
+const tmdbKeyOf = (contentId: string) => contentId.replace(/^movie_/, "tmdb_movie_").replace(/^series_/, "tmdb_tv_");
+async function noteWas(row: ContentMeta): Promise<void> {
+  if (!row.name || !(Number(row.tmdbIdLocked) || (await xtreamCache.get(tmdbKeyOf(row.id))))) return;
+  await SystemConfig.upsert({ key: wasKey(row.id), value: { name: row.name, year: row.year || null } });
+}
+
+/**
+ * The provider may give the id of a title that went to another one: another name by the rules, or a year ([year], else the one
+ * in the name) more than one away. What was kept for the old one is not the new one's, but the admin's match stays; the
+ * log says so, with what else of the admin's hangs on the id. With another name it goes at once: no details are better than another
+ * title's. With only another year it goes when there is a new answer. True: that is so, ask anew.
+ * Rust: enrich_run.rs forget_if_another.
+ */
+async function forgetIfAnother(contentId: string, type: ContentType, name: string, year: string, isNew: boolean): Promise<boolean> {
+  const was = (await SystemConfig.findByPk(wasKey(contentId)))?.value as { name?: string; year?: string | null } | undefined;
+  if (!was?.name) return false;
+  const cleaned = (n: string) => naturalGroupKeyFor(type, n, null, 1);
+  const [before, now] = [Number(was.year) || 0, Number(year) || titleYearOf(name) || 0];
+  const isSameName = cleaned(was.name) === cleaned(name);
+  if (isSameName && !(before && now && Math.abs(before - now) > 1)) return false;
+  const aside = await readKept(contentId);
+  const pin = aside?.tmdbIdLocked ?? Number(((await ContentMeta.findByPk(contentId, { attributes: ["tmdbIdLocked"], raw: true })) as any)?.tmdbIdLocked);
+  let isOldKept = false;
+  if (!pin) {
+    const kept = await xtreamCache.get<any>(tmdbKeyOf(contentId));
+    isOldKept = isSameName && !!kept && !("_not_found" in kept) && "details" in kept;
+    for (const key of [...(isOldKept ? [] : [tmdbKeyOf(contentId)]), `tmdb_odd:${tmdbKeyOf(contentId)}`, `tvmaze_series_${contentId}`]) await xtreamCache.delete(key);
+  }
+  // Once: the title has a row when it is asked for again.
+  if (isNew) {
+    const own = (await ContentOverride.findByPk(contentId, { raw: true })) as any;
+    const lock = lockOf(aside);
+    const admins = [pin && `match (TMDB ${pin})`, own?.display_name && "name", own?.target_category_id && "category", own?.hidden && "hiding", (lock.poster || lock.backdrop || lock.logo) && "pictures"].filter(Boolean);
+    logger.warn(`[MetaEnrich] ${contentId} was "${was.name}" (${was.year ?? "?"}) and is "${name}" now${pin ? "" : ": looked up anew"}${admins.length ? `; it keeps the admin's ${admins.join(", ")}` : ""}`);
+  }
+  return isOldKept;
+}
+
+/** Daily: the notes (wasKey) of ids nothing is kept for any more, and those of a year ago. Rust: cleanup.rs. */
+export async function purgeWas(now = Date.now()): Promise<number> {
+  const [, about] = await SystemConfig.sequelize!.query(
+    `DELETE FROM system_config WHERE key GLOB 'title_was:*' AND (updatedAt < ? OR (
+       NOT EXISTS (SELECT 1 FROM system_config k WHERE k.key = 'kept_title:' || substr(system_config.key, 11))
+       AND NOT EXISTS (SELECT 1 FROM xtream_cache x WHERE x.key = CASE WHEN system_config.key GLOB 'title_was:series_*'
+         THEN 'tmdb_tv_' || substr(system_config.key, 18) ELSE 'tmdb_movie_' || substr(system_config.key, 17) END)))`,
+    { replacements: [new Date(now - 365 * 24 * 60 * 60 * 1000)] },
+  );
+  return Number((about as any)?.changes ?? 0);
+}
+
+/** `resolve(true)` asks whatever is kept; without an answer what is kept is taken, and the title stays open. */
+async function resolveAnew(isAnew: boolean, isNew: boolean, resolve: (anew: boolean) => Promise<Resolved>): Promise<Resolved> {
+  const resolved = await resolve(isAnew);
+  return isAnew && isNew && resolved.unanswered ? { ...(await resolve(false)), unanswered: true, isOld: true } : resolved;
+}
+
 export async function enrichMovies(ask: AskState): Promise<void> {
   const genres = await readGenres("movie");
   const seen = new Set<string>();
@@ -531,7 +595,9 @@ export async function enrichMovies(ask: AskState): Promise<void> {
         const year = extractYear(m.year || m.added || "");
 
         try {
-          const resolved = await resolveMeta(
+          const isAnew = await forgetIfAnother(contentId, "movie", name, extractYear(m.year), !existing);
+          const how = (await pinnedFirst(contentId, "movie", `tmdb_movie_${id}`, existing)) ?? ask;
+          const resolved = await resolveAnew(isAnew, !existing, (anew) => resolveMeta(
             "movie",
             `tmdb_movie_${id}`,
             name,
@@ -541,8 +607,9 @@ export async function enrichMovies(ask: AskState): Promise<void> {
             m.stream_icon || null,
             portalPlot(m),
             { directors: m.director, cast: m.actors, imdbRating: m.rating_imdb },
-            (await pinnedFirst(contentId, "movie", `tmdb_movie_${id}`, existing)) ?? ask,
-          );
+            how,
+            anew,
+          ));
           // Open and already in the catalog: nothing new to write. A new title is stored from the
           // portal's data without enrichedAt, so it shows in the lists and is asked again next run.
           if (!(resolved.unanswered && existing)) await upsertContent(contentId, "movie", name, resolved, String(genre.id), listedAt);
@@ -584,7 +651,9 @@ async function enrichSeries(ask: AskState): Promise<void> {
         const year = extractYear(s.releaseDate || "");
 
         try {
-          const resolved = await resolveMeta(
+          const isAnew = await forgetIfAnother(contentId, "series", name, year, !existing);
+          const how = (await pinnedFirst(contentId, "tv", `tmdb_tv_${seriesId}`, existing)) ?? ask;
+          const resolved = await resolveAnew(isAnew, !existing, (anew) => resolveMeta(
             "tv",
             `tmdb_tv_${seriesId}`,
             name,
@@ -594,8 +663,9 @@ async function enrichSeries(ask: AskState): Promise<void> {
             s.cover || null,
             portalPlot(s),
             { directors: s.director, cast: s.cast || s.actors, imdbRating: s.rating_imdb },
-            (await pinnedFirst(contentId, "tv", `tmdb_tv_${seriesId}`, existing)) ?? ask,
-          );
+            how,
+            anew,
+          ));
           if (!(resolved.unanswered && existing)) await upsertContent(contentId, "series", name, resolved, String(genre.id), listedAt);
         } catch (e: any) {
           logger.error(`[MetaEnrich] series ${name}: ${e.message}`);
@@ -869,6 +939,7 @@ async function removeTitle(contentId: string, portalCategoryId?: string, notFrom
 
   if (existing) {
     await keepTitle(existing.get({ plain: true })); // the admin's art locks and TMDB pin outlive the row
+    await noteWas(existing);
     await removeAllTags(contentId);
     await existing.destroy();
   }

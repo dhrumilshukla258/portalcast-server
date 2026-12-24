@@ -22,6 +22,7 @@ pub mod js_math;
 pub mod js_number;
 pub mod kind;
 pub mod language_names;
+pub mod league_choice;
 pub mod left_to_node;
 pub mod local_time;
 pub mod log;

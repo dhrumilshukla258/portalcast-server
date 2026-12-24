@@ -1387,8 +1387,9 @@ where
             .collect();
         let (merged, undecided) = merge_seasons(&self.rules, &lists).ok_or("odd_value")?;
         // Every list is kept by now. With one that failed, Node would ask for it once more: then
-        // the count stays unknown, as when TMDB does not answer.
-        if undecided && counted && all_answered {
+        // the count stays unknown, as when TMDB does not answer. So it does without Node.
+        let node_counts = !crate::rust_switch::is_on();
+        if undecided && counted && all_answered && node_counts {
             return Err("season_count");
         }
         if merged.is_empty() {

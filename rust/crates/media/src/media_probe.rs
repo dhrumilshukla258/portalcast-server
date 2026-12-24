@@ -116,7 +116,7 @@ impl Remote {
         if !matches!(url.scheme(), "http" | "https") {
             return Ok(None);
         }
-        if !url.username().is_empty() || url.password().is_some() {
+        if crate::upstream::has_account(&url) && !crate::rust_switch::is_on() {
             return Err("account");
         }
         url.set_fragment(None);

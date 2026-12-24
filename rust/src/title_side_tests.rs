@@ -242,6 +242,23 @@ async fn one_pass_at_a_time_and_the_matching_after_it() {
 }
 
 #[tokio::test]
+async fn the_providers_dates_are_read_in_their_turn() {
+    let world = World::new(false).await;
+    let c = world.conn();
+    let category = "INSERT INTO genres (id, title, type, profileId, createdAt, updatedAt) VALUES ('1_movie_10', 'Films', 'movie', 1, '', '')";
+    c.execute(category, []).unwrap();
+    let list = json!([{ "stream_id": 5, "name": "Glass Orchard", "added": "2026-01-01 00:00:00" }]);
+    list_store::write(&c, "vod_streams_10", &list.to_string(), now_ms()).unwrap();
+    let dated = "SELECT COUNT(*) FROM content_meta WHERE providerAddedAt IS NOT NULL";
+    let has_begun = || world.count(dated) == 1;
+    // Nobody who reads waits for it.
+    let viewer = async { assert_eq!(world.count("SELECT COUNT(*) FROM content_meta"), 1) };
+    let work = world.titles.clone().dates();
+    let done = heavy_turn::waits_its_turn(work, has_begun, viewer).await;
+    assert_eq!(done, Ok("1 titles read, 1 dates changed".to_string()));
+}
+
+#[tokio::test]
 async fn the_end_waits_for_nothing() {
     let world = World::new(false).await;
     let titles = world.titles.clone();

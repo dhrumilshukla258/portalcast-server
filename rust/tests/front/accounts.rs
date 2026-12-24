@@ -328,8 +328,12 @@ fn password_sign_in_is_answered_here() {
         ),
     );
     assert!(refreshed.starts_with("HTTP/1.1 200"), "{refreshed}");
-    // A non-ASCII email is left to Node.
-    assert!(login(r#"{"email":"ä@example.com","password":"x"}"#).contains("x-from: fake-node"));
+    // An address with other letters is nobody's here, and answered here.
+    let nobody = login(r#"{"email":"ä@example.com","password":"x"}"#);
+    assert!(
+        nobody.starts_with("HTTP/1.1 401") && !nobody.contains("x-from: fake-node"),
+        "{nobody}"
+    );
 }
 
 #[test]
