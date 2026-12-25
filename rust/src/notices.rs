@@ -123,6 +123,13 @@ enum Asker {
     Node,
 }
 
+/// What the machine itself says. A test has one of its own: a kiln worker's disk or memory is not its matter.
+struct Machine {
+    space: fn(&Path) -> Option<Space>,
+    /// The folder with the container's memory figures.
+    container: PathBuf,
+}
+
 pub struct NoticesHere {
     /// None: Node asks the provider, whatever its kind.
     provider: Option<Arc<Side>>,
@@ -136,12 +143,28 @@ pub struct NoticesHere {
     zone: Zone,
     /// The data folder's disk.
     data: Room,
+    machine: Machine,
     news: Notify,
     state: Mutex<State>,
 }
 
 impl NoticesHere {
     pub fn new(
+        provider: Option<Arc<Side>>,
+        security: Arc<Security>,
+        jobs: Option<Arc<Jobs>>,
+        node: Call,
+        database: PathBuf,
+    ) -> Arc<NoticesHere> {
+        let machine = Machine {
+            space: disk::space,
+            container: CONTAINER.into(),
+        };
+        NoticesHere::on(machine, provider, security, jobs, node, database)
+    }
+
+    fn on(
+        machine: Machine,
         provider: Option<Arc<Side>>,
         security: Arc<Security>,
         jobs: Option<Arc<Jobs>>,
@@ -333,7 +356,7 @@ impl NoticesHere {
     fn gather(&self) {
         let settings = self.security.settings();
         let (full, is_useless) = self.disks(&settings);
-        let memory = Memory::read(Path::new(CONTAINER));
+        let memory = Memory::read(&self.machine.container);
         let failed = self.failed_jobs();
         let is_nodes = self.is_nodes();
         let side = self.provider.as_ref().filter(|_| !is_nodes);
@@ -446,21 +469,22 @@ impl NoticesHere {
 
     /// The disks that are nearly full, after the pictures gave way, and whether that made no room.
     fn disks(&self, settings: &Settings) -> (Vec<(&'static str, Space)>, bool) {
+        let look = self.machine.space;
         let data = self.database.parent().unwrap_or(Path::new("."));
         let pictures = settings.text("imageCacheFolder");
         let pictures = portalcast_media::image_cache::folder(pictures, &self.database);
         // Not made yet: it will be in the data folder, or it is a share that is away.
-        let mut space = disk::space(&pictures).or_else(|| disk::space(data));
+        let mut space = look(&pictures).or_else(|| look(data));
         if let (true, Some(low)) = (disk::PICTURES.looked(space), space) {
             if !self.state().is_useless {
                 self.make_room(&pictures, low);
-                space = disk::space(&pictures).or(space);
+                space = look(&pictures).or(space);
                 disk::PICTURES.looked(space);
             }
         } else {
             self.state().is_useless = false;
         }
-        let of_data = disk::space(data);
+        let of_data = look(data);
         let mut full = Vec::new();
         if let (true, Some(space)) = (self.data.looked(of_data), of_data) {
             full.push(("the data folder", space));
@@ -542,7 +566,11 @@ mod tests {
             asked.fetch_add(1, SeqCst);
             Box::pin(async { Ok(Value::Null) })
         });
-        NoticesHere::new(side, security, None, node, database.to_path_buf())
+        let machine = Machine {
+            space: |_| None,
+            container: database.with_file_name("no-container"),
+        };
+        NoticesHere::on(machine, side, security, None, node, database.to_path_buf())
     }
 
     fn of(here: &NoticesHere, id: &str) -> Option<Value> {
@@ -638,12 +666,8 @@ mod tests {
         conn.execute_batch("DROP TRIGGER full").unwrap();
         let letter = here.claim().expect("a letter");
         let due = &letter.due;
-        assert!(letter.is_noted && due.keys.contains(&"account".to_string()));
-        // This machine's own disk may be full too.
-        let is_reason = |key: &String| key == "account" || key.starts_with("disk ");
-        assert!(due.keys.iter().all(is_reason), "{due:?}");
-        let is_alone = due.keys.len() == 1;
-        assert!(!is_alone || due.subject.ends_with("blocked"), "{due:?}");
+        assert!(letter.is_noted && due.keys == ["account"], "{due:?}");
+        assert!(due.subject.ends_with("blocked"), "{due:?}");
         let stored = note(&conn, KEY).unwrap();
         let account = &stored["matters"]["account"];
         assert!(account["sending"].is_u64(), "{stored}");
@@ -669,10 +693,7 @@ mod tests {
         here.gather();
         let letter = here.claim().expect("a letter");
         assert!(!letter.is_noted);
-        // This machine's own disk may be full too.
-        let is_reason = |key: &String| key == "read-only" || key.starts_with("disk ");
-        assert!(letter.due.keys.contains(&"read-only".to_string()));
-        assert!(letter.due.keys.iter().all(is_reason), "{:?}", letter.due);
+        assert_eq!(letter.due.keys, ["read-only"]);
         assert!(here.claim().is_none(), "once");
     }
 
