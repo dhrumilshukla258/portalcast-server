@@ -180,6 +180,7 @@ impl NoticesHere {
             database,
             zone: Zone::here(),
             data: Room::new(),
+            machine,
             news: Notify::new(),
             state: Mutex::default(),
         })
