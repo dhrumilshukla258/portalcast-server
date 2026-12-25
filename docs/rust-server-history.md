@@ -1527,5 +1527,5 @@ without an answer the rest is for the next day. A profile switched in between en
 Formatted only; not compiled or run when this was written.
 
 2026-12-25, later: built and tested on kiln; there `nothing_is_mailed_that_cannot_be_noted` failed once: its letter named a second matter. Which one the log did not say. The test
-read the disks and the memory figures of the machine it ran on; the disks had room, so a process the system had ended for want of memory is the likelier one (not proven). The tests
+read the disks and the memory figures of the machine it ran on, and there the system had ended a process for want of memory earlier (its counter stood at 6), which is a matter. The tests
 of notices.rs have a machine of their own now, and say exactly which matters a letter has.
