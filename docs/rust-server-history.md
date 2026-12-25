@@ -1480,3 +1480,5 @@ on a kept connection); the log names the picture. Also: the picture pass took UT
 (`Zone::nearest` instead of the new `Zone::here`; the other nightly jobs were right).
 
 Tests: `no_picture_brings_jellyfin_down_twice`, `the_pause_grows_and_outlives_a_start`. The time zone has no test of its own.
+
+2026-12-25, later: the time zone has its test, `here_is_the_zone_the_server_was_given`: it starts itself again with a `TZ` of its own and asks `Zone::here`.
