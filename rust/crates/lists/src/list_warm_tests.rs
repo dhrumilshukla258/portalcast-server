@@ -1006,6 +1006,39 @@ async fn an_answer_with_nothing_is_not_a_series_without_episodes() {
     assert_eq!(episodes.as_array().unwrap().len(), 3);
 }
 
+/// A provider that wants a pause costs no series: the one it was asked for is asked for again.
+#[tokio::test]
+async fn a_pause_passes_over_no_series() {
+    let world = World::new();
+    world.genre(Kind::Shows, "10");
+    world.list(Kind::Shows, "10", [7, 8]);
+    let shelves = a_series();
+    world.answer(move |nth, op, args| match nth {
+        0 => Say::Paused,
+        1 => Say::Down,
+        _ => page_of(&shelves, op, args),
+    });
+    warm_info(&world.ctx()).await;
+    assert!(world.text("series_info_7").unwrap().contains("E711"));
+    let asked = locked(&world.asked);
+    let when: Vec<u64> = asked.iter().take(3).map(|(at, ..)| *at).collect();
+    assert!(when[1] - when[0] >= 60_000 && when[2] - when[1] >= 120_000);
+}
+
+/// One that stays away is asked a few times, not once for each series there is.
+#[tokio::test]
+async fn a_provider_that_stays_away_ends_the_run() {
+    let world = World::new();
+    world.genre(Kind::Shows, "10");
+    world.list(Kind::Shows, "10", 1..=500);
+    world.answer(|_, _, _| Say::Down);
+    let began = world.now.load(Ordering::SeqCst);
+    assert_eq!(warm_info(&world.ctx()).await, 0);
+    let asked = locked(&world.asked).len();
+    assert!(asked <= 7, "{asked}");
+    assert!(world.now.load(Ordering::SeqCst) - began < 2 * HOUR);
+}
+
 /// Which series have no episodes is looked up before the first of them is read, which can take hours.
 #[tokio::test]
 async fn a_series_opened_meanwhile_is_not_read_again() {

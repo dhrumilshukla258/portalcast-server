@@ -1496,3 +1496,10 @@ a playlist then has to begin anew, a plain file goes on. Tests: more cases in th
 only true and false, so that renaming or moving anything already hidden, renamed or ordered would have got a 400. It takes 0 and 1 now, and a category's id that is a number, as Node
 does. One order may have 40,000 rows instead of 20,000: the app sends a whole category, and a body of the size read here cannot hold more. Six cases more in `admin-content.json`,
 from Node; the recordings had only true and false until now, which is why no test saw it.
+
+## A pause costs no series (2026-12-25)
+
+2026-12-25: Read again before the lists leave Node (not switched on yet). The daily read of seasons and episodes went on to the next series at once when the provider was away or
+wanted a pause, as Node does: in a pause of one minute about a hundred were passed over until the next day. Now the same series is asked for again after a minute, then two, up to
+half an hour; after six times in a row the rest is for the next day. A profile switched in between ends the run. Otherwise than Node, on purpose. Tests: `a_pause_passes_over_no_series`,
+`a_provider_that_stays_away_ends_the_run`.
