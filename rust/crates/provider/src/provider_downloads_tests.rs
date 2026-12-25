@@ -312,4 +312,11 @@ fn addresses_are_read_as_node_reads_them() {
         assert_eq!(ending_of(url), want, "{url}");
     }
     assert_eq!(lines_of("#EXTM3U\n", "http://f.invalid/a"), Lines::Nothing);
+    // Short lines that a long query makes large: refused before they fill the memory.
+    let long = format!("http://f.invalid/a?{}", "k".repeat(4000));
+    assert_eq!(lines_of(&"a\n".repeat(100_000), &long), Lines::Nothing);
+    let Lines::Segments(film) = lines_of(&"a\n".repeat(7200), &long[..300]) else {
+        panic!("a film of four hours");
+    };
+    assert_eq!(film.len(), 7200);
 }

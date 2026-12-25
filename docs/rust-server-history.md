@@ -1482,3 +1482,10 @@ on a kept connection); the log names the picture. Also: the picture pass took UT
 Tests: `no_picture_brings_jellyfin_down_twice`, `the_pause_grows_and_outlives_a_start`. The time zone has no test of its own.
 
 2026-12-25, later: the time zone has its test, `here_is_the_zone_the_server_was_given`: it starts itself again with a `TZ` of its own and asks `Zone::here`.
+
+## Downloads say why they fail (2026-12-25)
+
+2026-12-25: Read again before `downloads` leaves Node. `download_failed` now also comes for a file the provider refuses (`at: provider`, with its status) and one that breaks
+off in the middle (`at: broke_off`; `let_go`: the app took nothing for too long), not only for one that never began (`at: start`). Header names go to the provider's server in the case players use, as for playback. The
+segment addresses made from one playlist are 32 MB at most. Unchanged on purpose: a download that takes nothing for 15 minutes lets the provider's connection go; one made from
+a playlist then has to begin anew, a plain file goes on. Tests: more cases in the two download test files; the log lines have none.

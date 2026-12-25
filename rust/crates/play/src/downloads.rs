@@ -30,7 +30,7 @@
 use crate::api;
 use crate::body::{Body, BoxError};
 use crate::hapi_bytes::{self, Made, Payload};
-use crate::media_probe::Leash;
+use crate::media_probe::{CUT, Leash};
 use crate::provider_downloads::{
     ENDING, Lines, PASSED_ON, PLAYLIST_BYTES, PLAYLISTS, ending_of, is_file, lines_of, resume,
 };
@@ -69,11 +69,13 @@ const AHEAD: usize = 4;
 const STALLED: std::time::Duration = VIDEO.silent;
 /// A file is kept for a day at most.
 const LONGEST: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
-/// As a portal's files (provider_downloads.rs): a provider may be slow to begin, and between two pieces.
+/// As a portal's files (provider_downloads.rs): a provider may be slow to begin, and between two pieces; and the names
+/// of the headers as a player writes them.
 const LIMITS: Limits = Limits {
     first_byte: Duration::from_secs(120),
     silent: Duration::from_secs(120),
     connect: Duration::from_secs(30),
+    title_case: true,
     ..Limits::IMAGES
 };
 
@@ -216,9 +218,29 @@ fn must_start_over(status: StatusCode, headers: &HeaderMap, resume: &HeaderMap) 
     }
 }
 
-/// What an app that takes nothing for `STALLED` has to do with the provider's connection: nothing.
+/// What an app that takes nothing for `STALLED` has to do with the provider's connection: nothing. A file that breaks
+/// off is logged with why: its answer has begun, so the app only sees it end.
 fn leashed(body: Body) -> Body {
-    Leash::new(body, LONGEST, STALLED).boxed_unsync()
+    let body = Leash::new(body, LONGEST, STALLED).map_err(|error| {
+        let why = error.to_string();
+        // Let go on purpose is no fault of the provider's.
+        say_failed(if why == CUT { "let_go" } else { "broke_off" }, &why);
+        error
+    });
+    body.boxed_unsync()
+}
+
+/// The log line of a download that did not work, without an address or a key. `at`: how far it came.
+fn say_failed(at: &str, why: &str) {
+    let reason = crate::log::reason_of(None, None, why);
+    crate::log::log(serde_json::json!({ "event": "download_failed", "at": at, "reason": reason }));
+}
+
+/// A provider that refuses the file: the app gets its answer as it is, the log says so.
+fn say_refused(status: StatusCode) {
+    if status.is_client_error() || status.is_server_error() {
+        say_failed("provider", &format!("HTTP {}", status.as_u16()));
+    }
 }
 
 // ── names ───────────────────────────────────────────────────────────────────────
@@ -555,17 +577,16 @@ impl Downloads {
             Ok(Some(file)) => file,
             Ok(None) => {
                 let message = "Failed to resolve stream link for download";
+                say_failed("start", "the portal has no such file");
                 return Ok(error(ctx, StatusCode::NOT_FOUND, message));
             }
             Err(why) if is_not_asked(&why) => return Err("provider"),
             Err(why) => {
-                let detail = crate::log::reason_of(None, None, &why);
-                crate::log::log(
-                    serde_json::json!({ "event": "download_failed", "reason": detail }),
-                );
+                say_failed("start", &why);
                 return Ok(failed(ctx, "Unexpected error"));
             }
         };
+        say_refused(file.status());
         let (mut parts, body) = file.into_parts();
         let ending = parts.headers.remove(ENDING);
         let ending = ending.and_then(|e| e.to_str().ok().map(String::from));
@@ -588,6 +609,7 @@ impl Downloads {
         resume: &HeaderMap,
     ) -> Result<Response<Body>, Left> {
         let Some(cmd) = &target.cmd else {
+            say_failed("start", "the link names no file");
             return Ok(error(
                 ctx,
                 StatusCode::NOT_FOUND,
@@ -623,9 +645,7 @@ impl Downloads {
                 if let Some(why) = lost.for_node() {
                     return Err(why);
                 }
-                crate::log::log(
-                    serde_json::json!({ "event": "download_failed", "reason": lost.to_string() }),
-                );
+                say_failed("start", &lost.to_string());
                 return Ok(failed(ctx, &public_reason(&lost)));
             }
         };
@@ -641,6 +661,7 @@ impl Downloads {
         {
             return Err("http");
         }
+        say_refused(got.status);
         let ending = ending_of(cmd);
         let ending = ending.to_str().unwrap_or("mp4");
         let mut from = HeaderMap::new();
@@ -670,7 +691,7 @@ impl Downloads {
             Ok(list) => list,
             Err(Trouble::Node(why)) => return Err(why),
             Err(Trouble::Said(said)) => {
-                crate::log::log(serde_json::json!({ "event": "download_failed", "reason": said }));
+                say_failed("start", &said);
                 return Ok(failed(ctx, &said));
             }
         };

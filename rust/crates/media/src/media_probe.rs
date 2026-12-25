@@ -953,6 +953,9 @@ impl Held {
 /// it for whole.
 pub struct Leash(Arc<Mutex<Held>>);
 
+/// What a body ends with that its `Leash` cut.
+pub const CUT: &str = "it was ended";
+
 impl Leash {
     pub fn new(body: Body, limit: Duration, idle: Duration) -> Leash {
         let held = Arc::new(Mutex::new(Held {
@@ -992,7 +995,7 @@ impl hyper::body::Body for Leash {
         let mut held = locked(&self.0);
         let Some(body) = &mut held.body else {
             let is_cut = std::mem::take(&mut held.is_cut);
-            return Poll::Ready(is_cut.then(|| Err("it was ended".into())));
+            return Poll::Ready(is_cut.then(|| Err(CUT.into())));
         };
         let polled = Pin::new(body).poll_frame(cx);
         held.is_waiting = polled.is_pending();

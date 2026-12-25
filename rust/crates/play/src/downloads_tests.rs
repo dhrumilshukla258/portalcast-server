@@ -173,6 +173,8 @@ fn an_answer_that_does_not_start_where_asked_is_asked_for_again() {
 #[test]
 fn a_stalled_app_is_let_go_after_the_relays_limit() {
     assert_eq!(STALLED, VIDEO.silent);
+    // To the provider's server a download looks like the player it says it is.
+    assert_eq!(LIMITS.title_case, VIDEO.title_case);
     assert!(player(&resume(Some("bytes=5-"), None)).contains_key(header::RANGE));
     assert!(!player(&HeaderMap::new()).contains_key(header::RANGE));
 }
