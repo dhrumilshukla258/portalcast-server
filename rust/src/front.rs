@@ -1289,7 +1289,7 @@ const PICTURES_AGAIN: Duration = Duration::from_secs(3600);
 /// be Node's or Rust's, by the night or by hand: the library's row says when it ended, for all of them.
 async fn copy_library_pictures(state: Arc<State>) {
     use crate::local_images::{Pace, is_night, why_not};
-    let zone = crate::local_time::Zone::nearest();
+    let zone = crate::local_time::Zone::here();
     let is_night = move || {
         let now = i64::try_from(crate::time::now_ms()).unwrap_or(0);
         is_night(zone.fields(now).hour)

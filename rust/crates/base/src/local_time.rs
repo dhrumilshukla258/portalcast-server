@@ -450,7 +450,12 @@ impl Zone {
         }
     }
 
-    /// The zone to go by when the right one is not known.
+    /// The server's zone, for anything done at an hour of its day.
+    pub fn here() -> Zone {
+        Zone::system().unwrap_or_else(|_| Zone::nearest())
+    }
+
+    /// Only for when the right one is not known: UTC, but on Windows. The server's own is `here`.
     pub fn nearest() -> Zone {
         #[cfg(windows)]
         if let Some(zone) = windows::of_this_pc()
