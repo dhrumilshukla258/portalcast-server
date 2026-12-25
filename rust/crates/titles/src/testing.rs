@@ -37,6 +37,8 @@ pub struct Stand {
     pub answers: Mutex<HashMap<String, VecDeque<Value>>>,
     pub other: Option<Value>,
     pub asked: Mutex<Vec<(u64, String)>>,
+    /// The pauses Node does not make.
+    pub rested: Mutex<Vec<u64>>,
 }
 
 pub fn away() -> Value {
@@ -63,6 +65,7 @@ impl Stand {
             answers: answers.into(),
             other,
             asked: Mutex::default(),
+            rested: Mutex::default(),
         }
     }
 
@@ -79,6 +82,10 @@ impl Pace for Stand {
 
     async fn wait(&self, ms: u64) {
         self.now.fetch_add(ms, Ordering::SeqCst);
+    }
+
+    async fn rest(&self, ms: u64) {
+        held(&self.rested).push(ms);
     }
 }
 

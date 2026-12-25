@@ -339,7 +339,7 @@ async fn serve() -> ExitCode {
     let events: Arc<crate::stream_events::StreamEvents> = Arc::default();
     let titles_here = {
         let secret = secret.get().cloned();
-        let given = (&stamps, &catalog, &events);
+        let given = (&stamps, &catalog, &events, &tokens);
         titles_kept_here(&security, secret, provider.as_ref(), asks, &calls, given)
     };
     let lists = lists_kept_here(&security, provider.as_ref(), asks, &calls);
@@ -785,10 +785,11 @@ fn titles_kept_here(
     provider: Option<&Arc<crate::provider_side::Side>>,
     asks: crate::provider_side::Asks,
     calls: &NodeCalls,
-    (stamps, catalog, events): (
+    (stamps, catalog, events, tokens): (
         &Arc<Stamps>,
         &Arc<Catalog>,
         &Arc<crate::stream_events::StreamEvents>,
+        &Arc<crate::stream_tokens::StreamTokens>,
     ),
 ) -> Option<Arc<crate::title_side::TitleSide>> {
     use crate::title_side::{Given, TitleSide, is_wanted};
@@ -804,7 +805,7 @@ fn titles_kept_here(
         (Ok(false), ..) => Ok(None),
         (Err(why), ..) => Err(why),
         (Ok(true), Some(secret), Some(side)) => {
-            let events = events.clone();
+            let (events, tokens) = (events.clone(), tokens.clone());
             let titles = TitleSide::new(Given {
                 database: crate::db::database_path(),
                 security: security.clone(),
@@ -813,10 +814,10 @@ fn titles_kept_here(
                 catalog: catalog.clone(),
                 side: side.clone(),
                 node: calls.patient(),
-                // The streams of this program.
+                // The streams of this program, and those Node sends.
                 is_streaming: Arc::new(move || {
-                    let watching = events.watching.get();
-                    watching.is_some_and(|all| all.count(crate::time::now_ms()) > 0)
+                    let (watching, now) = (events.watching.get(), crate::time::now_ms());
+                    watching.is_some_and(|all| all.count(now) > 0) || tokens.are_in_use(now)
                 }),
             });
             titles

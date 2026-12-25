@@ -1504,3 +1504,24 @@ wanted a pause, as Node does: in a pause of one minute about a hundred were pass
 half an hour, three times at most, so that one which never answers does not keep the others from their turn; two hours of pauses in one run at most; after twenty series in a row
 without an answer the rest is for the next day. A profile switched in between ends the run. Otherwise than Node, on purpose. Tests: `a_pause_passes_over_no_series`,
 `one_series_without_an_answer_does_not_stop_the_rest`, `a_provider_that_stays_away_ends_the_run`.
+
+## A short pause of a service costs no titles (2026-12-25)
+
+2026-12-25: Read again before the titles leave Node (not switched on yet). Six things, all otherwise than Node on purpose:
+- The scan of My Library made way only for streams this program sends itself (it leaves a second between two files while something plays). Those Node sends count now too, by their
+  links and by what is open on them. Test: `a_stream_is_in_use_whoever_sends_it`.
+- The two jobs of the IMDb index passed over a title without an answer, or one that could not be stored, as soon as a later one was answered; it then waited for the next index. Their
+  cursor now stays before the first such title for one more run, not longer, since some never get an answer. The number of runs is one more field of the stored cursor, which Node does
+  not read. Tests: `the_cursor_waits_before_a_title_that_could_not_be_dealt_with`, `a_correction_ends_when_tmdb_is_away_and_goes_on_from_there`; one recorded step of
+  `enrich-fixups.json` differs, and its test says how.
+- Ten titles without an answer were asked for within moments and ended the pass over the new titles until the next day. The pauses between them now grow, half a minute in all,
+  and what a stopped pass left is asked for again an hour later, three times at most, without the other sources. Without a TMDB key there are no pauses. Tests:
+  `the_pauses_without_an_answer_grow_until_it_is_known_that_tmdb_is_there`, `what_a_pass_left_open_is_asked_for_again_without_the_other_sources`,
+  `what_a_stopped_pass_left_is_asked_for_again_a_few_times`. The recordings keep Node's times: a pause that Node does not make has a name of its own (`Pace::rest`).
+- One question OMDb did not answer ended its part for the day. Now five in a row do, about a minute apart in all; a refused key or a used-up number of questions still counts at once.
+  Test: `only_an_answer_about_the_title_counts_for_omdb`.
+- Three series that never answer, watched last, ended every look for new episodes before the others. Series that could not be read now come last in the next run, the longest ago first;
+  this is kept in memory only. Test: `series_that_never_answer_do_not_keep_the_others_from_being_read`.
+- Admin's choice of pictures listed logos in SVG that it then refused. It lists only what it takes. Test: `every_request_is_answered_and_stored_as_node_does`.
+
+Formatted only; not compiled or run when this was written.

@@ -1425,6 +1425,22 @@ pub(crate) mod tests {
         })
     }
 
+    /// The cursor is held before the title without an answer; then it is put where Node's is.
+    fn goes_on_as_node(db: &Mutex<Connection>, node: &Value) {
+        const KEY: &str = "imdb_unmatched_cursor";
+        let c = held(db);
+        let ours = get_config(&c, KEY).unwrap().unwrap();
+        assert!(
+            ours.ends_with(",\"after\":\"movie_11\",\"held\":1}"),
+            "{ours}"
+        );
+        let row = node.as_array().unwrap().iter().find(|r| r["key"] == KEY);
+        let theirs = row.unwrap()["value"].as_str().unwrap();
+        assert!(theirs.ends_with(",\"after\":\"movie_13\"}"), "{theirs}");
+        let set = "UPDATE system_config SET value = ?1 WHERE key = ?2";
+        assert_eq!(c.execute(set, [theirs, KEY]).unwrap(), 1);
+    }
+
     #[tokio::test]
     async fn repairs_ask_and_store_what_node_does() {
         let data =
@@ -1459,6 +1475,11 @@ pub(crate) mod tests {
                 let answer = answer.unwrap_or_else(|e| panic!("{label}: {e}"));
                 assert_eq!(answer.as_ref(), step.get("answer"), "{label}");
                 x.with_db(crate::title_store::choose_shown).unwrap();
+                if scenario["name"] == "unmatched titles on IMDb" && i == 1 {
+                    // On purpose: the cursor waits before a title without an answer (match_fix.rs), Node's goes on.
+                    // The next step is recorded from there.
+                    goes_on_as_node(&db, &step["after"]["system_config"]);
+                }
                 let want = asks.iter().map(|a| {
                     let at = a["at"].as_u64().unwrap();
                     (at, a["ask"].as_str().unwrap().to_string())

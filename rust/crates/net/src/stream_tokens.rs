@@ -31,6 +31,7 @@
 
 use crate::body::Body;
 use crate::open_streams::OpenStreams;
+use crate::watching::DEFAULT_IDLE_MS;
 use hyper::header::HeaderValue;
 use hyper::{Method, Response};
 use serde_json::{Map, Value};
@@ -498,6 +499,13 @@ impl StreamTokens {
     /// Whether this link is still one.
     pub fn is_held(&self, token: &Token) -> bool {
         self.held().tokens.contains_key(token)
+    }
+
+    /// Whether something plays, whoever sends it: a body is on its way, or a link was asked for (or made) a moment ago.
+    /// Between two parts of a playlist nothing is open.
+    pub fn are_in_use(&self, now: u64) -> bool {
+        let is_new = |last_seen: u64| now.saturating_sub(last_seen) < DEFAULT_IDLE_MS;
+        self.open.count() > 0 || self.held().tokens.values().any(|s| is_new(s.last_seen))
     }
 
     /// Ends the links these viewers (`outcome.rs viewer_labels`) got until `at`, and what is open on them. How many of
@@ -1272,6 +1280,26 @@ mod tests {
         // What is over takes its own line out.
         drop((other, paused));
         assert_eq!(tokens.open.count(), 0);
+    }
+
+    /// Node sends some streams itself: they are known by their links and by what is open on them.
+    #[tokio::test]
+    async fn a_stream_is_in_use_whoever_sends_it() {
+        let tokens = StreamTokens::default();
+        assert!(!tokens.are_in_use(5));
+        let film = link(&tokens, "a@b", 5);
+        let late = 5 + DEFAULT_IDLE_MS;
+        assert!(tokens.are_in_use(late - 1));
+        assert!(!tokens.are_in_use(late));
+        // Its next part is asked for.
+        assert!(matches!(tokens.resolve(&film, "", late), Found::Entry(_)));
+        assert!(tokens.are_in_use(late + 1));
+        // One long body, asked for once.
+        let (body, _is_gone) = endless();
+        let body = tokens.hold(&film, body);
+        assert!(tokens.are_in_use(late * 10));
+        drop(body);
+        assert!(!tokens.are_in_use(late * 10));
     }
 
     /// The provider answered only after the links had ended; a refusal goes out as it is.

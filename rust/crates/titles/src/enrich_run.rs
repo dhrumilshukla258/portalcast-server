@@ -22,6 +22,9 @@
 //!   for "there is none".
 //! - A title with a pinned id is never searched by name, also when its kept answer is of an older shape or
 //!   gone (a title that was hidden and is back). Node searches by name then.
+//! - After a title without an answer a pass waits, longer each time (`Asks::missed`), and what a stopped pass left is
+//!   asked for again an hour later (`open_titles`). Node goes on at once, and passes over what is left for a day.
+//! - Series that could not be read come after the others in the next run (`new_episodes`).
 //! - The backdrops of a pass stop when TMDB is away. Node asks on for each title.
 //! - Hidden titles: an empty answer must be of the title's own profile and say itself that it counts
 //!   none (`total_items` 0), and the title is looked for again in the moment its progress ends.
@@ -58,6 +61,9 @@ use std::time::Duration;
 pub const THROTTLE_MS: u64 = 350;
 /// Titles in a row without an answer, after which a pass asks no more.
 pub const NO_ANSWER_LIMIT: u32 = 10;
+/// The longest pause after a title without an answer. All of them before the limit are half a minute: the pass has the
+/// turn for heavy work meanwhile, and what it leaves is asked for again an hour later.
+const LONGEST_REST_MS: u64 = 5_000;
 /// What is kept for a title a source does not know.
 pub const NOT_FOUND: &str = "{\"_not_found\":true}";
 /// The category of every library title.
@@ -138,6 +144,8 @@ impl<W> Run<'_, W> {
 pub struct Asks {
     pass: &'static str,
     misses: u32,
+    /// TMDB answers, only not for the last titles.
+    is_there: bool,
     is_stopped: bool,
 }
 
@@ -146,6 +154,7 @@ impl Asks {
         Asks {
             pass,
             misses: 0,
+            is_there: false,
             is_stopped: false,
         }
     }
@@ -157,18 +166,30 @@ impl Asks {
 
     pub fn answered(&mut self) {
         self.misses = 0;
+        self.is_there = false;
     }
 
     /// One more without an answer. At the limit TMDB is asked whether it answers at all: if so, these titles
-    /// were refused one by one, and the count starts again.
+    /// were refused one by one, and the count starts again. Until then each pause is longer than the last, so that
+    /// a moment without TMDB does not end the pass.
     pub async fn missed<W: Web>(&mut self, web: &W) {
         self.misses += 1;
-        if self.misses < NO_ANSWER_LIMIT || self.is_stopped {
+        if self.is_stopped {
+            return;
+        }
+        if self.misses < NO_ANSWER_LIMIT {
+            let longer = (THROTTLE_MS << (self.misses - 1)).min(LONGEST_REST_MS);
+            if web.has_tmdb_key() {
+                web.rest(if self.is_there { THROTTLE_MS } else { longer })
+                    .await;
+            }
             return;
         }
         // A proxy that says 404 to everything is not TMDB.
         if matches!(web.tmdb("/configuration").await, Said::Json(_)) {
             self.misses = 0;
+            self.is_there = true;
+            web.rest(THROTTLE_MS).await;
             return;
         }
         self.is_stopped = true;
@@ -1334,12 +1355,23 @@ pub async fn whole_pass<W: Web>(x: &Run<'_, W>, with_backdrops: bool) -> Summary
         done.backdrops = told("backdrops", backdrops(x).await);
     }
     done.shown = told("shown", x.with_db(title_store::choose_shown));
-    crate::log(json!({
-        "event": "enrich_pass_done", "looked": done.titles.looked, "stored": done.titles.stored,
-        "open": done.titles.open, "odd": done.titles.odd, "failed": done.titles.failed,
-        "stopped": done.titles.is_stopped
-    }));
+    log_done(&done.titles);
     done
+}
+
+/// What a pass left open because TMDB was away, without the other sources: OMDb has its number of questions a day.
+pub async fn open_titles<W: Web>(x: &Run<'_, W>) -> Count {
+    let titles = new_titles(x).await;
+    told("shown", x.with_db(title_store::choose_shown));
+    log_done(&titles);
+    titles
+}
+
+fn log_done(titles: &Count) {
+    crate::log(json!({
+        "event": "enrich_pass_done", "looked": titles.looked, "stored": titles.stored,
+        "open": titles.open, "odd": titles.odd, "failed": titles.failed, "stopped": titles.is_stopped
+    }));
 }
 
 // ── the provider's dates ───────────────────────────────────────────────────────
@@ -1619,11 +1651,14 @@ fn new_episodes_at(before: Option<Look>, n: i64, newest: i64, now: u64) -> Optio
 }
 
 /// episodeWatch.ts checkWatchedSeries: the series watched in the last 30 days are read again, at most once
-/// a day each and 60 a run; one with new episodes gets its `providerEpisodeAt`.
+/// a day each and 60 a run; one with new episodes gets its `providerEpisodeAt`. `failed`: the series that could not
+/// be read in the runs before, and when. They come last, the longest ago first: a few that never answer would
+/// else end every run before the others.
 pub async fn new_episodes<W: Web, S: SeriesReader>(
     x: &Run<'_, W>,
     series: &S,
     zone: &Zone,
+    failed: &Mutex<HashMap<i64, u64>>,
 ) -> Result<Watched, Trouble> {
     let mut done = Watched::default();
     let now = x.web.now_ms();
@@ -1682,7 +1717,11 @@ pub async fn new_episodes<W: Web, S: SeriesReader>(
     last.retain(|(id, _)| {
         look(&state, &id.to_string()).is_none_or(|l| now.saturating_sub(l.at) >= LOOK_AGAIN_MS)
     });
-    last.sort_by_key(|(_, at)| Reverse(*at));
+    {
+        let mut failed = locked(failed);
+        failed.retain(|id, _| last.iter().any(|(known, _)| known == id));
+        last.sort_by_key(|(id, at)| (failed.get(id).copied(), Reverse(*at)));
+    }
     last.truncate(SERIES_A_RUN);
 
     let mut dates: Vec<(i64, i64)> = Vec::new();
@@ -1696,8 +1735,10 @@ pub async fn new_episodes<W: Web, S: SeriesReader>(
         let Some(info) = info else {
             done.failed += 1;
             in_a_row += 1;
+            locked(failed).insert(id, now);
             continue;
         };
+        locked(failed).remove(&id);
         let (n, newest) = episode_summary(&info, zone, now);
         if n == 0 {
             continue; // nothing read: the last count stays
@@ -1979,6 +2020,8 @@ mod tests {
         answers: Mutex<HashMap<String, VecDeque<Value>>>,
         other: Option<Value>,
         asked: Mutex<Vec<(u64, String)>>,
+        /// The pauses Node does not make.
+        rested: Mutex<Vec<u64>>,
         omdb_keys: usize,
     }
 
@@ -1994,6 +2037,7 @@ mod tests {
                 answers: answers.into(),
                 other,
                 asked: Mutex::default(),
+                rested: Mutex::default(),
                 omdb_keys: 0,
             }
         }
@@ -2046,6 +2090,10 @@ mod tests {
 
         async fn wait(&self, ms: u64) {
             self.now.fetch_add(ms, Ordering::SeqCst);
+        }
+
+        async fn rest(&self, ms: u64) {
+            locked(&self.rested).push(ms);
         }
     }
 
@@ -2343,7 +2391,7 @@ mod tests {
             infos: step["infos"].clone(),
             asked: Mutex::default(),
         };
-        let done = new_episodes(x, &shows, zone).await?;
+        let done = new_episodes(x, &shows, zone, &Mutex::default()).await?;
         let asks = step["asks"].as_array().unwrap().iter();
         let want: Vec<&str> = asks.map(|a| a["ask"].as_str().unwrap()).collect();
         assert_eq!(*locked(&shows.asked), want);
@@ -2617,6 +2665,96 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn the_pauses_without_an_answer_grow_until_it_is_known_that_tmdb_is_there() {
+        let web = Stand::away(NOW);
+        let mut asks = Asks::new("test");
+        for _ in 0..NO_ANSWER_LIMIT {
+            asks.missed(&web).await;
+        }
+        let rested = std::mem::take(&mut *locked(&web.rested));
+        assert_eq!(rested[..4], [350, 700, 1400, 2800]);
+        assert_eq!(rested.last(), Some(&LONGEST_REST_MS));
+        assert!(
+            (25_000..35_000).contains(&rested.iter().sum()),
+            "{rested:?}"
+        );
+        // Refused one by one: many of them do not take hours.
+        let web = Stand::new(NOW, &[], Some(json!({ "json": {} })));
+        let mut asks = Asks::new("test");
+        for _ in 0..2 * NO_ANSWER_LIMIT {
+            asks.missed(&web).await;
+        }
+        let rested = locked(&web.rested).split_off(NO_ANSWER_LIMIT as usize - 1);
+        assert_eq!(rested, [THROTTLE_MS; NO_ANSWER_LIMIT as usize + 1]);
+    }
+
+    #[tokio::test]
+    async fn what_a_pass_left_open_is_asked_for_again_without_the_other_sources() {
+        let rules = Rules::new(None);
+        let db = Mutex::new(catalog());
+        let mut web = Stand::away(NOW);
+        web.omdb_keys = 1;
+        let count = open_titles(&run(&web, &db, &rules)).await;
+        assert_eq!((count.open, count.is_stopped), (2, false));
+        assert_eq!(*locked(&web.rested), [350, 700]);
+        assert!(
+            web.asked()
+                .iter()
+                .all(|asked| asked.starts_with("tmdb /search/"))
+        );
+        let nothing = json!({ "json": { "results": [] } });
+        let web = Stand::new(NOW, &[], Some(nothing));
+        let count = open_titles(&run(&web, &db, &rules)).await;
+        assert_eq!((count.stored, count.open), (2, 0));
+    }
+
+    #[tokio::test]
+    async fn series_that_never_answer_do_not_keep_the_others_from_being_read() {
+        let rules = Rules::new(None);
+        let watched = |n: u64| {
+            let at = sequelize_date(NOW - n * 60_000);
+            json!({
+                "userId": 1, "profileId": 1, "mediaId": format!("series_{n}"), "progress": 1, "meta": "{\"type\":\"series\"}",
+                "createdAt": at, "updatedAt": at,
+            })
+        };
+        let conn = database(&json!({
+            "genres": [{ "id": "1_series_1", "type": "series", "profileId": 1 }],
+            "user_progress": (1..=6).map(watched).collect::<Vec<_>>(),
+        }));
+        let list: Vec<Value> = (1..=6)
+            .map(|n| json!({ "series_id": n, "name": format!("Show {n}") }))
+            .collect();
+        put_lists(&conn, &json!({ "series_list_1": list }));
+        let db = Mutex::new(conn);
+        let info = json!({ "episodes": { "1": [{ "id": "1" }] } });
+        // The four watched last cannot be read.
+        let shows = Shows {
+            infos: json!({ "1": null, "2": null, "3": null, "4": null, "5": info, "6": info }),
+            asked: Mutex::default(),
+        };
+        let failed = Mutex::default();
+        for (run_no, asked, checked) in [
+            (0, vec!["1", "2", "3"], 0),
+            (1, vec!["4", "5", "6", "1", "2", "3"], 2),
+            // Those that were read wait for their day.
+            (2, vec!["1", "2", "3"], 0),
+            // The one that failed longest ago is first.
+            (3, vec!["4", "1", "2"], 0),
+        ] {
+            let web = Stand::new(NOW + run_no * 6 * 3_600_000, &[], None);
+            let x = run(&web, &db, &rules);
+            let done = new_episodes(&x, &shows, &Zone::utc(), &failed).await;
+            assert_eq!(done.unwrap().checked, checked, "{run_no}");
+            assert_eq!(
+                std::mem::take(&mut *locked(&shows.asked)),
+                asked,
+                "{run_no}"
+            );
+        }
+    }
+
     // ── library titles ─────────────────────────────────────────────────────────
 
     fn local(name: &str, tmdb_id: Option<i64>) -> LocalTitle<'_> {
@@ -2881,7 +3019,15 @@ mod tests {
         let mut web = Stand::away(NOW);
         web.omdb_keys = 1;
         let done = enrich_sources::omdb(&run(&web, &db, &rules)).await.unwrap();
-        assert!(done.stopped && web.asked().len() == 1 && checked(&db).is_empty());
+        assert!(done.stopped && web.asked().len() == 5 && checked(&db).is_empty());
+        // Gone for a moment: the rest of the day's titles are asked for all the same.
+        let gone = |n: u32| json!({ "to": "omdb", "ask": format!("key 1 tt{n}"), "away": true });
+        let has = json!({ "json": { "Response": "True", "Metascore": "50" } });
+        let mut web = Stand::new(NOW, &[1, 2, 3, 4, 6].map(gone), Some(has));
+        web.omdb_keys = 1;
+        let done = enrich_sources::omdb(&run(&web, &db, &rules)).await.unwrap();
+        assert_eq!((done.answered, done.stopped), (7, false));
+        assert_eq!(*locked(&web.rested), [800, 3200, 12_800, 51_200, 800]);
     }
 
     /// The provider gives the number of a film that went to another one.

@@ -31,7 +31,7 @@ use crate::body::Body;
 use crate::catalog_keeper::{Keeper, Mode, Setup, build_program};
 use crate::catalog_route::Catalog;
 use crate::enrich_run::{HiddenCtx, Run, SeriesReader, end_hidden, new_episodes, provider_dates};
-use crate::enrich_sources::Online;
+use crate::enrich_sources::{Online, Web};
 use crate::imdb_match::ImdbIndex;
 use crate::integrity::{Repair, Repaired};
 use crate::jellyfin_sync::{self, JfCtx};
@@ -54,7 +54,7 @@ use crate::upstream::{Resolver, Upstream};
 use crate::{channel_logos, enrich_fixups, enrich_run, heavy_turn, match_fix, people_jobs};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -75,6 +75,9 @@ const TELL_LIMIT: Duration = Duration::from_secs(20);
 /// server.ts: the channels' logos.
 const LOGOS_EVERY: Duration = Duration::from_secs(10 * 60);
 const NEW_LOGOS_AFTER: Duration = Duration::from_secs(60);
+/// When the titles a pass left open because TMDB was away are asked for again, and how often after one pass.
+const AGAIN_AFTER: Duration = Duration::from_secs(60 * 60);
+const AGAIN_TIMES: u32 = 3;
 /// How long the end waits for work that is told to stop.
 const LAST_WORK: Duration = Duration::from_secs(1);
 /// How the keys of `xtream_cache` begin that are kept here (titlesFromRust.ts TITLE_KEY_STARTS).
@@ -140,6 +143,8 @@ pub struct TitleSide {
     wanted: Mutex<Wanted>,
     words: Mutex<Words>,
     sweep: tokio::sync::Mutex<()>,
+    /// The series that could not be read for new episodes, and when.
+    unread: Mutex<HashMap<i64, u64>>,
     untold: Mutex<Untold>,
     telling: tokio::sync::Mutex<Told>,
     news: Notify,
@@ -153,12 +158,19 @@ struct Wanted {
     is_on: bool,
     pass: bool,
     backdrops: bool,
+    /// Only the titles that are open.
+    open: bool,
+    /// How often that was begun since the last whole pass.
+    again: u32,
+    /// Counts the whole passes: what waits to ask again after an older one has nothing left to do.
+    passes: u64,
     imdb: BTreeSet<&'static str>,
 }
 
 /// What has the turn next.
 enum Next {
     Pass { backdrops: bool },
+    Open,
     Imdb(&'static str),
 }
 
@@ -271,6 +283,7 @@ impl TitleSide {
             wanted: Mutex::default(),
             words: Mutex::default(),
             sweep: tokio::sync::Mutex::default(),
+            unread: Mutex::default(),
             untold: Mutex::default(),
             telling: tokio::sync::Mutex::default(),
             news: Notify::new(),
@@ -504,8 +517,12 @@ impl TitleSide {
                 let mut wanted = locked(&self.wanted);
                 if wanted.pass {
                     wanted.pass = false;
+                    (wanted.open, wanted.again) = (false, 0);
+                    wanted.passes += 1;
                     let backdrops = std::mem::take(&mut wanted.backdrops);
                     Next::Pass { backdrops }
+                } else if std::mem::take(&mut wanted.open) {
+                    Next::Open
                 } else if let Some(name) = wanted.imdb.pop_first() {
                     Next::Imdb(name)
                 } else {
@@ -515,12 +532,12 @@ impl TitleSide {
             };
             let done = match next {
                 Next::Pass { backdrops } => {
-                    locked(&self.words).in_pass = true;
-                    let done = self
-                        .apart(move |me| Box::pin(async move { me.pass(backdrops).await }))
-                        .await;
-                    self.pass_ended();
-                    done
+                    self.in_pass(move |me| Box::pin(async move { me.pass(backdrops).await }))
+                        .await
+                }
+                Next::Open => {
+                    self.in_pass(|me| Box::pin(async move { me.open_titles().await }))
+                        .await
                 }
                 Next::Imdb(name) => {
                     let done = self.imdb_job(name).await;
@@ -531,6 +548,16 @@ impl TitleSide {
                 log("titles_pass_failed", why);
             }
         }
+    }
+
+    async fn in_pass(
+        self: &Arc<Self>,
+        work: impl FnOnce(Arc<Self>) -> Work<Result<(), String>> + Send + 'static,
+    ) -> Option<Result<(), String>> {
+        locked(&self.words).in_pass = true;
+        let done = self.apart(work).await;
+        self.pass_ended();
+        done
     }
 
     /// The fix-ups this database has not had, then every title that is new or open.
@@ -551,9 +578,42 @@ impl TitleSide {
             // The new titles do not wait for them.
             Err(why) => log("titles_fixups_failed", why),
         }
-        enrich_run::whole_pass(&x, backdrops).await;
+        let done = enrich_run::whole_pass(&x, backdrops).await;
         self.changed().await;
+        if done.titles.is_stopped && tools.web.has_tmdb_key() {
+            self.once_more(AGAIN_AFTER);
+        }
         Ok(())
+    }
+
+    /// The titles a pass left open.
+    async fn open_titles(self: Arc<Self>) -> Result<(), String> {
+        let tools = self.tools()?;
+        let titles = enrich_run::open_titles(&tools.run()).await;
+        self.changed().await;
+        if titles.is_stopped && tools.web.has_tmdb_key() {
+            self.once_more(AGAIN_AFTER);
+        }
+        Ok(())
+    }
+
+    /// TMDB was away: the titles left open do not wait for the next day.
+    fn once_more(self: &Arc<Self>, after: Duration) {
+        let of = {
+            let mut wanted = locked(&self.wanted);
+            if wanted.again == AGAIN_TIMES {
+                return;
+            }
+            wanted.again += 1;
+            wanted.passes
+        };
+        let me = self.clone();
+        self.go(async move {
+            tokio::time::sleep(after).await;
+            if locked(&me.wanted).passes == of {
+                me.want(|wanted| wanted.open = true);
+            }
+        });
     }
 
     // ---- title words --------------------------------------------------------------------------------
@@ -884,7 +944,7 @@ impl TitleSide {
     async fn episodes(self: Arc<Self>) -> Result<String, String> {
         let lists = self.lists.get().ok_or("nobody reads the series")?;
         let tools = self.tools()?;
-        let done = new_episodes(&tools.run(), &FromLists(lists), &self.zone).await;
+        let done = new_episodes(&tools.run(), &FromLists(lists), &self.zone, &self.unread).await;
         let done = done.map_err(text)?;
         if done.changed > 0 {
             self.changed().await;
