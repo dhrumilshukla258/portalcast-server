@@ -13,6 +13,8 @@
 //! viewer rarely waits: at night (`is_night`), with `PAUSE` after each original, so that the library's disk stays cool;
 //! what is left waits for the next night. Only what a scan has just found new is made at once. Each is made in its
 //! turn (heavy_turn.rs), the folders' first, then Jellyfin's. What cannot be made is noted (picture_notes.rs).
+//! **One that Jellyfin fails on**, or that is too large for it, is noted for all its widths, and nobody's request asks
+//! Jellyfin for it again before its time: after a day when it was gone afterwards, else after a minute, then longer.
 //! **A changed picture** has a new version in its address, which the scan writes: nothing here compares files.
 //! A copy that was removed to make room is made again when it is asked for, or after the next scan.
 //!
@@ -26,7 +28,7 @@
 use crate::body::Body;
 use crate::hapi_bytes::{self, Made, Payload};
 use crate::image_cache::{Fetched, Found as Kept, ImageCache, Key};
-use crate::jellyfin_relay::{Ids, ROOT, Server, picture_path};
+use crate::jellyfin_relay::{Drawing, Drawn, Ids, ROOT, Server};
 use crate::local_files::{
     Config, Ctx, Left, Library, Place, Whole, cells, error, extension, folders_of, js_number,
     log_refused, text, text_answer,
@@ -48,7 +50,7 @@ use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
@@ -69,7 +71,8 @@ const PASSING: &str = "public, max-age=600";
 const BUSY: Left = "scaler_busy";
 /// For a copy that is there, and a chosen picture: image_cache.rs and local_files.rs give up earlier.
 const LONG: Duration = Duration::from_secs(60);
-/// Originals read and scaled at once; each is held in memory meanwhile.
+/// Originals read and scaled at once; each is held in memory meanwhile. Of Jellyfin's only one: it draws them in
+/// its own memory, and when it falls over it is clear at which.
 const TURNS: usize = 2;
 const MOST_READ: u64 = 25 * 1024 * 1024;
 /// The largest picture kept as it is.
@@ -152,7 +155,7 @@ impl Pictures {
             cache: ImageCache::new(MEMORY),
             program,
             folders: Semaphore::new(TURNS),
-            jellyfin: Semaphore::new(TURNS),
+            jellyfin: Semaphore::new(1),
             chosen: Semaphore::new(TURNS),
             waiting: Semaphore::new(WAITING),
             wait: WAIT,
@@ -166,8 +169,7 @@ impl Pictures {
 
 /// Where an original is.
 enum Source {
-    /// Its path at Jellyfin.
-    There(String),
+    There(Drawing),
     Here(Place),
 }
 
@@ -197,6 +199,17 @@ fn key_of(config: &Config, address: &str, signature: &str, width: Option<u32>) -
 /// The name in the notes, and in the log.
 fn name_of(address: &str, width: Option<u32>) -> String {
     format!("{address}|{}", width.unwrap_or(0))
+}
+
+/// The name in the notes for all widths of a picture; `name`: that of one of them, or its address.
+fn whole_name(name: &str) -> String {
+    let address = name.split('|').next().unwrap_or("");
+    format!("{address}|all")
+}
+
+/// The notes' file, beside the copies.
+fn notes_file(config: &Config) -> PathBuf {
+    config.image_cache.join("local").join("not-made.json")
 }
 
 /// One of the library's pictures.
@@ -444,7 +457,7 @@ impl Library {
         let is_jellyfins = matches!(found, Found::There(_));
         let mut by_name = Some("image/jpeg");
         let source = match found {
-            Found::There(item) => picture_path(&item, kind, width).map(Source::There),
+            Found::There(item) => Drawing::of(&item, kind, width).map(Source::There),
             Found::Here(name, place) => {
                 by_name = picture_kind(&name);
                 if place.is_none() {
@@ -572,7 +585,9 @@ impl Library {
             return Fetched::Unreachable;
         };
         let place = match wanted.source {
-            Source::There(path) => return self.jellyfin.picture(&config, &facts, &path).await,
+            Source::There(drawing) => {
+                return self.drawn(&drawing, &wanted.name, &config, &facts).await;
+            }
             Source::Here(place) => place,
         };
         let what = format!("picture {}", wanted.name);
@@ -612,6 +627,51 @@ impl Library {
         Fetched::Image(bytes, Vec::new())
     }
 
+    /// A picture of Jellyfin's, unless it failed on it before.
+    async fn drawn(
+        &self,
+        drawing: &Drawing,
+        name: &str,
+        config: &Config,
+        facts: &Facts,
+    ) -> Fetched {
+        let (notes, whole) = (&self.pictures.notes, whole_name(name));
+        let file = notes_file(config);
+        notes.read(&file).await;
+        if notes.is_left(&whole, "", now_ms()) {
+            let is_paused = notes.is_paused(&whole, now_ms());
+            return if is_paused {
+                Fetched::Unreachable
+            } else {
+                Fetched::Missing
+            };
+        }
+        match self.jellyfin.picture(config, facts, drawing, name).await {
+            Drawn::Picture(bytes) => {
+                notes.made(&whole);
+                Fetched::Image(bytes, Vec::new())
+            }
+            Drawn::Missing => Fetched::Missing,
+            Drawn::TooLarge => {
+                notes.gone(&whole, "");
+                notes.write(&file).await;
+                Fetched::Missing
+            }
+            // Of all pictures perhaps (its disk is full): soon again.
+            Drawn::Failed => {
+                notes.failed(&whole, "", now_ms());
+                Fetched::Unreachable
+            }
+            Drawn::Broke => {
+                notes.broke(&whole, now_ms());
+                notes.write(&file).await;
+                Fetched::Unreachable
+            }
+            Drawn::Away => Fetched::Unreachable,
+            Drawn::Node(why) => Fetched::Node(why),
+        }
+    }
+
     /// When a library was last read, by whichever program.
     pub async fn last_scan(self: &Arc<Self>) -> Result<Option<String>, Left> {
         self.read(|conn| {
@@ -634,7 +694,7 @@ impl Library {
         let all = self.read(move |conn| all_of(conn, has_jellyfin).map_err(|_| "database"));
         let all = all.await?;
         let notes = &self.pictures.notes;
-        let file = config.image_cache.join("local").join("not-made.json");
+        let file = notes_file(config);
         notes.read(&file).await;
         let known: HashSet<&str> = all.iter().map(|o| o.address.as_str()).collect();
         // A chosen one (`c...`) is none of the library's.
@@ -647,6 +707,9 @@ impl Library {
         let mut missing = HashSet::new();
         for (kind, widths) in AHEAD {
             for (of, original) in all.iter().enumerate().filter(|(_, o)| o.kind == kind) {
+                if notes.is_left(&whole_name(&original.address), "", now_ms()) {
+                    continue;
+                }
                 for width in widths.iter().copied() {
                     let name = name_of(&original.address, width);
                     let key = key_with(config, secret, &original.address, width);
@@ -698,6 +761,11 @@ impl Library {
                 if disk::PICTURES.is_low() {
                     why = "the disk with the copies is nearly full";
                     break;
+                }
+                // Jellyfin has just failed on its other width: it is not asked, and that says nothing of the next.
+                if notes.is_left(&whole_name(&all[job.of].address), "", now_ms()) {
+                    failed += 1;
+                    continue;
                 }
                 // Its other width is read from the system's memory.
                 if last.is_some_and(|of| of != job.of) {
@@ -771,7 +839,7 @@ impl Library {
             return Tried::No;
         };
         let source = match self.find(asked, kind, config).await {
-            Ok(Found::There(item)) => picture_path(&item, kind, width).map(Source::There),
+            Ok(Found::There(item)) => Drawing::of(&item, kind, width).map(Source::There),
             Ok(Found::Here(name, place)) => {
                 let place = place.filter(|_| picture_kind(&name).is_some());
                 place.map(Source::Here)

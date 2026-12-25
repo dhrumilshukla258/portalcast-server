@@ -9,6 +9,9 @@
 //!   viewer's own login, never the API key.
 //! - What is asked for is made of ids that are checked, below the item the stream token names.
 //! - The connection to Jellyfin closes when the app leaves, and nothing is collected but playlists.
+//! - **No picture may bring Jellyfin down.** It draws one whole in its memory, whatever width is asked for: a drawing
+//!   (SVG) of 61,845 x 4,713 took more than a server of 1 GB has, and it was started anew. So its sizes are asked for
+//!   first, one of more than `PIXELS_MAX` is none, and one it was gone after is left alone for a day (local_images.rs).
 //!
 //! - An app may ask for a part only when a playlist sent from here named it for the same link: Jellyfin
 //!   converts to whatever an address says, and a viewer must not choose.
@@ -20,7 +23,6 @@
 
 use crate::body::Body;
 use crate::hapi_bytes::{self, Made, Payload};
-use crate::image_cache::Fetched;
 use crate::local_files::{Config, Ctx, Left, error, text_answer};
 use crate::secret::Secret;
 use crate::sniff_image::SVG_POLICY;
@@ -52,6 +54,12 @@ const PLAYLIST_MAX: usize = 8 * 1024 * 1024;
 /// A picture, whole: Jellyfin's disk may have to start for it.
 const PICTURE_LIMIT: Duration = Duration::from_secs(60);
 const PICTURE_MAX: usize = 8 * 1024 * 1024;
+/// The largest picture Jellyfin is asked to draw: four bytes a pixel in its memory, 256 MB.
+const PIXELS_MAX: u64 = 64_000_000;
+/// Whether Jellyfin is still there after a picture failed.
+const STILL_LIMIT: Duration = Duration::from_secs(5);
+/// What Jellyfin says of an item's pictures.
+const SIZES_MAX: usize = 1024 * 1024;
 const LOGIN_LIMIT: Duration = Duration::from_secs(8);
 const ODD_FOR: Duration = Duration::from_secs(600);
 /// Names a key goes by in Jellyfin's addresses, in lower case.
@@ -160,15 +168,60 @@ pub fn session_of(token: &str) -> String {
     hash
 }
 
-/// jellyfinImagePath.
-pub fn picture_path(item: &str, kind: &str, width: Option<u32>) -> Option<String> {
-    let name = match kind {
-        "backdrop" => "Backdrop/0",
-        "logo" => "Logo",
-        _ => "Primary",
-    };
-    let scale = width.map_or(String::new(), |w| format!("?maxWidth={w}&quality=90"));
-    is_id(item).then(|| format!("/Items/{item}/Images/{name}{scale}"))
+/// A picture of an item at Jellyfin.
+pub struct Drawing {
+    item: String,
+    /// Jellyfin's name for the kind.
+    kind: &'static str,
+    width: Option<u32>,
+}
+
+impl Drawing {
+    pub fn of(item: &str, kind: &str, width: Option<u32>) -> Option<Drawing> {
+        let kind = match kind {
+            "backdrop" => "Backdrop",
+            "logo" => "Logo",
+            _ => "Primary",
+        };
+        let item = is_id(item).then(|| item.to_string())?;
+        Some(Drawing { item, kind, width })
+    }
+
+    /// Where the sizes of the item's pictures are.
+    fn sizes(&self) -> String {
+        format!("/Items/{}/Images", self.item)
+    }
+
+    /// jellyfinImagePath.
+    fn path(&self) -> String {
+        let number = if self.kind == "Backdrop" { "/0" } else { "" };
+        let scale = self.width;
+        let scale = scale.map_or(String::new(), |w| format!("?maxWidth={w}&quality=90"));
+        format!("{}/{}{number}{scale}", self.sizes(), self.kind)
+    }
+
+    /// Its width and height in what Jellyfin says of the item's pictures. None: it does not say.
+    fn size_in(&self, all: &Value) -> Option<(u64, u64)> {
+        let is_it = |picture: &&Value| {
+            picture["ImageType"] == self.kind && picture["ImageIndex"].as_u64().unwrap_or(0) == 0
+        };
+        let picture = all.as_array()?.iter().find(is_it)?;
+        Some((picture["Width"].as_u64()?, picture["Height"].as_u64()?))
+    }
+}
+
+/// What became of a picture that was asked for.
+pub enum Drawn {
+    Picture(Vec<u8>),
+    /// Jellyfin has none.
+    Missing,
+    TooLarge,
+    /// Jellyfin gave none, and is still there.
+    Failed,
+    /// Jellyfin was there before, and broke off or was gone when it was asked for this one.
+    Broke,
+    Away,
+    Node(Left),
 }
 
 /// jellyfinDirectLink: a link the app plays by itself, with the viewer's own login.
@@ -394,7 +447,20 @@ impl Jellyfin {
         facts: &Facts,
         method: Method,
         path: &str,
+        headers: HeaderMap,
+    ) -> Result<Got, Lost> {
+        self.send(server, facts, method, path, headers, None).await
+    }
+
+    /// `body`: with one, also an empty one, the request is not sent again when the connection breaks.
+    async fn send(
+        &self,
+        server: Option<&Server>,
+        facts: &Facts,
+        method: Method,
+        path: &str,
         mut headers: HeaderMap,
+        body: Option<Body>,
     ) -> Result<Got, Lost> {
         let gone = |why: &str| Lost::Unreachable(why.into());
         let server = server.ok_or_else(|| gone("not set up"))?;
@@ -414,7 +480,7 @@ impl Jellyfin {
             method,
             url: &url,
             headers,
-            body: None,
+            body,
             // The address is the owner's own setting.
             reach: Reach::Trusted,
             first_byte: None,
@@ -534,38 +600,103 @@ impl Jellyfin {
         hapi_bytes::send(&ctx.request, ctx.stamp, made).await
     }
 
-    /// A picture, whole, for the copy that is kept of it (local_images.rs).
-    pub async fn picture(&self, config: &Config, facts: &Facts, path: &str) -> Fetched {
+    /// A picture, whole, for the copy that is kept of it (local_images.rs). `name`: its name in the log.
+    pub async fn picture(
+        &self,
+        config: &Config,
+        facts: &Facts,
+        drawing: &Drawing,
+        name: &str,
+    ) -> Drawn {
         let server = Server::of(config);
+        // Whether Jellyfin was there just before: what goes wrong then is the picture's.
+        let mut is_there = false;
+        // Whether it said that it has no picture, instead of breaking off.
+        let mut is_refused = false;
         let read = async {
+            let size = self.size_of(server.as_ref(), facts, drawing).await?;
+            is_there = true;
+            if let Some((width, height)) = size
+                && width.saturating_mul(height) > PIXELS_MAX
+            {
+                crate::log(serde_json::json!({
+                    "event": "jellyfin_picture_too_large", "picture": name, "width": width, "height": height,
+                }));
+                return Ok(Drawn::TooLarge);
+            }
             let headers = Self::admitted(server.as_ref())?;
+            let (path, once) = (drawing.path(), Some(crate::body::empty()));
             let got = self
-                .open(server.as_ref(), facts, Method::GET, path, headers)
+                .send(server.as_ref(), facts, Method::GET, &path, headers, once)
                 .await?;
             if got.status == StatusCode::NOT_FOUND {
-                return Ok(None);
+                return Ok(Drawn::Missing);
             }
             let kind = got.headers.get(header::CONTENT_TYPE);
             let kind = kind.and_then(|k| k.to_str().ok()).unwrap_or("");
             let is_picture = matches!(page_kind(kind), Page::No | Page::Drawing);
             if !got.status.is_success() || !is_picture {
-                return Err(Lost::Unreachable("no picture".into()));
+                is_refused = true;
+                let status = got.status.as_u16();
+                return Err(Lost::Unreachable(format!(
+                    "no picture: status {status}, type {kind:?}"
+                )));
             }
             let body = http_body_util::Limited::new(got.body, PICTURE_MAX);
             let bytes = body.collect().await;
             let bytes = bytes.map_err(|_| Lost::Unreachable("broke off, or too long".into()))?;
-            Ok::<_, Lost>(Some(bytes.to_bytes().to_vec()))
+            Ok::<_, Lost>(Drawn::Picture(bytes.to_bytes().to_vec()))
         };
         let read = tokio::time::timeout(PICTURE_LIMIT, read).await;
-        match read.unwrap_or_else(|_| Err(Lost::Unreachable("timed out".into()))) {
-            Ok(Some(bytes)) => Fetched::Image(bytes, Vec::new()),
-            Ok(None) => Fetched::Missing,
-            Err(Lost::Node(why)) => Fetched::Node(why),
-            Err(Lost::Unreachable(why)) => {
-                crate::log(serde_json::json!({ "event": "jellyfin_picture_failed", "why": why }));
-                Fetched::Unreachable
+        let (why, became) = match read {
+            Ok(Ok(drawn)) => return drawn,
+            Ok(Err(Lost::Node(why))) => return Drawn::Node(why),
+            Ok(Err(Lost::Unreachable(why))) if is_there => {
+                let again = self.size_of(server.as_ref(), facts, drawing);
+                let is_still = tokio::time::timeout(STILL_LIMIT, again).await;
+                let became = match is_still {
+                    Ok(Ok(_)) if is_refused => Drawn::Failed,
+                    _ => Drawn::Broke,
+                };
+                (why, became)
             }
+            Ok(Err(Lost::Unreachable(why))) => (why, Drawn::Away),
+            // Its disk may be starting.
+            Err(_) => ("timed out".into(), Drawn::Away),
+        };
+        crate::log(serde_json::json!({
+            "event": "jellyfin_picture_failed", "picture": name, "why": why,
+            "is_left_for_long": matches!(became, Drawn::Broke),
+        }));
+        became
+    }
+
+    /// Jellyfin's width and height of a picture; it knows them without opening the file. None: it does not say.
+    async fn size_of(
+        &self,
+        server: Option<&Server>,
+        facts: &Facts,
+        drawing: &Drawing,
+    ) -> Result<Option<(u64, u64)>, Lost> {
+        let headers = Self::admitted(server)?;
+        let got = self
+            .open(server, facts, Method::GET, &drawing.sizes(), headers)
+            .await?;
+        let status = got.status;
+        if status.is_server_error()
+            || matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+        {
+            let status = status.as_u16();
+            return Err(Lost::Unreachable(format!("no sizes: status {status}")));
         }
+        if !status.is_success() {
+            return Ok(None);
+        }
+        let body = http_body_util::Limited::new(got.body, SIZES_MAX);
+        let bytes = body.collect().await;
+        let bytes = bytes.map_err(|_| Lost::Unreachable("the sizes broke off".into()))?;
+        let all = serde_json::from_slice(&bytes.to_bytes()).unwrap_or(Value::Null);
+        Ok(drawing.size_in(&all))
     }
 
     /// One of Jellyfin's playlists, with its addresses leading back here, and whether there is one.

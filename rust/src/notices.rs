@@ -155,7 +155,7 @@ impl NoticesHere {
             jobs,
             node,
             database,
-            zone: Zone::system().unwrap_or_else(|_| Zone::nearest()),
+            zone: Zone::here(),
             data: Room::new(),
             news: Notify::new(),
             state: Mutex::default(),

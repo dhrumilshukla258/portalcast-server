@@ -1470,3 +1470,13 @@ mentioned in the log at the start, and the setting's help no longer recommends a
 
 Tests: `by_day_only_what_is_new_is_made_and_the_rest_at_night`, `the_night_is_from_one_to_six`, `what_keeps_a_pass_from_beginning_is_said`,
 `pictures_on_another_disk_are_mentioned`; the help text is in `admin-settings.json`. Formatted only; not compiled or run when this was written.
+
+## A picture that brought Jellyfin down (2026-12-25)
+
+2026-12-25: A Jellyfin with 1 GB of memory was started anew again and again, twice at the moment of a `jellyfin_picture_failed` here; the likely
+cause is a logo (SVG) of 61,845 x 4,713, which is 1.2 GB when it is drawn. Not proven by a request of its own. Now the size is asked for first and a picture above 64 million
+pixels is none; one at which Jellyfin breaks off or is gone is left alone for a day, then longer, one it only refuses for a minute; one is asked for at a time; the request for a picture is not sent again when the connection breaks (it was, once,
+on a kept connection); the log names the picture. Also: the picture pass took UTC for the server's own time, so that its night was at another hour
+(`Zone::nearest` instead of the new `Zone::here`; the other nightly jobs were right).
+
+Tests: `no_picture_brings_jellyfin_down_twice`, `the_pause_grows_and_outlives_a_start`. The time zone has no test of its own.

@@ -107,6 +107,8 @@ struct Stub {
     pages: Mutex<Value>,
     session: Mutex<String>,
     asked: Mutex<Vec<(String, BTreeMap<String, String>)>>,
+    /// How often the sizes of an item's pictures were asked for, which Node never did.
+    sizes: Mutex<usize>,
 }
 
 impl Stub {
@@ -150,7 +152,11 @@ impl Stub {
                 page = part.clone();
             }
             let asked = (format!("{method} {target}"), headers);
-            self.asked.lock().unwrap().push(asked);
+            if target.ends_with("/Images") {
+                *self.sizes.lock().unwrap() += 1;
+            } else {
+                self.asked.lock().unwrap().push(asked);
+            }
             self.page(&mut tcp, &page, method == "HEAD").await?;
         }
     }
@@ -1172,10 +1178,8 @@ impl Asking {
         };
         let response = library.answer(&ctx).await.unwrap().response;
         let status = response.status().as_u16();
-        let is_kept = response.headers()[header::CACHE_CONTROL]
-            .to_str()
-            .unwrap()
-            .ends_with("immutable");
+        let cache = response.headers().get(header::CACHE_CONTROL);
+        let is_kept = cache.is_some_and(|cache| cache.to_str().unwrap().ends_with("immutable"));
         let body = response.into_body().collect().await.unwrap().to_bytes();
         (status, is_kept, body.to_vec())
     }
@@ -1298,7 +1302,7 @@ async fn a_jellyfin_that_hangs_leaves_the_folders_their_turns() {
     let asking = Arc::new(Asking::start("pictures-apart", "up").await);
     let page = |more: &str| {
         let path = format!("/Items/000000000000000000000000000000b0/Images/Primary{more}");
-        (path, json!({ "n": 900, "wait": 1500 }))
+        (path, json!({ "n": 900, "wait": 700 }))
     };
     let pages = ["", "?maxWidth=342&quality=90", "?maxWidth=780&quality=90"].map(page);
     *asking.stub.pages.lock().unwrap() = Value::Object(pages.into_iter().collect());
@@ -1501,6 +1505,82 @@ async fn a_slow_jellyfin_holds_up_no_page_and_is_asked_once() {
         assert_eq!(got, (200, true, pattern(0, 900)));
     }
     assert_eq!(asking.stub.asked.lock().unwrap().len(), 1);
+}
+
+/// A drawing too large for its memory brought a Jellyfin down, again and again.
+#[tokio::test]
+async fn no_picture_brings_jellyfin_down_twice() {
+    let asking = Asking::start("pictures-too-large", "up").await;
+    let item = "/Items/000000000000000000000000000000b0/Images";
+    let sizes = json!([
+        { "ImageType": "Backdrop", "ImageIndex": 1, "Width": 90_000, "Height": 90_000 },
+        { "ImageType": "Backdrop", "ImageIndex": 0, "Width": 12_000, "Height": 4791 },
+        { "ImageType": "Logo", "ImageIndex": null, "Width": 61_845, "Height": 4713 },
+        { "ImageType": "Primary", "Width": 2000, "Height": 3000 },
+    ]);
+    let (still, small) = (
+        "/Items/00000000000000000000000000000069/Images",
+        "?maxWidth=342&quality=90",
+    );
+    *asking.stub.pages.lock().unwrap() = json!({
+        item: { "text": sizes.to_string() },
+        format!("{item}/Logo"): { "n": 900 },
+        format!("{item}/Backdrop/0?maxWidth=780&quality=90"): { "n": 900 },
+        // It falls over while it draws.
+        format!("{item}/Primary{small}"): { "frame": "none" },
+        format!("{item}/Primary?maxWidth=780&quality=90"): { "n": 900 },
+        format!("{item}/Backdrop/0?maxWidth=1280&quality=90"): { "status": 500 },
+        // Away, for now.
+        still: { "frame": "none" },
+        format!("{still}/Primary{small}"): { "n": 700 },
+    });
+    let drawn = |of: &str| {
+        let asked = asking.stub.asked.lock().unwrap();
+        asked.iter().filter(|(path, _)| path.contains(of)).count()
+    };
+    let library = asking.library(15_000);
+    for _ in 0..2 {
+        let got = asking.ask(&library, "10.logo.9", "").await;
+        assert_eq!((got.0, got.1), (404, false));
+        // No other width of it either.
+        for width in ["&w=342", "&w=780"] {
+            let got = asking.ask(&library, "10.poster.9", width).await;
+            assert_eq!((got.0, got.1), (502, false));
+        }
+    }
+    assert_eq!((drawn("/Logo"), drawn("/Primary")), (0, 1));
+    let got = asking.ask(&library, "10.backdrop.9", "&w=780").await;
+    assert_eq!(got, (200, true, pattern(0, 900)));
+    // One that is only away is asked again.
+    let got = asking.ask(&library, "f105.still.0", "&w=342").await;
+    assert_eq!((got.0, drawn(still)), (502, 0));
+    asking.stub.pages.lock().unwrap()[still] = Value::Null;
+    let got = asking.ask(&library, "f105.still.0", "&w=342").await;
+    assert_eq!(got, (200, true, pattern(0, 700)));
+    // The pass goes by it, and so does the next start.
+    let facts = facts();
+    for library in [asking.library(15_000), library] {
+        let got = asking.ask(&library, "10.poster.9", "&w=780").await;
+        assert_eq!(got.0, 502);
+        let pass = library.make_ahead(&asking.config, &facts, &asking.secret, &AT_NIGHT);
+        pass.await.unwrap();
+        asking.at_rest(&library).await;
+        let got = asking.ask(&library, "10.poster.9", "&w=342").await;
+        assert_eq!(got.0, 502);
+        assert_eq!((drawn("/Logo"), drawn(&format!("{item}/Primary"))), (0, 1));
+    }
+    // A Jellyfin that gives no picture at all, and is there: tried again soon.
+    let state = asking.folder.0.join("cache/local/not-made.json");
+    let notes = std::fs::read_to_string(state).unwrap();
+    let notes: Value = serde_json::from_str(&notes).unwrap();
+    let until = |name: &str| notes[name]["until"].as_u64();
+    assert!(until("10.poster.9|all").unwrap() > now_ms() + 23 * 3_600_000);
+    assert_eq!(
+        (until("10.logo.9|all"), notes["10.logo.9|all"].is_object()),
+        (None, true)
+    );
+    assert!(until("10.backdrop.9|all").unwrap() < now_ms() + 120_000);
+    assert!(*asking.stub.sizes.lock().unwrap() > 0);
 }
 
 #[tokio::test]

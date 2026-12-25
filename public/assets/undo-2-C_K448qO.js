@@ -1,0 +1,1 @@
+import{c as o}from"./index-D-XmXeDs.js";const d=o("lucide-undo2 lucide-undo-2",[["path",{d:"M9 14 4 9l5-5"}],["path",{d:"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"}]]);export{d as U};

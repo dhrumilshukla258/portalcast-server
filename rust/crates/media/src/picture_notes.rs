@@ -5,7 +5,10 @@
 //! - **For a while**: ffmpeg failed, which may be the picture or the moment. The pause doubles, from a minute to
 //!   three weeks, and ends with the first success.
 //!
-//! Only the pass ahead goes by "for good": what a viewer asks for is always looked at.
+//! - **Jellyfin was gone after it** (`broke`): the pause begins with a day, and ends at 16 days.
+//!
+//! Only the pass ahead goes by "for good": what a viewer asks for is always looked at. A picture of Jellyfin's that is
+//! noted for all its widths is the exception (local_images.rs `drawn`).
 
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -15,6 +18,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 const FIRST_PAUSE_MS: u64 = 60_000;
 /// The pause is doubled so often at most.
 const DOUBLED_MOST: u64 = 15;
+/// Jellyfin may have been brought down by it.
+const BROKE_PAUSE_MS: u64 = 24 * 3600 * 1000;
+const BROKE_DOUBLED_MOST: u64 = 4;
 const NOTES_MAX: usize = 100_000;
 
 #[derive(Clone)]
@@ -43,11 +49,15 @@ struct State {
 }
 
 #[derive(Default)]
-pub(crate) struct Notes(Mutex<State>);
+pub(crate) struct Notes {
+    state: Mutex<State>,
+    /// One writes the file at a time.
+    writing: tokio::sync::Mutex<()>,
+}
 
 impl Notes {
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn put(&self, name: &str, note: Note) {
@@ -59,12 +69,22 @@ impl Notes {
         state.is_changed = true;
     }
 
-    /// ffmpeg failed on it.
+    /// ffmpeg failed on it, or Jellyfin, which is still there.
     pub fn failed(&self, name: &str, is: &str, now: u64) {
+        self.put_off(name, is, now, (FIRST_PAUSE_MS, DOUBLED_MOST));
+    }
+
+    /// Jellyfin was gone after it was asked for it.
+    pub fn broke(&self, name: &str, now: u64) {
+        self.put_off(name, "", now, (BROKE_PAUSE_MS, BROKE_DOUBLED_MOST));
+    }
+
+    /// `pause`: the first one, and how often it is doubled at most.
+    fn put_off(&self, name: &str, is: &str, now: u64, pause: (u64, u64)) {
         let before = self.state().notes.get(name).cloned();
         let before = before.filter(|note| note.until.is_some() && note.is_of(is));
         let tries = before.map_or(0, |note| note.tries);
-        let pause = FIRST_PAUSE_MS << tries.min(DOUBLED_MOST);
+        let pause = pause.0 << tries.min(pause.1);
         let note = Note {
             is: is.to_string(),
             tries: tries + 1,
@@ -89,7 +109,7 @@ impl Notes {
         state.is_changed |= state.notes.remove(name).is_some();
     }
 
-    /// Whether ffmpeg is to leave it alone for now.
+    /// Whether it is to be left alone for now.
     pub fn is_paused(&self, name: &str, now: u64) -> bool {
         let state = self.state();
         let until = state.notes.get(name).and_then(|note| note.until);
@@ -137,6 +157,7 @@ impl Notes {
 
     /// Writes them when they changed. One that fails is written the next time.
     pub async fn write(&self, file: &Path) {
+        let _writing = self.writing.lock().await;
         let text = {
             let mut state = self.state();
             if !std::mem::take(&mut state.is_changed) {
@@ -184,6 +205,12 @@ mod tests {
             notes.failed(SMALL, "a", now);
         }
         assert!(!notes.is_paused(SMALL, now + (FIRST_PAUSE_MS << DOUBLED_MOST)));
+        let day = 24 * 3600 * 1000;
+        notes.broke("3.logo.5|all", now);
+        assert!(notes.is_left("3.logo.5|all", "", now + day - 1));
+        assert!(!notes.is_left("3.logo.5|all", "", now + day));
+        notes.broke("3.logo.5|all", now + day);
+        assert!(notes.is_left("3.logo.5|all", "", now + 3 * day - 1));
         notes.gone("2.poster.5|342", "b");
         let folder = TempFolder::new("picture-notes");
         let file = folder.0.join("local/not-made.json");
