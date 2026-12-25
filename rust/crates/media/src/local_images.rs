@@ -762,6 +762,11 @@ impl Library {
                     why = "the disk with the copies is nearly full";
                     break;
                 }
+                // Jellyfin has just failed on its other width: it is not asked, and that says nothing of the next.
+                if notes.is_left(&whole_name(&all[job.of].address), "", now_ms()) {
+                    failed += 1;
+                    continue;
+                }
                 // Its other width is read from the system's memory.
                 if last.is_some_and(|of| of != job.of) {
                     tokio::time::sleep(self.pictures.pause).await;
