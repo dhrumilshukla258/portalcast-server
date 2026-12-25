@@ -1525,3 +1525,6 @@ without an answer the rest is for the next day. A profile switched in between en
 - Admin's choice of pictures listed logos in SVG that it then refused. It lists only what it takes. Test: `every_request_is_answered_and_stored_as_node_does`.
 
 Formatted only; not compiled or run when this was written.
+
+2026-12-25, later: built and tested on kiln; there `nothing_is_mailed_that_cannot_be_noted` failed on a machine whose own disk was nearly full, which the letter then also named. The test
+allows for that now, as the one beside it did.

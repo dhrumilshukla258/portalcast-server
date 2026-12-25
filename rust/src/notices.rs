@@ -637,8 +637,13 @@ mod tests {
         assert!(here.claim().is_none());
         conn.execute_batch("DROP TRIGGER full").unwrap();
         let letter = here.claim().expect("a letter");
-        let subject = letter.due.subject;
-        assert!(letter.is_noted && subject.ends_with("blocked"), "{subject}");
+        let due = &letter.due;
+        assert!(letter.is_noted && due.keys.contains(&"account".to_string()));
+        // This machine's own disk may be full too.
+        let is_reason = |key: &String| key == "account" || key.starts_with("disk ");
+        assert!(due.keys.iter().all(is_reason), "{due:?}");
+        let is_alone = due.keys.len() == 1;
+        assert!(!is_alone || due.subject.ends_with("blocked"), "{due:?}");
         let stored = note(&conn, KEY).unwrap();
         let account = &stored["matters"]["account"];
         assert!(account["sending"].is_u64(), "{stored}");
