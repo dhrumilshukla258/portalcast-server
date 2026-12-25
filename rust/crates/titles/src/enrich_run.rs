@@ -2676,7 +2676,7 @@ mod tests {
         assert_eq!(rested[..4], [350, 700, 1400, 2800]);
         assert_eq!(rested.last(), Some(&LONGEST_REST_MS));
         assert!(
-            (25_000..35_000).contains(&rested.iter().sum()),
+            (25_000..35_000).contains(&rested.iter().sum::<u64>()),
             "{rested:?}"
         );
         // Refused one by one: many of them do not take hours.
