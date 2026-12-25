@@ -174,6 +174,10 @@ const CASES: Case[] = [
   { name: "rename a category, another type", ask: "PUT /genres/episode/10", body: { display_name: "Mine" } },
   { name: "rename a category, by a viewer", ask: "PUT /genres/movie/10", body: { display_name: "Mine", hidden: false }, who: "viewer" },
   { name: "rename a category, no body", ask: "PUT /genres/movie/10" },
+  // The lists say 0 or 1 for `hidden` once there is a row; the web app sends that back.
+  { name: "rename a category, hidden as the list says it: 0", ask: "PUT /genres/movie/10", body: { display_name: "Mine", hidden: 0 }, world: w({ genre_overrides: [go("p1:movie_10", { display_name: "Old", sort_order: 4 })] }) },
+  { name: "rename a category, hidden as the list says it: 1", ask: "PUT /genres/movie/10", body: { display_name: "Mine", hidden: 1 }, world: w({ genre_overrides: [go("p1:movie_10", { hidden: 1 })] }) },
+  { name: "rename a category, hidden is 1 and it had no row", ask: "PUT /genres/movie/10", body: { display_name: "Mine", hidden: 1 } },
   { name: "rename a category, a name that is no text", ask: "PUT /genres/movie/10", body: { display_name: 5, hidden: false }, differs: { why: "Node stores the number", status: 400, error: "Invalid name", after: (b) => b } },
   { name: "rename a category, hidden in words", ask: "PUT /genres/movie/10", body: { display_name: "x", hidden: "yes" }, differs: { why: "Node fails on words that are no truth (500)", status: 400, error: "hidden must be true or false", after: (b) => b } },
   { name: "rename a category, a name of 201 letters", ask: "PUT /genres/movie/10", body: { display_name: "n".repeat(201), hidden: false }, differs: { why: "Node stores any length", status: 400, error: "Names are 200 letters at most", after: (b) => b } },
@@ -231,7 +235,10 @@ const CASES: Case[] = [
   { name: "change a title, a name that is no text", ask: "PUT /items/movie/100", body: { display_name: 5 }, differs: { why: "Node stores the number", status: 400, error: "Invalid name", after: (b) => b } },
   { name: "change a title, a name of 201 letters", ask: "PUT /items/movie/100", body: { display_name: "n".repeat(201) }, differs: { why: "Node stores any length", status: 400, error: "Names are 200 letters at most", after: (b) => b } },
   { name: "change a title, a category of 101 letters", ask: "PUT /items/movie/100", body: { target_category_id: "c".repeat(101) }, differs: { why: "Node stores any length", status: 400, error: "Ids are 100 letters at most", after: (b) => b } },
-  { name: "change a title, a category that is a number", ask: "PUT /items/movie/100", body: { target_category_id: 11 }, differs: { why: "Node stores the number as text", status: 400, error: "Invalid category", after: (b) => b } },
+  { name: "change a title, a category that is a number", ask: "PUT /items/movie/100", body: { target_category_id: 11 } },
+  { name: "change a title, as a list with numbers says it", ask: "PUT /items/movie/100", body: { display_name: "Named", hidden: 0, target_category_id: null, original_category_id: 10 }, world: w({ content_overrides: [co("movie_100", { sort_order: 3 })] }) },
+  { name: "change a title, hidden as the list says it: 1", ask: "PUT /items/movie/100", body: { display_name: "Named", hidden: 1, target_category_id: "11", original_category_id: "10" }, world: w({ content_overrides: [co("movie_100", { hidden: 1, target_category_id: "11", original_category_id: "10" })] }) },
+  { name: "change a title, a category that is a truth", ask: "PUT /items/movie/100", body: { target_category_id: true }, differs: { why: "Node stores the truth as a number", status: 400, error: "Invalid category", after: (b) => b } },
   { name: "change a title, hidden in words", ask: "PUT /items/movie/100", body: { hidden: "yes" }, differs: { why: "Node stores the word as a truth", status: 400, error: "hidden must be true or false", after: (b) => b } },
 
   // ---- a new order of titles ----

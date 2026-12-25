@@ -1489,3 +1489,10 @@ Tests: `no_picture_brings_jellyfin_down_twice`, `the_pause_grows_and_outlives_a_
 off in the middle (`at: broke_off`; `let_go`: the app took nothing for too long), not only for one that never began (`at: start`). Header names go to the provider's server in the case players use, as for playback. The
 segment addresses made from one playlist are 32 MB at most. Unchanged on purpose: a download that takes nothing for 15 minutes lets the provider's connection go; one made from
 a playlist then has to begin anew, a plain file goes on. Tests: more cases in the two download test files; the log lines have none.
+
+## Admin takes back what its lists say (2026-12-25)
+
+2026-12-25: Read again before `content` leaves Node. A list says `hidden: 0` or `1` once a row exists, and the web app sends that back with a new name; `admin_content.rs` took
+only true and false, so that renaming or moving anything already hidden, renamed or ordered would have got a 400. It takes 0 and 1 now, and a category's id that is a number, as Node
+does. One order may have 40,000 rows instead of 20,000: the app sends a whole category, and a body of the size read here cannot hold more. Six cases more in `admin-content.json`,
+from Node; the recordings had only true and false until now, which is why no test saw it.

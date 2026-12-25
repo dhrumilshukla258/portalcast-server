@@ -28,8 +28,8 @@ use std::collections::HashMap;
 pub const NAME_MAX: usize = 200;
 /// Ids (a category's, a title's): 100 UTF-16 units at most.
 pub const ID_MAX: usize = 100;
-/// Rows of one new order.
-pub const ORDER_MAX: usize = 20_000;
+/// Rows of one new order: more than a body of the size that is read here can hold. The app sends a whole category.
+pub const ORDER_MAX: usize = 40_000;
 /// `Number.isSafeInteger`.
 const SAFE: i64 = (1 << 53) - 1;
 /// Keys asked of one query (SQLite's limit on bound values was 999).
