@@ -1379,8 +1379,13 @@ async fn refreshed<S: ListSource, P: Pace>(
 /// each time, up to `AWAY_LONGEST_MS`.
 const AWAY_FIRST_MS: u64 = 60_000;
 const AWAY_LONGEST_MS: u64 = 30 * 60_000;
-/// So often in a row (about an hour): the rest is for the next day.
-const AWAY_TIMES: u32 = 6;
+/// So often in a row at most (about an hour), and so long in one run.
+const AWAY_RESTS: u32 = 6;
+const AWAY_ALTOGETHER_MS: u64 = 2 * 60 * 60_000;
+/// How often one series is asked for: one that never answers must not keep the others from their turn.
+const SERIES_TRIES: u32 = 3;
+/// So many series in a row without an answer: the rest is for the next day.
+const AWAY_SERIES: u32 = 20;
 
 /// warmSeriesInfoCache: the seasons and episodes of every listed series that has none stored. Gives how many
 /// were read. Unlike Node, which goes on to the next series at once and so passes over all of them while the provider
@@ -1397,7 +1402,9 @@ pub async fn warm_info<S: ListSource, P: Pace>(x: &Ctx<'_, S, P>) -> usize {
         Vec::new()
     });
     let mut done = HashSet::new();
-    let (mut count, mut away) = (0, 0);
+    let mut count = 0;
+    // In a row: pauses made, series passed over. And how long this run has paused.
+    let (mut rests, mut passed, mut rested) = (0, 0, 0);
     for genre in own_genres(all, slot) {
         let ids = without_info(x, &genre.id).await.unwrap_or_else(|missed| {
             log_missed("series_info", Some(&genre.id), &missed);
@@ -1408,6 +1415,7 @@ pub async fn warm_info<S: ListSource, P: Pace>(x: &Ctx<'_, S, P>) -> usize {
                 continue;
             }
             // The ones before it can take hours: somebody may have opened this one.
+            let mut tries = 0;
             while !has_info(x, id).await {
                 x.pace.wait(SERIES_GAP_MS).await;
                 // Its id is another series in another profile.
@@ -1415,23 +1423,32 @@ pub async fn warm_info<S: ListSource, P: Pace>(x: &Ctx<'_, S, P>) -> usize {
                     return count;
                 }
                 let Err(missed) = series_info(x, id).await else {
-                    (count, away) = (count + 1, 0);
+                    count += 1;
+                    (rests, passed) = (0, 0);
                     break;
                 };
                 log_missed("series_info", Some(&genre.id), &missed);
                 match missed {
                     Missed::Switched => return count,
-                    Missed::Down | Missed::Paused if away == AWAY_TIMES => return count,
-                    Missed::Down | Missed::Paused => {
-                        let pause = AWAY_FIRST_MS << away;
-                        away += 1;
-                        x.pace.wait(pause.min(AWAY_LONGEST_MS)).await;
-                    }
+                    Missed::Down | Missed::Paused | Missed::Failed(Some(429)) => {}
                     _ => {
-                        away = 0;
+                        (rests, passed) = (0, 0);
                         break;
                     }
                 }
+                tries += 1;
+                let may_rest = rests < AWAY_RESTS && rested < AWAY_ALTOGETHER_MS;
+                if tries == SERIES_TRIES || !may_rest {
+                    passed += 1;
+                    if passed == AWAY_SERIES {
+                        return count;
+                    }
+                    break;
+                }
+                let pause = (AWAY_FIRST_MS << rests).min(AWAY_LONGEST_MS);
+                rests += 1;
+                rested += pause;
+                x.pace.wait(pause).await;
             }
         }
     }

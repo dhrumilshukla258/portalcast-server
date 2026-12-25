@@ -1025,6 +1025,22 @@ async fn a_pause_passes_over_no_series() {
     assert!(when[1] - when[0] >= 60_000 && when[2] - when[1] >= 120_000);
 }
 
+/// A series that never answers costs the others nothing, today or on any other day.
+#[tokio::test]
+async fn one_series_without_an_answer_does_not_stop_the_rest() {
+    let world = World::new();
+    world.genre(Kind::Shows, "10");
+    world.list(Kind::Shows, "10", [6, 7]);
+    let shelves = a_series();
+    world.answer(move |_, op, args| match args["movieId"] == 6 {
+        true => Say::Down,
+        false => page_of(&shelves, op, args),
+    });
+    assert_eq!(warm_info(&world.ctx()).await, 1);
+    assert_eq!(world.text("series_info_6"), None);
+    assert!(world.text("series_info_7").unwrap().contains("E711"));
+}
+
 /// One that stays away is asked a few times, not once for each series there is.
 #[tokio::test]
 async fn a_provider_that_stays_away_ends_the_run() {
@@ -1035,7 +1051,7 @@ async fn a_provider_that_stays_away_ends_the_run() {
     let began = world.now.load(Ordering::SeqCst);
     assert_eq!(warm_info(&world.ctx()).await, 0);
     let asked = locked(&world.asked).len();
-    assert!(asked <= 7, "{asked}");
+    assert!(asked <= 30, "{asked}");
     assert!(world.now.load(Ordering::SeqCst) - began < 2 * HOUR);
 }
 

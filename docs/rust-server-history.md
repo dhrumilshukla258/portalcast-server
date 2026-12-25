@@ -1501,5 +1501,6 @@ from Node; the recordings had only true and false until now, which is why no tes
 
 2026-12-25: Read again before the lists leave Node (not switched on yet). The daily read of seasons and episodes went on to the next series at once when the provider was away or
 wanted a pause, as Node does: in a pause of one minute about a hundred were passed over until the next day. Now the same series is asked for again after a minute, then two, up to
-half an hour; after six times in a row the rest is for the next day. A profile switched in between ends the run. Otherwise than Node, on purpose. Tests: `a_pause_passes_over_no_series`,
-`a_provider_that_stays_away_ends_the_run`.
+half an hour, three times at most, so that one which never answers does not keep the others from their turn; two hours of pauses in one run at most; after twenty series in a row
+without an answer the rest is for the next day. A profile switched in between ends the run. Otherwise than Node, on purpose. Tests: `a_pause_passes_over_no_series`,
+`one_series_without_an_answer_does_not_stop_the_rest`, `a_provider_that_stays_away_ends_the_run`.
