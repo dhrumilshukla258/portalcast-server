@@ -755,7 +755,7 @@ export const discoverRoutes: ServerRoute[] = [
           const measured = r.type === "movie" ? getVideoInfo(profileId ?? 0, "movie", r.id) : undefined;
           const variantLabel = localLabels.has(r.id)
             ? localLabels.get(r.id) || "Local"
-            : iptvVersionLabel(r.name, names[r.type === "series" ? "series" : "movie"].get(String(r.portalCategoryId)), measured?.label);
+            : iptvVersionLabel(r.name, names[r.type === "series" ? "series" : "movie"].get(String(r.portalCategoryId)), measured?.label, r.originalLanguage);
 
           return {
             ...toMediaItem(r, genresById, countriesById, getPublicOrigin(request)),

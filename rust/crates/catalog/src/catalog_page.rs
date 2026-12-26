@@ -755,6 +755,40 @@ pub fn with_video_info(conn: &Connection, items: &mut [JsObject], ctx: &PageCtx)
     Some(())
 }
 
+/// versionLabel.ts itemId.
+fn label_id(item: &JsObject) -> Option<String> {
+    let id = [item.get("stream_id"), item.get("series_id"), item.get("id")]
+        .into_iter()
+        .fold(None, coalesce);
+    js_string_of(Some(id.unwrap_or("\"\"")))
+}
+
+/// The stored original language of each of these items' titles, by content_meta id.
+fn original_languages(
+    conn: &Connection,
+    items: &[JsObject],
+    kind: Kind,
+) -> Option<HashMap<String, String>> {
+    let ids: Vec<String> = items
+        .iter()
+        .map(|item| Some(format!("{}{}", kind.prefix(), label_id(item)?)))
+        .collect::<Option<_>>()?;
+    let mut out = HashMap::new();
+    if ids.is_empty() {
+        return Some(out);
+    }
+    let sql = format!(
+        "SELECT id, originalLanguage FROM content_meta WHERE id IN ({}) AND originalLanguage IS NOT NULL",
+        in_list(ids.len())
+    );
+    let mut statement = conn.prepare(&sql).ok()?;
+    let mut rows = statement.query(rusqlite::params_from_iter(&ids)).ok()?;
+    while let Some(row) = rows.next().ok()? {
+        out.insert(row.get(0).ok()?, row.get(1).ok()?);
+    }
+    Some(out)
+}
+
 /// versionLabel.ts withVersionLabels for one item. None for a provider's item already measured
 /// (a list never holds one).
 fn version_label(
@@ -762,12 +796,10 @@ fn version_label(
     item: &JsObject,
     kind: Kind,
     categories: &HashMap<String, String>,
+    originals: &HashMap<String, String>,
     rules: &Rules,
 ) -> Option<String> {
-    let id = [item.get("stream_id"), item.get("series_id"), item.get("id")]
-        .into_iter()
-        .fold(None, coalesce);
-    let id = js_string_of(Some(id.unwrap_or("\"\"")))?;
+    let id = label_id(item)?;
     let flag = item.get("is_local");
     if (flag.is_some() && js_string_of(flag)? == "1") || local_titles::is_title_id(&id) {
         let label = local_titles::version_label(conn, &format!("{}{id}", kind.prefix()))?;
@@ -779,7 +811,13 @@ fn version_label(
     let name = coalesce(coalesce(None, item.get("name")), item.get("title"));
     let name = js_string_of(Some(name.filter(|n| *n != "null").unwrap_or("\"\"")))?;
     let category = categories.get(&js_string_of(item.get("category_id"))?);
-    rules.version_label(&name, category.map(String::as_str), None)
+    let original = originals.get(&format!("{}{id}", kind.prefix()));
+    rules.version_label(
+        &name,
+        category.map(String::as_str),
+        None,
+        original.map(String::as_str),
+    )
 }
 
 /// `item.id ?? item.stream_id ?? item.series_id` when it is truthy, as text.
@@ -877,8 +915,9 @@ pub fn page_data(
         route_changes(item, kind, ctx.series_flag)?;
     }
     if let Some(categories) = ctx.categories {
+        let originals = original_languages(conn, &items, kind)?;
         for item in &mut items {
-            let label = version_label(conn, item, kind, categories, ctx.rules)?;
+            let label = version_label(conn, item, kind, categories, &originals, ctx.rules)?;
             item.set("version_label", Some(json_str(&label)));
         }
     }

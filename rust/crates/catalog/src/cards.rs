@@ -37,7 +37,7 @@ pub struct CardCtx<'a> {
 
 // ── rows ───────────────────────────────────────────────────────────────────────
 
-const COLUMNS: &str = "id, type, name, trimmedName, year, poster, backdrop, backdropHd, portalCategoryId, `cast`, director, overview, tagline, ageRating, runtime, studios, collection, writers, premiered, logo, tmdbId, rating, ratingCount, imdbId, imdbRating, imdbVotes, rtRating, metascore";
+const COLUMNS: &str = "id, type, name, trimmedName, year, poster, backdrop, backdropHd, portalCategoryId, `cast`, director, overview, tagline, ageRating, runtime, studios, collection, writers, premiered, logo, tmdbId, rating, ratingCount, imdbId, imdbRating, imdbVotes, rtRating, metascore, originalLanguage";
 const ID: usize = 0;
 const TYPE: usize = 1;
 const NAME: usize = 2;
@@ -66,6 +66,7 @@ const IMDB_RATING: usize = 24;
 const IMDB_VOTES: usize = 25;
 const RT_RATING: usize = 26;
 const METASCORE: usize = 27;
+const ORIGINAL_LANGUAGE: usize = 28;
 
 struct Row(Vec<Cell>);
 
@@ -93,7 +94,7 @@ fn read_rows(conn: &Connection, tail: &str, params: &[String]) -> Option<Vec<Row
     let mut rows = statement.query(rusqlite::params_from_iter(params)).ok()?;
     let mut out = Vec::new();
     while let Some(row) = rows.next().ok()? {
-        let cells: Vec<Cell> = (0..28)
+        let cells: Vec<Cell> = (0..=ORIGINAL_LANGUAGE)
             .map(|i| row.get_ref(i).ok().and_then(Cell::of))
             .collect::<Option<_>>()?;
         if !matches!(cells[ID], Cell::Text(_)) {
@@ -575,8 +576,12 @@ pub fn variants(
                 &movie_names
             };
             let category = names.get(&category_key(row)?).cloned().flatten();
-            ctx.rules
-                .version_label(row.text(NAME)?, category.as_deref(), measured.as_deref())?
+            ctx.rules.version_label(
+                row.text(NAME)?,
+                category.as_deref(),
+                measured.as_deref(),
+                row.text(ORIGINAL_LANGUAGE),
+            )?
         };
         o.remove("video");
         o.set("variantLabel", Some(json_str(&label)));

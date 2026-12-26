@@ -61,7 +61,9 @@ All under `/api/v2/discover/`, gated by the Bearer-JWT check (Rust's route gate,
 | `GET` | `/api/v2/home` | The personal rows, prepared per viewer: [[skill-home-rows]] |
 | `GET` | `/browse` | Paginated listing (40), filterable by any combination of `genre`/`country`/`language`/`theme`/`network`/`type` |
 | `GET` | `/recommendations` | Per-user "Because You Watched" — genre-overlap ranking from the user's own `UserProgress`, no cross-user data |
-| `GET` | `/variants?id=` | All rows sharing the anchor row's `groupKey`, labeled by audio/subtitle language + quality tags |
+| `GET` | `/variants?id=` | All rows sharing the anchor row's `groupKey`, labeled by audio/subtitle language + quality tags (below) |
+
+A version's label (`content/versionLabel.ts`, Rust `title_clean.rs` `version_label`; search results carry the same as `version_label`) says what tells the copies apart, never the title's name. Audio: the category's language, else the title's tag (`audioLanguageOf`); with neither, what an audio tag says ("Dual Audio"), "Dubbed" for a dubbed copy, else the title's original language, else "Original Audio".
 
 Cards (browse, rows, recommendations), title details (versions, cast and crew) and the versions picker take their data from `content/catalog/cards.ts` (`titleRows`, `titleWithGroup`, `titlePeople`, `variantRows`): the catalog snapshot when the `catalogSnapshot` setting is on (a title written since the snapshot was built, per the change log read on each call, comes from the database), else the database ([[skill-catalog-snapshot]]).
 

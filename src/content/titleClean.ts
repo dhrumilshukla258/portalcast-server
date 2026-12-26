@@ -338,6 +338,11 @@ export function languageCodeToName(code: string): string {
   return ISO_LANGUAGE_NAMES[code.toLowerCase()] || code.toUpperCase();
 }
 
+/** The display name of an ISO 639-1 code we know, else null ("xx", TMDB's "no language", too). */
+export function knownLanguageName(code: string | null | undefined): string | null {
+  return code ? ISO_LANGUAGE_NAMES[code.toLowerCase()] ?? null : null;
+}
+
 /**
  * The language a provider category is in, as an ISO 639-1 code ("GUJARATI | MOVIES" -> "gu"),
  * or null when its name has no language, several ("TAMIL & TELUGU"), or one that is only the

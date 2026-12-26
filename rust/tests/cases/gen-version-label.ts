@@ -2,7 +2,7 @@
 // for a name, a category name and a measured label, with the default word lists and with one
 // portal's changes (content/titleWords.ts). Names: hand-written ones for the label's cases, then
 // names put together at random (fixed seed) from the lists' words, separators and tags. Each case
-// is [name, category, measured, label] (null: not given). rust/crates/base/src/title_clean.rs must give the same.
+// is [name, category, measured, label, original language] (null: not given). rust/crates/base/src/title_clean.rs must give the same.
 // Run: npx tsx rust/tests/cases/gen-version-label.ts
 import fs from "fs";
 import path from "path";
@@ -76,8 +76,12 @@ const MEASURED: (string | undefined)[] = [undefined, undefined, "", "1080p", "4K
 const pool: { name: string; category: string | undefined; measured: string | undefined }[] = [];
 for (const name of NOTED) pool.push({ name, category: pick(CATEGORIES), measured: pick(MEASURED) });
 // Every hand-written name also with no category and nothing measured, and with each of the other signals.
-for (const name of NOTED) pool.push({ name, category: undefined, measured: undefined }, { name, category: "Hindi | Dubbed", measured: "1080p" });
+for (const name of NOTED) pool.push({ name, category: undefined, measured: undefined }, { name, category: "KIDS | MOVIES", measured: undefined }, { name, category: "SOUTH | DUBBED", measured: "1080p" }, { name, category: "Kids Dubbed", measured: undefined }, { name, category: "Hindi | Dubbed", measured: "1080p" });
 while (pool.length < 1500) pool.push({ name: randomName(), category: pick(CATEGORIES), measured: pick(MEASURED) });
+
+// A title's original language: chosen by place, so that the names above stay what they were.
+const ORIGINALS = ["en", null, "hi", "xx", "", "EN", "tr", "zz", "ko"];
+const originalOf = (i: number) => ORIGINALS[i % ORIGINALS.length];
 
 const EDITS: { label: string; edits: TitleWordEdits | null; count: number }[] = [
   { label: "defaults", edits: null, count: 1500 },
@@ -103,8 +107,8 @@ EDITS.push({ label: "other scripts", edits: { languages: { add: FOREIGN.map((spe
 
 const sets = EDITS.map(({ label, edits, count }) => {
   setTitleWordEdits(edits);
-  const cases = (label === "other scripts" ? foreignPool : pool.slice(0, count)).map(({ name, category, measured }) => [
-    name, category ?? null, measured ?? null, iptvVersionLabel(name, category, measured),
+  const cases = (label === "other scripts" ? foreignPool : pool.slice(0, count)).map(({ name, category, measured }, i) => [
+    name, category ?? null, measured ?? null, iptvVersionLabel(name, category, measured, originalOf(i)), originalOf(i),
   ]);
   return { label, edits, cases };
 });

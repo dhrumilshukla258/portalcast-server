@@ -1529,3 +1529,8 @@ Formatted only; not compiled or run when this was written.
 2026-12-25, later: built and tested on kiln; there `nothing_is_mailed_that_cannot_be_noted` failed once: its letter named a second matter. Which one the log did not say. The test
 read the disks and the memory figures of the machine it ran on, and there the system had ended a process for want of memory earlier (its counter stood at 6), which is a matter. The tests
 of notices.rs have a machine of their own now, and say exactly which matters a letter has.
+
+2026-12-26: a version could be labelled with the title's own name in the picker and in search: neither its category ("KIDS | MOVIES") nor its title named a language, and there was no
+quality tag. It now gets the title's original language ("Dubbed" for a dubbed copy, "Original Audio" when nothing is known), and a "SOUTH | DUBBED" copy says Hindi, as the grouping of
+seasons already had it. Node and Rust together; version-label.json, cards.json and catalog-route.json recorded again. On a copy of a real catalog (131,902 titles) no label is a title's
+name any more. Test: `test/version-label.test.ts`. Not compiled or run in Rust when this was written.

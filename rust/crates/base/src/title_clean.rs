@@ -592,10 +592,48 @@ fn iso_code_of_name(name: &str) -> Option<&'static str> {
         .map(|(c, _)| *c)
 }
 
+/// titleClean.ts knownLanguageName.
+fn known_language_name(code: Option<&str>) -> Option<&'static str> {
+    let code = code?.to_lowercase();
+    ISO_LANGUAGES
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, n)| *n)
+}
+
+static AUDIO_TAG_RE: LazyLock<Regex> =
+    LazyLock::new(|| compile(r"^(?:dub|dual|multi|triaudio)", true));
+static DUBBED_RE: LazyLock<Regex> = LazyLock::new(|| compile(r"\bdubb?(?:ed)?\b", true));
 static SOUTH_RE: LazyLock<Regex> = LazyLock::new(|| compile(r"\bsouth\b", true));
 static DUB_RE: LazyLock<Regex> = LazyLock::new(|| compile(r"\bdub", true));
 static SUB_WORD_RE: LazyLock<Regex> =
     LazyLock::new(|| compile(r"\bsub(?:s|bed|titles?|titled)?\b", false));
+
+/// versionLabel.ts unnamedAudio: the audio of a copy whose category and title name no language.
+fn unnamed_audio(
+    name: &str,
+    category: Option<&str>,
+    name_tags: &[String],
+    measured: bool,
+    original: Option<&str>,
+) -> Option<String> {
+    let audio_tags: Vec<&str> = name_tags
+        .iter()
+        .map(String::as_str)
+        .filter(|t| AUDIO_TAG_RE.is_match(t))
+        .collect();
+    if !audio_tags.is_empty() {
+        return measured.then(|| audio_tags.join(" "));
+    }
+    if DUB_RE.is_match(category.unwrap_or("")) || DUBBED_RE.is_match(name) {
+        return Some("Dubbed".into());
+    }
+    Some(
+        known_language_name(original)
+            .unwrap_or("Original Audio")
+            .into(),
+    )
+}
 
 /// titleClean.ts categoryLanguageRes: per language with a code (first-seen order), a whole-word
 /// pattern over its own name and its default spellings of 4+ letters without a space.
@@ -933,33 +971,31 @@ impl Rules {
         name: &str,
         category: Option<&str>,
         measured: Option<&str>,
+        original: Option<&str>,
     ) -> Option<String> {
         let odd = ['\u{17f}', '\u{212a}'];
         if name.contains(odd) || category.is_some_and(|c| c.contains(odd)) {
             return None;
         }
-        let category = category.filter(|c| !c.is_empty());
         let measured = measured.filter(|m| !m.is_empty());
-        let category_audio = category
-            .and_then(|c| self.language_token_re.captures(c))
-            .and_then(|c| self.alias_of(c.get(1)?.as_str()));
-        let (title_audio, subtitles) = self.language_info(name);
-        let audio = category_audio.or(title_audio);
+        let subtitles = self.language_info(name).1;
+        let audio = self.audio_language_of(name, category);
+        let audio = Some(audio.as_str()).filter(|a| !a.is_empty());
+        let name_tags = self.quality_tags(name);
         let language = match (audio, subtitles) {
             (Some(a), Some(s)) if a != s => Some(format!("{a} (+ {s} Subtitles)")),
             (Some(a), _) => Some(a.to_string()),
             (None, Some(s)) => Some(format!("Original Audio ({s} Subtitles)")),
-            (None, None) => None,
+            (None, None) => unnamed_audio(name, category, &name_tags, measured.is_some(), original),
         };
         let tags = match measured {
             Some(m) => vec![m.to_string()],
-            None => self.quality_tags(name),
+            None => name_tags,
         };
         let joined = tags.join(" ");
         Some(match language {
             Some(l) if tags.is_empty() => l,
             Some(l) => format!("{l} {joined}"),
-            None if tags.is_empty() => name.to_string(),
             None => joined,
         })
     }
@@ -1226,7 +1262,8 @@ mod tests {
             let rules = Rules::new(edits.as_ref());
             for case in set["cases"].as_array().expect("cases") {
                 let name = case[0].as_str().expect("name");
-                let got = rules.version_label(name, case[1].as_str(), case[2].as_str());
+                let got =
+                    rules.version_label(name, case[1].as_str(), case[2].as_str(), case[4].as_str());
                 if let Some(label) = got {
                     assert_eq!(
                         label,

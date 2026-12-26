@@ -22,7 +22,7 @@ const HOST = { host: "tv.example.invalid:3000" };
 const OTHER = { ...HOST, "x-forwarded-proto": "https", "x-forwarded-host": "play.example.invalid" };
 
 type Meta = Record<string, string | number | null>;
-const COLS = ["id", "type", "name", "trimmedName", "year", "poster", "backdrop", "backdropHd", "portalCategoryId", "cast", "director", "overview", "tagline", "ageRating", "runtime", "studios", "collection", "writers", "premiered", "logo", "tmdbId", "rating", "ratingCount", "imdbId", "imdbRating", "imdbVotes", "rtRating", "metascore", "groupKey", "isRepresentative"];
+const COLS = ["id", "type", "name", "trimmedName", "year", "poster", "backdrop", "backdropHd", "portalCategoryId", "cast", "director", "overview", "tagline", "ageRating", "runtime", "studios", "collection", "writers", "premiered", "logo", "tmdbId", "rating", "ratingCount", "imdbId", "imdbRating", "imdbVotes", "rtRating", "metascore", "groupKey", "isRepresentative", "originalLanguage"];
 
 // ---- the titles the cards are made from ------------------------------------------------------
 const CARDS: Meta[] = [
@@ -88,7 +88,7 @@ const VARIANTS: Meta[] = [
   v("movie_103", "Heist - Hindi CAM", { groupKey: "movie:v1", isRepresentative: 0, portalCategoryId: "10" }),
   v("movie_104", "heist - lower", { groupKey: "movie:v1", isRepresentative: null, portalCategoryId: "10" }),
   v("movie_105", "Heist Ünïcode", { groupKey: "movie:v1", isRepresentative: 0, portalCategoryId: "10" }),
-  v("movie_106", "Heist Same", { groupKey: "movie:v1", isRepresentative: 0, portalCategoryId: "13" }),
+  v("movie_106", "Heist Same", { groupKey: "movie:v1", isRepresentative: 0, portalCategoryId: "13", originalLanguage: "en" }),
   v("movie_107", "Heist Same", { groupKey: "movie:v1", isRepresentative: 0, portalCategoryId: "13" }),
   v("movie_108", "Heist Sub", { groupKey: "movie:v1", isRepresentative: 0, portalCategoryId: null }),
   v("series_200", "Lost: Season 1", { type: "series", groupKey: "series:s1", isRepresentative: 1, portalCategoryId: "20" }),
