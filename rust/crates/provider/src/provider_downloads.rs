@@ -34,6 +34,9 @@ const REDIRECTS: usize = 21;
 /// A playlist that leads to another one, and that to another.
 pub const PLAYLISTS: usize = 5;
 pub const PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
+/// All addresses of a playlist's segments together: each short line may get a long folder and query put to it. A
+/// film of four hours in pieces of two seconds has about 2 MB.
+const SEGMENTS_BYTES: usize = 32 * 1024 * 1024;
 /// Until the portal answers, and between two pieces of a file.
 const SILENT: Duration = Duration::from_secs(120);
 /// How long a provider may take to show that it is there (portalHealth.ts).
@@ -419,6 +422,7 @@ pub enum Lines {
     Segments(Vec<String>),
     /// A choice of qualities: the first of them.
     Another(String),
+    /// None, or more than `SEGMENTS_BYTES`.
     Nothing,
 }
 
@@ -447,7 +451,16 @@ pub fn lines_of(text: &str, url: &str) -> Lines {
     if lines.is_empty() {
         return Lines::Nothing;
     }
-    Lines::Segments(lines.into_iter().map(address).collect())
+    let (mut segments, mut bytes) = (Vec::new(), 0);
+    for line in lines {
+        let segment = address(line);
+        bytes += segment.len() + size_of::<String>();
+        if bytes > SEGMENTS_BYTES {
+            return Lines::Nothing;
+        }
+        segments.push(segment);
+    }
+    Lines::Segments(segments)
 }
 
 /// shared.ts resolveStalkerUrl: the address in a portal's answer. `root`: `http://host:port`, `base`: the

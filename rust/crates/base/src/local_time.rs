@@ -845,6 +845,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `here` reads this program's own `TZ`, so it is asked in a program of its own: this test, started again.
+    #[test]
+    fn here_is_the_zone_the_server_was_given() {
+        const AGAIN: &str = "PORTALCAST_TEST_ZONE_HERE";
+        if std::env::var_os(AGAIN).is_some() {
+            assert_eq!(Zone::here().offset(at(2026, 7, 1, 12, 0) / 1000), -14_400);
+            return;
+        }
+        let dir = crate::db::test_folder().join(format!("pc-zone-here-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Test")).unwrap();
+        std::fs::write(dir.join("Test/Here"), tzif("EST5EDT,M3.2.0,M11.1.0")).unwrap();
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg(format!("{module}::here_is_the_zone_the_server_was_given"))
+            .args(["--exact", "--test-threads=1"])
+            .env(AGAIN, "1")
+            .env("TZ", "Test/Here")
+            .env("ZONEINFO", &dir)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+    }
+
     #[test]
     fn without_node_there_is_always_a_zone() {
         let wrong = || Zone::from_environment(Some("IST-5:30"), &[], Path::new("none"));

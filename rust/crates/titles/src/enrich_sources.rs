@@ -10,6 +10,8 @@
 //! - TVmaze that gave no answer says nothing about a series: it is asked again next time, and after
 //!   `NO_ANSWER_LIMIT` in a row no more in this pass. Node keeps "not found" for good, or the show without
 //!   its cast.
+//! - OMDb that is not there is asked for the next titles too, with longer and longer pauses. Node ends its part at
+//!   the first one.
 //! - A ratings file without a single line is no file. A rating that is the same is not written again.
 
 use crate::enrich_run::{NO_ANSWER_LIMIT, NOT_FOUND, Run, Trouble, set_config};
@@ -55,6 +57,10 @@ pub type Take<'a> = &'a mut (dyn FnMut(&[u8]) -> Result<(), String> + Send);
 pub trait Web: Pace {
     /// `path` with its query, below TMDB's /3.
     fn tmdb(&self, path: &str) -> impl Future<Output = Said> + Send;
+    /// Without a key TMDB is never asked, and waiting for it is of no use.
+    fn has_tmdb_key(&self) -> bool {
+        true
+    }
     fn omdb_keys(&self) -> usize;
     /// The title `imdb_id`, with the key at place `key` (from 0).
     fn omdb(&self, key: usize, imdb_id: &str) -> impl Future<Output = Got> + Send;
@@ -138,6 +144,10 @@ impl Web for Online {
         self.tmdb.ask(self.tmdb_key.as_ref(), path).await
     }
 
+    fn has_tmdb_key(&self) -> bool {
+        self.tmdb_key.is_some()
+    }
+
     fn omdb_keys(&self) -> usize {
         self.omdb_keys.len()
     }
@@ -208,6 +218,8 @@ pub struct Filled {
 pub const OMDB: &str = "omdb";
 const OMDB_AGAIN_MS: u64 = 90 * 24 * 60 * 60 * 1000;
 const OMDB_PAUSE_MS: u64 = 200;
+/// Titles in a row OMDb gave no answer for at all, after which it is asked no more in this pass.
+const OMDB_MISSES: u32 = 5;
 /// Answers in a row that say nothing of their title, after which OMDb is asked for `OMDB_KNOWN`.
 const OMDB_UNCLEAR: u32 = 10;
 /// A title OMDb has: without a clear answer for that one either, it is out of order.
@@ -287,7 +299,7 @@ pub(crate) async fn omdb<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
         .query_map(params![before, most], |r| r.get(0))?
         .collect()
     })?;
-    let (mut key, mut used, mut unclear) = (0, 0, 0);
+    let (mut key, mut used, mut unclear, mut misses) = (0, 0, 0, 0);
     'titles: for imdb_id in titles {
         let answer = loop {
             if key >= keys {
@@ -299,16 +311,24 @@ pub(crate) async fn omdb<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
                 continue;
             }
             used += 1;
-            let line = match x.web.omdb(key, &imdb_id).await {
-                Got::NoAnswer => {
+            let got = x.web.omdb(key, &imdb_id).await;
+            if got == Got::NoAnswer {
+                misses += 1;
+                if misses == OMDB_MISSES {
                     done.stopped = true;
                     break 'titles;
                 }
+                // About a minute in all: a short failure does not cost the day's titles.
+                x.web.rest(OMDB_PAUSE_MS << (2 * misses)).await;
+                continue 'titles;
+            }
+            misses = 0;
+            let line = match got {
                 Got::Json(answer) if key_trouble(&answer).is_some() => {
                     key_line(key, key_trouble(&answer), 200)
                 }
                 Got::Json(answer) if is_answer(&answer) => break Some(answer),
-                Got::Json(_) | Got::Unreadable => break None,
+                Got::Json(_) | Got::Unreadable | Got::NoAnswer => break None,
                 Got::Refused(status) => key_line(key, None, status),
             };
             crate::log(line);

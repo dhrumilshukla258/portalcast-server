@@ -174,12 +174,24 @@ fn text_in(v: Option<&Value>, what: &str) -> Result<Option<String>, Refused> {
     }
 }
 
-/// `x ?? false`, for a truth.
+/// A category's id as text. Some providers' lists have it as a number, and the app sends back what a list says.
+fn id_in(v: Option<&Value>) -> Result<Option<String>, Refused> {
+    match v.filter(|v| v.is_number()).and_then(whole) {
+        Some(number) => Ok(Some(number.to_string())),
+        None => text_in(v, BAD_CATEGORY),
+    }
+}
+
+/// `x ?? false`, for a truth. The lists say 0 or 1 once there is a row, and the app sends back what a list says.
 fn flag_in(v: Option<&Value>) -> Result<bool, Refused> {
     match v {
         None | Some(Value::Null) => Ok(false),
         Some(Value::Bool(b)) => Ok(*b),
-        Some(_) => Err(Refused::bad(BAD_HIDDEN)),
+        Some(v) => match whole(v) {
+            Some(0) => Ok(false),
+            Some(1) => Ok(true),
+            _ => Err(Refused::bad(BAD_HIDDEN)),
+        },
     }
 }
 
@@ -247,8 +259,8 @@ impl ItemChange {
         Ok(ItemChange {
             display_name: text_in(map.get("display_name"), BAD_NAME)?,
             hidden: flag_in(map.get("hidden"))?,
-            target_category_id: text_in(map.get("target_category_id"), BAD_CATEGORY)?,
-            original_category_id: text_in(map.get("original_category_id"), BAD_CATEGORY)?,
+            target_category_id: id_in(map.get("target_category_id"))?,
+            original_category_id: id_in(map.get("original_category_id"))?,
         })
     }
 }
@@ -1130,7 +1142,7 @@ pub fn order(
 ) -> Result<(), Refused> {
     let tx = begin(c, who)?;
     if order.len() > ORDER_MAX {
-        return Err(Refused::bad("At most 20000 rows in one order"));
+        return Err(Refused::bad("At most 40000 rows in one order"));
     }
     if order.iter().any(|(id, _)| units(id) > ID_MAX) {
         return Err(Refused::bad(BAD_ORDER));
@@ -1557,7 +1569,7 @@ mod tests {
     }
 
     /// The cases recorded, and those Node answers that this leaves to it.
-    const CASES: usize = 159;
+    const CASES: usize = 165;
     const LEFT: usize = 2;
 
     fn no_overrides() -> Value {

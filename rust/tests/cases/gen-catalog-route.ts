@@ -83,7 +83,7 @@ async function main() {
     return run(`INSERT INTO content_meta (${cols.map((c) => `\`${c}\``).join(", ")}, createdAt, updatedAt) VALUES (${cols.map(() => "?").join(", ")}, ?, ?)`, [...Object.values(m), AT, AT]);
   };
   await meta({ id: "movie_1", type: "movie", tmdbId: 100, poster: "https://image.tmdb.org/t/p/w500/abcd1234.jpg", overview: "Overview one", groupKey: "movie:g1", isRepresentative: 1, imdbRating: 7.25, imdbVotes: 150 });
-  await meta({ id: "movie_31", type: "movie", tmdbId: 131, poster: "http://portal.invalid/p31.jpg", groupKey: "movie:g31", isRepresentative: 1, rating: 6.5, ratingCount: 40 });
+  await meta({ id: "movie_31", type: "movie", tmdbId: 131, poster: "http://portal.invalid/p31.jpg", groupKey: "movie:g31", isRepresentative: 1, originalLanguage: "en", rating: 6.5, ratingCount: 40 });
   await meta({ id: "series_101", type: "series", tmdbId: 300, poster: "https://image.tmdb.org/t/p/w500/series01.jpg", overview: "Series overview", groupKey: "series:s1", isRepresentative: 1, rating: 7, ratingCount: 30 });
   await run("INSERT INTO media_info (profileId, itemType, itemId, width, height, fps, codec, createdAt, updatedAt) VALUES (1, 'movie', '2', 1920, 1080, 25, 'h264', ?, ?)", [AT, AT]);
 

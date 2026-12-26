@@ -1480,3 +1480,57 @@ on a kept connection); the log names the picture. Also: the picture pass took UT
 (`Zone::nearest` instead of the new `Zone::here`; the other nightly jobs were right).
 
 Tests: `no_picture_brings_jellyfin_down_twice`, `the_pause_grows_and_outlives_a_start`. The time zone has no test of its own.
+
+2026-12-25, later: the time zone has its test, `here_is_the_zone_the_server_was_given`: it starts itself again with a `TZ` of its own and asks `Zone::here`.
+
+## Downloads say why they fail (2026-12-25)
+
+2026-12-25: Read again before `downloads` leaves Node. `download_failed` now also comes for a file the provider refuses (`at: provider`, with its status) and one that breaks
+off in the middle (`at: broke_off`; `let_go`: the app took nothing for too long), not only for one that never began (`at: start`). Header names go to the provider's server in the case players use, as for playback. The
+segment addresses made from one playlist are 32 MB at most. Unchanged on purpose: a download that takes nothing for 15 minutes lets the provider's connection go; one made from
+a playlist then has to begin anew, a plain file goes on. Tests: more cases in the two download test files; the log lines have none.
+
+## Admin takes back what its lists say (2026-12-25)
+
+2026-12-25: Read again before `content` leaves Node. A list says `hidden: 0` or `1` once a row exists, and the web app sends that back with a new name; `admin_content.rs` took
+only true and false, so that renaming or moving anything already hidden, renamed or ordered would have got a 400. It takes 0 and 1 now, and a category's id that is a number, as Node
+does. One order may have 40,000 rows instead of 20,000: the app sends a whole category, and a body of the size read here cannot hold more. Six cases more in `admin-content.json`,
+from Node; the recordings had only true and false until now, which is why no test saw it.
+
+## A pause costs no series (2026-12-25)
+
+2026-12-25: Read again before the lists leave Node (not switched on yet). The daily read of seasons and episodes went on to the next series at once when the provider was away or
+wanted a pause, as Node does: in a pause of one minute about a hundred were passed over until the next day. Now the same series is asked for again after a minute, then two, up to
+half an hour, three times at most, so that one which never answers does not keep the others from their turn; two hours of pauses in one run at most; after twenty series in a row
+without an answer the rest is for the next day. A profile switched in between ends the run. Otherwise than Node, on purpose. Tests: `a_pause_passes_over_no_series`,
+`one_series_without_an_answer_does_not_stop_the_rest`, `a_provider_that_stays_away_ends_the_run`.
+
+## A short pause of a service costs no titles (2026-12-25)
+
+2026-12-25: Read again before the titles leave Node (not switched on yet). Six things, all otherwise than Node on purpose:
+- The scan of My Library made way only for streams this program sends itself (it leaves a second between two files while something plays). Those Node sends count now too, by their
+  links and by what is open on them. Test: `a_stream_is_in_use_whoever_sends_it`.
+- The two jobs of the IMDb index passed over a title without an answer, or one that could not be stored, as soon as a later one was answered; it then waited for the next index. Their
+  cursor now stays before the first such title for one more run, not longer, since some never get an answer. The number of runs is one more field of the stored cursor, which Node does
+  not read. Tests: `the_cursor_waits_before_a_title_that_could_not_be_dealt_with`, `a_correction_ends_when_tmdb_is_away_and_goes_on_from_there`; one recorded step of
+  `enrich-fixups.json` differs, and its test says how.
+- Ten titles without an answer were asked for within moments and ended the pass over the new titles until the next day. The pauses between them now grow, half a minute in all,
+  and what a stopped pass left is asked for again an hour later, three times at most, without the other sources. Without a TMDB key there are no pauses. Tests:
+  `the_pauses_without_an_answer_grow_until_it_is_known_that_tmdb_is_there`, `what_a_pass_left_open_is_asked_for_again_without_the_other_sources`,
+  `what_a_stopped_pass_left_is_asked_for_again_a_few_times`. The recordings keep Node's times: a pause that Node does not make has a name of its own (`Pace::rest`).
+- One question OMDb did not answer ended its part for the day. Now five in a row do, about a minute apart in all; a refused key or a used-up number of questions still counts at once.
+  Test: `only_an_answer_about_the_title_counts_for_omdb`.
+- Three series that never answer, watched last, ended every look for new episodes before the others. Series that could not be read now come last in the next run, the longest ago first;
+  this is kept in memory only. Test: `series_that_never_answer_do_not_keep_the_others_from_being_read`.
+- Admin's choice of pictures listed logos in SVG that it then refused. It lists only what it takes. Test: `every_request_is_answered_and_stored_as_node_does`.
+
+Formatted only; not compiled or run when this was written.
+
+2026-12-25, later: built and tested on kiln; there `nothing_is_mailed_that_cannot_be_noted` failed once: its letter named a second matter. Which one the log did not say. The test
+read the disks and the memory figures of the machine it ran on, and there the system had ended a process for want of memory earlier (its counter stood at 6), which is a matter. The tests
+of notices.rs have a machine of their own now, and say exactly which matters a letter has.
+
+2026-12-26: a version could be labelled with the title's own name in the picker and in search: neither its category ("KIDS | MOVIES") nor its title named a language, and there was no
+quality tag. It now gets the title's original language ("Dubbed" for a dubbed copy, "Original Audio" when nothing is known), and a "SOUTH | DUBBED" copy says Hindi, as the grouping of
+seasons already had it. Node and Rust together; version-label.json, cards.json and catalog-route.json recorded again. On a copy of a real catalog (131,902 titles) no label is a title's
+name any more. Test: `test/version-label.test.ts`. Not compiled or run in Rust when this was written.

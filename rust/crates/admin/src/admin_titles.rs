@@ -280,6 +280,10 @@ impl<W: Web + 'static> Web for StillAdmin<'_, W> {
         answer
     }
 
+    fn has_tmdb_key(&self) -> bool {
+        self.x.web.has_tmdb_key()
+    }
+
     fn omdb_keys(&self) -> usize {
         self.x.web.omdb_keys()
     }
@@ -409,14 +413,15 @@ fn pictured(c: &Connection, id: &str) -> Result<Pictured, Refused> {
     found.optional()?.ok_or_else(unknown)
 }
 
-/// tmdb.ts fetchImageChoices, of one kind: English ones and those without words first, then by votes.
+/// tmdb.ts fetchImageChoices, of one kind: English ones and those without words first, then by votes. Only what
+/// `choose` takes; Node also lists the logos that are SVG, and refuses them when one is chosen.
 fn choices<W: Web + 'static>(list: &Json, size: &str, x: &Ctx<W>) -> String {
     let mut all: Vec<(&str, &Json)> = list
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|image| Some((image["file_path"].as_str()?, image)))
-        .filter(|(path, _)| !path.is_empty())
+        .filter(|(path, _)| is_tmdb_file(path))
         .collect();
     let is_plain = |image: &Json| match &image["iso_639_1"] {
         Json::Null => true,
@@ -1387,6 +1392,14 @@ mod tests {
                 }
             }
             return Some(node);
+        }
+        if step["ask"][0] == "GET" && url.ends_with("/images") && step["status"] == 200 {
+            // Node lists logos it does not take when they are chosen (`choices`).
+            let is_svg = |logo: &Json| logo["path"].as_str().is_some_and(|p| p.ends_with(".svg"));
+            let logos = node["choices"]["logos"].as_array_mut()?;
+            let all = logos.len();
+            logos.retain(|logo| !is_svg(logo));
+            return (logos.len() < all).then_some(node);
         }
         let list = if url.contains("/merge-search?") {
             "results"

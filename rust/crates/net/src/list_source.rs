@@ -37,6 +37,10 @@ pub trait Pace: Send + Sync {
     /// Milliseconds since 1970.
     fn now_ms(&self) -> u64;
     fn wait(&self, ms: u64) -> impl Future<Output = ()> + Send;
+    /// A pause that Node does not make. The tests that replay Node's steps leave it out of their clock.
+    fn rest(&self, ms: u64) -> impl Future<Output = ()> + Send {
+        self.wait(ms)
+    }
 }
 
 /// The clock on the wall, and real waits.

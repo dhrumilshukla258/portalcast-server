@@ -17,8 +17,9 @@
 //!   one, and says "unchanged" when some are not.
 //! - A pinned title without a match is left alone (Node searches it by name), also one of My Library whose
 //!   id is in `local_items`.
-//! - The jobs of the IMDb index end when TMDB is away, and their cursor stands at the last title that got an
-//!   answer. Node's passes those without one, which then wait for the next index.
+//! - The jobs of the IMDb index end when TMDB is away, and their cursor stays before the first title that got no
+//!   answer or could not be stored, for `HELD_RUNS` run at most. Node's passes such titles, which then wait for the
+//!   next index. The runs are counted beside what Node reads of the cursor (`held`).
 //! - After titles were matched, which copy is shown is chosen at once.
 
 use crate::enrich_run::{
@@ -388,6 +389,11 @@ impl Pass {
         heard
     }
 
+    /// Whether a title got no answer, or could not be stored.
+    fn has_open(&self) -> bool {
+        self.unanswered + self.failed > 0
+    }
+
     /// A title that was not dealt with. The pass goes on.
     pub fn note(&mut self, id: &str, trouble: &Trouble) {
         match trouble {
@@ -673,6 +679,9 @@ const VERIFY_CURSOR: &str = "imdb_verify_cursor";
 /// The titles a run looks at.
 pub const UNMATCHED_A_RUN: usize = 400;
 pub const VERIFY_A_RUN: usize = 2000;
+/// So many runs in a row the cursor may be held by titles without an answer. Some never get one, and the index is new
+/// every week: more would keep the later titles from their turn.
+const HELD_RUNS: u64 = 1;
 /// After every id: this index has nothing left to say.
 const AT_THE_END: &str = "\u{ffff}";
 
@@ -711,6 +720,8 @@ struct Cursor {
     built_at: u64,
     stored: Option<String>,
     after: String,
+    /// The runs in a row that ended before a title without an answer.
+    held: u64,
 }
 
 impl Cursor {
@@ -731,13 +742,18 @@ impl Cursor {
             key,
             built_at,
             after: after.unwrap_or_default().to_string(),
+            held: saved["held"].as_u64().filter(|_| is_of_this).unwrap_or(0),
             stored,
         })
     }
 
-    async fn write<W: Web>(&self, x: &Run<'_, W>, after: &str) -> Result<(), Trouble> {
+    async fn write<W: Web>(&self, x: &Run<'_, W>, after: &str, held: u64) -> Result<(), Trouble> {
+        let held = match held {
+            0 => String::new(),
+            runs => format!(",\"held\":{runs}"),
+        };
         let text = format!(
-            "{{\"builtAt\":{},\"after\":{}}}",
+            "{{\"builtAt\":{},\"after\":{}{held}}}",
             self.built_at,
             quoted(after)
         );
@@ -782,7 +798,7 @@ enum Outcome {
 struct Turn<'a> {
     titles: &'a [Row],
     limit: usize,
-    /// The last title before those that wait for an answer.
+    /// The last title before the first one that got no answer or could not be stored.
     reached: String,
     done: Summary,
 }
@@ -818,8 +834,7 @@ impl Turn<'_> {
                 self.done.matched += 1;
             }
         }
-        // One without an answer, and what follows it, is looked at again: until TMDB answers for another.
-        if !pass.is_open {
+        if !pass.has_open() {
             self.reached = id.to_string();
         }
         self.done.is_stopped = pass.asks.is_stopped();
@@ -837,16 +852,17 @@ impl Turn<'_> {
         if !self.done.is_stopped && pass.is_open && !answers(x).await {
             self.done.is_stopped = true;
         }
-        let after = if self.done.is_stopped {
-            self.reached.as_str()
+        let (after, held) = if self.done.is_stopped {
+            (self.reached.as_str(), cursor.held)
+        } else if pass.has_open() && cursor.held < HELD_RUNS {
+            (self.reached.as_str(), cursor.held + 1)
         } else if self.titles.len() < self.limit {
-            AT_THE_END
+            (AT_THE_END, 0)
         } else {
-            self.titles
-                .last()
-                .map_or(self.reached.as_str(), |r| r.id.as_str())
+            let last = self.titles.last();
+            (last.map_or(self.reached.as_str(), |r| r.id.as_str()), 0)
         };
-        cursor.write(x, after).await?;
+        cursor.write(x, after, held).await?;
         if self.done.matched > 0 {
             show_the_best(x).await?;
         }
@@ -1246,13 +1262,21 @@ mod tests {
                 vec![nothing.clone(), nothing],
                 0,
                 100,
-                (many, true, "movie_02"),
+                (many, true, "movie_02\""),
             ),
-            (vec![], 0, 100, (many - 2, true, "movie_02")),
+            (vec![], 0, 100, (many - 2, true, "movie_02\"")),
             // Fewer than ten, and TMDB is away.
-            (vec![], 0, 3, (3, true, "movie_02")),
-            // Refused one by one: these do not hold up the others.
-            (vec![alive], 1, 3, (3, false, "movie_05")),
+            (vec![], 0, 3, (3, true, "movie_02\"")),
+            // Refused one by one: they are asked for once more, but do not hold up the others for good.
+            (
+                vec![alive.clone()],
+                1,
+                3,
+                (3, false, "movie_02\",\"held\":1"),
+            ),
+            // Away does not count.
+            (vec![], 0, 3, (3, true, "movie_02\",\"held\":1")),
+            (vec![alive], 1, 3, (3, false, "movie_05\"")),
         ];
         for (answers, then, limit, (looked, is_stopped, after)) in runs {
             let web = Stand::new(NOW, &answers, Some(away_or_refused[then].clone()));
@@ -1263,14 +1287,58 @@ mod tests {
             let done = imdb_verify(&x, limit).await.unwrap();
             assert_eq!((done.looked, done.is_stopped), (looked, is_stopped));
             assert_eq!(done.matched, 0);
-            assert_eq!(
-                cursor(),
-                format!("{{\"builtAt\":77,\"after\":\"{after}\"}}")
-            );
+            assert_eq!(cursor(), format!("{{\"builtAt\":77,\"after\":\"{after}}}"));
         }
         let after = dump(&db);
         assert_eq!(after["content_meta"], before["content_meta"]);
         assert_eq!(after["xtream_cache"], before["xtream_cache"]);
+    }
+
+    /// An answer for a later title does not take the cursor past the one that got none.
+    #[tokio::test]
+    async fn the_cursor_waits_before_a_title_that_could_not_be_dealt_with() {
+        let titles: Vec<Row> = ["movie_1", "movie_2", "movie_3"]
+            .map(|id| Row {
+                id: id.into(),
+                kind: Kind::Movie,
+                name: "Glass Orchard".into(),
+                year: "2019".into(),
+                tmdb_id: None,
+                category: None,
+            })
+            .into();
+        let rules = Rules::new(None);
+        let db = database(&json!({}));
+        let web = Stand::new(NOW, &[], Some(json!({ "json": {} })));
+        let x = run(&web, &db, &rules);
+        for is_unstored in [false, true] {
+            let mut pass = Pass::new("test");
+            let mut turn = Turn::new(&titles, 3, String::new());
+            for (n, row) in titles.iter().enumerate() {
+                let got = match (n, is_unstored) {
+                    (1, true) => Err(Trouble::Database(rusqlite::Error::InvalidQuery)),
+                    (1, false) => {
+                        pass.heard(&x, Ok(Match::NoAnswer)).await.unwrap();
+                        Ok(Outcome::Same)
+                    }
+                    _ => {
+                        pass.heard(&x, Ok(Match::None)).await.unwrap();
+                        Ok(Outcome::Same)
+                    }
+                };
+                assert!(turn.take(&mut pass, &row.id, got));
+            }
+            let cursor = Cursor {
+                key: VERIFY_CURSOR,
+                built_at: 77,
+                stored: None,
+                after: String::new(),
+                held: 0,
+            };
+            turn.end(&x, &cursor, &pass).await.unwrap();
+            let want = "{\"builtAt\":77,\"after\":\"movie_1\",\"held\":1}";
+            assert_eq!(held_cursor(&db), want, "{is_unstored}");
+        }
     }
 
     fn held_cursor(db: &Mutex<Connection>) -> String {

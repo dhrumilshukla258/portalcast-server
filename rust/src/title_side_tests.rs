@@ -242,6 +242,36 @@ async fn one_pass_at_a_time_and_the_matching_after_it() {
 }
 
 #[tokio::test]
+async fn what_a_stopped_pass_left_is_asked_for_again_a_few_times() {
+    let world = World::new(false).await;
+    let turn = world.titles.turn.lock().await;
+    let soon = Duration::from_millis(5);
+    world.titles.once_more(soon);
+    let begins = async {
+        while !locked(&world.titles.wanted).open {
+            tokio::time::sleep(soon).await;
+        }
+    };
+    let limit = Duration::from_secs(20);
+    tokio::time::timeout(limit, begins).await.unwrap();
+    for _ in 0..5 {
+        world.titles.once_more(limit);
+    }
+    assert_eq!(locked(&world.titles.wanted).again, AGAIN_TIMES);
+    // A whole pass asks for the open ones too, and the count begins anew.
+    world.titles.want_pass(false);
+    drop(turn);
+    let waits = async {
+        while locked(&world.titles.wanted).is_on {
+            tokio::time::sleep(soon).await;
+        }
+    };
+    tokio::time::timeout(limit, waits).await.unwrap();
+    let wanted = locked(&world.titles.wanted);
+    assert_eq!((wanted.open, wanted.again), (false, 0));
+}
+
+#[tokio::test]
 async fn the_providers_dates_are_read_in_their_turn() {
     let world = World::new(false).await;
     let c = world.conn();
