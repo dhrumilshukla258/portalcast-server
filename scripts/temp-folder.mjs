@@ -55,12 +55,13 @@ function memory() {
 
 /** Makes this run's folder and points this process, and all it starts, at it. It goes when the process ends. */
 export function tempFolder({ inMemory = false } = {}) {
-  const base = fs.realpathSync((inMemory && memory()) || os.tmpdir());
+  const shared = inMemory ? memory() : undefined;
+  const base = fs.realpathSync(shared ?? os.tmpdir());
   sweep(base);
   const folder = fs.mkdtempSync(path.join(base, `pc-run-${HOST}-${process.pid}-`));
   for (const name of ["TMPDIR", "TMP", "TEMP"]) process.env[name] = folder;
-  // tsx would write everything it compiles to a cache that goes with the folder.
-  process.env.TSX_DISABLE_CACHE = "1";
+  // tsx keeps what it compiles for the next process: worth it in memory, not a disk write that goes with the folder.
+  if (!shared) process.env.TSX_DISABLE_CACHE = "1";
   process.on("exit", () => {
     // A run that leaves something behind fails, so that it is noticed.
     if (!remove(folder)) process.exitCode = process.exitCode || 1;
