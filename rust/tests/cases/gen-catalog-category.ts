@@ -9,7 +9,7 @@
 // A list written after the snapshot was built is read from the cache as Node does (changed lists,
 // a list the snapshot lacks, items moved in from them); `rustNone` is where Node answers but Rust
 // leaves it to Node.
-// Run: npx tsx rust/tests/cases/gen-catalog-category.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-catalog-category.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

@@ -14,7 +14,7 @@
 //   overview               the real route handler over a temp database; `outside` is what only other
 //                          parts know, taken from its answer; `today.provider.askedBy` is "node" there,
 //                          "rust" in Rust (the test sets it)
-// Invented data only. Run: npx tsx rust/tests/cases/gen-admin-figures.ts
+// Invented data only. Run: node scripts/in-temp.mjs rust/tests/cases/gen-admin-figures.ts
 import "./provider-stand-in";
 import crypto from "crypto";
 import { createRequire } from "module";

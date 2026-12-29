@@ -6,7 +6,7 @@
 // `left`: Node answers, Rust gives no answer (it leaves the request to Node).
 //
 // Nothing leaves this process: the network is shut before anything of src/ is loaded. Invented titles only.
-// Run: npx tsx rust/tests/cases/gen-admin-content.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-admin-content.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
 import fs from "fs";
 import os from "os";

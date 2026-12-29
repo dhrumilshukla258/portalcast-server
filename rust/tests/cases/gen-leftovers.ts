@@ -15,7 +15,7 @@
 // `left`: Rust leaves the request to Node, for this reason (Node's answer is recorded all the same). `rust`: where
 // Rust answers differently on purpose, and why. Nothing leaves this machine: the network is shut before anything of
 // src/ is loaded, but for the stub; invented titles only; secrets made anew by each run.
-// Run: npx tsx rust/tests/cases/gen-leftovers.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-leftovers.ts
 import crypto from "node:crypto";
 import dns from "node:dns";
 import fs from "node:fs";

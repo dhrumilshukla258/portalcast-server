@@ -3,7 +3,7 @@
 // `rust`: where Rust does better on purpose, by hand.
 //
 // Every name here is invented; nothing is downloaded.
-// Run: npx tsx rust/tests/cases/gen-provider-xmltv.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-provider-xmltv.ts
 import fs from "fs";
 import path from "path";
 import { XmltvReader } from "@/providers/m3u/xmltv";

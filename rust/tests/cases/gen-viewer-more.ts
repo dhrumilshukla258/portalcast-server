@@ -7,7 +7,7 @@
 //     (genres, languages, exclude, basedOnTitle) or the exact early-return body is recorded.
 //  2. My List writes: the real addToList / removeFromList (content/myList.ts), with the table
 //     after each.
-// Run: npx tsx rust/tests/cases/gen-viewer-more.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-viewer-more.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

@@ -2,7 +2,7 @@
 // src/auth/jwt.ts verifyBearer gives it, which rust/crates/base/src/secret.rs must give too. No token is stored (they
 // would read as leaked secrets): the Rust test builds each one from its recipe, and signing is
 // checked against the SHA-256 of the token createJWT made.
-// Run: npx tsx rust/tests/cases/gen-jwt.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-jwt.ts
 import fs from "fs";
 import crypto from "crypto";
 

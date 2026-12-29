@@ -7,7 +7,7 @@
 // before it}, the last may say `then`: "end" | "reset" | "hold"); recorded: `asked` (the request lines
 // and headers), and `got`: {status, data} or {code, status, down}, `retried`: whether the same request
 // came again. The real port stands as 8080.
-// Run: npx tsx rust/tests/cases/gen-provider-wire.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-provider-wire.ts
 import crypto from "crypto";
 import dns from "dns";
 import fs from "fs";

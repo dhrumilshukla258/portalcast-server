@@ -5,7 +5,7 @@
 //   - `links`: each route that is opened with a stream link (`t`, or /player/{link}.ts), by one that is none, that nobody
 //     made, or that is given twice. `events`: what goes into the security log.
 // `rust`: where Rust answers differently on purpose, and why.
-// Run: npx tsx rust/tests/cases/gen-refusals.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-refusals.ts
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";

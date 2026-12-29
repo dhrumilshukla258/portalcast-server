@@ -4,7 +4,7 @@
 // the code's own notes mention, then names put together at random (fixed seed) from the lists'
 // words, channel names, separators and years; and changes and names in other scripts, with the
 // letters Node takes for one another in any case. rust/crates/base/src/title_clean.rs must give the same.
-// Run: npx tsx rust/tests/cases/gen-title-clean.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-title-clean.ts
 import fs from "fs";
 import path from "path";
 import { setTitleWordEdits, stripReleaseNoise, defaultTitleWords, type TitleWordEdits } from "../../../src/content/titleClean";

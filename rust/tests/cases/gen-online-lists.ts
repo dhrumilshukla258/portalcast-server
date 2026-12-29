@@ -11,7 +11,7 @@
 //     stamp, and how V8 reads a date.
 // Nothing leaves this process: an axios adapter answers everything, and no real site is named but
 // by address.
-// Run: npx tsx rust/tests/cases/gen-online-lists.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-online-lists.ts
 import crypto from "crypto";
 import fs from "fs";
 import os from "os";

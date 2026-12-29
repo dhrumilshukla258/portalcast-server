@@ -4,7 +4,7 @@
 //           audience), checked against a throwaway RSA key made here.
 //   routes: the answer, users and refresh_tokens rows and events for a verified sign-in.
 // rust/crates/accounts/src/google.rs and auth.rs google() must do the same.
-// Run: npx tsx rust/tests/cases/gen-auth-google.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-auth-google.ts
 //
 // No token is stored whole: each is its header and payload text and its signature in hex; the
 // Rust test puts them together. The key is made per run and only its public half is written.

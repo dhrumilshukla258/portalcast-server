@@ -3,7 +3,7 @@
 // exact file Node builds from each (src/content/catalog/builder.ts and format.ts). rust/crates/titles/src/catalog_build.rs
 // must write the same bytes. A large file is kept as its SHA-1 only.
 //   fails: true          Node's build fails too, or (node: true) it is one Rust leaves to Node.
-// Run: npx tsx rust/tests/cases/gen-catalog-build.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-catalog-build.ts
 import crypto from "crypto";
 import fs from "fs";
 import os from "os";

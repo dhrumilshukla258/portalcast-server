@@ -6,7 +6,7 @@
 // My List, Watched and watch progress. The first state holds every table Rust reads, a later one only those that
 // changed. xtream_cache's `key` is written as `name` (the secrets scan takes a "key" for one).
 // `node: true` marks what Rust leaves to Node.
-// Run: npx tsx rust/tests/cases/gen-local-titles.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-local-titles.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

@@ -12,7 +12,7 @@
 // upstreamGuard.ts allowedAddresses for several providers (`hosts`), both for rust/crates/net/src/upstream.rs
 // and private_address.rs. `left: true` marks a request Rust leaves to Node. A right signature is
 // recorded as `SIGNED` (the secret is new in every run).
-// Run: npx tsx rust/tests/cases/gen-images.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-images.ts
 import crypto from "crypto";
 import dns from "dns";
 import { createRequire } from "module";

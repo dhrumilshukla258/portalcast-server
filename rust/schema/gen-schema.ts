@@ -2,7 +2,7 @@
 // rust/crates/base/src/schema.rs creates and upgrades to. initDB runs twice on an empty database: on the
 // first start some of its index steps run before their tables exist, so the second start is
 // the state every install reaches.
-// Run: SQLITE_DB_PATH=$(mktemp -d) npx tsx --import ./test/setup.ts rust/schema/gen-schema.ts
+// Run: node scripts/in-temp.mjs rust/schema/gen-schema.ts
 import fs from "fs";
 import { QueryTypes } from "sequelize";
 import { initDB, sequelize } from "../../src/db";

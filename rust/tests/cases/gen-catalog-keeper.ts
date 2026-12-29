@@ -8,7 +8,7 @@
 //   timeline             polls every 5 s over an hour; every build with its time, reason and outcome
 //   starts               what is made of the files found at the start; `profileAt`: when the active profile changed
 // Each part runs in a process of its own: the keeper's state is one per process.
-// Run: npx tsx rust/tests/cases/gen-catalog-keeper.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-catalog-keeper.ts
 import { spawnSync } from "child_process";
 import crypto from "crypto";
 import fs from "fs";

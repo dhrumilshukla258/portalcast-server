@@ -11,7 +11,7 @@
 // rust/crates/titles/src/match_rules.rs, tmdb_meta.rs and imdb_match.rs must give the same.
 // With MATCH_RULES_TABLES=<file> it also writes the two tables the Rust code holds (the region
 // names and the character folding of imdbKey), to be pasted between their markers.
-// Run: npx tsx rust/tests/cases/gen-match-rules.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-match-rules.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

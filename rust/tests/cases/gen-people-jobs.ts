@@ -6,7 +6,7 @@
 // rust/crates/titles/src/people_jobs.rs takes the same steps: it may ask nothing else, and must leave the same rows.
 // Nothing leaves this process: the network is closed before anything of src/ is loaded, TMDB is a table in
 // this file, and time passes only in the pauses of src/content.
-// Run: npx tsx rust/tests/cases/gen-people-jobs.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-people-jobs.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
 import axios from "axios"; // the instance src/ uses
 import fs from "fs";

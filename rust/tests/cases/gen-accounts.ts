@@ -3,7 +3,7 @@
 // (providerConfig.ts) do in each situation: the answer, the users, refresh_tokens and settings
 // rows afterwards, the security events and the mails. rust/crates/accounts/src/accounts_write.rs must do the same;
 // the mails' words are rust/crates/accounts/src/mail.rs's.
-// Run: npx tsx rust/tests/cases/gen-accounts.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-accounts.ts
 //
 // No mail is sent: the transport is replaced by one that only keeps what it is given. Tokens and
 // hashes are written normalised (no token is stored).

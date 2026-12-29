@@ -4,7 +4,7 @@
 // provider, then requests with their answers. A link's token is written `T<n>`, the n-th of its state:
 // the same number is the same token again; `tokens` says what each stands for. `left`: Rust gives
 // the request to Node (what Node does then is recorded too). rust/crates/tv/src/channel_list.rs must give the
-// same. Run: npx tsx rust/tests/cases/gen-channel-list.ts
+// same. Run: node scripts/in-temp.mjs rust/tests/cases/gen-channel-list.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

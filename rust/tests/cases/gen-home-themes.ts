@@ -7,7 +7,7 @@
 //   - viewerCountries (the real function) for 30 inputs
 //   - chartsFor (the real function) after fake fetches filled its lists, asked with every fetch throwing
 //   - the language names (Intl.DisplayNames) Rust may use: home_names.rs
-// Run: npx tsx rust/tests/cases/gen-home-themes.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-home-themes.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

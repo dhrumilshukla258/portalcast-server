@@ -9,7 +9,7 @@
 // opened ({ opened }).
 //
 // Nothing leaves this process: the network is shut before anything of src/ is loaded. Invented names only.
-// Run: npx tsx rust/tests/cases/gen-storage-steps.ts   (needs the tags: git fetch --tags)
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-storage-steps.ts   (needs the tags: git fetch --tags)
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
 import { execFileSync, spawnSync } from "child_process";
 import fs from "fs";

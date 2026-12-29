@@ -14,7 +14,7 @@
 //   - `left`: a case Rust ends differently on purpose (no channels: Node stores an empty guide as fresh,
 //     Rust stores nothing).
 //   - waits: the real guideWait.ts through a series of refusals; due: the real checkAndUpdateEpg.
-// Invented data only. Run: npx tsx rust/tests/cases/gen-guide-download.ts
+// Invented data only. Run: node scripts/in-temp.mjs rust/tests/cases/gen-guide-download.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

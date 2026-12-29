@@ -6,7 +6,7 @@
 // done once; the list is Rust's now, and a new setting is added there (and in DEFS while Node lives).
 // Nothing leaves this process: the network is shut before anything of src/ is loaded. Invented values only; a
 // secret is recorded as it was typed, never sealed, and there is no real one.
-// Run: npx tsx rust/tests/cases/gen-admin-settings.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-admin-settings.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
 import axios from "axios"; // the instance src/ uses
 import fs from "fs";

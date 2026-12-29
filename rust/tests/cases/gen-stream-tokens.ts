@@ -7,7 +7,7 @@
 // with a small stand-in for rust/crates/net/src/stream_tokens.rs) and must come out the same, and what happens
 // when the owner cannot be reached is checked. A third process checks the header, the question and
 // the stream reports through hapi, with the control socket's calls answered in memory.
-// Run: npx tsx rust/tests/cases/gen-stream-tokens.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-stream-tokens.ts
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";

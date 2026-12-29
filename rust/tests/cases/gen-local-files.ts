@@ -12,7 +12,7 @@
 // `rust`: where Rust answers differently on purpose, and why; `like` names the case whose answer it
 // gives, `n` the length of its picture. `posix`: the same for a path only Windows understands, on any other system.
 // `changes`: a file that changes while it is sent. All secrets are made anew by each run.
-// Run: npx tsx rust/tests/cases/gen-local-files.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-local-files.ts
 import crypto from "crypto";
 import { execFileSync } from "child_process";
 import fs from "fs";

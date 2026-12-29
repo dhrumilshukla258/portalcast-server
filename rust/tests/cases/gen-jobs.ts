@@ -8,7 +8,7 @@
 //    after one that said something and after one that failed.
 //  - integrity: the real runIntegrityCheck on temp databases: rows before and after, summary, report.
 //  - prefill: the real prefillCardPosters with a stand-in for TMDB: what was asked, what is in the folder.
-// Nothing leaves this machine (axios is given a stand-in). Run: npx tsx rust/tests/cases/gen-jobs.ts
+// Nothing leaves this machine (axios is given a stand-in). Run: node scripts/in-temp.mjs rust/tests/cases/gen-jobs.ts
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

@@ -3,7 +3,7 @@
 // /api/v2/series with category=* from Node's own routes (src/routes/stalkerV2, the season merge
 // included) behind its GET caching (src/infra/httpCaching.ts). Each state: the tables Rust reads,
 // then requests with their body and Cache-Control; `node: true` marks what Rust leaves to Node.
-// Run: npx tsx rust/tests/cases/gen-catalog-route.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-catalog-route.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

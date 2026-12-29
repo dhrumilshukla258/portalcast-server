@@ -7,7 +7,7 @@
 // nothing leaves this machine), the rows when they changed (what is encrypted, in the clear after
 // `open:`), and whose `updatedAt` moved. `left`: Rust leaves it to Node, for this reason; not sent here.
 // Keys and passwords are plain words; the server's secret and the front door's token are made anew by
-// each run. Run: npx tsx rust/tests/cases/gen-small-routes.ts
+// each run. Run: node scripts/in-temp.mjs rust/tests/cases/gen-small-routes.ts
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";

@@ -7,7 +7,7 @@
 // An answer about one account is recorded with every allowed field: Node leaves out those a new account has not
 // (avatarUrl, lastLogin), Rust says null. Tokens and hashes are written normalised: none is stored.
 // Nothing leaves this process: the network is shut before anything of src/ is loaded. Invented people only.
-// Run: npx tsx rust/tests/cases/gen-admin-users.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-admin-users.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
 import crypto from "crypto";
 import fs from "fs";

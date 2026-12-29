@@ -3,7 +3,7 @@
 // categories (genres) with the admin's overrides (renamed, hidden, ordered, own categories, what
 // a category holds) and "My Library" first, for every kind of stored row. Status and body as
 // sent; rust/crates/catalog/src/catalog_groups.rs must give the same, or leave it to Node.
-// Run: npx tsx rust/tests/cases/gen-catalog-groups.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-catalog-groups.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

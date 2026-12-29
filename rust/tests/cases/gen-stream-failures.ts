@@ -7,7 +7,7 @@
 // `rust`: where Rust does better than Node on purpose, what it does instead, and why.
 // Nothing leaves this process: the network is shut before anything of src/ is loaded. Invented titles and hosts only
 // (*.invalid); there is no real provider, account or address.
-// Run: npx tsx rust/tests/cases/gen-stream-failures.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-stream-failures.ts
 import { settle } from "./provider-stand-in"; // first: from here on no connection leaves this machine
 import axios from "axios"; // the instance src/ uses
 import fs from "fs";

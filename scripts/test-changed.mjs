@@ -11,13 +11,14 @@ import path from "node:path";
 import { run } from "node:test";
 import { spec } from "node:test/reporters";
 import { build } from "esbuild";
+import { tempFolder } from "./temp-folder.mjs";
 import { enoughTests } from "./test-counts.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 process.chdir(ROOT);
 const CACHE = "node_modules/.cache/passed-tests.json";
 const KEPT_PER_FILE = 8; // so going back to an earlier commit doesn't run its tests again
-const COMMON = ["package.json", "package-lock.json", "tsconfig.json", "scripts/test-changed.mjs"];
+const COMMON = ["package.json", "package-lock.json", "tsconfig.json", "scripts/test-changed.mjs", "scripts/temp-folder.mjs"];
 const SETUP = "test/setup.ts";
 const FINDS_FILES = /\b__dirname\b|\bprocess\.cwd\(|\bimport\.meta\b/;
 
@@ -64,6 +65,10 @@ if (files.length === 0) {
   console.error("no test file found");
   process.exit(1);
 }
+
+// The tests' own folders go in one, which goes when this process ends.
+tempFolder();
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(1));
 
 const ok = new Set();
 const failed = new Set();

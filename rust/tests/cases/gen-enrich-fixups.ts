@@ -7,7 +7,7 @@
 // Not recorded: TMDB away in the middle of an IMDb job, where the cursor stands elsewhere on purpose (match_fix.rs).
 // Nor is a title in no list whose year is looked at: Node takes its poster and description (enrich_fixups.rs).
 // Nothing leaves this process, and time passes only in the pauses of metaEnrichment.ts.
-// Run: npx tsx rust/tests/cases/gen-enrich-fixups.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-enrich-fixups.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
 import axios from "axios"; // the instance src/ uses (an `import()` gives another one)
 import crypto from "crypto";

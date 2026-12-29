@@ -3,7 +3,7 @@
 // and of whole names, so rust/crates/catalog/src/catalog_search.rs normalize() gives the same.
 // The table holds a character's own part of the result, before runs of spaces are joined; one that
 // only breaks a word (" ") is left out. A test of random strings covers what neighbours could do.
-// Run: npx tsx rust/tests/cases/gen-search-fold.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-search-fold.ts
 import fs from "fs";
 import path from "path";
 import { normalizeText } from "../../../src/content/searchIndex";

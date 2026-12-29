@@ -7,7 +7,7 @@
 // A link's random part is TOKEN in `body`; `token` is what it stands for. `left`: Rust leaves it to
 // Node, for this reason. `rust`: where Rust does better than Node on purpose, what it answers, and why.
 // The stand-in's address and account are written as names. All secrets are made anew by each run.
-// Run: npx tsx rust/tests/cases/gen-play-link.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-play-link.ts
 import crypto from "crypto";
 import fs from "fs";
 import http from "http";

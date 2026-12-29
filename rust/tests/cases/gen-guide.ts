@@ -5,7 +5,7 @@
 // recorded with a fixed clock (Date.now is replaced: the windows, the 12 h rule and the dropping of
 // ended programmes all read it) and its status, headers and body (unpacked: Node's and Rust's gzip
 // writers differ). `left: true` marks a request or a guide Rust must leave to Node.
-// Run: npx tsx rust/tests/cases/gen-guide.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-guide.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

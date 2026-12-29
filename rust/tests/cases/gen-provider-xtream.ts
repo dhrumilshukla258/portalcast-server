@@ -6,7 +6,7 @@
 // `rust`: where Rust does better on purpose, by hand. It is checked as strictly as the rest.
 // `wire`: one request as it is on a real socket of this machine. The account stands in the addresses, so
 // every name and word here is invented.
-// Run: npx tsx rust/tests/cases/gen-provider-xtream.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-provider-xtream.ts
 import crypto from "crypto";
 import fs from "fs";
 import http from "http";

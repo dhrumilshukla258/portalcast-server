@@ -2,7 +2,7 @@
 // (src/content/home.ts similarTitles) on a temp database read without the catalog snapshot.
 // Also records Discover's index as Node built it (ids, types, languages, genre postings in
 // their order), which rust/crates/discover/src/similar.rs's tests rebuild in memory.
-// Run: npx tsx rust/tests/cases/gen-similar.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-similar.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

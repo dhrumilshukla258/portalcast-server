@@ -3,7 +3,7 @@
 // only those the profile's config lists (initialConfig.groups, `shown`), with the admin's
 // overrides (renamed, hidden, ordered, own categories), for every kind of stored row. Status
 // and body as sent; rust/crates/catalog/src/catalog_groups.rs channel_groups must give the same, or leave it
-// to Node. Run: npx tsx rust/tests/cases/gen-channel-groups.ts
+// to Node. Run: node scripts/in-temp.mjs rust/tests/cases/gen-channel-groups.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

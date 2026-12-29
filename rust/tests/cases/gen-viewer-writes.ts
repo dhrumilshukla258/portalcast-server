@@ -8,7 +8,7 @@
 // The same requests then run in a second process as Node does them behind the front door
 // (content/viewers.ts reads the table there) and must give the same, and that process checks the
 // message that tells Node of Rust's writes (infra/viewerSync.ts).
-// Run: npx tsx rust/tests/cases/gen-viewer-writes.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-viewer-writes.ts
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";

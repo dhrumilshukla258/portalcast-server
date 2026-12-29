@@ -8,7 +8,7 @@
 // `left` marks a step Rust refuses on purpose (an empty list, which Node would take as "delete
 // everything"): those come last, since Node's rows are no longer Rust's after them.
 // Invented data only.
-// Run: npx tsx rust/tests/cases/gen-list-store.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-list-store.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

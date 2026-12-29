@@ -3,7 +3,7 @@
 // (src/infra/httpCaching.ts), read from the database (the catalogSnapshot setting is off). The
 // tables Rust reads (content_meta, people, title_people) are dumped once, then each request is
 // recorded with its status, body and Cache-Control.
-// Run: npx tsx rust/tests/cases/gen-title-details.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-title-details.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

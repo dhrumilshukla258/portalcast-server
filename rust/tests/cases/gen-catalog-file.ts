@@ -4,7 +4,7 @@
 // rust/tests/cases/catalog-file.json: what Node's reader (snapshot.ts) gives for it: every
 // pooled text, each copy's index and columns, and the category lists: each list's range,
 // each entry's JSON text, item id and copy, and the entries found by item id. rust/crates/catalog/src/catalog_file.rs must read the same.
-// Run: npx tsx rust/tests/cases/gen-catalog-file.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-catalog-file.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

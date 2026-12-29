@@ -12,7 +12,7 @@
 // `links`, `pace`. `ok` is the text providerDoor.ts would send. `to`, `body` and `ok` are places in `texts`.
 // `rust`: where Rust does better than Node on purpose: why, and what it does instead, by hand (what is
 // left out is as in Node). It is checked as strictly as the rest, but for the two that name a test.
-// Run: npx tsx rust/tests/cases/gen-provider-stalker.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-provider-stalker.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

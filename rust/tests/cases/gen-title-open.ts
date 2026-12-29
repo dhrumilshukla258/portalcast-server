@@ -15,7 +15,7 @@
 //   node     left to Node, with the reason; no answer is recorded
 // Seals are recorded opened ("SEALED http://..."), signatures as SIGNED: both differ per run.
 // xtream_cache's `key` is written as `name` (the secrets scan takes a "key" for one).
-// Run: npx tsx rust/tests/cases/gen-title-open.ts [--show]
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-title-open.ts [--show]
 import axios, { AxiosError } from "axios";
 import crypto from "crypto";
 import fs from "fs";

@@ -4,7 +4,7 @@
 // lists try every odd thing the patterns can meet: by hand, and mixed by a counter that always runs the same.
 //
 // Every name, host and account here is invented; nothing is downloaded.
-// Run: npx tsx rust/tests/cases/gen-provider-m3u.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-provider-m3u.ts
 import fs from "fs";
 import path from "path";
 import { buildLibrary, idOf, parseM3u } from "@/providers/m3u/parse";

@@ -5,10 +5,10 @@
 // the time of each, and the tables that changed after each step. rust/crates/titles/src/title_store.rs and
 // title_people.rs take the same steps and must leave the same rows.
 // The clock stands still during a step, nothing is asked from outside.
-// Run: npx tsx rust/tests/cases/gen-title-store.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-title-store.ts
 //
 // Privately, over a copy of a real database (the result never goes into the repository):
-//   TITLE_STORE_COPY=<copy of database.db> TITLE_STORE_OUT=<file> npx tsx rust/tests/cases/gen-title-store.ts
+//   TITLE_STORE_COPY=<copy of database.db> TITLE_STORE_OUT=<file> node scripts/in-temp.mjs rust/tests/cases/gen-title-store.ts
 // stores 2,000 of its titles again from the kept TMDB answers; the Rust test
 // `a_private_recording_gives_the_same_rows` replays the file named by TITLE_STORE_PRIVATE.
 import fs from "fs";

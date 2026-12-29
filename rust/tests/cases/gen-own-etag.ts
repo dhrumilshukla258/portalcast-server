@@ -3,7 +3,7 @@
 // for an If-None-Match that matches. `year`: as httpCaching.ts marks a Home asked at its current
 // version (that branch, copied here: it needs a catalog version). rust/crates/net/src/api.rs tagged() must give
 // the same. The stamp headers are left out, as in gen-http-caching.ts.
-// Run: npx tsx rust/tests/cases/gen-own-etag.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-own-etag.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

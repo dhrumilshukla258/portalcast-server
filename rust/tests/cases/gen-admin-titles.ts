@@ -6,7 +6,7 @@
 // channel_logos.rs take the same steps. Where they differ on purpose the step says so (`differs`).
 // How a match is stored in full is recorded in enrich-fixups.json and library-scan.json.
 // Nothing leaves this process; the database and the folders are made in a temporary folder.
-// Run: npx tsx rust/tests/cases/gen-admin-titles.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-admin-titles.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
 import axios from "axios"; // the instance src/ uses
 import crypto from "crypto";

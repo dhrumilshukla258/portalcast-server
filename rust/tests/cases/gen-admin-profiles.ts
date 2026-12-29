@@ -7,7 +7,7 @@
 //
 // Configs are recorded as they are when opened, never sealed. Nothing leaves this process: the network is shut before
 // anything of src/ is loaded. Invented accounts at *.invalid only.
-// Run: npx tsx rust/tests/cases/gen-admin-profiles.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-admin-profiles.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
 import axios from "axios"; // the instance src/ uses
 import fs from "fs";

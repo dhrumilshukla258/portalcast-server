@@ -7,7 +7,7 @@
 // the ones in the background too. `got`: the answer's text, or how it failed (as src/infra/providerDoor.ts
 // tells it). `wire`: one download as it is on a real socket of this machine.
 //
-// Every name and address here is invented. Run: npx tsx rust/tests/cases/gen-provider-m3u-client.ts
+// Every name and address here is invented. Run: node scripts/in-temp.mjs rust/tests/cases/gen-provider-m3u-client.ts
 import crypto from "crypto";
 import fs from "fs";
 import http from "http";

@@ -3,7 +3,7 @@
 // the Rust front door's own API answers (rust/crates/net/src/api.rs) must match. The X-IPTV /
 // X-Catalog-Version / X-Home-Version headers are left out here: they come from the answer stamp
 // (Node's values, sent to Rust) and are tested with it.
-// Run: npx tsx rust/tests/cases/gen-api-envelope.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-api-envelope.ts
 import fs from "fs";
 import path from "path";
 import zlib from "zlib";

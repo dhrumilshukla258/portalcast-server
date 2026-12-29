@@ -21,7 +21,7 @@
 // `bare`: an error page the provider packed; Node unpacks it, Rust answers without it.
 // Byte streams: Node offers codings to the provider, Rust asks for `identity` (as both do for keys).
 // Waiting before a retry (streaming/httpClient.ts) is cut to nothing, the times are recorded.
-// Run: npx tsx rust/tests/cases/gen-stream-relay.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-stream-relay.ts
 import crypto from "crypto";
 import dns from "dns";
 import fs from "fs";

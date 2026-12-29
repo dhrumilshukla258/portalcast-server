@@ -12,7 +12,7 @@
 // watching", played or failed, RequestMetrics), security events and the log. `left`: left to Node.
 // `identity`: Node compresses these bytes, Rust does not (recorded without gzip).
 // Segments: Node offers codings to the provider, Rust asks for `identity`.
-// Run: npx tsx rust/tests/cases/gen-live.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-live.ts
 import crypto from "crypto";
 import dns from "dns";
 import fs from "fs";

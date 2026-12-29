@@ -1534,3 +1534,8 @@ of notices.rs have a machine of their own now, and say exactly which matters a l
 quality tag. It now gets the title's original language ("Dubbed" for a dubbed copy, "Original Audio" when nothing is known), and a "SOUTH | DUBBED" copy says Hindi, as the grouping of
 seasons already had it. Node and Rust together; version-label.json, cards.json and catalog-route.json recorded again. On a copy of a real catalog (131,902 titles) no label is a title's
 name any more. Test: `test/version-label.test.ts`. Not compiled or run in Rust when this was written.
+
+2026-12-29: the generators and the tests left their temporary folders behind on Windows (over 1,100 on one machine, each with a database): a process can't delete a database it has
+open, and most generators never tried. A run now has one folder for all it writes, which the runner removes after the script's end, failed or not; what a killed run left goes with the
+next run (`scripts/temp-folder.mjs`). Generators start with `node scripts/in-temp.mjs rust/tests/cases/gen-<name>.ts`; `npm test` does the same for the tests. A run that can't remove its
+folder fails. No slower: gen-cards.ts 6.6 s, 7.7 s before. Test: `test/temp-folder.test.ts`.

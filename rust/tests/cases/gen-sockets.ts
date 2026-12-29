@@ -8,7 +8,7 @@
 // packet (Rust has forgotten them by then). Session ids, socket ids and tokens stand as {sid:tv}, {socket:tv}, {token:viewer};
 // tokens are made anew by each run, from `tokens`. The case "the real client" is what socket.io-client
 // itself sent, with the options of the web app: it is taken from ../portalcast-webui/node_modules, and
-// this fails without it. Run: npx tsx rust/tests/cases/gen-sockets.ts
+// this fails without it. Run: node scripts/in-temp.mjs rust/tests/cases/gen-sockets.ts
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";

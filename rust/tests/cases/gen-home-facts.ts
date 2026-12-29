@@ -3,7 +3,7 @@
 // and byName give for a database of ~150 titles, and what content/home.ts charts() (the vote-based
 // trending chart) gives at two fixed dates, all from Node's real functions. The fold table is what
 // nameKey makes of every character beyond ASCII (see rust/crates/discover/src/home_facts.rs FOLD).
-// Run: npx tsx rust/tests/cases/gen-home-facts.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-home-facts.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

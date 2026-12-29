@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/crypto.json: values encrypted by src/auth/crypto.ts encryptSecret,
-// which rust/crates/base/src/crypto.rs must open. Run: npx tsx rust/tests/cases/gen-crypto.ts
+// which rust/crates/base/src/crypto.rs must open. Run: node scripts/in-temp.mjs rust/tests/cases/gen-crypto.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

@@ -5,7 +5,7 @@
 // lines applied to those functions' answers (the routes need a token and a portal profile).
 // Progress rows are written as the table holds them (raw SQL, so odd meta can be stored), a few
 // through saveProgress, then the store is reloaded with the real deleteProgressForMedia.
-// Run: npx tsx rust/tests/cases/gen-viewer.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-viewer.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

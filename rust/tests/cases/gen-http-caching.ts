@@ -3,7 +3,7 @@
 // and Vary, and the 304 for an If-None-Match that matches. rust/crates/net/src/api.rs cached() must give
 // the same. The stamp headers (X-IPTV, X-Catalog-Version, X-Home-Version) are left out here:
 // they are tested with the stamp; only whether each is present is kept.
-// Run: npx tsx rust/tests/cases/gen-http-caching.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-http-caching.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

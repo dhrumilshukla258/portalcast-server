@@ -7,7 +7,7 @@
 // says why, `rust` is what Rust must give (`same`: the rows stay as they were before the step).
 // No network: provider-stand-in.ts blocks it before anything else is loaded; the provider here is a function in
 // this process. Invented data only.
-// Run: npx tsx rust/tests/cases/gen-list-routes.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-list-routes.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

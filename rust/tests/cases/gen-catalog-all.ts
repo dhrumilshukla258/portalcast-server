@@ -8,7 +8,7 @@
 // tables Rust reads, then the list's length and pages as JSON text. rust/crates/catalog/src/catalog_all.rs must
 // give the same (`rustNone`: Node answers but Rust leaves it to Node; a null length: Node has no
 // list).
-// Run: npx tsx rust/tests/cases/gen-catalog-all.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-catalog-all.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

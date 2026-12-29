@@ -3,7 +3,7 @@
 // categoryCounts, browse pages (each filter alone and combined) and recommendations, all from the
 // real exported functions. The tables Rust reads are dumped as {table: rows}; the tag tables'
 // unique indexes are dropped first so duplicate tag rows can be recorded (Rust does the same).
-// Run: npx tsx rust/tests/cases/gen-discover-index.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-discover-index.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

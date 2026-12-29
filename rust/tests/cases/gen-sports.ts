@@ -6,7 +6,7 @@
 // Node's own routes, on a stubbed schedule source, a stored TV guide and a fixed clock. Each
 // answer records the message Node would send before it (infra/sportsOnline.ts) and after the
 // load it may wait for.
-// Run: npx tsx rust/tests/cases/gen-sports.ts   (about two minutes: Node waits for real timers)
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-sports.ts   (about two minutes: Node waits for real timers)
 import fs from "fs";
 import os from "os";
 import path from "path";

@@ -1193,7 +1193,7 @@ mod tests {
 
     fn cases() -> Value {
         let text = std::fs::read_to_string(crate::testing::cases().join("title-clean.json"))
-            .expect("recorded cases (npx tsx rust/tests/cases/gen-title-clean.ts)");
+            .expect("recorded cases (node scripts/in-temp.mjs rust/tests/cases/gen-title-clean.ts)");
         serde_json::from_str(&text).expect("cases JSON")
     }
 
@@ -1254,7 +1254,7 @@ mod tests {
     #[test]
     fn version_labels_are_made_as_node_makes_them() {
         let text = std::fs::read_to_string(crate::testing::cases().join("version-label.json"))
-            .expect("recorded cases (npx tsx rust/tests/cases/gen-version-label.ts)");
+            .expect("recorded cases (node scripts/in-temp.mjs rust/tests/cases/gen-version-label.ts)");
         let all: Value = serde_json::from_str(&text).expect("cases JSON");
         let mut answered = 0;
         for set in all["sets"].as_array().expect("sets") {
@@ -1306,7 +1306,7 @@ mod tests {
     #[test]
     fn channels_and_languages_are_found_as_node_finds_them() {
         let text = std::fs::read_to_string(crate::testing::cases().join("cards.json"))
-            .expect("recorded cases (npx tsx rust/tests/cases/gen-cards.ts)");
+            .expect("recorded cases (node scripts/in-temp.mjs rust/tests/cases/gen-cards.ts)");
         let all: Value = serde_json::from_str(&text).expect("cases JSON");
         let (mut checked, mut left) = (0, 0);
         for set in all["helpers"].as_array().expect("helpers") {

@@ -4,7 +4,7 @@
 // those to Node). Node's own functions run: the online lists come from stubbed TMDB and Netflix
 // answers (an axios adapter, nothing leaves the process) through the real fetch code, and the
 // message Rust is given is infra/homeOnline.ts's own. Math.pow(0.5, x) values are recorded as bits.
-// Run: npx tsx rust/tests/cases/gen-home.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-home.ts
 import crypto from "crypto";
 import fs from "fs";
 import os from "os";

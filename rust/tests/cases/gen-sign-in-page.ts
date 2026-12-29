@@ -2,7 +2,7 @@
 // (GET /api/auth/google/client-id, /api/auth/jellyfin/enabled, /api/auth/setup/status), for
 // saved settings, admin accounts and ADMIN_PASSWORD of every kind: status and body as sent.
 // rust/crates/accounts/src/sign_in_page.rs must give the same.
-// Run: npx tsx rust/tests/cases/gen-sign-in-page.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-sign-in-page.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

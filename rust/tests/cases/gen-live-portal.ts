@@ -6,7 +6,7 @@
 // what it was asked for. `next` is what it would answer from that step on. `active`: the channel the
 // watchdog was told of. Segments are fetched ahead, so `asked` is in no order.
 // `rust`: where Rust does better than Node on purpose, what it does instead, and why.
-// Run: npx tsx rust/tests/cases/gen-live-portal.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-live-portal.ts
 import crypto from "crypto";
 import dns from "dns";
 import fs from "fs";

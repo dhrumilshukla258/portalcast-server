@@ -17,7 +17,7 @@
 // order, as runs of codes: the distance of a run's first from the end of the run before, and its length
 // when it is not 1.
 //
-// Run: npx tsx rust/tests/cases/gen-channel-order.ts (about a minute; again when Node's ICU moves)
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-channel-order.ts (about a minute; again when Node's ICU moves)
 import fs from "fs";
 import path from "path";
 

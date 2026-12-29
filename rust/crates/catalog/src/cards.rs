@@ -609,7 +609,7 @@ mod tests {
 
     fn recorded() -> Value {
         let text = std::fs::read_to_string(portalcast_base::testing::cases().join("cards.json"))
-            .expect("recorded cases (npx tsx rust/tests/cases/gen-cards.ts)");
+            .expect("recorded cases (node scripts/in-temp.mjs rust/tests/cases/gen-cards.ts)");
         serde_json::from_str(&text).expect("cases JSON")
     }
 

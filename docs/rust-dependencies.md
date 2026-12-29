@@ -51,7 +51,7 @@ tests (it compiles nothing, so it may run anywhere).
 
 Shared cases: where Rust ports a Node rule, a case file generated from the Node code itself sits in
 `rust/tests/cases/` and the Rust test checks every case (`hygiene.json` from
-`gen-hygiene.ts`: run `npx tsx rust/tests/cases/gen-hygiene.ts` after changing requestHygiene.ts;
+`gen-hygiene.ts`: run `node scripts/in-temp.mjs rust/tests/cases/gen-hygiene.ts` after changing requestHygiene.ts;
 `web-app.json` and the `public/` fixtures from `gen-web-app.ts`, after changing webApp.ts or
 upgrading hapi/inert; `jwt.json` from `gen-jwt.ts`, after changing jwt.ts; `route-gate.json` from
 `gen-route-gate.ts`, after changing auth/routeGate.ts; `api-envelope.json` from

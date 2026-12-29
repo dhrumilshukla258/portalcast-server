@@ -6,7 +6,7 @@
 // library_probe.rs take the same.
 // Paths are written with "/" and folders are listed by their names' bytes, as on Linux. Nothing leaves this
 // process, ffprobe is never started, and time passes only in the pauses of src/content.
-// Run: npx tsx rust/tests/cases/gen-library-scan.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-library-scan.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
 import axios from "axios"; // the instance src/ uses (an `import()` gives another one)
 import childProcess from "child_process";

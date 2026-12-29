@@ -14,7 +14,7 @@
 // at once. `leaves`: the app leaves after the first bytes. The server's keys and Jellyfin stay as a case sets them.
 // A page or an answer that comes often is written once: `pages` by name, `texts` by number.
 // What is encrypted is in the clear after `open:`. Keys are plain words, secrets made anew by each run.
-// Run: npx tsx rust/tests/cases/gen-subtitles.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-subtitles.ts
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import dns from "node:dns";

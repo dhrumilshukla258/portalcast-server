@@ -4,7 +4,7 @@
 // meta counts); a case Node's build fails on (`node: null`) must fail there too.
 //   files: each is text (gzipped here), {bytes: [...]} (bytes, gzipped), {members: [...]} (gzip members one after
 //   the other) or {raw: [...]} (the gzip file's own bytes). cut: {file, drop}: that many bytes are cut off its end.
-// Run: npx tsx rust/tests/cases/gen-imdb-build.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-imdb-build.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

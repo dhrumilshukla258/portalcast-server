@@ -5,7 +5,7 @@
 // list_catchup.rs must ask the same and leave the same (list_warm_tests.rs, list_catchup_tests.rs). A case with
 // `differs` is one where Rust does it otherwise on purpose: it says how, and a test of its own checks both.
 // Films and series are warmed one after the other, as Rust does it. Invented data only.
-// Run: npx tsx rust/tests/cases/gen-list-warm.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-list-warm.ts
 import fs from "fs";
 import os from "os";
 import path from "path";

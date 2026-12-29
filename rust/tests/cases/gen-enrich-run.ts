@@ -5,7 +5,7 @@
 // and a list of steps; per step the questions with their answers and the tables that changed.
 // rust/crates/titles/src/enrich_run.rs and enrich_sources.rs take the same steps: they may ask nothing else, and must
 // leave the same rows. Nothing leaves this process, and time passes only in the pauses of src/content.
-// Run: npx tsx rust/tests/cases/gen-enrich-run.ts
+// Run: node scripts/in-temp.mjs rust/tests/cases/gen-enrich-run.ts
 import "./provider-stand-in"; // first: from here on no connection leaves this machine
 import axios from "axios"; // the instance src/ uses (an `import()` gives another one)
 import fs from "fs";
