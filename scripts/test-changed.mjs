@@ -67,7 +67,7 @@ if (files.length === 0) {
 }
 
 // The tests' own folders go in one, which goes when this process ends.
-tempFolder();
+tempFolder({ inMemory: true });
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(1));
 
 const ok = new Set();

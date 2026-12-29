@@ -1,5 +1,5 @@
 // One temporary folder for a whole run, gone when the run ends. Everything the run and its programs put in
-// the system's temporary folder (databases, tsx's cache) lands in it, because TMPDIR, TMP and TEMP name it.
+// the system's temporary folder (databases) lands in it, because TMPDIR, TMP and TEMP name it.
 // The runner removes it, not the script that used it: Windows can't delete a database its own process has
 // open. A run that was killed can't clean up; the next run does that for it.
 import { createHash } from "node:crypto";
@@ -31,7 +31,7 @@ function remove(folder) {
 }
 
 /** Removes what killed runs left in `base`; returns how many folders that were. */
-export function sweep(base) {
+function sweep(base) {
   let gone = 0;
   for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
     const pid = NAME.exec(entry.name)?.[1];
@@ -40,19 +40,30 @@ export function sweep(base) {
   return gone;
 }
 
-/** Makes this run's folder and points this process, and all it starts, at it. `end()` removes it. */
-export function tempFolder() {
-  const base = fs.realpathSync(os.tmpdir());
+const ENOUGH = 1 << 30;
+
+/** Linux keeps /dev/shm in memory: test databases that live for seconds need no disk. */
+function memory() {
+  try {
+    const { bavail, bsize } = fs.statfsSync("/dev/shm");
+    fs.accessSync("/dev/shm", fs.constants.W_OK);
+    return process.platform === "linux" && bavail * bsize >= ENOUGH ? "/dev/shm" : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Makes this run's folder and points this process, and all it starts, at it. It goes when the process ends. */
+export function tempFolder({ inMemory = false } = {}) {
+  const base = fs.realpathSync((inMemory && memory()) || os.tmpdir());
   sweep(base);
   const folder = fs.mkdtempSync(path.join(base, `pc-run-${HOST}-${process.pid}-`));
   for (const name of ["TMPDIR", "TMP", "TEMP"]) process.env[name] = folder;
-  let ended = false;
-  const end = () => {
-    if (ended) return;
-    ended = true;
+  // tsx would write everything it compiles to a cache that goes with the folder.
+  process.env.TSX_DISABLE_CACHE = "1";
+  process.on("exit", () => {
     // A run that leaves something behind fails, so that it is noticed.
     if (!remove(folder)) process.exitCode = process.exitCode || 1;
-  };
-  process.on("exit", end);
-  return { folder, end };
+  });
+  return folder;
 }

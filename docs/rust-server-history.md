@@ -1538,4 +1538,4 @@ name any more. Test: `test/version-label.test.ts`. Not compiled or run in Rust w
 2026-12-29: the generators and the tests left their temporary folders behind on Windows (over 1,100 on one machine, each with a database): a process can't delete a database it has
 open, and most generators never tried. A run now has one folder for all it writes, which the runner removes after the script's end, failed or not; what a killed run left goes with the
 next run (`scripts/temp-folder.mjs`). Generators start with `node scripts/in-temp.mjs rust/tests/cases/gen-<name>.ts`; `npm test` does the same for the tests. A run that can't remove its
-folder fails. No slower: gen-cards.ts 6.6 s, 7.7 s before. Test: `test/temp-folder.test.ts`.
+folder fails. On Linux `npm test` keeps that folder in memory (/dev/shm), and tsx writes no cache. No slower: gen-cards.ts 6.6 s, 7.7 s before. Test: `test/temp-folder.test.ts`.
