@@ -14,8 +14,9 @@ if (!file) {
 const root = path.resolve(import.meta.dirname, "..");
 tempFolder();
 // The data folder is a temporary one even for a script that names none: never the repository.
-const setup = ["--import", pathToFileURL(path.join(root, "test/setup.ts")).href];
-const child = spawn(process.execPath, [path.join(root, "node_modules/tsx/dist/cli.mjs"), ...setup, file, ...rest], { stdio: "inherit" });
+const own = (file) => ["--import", pathToFileURL(path.join(root, file)).href];
+// tsx as a loader, not its command: that opens a socket in the temporary folder, and Linux takes no long path for one.
+const child = spawn(process.execPath, [...own("node_modules/tsx/dist/loader.mjs"), ...own("test/setup.ts"), file, ...rest], { stdio: "inherit" });
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
 child.on("error", (e) => {
   console.error(e.message);
