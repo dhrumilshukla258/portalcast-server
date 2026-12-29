@@ -878,7 +878,9 @@ pub(crate) fn recorded() -> Value {
     for file in ["match-rules", "match-picks", "match-imdb", "match-meta"] {
         let text =
             std::fs::read_to_string(portalcast_base::testing::cases().join(format!("{file}.json")))
-                .expect("recorded cases (node scripts/in-temp.mjs rust/tests/cases/gen-match-rules.ts)");
+                .expect(
+                    "recorded cases (node scripts/in-temp.mjs rust/tests/cases/gen-match-rules.ts)",
+                );
         let part: Value = serde_json::from_str(&text).expect("cases JSON");
         all.extend(part.as_object().expect("an object").clone());
     }

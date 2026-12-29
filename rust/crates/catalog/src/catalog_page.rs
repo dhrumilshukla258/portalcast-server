@@ -935,9 +935,10 @@ mod tests {
     use serde_json::Value;
 
     fn recorded() -> Value {
-        let text =
-            std::fs::read_to_string(portalcast_base::testing::cases().join("catalog-page.json"))
-                .expect("recorded cases (node scripts/in-temp.mjs rust/tests/cases/gen-catalog-page.ts)");
+        let text = std::fs::read_to_string(
+            portalcast_base::testing::cases().join("catalog-page.json"),
+        )
+        .expect("recorded cases (node scripts/in-temp.mjs rust/tests/cases/gen-catalog-page.ts)");
         serde_json::from_str(&text).expect("cases JSON")
     }
 
