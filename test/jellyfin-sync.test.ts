@@ -145,6 +145,16 @@ test("Jellyfin libraries become My Library, taking over folder-library files wit
   // Jellyfin re-created Heat (new id, same file): the same rows again.
   heatId = HEAT_NEW;
   assert.match(await scanLibraries(), /Movies: 2 titles, 0 new, 0 matched/);
+
+  // Nothing changed at Jellyfin: a scan is no change of the catalog (each one counted towards a new catalog file).
+  const { latestChange, setChangeCapture } = await import("../src/content/catalog/changes");
+  const { sequelize } = await import("../src/db");
+  await setChangeCapture(sequelize, true);
+  await scanLibraries();
+  const [{ people, tags }] = (await sequelize.query("SELECT (SELECT count(*) FROM title_people) people, (SELECT count(*) FROM content_genres) tags"))[0] as any[];
+  assert.ok(people > 0 && tags > 0);
+  assert.equal(await latestChange(sequelize), 0, JSON.stringify((await sequelize.query("SELECT tbl, key FROM catalog_changes"))[0]));
+  await setChangeCapture(sequelize, false);
   const again = await MediaFile.findByPk(oldFile.id);
   assert.equal(again!.relPath, `${HEAT_NEW}/${HEAT_SRC}`);
   assert.equal(again!.missingSince, null);

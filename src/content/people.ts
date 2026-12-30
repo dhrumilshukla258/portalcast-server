@@ -76,13 +76,15 @@ export async function mergeNameOnlyPeople(): Promise<number> {
   return merged;
 }
 
-/** Replaces the people of `titleKey` (one transaction when given). */
+/** Replaces the people of `titleKey` (one transaction when given). The same credits are left as they are (as tags.ts replaceTags). */
 export async function storePeople(titleKey: string, people: PersonEntry[], transaction?: Transaction): Promise<void> {
   refuseTitleWrite("people");
   const q = (sql: string, replacements: any[] = [], select = false) =>
     db().query(sql, { replacements, transaction, ...(select ? { type: QueryTypes.SELECT } : {}) });
-  await q("DELETE FROM title_people WHERE titleKey = ?", [titleKey]);
-  if (!people.length) return;
+  if (!people.length) {
+    await q("DELETE FROM title_people WHERE titleKey = ?", [titleKey]);
+    return;
+  }
 
   // Persons with a TMDB id: one row each, name and photo kept current.
   const withId = people.filter((p) => p.tmdbPersonId);
@@ -130,6 +132,13 @@ export async function storePeople(titleKey: string, people: PersonEntry[], trans
       seen.add(key);
       return true;
     });
+  const stored = (await q("SELECT personId, kind, role, sortOrder FROM title_people WHERE titleKey = ? ORDER BY rowid", [titleKey], true)) as any[];
+  const isSame = stored.length === links.length && links.every(({ p, personId }, i) => {
+    const s = stored[i];
+    return Number(s.personId) === personId && s.kind === p.kind && s.role === p.role && Number(s.sortOrder) === p.order;
+  });
+  if (isSame) return;
+  if (stored.length) await q("DELETE FROM title_people WHERE titleKey = ?", [titleKey]);
   for (let i = 0; i < links.length; i += 150) {
     const slice = links.slice(i, i + 150);
     await q(

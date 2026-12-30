@@ -450,7 +450,8 @@ async function main() {
         await reloadViewers("no such row", "no such row");
         const said = await checkWatchedSeries();
         const infos: Row = {};
-        for (const a of asks) infos[a.ask] = step.episodes[a.ask] === null ? null : await xtreamCache.get(`series_info_${a.ask}`);
+        // An answer without episodes is not kept (the cache still has the one before): what was read is the empty one.
+        for (const a of asks) infos[a.ask] = step.episodes[a.ask] === null ? null : step.episodes[a.ask].length === 0 ? { episodes: { 1: [] } } : await xtreamCache.get(`series_info_${a.ask}`);
         step.infos = infos;
         return said;
       }

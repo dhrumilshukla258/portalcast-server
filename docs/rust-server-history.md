@@ -1539,3 +1539,8 @@ name any more. Test: `test/version-label.test.ts`. Not compiled or run in Rust w
 open, and most generators never tried. A run now has one folder for all it writes, which the runner removes after the script's end, failed or not; what a killed run left goes with the
 next run (`scripts/temp-folder.mjs`). Generators start with `node scripts/in-temp.mjs rust/tests/cases/gen-<name>.ts`; `npm test` does the same for the tests. A run that can't remove its
 folder fails. On Linux `npm test` keeps that folder in memory (/dev/shm), with tsx's cache; on a disk tsx writes none. No slower: gen-cards.ts 6.6 s, 7.7 s before. Test: `test/temp-folder.test.ts`.
+
+2026-12-30: each library scan stored every title's tags and cast again, the same ones: on a library of 358 titles about 14,400 logged changes a night, and with them a new catalog file.
+Node now leaves the same rows alone, as Rust already did (`replace_tags`, `store_people`), and leaves the "shown" flag of an NFO's tags to the step after the scan. title-store.json
+recorded again (rows keep their ids). gen-enrich-run.ts records the empty answer of a series as it was read, no longer the stored one before it. Tests: `test/same-again.test.ts`,
+`test/jellyfin-sync.test.ts`; both fail without the change.

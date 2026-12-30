@@ -25,7 +25,10 @@ export function uniqueTagValues(values: string[]): string[] {
   return out;
 }
 
-/** Replaces one kind of tag of `contentId` with `values` (deduplicated). */
+/**
+ * Replaces one kind of tag of `contentId` with `values` (deduplicated). The same tags in the same order are
+ * left as they are: every library scan stores them again, and each row counted as a change of the catalog.
+ */
 export async function replaceTags(
   Model: TagModel,
   contentId: string,
@@ -33,8 +36,15 @@ export async function replaceTags(
   opts: { transaction?: Transaction; isRepresentative?: boolean } = {},
 ): Promise<void> {
   const { transaction, isRepresentative } = opts;
-  await (Model as any).destroy({ where: { contentId }, transaction });
   const unique = uniqueTagValues(values);
+  const stored = (await (Model as any).findAll({ where: { contentId }, attributes: ["value"], order: [["id", "ASC"]], raw: true, transaction })) as { value: string }[];
+  if (stored.length === unique.length && stored.every((r, i) => r.value === unique[i])) {
+    if (unique.length && isRepresentative !== undefined) {
+      await (Model as any).update({ isRepresentative }, { where: { contentId, isRepresentative: { [Op.not]: isRepresentative } }, transaction });
+    }
+    return;
+  }
+  if (stored.length) await (Model as any).destroy({ where: { contentId }, transaction });
   if (unique.length === 0) return;
   await (Model as any).bulkCreate(
     unique.map((value) => (isRepresentative === undefined ? { contentId, value } : { contentId, value, isRepresentative })),

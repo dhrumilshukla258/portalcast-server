@@ -373,7 +373,7 @@ export async function applyNfoMeta(item: LocalItem): Promise<void> {
   for (const [Model, values] of [[ContentGenre, nfo.genres], [ContentCountry, nfo.countries]] as const) {
     if (!values.length) continue;
     if (locked || (await tagCount(Model, contentId)) === 0) {
-      await replaceTags(Model, contentId, values, { isRepresentative: false });
+      await replaceTags(Model, contentId, values); // whether they are the shown title's: recomputeRepresentatives, after the scan
     }
   }
 }
