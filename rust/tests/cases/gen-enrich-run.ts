@@ -315,8 +315,12 @@ const SCENARIOS: Scenario[] = [
   {
     name: "the ratings file away",
     settings: { tvmazeEnabled: false },
-    tables: { system_config: [done], content_meta: [title("movie_40", { imdbId: "tt0000040", imdbRating: 5, imdbVotes: 7 })] },
-    steps: [{ do: "pass", backdrops: false, world: { "ratings file": AWAY } }, { do: "pass", backdrops: false, world: { "ratings file": ok("tconst\taverageRating\tnumVotes\ntt0000040\t5\t7\n") } }],
+    tables: { system_config: [done], content_meta: [
+      title("movie_40", { imdbId: "tt0000040", imdbRating: 5, imdbVotes: 7 }),
+      // Votes a little higher or lower are left as they are; a twentieth more or less, a new rating, or none before is written.
+      ...[[1000, 5], [1000, 5], [1000, 5], [1000, 5], [19, 5], [20, 5], [1000, 5], [null, null], [0, 5]].map(([imdbVotes, imdbRating], i) => title(`movie_${50 + i}`, { imdbId: `tt00000${50 + i}`, imdbVotes, imdbRating })),
+    ] },
+    steps: [{ do: "pass", backdrops: false, world: { "ratings file": AWAY } }, { do: "pass", backdrops: false, world: { "ratings file": ok("tconst\taverageRating\tnumVotes\ntt0000040\t5\t7\n" + [[5, 1049], [5, 1050], [5, 951], [5, 950], [5, 20], [5, 19], [5.1, 1001], [6, 3], [5, 1]].map(([a, v], i) => `tt00000${50 + i}\t${a}\t${v}\n`).join("")) } }],
   },
   {
     name: "the provider's dates",

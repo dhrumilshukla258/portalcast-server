@@ -2,7 +2,10 @@
 // title.ratings.tsv.gz: tconst, averageRating, numVotes; about 1.5M rows, 8 MB). Free for
 // personal, non-commercial use; no key. IMDb has no free API, and reading ratings off its
 // web pages is against its terms, so the file is the source: it is refreshed every day,
-// and we load it at most once a day. Only titles whose IMDb id TMDB gave us are updated.
+// and we load it at most once a day. Only titles whose IMDb id TMDB gave us are updated, and
+// only when the rating changed or the votes moved by a twentieth: votes grow every day, and
+// writing each new count was up to 670 MB a day and tens of thousands of changes for the apps to fetch again.
+// They decide whether a rating counts (20 votes) and the order of the charts; both stay right.
 
 import { refuseTitleWrite } from "@/content/titlesFromRust";
 import axios from "axios";
@@ -49,10 +52,10 @@ export async function syncImdbRatings(force = false): Promise<void> {
     const slice = found.slice(i, i + 1000);
     await sequelize.transaction(async (transaction) => {
       for (const [id, a, v] of slice) {
-        await sequelize.query("UPDATE `content_meta` SET `imdbRating` = ?, `imdbVotes` = ? WHERE `imdbId` = ?", { replacements: [a, v, id], transaction });
+        await sequelize.query("UPDATE `content_meta` SET `imdbRating` = :a, `imdbVotes` = :v WHERE `imdbId` = :id AND (`imdbRating` IS NOT :a OR `imdbVotes` IS NULL OR abs(`imdbVotes` - :v) * 20 >= max(`imdbVotes`, 1))", { replacements: { a, v, id }, transaction });
       }
     });
   }
   await SystemConfig.upsert({ key: SYNCED_KEY, value: Date.now() });
-  logger.info(`[IMDb] ratings updated for ${found.length} of ${wanted.size} IMDb ids`);
+  logger.info(`[IMDb] ratings read for ${found.length} of ${wanted.size} IMDb ids`);
 }

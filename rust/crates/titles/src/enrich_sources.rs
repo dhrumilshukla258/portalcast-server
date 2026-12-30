@@ -765,7 +765,8 @@ async fn read_ratings<W: Web>(
     Ok(ratings.found)
 }
 
-/// imdbRatings.ts syncImdbRatings, at most every 20 hours. How many ratings changed.
+/// imdbRatings.ts syncImdbRatings, at most every 20 hours: written when the rating changed or the votes
+/// moved by a twentieth. How many were written.
 pub(crate) async fn imdb_ratings<W: Web>(x: &Run<'_, W>) -> Result<Filled, Trouble> {
     let mut done = Filled::default();
     let last = x.with_db(|c| {
@@ -808,7 +809,8 @@ pub(crate) async fn imdb_ratings<W: Web>(x: &Run<'_, W>) -> Result<Filled, Troub
             {
                 let mut update = t.prepare_cached(
                     "UPDATE content_meta SET imdbRating = ?2, imdbVotes = ?3
-                     WHERE imdbId = ?1 AND (imdbRating IS NOT ?2 OR imdbVotes IS NOT ?3)",
+                     WHERE imdbId = ?1 AND (imdbRating IS NOT ?2 OR imdbVotes IS NULL
+                       OR abs(imdbVotes - ?3) * 20 >= max(imdbVotes, 1))",
                 )?;
                 for (id, rating, votes) in some {
                     written += update.execute(params![id, rating, votes])?;
