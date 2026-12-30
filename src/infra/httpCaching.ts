@@ -17,12 +17,14 @@
 import crypto from "crypto";
 import type { Server } from "@hapi/hapi";
 import { iptvHealth } from "@/services/portalHealth";
+import { peopleBehind } from "@/content/catalog/store";
 import { catalogAnswerVersion, homeAnswerVersion } from "@/infra/answerVersion";
 import { authCheck } from "@/auth/jwt";
 
 const YEAR = 365 * 24 * 60 * 60;
 const HOME_PATH = "/api/v2/home";
 /** Answers that depend on who is asking, beyond the catalog: versioned by X-Home-Version. */
+const PEOPLE_PATHS = /^\/api\/v2\/(people|search\/people)$/;
 const PERSONAL_PATHS = /^\/api\/v2\/(home|discover\/(rows|recommendations))$/;
 
 /** Path pattern -> seconds an app may reuse the answer without asking. */
@@ -74,7 +76,9 @@ export function registerHttpCaching(server: Server): void {
     const current = PERSONAL_PATHS.test(request.path) ? homeVersion : version;
     // Never a title's own answer (seasons, episodes, files): it carries play links.
     const opensTitle = (q.movieId !== undefined && String(q.movieId) !== "0") || q.seasonId !== undefined || q.episodeId !== undefined;
-    const pinned = request.method === "get" && r?.statusCode === 200 && !!current && asked === current && !opensTitle;
+    const pinned = request.method === "get" && r?.statusCode === 200 && !!current && asked === current && !opensTitle
+      // Made from the snapshot, which may be older than the version (Rust: discover_route.rs `latest_change`).
+      && !(PEOPLE_PATHS.test(request.path) && (await peopleBehind().catch(() => true)));
     // A Home that sets its own Cache-Control (the previous rows, content/home.ts) is not kept.
     if (pinned && request.path === HOME_PATH && !r.headers?.["cache-control"]) {
       r.header("Cache-Control", `private, max-age=${YEAR}, immutable`);

@@ -8,7 +8,7 @@
 //! Left to Node (None) where this could answer differently: a list this cannot read as Node
 //! does (a number JavaScript writes another way, over the 40 MB kept for changed lists), an
 //! override this cannot read as Node does, a rename of an entry that is not an object, and a
-//! search over a changed list with a title that is not ASCII (catalog_search.rs). An empty
+//! search over a changed list with a title or year that is not text or a number. An empty
 //! catalog is None too (Node then answers another way).
 
 pub use crate::catalog_changed::ListChecks;

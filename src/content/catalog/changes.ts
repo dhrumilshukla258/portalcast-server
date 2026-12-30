@@ -126,6 +126,43 @@ export async function changesSince(db: Sequelize, since: number, limit = 5000): 
   })) as any[];
 }
 
+/** Changes a snapshot file does not hold yet, by what they are; `listBytes`: the changed lists as stored (deflated). */
+export interface Waiting { listBytes: number; categories: number; people: number; credits: number; titles: number }
+
+export async function waitingChanges(db: Sequelize, since: number): Promise<Waiting> {
+  const of = (tbl: string, name: string) => `IFNULL(SUM(tbl = '${tbl}'), 0) AS ${name}`;
+  const [row] = (await db.query(
+    `SELECT (SELECT IFNULL(SUM(octet_length(value)), 0) FROM xtream_cache WHERE key IN (SELECT key FROM catalog_changes WHERE tbl = 'list' AND seq > ?)) AS listBytes, ${of("genres", "categories")}, ${of("person", "people")}, ${of("credits", "credits")}, ${of("title", "titles")} FROM catalog_changes WHERE seq > ?`,
+    { replacements: [since, since], type: QueryTypes.SELECT },
+  )) as any[];
+  return row;
+}
+
+/** A file this old is made again for any change. */
+export const FILE_AGE_MS = 12 * 3_600_000;
+
+/** Changed lists this large weigh on memory: they are held unpacked, about five times this. */
+const LIST_BYTES = 2_000_000;
+
+/**
+ * Whether the waiting changes are worth a new file (236 MB written for 132k titles). Every reader lays them over
+ * the older file itself, except people search and the People tab, which know the people as they are in the file.
+ * So: a real share of the people or their credits (a new install fills up quickly), changed lists
+ * that weigh on memory, or a change of the categories. The rest waits until the file is FILE_AGE_MS old.
+ * Rust: catalog_keeper.rs `is_worth_a_file`.
+ */
+export function isWorthAFile(w: Waiting, counts: Record<string, number>): boolean {
+  const share = (n: number, of: number | undefined, part: number) => n > 0 && n * part >= (of ?? 0);
+  return w.listBytes >= LIST_BYTES || w.categories > 0
+    || share(w.people, counts.people, 20) || share(w.credits, counts.copies, 20) || share(w.titles, counts.copies, 4);
+}
+
+/** Whether people, their credits or titles changed after `since`. */
+export async function peopleChangedSince(db: Sequelize, since: number): Promise<boolean> {
+  const rows = await db.query("SELECT 1 FROM catalog_changes WHERE seq > ? AND tbl IN ('person', 'credits', 'title') LIMIT 1", { replacements: [since], type: QueryTypes.SELECT });
+  return rows.length > 0;
+}
+
 /** Category list cache keys changed after `since` (every one: there are about 200 such keys). */
 export async function listChangesSince(db: Sequelize, since: number): Promise<string[]> {
   const rows = (await db.query("SELECT key FROM catalog_changes WHERE tbl = 'list' AND seq > ?", {

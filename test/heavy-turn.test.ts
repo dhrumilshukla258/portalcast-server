@@ -149,7 +149,10 @@ test("a routine catalog build waits for its turn; a viewer's load and a build th
   try {
     await saveSetting("catalogSnapshot", true);
     await startCatalogSnapshot();
-    const change = (id: number) => ContentMeta.upsert({ id: `movie_${id}`, type: "movie", name: `Title ${id}`, portalCategoryId: "1", groupKey: `movie:${id}`, enrichedAt: new Date() } as any);
+    /** Ten new titles: enough of them to be worth a build (content/catalog/changes.ts isWorthAFile). */
+    const change = async (id: number) => {
+      for (let n = id * 100; n < id * 100 + 10; n++) await ContentMeta.upsert({ id: `movie_${n}`, type: "movie", name: `Title ${n}`, portalCategoryId: "1", groupKey: `movie:${n}`, enrichedAt: new Date() } as any);
+    };
     /** Changes the catalog and looks until a build is due; the last look is not waited for. */
     const due = async (id: number) => {
       await change(id);

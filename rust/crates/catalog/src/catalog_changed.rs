@@ -11,9 +11,7 @@
 //! `CAP_BYTES`; a list that would pass the cap is left to Node (None), as is one this cannot
 //! write as Node does (restringify, ids that are objects).
 //!
-//! The search needs a title folded with NFKD, which this has no tables for: a list with a title
-//! that is not ASCII (or a title or year that is not text or a number) is browsable but not
-//! `searchable`.
+//! A list with a title or year that is not text or a number is browsable but not `searchable`.
 
 use crate::catalog_all::prefix;
 use crate::catalog_file::CatalogFile;

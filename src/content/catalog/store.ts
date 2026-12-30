@@ -10,7 +10,8 @@
 // rebuildCatalogSoon) reads `kept`, not `current`. One lock (withHeavyLock) keeps a build, a load and
 // an index build from running together.
 //
-// Rebuilds on change (merged: 60 s after the last change, at most every 10 min). Between
+// Rebuilds on change (merged: 60 s after the first change, at most every 10 min, and only when the
+// changes are worth a new file or the file is 12 hours old: changes.ts isWorthAFile). Between
 // rebuilds, readers check each category list against the cache version the snapshot matches
 // (listMatchesSnapshot) and read a changed list from the cache instead (catalog/views.ts).
 
@@ -25,7 +26,7 @@ import { readGenres } from "@/infra/storage";
 import { buildSnapshot, type BuildInput, type ColumnSpec } from "./builder";
 import { CatalogSnapshot } from "./snapshot";
 import { ConfigProfile } from "@/models/ConfigProfile";
-import { setChangeCapture, latestChange, pruneChanges, listChangesSince, changesSince } from "./changes";
+import { setChangeCapture, latestChange, pruneChanges, listChangesSince, changesSince, waitingChanges, isWorthAFile, peopleChangedSince, FILE_AGE_MS } from "./changes";
 import { xtreamCacheKeyVersion } from "@/services/xtreamCache";
 import { besideHeavyTurns, inHeavyTurn } from "@/infra/heavyTurn";
 import { listSnapshotFiles, readSnapshotFile, readSnapshotHeader, writeSnapshotFile, type FileHeader } from "./format";
@@ -57,6 +58,11 @@ let building = false;
 let again: string | null = null;
 let lastBuildAt = 0;
 let pendingSince = 0;
+/** The last build made no file: the next is due whatever changed. */
+let owed = false;
+/** The last count of the waiting changes: for this file, up to this change, made then. */
+let weighed = { version: -1, upTo: -1, at: 0, isWorth: false };
+const WEIGH_MS = 60_000;
 let pollTimer: NodeJS.Timeout | null = null;
 /** The highest change-log position seen (poll, catalogChanges, builds); null before any. */
 let knownChange: number | null = null;
@@ -87,6 +93,7 @@ async function setKept(header: Pick<FileHeader, "version" | "builtAt" | "counts"
   const bytes = await import("fs").then((fs) => fs.promises.stat(file)).then((st) => st.size, () => 0);
   kept = { version: header.version, builtAt: header.builtAt, file, counts: header.counts, bytes };
   noFile = false;
+  owed = false;
 }
 
 let holdAllowedOverride: boolean | null = null;
@@ -273,6 +280,7 @@ export function rebuildCatalogSnapshot(reason: string): Promise<void> {
   building = true;
   buildReason = reason;
   pendingSince = 0;
+  owed = true; // until its file is there (setKept)
   lastBuildTry = Date.now();
   // Not in line: the poll stood there already, and for anything else a viewer may be waiting. It has a place of
   // its own, also the one that follows it (`again`), which outlives the poll's turn.
@@ -564,6 +572,24 @@ export function rebuildCatalogSoon(reason: string): void {
  *  or a build that cannot wait, goes ahead of it. */
 let inLine = false;
 
+/** Whether people search and the People tab (made from the snapshot) are behind the database. */
+export async function peopleBehind(): Promise<boolean> {
+  const held = heldCatalog();
+  return !!held && peopleChangedSince(sequelize, held.version);
+}
+
+/** Whether the changes up to `newest` are worth a new file now. */
+async function isBuildDue(newest: number, now: number): Promise<boolean> {
+  if (owed || !kept || now - Date.parse(kept.builtAt) >= FILE_AGE_MS) return true;
+  const { version, counts } = kept;
+  if (weighed.version !== version || (weighed.upTo !== newest && now - weighed.at >= WEIGH_MS)) {
+    try {
+      weighed = { version, upTo: newest, at: now, isWorth: isWorthAFile(await waitingChanges(sequelize, version), counts) };
+    } catch { return false; } // looked at again in 5 s
+  }
+  return weighed.isWorth;
+}
+
 async function poll(): Promise<void> {
   if (building) return;
   let v: number;
@@ -574,8 +600,9 @@ async function poll(): Promise<void> {
   if (held && v <= held.version) { pendingSince = 0; return; }
   const now = Date.now();
   if (!pendingSince) pendingSince = now;
-  // Rebuild once the changes have stopped for a minute, and not more often than every 10 min.
+  // Rebuild once changes have waited a minute, not more often than every 10 min, and only when it is worth it.
   if (inLine || now - pendingSince < QUIET_MS || now - lastBuildAt < MIN_REBUILD_MS) return;
+  if (!(await isBuildDue(v, now)) || inLine || building) return;
   inLine = true;
   const seen = lastBuildAt;
   try {

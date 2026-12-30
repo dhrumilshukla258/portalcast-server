@@ -1,6 +1,7 @@
 //! Keeps the catalog's snapshot file and version up to date (src/content/catalog/store.ts): looks at the
 //! change log every 5 s, counts the version (answer_version.rs), and has a new file built when the
-//! changes have waited a minute and the last build is 10 minutes old. A build is this program run
+//! changes have waited a minute, the last build is 10 minutes old, and they are worth a new file
+//! (`is_worth_a_file`) or the file is 12 hours old. A build is this program run
 //! once more (catalog_build.rs), so its memory goes back when it ends. Looks go on meanwhile and
 //! the version moves (Node's stands still during a build).
 //!
@@ -44,6 +45,12 @@ pub const LOOK_EVERY: Duration = Duration::from_secs(5);
 const QUIET_MS: u64 = 60_000;
 /// Builds are this far apart, and this long after an old file was found at the start (MIN_REBUILD_MS).
 const APART_MS: u64 = 10 * 60_000;
+/// A file this old is made again for any change (changes.ts FILE_AGE_MS).
+const FILE_AGE_MS: u64 = 12 * 3_600_000;
+/// Changed lists this large weigh on memory: they are held unpacked, about five times this.
+const LIST_BYTES: i64 = 2_000_000;
+/// The waiting changes are counted this often at most (store.ts WEIGH_MS).
+const WEIGH_MS: u64 = 60_000;
 /// How long a build may take (format.ts BUILD_TIMEOUT_MS).
 const BUILD_LIMIT: Duration = Duration::from_secs(600);
 /// Log entries older than this go after a build (changes.ts pruneChanges).
@@ -137,6 +144,8 @@ pub struct State {
     soon: Option<&'static str>,
     /// The last build failed, and what it was for still stands.
     owed: bool,
+    /// The waiting changes are not worth a new file yet.
+    is_small: bool,
     prune: bool,
     /// A build was made because the reader refused the file; none more until it has opened one.
     rebuilt_refused: bool,
@@ -158,7 +167,12 @@ pub fn next(s: &State, now: u64, newest: i64) -> Step {
     }
     let past = |since: Option<u64>, ms: u64| since.is_none_or(|at| now.saturating_sub(at) >= ms);
     let quiet = s.pending.is_some() && past(s.pending, QUIET_MS);
-    if quiet && past(s.last_build, APART_MS) && (s.failures < 2 || past(s.last_try, APART_MS)) {
+    let is_worth = s.owed || !s.is_small;
+    if quiet
+        && is_worth
+        && past(s.last_build, APART_MS)
+        && (s.failures < 2 || past(s.last_try, APART_MS))
+    {
         return Step::Build(CHANGES);
     }
     Step::Nothing
@@ -238,6 +252,39 @@ impl State {
     }
 }
 
+/// Changes the file does not hold yet, by what they are (changes.ts Waiting); `list_bytes`: the
+/// changed lists as stored (deflated).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Waiting {
+    list_bytes: i64,
+    categories: i64,
+    people: i64,
+    credits: i64,
+    titles: i64,
+}
+
+/// changes.ts isWorthAFile: every reader lays the waiting changes over the older file itself,
+/// except people search and the People tab, which know the people as they are in the file. So a real
+/// share of the people or their credits, changed lists that weigh on memory, or a change of the
+/// categories.
+fn is_worth_a_file(w: &Waiting, copies: i64, people: i64) -> bool {
+    let share = |n: i64, of: i64, part: i64| n > 0 && n * part >= of;
+    w.list_bytes >= LIST_BYTES
+        || w.categories > 0
+        || share(w.people, people, 20)
+        || share(w.credits, copies, 20)
+        || share(w.titles, copies, 4)
+}
+
+/// The last count of the waiting changes: for this file, up to this change, made then.
+#[derive(Clone, Copy, Debug)]
+struct Weighed {
+    version: i64,
+    newest: i64,
+    at: u64,
+    is_worth: bool,
+}
+
 // ── the file ──
 
 /// A usable snapshot file.
@@ -245,6 +292,9 @@ impl State {
 struct Kept {
     path: PathBuf,
     version: i64,
+    /// How many copies of titles and how many people it holds.
+    copies: i64,
+    people: i64,
     checksum: String,
     built_at: String,
     bytes: u64,
@@ -330,6 +380,8 @@ fn read_header(path: &Path) -> Result<Kept, String> {
     Ok(Kept {
         path: path.to_path_buf(),
         version: header["version"].as_i64().ok_or("no version")?,
+        copies: header["counts"]["copies"].as_i64().unwrap_or(0),
+        people: header["counts"]["people"].as_i64().unwrap_or(0),
         checksum: header["checksum"].as_str().unwrap_or("").to_string(),
         built_at: header["builtAt"].as_str().unwrap_or("").to_string(),
         bytes: meta.len(),
@@ -396,6 +448,25 @@ fn read(conn: &Connection) -> rusqlite::Result<Look> {
         profile,
         settings,
         schema,
+    })
+}
+
+/// changes.ts waitingChanges.
+fn waiting(conn: &Connection, since: i64) -> rusqlite::Result<Waiting> {
+    conn.prepare_cached(
+        "SELECT (SELECT IFNULL(SUM(octet_length(value)), 0) FROM xtream_cache \
+         WHERE key IN (SELECT key FROM catalog_changes WHERE tbl = 'list' AND seq > ?1)), \
+         IFNULL(SUM(tbl = 'genres'), 0), IFNULL(SUM(tbl = 'person'), 0), \
+         IFNULL(SUM(tbl = 'credits'), 0), IFNULL(SUM(tbl = 'title'), 0) FROM catalog_changes WHERE seq > ?1",
+    )?
+    .query_row([since], |row| {
+        Ok(Waiting {
+            list_bytes: row.get(0)?,
+            categories: row.get(1)?,
+            people: row.get(2)?,
+            credits: row.get(3)?,
+            titles: row.get(4)?,
+        })
     })
 }
 
@@ -666,6 +737,7 @@ struct Inside {
     unreadable: bool,
     /// Why the newest file cannot be used, as last said.
     bad_file: Option<String>,
+    weighed: Option<Weighed>,
     watch: Watch,
 }
 
@@ -701,6 +773,7 @@ impl Keeper {
                     wrong: Vec::new(),
                     unreadable: false,
                     bad_file: None,
+                    weighed: None,
                     watch: Watch::default(),
                 }),
             }),
@@ -839,6 +912,10 @@ impl Keeper {
         let is_other_profile =
             is_first && found_file.is_some_and(|kept| self.profile_changed_since(kept));
         let node = (!self.is_live()).then(|| (self.shared.setup.node)());
+        // The shadow finds the file Node has just made: whether it was due is asked of the one before.
+        let weighed = held.as_ref().filter(|_| !self.is_live()).or(found_file);
+        let is_small =
+            weighed.is_some_and(|kept| !self.is_worth_it(kept, look.newest.unwrap_or(0)));
         let took = u64::try_from(at.elapsed().as_micros()).unwrap_or(u64::MAX);
         let now = (self.shared.setup.clock)();
         // May wait while the reader checks a new file: the version goes first.
@@ -865,6 +942,7 @@ impl Keeper {
             inside.kept.clone()
         };
         let is_live = self.is_live();
+        inside.state.is_small = is_small;
         let step = inside.step(now, &look, kept, is_other_profile, &reader, is_live);
         if let Some(node) = node {
             inside.watch_node(now, &look, node.as_ref(), took);
@@ -875,6 +953,37 @@ impl Keeper {
             self.log(event);
         }
         step
+    }
+
+    /// store.ts isBuildDue: whether the changes up to `newest` are worth a new file now.
+    fn is_worth_it(&self, kept: &Kept, newest: i64) -> bool {
+        if newest <= kept.version {
+            return true;
+        }
+        let old = crate::time::now_ms().saturating_sub(FILE_AGE_MS);
+        if kept.built_at <= crate::time::iso(old) {
+            return true;
+        }
+        let now = (self.shared.setup.clock)();
+        if let Some(last) = self.inside().weighed.filter(|w| w.version == kept.version)
+            && (last.newest == newest || now.saturating_sub(last.at) < WEIGH_MS)
+        {
+            return last.is_worth;
+        }
+        let conn = self.shared.conn.lock();
+        let conn = conn.unwrap_or_else(PoisonError::into_inner);
+        let Some(Ok(changes)) = conn.as_ref().map(|conn| waiting(conn, kept.version)) else {
+            return false; // looked at again in 5 s
+        };
+        drop(conn);
+        let is_worth = is_worth_a_file(&changes, kept.copies, kept.people);
+        self.inside().weighed = Some(Weighed {
+            version: kept.version,
+            newest,
+            at: now,
+            is_worth,
+        });
+        is_worth
     }
 
     /// store.ts profileChangedSince: the file does not say whose categories it holds. A profile
@@ -1495,6 +1604,79 @@ mod tests {
         let mut state = State::default();
         state.begin(5000, Some(4), true);
         assert_eq!(next(&state, 5000, 4), Step::Build(PROFILE));
+    }
+
+    /// The same table as test/catalog-worth.test.ts.
+    #[test]
+    fn a_real_share_of_the_file_is_worth_a_new_one() {
+        let none = Waiting::default();
+        let worth = |w: Waiting| is_worth_a_file(&w, 1000, 4000);
+        assert!(!worth(none));
+        assert!(!worth(Waiting {
+            list_bytes: 1_999_999,
+            ..none
+        }));
+        assert!(worth(Waiting {
+            list_bytes: 2_000_000,
+            ..none
+        }));
+        assert!(worth(Waiting {
+            categories: 1,
+            ..none
+        }));
+        assert!(!worth(Waiting {
+            people: 199,
+            ..none
+        }));
+        assert!(worth(Waiting {
+            people: 200,
+            ..none
+        }));
+        assert!(!worth(Waiting {
+            credits: 49,
+            ..none
+        }));
+        assert!(worth(Waiting {
+            credits: 50,
+            ..none
+        }));
+        assert!(!worth(Waiting {
+            titles: 249,
+            ..none
+        }));
+        assert!(worth(Waiting {
+            titles: 250,
+            ..none
+        }));
+        // An empty file: anything it could hold.
+        assert!(!is_worth_a_file(&none, 0, 0));
+        assert!(is_worth_a_file(&Waiting { people: 1, ..none }, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_small_change_waits_until_the_file_is_old() {
+        let world = World::new("small", Mode::Live);
+        world.keeper.look().await;
+        for n in 1..=20 {
+            world.title(n);
+        }
+        world.keeper.build(START).await.unwrap();
+        assert_eq!(world.keeper.look().await, Step::Prune);
+        world.run("UPDATE content_meta SET rating = 7 WHERE id = 'movie_1'");
+        assert_eq!(world.pass(7200).await, []);
+        assert!(world.keeper.version().is_some());
+        // More of them, until they are a real share.
+        world.run("UPDATE content_meta SET rating = 8 WHERE rowid <= 5");
+        assert_eq!(world.pass(120).await.len(), 24, "due at every look");
+        world.keeper.build(CHANGES).await.unwrap();
+        assert_eq!(world.keeper.look().await, Step::Prune);
+
+        world.run("UPDATE content_meta SET rating = 9 WHERE id = 'movie_1'");
+        assert_eq!(world.pass(1200).await, []);
+        let old = crate::time::now_ms() - FILE_AGE_MS;
+        world.keeper.inside().kept.as_mut().unwrap().built_at = crate::time::iso(old);
+        assert_eq!(world.pass(5).await.len(), 1);
+        world.end();
     }
 
     /// A build for the other profile that failed is still due, though the log has not moved.
