@@ -224,6 +224,12 @@ pub enum Drawn {
     Node(Left),
 }
 
+/// jellyfinAppUrl: Jellyfin's address as the apps reach it, else the server's.
+pub fn app_base(config: &Config) -> Option<String> {
+    let own = portalcast_net::outcome::base_url(&config.jellyfin_app_url, "set");
+    own.or_else(|| Server::of(config).map(|s| s.base))
+}
+
 /// jellyfinDirectLink: a link the app plays by itself, with the viewer's own login.
 pub fn direct_link(
     config: &Config,
@@ -232,8 +238,7 @@ pub fn direct_link(
     token: &str,
     converted: bool,
 ) -> Option<String> {
-    let own = portalcast_net::outcome::base_url(&config.jellyfin_app_url, "set");
-    let base = own.or_else(|| Server::of(config).map(|s| s.base))?;
+    let base = app_base(config)?;
     let is_login = (8..=128).contains(&login.len())
         && login
             .bytes()
