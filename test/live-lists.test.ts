@@ -18,14 +18,15 @@ const media = (first: number, count: number) =>
   `#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:${first}\n${Array.from({ length: count }, (_, i) => `#EXTINF:4,\nseg${first + i}.ts`).join("\n")}\n`;
 
 /** Runs with every media playlist answering `list()`, and segments answering their own address. */
-async function withChannel(list: (url: string) => string, fn: (asked: string[]) => Promise<void>) {
+async function withChannel(list: (url: string) => string | { status: number; data: string }, fn: (asked: string[]) => Promise<void>) {
   Object.assign(initialConfig, { providerType: "xtream" });
   const get = httpClient.get, provider = serverManager.getProvider;
   const asked: string[] = [];
   (httpClient as any).get = async (url: string, config: any) => {
     asked.push(url);
     if (config?.responseType) return { status: 200, data: Buffer.from(url), headers: { "content-type": "video/mp2t" }, config: { url } };
-    return { status: 200, data: url.endsWith("master.m3u8") ? MASTER : list(url), headers: {}, config: { url } };
+    const got = url.endsWith("master.m3u8") ? MASTER : list(url);
+    return { ...(typeof got === "string" ? { status: 200, data: got } : got), headers: {}, config: { url } };
   };
   (serverManager as any).getProvider = () => ({ getChannelLink: async () => ({ js: { cmd: `${BASE}master.m3u8` } }) });
   try { await fn(asked); } finally { (httpClient as any).get = get; (serverManager as any).getProvider = provider; }
@@ -62,6 +63,16 @@ test("a segment asked for before its playlist: that playlist is read", async () 
     // A link from before the playlist was part of it: the variant played when none is named.
     assert.equal(await fetched("lists-2<_>8"), at(NAMES[5], 8));
     await assert.rejects(liveStreamService.getSegmentByResourceId("lists-2<_>99<_>sd/index.m3u8", {}, "viewer"), /not found/);
+  });
+});
+
+test("an error page is no playlist: the app gets the error, the segments stay known", async () => {
+  let fails = false;
+  await withChannel(() => (fails ? { status: 502, data: "502 Bad Gateway" } : media(50, 2)), async () => {
+    await play("lists-error", NAMES[0]);
+    fails = true;
+    assert.deepEqual(await liveStreamService.getPlaylist("lists-error", "1", NAMES[0], "viewer"), { error: "Upstream Error 502", code: 502 });
+    assert.equal(await fetched("lists-error<_>50<_>hd/index.m3u8"), at(NAMES[0], 50));
   });
 });
 

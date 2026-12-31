@@ -15,7 +15,8 @@
 //! - What goes to the provider with a segment is the app's User-Agent, Accept and Range, nothing else.
 //!
 //! As Node does, though it looks odd: a segment's error page is kept and sent as a 200 (players skip
-//! one bad segment, and stop at an error), and a playlist's second try is used whatever its status.
+//! one bad segment, and stop at an error). A playlist is the other way round: players ask again after an
+//! error, and stop at a playlist that is none.
 //!
 //! Not as Node: who opens a channel gets the master that the first look brought. Node asks for it twice, and
 //! where it is a redirect to an address of its own each time, that is a second session.
@@ -494,6 +495,10 @@ impl Live {
             let address = slot.with(|c| c.renewed(&name, &master.text, &master.from));
             let address = address.ok_or_else(gone)?.ok_or(Bad::Address)?;
             got = play.fetch(&address).await?;
+            // The lines of an error page would take the place of the real segments.
+            if !got.status.is_success() {
+                return Err(Wrong::Upstream(got.status.as_u16()));
+            }
         }
         // Under the name the app was given, not the one it leads to now: its links stay the same.
         let kept = slot.with(|c| {
@@ -1209,6 +1214,24 @@ mod tests {
         setup: &portalcast_net::testing::Setup,
         channels: &[&str],
     ) -> Vec<Result<u16, &'static str>> {
+        asked_with(live, setup, channels, "").await
+    }
+
+    /// The same for the playlist that plays.
+    async fn played_at_once(
+        live: &Live,
+        setup: &portalcast_net::testing::Setup,
+        channels: &[&str],
+    ) -> Vec<Result<u16, &'static str>> {
+        asked_with(live, setup, channels, "&play=1").await
+    }
+
+    async fn asked_with(
+        live: &Live,
+        setup: &portalcast_net::testing::Setup,
+        channels: &[&str],
+        more: &str,
+    ) -> Vec<Result<u16, &'static str>> {
         let (tokens, events) = (StreamTokens::default(), StreamEvents::default());
         let access_log: Arc<AccessLog> = Arc::default();
         let (method, headers) = (Method::GET, HeaderMap::new());
@@ -1217,7 +1240,7 @@ mod tests {
             .map(|cmd| {
                 let (meta, own) = (Arc::default(), Own::default());
                 let token = tokens.mint(cmd, "v", None, &meta, own, now_ms());
-                format!("t={}", token.hex())
+                format!("t={}{more}", token.hex())
             })
             .collect();
         let ctxs: Vec<Ctx<'_>> = queries
@@ -1289,6 +1312,31 @@ mod tests {
         assert_eq!(then, [Ok(200), Err("odd_channel"), Ok(500)]);
         let last = asked_at_once(&live, &setup, &[&endless]).await;
         assert_eq!(last, [Ok(500)], "nor is it left later");
+    }
+
+    /// A provider that fails for a moment: the app gets the error, and the segments it has stay known.
+    #[tokio::test]
+    async fn an_error_page_is_no_playlist() {
+        let all = recorded();
+        let setup = set_up(&all, &all["scenarios"][0]["head"]).await;
+        let master = json!({ "text": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n" });
+        let pages = |variant: Value| {
+            *setup.provider.pages.lock().unwrap() =
+                json!({ "tv.invalid/x": master, "tv.invalid/v.m3u8": variant });
+        };
+        let live = Live::default();
+        let cmd = "http://tv.invalid/x";
+        let known = || {
+            live.slot(cmd)
+                .with(|c| c.segment(50, Some("v.m3u8")))
+                .flatten()
+        };
+        pages(json!({ "text": "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:50\n#EXTINF:4,\na.ts\n" }));
+        assert_eq!(played_at_once(&live, &setup, &[cmd]).await, [Ok(200)]);
+        assert!(known().is_some());
+        pages(json!({ "status": 502, "text": "502 Bad Gateway" }));
+        assert_eq!(played_at_once(&live, &setup, &[cmd]).await, [Ok(502)]);
+        assert!(known().is_some());
     }
 
     /// The channel's address leads to another session each time it is asked for.

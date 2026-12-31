@@ -304,6 +304,10 @@ export class LiveStreamService {
           const subUrl = new URL(newSubpath || subpath, record.baseUrl).href;
           res = await fetchPlaylist(subUrl, true);
           this.cache.set(cmd, record as CacheRecord);
+          // An error page is no playlist: players ask again after an error, and stop at a playlist that is none.
+          if (res.status < 200 || res.status >= 300) {
+            return { error: `Upstream Error ${res.status}`, code: res.status };
+          }
         }
 
         const from = res.request?.res?.responseUrl || res.config?.url || subUrl;
