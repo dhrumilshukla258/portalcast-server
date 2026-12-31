@@ -12,7 +12,7 @@
 
 use crate::outbound_way::{By, Proxy, Ways};
 use crate::provider_pace::locked;
-use crate::upstream::{Facts, Failed, Reach, Resolver, host_key};
+use crate::upstream::{Facts, Failed, Reach, Resolver, first_to_answer, host_key};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty};
 use hyper::Request;
@@ -27,14 +27,11 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+#[cfg(test)]
 use tokio::net::TcpStream;
 use tokio::time::{Instant, timeout};
 use url::Url;
 
-/// Node leaves connecting to the system, which gives up after about two minutes on Linux.
-const CONNECT: Duration = Duration::from_secs(130);
-/// An address that is not the last one is given up sooner.
-const CONNECT_NEXT: Duration = Duration::from_secs(5);
 const KEPT: usize = 5;
 const KEPT_FOR: Duration = Duration::from_secs(30);
 
@@ -214,7 +211,7 @@ impl Client {
         self.whole(begun, limit, max_body).await
     }
 
-    /// The same up to where the answer's body begins.
+    /// The same up to where the answer's body begins. Connecting may take `limit` too, as with axios.
     pub async fn open(
         &self,
         url: &Url,
@@ -238,7 +235,8 @@ impl Client {
                 Err(Lost::For(failed)) => return Err(failed),
             }
         }
-        let connection = self.connect(&place, &allowed, way).await?;
+        let connected = timeout(limit, self.connect(&place, &allowed, way)).await;
+        let connection = connected.map_err(|_| Failed::Timeout("connecting"))??;
         let got = begin(connection, head, limit).await;
         got.map_err(|lost| match lost {
             Lost::Closed => Failed::Closed.into(),
@@ -330,23 +328,12 @@ impl Client {
             }
             return start(encrypted(host, wire).await?, place, peer, None).await;
         }
-        let mut why = Failed::Lookup;
-        for (i, peer) in allowed.iter().enumerate() {
-            let is_last = i + 1 == allowed.len();
-            let limit = if is_last { CONNECT } else { CONNECT_NEXT };
-            match timeout(limit, TcpStream::connect((*peer, *port))).await {
-                Err(_) => why = Failed::Timeout("connecting"),
-                Ok(Err(error)) => why = Failed::Connect(error.kind().to_string()),
-                Ok(Ok(tcp)) => {
-                    let _ = tcp.set_nodelay(true);
-                    if !https {
-                        return start(tcp, place, Some(*peer), None).await;
-                    }
-                    return start(encrypted(host, tcp).await?, place, Some(*peer), None).await;
-                }
-            }
+        let (tcp, peer) = first_to_answer(allowed, *port).await?;
+        let _ = tcp.set_nodelay(true);
+        if !https {
+            return start(tcp, place, Some(peer), None).await;
         }
-        Err(why)
+        start(encrypted(host, tcp).await?, place, Some(peer), None).await
     }
 }
 
@@ -354,8 +341,7 @@ async fn encrypted<T>(host: &str, stream: T) -> Result<tokio_rustls::client::Tls
 where
     T: AsyncRead + AsyncWrite + Unpin,
 {
-    let tls = timeout(CONNECT, crate::upstream::secured(host, stream)).await;
-    let tls = tls.map_err(|_| Failed::Timeout("connecting"))?;
+    let tls = crate::upstream::secured(host, stream).await;
     tls.map_err(|failed| match failed {
         Failed::Tls(why @ ("no root certificates" | "name")) => Failed::Tls(why),
         _ => Failed::Tls("handshake"),
@@ -460,6 +446,55 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On Linux a machine whose queue of new connections is full does not answer, as one that is off.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_address_that_does_not_answer_holds_nobody_up() {
+        use crate::upstream::Place as Host;
+        use tokio::net::{TcpListener, TcpSocket};
+
+        let alive = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = alive.local_addr().unwrap().port();
+        let silent = TcpSocket::new_v4().unwrap();
+        silent.bind(([127, 0, 0, 2], port).into()).unwrap();
+        let _silent = silent.listen(1).unwrap();
+        let mut waiting = Vec::new();
+        while let Ok(tcp) = timeout(
+            Duration::from_millis(300),
+            TcpStream::connect(("127.0.0.2", port)),
+        )
+        .await
+        {
+            waiting.push(tcp.unwrap());
+            assert!(waiting.len() < 100, "its queue is never full");
+        }
+
+        let client = Client::new(Arc::default());
+        let both: [IpAddr; 2] = [[127, 0, 0, 2].into(), [127, 0, 0, 1].into()];
+        let place = (false, "tv.invalid".to_string(), port);
+        let connected = timeout(Duration::from_secs(3), client.connect(&place, &both, None)).await;
+        let connection = connected.expect("the next address waits").unwrap();
+        assert_eq!(connection.peer, Some(both[1]));
+
+        // The only address: given up when the caller's time is over.
+        let facts = Facts {
+            provider: Some(Host {
+                host: "127.0.0.2".into(),
+                port,
+            }),
+            ..Facts::default()
+        };
+        let url = Url::parse(&format!("http://127.0.0.2:{port}/")).unwrap();
+        let reach = Reach::Relay {
+            home_network: false,
+        };
+        let limit = Duration::from_millis(300);
+        let asked = client.open(&url, b"", (reach, &facts), limit);
+        let got = timeout(Duration::from_secs(3), asked).await;
+        let failed = got.expect("no end to it").err().unwrap();
+        assert_eq!(failed.why, Failed::Timeout("connecting"));
+    }
 
     #[test]
     fn a_proxy_is_given_the_whole_address_and_the_rest_as_it_is() {
