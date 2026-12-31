@@ -1068,6 +1068,29 @@ async fn the_audio_follows_the_channel_to_a_new_link() {
     assert_eq!(masters, 1, "{asked:?}");
 }
 
+/// A track's segment is found also when the channel has to be looked at first.
+#[tokio::test]
+async fn a_tracks_segment_is_found_after_a_restart() {
+    let viewer = a_viewer(Duration::ZERO).await;
+    let master = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI=\"en/a.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n";
+    let media = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:4,\ns1.ts\n";
+    viewer.pages(json!({
+        "cdn.invalid/a/m.m3u8?t=1": { "text": master },
+        "cdn.invalid/a/v.m3u8": { "text": media },
+        "cdn.invalid/a/en/a.m3u8": { "text": media },
+        "cdn.invalid/a/en/s1.ts": { "n": 300 },
+    }));
+    let node = node(links_to(1), 0);
+    let (_, master) = text_of(viewer.ask(&node, &viewer.link(CMD)).await).await;
+    let audio = master.split('"').nth(1).unwrap().to_string();
+    let (_, track) = text_of(viewer.ask(&node, &audio).await).await;
+    let segment = links_in(&track)[0].clone();
+    // The channel is forgotten, the app's links are not.
+    let slot = slot_of(&viewer);
+    locked(&slot.held).record = None;
+    assert_eq!(text_of(viewer.ask(&node, &segment).await).await.0, 200);
+}
+
 /// An answer by the old link that comes late changes nothing.
 #[test]
 fn a_renewed_link_is_not_undone() {
