@@ -943,7 +943,7 @@ async fn fetch_segment(
     let most = room.fit(length).await?;
     let kind = got.headers.get(header::CONTENT_TYPE).cloned();
     let kind = kind.filter(|k| !k.is_empty());
-    let Read::Whole(bytes) = read(got, most).await else {
+    let Read::Whole(bytes) = room.read(got, length, most).await else {
         return None;
     };
     Some(Segment {

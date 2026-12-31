@@ -6,11 +6,17 @@
 //! - **At most `MAX_BYTES` are kept** (Node counts only segments, 500 of them); the oldest go first. What
 //!   is being sent stays until it is sent, whether kept or not.
 //! - **At most `FETCHING` are on their way** at once: each takes room before it is asked for. One that
-//!   gets none in time is None here, and is passed on as it arrives, which holds next to nothing.
+//!   gets none in time is None here, and is passed on as it arrives, which holds next to nothing. One that
+//!   does not tell its length gets more room as it grows: asked for again, all that came would come twice.
 //! - A failure is not kept, nor a segment whose number now stands for another address (a provider that
 //!   starts again from 1). Only the path counts: a query can carry a new token each time.
 
+use crate::live::MAX_SEGMENT;
+use crate::stream_playlist::{PLAYLIST_LIMIT, Read, read};
+use crate::stream_relay::is_packed;
+use crate::upstream::Got;
 use bytes::Bytes;
+use http_body_util::BodyExt;
 use hyper::header::HeaderValue;
 use std::collections::HashMap;
 use std::future::Future;
@@ -63,6 +69,33 @@ impl Room {
             drop(self.held.split(held - wanted));
         }
         Some(most)
+    }
+
+    /// The body of a segment of this length, for which there is room for `most` bytes.
+    pub async fn read(&mut self, got: Got, length: Option<usize>, mut most: usize) -> Read {
+        if length.is_some() || is_packed(&got.headers) {
+            return read(got, most).await;
+        }
+        let (mut body, mut bytes) = (got.body, Vec::new());
+        loop {
+            let frame = match tokio::time::timeout(PLAYLIST_LIMIT, body.frame()).await {
+                Ok(Some(Ok(frame))) => frame,
+                Ok(None) => return Read::Whole(bytes),
+                Ok(Some(Err(_))) | Err(_) => return Read::Cut,
+            };
+            let Ok(data) = frame.into_data() else {
+                continue;
+            };
+            let size = bytes.len() + data.len();
+            if size > most {
+                let more = (2 * most).min(MAX_SEGMENT);
+                if size > more || self.fit(Some(more)).await.is_none() {
+                    return Read::Large;
+                }
+                most = more;
+            }
+            bytes.extend_from_slice(&data);
+        }
     }
 }
 

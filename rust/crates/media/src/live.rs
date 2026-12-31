@@ -786,7 +786,7 @@ impl Play<'_> {
         };
         let kind = got.headers.get(header::CONTENT_TYPE).cloned();
         let kind = kind.filter(|k| !k.is_empty());
-        let bytes = match read(got, most).await {
+        let bytes = match room.read(got, length, most).await {
             Read::Whole(bytes) if status != 429 => bytes,
             _ => {
                 relays.count_live(false, Some(status));

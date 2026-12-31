@@ -1187,6 +1187,30 @@ async fn segments_only_node_reads_move_the_channel() {
     assert!(since() > before, "as long as it is watched");
 }
 
+/// A segment in chunks, larger than what is first held for one: it is asked for once, and kept.
+#[tokio::test]
+async fn a_large_segment_of_unknown_length_comes_once() {
+    const SIZE: usize = 17 * 1024 * 1024;
+    let viewer = a_viewer(Duration::ZERO).await;
+    let mut pages = channel(1);
+    pages["cdn.invalid/a/s1.ts"] = json!({ "n": SIZE, "frame": "chunked" });
+    viewer.pages(pages);
+    let node = node(links_to(1), 0);
+    let play = format!("{}&play=1", viewer.link(CMD));
+    let (_, text) = text_of(viewer.ask(&node, &play).await).await;
+    let segment = links_in(&text)[0].clone();
+    viewer.asked();
+    for _ in 0..2 {
+        let response = viewer.ask(&node, &segment).await.ok().unwrap().response;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(bytes.len(), SIZE);
+    }
+    let asked = viewer.asked();
+    let times = asked.iter().filter(|a| a.ends_with("/s1.ts")).count();
+    assert_eq!(times, 1, "{asked:?}");
+}
+
 #[tokio::test]
 async fn a_part_is_cut_out_of_a_segment_that_is_here() {
     let mut viewer = a_viewer(Duration::ZERO).await;
