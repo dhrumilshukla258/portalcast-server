@@ -294,6 +294,7 @@ async fn downloads_are_answered_as_node_answers_them() {
         let downloads = Downloads {
             upstream: setup.relays.upstream(),
             direct: true,
+            alone: false,
         };
         let request = Request::of(case);
         let nobody = None::<&crate::provider_side::Side>;
@@ -400,12 +401,63 @@ async fn a_redirected_playlists_entries_are_beside_where_it_came_from() {
     let downloads = Downloads {
         upstream: setup.relays.upstream(),
         direct: true,
+        alone: false,
     };
     let request = Request::of(case.unwrap());
     let nobody = None::<&crate::provider_side::Side>;
     let (got, _) = ask(&downloads, &request, &setup.facts, nobody).await;
     let (bytes, whole) = read(got.unwrap().response.into_body()).await;
     assert_eq!((bytes.len(), whole), (300, true));
+}
+
+/// A server that packs whatever it is asked: without Node there is nobody else to unpack it.
+#[tokio::test]
+async fn what_a_provider_packs_is_kept_without_node() {
+    let all = recorded();
+    let cases = all["downloads"]["cases"].as_array().unwrap();
+    let setup = set_up(&all, &all["downloads"]["head"]).await;
+    let nobody = None::<&crate::provider_side::Side>;
+    let find = |name: &str| cases.iter().find(|case| case["name"] == name).unwrap();
+    let packed = find("packed by the provider");
+    let mut pages = packed["pages"].clone();
+    let gzip = [["Content-Encoding", "gzip"]];
+    // Two segments, s1.ts and s2.ts; the first is 200,000 zeros.
+    let list = "H4sIAAAAAAAC/1N2jQjxNQ7lUgbSnn5uVmY6XMWGeiXFKAJGIAEAgJd/ISoAAAA=";
+    let zeros = concat!(
+        "H4sIAAAAAAAC/+3BMQEAAADCoPVPbQZ/oAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAACA1wB7WOBcQA0DAA==",
+    );
+    pages["cdn.invalid/hls/a.m3u8"] = json!({ "headers": gzip, "b64": list });
+    pages["cdn.invalid/hls/s1.ts"] = json!({ "headers": gzip, "b64": zeros });
+    pages["cdn.invalid/hls/s2.ts"] = json!({ "n": 200 });
+    *setup.provider.pages.lock().unwrap() = pages;
+    let mut downloads = Downloads {
+        upstream: setup.relays.upstream(),
+        direct: true,
+        alone: false,
+    };
+    let playlist = Request::of(find("a playlist"));
+    let (got, _) = ask(&downloads, &playlist, &setup.facts, nobody).await;
+    assert_eq!(got.err(), Some("encoding"), "Node's, while there is one");
+
+    downloads.alone = true;
+    let (got, _) = ask(&downloads, &playlist, &setup.facts, nobody).await;
+    let (mut body, mut sizes) = (got.unwrap().response.into_body(), Vec::new());
+    while let Some(frame) = body.frame().await {
+        sizes.push(frame.unwrap().into_data().unwrap().len());
+    }
+    assert_eq!(sizes.iter().sum::<usize>(), 200_200);
+    assert!(sizes.iter().all(|size| *size <= PIECE), "{sizes:?}");
+
+    // A file goes on as it came, and says so.
+    let file = Request::of(packed);
+    let (got, _) = ask(&downloads, &file, &setup.facts, nobody).await;
+    let response = got.unwrap().response;
+    assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
+    let (bytes, whole) = read(response.into_body()).await;
+    assert_eq!((bytes.len(), whole), (26, true));
 }
 
 /// A body that is open as long as somebody holds it.
@@ -461,6 +513,7 @@ async fn a_portals_file_is_resumed_on_one_connection() {
     let downloads = Downloads {
         upstream: setup.relays.upstream(),
         direct: true,
+        alone: false,
     };
     let portal = OneAtATime {
         open: Arc::default(),

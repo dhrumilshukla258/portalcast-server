@@ -6,8 +6,8 @@
 //! ps.postOff). Every read is positional and only of the ranges the query needs; names and
 //! photos are read for the hits only. rust/tests/cases/people-search.json is recorded from Node.
 //!
-//! Left to Node (None): a query with a non-ASCII character (Node folds accents), a snapshot
-//! without the ps.* sections, and any read error. A query whose normalized form is shorter than
+//! Left to Node (None): a snapshot without the ps.* sections, and any read error. Accents are folded as in Node
+//! (search_fold.rs). A query whose normalized form is shorter than
 //! two characters (blank, "a", "!!!") has an answer of its own: nobody, no featured person.
 //! A snapshot without ps.shows answers as Node does: hits without `shows` and `movies`.
 //!

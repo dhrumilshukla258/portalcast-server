@@ -17,6 +17,7 @@ use portalcast_catalog::{
 };
 use portalcast_media::{live_portal, local_files, media_probe};
 use portalcast_net::{
-    api, hapi_bytes, outcome, provider_door, stream_events, stream_relay, stream_tokens, upstream,
+    api, hapi_bytes, outcome, provider_door, stream_events, stream_playlist, stream_relay,
+    stream_tokens, upstream,
 };
 use portalcast_provider::{provider_downloads, provider_side, provider_stalker};

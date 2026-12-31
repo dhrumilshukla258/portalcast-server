@@ -383,9 +383,7 @@ impl Asked {
 
 /// hapi cuts ranges by itself, and reads conditions its own way.
 fn is_plain(headers: &HeaderMap) -> bool {
-    !headers.contains_key(header::RANGE)
-        && !headers.contains_key(header::IF_RANGE)
-        && hapi_bytes::is_readable(headers)
+    !crate::rust_switch::leaves_part(headers) && hapi_bytes::is_readable(headers)
 }
 
 /// What the two routes for players are answered with.

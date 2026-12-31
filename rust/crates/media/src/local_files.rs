@@ -1161,7 +1161,7 @@ impl Library {
         }
         let headers = ctx.request.headers;
         // hapi cuts ranges itself.
-        if headers.contains_key(header::RANGE) || headers.contains_key(header::IF_RANGE) {
+        if crate::rust_switch::leaves_part(headers) {
             return Err("range");
         }
         let id = asked.id.strip_prefix("LF").unwrap_or("");

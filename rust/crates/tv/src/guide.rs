@@ -933,7 +933,7 @@ impl Guides {
         now_ms: u64,
     ) -> Option<Response<Body>> {
         // hapi cuts ranges itself; and these headers are read only when sent once.
-        if http.headers.contains_key(header::RANGE) || http.headers.contains_key(header::IF_RANGE) {
+        if crate::rust_switch::leaves_part(http.headers) {
             return None;
         }
         let none_match = single(http.headers, header::IF_NONE_MATCH)?;

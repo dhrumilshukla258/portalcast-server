@@ -103,12 +103,10 @@ impl Asked {
     /// the body is read.
     pub fn is_read_here(&self, headers: &HeaderMap) -> bool {
         // hapi cuts ranges itself.
-        let odd = [
-            header::RANGE,
-            header::TRANSFER_ENCODING,
-            header::CONTENT_ENCODING,
-        ];
-        if odd.iter().any(|name| headers.contains_key(name)) {
+        let odd = [header::TRANSFER_ENCODING, header::CONTENT_ENCODING];
+        if portalcast_base::rust_switch::leaves_part(headers)
+            || odd.iter().any(|name| headers.contains_key(name))
+        {
             return false;
         }
         let text = |name| {
