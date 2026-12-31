@@ -40,6 +40,7 @@ import {
   streamUserLabel,
   CACHE_DURATION_MS,
   resolveStalkerUrl,
+  fileRequest,
   resolveHlsSegmentUrls,
   streamHlsSegments,
   enrichArtworkFromTmdb,
@@ -173,11 +174,12 @@ export const downloadRoutes: ServerRoute[] = [
 
             // If we got a valid download link, let's request it
             if (resolvedUrl && !resolvedUrl.includes("error=nothing_to_play") && !(linkData?.js?.error === "nothing_to_play")) {
-              const config = stalker._getAxiosRequestConfig({}, token || "");
+              const session = stalker._getAxiosRequestConfig({}, token || "");
+              const config = fileRequest(resolvedUrl, session.headers, session.params);
               
               // Validate that get_download_link.php doesn't return 404
               const validateRes = await axios({
-                ...relayAgents,
+                ...relayAgents, beforeRedirect: config.beforeRedirect,
                 method: "get",
                 url: resolvedUrl,
                 headers: config.headers,
@@ -193,16 +195,16 @@ export const downloadRoutes: ServerRoute[] = [
                   if (resolvedUrl.includes(".m3u8")) {
                     // HLS-backed VOD: the playlist alone isn't a playable file, so stream every
                     // media segment through in order, one at a time, without buffering server-side.
-                    const segmentUrls = await resolveHlsSegmentUrls(resolvedUrl, config.headers, config.params);
+                    const segmentUrls = await resolveHlsSegmentUrls(resolvedUrl, session.headers, session.params);
                     const filename = buildFilename(isSeriesBool, "ts");
-                    return h.response(Readable.from(streamHlsSegments(segmentUrls, config.headers, config.params), { objectMode: false }))
+                    return h.response(Readable.from(streamHlsSegments(segmentUrls, session.headers, session.params), { objectMode: false }))
                       .header("Content-Type", "video/mp2t")
                       .header("Content-Disposition", `attachment; filename="${filename}"`)
                       .code(200);
                   }
 
                   const response = await axios({
-                    ...relayAgents,
+                    ...relayAgents, beforeRedirect: fileRequest(resolvedUrl, {}).beforeRedirect,
                     method: "get",
                     url: resolvedUrl,
                     headers: config.headers,
@@ -255,14 +257,14 @@ export const downloadRoutes: ServerRoute[] = [
               playUrl = resolveStalkerUrl(stalker, playUrl);
             }
             if (playUrl) {
-              const config = stalker._getAxiosRequestConfig({}, token || "");
+              const session = stalker._getAxiosRequestConfig({}, token || "");
 
               // If playUrl is an m3u8 playlist, stream its segments through in order instead of
               // saving the bare playlist (which isn't a playable file on its own).
               if (playUrl.includes(".m3u8") || playUrl.includes("index.m3u8")) {
-                const segmentUrls = await resolveHlsSegmentUrls(playUrl, config.headers, config.params);
+                const segmentUrls = await resolveHlsSegmentUrls(playUrl, session.headers, session.params);
                 const filename = buildFilename(isSeriesBool, "ts");
-                return h.response(Readable.from(streamHlsSegments(segmentUrls, config.headers, config.params), { objectMode: false }))
+                return h.response(Readable.from(streamHlsSegments(segmentUrls, session.headers, session.params), { objectMode: false }))
                   .header("Content-Type", "video/mp2t")
                   .header("Content-Disposition", `attachment; filename="${filename}"`)
                   .code(200);
@@ -272,8 +274,7 @@ export const downloadRoutes: ServerRoute[] = [
                   ...relayAgents,
                   method: "get",
                   url: playUrl,
-                  headers: config.headers,
-                  params: config.params,
+                  ...fileRequest(playUrl, session.headers, session.params),
                   responseType: "stream",
                   validateStatus: () => true,
                 });
@@ -384,8 +385,7 @@ export const downloadRoutes: ServerRoute[] = [
           ...relayAgents,
           method: "get",
           url: targetUrl,
-          headers: headers,
-          params: params,
+          ...fileRequest(targetUrl, headers, params),
           responseType: "stream",
           validateStatus: () => true,
         });

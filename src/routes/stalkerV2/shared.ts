@@ -2,7 +2,7 @@ import { Op } from "sequelize";
 import { ContentMeta } from "@/models/ContentMeta";
 import { withArtUrls } from "@/content/library/art";
 import { logger } from "@/infra/logger";
-import { relayAgents } from "@/infra/upstreamGuard";
+import { isProviderHost, relayAgents } from "@/infra/upstreamGuard";
 import { isUnservable } from "@/infra/imageFetch";
 import { groupDataFor, ratingFields } from "@/content/titleRatings";
 import { sealCmd } from "@/infra/sealedCmd";
@@ -73,22 +73,49 @@ export const resolveStalkerUrl = (stalker: any, urlPath: string): string => {
   return `${stalker.getBaseUrl()}${normalizedPath}`;
 };
 
+/** What a device says to any host; the rest (MAC, serial number, token) is for the portal's own (rust/crates/provider/src/provider_downloads.rs). */
+const isForAll = (name: string) => /^(accept|user-agent)$/i.test(name);
+
+/** The axios options for a file of the portal's: its session goes to the portal's host only, also after a redirect, and not
+ *  on from https to http. */
+export function fileRequest(url: string, headers: Record<string, any>, params: Record<string, any> = {}) {
+  const isOwn = isProviderHost(new URL(url).hostname);
+  let isHttps = /^https:/i.test(url);
+  return {
+    headers: isOwn ? headers : Object.fromEntries(Object.entries(headers).filter(([name]) => isForAll(name))),
+    params: isOwn ? params : {},
+    beforeRedirect: (next: Record<string, any>) => {
+      const isOpen = isHttps && next.protocol !== "https:";
+      isHttps = next.protocol === "https:";
+      if (!isOpen && isProviderHost(String(next.hostname))) return;
+      for (const name of Object.keys(next.headers)) if (!isForAll(name)) delete next.headers[name];
+    },
+  };
+}
+
+/** As provider_downloads.rs: playlists that lead to another one, the size of each, and of all addresses together. */
+const PLAYLISTS = 5;
+const PLAYLIST_BYTES = 8 * 1024 * 1024;
+const SEGMENTS_BYTES = 32 * 1024 * 1024;
+
 // Resolves an HLS playlist to its ordered list of absolute media-segment URLs,
-// following one level of master->variant redirection if the playlist has no segments of its own.
+// following master->variant redirection if the playlist has no segments of its own.
 export const resolveHlsSegmentUrls = async (
   playlistUrl: string,
   headers: Record<string, any>,
   params: Record<string, any>,
+  left = PLAYLISTS,
 ): Promise<string[]> => {
   let isRedirected = false;
+  const file = fileRequest(playlistUrl, headers, params);
   const res = await axios({
     ...relayAgents,
     method: "get",
     url: playlistUrl,
-    headers,
-    params,
+    ...file,
     responseType: "text",
-    beforeRedirect: () => { isRedirected = true; },
+    maxContentLength: PLAYLIST_BYTES,
+    beforeRedirect: (next) => { isRedirected = true; file.beforeRedirect(next); },
     validateStatus: () => true,
   });
   if (res.status !== 200 && res.status !== 206) {
@@ -99,7 +126,7 @@ export const resolveHlsSegmentUrls = async (
 
   // Many CDNs gate every segment (not just the master playlist) behind the same
   // ?token=...&filter=... query string, which relative segment URIs don't carry on their
-  // own — so it has to be forwarded onto each resolved segment/variant URL.
+  // own — so it has to be forwarded onto each resolved segment/variant URL of the same host.
   // Entries are beside where the list came from: after a redirect, not where it was asked for.
   const from: string = (isRedirected && res.request?.res?.responseUrl) || playlistUrl;
   const queryIndex = from.indexOf("?");
@@ -107,22 +134,32 @@ export const resolveHlsSegmentUrls = async (
   const playlistQuery = queryIndex === -1 ? "" : from.slice(queryIndex + 1);
   const baseUrl = baseNoQuery.substring(0, baseNoQuery.lastIndexOf("/") + 1);
 
+  const hostOf = (url: string) => { try { return new URL(url).hostname; } catch { return null; } };
+  const host = hostOf(from);
   const resolveUri = (uri: string): string => {
-    const absolute = uri.startsWith("http") ? uri : `${baseUrl}${uri}`;
-    if (!playlistQuery || absolute.includes("?")) return absolute;
+    const isWhole = uri.startsWith("http");
+    const absolute = isWhole ? uri : `${baseUrl}${uri}`;
+    if (!playlistQuery || absolute.includes("?") || (isWhole && hostOf(uri) !== host)) return absolute;
     return `${absolute}?${playlistQuery}`;
   };
 
   const variantLine = lines.find((l) => !l.startsWith("#") && l.includes(".m3u8"));
   if (variantLine) {
-    return resolveHlsSegmentUrls(resolveUri(variantLine), headers, params);
+    if (left === 0) throw new Error("HLS playlists without end");
+    return resolveHlsSegmentUrls(resolveUri(variantLine), headers, params, left - 1);
   }
 
   const segmentLines = lines.filter((l) => !l.startsWith("#"));
   if (segmentLines.length === 0) {
     throw new Error("HLS playlist contained no segments");
   }
-  return segmentLines.map(resolveUri);
+  let size = 0;
+  return segmentLines.map((line) => {
+    const segment = resolveUri(line);
+    size += segment.length;
+    if (size > SEGMENTS_BYTES) throw new Error("HLS playlist too long");
+    return segment;
+  });
 };
 
 // Lazily fetches and yields each segment in order, one at a time — the server never
@@ -137,8 +174,7 @@ export async function* streamHlsSegments(
       ...relayAgents,
       method: "get",
       url: segUrl,
-      headers,
-      params,
+      ...fileRequest(segUrl, headers, params),
       responseType: "stream",
       validateStatus: () => true,
     });

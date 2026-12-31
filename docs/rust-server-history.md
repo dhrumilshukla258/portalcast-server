@@ -1596,7 +1596,18 @@ test/request-url.test.ts.
 - The access log and "Now watching" name the client by the rule of the limits and bans: X-Forwarded-For counts from a trusted proxy only. A path that is read as another one has a line with how it was sent. A request
   that is answered 400 because nobody can read it has its line, and a `%` that starts no code counts towards a ban; a Host with an interface (`[fe80::1%25eth0]`) passes. `live-portal.json`: the address in six steps
   changed by hand. Tests: `the_access_log_names_the_client`, `what_nobody_can_read_leaves_a_trace`, `requests_nobody_can_read_are_told_apart`.
-- The provider's name and the guide link's, once they have had a public address, do not lead to this machine or a link-local address; home addresses stay allowed. Tests:
-  `a_name_that_was_public_never_leads_to_this_machine`, `test/upstream-guard.test.ts`.
-- With `TRUSTED_PROXIES=private`, clients with a private address behind the proxy each have their own address in the limits, the log and "Now watching" (the first hop when all are trusted); before, they shared the
+- The provider's name and the guide link's, once they have had a public address, do not lead to this machine or a link-local address; home addresses stay allowed. The same for the provider's images. One list of at
+  most 64 names for the whole program; saving a profile forgets its names (`POST /names/forget` tells the front door). Tests: `a_name_that_was_public_never_leads_to_this_machine`,
+  `a_public_name_is_known_to_all_until_it_is_saved`, `test/upstream-guard.test.ts`, `test/image-fetch.test.ts`.
+- With `TRUSTED_PROXIES=private`, clients with a private address behind the proxy each have their own address in the limits, the log and "Now watching" (the last hop, which our own proxy wrote, when all are trusted); before, they shared the
   proxy's. They are still never banned. Tests: `clients_at_home_behind_the_proxy_are_told_apart`, `what_nobody_can_read_leaves_a_trace`, `test/client-ip.test.ts`.
+- A refresh token from before tokens were recorded ends with the account's sign-ins too. Tests: `an_unrecorded_refresh_token_ends_with_the_sign_ins`, `test/refresh-tokens.test.ts`.
+- Node decides what becomes of an account at an admin's sign-in inside the transaction, as Rust does. Test: `test/admin-sign-in.test.ts`.
+- Hostile requests have one security row a minute for each address and reason, all still count toward a ban; paths are stored up to 300 characters, and at most 1,000 events wait for one write (every 2 s). Tests:
+  `a_flood_of_hostile_requests_is_stored_once_a_minute`, `test/hostile-requests.test.ts`.
+- Without Node, a request refused for its body has its line in the access log; the line of one that nobody can read is printable ASCII. Tests: `a_request_refused_for_its_body_has_its_line_in_the_log`,
+  `a_log_line_holds_printable_text_only`.
+- Downloads: the portal's MAC, serial number and token go to the portal's host only in Node too, and in neither program on from https to http; a playlist's query goes to addresses of its own host; Node follows 5
+  playlists in a row, of 8 MB each. Tests: `test/redirected-playlist.test.ts`, `addresses_are_read_as_node_reads_them`.
+- OpenSubtitles in Node, as in Rust: a login's server counts only when it is one of theirs, nothing that is posted follows a redirect, and the key stays behind on a redirect to another host. Test:
+  `test/subtitle-sources.test.ts`.

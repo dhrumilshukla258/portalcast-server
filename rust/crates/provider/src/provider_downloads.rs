@@ -220,6 +220,8 @@ impl Files {
         let (all, device) = access.map_err(|trouble| format!("{trouble:?}"))?;
         let facts = session.facts();
         let mut url = Url::parse(url).map_err(|_| "not an address".to_string())?;
+        // After a step from https to http anybody on the way can read along.
+        let mut is_open = false;
         for hop in 0..=REDIRECTS {
             let host = url.host_str().unwrap_or_default();
             let is_own = facts.is_provider_host(host);
@@ -229,7 +231,7 @@ impl Files {
                 url.set_query(Some(&format!("{before}{}", query(&device))));
             }
             session.count_file(is_own);
-            let mut headers = headers_for(&all, is_own);
+            let mut headers = headers_for(&all, is_own && !is_open);
             headers.extend(resume.clone());
             let ask = Ask {
                 method: Method::GET,
@@ -249,6 +251,7 @@ impl Files {
             let next = String::from_utf8_lossy(next.as_bytes());
             let next = url.join(&next).map_err(|_| "a redirect to nowhere")?;
             drop(got);
+            is_open |= url.scheme() == "https" && next.scheme() == "http";
             url = next;
             let _ = url.set_username("");
             let _ = url.set_password(None);
@@ -426,7 +429,7 @@ pub enum Lines {
     Nothing,
 }
 
-/// shared.ts resolveHlsSegmentUrls. What the playlist's own address has after its `?` goes on to those
+/// shared.ts resolveHlsSegmentUrls. What the playlist's own address has after its `?` goes on to those of the same host
 /// that have nothing there: many file servers want it at each segment.
 pub fn lines_of(text: &str, url: &str) -> Lines {
     let lines = text.split('\n').map(crate::settings::js_trim);
@@ -435,12 +438,16 @@ pub fn lines_of(text: &str, url: &str) -> Lines {
         .collect();
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
     let folder = path.rfind('/').map_or("", |at| &path[..=at]);
+    let host_of = |address: &str| Some(Url::parse(address).ok()?.host_str()?.to_string());
+    let host = host_of(url);
     let address = |line: &str| {
-        let whole = match line.starts_with("http") {
+        let is_whole = line.starts_with("http");
+        let whole = match is_whole {
             true => line.to_string(),
             false => format!("{folder}{line}"),
         };
-        match query.is_empty() || whole.contains('?') {
+        let has_own = query.is_empty() || whole.contains('?');
+        match has_own || (is_whole && host_of(&whole) != host) {
             true => whole,
             false => format!("{whole}?{query}"),
         }

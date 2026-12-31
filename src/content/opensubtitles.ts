@@ -9,6 +9,20 @@ import { noteKey } from "@/services/ownerNotices";
 
 const OS_BASE = "https://api.opensubtitles.com/api/v1";
 
+/** One of OpenSubtitles' own servers (rust/crates/media/src/subtitle_search.rs log_in). */
+export const isOpenSubtitles = (host: unknown): host is string => typeof host === "string" && /^([a-z0-9.-]*\.)?opensubtitles\.com$/i.test(host);
+
+/** Calls that send something (a login, a file's number) follow no redirect, as in Rust. */
+const POST_ONCE = { timeout: 8000, maxRedirects: 0 };
+/** For the others: a redirect to somebody else's server gets neither the key nor the login. */
+export const openSubtitlesCall = {
+  timeout: 8000,
+  beforeRedirect: (next: Record<string, any>) => {
+    if (next.protocol === "https:" && isOpenSubtitles(next.hostname)) return;
+    for (const name of Object.keys(next.headers)) if (/^(api-key|authorization)$/i.test(name)) delete next.headers[name];
+  },
+};
+
 /** The headers of every OpenSubtitles API call. */
 export function openSubtitlesHeaders(bearerToken?: string, apiKey: string = serverOpenSubtitlesKey()) {
   return {
@@ -43,12 +57,12 @@ async function loginOpenSubtitlesUser(username: string, password: string, apiKey
     const { data } = await axios.post(
       `${OS_BASE}/login`,
       { username, password },
-      { headers: openSubtitlesHeaders(undefined, apiKey), timeout: 8000 },
+      { headers: openSubtitlesHeaders(undefined, apiKey), ...POST_ONCE },
     );
     if (!data?.token) return null;
     return {
       token: data.token,
-      baseUrl: data.base_url ? `https://${data.base_url}/api/v1` : OS_BASE,
+      baseUrl: isOpenSubtitles(data.base_url) ? `https://${data.base_url}/api/v1` : OS_BASE,
       expiresAt: Date.now() + SESSION_TTL_MS,
     };
   } catch (err: any) {
@@ -129,7 +143,7 @@ export async function searchSubtitles(params: {
     const { data } = await axios.get(`${OS_BASE}/subtitles`, {
       headers: openSubtitlesHeaders(undefined, apiKey),
       params: query,
-      timeout: 8000,
+      ...openSubtitlesCall,
     });
     // A viewer's own key is not the owner's matter.
     if (apiKey === setting<string>("openSubtitlesKey")) noteKey("opensubtitles", apiKey, false);
@@ -214,7 +228,7 @@ export async function resolveSubtitleDownloadUrl(fileId: number, appUserId?: num
     const { data } = await axios.post(
       `${base}/download`,
       { file_id: fileId },
-      { headers: openSubtitlesHeaders(session?.token, apiKey), timeout: 8000 },
+      { headers: openSubtitlesHeaders(session?.token, apiKey), ...POST_ONCE },
     );
     if (data?.link) noteOpenSubtitlesDownload(null, !session);
     return data?.link || null;
@@ -225,7 +239,7 @@ export async function resolveSubtitleDownloadUrl(fileId: number, appUserId?: num
       sessionCache.delete(appUserId);
       logger.warn(`[OpenSubtitles] linked session for user ${appUserId} rejected (401) — retrying anonymously`);
       try {
-        const { data } = await axios.post(`${OS_BASE}/download`, { file_id: fileId }, { headers: openSubtitlesHeaders(undefined, apiKey), timeout: 8000 });
+        const { data } = await axios.post(`${OS_BASE}/download`, { file_id: fileId }, { headers: openSubtitlesHeaders(undefined, apiKey), ...POST_ONCE });
         if (data?.link) noteOpenSubtitlesDownload(null, true);
         return data?.link || null;
       } catch (again: any) {
