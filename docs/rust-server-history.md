@@ -1650,3 +1650,7 @@ Tests: `a_channel_is_opened_with_one_request`, `an_error_page_is_no_playlist`, `
   playlists in a row, of 8 MB each. Tests: `test/redirected-playlist.test.ts`, `addresses_are_read_as_node_reads_them`.
 - OpenSubtitles in Node, as in Rust: a login's server counts only when it is one of theirs, nothing that is posted follows a redirect, and the key stays behind on a redirect to another host. Test:
   `test/subtitle-sources.test.ts`.
+2026-12-31, after the review of that batch: where series are kept apart, a flagged item among the films is neither stored as a series nor read past (Node's warm-up and refresh, Rust's warm-up and
+refresh; a page of only such ends the reading), and Rust's refresh of films no longer takes a series' number for a film's. A portal download sends the answer it has just checked instead of asking
+a second time. A sports league that could not be had is asked for again after five minutes. Tests: `a_series_among_the_films_is_left_alone_where_series_are_apart`,
+`bad_answers_give_no_league_and_are_asked_once`, and in `test/`: `series-info-kept`, `download-head`, `sports`. Rust not compiled or run when this was written.

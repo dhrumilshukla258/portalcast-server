@@ -589,7 +589,7 @@ async function load(): Promise<string> {
       leagues.set(slugs[i], await fetchLeague(slugs[i]));
     } catch (e: any) {
       failed.push(slugs[i]);
-      failedOnce.add(slugs[i]);
+      failedOnce.set(slugs[i], Date.now());
       logger.warn(`[sports] ${slugs[i]}: ${e?.response?.status ?? e?.message ?? e}`);
     }
   }
@@ -611,7 +611,11 @@ function loadOnce(): Promise<string> {
   return loading;
 }
 /** Leagues whose file failed in the last load (not retried at once, the hourly job does). */
-const failedOnce = new Set<string>();
+/** The leagues the last load could not get, and when. */
+const failedOnce = new Map<string, number>();
+const RETRY_FAILED_MS = 5 * 60_000;
+/** Failed so short ago that a visit does not ask again. A time still to come (the clock was set back) is not recent. */
+export const failedLately = (at: number | undefined, now: number): boolean => at !== undefined && at <= now && now - at < RETRY_FAILED_MS;
 
 /** The hourly job: fetches only while Sports is in use. */
 export async function refreshSports(): Promise<string> {
@@ -700,7 +704,7 @@ export async function sportsAnswer(days: number, chosen: string[] | null = null)
   scheduleHourly();
   const slugs = chosen && chosen.length ? chosen : configuredLeagues();
   for (const s of slugs) requested.set(s, Date.now());
-  if (mustLoad({ updatedAt, settingsChanged, hasAll: slugs.every((s) => leagues.has(s) || failedOnce.has(s)), hourlyElsewhere: onlineFromRust }, Date.now())) {
+  if (mustLoad({ updatedAt, settingsChanged, hasAll: slugs.every((s) => leagues.has(s) || failedLately(failedOnce.get(s), Date.now())), hourlyElsewhere: onlineFromRust }, Date.now())) {
     await Promise.race([loadOnce().catch(() => ""), new Promise((r) => setTimeout(r, FIRST_WAIT_MS))]);
   }
   const now = Date.now();
@@ -787,7 +791,7 @@ export async function sportsSkippedChannels(): Promise<string[]> {
 export async function noteWanted(slugs: string[]): Promise<void> {
   lastRequest = Date.now();
   for (const s of slugs) requested.set(s, Date.now());
-  if (updatedAt === 0 || settingsChanged || slugs.some((s) => !leagues.has(s) && !failedOnce.has(s))) {
+  if (updatedAt === 0 || settingsChanged || slugs.some((s) => !leagues.has(s) && !failedLately(failedOnce.get(s), Date.now()))) {
     await Promise.race([loadOnce().catch(() => ""), new Promise((r) => setTimeout(r, FIRST_WAIT_MS))]);
   }
 }

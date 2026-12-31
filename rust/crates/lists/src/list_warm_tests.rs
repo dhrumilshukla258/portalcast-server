@@ -1124,3 +1124,27 @@ fn entries_are_numbered_where_their_number_was() {
     let want = r#"[{"a":1,"num":1,"b":2},{"a":{"num":5},"num":2},{"num":3}]"#;
     assert_eq!(rows.text, want);
 }
+
+#[tokio::test]
+async fn a_series_among_the_films_is_left_alone_where_series_are_apart() {
+    let world = World::new();
+    world.genre(Kind::Films, "10");
+    world.list(Kind::Films, "10", [1]);
+    world.list(Kind::Shows, "10", [8, 9]);
+    world.store("portal_series_source", &json!("native"));
+    world.answer(|_, op, args| {
+        let pages = vec![vec![show(6)], vec![film(2)]];
+        page_of(&[("movies 10", pages)], op, args)
+    });
+    warm_films(&world.ctx()).await;
+    assert_eq!(world.questions(), ["movies 10 p1"]);
+    assert_eq!(world.ids(Kind::Shows, "10"), Some(vec![8, 9]));
+    assert_eq!(world.ids(Kind::Films, "10"), Some(vec![1]));
+    // A film with a series' number is new all the same, when the list is looked at again.
+    world.answer(|_, op, args| {
+        let pages = vec![vec![film(8), film(1)]];
+        page_of(&[("movies 10", pages)], op, args)
+    });
+    refresh(&world.ctx(), false, "10").await;
+    assert_eq!(world.ids(Kind::Films, "10"), Some(vec![8, 1]));
+}
