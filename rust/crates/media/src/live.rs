@@ -15,8 +15,8 @@
 //! - What goes to the provider with a segment is the app's User-Agent, Accept and Range, nothing else.
 //!
 //! As Node does, though it looks odd: a segment's error page is kept and sent as a 200 (players skip
-//! one bad segment, and stop at an error). A playlist is the other way round: players ask again after an
-//! error, and stop at a playlist that is none.
+//! one bad segment, and stop at an error). A playlist is the other way round: players ask again after a 5xx,
+//! and stop at a playlist that is none, or at a 4xx, which says that their own link is over (`none_twice`).
 //!
 //! Not as Node: who opens a channel gets the master that the first look brought. Node asks for it twice, and
 //! where it is a redirect to an address of its own each time, that is a second session.
@@ -173,6 +173,10 @@ struct Text {
 impl Text {
     fn is_usable(&self) -> bool {
         self.status.is_success() && !self.text.is_empty()
+    }
+
+    fn is_playlist(&self) -> bool {
+        self.status.is_success() && js_trim(&self.text).starts_with("#EXTM3U")
     }
 }
 
@@ -487,17 +491,17 @@ impl Live {
         };
         let address = slot.with(|c| c.address_of(&name)).ok_or_else(gone)?;
         let mut got = play.fetch(&address.ok_or(Bad::Address)?).await?;
-        if !got.is_usable() {
+        if !got.is_playlist() {
             let master = play.fetch(&play.master).await?;
             if !master.is_usable() {
-                return Err(Wrong::Upstream(master.status.as_u16()));
+                return Err(play.none_twice(master.status));
             }
             let address = slot.with(|c| c.renewed(&name, &master.text, &master.from));
             let address = address.ok_or_else(gone)?.ok_or(Bad::Address)?;
             got = play.fetch(&address).await?;
-            // The lines of an error page would take the place of the real segments.
-            if !got.status.is_success() {
-                return Err(Wrong::Upstream(got.status.as_u16()));
+            // The lines of another page would take the place of the real segments.
+            if !got.is_playlist() {
+                return Err(play.none_twice(got.status));
             }
         }
         // Under the name the app was given, not the one it leads to now: its links stay the same.
@@ -687,6 +691,19 @@ impl Play<'_> {
             self.relays.leave_host(&self.master, Use::Live, why);
         }
         Wrong::Node(why)
+    }
+
+    /// A variant that is no playlist, before and after the master was read again. The provider's 5xx is passed
+    /// on; its 4xx is not about the app's link.
+    fn none_twice(&self, status: StatusCode) -> Wrong {
+        if status.is_server_error() {
+            return Wrong::Upstream(status.as_u16());
+        }
+        let status = status.as_u16();
+        self.say(&format!(
+            "Error generating playlist: HTTP {status}, and no playlist"
+        ));
+        Wrong::Upstream(502)
     }
 
     /// A request that got no answer.
@@ -982,7 +999,7 @@ mod tests {
 
     /// Every channel's requests in turn: what was asked of the provider, the status, headers and bytes,
     /// the links (the same ones again where Node gives the same again), what is counted, and the log.
-    /// Node reads a new channel's master twice; here it is read once.
+    /// Node reads a new channel's master twice in a row; here it is read once.
     #[test]
     fn channels_are_answered_as_node_answers_them() {
         let all = recorded();
@@ -1119,11 +1136,15 @@ mod tests {
                 let mut of_node = step["asked"].as_array().unwrap().as_slice();
                 let mut metrics = step["metrics"].as_array().unwrap().as_slice();
                 let is_first = step["name"] == scenario["steps"][0]["name"];
-                if is_first && metrics.first().is_some_and(|m| m["ok"] == true) {
+                let opens = is_first && path == "/live.m3u8";
+                if opens && metrics.first().is_some_and(|m| m["ok"] == true) {
                     let first = &of_node[0]["asked"];
                     let again = of_node.iter().skip(1).position(|a| a["asked"] == *first);
                     if let Some(at) = again {
-                        (of_node, metrics) = (&of_node[at + 1..], &metrics[1..]);
+                        let (once, twice) = of_node.split_at(at + 1);
+                        assert_eq!(once, &twice[..once.len()], "{name}: read twice");
+                        assert_eq!(metrics[0], metrics[1], "{name}: read twice");
+                        (of_node, metrics) = (twice, &metrics[1..]);
                     }
                 }
                 let wanted: Vec<(String, BTreeMap<String, String>)> = of_node
@@ -1334,9 +1355,18 @@ mod tests {
         pages(json!({ "text": "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:50\n#EXTINF:4,\na.ts\n" }));
         assert_eq!(played_at_once(&live, &setup, &[cmd]).await, [Ok(200)]);
         assert!(known().is_some());
-        pages(json!({ "status": 502, "text": "502 Bad Gateway" }));
-        assert_eq!(played_at_once(&live, &setup, &[cmd]).await, [Ok(502)]);
-        assert!(known().is_some());
+        for (page, status) in [
+            (json!({ "status": 503, "text": "busy" }), 503),
+            (json!({ "status": 403, "text": "no" }), 502),
+            (json!({ "status": 404, "text": "gone" }), 502),
+            (json!({ "text": "<html>\nbusy\n</html>" }), 502),
+            (json!({ "text": "" }), 502),
+        ] {
+            pages(page.clone());
+            let got = played_at_once(&live, &setup, &[cmd]).await;
+            assert_eq!(got, [Ok(status)], "{page}");
+            assert!(known().is_some(), "{page}");
+        }
     }
 
     /// The channel's address leads to another session each time it is asked for.

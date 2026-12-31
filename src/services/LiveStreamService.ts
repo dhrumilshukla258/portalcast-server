@@ -92,6 +92,19 @@ export function allowedSubpath(
   return nearest([...record.offered.keys()].reverse(), name) ?? record.subpath;
 }
 
+const isPlaylist = (res: { status: number; data: unknown }): boolean =>
+  res.status >= 200 && res.status < 300 && String(res.data).trim().startsWith("#EXTM3U");
+
+/**
+ * A variant that is no playlist, before and after the master was read again. Players ask again after a 5xx, and stop
+ * at a playlist that is none, or at a 4xx, which says that their own link is over: the provider's is not about that.
+ */
+function noneTwice(status: number): { error: string; code: number } {
+  const code = status >= 500 && status < 600 ? status : 502;
+  if (code !== status) logger.warn(`Error generating playlist: HTTP ${status}, and no playlist`);
+  return { error: `Upstream Error ${code}`, code };
+}
+
 /** The headers a segment request takes to the provider. */
 function upstreamHeaders(headers: any): Record<string, string> {
   const out: Record<string, string> = {};
@@ -259,7 +272,7 @@ export class LiveStreamService {
         const subUrl = new URL(subpath, record.baseUrl).href;
         let res = await fetchPlaylist(subUrl, true);
 
-        if (res.status < 200 || res.status >= 300 || !res.data) {
+        if (!isPlaylist(res)) {
           logger.warn(
             `[LiveStreamService] Subpath fetch failed (status ${res.status}). Refreshing master URL...`,
           );
@@ -287,10 +300,7 @@ export class LiveStreamService {
             refreshedRes.status >= 300 ||
             !refreshedRes.data
           ) {
-            return {
-              error: `Upstream Error ${refreshedRes.status}`,
-              code: refreshedRes.status,
-            };
+            return noneTwice(refreshedRes.status);
           }
 
           record.baseUrl = newBaseUrl;
@@ -304,10 +314,8 @@ export class LiveStreamService {
           const subUrl = new URL(newSubpath || subpath, record.baseUrl).href;
           res = await fetchPlaylist(subUrl, true);
           this.cache.set(cmd, record as CacheRecord);
-          // An error page is no playlist: players ask again after an error, and stop at a playlist that is none.
-          if (res.status < 200 || res.status >= 300) {
-            return { error: `Upstream Error ${res.status}`, code: res.status };
-          }
+          // The lines of another page would take the place of the real segments.
+          if (!isPlaylist(res)) return noneTwice(res.status);
         }
 
         const from = res.request?.res?.responseUrl || res.config?.url || subUrl;

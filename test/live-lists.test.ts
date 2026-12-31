@@ -66,13 +66,18 @@ test("a segment asked for before its playlist: that playlist is read", async () 
   });
 });
 
-test("an error page is no playlist: the app gets the error, the segments stay known", async () => {
-  let fails = false;
-  await withChannel(() => (fails ? { status: 502, data: "502 Bad Gateway" } : media(50, 2)), async () => {
+test("what is no playlist is an error the app asks again after, and the segments stay known", async () => {
+  let page: string | { status: number; data: string } = media(50, 2);
+  await withChannel(() => page, async (asked) => {
     await play("lists-error", NAMES[0]);
-    fails = true;
-    assert.deepEqual(await liveStreamService.getPlaylist("lists-error", "1", NAMES[0], "viewer"), { error: "Upstream Error 502", code: 502 });
-    assert.equal(await fetched("lists-error<_>50<_>hd/index.m3u8"), at(NAMES[0], 50));
+    for (const [status, data, code] of [[503, "busy", 503], [403, "no", 502], [404, "gone", 502], [200, "<html>\nbusy\n</html>", 502], [200, "", 502]] as const) {
+      page = { status, data };
+      assert.deepEqual(await liveStreamService.getPlaylist("lists-error", "1", NAMES[0], "viewer"), { error: `Upstream Error ${code}`, code });
+    }
+    // Without another look at the playlist.
+    asked.length = 0;
+    assert.equal(await fetched("lists-error<_>51<_>hd/index.m3u8"), at(NAMES[0], 51));
+    assert.deepEqual(asked, [at(NAMES[0], 51)]);
   });
 });
 
