@@ -12,6 +12,7 @@ import { DeviceCode } from "../../models/DeviceCode";
 import { authCheck, secureCompare } from "../../auth/jwt";
 import { accessTokenFor, isOver } from "../../auth/accessToken";
 import { forgetAccountStatus } from "../../auth/accountStatus";
+import { endStreamsOf } from "@/services/viewerStreams";
 import { markSetupDone } from "./setup";
 import { v4 as uuidv4 } from "uuid";
 import { verifyPasswordEvenly, hashPassword } from "../../auth/password";
@@ -40,6 +41,30 @@ function generateUserCode(): string {
 // Helper to sanitize code for comparison
 function sanitizeCode(code: string): string {
   return code.toUpperCase().replace(/[^A-Z2-9]/g, "");
+}
+
+/** The same words in rust/crates/accounts/src/auth.rs. */
+const DISABLED = "Your account is disabled. Please contact the administrator.";
+
+/** An admin's from now on, as the account is at that moment. False: another admin switched this one off, which Google does not
+ *  undo; ADMIN_PASSWORD is the way back. When nobody had let the account in, or it was switched off, whatever was set up on it before
+ *  ends, its password and reset link too (rust/crates/accounts/src/accounts_write.rs `start_over`). */
+async function becomeAdmin(user: User, isGoogle: boolean): Promise<boolean> {
+  const isDone = await User.sequelize!.transaction({ type: Transaction.TYPES.IMMEDIATE }, async (transaction) => {
+    await user.reload({ transaction });
+    const startsOver = !user.isActive;
+    if (startsOver && isGoogle && user.role === "admin") return false;
+    Object.assign(user, { role: "admin", isActive: true });
+    if (startsOver) Object.assign(user, { passwordHash: null, salt: null, resetToken: null, resetTokenExpires: null });
+    await user.save({ transaction });
+    if (startsOver) await revokeAllForUser(user.id, "admin sign-in", transaction);
+    return true;
+  });
+  if (!isDone) return false;
+  // `signInsEndedAt`: the new tokens count from after it.
+  await user.reload();
+  forgetAccountStatus(user.id);
+  return true;
 }
 
 export const authRoutes: ServerRoute[] = [
@@ -104,16 +129,10 @@ export const authRoutes: ServerRoute[] = [
               }
             });
           } else {
-            let changed = false;
-            if (user.role !== "admin") {
-              user.role = "admin";
-              changed = true;
-            }
+            const isIn = user.role === "admin" && user.isActive;
+            if (!isIn && !(await becomeAdmin(user, true))) return h.response({ error: DISABLED }).code(403);
             if (avatarUrl && user.avatarUrl !== avatarUrl) {
               user.avatarUrl = avatarUrl;
-              changed = true;
-            }
-            if (changed) {
               await user.save();
             }
           }
@@ -212,9 +231,7 @@ export const authRoutes: ServerRoute[] = [
               }
             });
           } else if (adminUser.role !== "admin" || !adminUser.isActive) {
-            adminUser.role = "admin";
-            adminUser.isActive = true;
-            await adminUser.save();
+            await becomeAdmin(adminUser, false);
           }
 
           adminUser.lastLogin = new Date();
@@ -250,7 +267,7 @@ export const authRoutes: ServerRoute[] = [
 
         if (!user.isActive) {
           recordFromRequest(request, "login_disabled", null, user.id);
-          return h.response({ error: "Your account is disabled. Please contact the administrator." }).code(403);
+          return h.response({ error: DISABLED }).code(403);
         }
 
         user.lastLogin = new Date();
@@ -416,6 +433,7 @@ export const authRoutes: ServerRoute[] = [
           return h.response({ error: "Invalid or expired reset token" }).code(400);
         }
         forgetAccountStatus(user.id);
+        await endStreamsOf(user);
 
         return { success: true, message: "Password reset successfully. You can now log in." };
       } catch (error) {

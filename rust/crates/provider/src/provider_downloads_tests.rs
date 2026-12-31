@@ -315,6 +315,16 @@ fn addresses_are_read_as_node_reads_them() {
         assert_eq!(ending_of(url), want, "{url}");
     }
     assert_eq!(lines_of("#EXTM3U\n", "http://f.invalid/a"), Lines::Nothing);
+    // The query stays with the host that gave it.
+    let list = "a.ts\nhttp://f.invalid/b.ts\nhttp://g.invalid/c.ts\nhttp://g.invalid/d.ts?e=1";
+    let want = [
+        "http://f.invalid/v/a.ts?key=9",
+        "http://f.invalid/b.ts?key=9",
+        "http://g.invalid/c.ts",
+        "http://g.invalid/d.ts?e=1",
+    ];
+    let found = lines_of(list, "http://f.invalid/v/list.m3u8?key=9");
+    assert_eq!(found, Lines::Segments(want.map(String::from).to_vec()));
     // Short lines that a long query makes large: refused before they fill the memory.
     let long = format!("http://f.invalid/a?{}", "k".repeat(4000));
     assert_eq!(lines_of(&"a\n".repeat(100_000), &long), Lines::Nothing);

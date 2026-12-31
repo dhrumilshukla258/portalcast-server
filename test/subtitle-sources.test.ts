@@ -3,7 +3,7 @@
 // result failed in turn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { downloadableFirst, noteOpenSubtitlesDownload, openSubtitlesDownloadsFailing, openSubtitlesHeaders } from "../src/content/opensubtitles";
+import { downloadableFirst, isOpenSubtitles, openSubtitlesCall, noteOpenSubtitlesDownload, openSubtitlesDownloadsFailing, openSubtitlesHeaders } from "../src/content/opensubtitles";
 
 const r = (id: string, source: string) => ({ id, source });
 
@@ -57,4 +57,17 @@ test("every OpenSubtitles call asks for JSON only", () => {
   assert.equal(h.Accept, "application/json");
   assert.equal(h["Api-Key"], "k");
   assert.equal(openSubtitlesHeaders("tok", "k").Authorization, "Bearer tok");
+});
+
+test("OpenSubtitles' key and login go to its own servers only", () => {
+  for (const host of ["opensubtitles.com", "vip-api.opensubtitles.com"]) assert.equal(isOpenSubtitles(host), true, host);
+  for (const host of ["opensubtitles.com.example.org", "notopensubtitles.com", "example.org/x.opensubtitles.com", "a@opensubtitles.com", "", undefined, 5]) assert.equal(isOpenSubtitles(host), false, String(host));
+  const left = (protocol: string, hostname: string) => {
+    const headers: Record<string, string> = { "Api-Key": "k", Authorization: "Bearer t", Accept: "application/json" };
+    openSubtitlesCall.beforeRedirect({ protocol, hostname, headers });
+    return Object.keys(headers);
+  };
+  assert.deepEqual(left("https:", "www.opensubtitles.com"), ["Api-Key", "Authorization", "Accept"]);
+  assert.deepEqual(left("https:", "example.org"), ["Accept"]);
+  assert.deepEqual(left("http:", "www.opensubtitles.com"), ["Accept"]);
 });

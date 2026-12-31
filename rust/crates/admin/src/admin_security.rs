@@ -7,16 +7,17 @@
 //! - An address is banned the way the gate sees it: `2001:DB8::5` is `2001:db8::5`.
 //! - A page of events is at most 1,000, newest first.
 //! - The pages of events read on a connection of their own: up to a month of rows keeps nobody waiting.
-//! - Ending somebody's sign-ins is one transaction (admin.rs end_sign_ins).
+//! - Ending somebody's sign-ins is one transaction (admin.rs end_sign_ins); their stream links end right after.
 
 use crate::admin::{Admin, After, Refused, Said, end_sign_ins, part};
 use crate::admin_settings::{Asked, Ctx, as_text, body_of, not_found, number_of, number_text};
 use crate::catalog_page::json_str;
 use crate::client_ip::{TrustedProxies, normalize};
+use crate::outcome::viewer_labels;
 use crate::security::Event;
 use crate::time::sequelize_date;
 use rusqlite::types::Value as Stored;
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value as Json, json};
 use std::net::IpAddr;
 
@@ -279,10 +280,14 @@ fn user_of(path: &str) -> Result<i64, Refused> {
 /// Signs the account out everywhere.
 async fn revoke(path: &str, who: &Admin, x: &Ctx<'_>) -> Result<Said, Refused> {
     let (user, clock) = (user_of(path)?, x.clock.clone());
-    let ended = x
+    let (ended, viewers) = x
         .writing(who, move |tx| {
             // The time now that nobody else writes: a sign-in made while this waited ends too.
-            end_sign_ins(tx, user, "revoked by admin", clock()).map_err(Refused::from)
+            let ended = end_sign_ins(tx, user, "revoked by admin", clock())?;
+            let sql = "SELECT email FROM users WHERE id = ?1";
+            let email: Option<Option<String>> =
+                tx.query_row(sql, [user], |r| r.get(0)).optional()?;
+            Ok((ended, viewer_labels(user, email.flatten().as_deref())))
         })
         .await?;
     crate::log(
@@ -290,7 +295,10 @@ async fn revoke(path: &str, who: &Admin, x: &Ctx<'_>) -> Result<Said, Refused> {
     );
     let event = changed(who, path, "sessions_revoked", format!("user {user}"));
     let json = format!(r#"{{"success":true,"revoked":{ended}}}"#);
-    Ok(Said::ok(json).then(After::Forget(user)).then(event))
+    Ok(Said::ok(json)
+        .then(After::Forget(user))
+        .then(After::StreamsEnd(viewers))
+        .then(event))
 }
 
 /// `/api/admin/security/...`; admin_settings.rs answer passes them on.
@@ -356,10 +364,10 @@ mod tests {
             9000
         });
         let url = "/api/admin/security/sessions/7/revoke";
-        assert_eq!(
-            world.ask_at(clock, &admin(None), "POST", url, "").status,
-            200
-        );
+        let said = world.ask_at(clock, &admin(None), "POST", url, "");
+        assert_eq!(said.status, 200);
+        let ends = |after: &After| matches!(after, After::StreamsEnd(v) if v[..] == ["u@example.org", "user:7"]);
+        assert!(said.after.iter().any(ends), "the stream links end too");
         assert!(asked.load(std::sync::atomic::Ordering::Relaxed));
         let sql = "SELECT signInsEndedAt FROM users";
         let ended: String = held
@@ -518,7 +526,7 @@ mod tests {
             assert_eq!(said.status, case["status"], "{method} {url}");
             assert_eq!(said.json, case["text"].as_str().unwrap(), "{method} {url}");
             let is_ended = method == "POST" && said.status == 200;
-            let follows = matches!(&said.after[..], [After::Forget(_), After::Event(e)] if e.kind == "sessions_revoked");
+            let follows = matches!(&said.after[..], [After::Forget(_), After::StreamsEnd(viewers), After::Event(e)] if e.kind == "sessions_revoked" && !viewers.is_empty());
             assert_eq!(follows, is_ended);
         }
         let c = world.db.lock().unwrap();

@@ -16,8 +16,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 const FAIL_WINDOW_MS: u64 = 15 * 60 * 1000;
-/// An unknown stream link is noted once in this time per address: a player asks for its old one again and again.
-const OLD_LINK_EVERY_MS: u64 = 60 * 1000;
+/// What one address can do again and again has one row in this time: an unknown stream link (a player asks for its old one
+/// again and again), and a hostile request, for each reason.
+const NOTED_EVERY_MS: u64 = 60 * 1000;
+/// Of those remembered at once.
+const NOTED_MAX: usize = 10_000;
+/// Events that wait for the next write; more are not stored (they still count toward a ban).
+const PENDING_MAX: usize = 1_000;
 
 /// Failures that count toward a ban (throttling itself and admin actions do not; nor does an unknown stream link:
 /// after a restart every link an app has kept is one, and nobody guesses 128 random bits).
@@ -117,12 +122,37 @@ struct Pending {
 struct State {
     pending: Vec<Pending>,
     failures: HashMap<String, Vec<u64>>,
-    /// When an unknown stream link was last noted, per address.
-    old_links: HashMap<String, u64>,
+    /// When what is stored once a minute was last stored, by kind, address and reason.
+    noted: HashMap<String, u64>,
     /// In the order bans were made, as Node's Map keeps them (Admin › Security lists them so).
     bans: Vec<Ban>,
     stream_buckets: HashMap<String, Bucket>,
     auth_buckets: HashMap<String, Bucket>,
+}
+
+impl State {
+    /// Whether this one has its row for now; if not, it has from here on.
+    fn is_noted(&mut self, event: &Event, at: u64) -> bool {
+        let reason = match event.kind.as_str() {
+            "stream_token_invalid" => "",
+            // "url length 5000" is one reason, whatever the length.
+            "suspicious_request" => {
+                let reason = event.detail.as_deref().unwrap_or_default();
+                reason.trim_end_matches(|c: char| c.is_ascii_digit())
+            }
+            _ => return false,
+        };
+        let key = format!("{} {} {reason}", event.kind, event.ip);
+        let last = self.noted.get(&key);
+        if last.is_some_and(|last| at.saturating_sub(*last) < NOTED_EVERY_MS) {
+            return true;
+        }
+        if self.noted.len() >= NOTED_MAX {
+            self.noted.clear();
+        }
+        self.noted.insert(key, at);
+        false
+    }
 }
 
 struct Config {
@@ -383,6 +413,7 @@ impl Security {
         } else {
             &event.ip
         });
+        event.path = clip(event.path, 300);
         let bannable = BANNABLE.contains(&event.kind.as_str()) && self.can_ban(&event.ip);
         if event.kind == "refresh_reuse" {
             log(
@@ -394,14 +425,9 @@ impl Security {
         let mut ban_now = None;
         {
             let mut state = self.state();
-            if kind == "stream_token_invalid" {
-                let noted = state.old_links.get(&ip);
-                if noted.is_some_and(|noted| at.saturating_sub(*noted) < OLD_LINK_EVERY_MS) {
-                    return;
-                }
-                state.old_links.insert(ip.clone(), at);
+            if !state.is_noted(&event, at) && state.pending.len() < PENDING_MAX {
+                state.pending.push(Pending { event, at });
             }
-            state.pending.push(Pending { event, at });
             if bannable {
                 let list = state.failures.entry(ip.clone()).or_default();
                 list.retain(|t| at.saturating_sub(*t) < FAIL_WINDOW_MS);
@@ -512,8 +538,8 @@ impl Security {
         let auth_window = config.settings.number("adminLoginRateLimitWindowMs");
         let mut state = self.state();
         state
-            .old_links
-            .retain(|_, noted| now.saturating_sub(*noted) < OLD_LINK_EVERY_MS);
+            .noted
+            .retain(|_, noted| now.saturating_sub(*noted) < NOTED_EVERY_MS);
         state.failures.retain(|_, list| {
             list.retain(|t| now.saturating_sub(*t) < FAIL_WINDOW_MS);
             !list.is_empty()
@@ -605,6 +631,42 @@ mod tests {
         }
         assert!(!s.is_banned("203.0.113.9"));
         assert_eq!(s.state().pending.len(), 1, "noted once a minute");
+    }
+
+    /// Whoever floods with bad requests is banned as before, but fills no disk.
+    #[test]
+    fn a_flood_of_hostile_requests_is_stored_once_a_minute() {
+        let s = security();
+        let ask = |path: &str, ip: &str| s.gate("GET", path, path, None, ip);
+        for n in 0..500 {
+            let long = format!("/{}", "a".repeat(5000 + n));
+            for ip in ["203.0.113.9", "203.0.113.10"] {
+                assert_eq!(ask("/wp-login.php", ip), Gate::Suspicious);
+                assert_eq!(ask(&long, ip), Gate::Suspicious);
+            }
+        }
+        assert!(s.is_banned("203.0.113.9"));
+        let rows = s.take_pending();
+        let hostile = |p: &&Pending| p.event.kind == "suspicious_request";
+        assert_eq!(rows.iter().filter(hostile).count(), 4);
+        let longest = rows
+            .iter()
+            .filter_map(|p| p.event.path.as_ref())
+            .map(String::len)
+            .max();
+        assert_eq!(longest, Some(300));
+        // The next minute has its own row.
+        let mut state = s.state();
+        for at in state.noted.values_mut() {
+            *at -= NOTED_EVERY_MS;
+        }
+        drop(state);
+        ask("/wp-login.php", "203.0.113.9");
+        assert_eq!(s.take_pending().len(), 1);
+        for n in 0..2 * PENDING_MAX {
+            failure(&s, &format!("2001:db8::{n:x}"));
+        }
+        assert_eq!(s.take_pending().len(), PENDING_MAX);
     }
 
     #[test]

@@ -17,7 +17,7 @@
 //   - a rotation also ends the family's other live tokens of 30 s and older (`superseded`); one of
 //     those presented again is a reuse too.
 //   - sign-out, disabling or deleting a user, and admin action revoke records.
-// Tokens issued before this change carry no `jti`; they are accepted until they expire
+// Tokens issued before this change carry no `jti`; they are accepted until they expire or the account's sign-ins end
 // (so nobody is signed out by the upgrade) and are migrated into a family on first use.
 
 import crypto from "crypto";
@@ -25,6 +25,7 @@ import { literal, Op, Transaction } from "sequelize";
 import { RefreshToken } from "@/models/RefreshToken";
 import { DeviceCode } from "@/models/DeviceCode";
 import { User } from "@/models/User";
+import { isMadeBefore } from "@/auth/accessToken";
 import { forgetAccountStatus } from "@/auth/accountStatus";
 import { createJWT, signJWT, successorJti, verifyJWT, type JWTPayload } from "@/auth/jwt";
 import { logger } from "@/infra/logger";
@@ -146,6 +147,9 @@ async function rotate(token: string, ip?: string | null): Promise<RefreshOutcome
         { where: { family, revokedAt: null, createdAt: { [Op.lte]: new Date(now.getTime() - REPEAT_MS) } }, transaction },
       );
     } else if (!decoded.jti) {
+      // No row to revoke: it ended with the sign-ins it was one of (auth.rs, the same).
+      const account = await User.findByPk(userId, { attributes: ["signInsEndedAt"], raw: true, transaction });
+      if (isMadeBefore(decoded.exp ?? 0, refreshTtlFor(clientType), account?.signInsEndedAt)) return { ok: false, reason: "revoked", userId };
       // Pre-upgrade token: accept until it expires, and migrate it into a family now.
       family = crypto.randomUUID();
       await RefreshToken.create({ tokenHash: h, userId, family, clientType: clientType ?? null, expiresAt, revokedAt: now, revokedReason: "rotated", lastUsedAt: now, ip: ip ?? null }, { transaction });

@@ -119,3 +119,19 @@ test("rows of the version before: its random successor counts for 30 s, and it g
   const row = await RefreshToken.findByPk((await rotate(token)).rt);
   assert.deepEqual([row!.revokedAt, row!.revokedReason, row!.clientType, row!.expiresAt.getTime() % 1000], [null, null, "tv", 0]);
 });
+
+test("a token from before they were recorded ends with the sign-ins", async () => {
+  const { signJWT } = require("../src/auth/jwt") as typeof import("../src/auth/jwt");
+  const { User } = require("../src/models/User") as typeof import("../src/models/User");
+  const now = Math.floor(Date.now() / 1000);
+  const hour = 3600;
+  for (const [clientType, life] of [["web", 30 * 24 * hour], ["tv", 180 * 24 * hour]] as const) {
+    // Made two hours ago; the sign-ins ended never, before that, and after it.
+    for (const [endedAgo, taken] of [[null, true], [3 * hour, true], [hour, false]] as const) {
+      const signInsEndedAt = endedAgo === null ? null : new Date((now - endedAgo) * 1000);
+      const account = await User.create({ email: `old-${clientType}-${endedAgo}@example.org`, role: "user", isActive: true, signInsEndedAt } as any);
+      const outcome = await rotateRefreshToken(signJWT({ userId: account.id, type: "refresh", clientType, exp: now - 2 * hour + life }));
+      assert.equal(outcome.ok || outcome.reason, taken || "revoked", `${clientType}, ended ${endedAgo} s ago`);
+    }
+  }
+});

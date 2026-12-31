@@ -330,7 +330,6 @@ async fn replay_part(all: &Value, part: std::ops::Range<usize>) -> (usize, usize
                     request: request(),
                     path,
                     query: query.as_deref(),
-                    peer: "127.0.0.1",
                     ip: "127.0.0.1",
                     agent: None,
                     stamp: Some(&stamp),

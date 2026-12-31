@@ -8,7 +8,7 @@ import { Agent } from "undici";
 import { isNotPublicAddress } from "@/infra/privateAddress";
 import { suspiciousRequestReason } from "@/infra/requestHygiene";
 import { sniffImage, type ImageKind } from "@/infra/sniffImage";
-import { addressesOf, hostKey, isProviderHost, providerAddress } from "@/infra/upstreamGuard";
+import { addressesOf, checkedLookup, hostKey, isAddressRefused, isProviderHost, providerAddress } from "@/infra/upstreamGuard";
 
 export class ForbiddenHostError extends Error {}
 export class ForbiddenRedirectError extends Error {}
@@ -74,9 +74,23 @@ export async function readImageBody(response: Response): Promise<{ buf: Buffer; 
   return kind ? { buf, kind } : null;
 }
 
+/** For the provider's own host: its connections stay open between images. */
+const providerAgent = new Agent({ connect: { lookup: (host, options, callback) => checkedLookup(0)(host, options as any, callback) } });
+
+/** One request to a host that is trusted. The provider's own name leads where the relays may go too (upstreamGuard.ts
+ *  typedAddresses); an outbound proxy looks names up itself. */
+async function openTrusted(url: URL): Promise<Response> {
+  if (!isProviderHost(url.hostname) || process.env.NODE_USE_ENV_PROXY) return fetch(url, { redirect: "manual" });
+  try {
+    return await fetch(url, { redirect: "manual", dispatcher: providerAgent } as any);
+  } catch (err) {
+    throw isAddressRefused(err) ? new ForbiddenHostError(`Forbidden host: ${url.hostname}`) : err;
+  }
+}
+
 /** One request, redirects not followed. A host that is not trusted must have a public address. */
 async function open(url: URL, trusted: boolean): Promise<{ response: Response; close: () => void }> {
-  if (trusted) return { response: await fetch(url, { redirect: "manual" }), close: () => undefined };
+  if (trusted) return { response: await openTrusted(url), close: () => undefined };
   const targets = (await addressesOf(url.hostname)).filter((a) => !isNotPublicAddress(a.address));
   if (targets.length === 0) throw new ForbiddenHostError(`Forbidden host: ${url.hostname}`);
   const dispatcher = new Agent({

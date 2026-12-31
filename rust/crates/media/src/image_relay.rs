@@ -275,13 +275,17 @@ impl Source {
     }
 
     fn reach(self, url: &Url, hop: usize, facts: &Facts) -> Reach {
-        let trusted = match self {
-            Source::Tmdb => hop == 0,
+        let is_provider = match self {
+            Source::Tmdb if hop == 0 => return Reach::Trusted,
+            Source::Tmdb => false,
             Source::Portal => facts.is_provider_host(url.host_str().unwrap_or("")),
             Source::Proxy => is_provider_image(url, facts),
         };
-        if trusted {
-            Reach::Trusted
+        if is_provider {
+            // The relays' rule for the provider's own name; the setting is about other hosts.
+            Reach::Relay {
+                home_network: false,
+            }
         } else {
             Reach::Public
         }

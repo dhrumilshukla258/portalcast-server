@@ -492,7 +492,6 @@ async fn replay_part(all: &Value, part: usize) -> (usize, usize) {
                 request,
                 path,
                 query: query.as_deref(),
-                peer: "192.168.1.2",
                 ip: "127.0.0.1",
                 agent: None,
                 stamp: Some(&stamp),
@@ -645,7 +644,7 @@ async fn replay_part(all: &Value, part: usize) -> (usize, usize) {
         let lines = lines_of(&access_log).await;
         if case["link"].is_null() {
             let last = lines.last().unwrap();
-            assert!(last.starts_with("192.168.1.2: "), "{name}: {last}");
+            assert!(last.starts_with("127.0.0.1: "), "{name}: {last}");
         }
         let lines = lines.join("\n");
         for secret in [KEY, THERE, DOWN, "Amber Tide", "outside", login] {
@@ -1165,7 +1164,6 @@ impl Asking {
             },
             path: PICTURE,
             query: Some(&query),
-            peer: "192.168.1.2",
             ip: "127.0.0.1",
             agent: None,
             stamp: None,

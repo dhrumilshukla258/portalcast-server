@@ -107,6 +107,27 @@ test("a provider's name that moves from the internet to a private address is sai
   } finally { Date.now = now; names.restore(); setLogBroadcaster(() => undefined); }
 });
 
+test("a provider's or guide's name that was public never leads to this machine", async () => {
+  Object.assign(initialConfig, { providerType: "m3u", m3uUrl: "http://tv9.example/tv.m3u", xmltvUrl: "http://guide9.example/guide.xml" });
+  const now = Date.now;
+  let later = 0;
+  const ask = async (host: string, found: string[]) => {
+    // As after the 30 s an answer is kept.
+    later += 60_000;
+    Date.now = () => now() + later;
+    const names = stubNames({ "tv9.example": ["93.184.216.34"], [host]: found });
+    try { return (await allowedAddresses(host, { port: 80 })).map((a) => a.address); } finally { names.restore(); }
+  };
+  try {
+    for (const host of ["tv9.example", "guide9.example"]) {
+      assert.deepEqual(await ask(host, ["127.0.0.1"]), ["127.0.0.1"], "on this machine from the start");
+      assert.deepEqual(await ask(host, ["93.184.216.34", "127.0.0.1", "fe80::1", "192.168.1.5"]), ["93.184.216.34", "192.168.1.5"]);
+      for (const near of ["127.0.0.1", "::1", "169.254.169.254", "0.0.0.0"]) await assert.rejects(ask(host, [near]), isAddressRefused, near);
+      assert.deepEqual(await ask(host, ["192.168.1.5"]), ["192.168.1.5"], "split DNS, and a server that moves home");
+    }
+  } finally { Date.now = now; initialConfig.xmltvUrl = ""; }
+});
+
 test("HTTPS goes through the same check, with the host's own name in the handshake", async () => {
   // A shared key instead of a certificate, so the test needs no files.
   const psk = randomBytes(16);

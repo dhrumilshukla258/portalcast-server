@@ -1276,7 +1276,7 @@ fn logged(
 ) -> Response<crate::body::Body> {
     let status = response.status().as_u16();
     let query = logged_query(ctx.query);
-    let start = format!("{}: GET {}{query} -->", ctx.peer, ctx.path);
+    let start = format!("{}: GET {}{query} -->", ctx.ip, ctx.path);
     let log = ctx.access_log.clone();
     hapi_bytes::told(response, false, move |end| {
         log.line(match end {

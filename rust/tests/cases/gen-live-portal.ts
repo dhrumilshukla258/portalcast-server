@@ -343,6 +343,7 @@ async function main() {
   const { registerSecurityHeaders } = await import("../../../src/infra/webApp");
   const { registerHttpCaching } = await import("../../../src/infra/httpCaching");
   const { upstreamFacts } = await import("../../../src/infra/upstreamGuard");
+  const { clientIp } = await import("../../../src/infra/clientIp");
   const { liveRoutes } = await import("../../../src/routes/streaming/live");
   const { stalkerApi, addressAlone } = await import("../../../src/providers/stalker");
   const tokens = await import("../../../src/services/StreamTokens");
@@ -362,7 +363,7 @@ async function main() {
   // The access line of src/server.ts.
   server.events.on("response", (request) => {
     const r = request.response as any;
-    log.push(`${request.info.remoteAddress}: ${request.method.toUpperCase()} ${request.path} --> ${typeof r?.statusCode === "number" ? r.statusCode : r?.output?.statusCode}${request.info.responded ? " (N ms)" : ""}${r?.isBoom && r.output?.statusCode >= 500 ? ` [${r.message}]` : ""}`);
+    log.push(`${clientIp(request)}: ${request.method.toUpperCase()} ${request.path} --> ${typeof r?.statusCode === "number" ? r.statusCode : r?.output?.statusCode}${request.info.responded ? " (N ms)" : ""}${r?.isBoom && r.output?.statusCode >= 500 ? ` [${r.message}]` : ""}`);
   });
   await server.start();
   appPort = server.info.port as number;

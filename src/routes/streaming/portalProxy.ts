@@ -2,6 +2,7 @@ import { ServerRoute } from "@hapi/hapi";
 import http from "http";
 import https from "https";
 import { initialConfig, directLinks } from "@/config/server";
+import { clientIp } from "@/infra/clientIp";
 import { logger } from "@/infra/logger";
 import { hostLabel, reasonOf } from "@/infra/logSafe";
 import { relayAgents } from "@/infra/upstreamGuard";
@@ -19,7 +20,7 @@ export const portalProxy: ServerRoute[] = [
       }
 
       const decodedUrl = entry.resource;
-      streamTracker.touch("proxy", request.info.remoteAddress, decodedUrl.replace(/\/[^/]*$/, ""), entry.userLabel);
+      streamTracker.touch("proxy", clientIp(request), decodedUrl.replace(/\/[^/]*$/, ""), entry.userLabel);
       const client = decodedUrl.startsWith("https") ? https : http;
 
       return new Promise((resolve, reject) => {

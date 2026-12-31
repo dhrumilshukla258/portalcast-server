@@ -360,6 +360,33 @@ fn what_only_node_answered(front: &Front, head: &str) {
     assert!(said.starts_with("HTTP/1.1 401"), "{said}");
 }
 
+/// Also one that no route here was asked for.
+#[test]
+fn a_request_refused_for_its_body_has_its_line_in_the_log() {
+    let folder = Folder::new();
+    let path = folder.0.join("log.txt");
+    let env = [
+        ("PORTALCAST_ALONE", "1"),
+        ("PORTALCAST_NODE", "there-is-no-node"),
+        ("SQLITE_DB_PATH", folder.0.to_str().unwrap()),
+        ("JWT_SECRET", ""),
+        ("RUST_LEAVE", ""),
+    ];
+    let front = start_prepared(&env, |_| std::fs::File::create(&path).unwrap().into());
+    let bad = "POST /api/auth/login HTTP/1.1\r\nContent-Type: application/json\r\n";
+    let said = exchange(front.port, bad, "{");
+    assert!(said.starts_with("HTTP/1.1 400"), "{said}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let log = std::fs::read_to_string(&path).unwrap();
+        if log.contains("127.0.0.1: POST /api/auth/login --> 400") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{log}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Straight from an old release with Node, and from the last ones: all that was there is there.
 #[test]
 fn a_folder_of_a_server_with_node_goes_on_without_it() {

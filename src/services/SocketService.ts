@@ -3,7 +3,7 @@ import { setting } from "@/config/settings";
 import { Server as SocketIOServer, Socket } from "socket.io";
 import { Server } from "http";
 import { logger, setLogBroadcaster } from "@/infra/logger";
-import { verifyJWT } from "@/auth/jwt";
+import { verifyJWT, type JWTPayload } from "@/auth/jwt";
 import { isOver } from "@/auth/accessToken";
 import { accountStatus } from "@/auth/accountStatus";
 import { behindFrontDoor, frontDoorPeer } from "@/infra/frontDoor";
@@ -22,11 +22,12 @@ interface Caller {
   /** null: signed in with the admin password. */
   userId: number | null;
   admin: boolean;
+  /** The token they signed in with: it may be older than an end of the account's sign-ins. */
+  payload: JWTPayload;
 }
 
 const SIGNED_IN = "signed-in";
 const ADMINS = "admins";
-const ADMIN_FEEDS = ["logging", "portal-metrics"];
 const RECHECK_MS = 60_000;
 
 const withoutAddress = ({ ip: _ip, ...device }: Device) => device;
@@ -43,8 +44,12 @@ export class SocketService {
   private devices: Map<string, Device> = new Map();
   /** Socket id -> who signed in on it. */
   private callers: Map<string, Caller> = new Map();
+  /** Socket id -> the admin feeds it hears, each with whose token opened it. */
+  private feeds: Map<string, Map<string, Caller>> = new Map();
 
   public init(httpServer: Server) {
+    // engine.io listens for errors of an upgrade that is not its own only after a second; one that nobody hears ends the process.
+    httpServer.on("upgrade", (_request, socket) => socket.on("error", () => socket.destroy()));
     this.io = new SocketIOServer(httpServer, {
       // The apps bring their own socket.io client; the packaged server has no copy of it to serve
       // (dependencies are bundled into dist/server.js, tsup.config.ts).
@@ -130,15 +135,23 @@ export class SocketService {
     // Server logs and portal requests: admins only, with the token in the event.
     const adminRoom = (start: string, stop: string, room: string) => {
       socket.on(start, async (payload?: { token?: string }) => {
-        if ((await this.identify(payload?.token))?.admin) socket.join(room);
+        const caller = await this.identify(payload?.token);
+        if (!caller?.admin || socket.connected === false) return;
+        if (!this.feeds.has(socket.id)) this.feeds.set(socket.id, new Map());
+        this.feeds.get(socket.id)!.set(room, caller);
+        socket.join(room);
       });
-      socket.on(stop, () => socket.leave(room));
+      socket.on(stop, () => {
+        this.feeds.get(socket.id)?.delete(room);
+        socket.leave(room);
+      });
     };
     adminRoom("start_logging", "stop_logging", "logging");
     adminRoom("start_portal_metrics", "stop_portal_metrics", "portal-metrics");
 
     socket.on("disconnect", () => {
       this.callers.delete(socket.id);
+      this.feeds.delete(socket.id);
       this.forgetDevice(socket.id);
     });
   }
@@ -163,29 +176,47 @@ export class SocketService {
     // A refresh token (it has a `type`) only gets a new session.
     if (!payload || payload.type) return null;
     // The admin password's token names no account (routes/providerConfig.ts).
-    if (!payload.userId) return payload.role === "admin" ? { userId: null, admin: true } : null;
+    if (!payload.userId) return payload.role === "admin" ? { userId: null, admin: true, payload } : null;
     const account = await accountStatus(payload.userId).catch(() => null);
     if (!account?.isActive || isOver(payload, account.signInsEndedAt)) return null;
     noteUse(payload);
-    return { userId: payload.userId, admin: account.role === "admin" };
+    return { userId: payload.userId, admin: account.role === "admin", payload };
   }
 
-  /** Connections stay open for days: an account switched off or no longer an admin's loses what it had. */
+  /** Whether they are an admin now; null for nobody any more, undefined while the database does not answer. */
+  private async standing({ userId, payload }: Caller): Promise<boolean | null | undefined> {
+    // No account goes on standing for the admin password: it ends with its token.
+    if (userId === null) return payload.exp && payload.exp < Math.floor(Date.now() / 1000) ? null : true;
+    const account = await accountStatus(userId).catch(() => undefined);
+    if (account === undefined) return undefined;
+    return account?.isActive && !isOver(payload, account.signInsEndedAt) ? account.role === "admin" : null;
+  }
+
+  /** Connections stay open for days: an account switched off, signed out everywhere or no longer an admin's loses
+   *  what it had (rust/crates/accounts/src/live_connection.rs `recheck`). */
   public async recheck() {
     for (const [socketId, caller] of [...this.callers]) {
-      if (!caller.userId) continue;
-      const account = await accountStatus(caller.userId).catch(() => undefined);
-      if (account === undefined) continue; // the database did not answer
-      const admin = account?.role === "admin";
+      const admin = await this.standing(caller);
+      // Signed in again meanwhile: that one was looked at just now.
+      if (admin === undefined || this.callers.get(socketId) !== caller) continue;
       const sockets = this.io?.in(socketId);
-      if (!account?.isActive) {
+      if (admin === null) {
         this.callers.delete(socketId);
         this.forgetDevice(socketId);
-        sockets?.socketsLeave([SIGNED_IN, ADMINS, `user:${caller.userId}`, ...ADMIN_FEEDS]);
+        sockets?.socketsLeave([SIGNED_IN, ADMINS, `user:${caller.userId}`]);
       } else if (admin !== caller.admin) {
         caller.admin = admin;
         if (admin) sockets?.socketsJoin(ADMINS);
-        else sockets?.socketsLeave([ADMINS, ...ADMIN_FEEDS]);
+        else sockets?.socketsLeave([ADMINS]);
+      }
+    }
+    // By themselves: a feed can be asked for without `join_user_room`.
+    for (const [socketId, rooms] of [...this.feeds]) {
+      for (const [room, caller] of [...rooms]) {
+        const admin = await this.standing(caller);
+        if (admin === undefined || admin || rooms.get(room) !== caller) continue;
+        rooms.delete(room);
+        this.io?.in(socketId).socketsLeave([room]);
       }
     }
   }

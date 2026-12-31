@@ -91,7 +91,8 @@ export function isTrustedProxy(ip: string): boolean {
 
 /**
  * Client address: the last X-Forwarded-For hop that is not a trusted proxy, when the
- * connection itself comes from a trusted proxy; otherwise the socket address.
+ * connection itself comes from a trusted proxy; otherwise the socket address. All hops
+ * trusted (a client at home, with "private"): the last one, which our own proxy wrote.
  */
 export function clientIp(request: Request): string {
   const remote = normalizeIp(request.info.remoteAddress || "");
@@ -100,11 +101,11 @@ export function clientIp(request: Request): string {
   const chain = (Array.isArray(header) ? header.join(",") : header || "")
     .split(",")
     .map((s) => normalizeIp(s))
-    .filter((s) => net.isIP(s));
+    .filter((s) => net.isIP(s) && !s.includes("%")); // no interface names, as in Rust
   for (let i = chain.length - 1; i >= 0; i--) {
     if (!isTrustedProxy(chain[i])) return chain[i];
   }
-  return remote;
+  return chain.at(-1) ?? remote;
 }
 
 /** The address a sign-in bucket is for: whoever has one IPv6 address has the whole /64 around it (rust/crates/net/src/security.rs). */

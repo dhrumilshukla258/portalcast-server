@@ -17,8 +17,11 @@ export function accessTokenFor(user: User, rt?: string): string {
   return createJWT({ userId: user.id, email: user.email, role: user.role, rt }, ACCESS_S + wait);
 }
 
-/** The access token with this payload was made before its account's sign-ins were ended, or in that second. */
-export function isOver(payload: JWTPayload, endedAt: Date | string | null | undefined): boolean {
+/** A token with this end and this life was made before its account's sign-ins were ended, or in that second. */
+export function isMadeBefore(exp: number, lifeS: number, endedAt: Date | string | null | undefined): boolean {
   const ended = secondOf(endedAt);
-  return ended !== null && (payload.exp ?? 0) - ACCESS_S <= ended;
+  return ended !== null && exp - lifeS <= ended;
 }
+
+/** The same for the access token with this payload. */
+export const isOver = (payload: JWTPayload, endedAt: Date | string | null | undefined): boolean => isMadeBefore(payload.exp ?? 0, ACCESS_S, endedAt);

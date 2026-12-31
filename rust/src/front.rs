@@ -118,6 +118,8 @@ struct State {
     /// The links streams are played through (stream_tokens.rs).
     tokens: Arc<crate::stream_tokens::StreamTokens>,
     calls: NodeCalls,
+    /// What Node is told until it knows (node_news.rs).
+    news: Arc<crate::node_news::NodeNews>,
     /// The provider's lists (list_side.rs), when they are kept here; None: Node keeps them.
     lists: Option<Arc<crate::list_side::Lists>>,
     /// The online lists of Home and the leagues of Sports, when they are fetched here.
@@ -429,7 +431,7 @@ async fn serve() -> ExitCode {
             settings_changed: settings_changed.clone(),
             built_in_key: built_in_key.clone(),
             node,
-            news,
+            news: news.clone(),
             tokens: tokens.clone(),
             figures: figures.clone(),
             overrides,
@@ -638,6 +640,7 @@ async fn serve() -> ExitCode {
         sports,
         tokens: tokens.clone(),
         calls,
+        news,
         lists: lists.clone(),
         fetched,
         images,
@@ -1695,11 +1698,14 @@ where
         let state = state.clone();
         async move {
             if !is_readable(&request) {
-                let mut response = Response::new(body::empty());
-                *response.status_mut() = StatusCode::BAD_REQUEST;
-                return Ok(response);
+                return Ok(unreadable(&request, &state, peer));
             }
             if let Some(uri) = routed(request.uri()) {
+                // Its own line has the path as it is read.
+                let client = client_of(request.headers(), &state.security, peer);
+                let (method, sent) = (request.method(), request.uri().path());
+                let line = format!("{client}: {method} {sent} is read as {}", uri.path());
+                state.access_log.line(line);
                 *request.uri_mut() = uri;
             }
             let link = crate::stream_tokens::RequestLine {
@@ -1843,9 +1849,68 @@ fn is_readable<B>(request: &Request<B>) -> bool {
         && crate::query::has_whole_codes(path)
         && hosts.all(|host| match host.to_str().map(str::trim) {
             Ok("") => true,
-            Ok(host) => url::Url::parse(&format!("http://{host}/")).is_ok(),
+            Ok(host) => url::Url::parse(&format!("http://{}/", without_zone(host))).is_ok(),
             Err(_) => false,
         })
+}
+
+/// `[fe80::1%25eth0]:3000` without the interface: a browser sends it with a link-local address, and no URL has one.
+fn without_zone(host: &str) -> std::borrow::Cow<'_, str> {
+    let zone = host
+        .split_once('%')
+        .filter(|(address, _)| address.starts_with('[') && !address.contains(']'))
+        .and_then(|(address, zone)| Some((address, zone.split_once(']')?.1)));
+    zone.map_or(host.into(), |(address, rest)| {
+        format!("{address}]{rest}").into()
+    })
+}
+
+/// The answer to a request that is not `is_readable`, with its line in the access log. A `%` that starts no code
+/// counts towards a ban, as in a query (hygiene.rs).
+fn unreadable<B>(request: &Request<B>, state: &State, peer: IpAddr) -> Response<Body> {
+    let client = client_of(request.headers(), &state.security, peer);
+    let (method, sent) = (request.method(), request.uri().path());
+    let path = printable(sent);
+    let query = logged_query(request.uri().query());
+    state
+        .access_log
+        .line(format!("{client}: {method} {path}{query} --> 400"));
+    if !crate::query::has_whole_codes(sent) {
+        let agent = request.headers().get(header::USER_AGENT);
+        state.security.record(crate::security::Event {
+            kind: "suspicious_request".into(),
+            ip: client,
+            path: Some(path),
+            detail: Some("malformed percent-encoding".into()),
+            user_agent: agent.and_then(|v| v.to_str().ok()).map(String::from),
+            ..crate::security::Event::default()
+        });
+    }
+    let mut response = Response::new(body::empty());
+    *response.status_mut() = StatusCode::BAD_REQUEST;
+    response
+}
+
+/// Text for the logs of a request that nobody can read: whatever is not printable ASCII as `%` and its code.
+fn printable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'!'..=b'~' => out.push(char::from(byte)),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// Whom a request counts for, in the limits, the bans and the access log: whoever connected, or whom a trusted proxy
+/// names (client_ip.rs). From anybody else the header says nothing.
+fn client_of(headers: &HeaderMap, security: &Security, peer: IpAddr) -> String {
+    let forwarded = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok());
+    security.client_ip(&peer.to_string(), forwarded)
 }
 
 /// The target with the path as Node's router reads it (`routed_path`), when that is another one.
@@ -1891,7 +1956,7 @@ struct Seen {
     agent: Option<String>,
 }
 
-fn decide(request: &Request<Incoming>, security: &Security, peer: IpAddr) -> (Gate, Option<Seen>) {
+fn decide(request: &Request<Incoming>, security: &Security, client: &str) -> (Gate, Option<Seen>) {
     let target = request.uri().path_and_query().map_or("/", |p| p.as_str());
     let Some((path, raw)) = parsed_target(target) else {
         return (Gate::Pass, None);
@@ -1899,13 +1964,9 @@ fn decide(request: &Request<Incoming>, security: &Security, peer: IpAddr) -> (Ga
     if path.starts_with(crate::live_connection::PATH) {
         return (Gate::Pass, None);
     }
-    let headers = request.headers();
-    let forwarded = headers
-        .get_all("x-forwarded-for")
-        .iter()
-        .filter_map(|v| v.to_str().ok());
-    let ip = security.client_ip(&peer.to_string(), forwarded);
-    let agent = headers
+    let ip = client.to_string();
+    let agent = request
+        .headers()
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok());
     let gate = security.gate(request.method().as_str(), &path, &raw, agent, &ip);
@@ -1992,12 +2053,7 @@ async fn live_answer(
     peer: IpAddr,
 ) -> Response<Body> {
     let (parts, incoming) = request.into_parts();
-    let forwarded = parts
-        .headers
-        .get_all("x-forwarded-for")
-        .iter()
-        .filter_map(|v| v.to_str().ok());
-    let client = security.client_ip(&peer.to_string(), forwarded);
+    let client = client_of(&parts.headers, security, peer);
     let from = Asker {
         peer,
         client: &client,
@@ -2241,8 +2297,9 @@ fn admin_response(
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let response = crate::api::answer(&asked, stamp.as_ref(), status, json);
     let took = started.elapsed().as_millis();
+    let client = client_of(&parts.headers, &state.security, peer);
     state.access_log.line(format!(
-        "{peer}: {} {}{} --> {} ({took} ms)",
+        "{client}: {} {}{} --> {} ({took} ms)",
         parts.method,
         parts.uri.path(),
         logged_query(parts.uri.query()),
@@ -2266,9 +2323,10 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             return Box::pin(live_answer(request, live, &state.security, peer)).await;
         }
     }
-    let (gate, seen) = decide(&request, &state.security, peer);
+    let client = client_of(request.headers(), &state.security, peer);
+    let (gate, seen) = decide(&request, &state.security, &client);
     if gate == Gate::Pass
-        && let Some(response) = web_app(&request, state, peer)
+        && let Some(response) = web_app(&request, state, peer, &client)
     {
         return response;
     }
@@ -2299,7 +2357,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             Ok(bytes) => bytes,
             Err(status) => {
                 let message = status.canonical_reason().unwrap_or_default();
-                return sent_away(&parts, state, peer, status, message);
+                return logged_away(&parts, state, peer, status, message);
             }
         };
         parts.headers.remove(header::TRANSFER_ENCODING);
@@ -2351,7 +2409,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                 Ok(response) => {
                     let took = started.elapsed().as_millis();
                     state.access_log.line(format!(
-                        "{peer}: {} {}{} --> {} ({took} ms)",
+                        "{client}: {} {}{} --> {} ({took} ms)",
                         parts.method,
                         parts.uri.path(),
                         logged_query(parts.uri.query()),
@@ -2408,7 +2466,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                     let response = written(&parts, state, peer, user, outcome, false);
                     let took = started.elapsed().as_millis();
                     state.access_log.line(format!(
-                        "{peer}: {} {}{} --> {} ({took} ms)",
+                        "{client}: {} {}{} --> {} ({took} ms)",
                         parts.method,
                         parts.uri.path(),
                         logged_query(parts.uri.query()),
@@ -2458,7 +2516,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
                     let response = written(&parts, state, peer, user, outcome, no_store);
                     let took = started.elapsed().as_millis();
                     state.access_log.line(format!(
-                        "{peer}: {} {}{} --> {} ({took} ms)",
+                        "{client}: {} {}{} --> {} ({took} ms)",
                         parts.method,
                         parts.uri.path(),
                         logged_query(parts.uri.query()),
@@ -2487,7 +2545,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         if let Some(response) = sports_answer(&parts, state, peer, user, asked).await {
             let took = started.elapsed().as_millis();
             state.access_log.line(format!(
-                "{peer}: {} {}{} --> {} ({took} ms)",
+                "{client}: {} {}{} --> {} ({took} ms)",
                 parts.method,
                 parts.uri.path(),
                 logged_query(parts.uri.query()),
@@ -2507,7 +2565,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             Ok(response) => {
                 let took = started.elapsed().as_millis();
                 state.access_log.line(format!(
-                    "{peer}: {} {}{} --> {} ({took} ms)",
+                    "{client}: {} {}{} --> {} ({took} ms)",
                     parts.method,
                     parts.uri.path(),
                     logged_query(parts.uri.query()),
@@ -2639,7 +2697,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         if let Some(response) = answered.await {
             let took = started.elapsed().as_millis();
             state.access_log.line(format!(
-                "{peer}: {} {}{} --> {} ({took} ms)",
+                "{client}: {} {}{} --> {} ({took} ms)",
                 parts.method,
                 parts.uri.path(),
                 logged_query(parts.uri.query()),
@@ -2659,7 +2717,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             Ok(response) => {
                 let took = started.elapsed().as_millis();
                 state.access_log.line(format!(
-                    "{peer}: {} {}{} --> {} ({took} ms)",
+                    "{client}: {} {}{} --> {} ({took} ms)",
                     parts.method,
                     parts.uri.path(),
                     logged_query(parts.uri.query()),
@@ -2683,7 +2741,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             Ok(response) => {
                 let took = started.elapsed().as_millis();
                 state.access_log.line(format!(
-                    "{peer}: {} {}{} --> {} ({took} ms)",
+                    "{client}: {} {}{} --> {} ({took} ms)",
                     parts.method,
                     parts.uri.path(),
                     logged_query(parts.uri.query()),
@@ -2705,7 +2763,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         if let Some(response) = guide_answer(&parts, state, peer, user, asked).await {
             let took = started.elapsed().as_millis();
             state.access_log.line(format!(
-                "{peer}: {} {}{} --> {} ({took} ms)",
+                "{client}: {} {}{} --> {} ({took} ms)",
                 parts.method,
                 parts.uri.path(),
                 logged_query(parts.uri.query()),
@@ -2729,7 +2787,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             Ok(response) => {
                 let took = started.elapsed().as_millis();
                 state.access_log.line(format!(
-                    "{peer}: {} {}{} --> {} ({took} ms)",
+                    "{client}: {} {}{} --> {} ({took} ms)",
                     parts.method,
                     parts.uri.path(),
                     logged_query(parts.uri.query()),
@@ -2780,7 +2838,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         if state.calls.alone.is_some() {
             if parts.method == hyper::Method::POST && !bytes.is_empty() && !is_json_object(&bytes) {
                 let message = "Invalid request payload JSON format";
-                return sent_away(&parts, state, peer, StatusCode::BAD_REQUEST, message);
+                return logged_away(&parts, state, peer, StatusCode::BAD_REQUEST, message);
             }
             if is_of_catalog(&parts) {
                 wait_for_catalog(state).await;
@@ -2830,7 +2888,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         }
         if let Some(response) = answered {
             state.access_log.line(format!(
-                "{peer}: {} {}{} --> {} ({} ms)",
+                "{client}: {} {}{} --> {} ({} ms)",
                 parts.method,
                 parts.uri.path(),
                 logged_query(parts.uri.query()),
@@ -2863,7 +2921,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         let started = std::time::Instant::now();
         let response = crate::api::preflight(&asked, Some(&stamp.for_viewer(None)));
         state.access_log.line(format!(
-            "{peer}: OPTIONS {}{} --> {}",
+            "{client}: OPTIONS {}{} --> {}",
             parts.uri.path(),
             logged_query(parts.uri.query()),
             response.status().as_u16(),
@@ -3088,8 +3146,9 @@ async fn without_node(
         }
         say(status, message)
     };
+    let client = client_of(&parts.headers, &state.security, peer);
     state.access_log.line(format!(
-        "{peer}: {} {path}{} --> {}",
+        "{client}: {} {path}{} --> {}",
         parts.method,
         logged_query(query),
         response.status().as_u16(),
@@ -3148,7 +3207,6 @@ async fn relay_answer(
         },
         path: parts.uri.path(),
         query: parts.uri.query(),
-        peer: &peer,
         ip: &seen.ip,
         agent: seen.agent.as_deref(),
         // The live routes are no /api routes.
@@ -3194,7 +3252,6 @@ struct FilesCtx {
     stamp: crate::api::Stamp,
     facts: Arc<crate::upstream::Facts>,
     config: crate::local_files::Config,
-    peer: String,
     secure: bool,
 }
 
@@ -3215,7 +3272,6 @@ impl FilesCtx {
             config: library_config(state),
             secure: state.security.secure_request(&peer, proto),
             stamp,
-            peer,
         })
     }
 
@@ -3233,7 +3289,6 @@ impl FilesCtx {
             },
             path: parts.uri.path(),
             query: parts.uri.query(),
-            peer: &self.peer,
             ip: &seen.ip,
             agent: seen.agent.as_deref(),
             stamp: Some(&self.stamp),
@@ -3759,6 +3814,29 @@ fn is_account_route(path: &str) -> bool {
     crate::accounts_write::ROUTES.contains(&path) && !left_to_node("accounts")
 }
 
+/// What an answer to a sign-in or an account route leaves to do.
+#[derive(Default)]
+struct Follows {
+    letters: Vec<crate::mail::Letter>,
+    is_setting_saved: bool,
+    /// This account is another than the route gate remembers.
+    changed: Option<i64>,
+    /// These names of a viewer lose their stream links.
+    streams_end: Vec<String>,
+}
+
+impl Follows {
+    fn of(made: crate::accounts_write::Made) -> (crate::auth::Outcome, Follows) {
+        let follows = Follows {
+            letters: made.letters,
+            is_setting_saved: made.is_setting_saved,
+            changed: made.changed,
+            streams_end: made.streams_end,
+        };
+        (made.outcome, follows)
+    }
+}
+
 /// What is left to do once a route answered here is done. It runs on the thread that did the work: whoever
 /// asked may have hung up by then, and with that the request's own future is gone.
 struct Afterwards {
@@ -3766,6 +3844,8 @@ struct Afterwards {
     accounts: Arc<Accounts>,
     live: Option<Arc<LiveConnection>>,
     calls: NodeCalls,
+    tokens: Arc<crate::stream_tokens::StreamTokens>,
+    news: Arc<crate::node_news::NodeNews>,
     /// For letters.
     settings: Option<Settings>,
     ip: String,
@@ -3785,25 +3865,24 @@ impl Afterwards {
         });
     }
 
-    /// After one of the account routes.
-    fn account(
-        &self,
-        letters: Vec<crate::mail::Letter>,
-        is_setting_saved: bool,
-        changed: Option<i64>,
-    ) {
-        if let Some(id) = changed {
+    fn account(&self, follows: Follows) {
+        if let Some(id) = follows.changed {
             self.accounts.forget(id);
             if let Some(live) = self.live.clone() {
                 tokio::spawn(async move { live.recheck().await });
             }
         }
-        for letter in letters {
+        if !follows.streams_end.is_empty() {
+            let (tokens, news) = (self.tokens.clone(), self.news.clone());
+            let told = crate::admin_desk::end_streams(tokens, news, follows.streams_end);
+            tokio::spawn(told);
+        }
+        for letter in follows.letters {
             if let Some(settings) = &self.settings {
                 crate::mail::send_later(settings, letter);
             }
         }
-        if is_setting_saved {
+        if follows.is_setting_saved {
             // Node reads it again and then says so (`POST /settings/changed`).
             let calls = self.calls.clone();
             tokio::spawn(async move {
@@ -3840,6 +3919,25 @@ fn sent_away(
         headers.insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
     }
     response
+}
+
+/// `sent_away` with its line in the access log, for a step that nothing comes after.
+fn logged_away(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    peer: IpAddr,
+    status: StatusCode,
+    message: &str,
+) -> Response<Body> {
+    let client = client_of(&parts.headers, &state.security, peer);
+    state.access_log.line(format!(
+        "{client}: {} {}{} --> {}",
+        parts.method,
+        parts.uri.path(),
+        logged_query(parts.uri.query()),
+        status.as_u16(),
+    ));
+    sent_away(parts, state, peer, status, message)
 }
 
 /// Too many passwords are being hashed.
@@ -4321,6 +4419,8 @@ async fn answer_here(
         accounts: state.accounts.clone(),
         live: state.live_connection.clone(),
         calls: state.calls.clone(),
+        tokens: state.tokens.clone(),
+        news: state.news.clone(),
         settings: mail_settings,
         ip: seen.ip.clone(),
         path: seen.path.clone(),
@@ -4408,12 +4508,16 @@ async fn answer_here(
             if let Some(config) = &account {
                 // It locks the database itself, and not while a password is hashed.
                 let made = crate::accounts_write::answer(&path, &db, &ctx, config, &body, size)?;
-                after = Some((made.letters, made.is_setting_saved, made.changed));
-                return Some(made.outcome);
+                let (outcome, follows) = Follows::of(made);
+                after = Some(follows);
+                return Some(outcome);
             }
             if path == "/api/auth/login" {
                 // It locks the database itself, and not while the password is checked.
-                return crate::auth::login(&db, &ctx, &login_config, &body);
+                let made = crate::auth::login(&db, &ctx, &login_config, &body)?;
+                let (outcome, follows) = Follows::of(made);
+                after = Some(follows);
+                return Some(outcome);
             }
             if let Some(jellyfin) = jellyfin {
                 let (start, answer) = match jellyfin {
@@ -4428,18 +4532,28 @@ async fn answer_here(
                 }
                 let admins = &login_config.admin_email;
                 let first = crate::first_sign_in::jellyfin(&db, &ctx, config, admins, &known?)?;
-                after = Some((first.letters, false, None));
+                after = Some(Follows {
+                    letters: first.letters,
+                    ..Follows::default()
+                });
                 return Some(first.outcome);
             }
             if let Some(keys) = &google_keys {
                 let audience = login_config.google_client_id.clone();
                 let verify = |token: &str| crate::google::verify(token, keys, &audience, now_ms);
-                let made = crate::auth::google(&db, &ctx, &login_config, &body, &verify);
-                if made.is_some() || !crate::alone::is_on() {
-                    return made;
+                if let Some(made) = crate::auth::google(&db, &ctx, &login_config, &body, &verify) {
+                    let (outcome, follows) = Follows::of(made);
+                    after = Some(follows);
+                    return Some(outcome);
+                }
+                if !crate::alone::is_on() {
+                    return None;
                 }
                 let first = crate::first_sign_in::google(&db, &ctx, &login_config, &body, &verify)?;
-                after = Some((first.letters, false, None));
+                after = Some(Follows {
+                    letters: first.letters,
+                    ..Follows::default()
+                });
                 return Some(first.outcome);
             }
             if open_get.is_some() {
@@ -4475,8 +4589,8 @@ async fn answer_here(
         if let Some(event) = outcome.as_mut().and_then(|outcome| outcome.event.take()) {
             afterwards.record(event);
         }
-        if let Some((letters, is_setting_saved, changed)) = after {
-            afterwards.account(letters, is_setting_saved, changed);
+        if let Some(follows) = after {
+            afterwards.account(follows);
         }
         (outcome, reason)
     })
@@ -4575,7 +4689,12 @@ async fn answer_here(
 }
 
 /// The web app's page and files, answered here (web_app.rs), and logged as Node logs requests.
-fn web_app(request: &Request<Incoming>, state: &State, peer: IpAddr) -> Option<Response<Body>> {
+fn web_app(
+    request: &Request<Incoming>,
+    state: &State,
+    peer: IpAddr,
+    client: &str,
+) -> Option<Response<Body>> {
     let started = std::time::Instant::now();
     let headers = request.headers();
     let peer_text = peer.to_string();
@@ -4590,7 +4709,7 @@ fn web_app(request: &Request<Incoming>, state: &State, peer: IpAddr) -> Option<R
     };
     let response = state.web_app.serve(&asked)?;
     state.access_log.line(format!(
-        "{peer_text}: {} {}{} --> {} ({} ms)",
+        "{client}: {} {}{} --> {} ({} ms)",
         request.method(),
         request.uri().path(),
         logged_query(request.uri().query()),
@@ -4933,6 +5052,15 @@ mod tests {
     }
 
     #[test]
+    fn a_log_line_holds_printable_text_only() {
+        assert_eq!(printable("/%zz~"), "/%zz~");
+        assert_eq!(
+            printable("/a \u{1b}[2J\u{7f}\u{202e}é"),
+            "/a%20%1B[2J%7F%E2%80%AE%C3%A9"
+        );
+    }
+
+    #[test]
     fn hop_by_hop_headers_are_not_forwarded() {
         let mut map = headers(&[
             ("connection", "keep-alive, x-private-hop"),
@@ -5027,7 +5155,18 @@ mod tests {
         ] {
             assert!(said("/a%20b?x=%", host.as_bytes()), "{host}");
         }
-        for host in ["[", "a b", "a:99999"] {
+        for host in ["[fe80::1%25eth0]", "[fe80::1%eth0]:3000"] {
+            assert!(said("/", host.as_bytes()), "{host}");
+        }
+        for host in [
+            "[",
+            "a b",
+            "a:99999",
+            "[fe80::1%eth0",
+            "[x%eth0]",
+            "[::1]%a]",
+            "a%zz",
+        ] {
             assert!(!said("/", host.as_bytes()), "{host}");
         }
         assert!(!said("/", b"caf\xe9"));

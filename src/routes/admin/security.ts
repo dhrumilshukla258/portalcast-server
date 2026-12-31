@@ -2,6 +2,8 @@ import { ServerRoute } from "@hapi/hapi";
 import { requireAdmin } from "@/auth/jwt";
 import { listEvents, summary, listBans, unban, ban } from "@/services/SecurityEvents";
 import { activeSessions, revokeAllForUser } from "@/services/RefreshTokens";
+import { endStreamsOf } from "@/services/viewerStreams";
+import { User } from "@/models/User";
 import { isTrustedProxy, normalizeIp } from "@/infra/clientIp";
 import net from "net";
 
@@ -69,14 +71,17 @@ export const securityRoutes: ServerRoute[] = [
     },
   },
   {
-    // Signs the user out everywhere (every device must sign in again).
+    // Signs the user out everywhere (every device must sign in again); their stream links end too.
     method: "POST",
     path: "/api/admin/security/sessions/{userId}/revoke",
     handler: async (request, h) => {
       if (!requireAdmin(request)) return h.response({ error: "Forbidden" }).code(403);
       const userId = Number(request.params.userId);
       if (!Number.isInteger(userId)) return h.response({ error: "Invalid user id" }).code(400);
-      return { success: true, revoked: await revokeAllForUser(userId, "revoked by admin") };
+      const user = await User.findByPk(userId, { attributes: ["id", "email"] });
+      const revoked = await revokeAllForUser(userId, "revoked by admin");
+      await endStreamsOf(user ?? { id: userId });
+      return { success: true, revoked };
     },
   },
 ];

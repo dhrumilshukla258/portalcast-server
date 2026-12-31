@@ -3,7 +3,7 @@
 // be public, or on the home network (a tuner in a playlist, the streaming machine beside the
 // portal). With Admin's "Allow streams from the home network" off, the home network is only
 // allowed when the provider itself is on it. This machine and link-local addresses are always
-// refused, unless they are the provider's own address.
+// refused, unless they are the provider's own address, and then too once its name had a public one.
 //
 // The check sits in the connection agents: the name is resolved once, checked, and the
 // connection goes to the addresses that were checked. Redirects pass through the same agents.
@@ -18,6 +18,7 @@ import type { Duplex } from "stream";
 import { initialConfig } from "@/config/server";
 import { activeSlot } from "@/config/profileSlots";
 import { onSettingChange, setting } from "@/config/settings";
+import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 import { isHomeAddress, isNotPublicAddress } from "@/infra/privateAddress";
 
@@ -125,6 +126,37 @@ function watchProvider(name: string, found: dns.LookupAddress[]): void {
   }
 }
 
+const werePublic = new Set<string>();
+/** More names than an admin types. */
+const PUBLIC_NAMES = 64;
+
+/** An admin saved this provider's config: where it and its guide lead is judged anew. `isSaidHere`: the front door does not
+ *  know it yet (it keeps names of its own, upstream.rs forget_public_name). */
+export function forgetPublicNames(config: { hostname?: unknown; m3uUrl?: unknown; xmltvUrl?: unknown }, isSaidHere = true): void {
+  const addresses = [config.hostname, config.m3uUrl, config.xmltvUrl].filter((a): a is string => typeof a === "string" && a !== "");
+  for (const address of addresses) {
+    try { werePublic.delete(hostKey(new URL(address.includes("://") ? address : `http://${address}`).hostname)); } catch { /* no address */ }
+  }
+  answers.clear();
+  if (isSaidHere && behindFrontDoor) {
+    frontDoorCall("POST", "/names/forget", { addresses }).catch((e) => logger.error(`[provider] a saved address was not passed to the front door: ${e?.message ?? e}`));
+  }
+}
+
+/** Where a name leads that an admin typed (the provider, the guide): anywhere, but one that has a public address, or had one
+ *  since the start (or since an admin saved it), not to this machine or a link-local address. Its name server is somebody else's. Home addresses stay: at
+ *  home the same name may have both (rust/crates/net/src/upstream.rs `typed`). */
+function typedAddresses(name: string, found: dns.LookupAddress[]): dns.LookupAddress[] {
+  if (found.some((a) => !isNotPublicAddress(a.address)) && !werePublic.has(name)) {
+    if (werePublic.size >= PUBLIC_NAMES) werePublic.delete(werePublic.values().next().value as string);
+    werePublic.add(name);
+  }
+  if (!werePublic.has(name)) return found;
+  const allowed = found.filter(({ address }) => !isNotPublicAddress(address) || isHomeAddress(address));
+  if (allowed.length === 0) throw new AddressRefusedError(name, false);
+  return allowed;
+}
+
 /** The M3U profile's own guide link: typed by the admin, so its host and port are allowed. */
 function isGuideAddress(name: string, port: number | undefined): boolean {
   if (initialConfig.providerType !== "m3u" || !initialConfig.xmltvUrl) return false;
@@ -142,12 +174,13 @@ export async function allowedAddresses(host: string, { port, hints }: { port?: n
   const found = await addressesOf(name, hints);
   if (isProviderHost(name)) {
     watchProvider(name, found);
-    return found;
+    return typedAddresses(name, found);
   }
-  if (isOutboundProxy(name) || isGuideAddress(name, port)) return found;
+  if (isOutboundProxy(name)) return found;
+  if (isGuideAddress(name, port)) return typedAddresses(name, found);
   if (!found.some((a) => isNotPublicAddress(a.address))) return found;
   const provider = providerAddress();
-  const own = provider ? await addressesOf(provider.hostname).catch(() => []) : [];
+  const own = provider ? await addressesOf(provider.hostname).then((all) => typedAddresses(hostKey(provider.hostname), all)).catch(() => []) : [];
   const homeAllowed = setting<boolean>("homeNetworkStreams") || own.some((a) => isNotPublicAddress(a.address));
   const allowed = found.filter(({ address }) =>
     !isNotPublicAddress(address) || own.some((o) => o.address === address) || (homeAllowed && isHomeAddress(address)));
@@ -156,7 +189,7 @@ export async function allowedAddresses(host: string, { port, hints }: { port?: n
 }
 
 /** dns.lookup's shape, answering only allowed addresses. */
-const checkedLookup = (port: number) => (host: string, options: dns.LookupOptions, callback: (...args: any[]) => void): void => {
+export const checkedLookup = (port: number) => (host: string, options: dns.LookupOptions, callback: (...args: any[]) => void): void => {
   allowedAddresses(host, { port, hints: options.hints }).then((list) => {
     const wanted = options.family === 4 || options.family === 6 ? list.filter((a) => a.family === options.family) : list;
     if (wanted.length === 0) callback(Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" }));

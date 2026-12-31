@@ -242,7 +242,6 @@ async fn ask<P: Portal>(
         },
         path: PATH,
         query: asked.query.as_deref(),
-        peer: "127.0.0.1",
         ip: "127.0.0.1",
         agent: None,
         stamp: Some(&stamp),
