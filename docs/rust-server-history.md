@@ -1534,3 +1534,5 @@ of notices.rs have a machine of their own now, and say exactly which matters a l
 quality tag. It now gets the title's original language ("Dubbed" for a dubbed copy, "Original Audio" when nothing is known), and a "SOUTH | DUBBED" copy says Hindi, as the grouping of
 seasons already had it. Node and Rust together; version-label.json, cards.json and catalog-route.json recorded again. On a copy of a real catalog (131,902 titles) no label is a title's
 name any more. Test: `test/version-label.test.ts`. Not compiled or run in Rust when this was written.
+
+2026-12-31: the web app's files are named inside its folder only, as Node does: a name from the root of the disk gets the page. Recorded from Node (web-app.json), test `only_files_of_the_web_app_are_named`.

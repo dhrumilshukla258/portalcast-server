@@ -23,7 +23,7 @@ use regex::Regex;
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::SystemTime;
 
@@ -391,6 +391,14 @@ impl WebApp {
         Some(entry)
     }
 
+    /// The file of this name in the web app's folder. None: the name leads elsewhere ("/x" of the address "//x" is a
+    /// path from the root of the disk, and joining it would drop the folder).
+    fn inside(&self, name: &str) -> Option<PathBuf> {
+        let mut parts = Path::new(name).components();
+        (!name.is_empty() && parts.all(|part| matches!(part, Component::Normal(_))))
+            .then(|| self.root.join(name))
+    }
+
     /// The answer, or None when Node must answer.
     pub fn serve(&self, asked: &Asked) -> Option<Response<Body>> {
         let head = match *asked.method {
@@ -402,9 +410,9 @@ impl WebApp {
             return None;
         }
         let param = &asked.path[1..];
-        let asset = file_type(param).filter(|_| !param.ends_with(".html") && !param.is_empty());
-        let (file, (content_type, compressible), page) = match asset {
-            Some(kind) => (self.root.join(param), kind, false),
+        let asset = file_type(param).filter(|_| !param.ends_with(".html"));
+        let (file, (content_type, compressible), page) = match asset.zip(self.inside(param)) {
+            Some((kind, file)) => (file, kind, false),
             None => (
                 self.root.join("index.html"),
                 ("text/html; charset=utf-8", true),
@@ -616,6 +624,22 @@ mod tests {
                 .map(|b| format!("{b:02x}"))
                 .collect();
             assert_eq!(sha, case["bodySha1"].as_str().unwrap(), "{label}");
+        }
+    }
+
+    #[test]
+    fn only_files_of_the_web_app_are_named() {
+        let app = WebApp::at(PathBuf::from("public"));
+        let file = app.inside("assets/plain.js");
+        assert_eq!(file, Some(Path::new("public").join("assets/plain.js")));
+        for name in [
+            "",
+            "/app/plain.js",
+            "/plain.js",
+            "../plain.js",
+            "a/../../plain.js",
+        ] {
+            assert_eq!(app.inside(name), None, "{name}");
         }
     }
 
