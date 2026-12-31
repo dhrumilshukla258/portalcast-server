@@ -1692,6 +1692,11 @@ where
     let service = service_fn(move |mut request: Request<Incoming>| {
         let state = state.clone();
         async move {
+            if !is_readable(&request) {
+                let mut response = Response::new(body::empty());
+                *response.status_mut() = StatusCode::BAD_REQUEST;
+                return Ok(response);
+            }
             if let Some(uri) = routed(request.uri()) {
                 *request.uri_mut() = uri;
             }
@@ -1760,7 +1765,13 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
         .filter_map(|name| HeaderName::from_bytes(name.trim().as_bytes()).ok())
         .collect();
     for name in listed {
-        headers.remove(name);
+        // Who asks, for what: no sender may have these dropped on the way.
+        let is_kept = name == header::HOST
+            || name == header::AUTHORIZATION
+            || name.as_str().starts_with("x-forwarded-");
+        if !is_kept {
+            headers.remove(name);
+        }
     }
     for name in [
         header::CONNECTION,
@@ -1822,6 +1833,19 @@ fn upstream_headers(
     }
 }
 
+/// A path that can be read one way only, and a host that is one: nothing behind this has to guess.
+fn is_readable<B>(request: &Request<B>) -> bool {
+    let path = request.uri().path();
+    let mut hosts = request.headers().get_all(header::HOST).iter();
+    path.starts_with('/')
+        && crate::query::has_whole_codes(path)
+        && hosts.all(|host| match host.to_str().map(str::trim) {
+            Ok("") => true,
+            Ok(host) => url::Url::parse(&format!("http://{host}/")).is_ok(),
+            Err(_) => false,
+        })
+}
+
 /// The target with the path as Node's router reads it (`routed_path`), when that is another one.
 fn routed(uri: &hyper::Uri) -> Option<hyper::Uri> {
     let path = crate::query::routed_path(uri.path());
@@ -1845,15 +1869,13 @@ fn parsed_target(target: &str) -> Option<(String, String)> {
     }
     let sent = target.split_once('?').map_or(target, |(path, _)| path);
     let path = crate::query::routed_path(sent).into_owned();
-    if target.starts_with("//") {
-        // To the URL parser this names a host.
-        return Some((path, target.to_string()));
-    }
-    let base = url::Url::parse("http://localhost/").ok()?;
-    let url = base.join(target).ok()?;
-    let raw = match url.query() {
-        Some(q) if !q.is_empty() => format!("{}?{q}", url.path()),
-        _ => url.path().to_string(),
+    // The whole address, not joined to one: `//x` and `/\x` would name another host.
+    let raw = match url::Url::parse(&format!("http://localhost{target}")) {
+        Ok(url) => match url.query() {
+            Some(q) if !q.is_empty() => format!("{}?{q}", url.path()),
+            _ => url.path().to_string(),
+        },
+        Err(_) => target.to_string(),
     };
     Some((path, raw))
 }
@@ -4957,6 +4979,29 @@ mod tests {
     }
 
     #[test]
+    fn requests_nobody_can_read_are_told_apart() {
+        let said = |target: &str, host: &[u8]| {
+            let request = Request::builder().uri(target);
+            let request = request.header(header::HOST, HeaderValue::from_bytes(host).unwrap());
+            is_readable(&request.body(()).unwrap())
+        };
+        for host in [
+            "localhost",
+            "a_b.example:8080",
+            "192.168.1.5:3010",
+            "[::1]:3000",
+            "",
+        ] {
+            assert!(said("/a%20b?x=%", host.as_bytes()), "{host}");
+        }
+        for host in ["[", "a b", "a:99999"] {
+            assert!(!said("/", host.as_bytes()), "{host}");
+        }
+        assert!(!said("/", b"caf\xe9"));
+        assert!(!said("*", b"a") && !said("/%%32e/x", b"a"));
+    }
+
+    #[test]
     fn a_target_is_routed_by_its_plain_path() {
         let said = |target: &str| routed(&target.parse().unwrap()).map(|uri| uri.to_string());
         assert_eq!(said("/api/v2/movies?a=%61"), None);
@@ -4980,6 +5025,11 @@ mod tests {
         // No other host, and no way round the checks.
         assert_eq!(said("//evil.example/x"), Some("//evil.example/x".into()));
         assert_eq!(said("//../api/auth/login"), Some("/api/auth/login".into()));
+        assert_eq!(raw("//evil.example/x"), Some("//evil.example/x".into()));
+        assert_eq!(
+            said("/\\[/%2e%2e/api/auth/login"),
+            Some("/api/auth/login".into())
+        );
         // A `\` leads nowhere.
         assert_eq!(
             said("/api/admin/users/5\\..\\..\\x"),
