@@ -428,6 +428,29 @@ async fn one_forbidden_title_stops_no_other() {
     assert_eq!(heard(&world).len(), 5);
 }
 
+#[tokio::test]
+async fn an_answer_past_its_time_is_let_go() {
+    let says: Says = Box::new(|_, _| (10, reply(200, r#"{"info":{"name":"A"}}"#, None)));
+    let world = world(START, says);
+    world.xtream.switch(xtream_profile(&Value::Null, 0));
+    let account = world.xtream.account().unwrap();
+    for id in [5, 6] {
+        let asking = account.clone();
+        let ask = TitleAsk::from_args(&json!({ "movieId": id }));
+        let film = tokio::spawn(async move { asking.movies(ask, Way::Person).await });
+        world.clock.pass(100).await;
+        assert!(film.await.unwrap().is_ok(), "{id}");
+        assert_eq!(account.state().kept.len(), 1, "{id}");
+        world.clock.skip(KEPT_MS);
+    }
+}
+
+#[test]
+fn a_title_with_an_escaped_slash_is_read() {
+    let title = r#""TmV3cyAmIFdlYXRoZXI\/""#;
+    assert_eq!(title_of(Some(title)), r#""News & Weather?""#);
+}
+
 /// The background's request waits in a paused line; a person asks at once, and the background has that
 /// answer when its turn comes.
 #[tokio::test]
