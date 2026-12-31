@@ -32,7 +32,7 @@ Should not appear:
 |---|---|
 | `schema_failed` | a schema step failed (Node then tries its own) |
 | `Migration: added ...` (Node) | Rust's schema setup missed something |
-| `secret_failed` | secret.key cannot be read or written; the server ends |
+| `secret_failed` | Rust could not read or write secret.key. Without Node the server ends; with Node this is only logged and Node decides (it ends too when it cannot read the file) |
 | `database_unavailable` | Rust could not open the database (Node keeps its own gate) |
 | `forward_failed` | a request could not reach Node |
 | `front_waiting_for_node` repeating | Node is not starting |

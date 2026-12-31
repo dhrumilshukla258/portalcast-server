@@ -1697,7 +1697,7 @@ the title is shown. Test: `an_answer_that_is_no_list_is_a_failed_one`. Not compi
 2026-12-31, files and answers that stop in the middle: packed JSON of a provider that ends before its end is a failed answer, not a text (a text holds no list, and "no series of its own" would be stored). What Node's zlib takes stays
 taken: gzip without its sums, zeros after it, a second one only begun, zlib without its sum; found by asking Node's zlib with axios's options. The recorded case "gzip cut short inside" is the one where Rust says no and Node passes the piece on.
 A new `secret.key` is on the disk before anything is encrypted with it; one that is there and cannot be read ends the start instead of being replaced, a too short one is copied to `secret.key.short` first (Node too). A finished catalog
-file, a playlist's library and a backup are on the disk before they get their name. Times noted by a clock that was ahead (IMDb's ratings, the look for new episodes, hidden titles, channels without a guide, the waits of the online lists)
+file, a playlist's library and a backup are on the disk before they get their name. Times noted by a clock that was ahead (IMDb's ratings, the look for new episodes, channels without a guide, the waits of the online lists)
 no longer stop the next try. The web app's files of an earlier build are dropped from memory when a new one is seen. Tests: `packed_json_cut_short_is_no_answer_and_sloppy_packing_is_one`, `a_new_install_gets_a_key_file_and_keeps_it`,
 `ratings_read_with_a_clock_that_was_ahead_are_read_again`, `series_that_never_answer_do_not_keep_the_others_from_being_read`, `empty_state_is_kept_in_javascript_order`, `a_failure_while_the_clock_was_ahead_does_not_stop_the_refreshes`,
 `a_new_build_forgets_the_files_of_the_old_one`. Not compiled or run when this was written.
@@ -1730,3 +1730,5 @@ generator was not run. Tests: `a_failed_segment_is_asked_for_again_alone`, `a_re
 What is stored stays; with nothing stored the series are looked for among the films, which is what no row has always meant. Whoever asked gets the categories there are, without an error; the portal is asked no more often than before (such an answer is kept a minute),
 and a portal with series of its own is not warmed up after it. Tests: `no_list_of_series_decides_nothing`, `an_answer_that_is_none_changes_no_row`, `answers_match_nodes_routes`, `a_portal_is_asked_as_node_asks_it`.
 To be recorded again: gen-provider-stalker, gen-list-routes. Not compiled or run when this was written.
+2026-12-31: a title hidden while the clock was ahead keeps what viewers have of it for a whole week from when that is seen: its note is moved to now, and the provider is asked after that week, not at once. A `secret.key` saved with a
+byte order mark is read as Node reads it. Tests: `progress_of_a_title_hidden_with_a_clock_ahead_stays_a_week`, `a_new_install_gets_a_key_file_and_keeps_it`. Not compiled or run when this was written.

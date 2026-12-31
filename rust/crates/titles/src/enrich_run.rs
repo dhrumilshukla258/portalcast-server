@@ -1789,6 +1789,8 @@ pub async fn new_episodes<W: Web, S: SeriesReader>(
 const HIDDEN_KEY: &str = "hidden_titles";
 /// How long a hidden title keeps what viewers have of it, whatever the provider says meanwhile.
 const KEEP_HIDDEN_MS: u64 = 7 * DAY_MS;
+/// A note further ahead than this was made while the clock was wrong.
+const HIDDEN_AHEAD_MS: u64 = 60_000;
 
 pub struct HiddenCtx<'a, S> {
     /// In the background's line.
@@ -1870,6 +1872,26 @@ fn of_other_profile(id: &str, slot: u64) -> bool {
     is_plain && its_slot != slot
 }
 
+/// The record of hidden titles while `note` is in it as it was read; None when somebody else dealt with it meanwhile.
+fn hidden_with(t: &Connection, note: &Note) -> rusqlite::Result<Option<JsObject>> {
+    let text = get_config(t, HIDDEN_KEY)?;
+    let hidden = text.as_deref().and_then(restringify);
+    let hidden = hidden.as_deref().and_then(JsObject::from_js);
+    Ok(hidden.filter(|hidden| hidden.get(&note.id) == Some(note.raw.as_str())))
+}
+
+/// The title's week begins now: nobody knows how long ago it went.
+fn begin_week(c: &mut Connection, note: &Note, now: u64) -> rusqlite::Result<()> {
+    let t = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let Some(mut hidden) = hidden_with(&t, note)? else {
+        return Ok(());
+    };
+    let begun = format!("{{\"category\":{},\"at\":{now}}}", quoted(&note.category));
+    hidden.set(&note.id, Some(begun));
+    set_config(&t, HIDDEN_KEY, &hidden.to_json(), now)?;
+    t.commit()
+}
+
 /// Takes the note away, and the progress with it unless the title is there after all. Rows of progress
 /// that ended; None when somebody else dealt with the note meanwhile.
 fn settle(
@@ -1879,14 +1901,9 @@ fn settle(
     now: u64,
 ) -> rusqlite::Result<Option<(bool, usize)>> {
     let t = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let text = get_config(&t, HIDDEN_KEY)?;
-    let hidden = text.as_deref().and_then(restringify);
-    let Some(mut hidden) = hidden.as_deref().and_then(JsObject::from_js) else {
+    let Some(mut hidden) = hidden_with(&t, note)? else {
         return Ok(None);
     };
-    if hidden.get(&note.id) != Some(note.raw.as_str()) {
-        return Ok(None);
-    }
     let is_there = is_there || note.is_back(&t)?;
     let mut rows = 0;
     if !is_there {
@@ -1969,7 +1986,11 @@ pub async fn end_hidden<S: ListSource>(
         }
         let mut is_there = note.is_back(&locked(x.db))?;
         if !is_there {
-            if is_within(x.now, note.at, KEEP_HIDDEN_MS) {
+            if note.at > x.now.saturating_add(HIDDEN_AHEAD_MS) {
+                begin_week(&mut locked(x.db), &note, x.now)?;
+                continue;
+            }
+            if x.now.saturating_sub(note.at) < KEEP_HIDDEN_MS {
                 continue;
             }
             // Not known which of its two questions the provider's series answer to: not asked.
@@ -3377,7 +3398,11 @@ mod tests {
     // ── progress of hidden titles ──────────────────────────────────────────────
 
     fn hidden_title(days: u64) -> Mutex<Connection> {
-        let note = json!({ "movie_5": { "category": "1", "at": NOW - days * DAY_MS } });
+        hidden_title_at(NOW - days * DAY_MS)
+    }
+
+    fn hidden_title_at(at: u64) -> Mutex<Connection> {
+        let note = json!({ "movie_5": { "category": "1", "at": at } });
         let row = |user: u64| json!({ "userId": user, "profileId": 1, "mediaId": "movie_5", "progress": 0.5 });
         Mutex::new(database(&json!({
             "system_config": [{ "key": HIDDEN_KEY, "value": note.to_string() }],
@@ -3392,10 +3417,14 @@ mod tests {
     }
 
     async fn sweep(db: &Mutex<Connection>, provider: &Provider) -> Hidden {
+        sweep_at(db, provider, NOW).await
+    }
+
+    async fn sweep_at(db: &Mutex<Connection>, provider: &Provider, now: u64) -> Hidden {
         let x = HiddenCtx {
             source: provider,
             db,
-            now: NOW,
+            now,
         };
         let one = HashSet::from(["1".to_string()]);
         end_hidden(&x, &one, &one).await.unwrap()
@@ -3446,6 +3475,27 @@ mod tests {
             rows: 2,
         };
         assert_eq!(sweep(&db, &provider).await, ended);
+        assert_eq!(progress_rows(&db), 0);
+    }
+
+    /// Hidden while the clock was ahead: its week begins when that is seen, and is a whole one.
+    #[tokio::test]
+    async fn progress_of_a_title_hidden_with_a_clock_ahead_stays_a_week() {
+        let db = hidden_title_at(NOW + DAY_MS);
+        let provider = Provider::new(|_, _| given(json!([])));
+        let noted_at = || {
+            let text = get_config(&locked(&db), HIDDEN_KEY).unwrap().unwrap();
+            let hidden: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(hidden["movie_5"]["category"], "1");
+            hidden["movie_5"]["at"].as_u64().unwrap()
+        };
+        for now in [NOW, NOW + 7 * DAY_MS - 1] {
+            assert_eq!(sweep_at(&db, &provider, now).await, Hidden::default());
+            assert_eq!((noted_at(), progress_rows(&db)), (NOW, 2), "{now}");
+        }
+        assert!(locked(&provider.asked).is_empty());
+        let done = sweep_at(&db, &provider, NOW + 7 * DAY_MS).await;
+        assert_eq!((done.ended, done.rows), (1, 2));
         assert_eq!(progress_rows(&db), 0);
     }
 

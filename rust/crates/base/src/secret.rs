@@ -82,7 +82,8 @@ impl Secret {
         let said = |e: std::io::Error| format!("{}: {e}", file.display());
         match std::fs::read_to_string(&file) {
             Ok(existing) => {
-                let existing = existing.trim();
+                // As JavaScript: a mark that an editor puts before the text (U+FEFF) is not of the key.
+                let existing = crate::settings::js_trim(&existing);
                 if existing.len() >= 32 {
                     return Ok(Secret {
                         value: existing.to_string(),
@@ -356,6 +357,10 @@ mod tests {
         let again = Secret::resolve(&dir).unwrap();
         assert_eq!(again.source, Source::File);
         assert_eq!(again.value, first.value);
+        // Saved again by an editor that puts a mark before the text.
+        let marked = format!("\u{feff}{}\r\n", first.value);
+        std::fs::write(dir.join("secret.key"), marked).unwrap();
+        assert_eq!(Secret::resolve(&dir).unwrap().value, first.value);
         std::fs::write(dir.join("secret.key"), "short\n").unwrap();
         assert_eq!(Secret::resolve(&dir).unwrap().source, Source::Generated);
         let short = std::fs::read_to_string(dir.join("secret.key.short"));
