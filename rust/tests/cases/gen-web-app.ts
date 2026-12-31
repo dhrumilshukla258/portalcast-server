@@ -96,6 +96,9 @@ const requests: Req[] = [
   { method: "GET", url: "/index.html" },
   { method: "GET", url: "/Assets/Index-AbCdEf12.JS" },
   { method: "GET", url: "/contentManager" },
+  // A path from the root of the disk is no file of the web app.
+  { method: "GET", url: "//assets/plain.js" },
+  { method: "GET", url: "//index.js", headers: { "accept-encoding": "gzip" } },
 ];
 
 const IGNORED = new Set(["date", "connection", "transfer-encoding", "content-length"]);

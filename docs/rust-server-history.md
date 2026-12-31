@@ -1553,3 +1553,5 @@ key twice) is read as JavaScript reads it; none was found in 69,126 stored value
 
 2026-12-31: what Node is told about changed titles could get lost in two cases: the very first message, when Node did not hear it and nothing had changed since, and one whose caller left while Node had not
 answered yet. Both stay noted now and are said again. Tests: `a_first_message_node_missed_is_said_again`, `what_was_being_told_stays_noted_when_its_caller_leaves`.
+
+2026-12-31: the web app's files are named inside its folder only, as Node does: a name from the root of the disk gets the page. Recorded from Node (web-app.json), test `only_files_of_the_web_app_are_named`.

@@ -1232,5 +1232,52 @@
   },
   "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
   "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "//assets/plain.js",
+  "headers": {},
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
+ },
+ {
+  "method": "GET",
+  "url": "//index.js",
+  "headers": {
+   "accept-encoding": "gzip"
+  },
+  "status": 200,
+  "answer": {
+   "content-security-policy": "default-src * 'unsafe-inline' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';",
+   "x-frame-options": "SAMEORIGIN",
+   "content-type": "text/html; charset=utf-8",
+   "last-modified": "{mtime}",
+   "etag": "\"31e19b00f0bf0df4615b1ae3d31a6933eecaff96-gzip\"",
+   "x-content-type-options": "nosniff",
+   "referrer-policy": "strict-origin-when-cross-origin",
+   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+   "vary": "origin,accept-encoding",
+   "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
+   "cache-control": "no-cache",
+   "accept-ranges": "bytes",
+   "content-encoding": "gzip"
+  },
+  "bodySha1": "31e19b00f0bf0df4615b1ae3d31a6933eecaff96",
+  "bodyLength": 1621
  }
 ]
