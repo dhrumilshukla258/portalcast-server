@@ -1059,6 +1059,12 @@ pub async fn refresh<S: ListSource, P: Pace>(
     let nothing = with_programmes == 0;
     let now = pace.now_ms();
     let outcome: Result<bool, String> = async {
+        // Noted before anything that can fail: a refused refresh is not begun again at each check.
+        if failed {
+            waits.refused(profile, most_refused(away, kept.len()), mono());
+        } else if nothing && asked > 0 {
+            waits.empty(profile, mono());
+        }
         let stamp = if failed {
             let path = path.clone();
             let older = blocking(move || stored_stamp(&path, profile))
@@ -1068,11 +1074,6 @@ pub async fn refresh<S: ListSource, P: Pace>(
         } else {
             now
         };
-        if failed {
-            waits.refused(profile, most_refused(away, kept.len()), mono());
-        } else if nothing && asked > 0 {
-            waits.empty(profile, mono());
-        }
         // Not one answer, or nothing but empty ones: the stored guide stays as it is.
         let stored = !nothing && (kept.len() < asked || !failed);
         if stored {
@@ -1966,6 +1967,22 @@ mod tests {
             .unwrap();
         let end = run(&db, &Replay::new(case), case);
         assert!(end.unwrap_err().contains("stored guide could not be read"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_refresh_waits_even_when_the_old_guides_date_is_unreadable() {
+        let recording = recorded();
+        let case = case_named(&recording, "mostly refused, the old guide 2 h old");
+        let dir = folder("undated");
+        let db = install(&dir, &case["before"]);
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch("UPDATE epg_cache SET timestamp = x'00'")
+            .unwrap();
+        let waits = Waits::default();
+        assert!(run_with(&db, &Replay::new(case), case, &waits).is_err());
+        assert!(!waits.over(case["profile"].as_i64(), 1_000));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
