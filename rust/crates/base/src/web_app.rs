@@ -400,7 +400,10 @@ impl WebApp {
             deflate: OnceLock::new(),
         });
         let mut files = self.files.lock().unwrap_or_else(|e| e.into_inner());
-        files.insert(key, entry.clone());
+        if files.insert(key, entry.clone()).is_some() {
+            // A new build: what the old one had and this one has not is never asked for again.
+            files.retain(|path, _| path.is_file());
+        }
         Some(entry)
     }
 
@@ -538,6 +541,20 @@ mod tests {
         );
         assert_eq!(cache_key(a, true), cache_key(b, true));
         assert_ne!(cache_key(a, false), cache_key(b, false));
+    }
+
+    #[test]
+    fn a_new_build_forgets_the_files_of_the_old_one() {
+        let folder = crate::testing::TempFolder::new("new-build");
+        let (page, old) = (folder.0.join("index.html"), folder.0.join("app-1.js"));
+        std::fs::write(&page, "one").unwrap();
+        std::fs::write(&old, "1").unwrap();
+        let app = WebApp::at(folder.0.clone());
+        assert!(app.entry(&page).is_some() && app.entry(&old).is_some());
+        std::fs::remove_file(&old).unwrap();
+        std::fs::write(&page, "the second").unwrap();
+        assert!(app.entry(&page).is_some());
+        assert_eq!(app.files.lock().unwrap().len(), 1);
     }
 
     #[test]
