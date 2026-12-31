@@ -10,6 +10,7 @@
 //! - **One that does not tell its length** and outgrows its room is not kept: its first viewer gets what is
 //!   here and the rest as it comes (`Rest`), all from one request; the room is taken until what is here has
 //!   gone out. A read-ahead stops there.
+//! - **A provider that wants fewer requests (429) gets no second one** for it: all who wait hear so (`Missing`).
 //! - A failure is not kept, nor a segment whose number now stands for another address (a provider that
 //!   starts again from 1). Only the path counts: a query can carry a new token each time.
 
@@ -104,18 +105,29 @@ pub async fn read_segment(got: Got, length: Option<usize>, most: usize) -> Taken
     }
 }
 
+/// Why there is no segment to share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    /// The provider answered 429.
+    TooMany,
+    /// Whoever wants it asks for it alone.
+    Unshared,
+}
+
+type Made = Result<Segment, Missing>;
+
 struct Slot {
     since: Instant,
     /// The path of its address.
     path: String,
-    made: Arc<OnceCell<Option<Segment>>>,
+    made: Arc<OnceCell<Made>>,
 }
 
 impl Slot {
     fn size(&self) -> usize {
         self.made
             .get()
-            .and_then(Option::as_ref)
+            .and_then(|made| made.as_ref().ok())
             .map_or(0, |s| s.bytes.len())
     }
 }
@@ -163,8 +175,7 @@ impl Segments {
         slot.is_some_and(|s| s.since.elapsed() < KEEP && s.path == path)
     }
 
-    /// The segment called `key`, whose address has this path, kept or from `fetch`. None: it could not
-    /// be fetched.
+    /// `ask` for a `fetch` that does not tell why there is none.
     pub async fn get<F>(
         self: &Arc<Self>,
         key: &str,
@@ -174,10 +185,22 @@ impl Segments {
     where
         F: Future<Output = Option<Segment>>,
     {
+        let fetch = || {
+            let fetched = fetch();
+            async move { fetched.await.ok_or(Missing::Unshared) }
+        };
+        self.ask(key, path, fetch).await.ok()
+    }
+
+    /// The segment called `key`, whose address has this path, kept or from `fetch`.
+    pub async fn ask<F>(self: &Arc<Self>, key: &str, path: &str, fetch: impl FnOnce() -> F) -> Made
+    where
+        F: Future<Output = Made>,
+    {
         let made = self.slot(key, path);
         let segment = made.get_or_init(fetch).await.clone();
         let mut slots = self.slots();
-        if segment.is_none() {
+        if segment.is_err() {
             if slots.get(key).is_some_and(|s| Arc::ptr_eq(&s.made, &made)) {
                 slots.remove(key);
             }
@@ -187,7 +210,7 @@ impl Segments {
         segment
     }
 
-    fn slot(self: &Arc<Self>, key: &str, path: &str) -> Arc<OnceCell<Option<Segment>>> {
+    fn slot(self: &Arc<Self>, key: &str, path: &str) -> Arc<OnceCell<Made>> {
         let mut slots = self.slots();
         if let Some(slot) = slots.get(key)
             && slot.since.elapsed() < KEEP
@@ -200,7 +223,7 @@ impl Segments {
         {
             slots.remove(&oldest);
         }
-        let made: Arc<OnceCell<Option<Segment>>> = Arc::default();
+        let made: Arc<OnceCell<Made>> = Arc::default();
         let since = Instant::now();
         let slot = Slot {
             since,

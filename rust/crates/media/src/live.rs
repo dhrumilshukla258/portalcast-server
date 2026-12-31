@@ -19,7 +19,8 @@
 //! and stop at a playlist that is none, or at a 4xx, which says that their own link is over (`none_twice`).
 //!
 //! Not as Node: who opens a channel gets the master that the first look brought. Node asks for it twice, and
-//! where it is a redirect to an address of its own each time, that is a second session.
+//! where it is a redirect to an address of its own each time, that is a second session. A segment answered 429
+//! is not asked for a second time at once, which Node does for everyone who waits for it.
 //!
 //! Stalker portals are live_portal.rs, by `answer_portal`.
 //!
@@ -31,7 +32,7 @@ use crate::body::Body;
 use crate::hapi_bytes::{self, Made, Payload};
 use crate::live_channel::{Bad, Channel, Line, read_segment_key, segment_key};
 use crate::live_portal::{Portal, PortalCalls};
-use crate::live_segments::{Rest, Segment, Segments, read_segment};
+use crate::live_segments::{Missing, Rest, Segment, Segments, read_segment};
 use crate::settings::js_trim;
 use crate::stream_events::refusal;
 use crate::stream_playlist::{
@@ -613,8 +614,10 @@ impl Live {
         if range.is_none_or(HeaderValue::is_empty) {
             let key = segment_key(play.cmd, seq, list);
             let fetch = || play.fetch_segment(address, &self.segments, &rest);
-            if let Some(segment) = self.segments.get(&key, address.path(), fetch).await {
-                return Ok(whole(segment));
+            match self.segments.ask(&key, address.path(), fetch).await {
+                Ok(segment) => return Ok(whole(segment)),
+                Err(Missing::TooMany) => return Err(Wrong::TooMany),
+                Err(Missing::Unshared) => {}
             }
         }
         let rest = rest.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -798,23 +801,27 @@ impl Play<'_> {
         }
     }
 
-    /// fetchSegmentBuffer: the segment whole, whatever its status but 429. None: it is tried again as
+    /// fetchSegmentBuffer: the segment whole, whatever its status but 429. Unshared: it is tried again as
     /// a stream, unless its answer is in `rest`, which is counted when it is passed on.
     async fn fetch_segment(
         &self,
         address: &Url,
         segments: &Segments,
         rest: &Rest,
-    ) -> Option<Segment> {
+    ) -> Result<Segment, Missing> {
         let (relays, ctx) = (self.relays, self.ctx);
-        let mut room = segments.room().await?;
+        let mut room = segments.room().await.ok_or(Missing::Unshared)?;
         let headers = self.segment_headers();
         let asked = relays.follow(ctx, Method::GET, address, &headers, ctx.limit());
         let Ok(Ok((got, _))) = tokio::time::timeout(ctx.limit(), asked).await else {
             relays.count_live(false, None);
-            return None;
+            return Err(Missing::Unshared);
         };
         let status = got.status.as_u16();
+        if got.status == StatusCode::TOO_MANY_REQUESTS {
+            relays.count_live(false, Some(status));
+            return Err(Missing::TooMany);
+        }
         let length = got.headers.get(header::CONTENT_LENGTH);
         let length = length.and_then(|v| v.to_str().ok()?.parse::<usize>().ok());
         // One too large, or without room now, is asked for again and passed on.
@@ -824,24 +831,24 @@ impl Play<'_> {
             room.fit(length).await
         };
         let Some(most) = most else {
-            relays.count_live(status != 429, Some(status));
-            return None;
+            relays.count_live(true, Some(status));
+            return Err(Missing::Unshared);
         };
         let kind = got.headers.get(header::CONTENT_TYPE).cloned();
         let bytes = match read_segment(got, length, most).await {
-            Taken::Whole(bytes) if status != 429 => bytes,
+            Taken::Whole(bytes) => bytes,
             Taken::Large(mut got) => {
                 got.body.hold(room);
                 *locked(rest) = Some(got);
-                return None;
+                return Err(Missing::Unshared);
             }
-            Taken::Whole(_) | Taken::Cut => {
+            Taken::Cut => {
                 relays.count_live(false, Some(status));
-                return None;
+                return Err(Missing::Unshared);
             }
         };
         relays.count_live(true, Some(status));
-        Some(Segment::new(bytes, kind))
+        Ok(Segment::new(bytes, kind))
     }
 
     /// A link that stays the same for this viewer and network.
@@ -1026,7 +1033,8 @@ mod tests {
 
     /// Every channel's requests in turn: what was asked of the provider, the status, headers and bytes,
     /// the links (the same ones again where Node gives the same again), what is counted, and the log.
-    /// Node reads a new channel's master twice in a row; here it is read once.
+    /// Node reads a new channel's master twice in a row, and asks twice for a segment answered 429; here
+    /// each is asked for once.
     #[test]
     fn channels_are_answered_as_node_answers_them() {
         let all = recorded();
@@ -1172,6 +1180,11 @@ mod tests {
                         assert_eq!(metrics[0], metrics[1], "{name}: read twice");
                         (of_node, metrics) = (twice, &metrics[1..]);
                     }
+                }
+                if path.starts_with("/player/") && status == 429 && of_node.len() == 2 {
+                    assert_eq!(of_node[0], of_node[1], "{name}: asked twice");
+                    assert_eq!(metrics[0], metrics[1], "{name}: asked twice");
+                    (of_node, metrics) = (&of_node[1..], &metrics[1..]);
                 }
                 let wanted: Vec<(String, BTreeMap<String, String>)> = of_node
                     .iter()
@@ -1423,6 +1436,31 @@ mod tests {
         let got = asked_with(&live, &setup, &[&segment], None).await;
         assert_eq!(got, [Ok(200)]);
         assert_eq!(asked(), 4);
+    }
+
+    /// A provider that wants fewer requests gets one for all who watch, and is asked again by who comes later.
+    #[tokio::test]
+    async fn a_segment_answered_429_is_asked_for_once() {
+        let all = recorded();
+        let setup = set_up(&all, &all["scenarios"][0]["head"]).await;
+        let mut pages = json!({
+            "tv.invalid/x": { "text": "#EXTM3U\n#EXTINF:4,\na.ts\n" },
+            "tv.invalid/a.ts": { "status": 429, "text": "slow", "wait": 100 },
+        });
+        *setup.provider.pages.lock().unwrap() = pages.clone();
+        let live = Live::default();
+        let cmd = "http://tv.invalid/x";
+        assert_eq!(asked_at_once(&live, &setup, &[cmd]).await, [Ok(200)]);
+        let segment = segment_key(cmd, 0, "");
+        let asked = || setup.provider.asked.lock().unwrap().len();
+        let got = asked_with(&live, &setup, &[&*segment; 4], None).await;
+        assert_eq!(got, [Ok(429); 4]);
+        assert_eq!(asked(), 2, "the playlist, and the segment once");
+        pages["tv.invalid/a.ts"] = json!({ "n": 1000 });
+        *setup.provider.pages.lock().unwrap() = pages;
+        let got = asked_with(&live, &setup, &[&*segment], None).await;
+        assert_eq!(got, [Ok(200)]);
+        assert_eq!(asked(), 3);
     }
 
     #[tokio::test]
