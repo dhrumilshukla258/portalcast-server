@@ -380,6 +380,29 @@ async fn downloads_are_answered_as_node_answers_them() {
     assert_eq!(left, 7, "left to Node");
 }
 
+#[tokio::test]
+async fn a_redirected_playlists_entries_are_beside_where_it_came_from() {
+    let all = recorded();
+    let cases = all["downloads"]["cases"].as_array().unwrap();
+    let case = cases.iter().find(|case| case["name"] == "a playlist");
+    let setup = set_up(&all, &all["downloads"]["head"]).await;
+    let away = [["Location", "http://cdn2.invalid/x/a.m3u8"]];
+    *setup.provider.pages.lock().unwrap() = json!({
+        "cdn.invalid/hls/a.m3u8": { "status": 302, "headers": away },
+        "cdn2.invalid/x/a.m3u8": { "text": "#EXTM3U\n#EXTINF:6,\ns1.ts\n" },
+        "cdn2.invalid/x/s1.ts": { "n": 300 },
+    });
+    let downloads = Downloads {
+        upstream: setup.relays.upstream(),
+        direct: true,
+    };
+    let request = Request::of(case.unwrap());
+    let nobody = None::<&crate::provider_side::Side>;
+    let (got, _) = ask(&downloads, &request, &setup.facts, nobody).await;
+    let (bytes, whole) = read(got.unwrap().response.into_body()).await;
+    assert_eq!((bytes.len(), whole), (300, true));
+}
+
 /// A body that is open as long as somebody holds it.
 struct Open {
     _held: Arc<()>,
