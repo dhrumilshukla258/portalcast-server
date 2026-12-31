@@ -36,7 +36,7 @@
 //! outlives its limit.
 
 use crate::body::{Body, BoxError};
-use crate::ffmpeg_slots::shared;
+use crate::ffmpeg_slots::{Held, shared};
 use crate::hapi_bytes::{self, Made, Payload};
 use crate::local_files::{
     Ctx, Left, Library, OpenFile, Place, cells, js_number, text, text_answer,
@@ -655,14 +655,8 @@ impl Tools {
         }
         let arguments = segment_arguments(&open.path, segment, audio_of(&row.audio)?);
         let busy = || said(ctx, StatusCode::SERVICE_UNAVAILABLE, "Busy", Some("2"));
-        // One at a time for a link; the places are taken in this order, so none is held while waiting for another.
-        let Some(link) = self.link(&token.unwrap_or_default()).await else {
-            return busy().await;
-        };
-        let Some(place) = self.turn(&self.segments).await else {
-            return busy().await;
-        };
-        let Some(shared_place) = shared().viewer(self.bounds.turn).await else {
+        let places = self.places(&token.unwrap_or_default()).await;
+        let Some((shared_place, place, link)) = places else {
             return busy().await;
         };
         // All held while ffmpeg runs, also by an answer that goes out as it writes.
@@ -724,10 +718,12 @@ impl Tools {
         ]));
         arguments.push(open.path.as_os_str().to_os_string());
         arguments.extend(words(&["-f", "webvtt", "pipe:1"]));
-        let Some(turn) = self.turn(&self.subtitles).await else {
-            return said(ctx, StatusCode::SERVICE_UNAVAILABLE, "Busy", Some("2")).await;
+        let places = async {
+            let turn = self.turn(&self.subtitles).await?;
+            Some((turn, shared().viewer(self.bounds.turn).await?))
         };
-        let Some(shared) = shared().viewer(self.bounds.turn).await else {
+        let places = timeout(self.bounds.turn, places).await.ok().flatten();
+        let Some((turn, shared)) = places else {
             return said(ctx, StatusCode::SERVICE_UNAVAILABLE, "Busy", Some("2")).await;
         };
         let limit = self.bounds.subtitle_limit;
@@ -741,6 +737,17 @@ impl Tools {
             payload: Payload::Stream(body),
         };
         hapi_bytes::send(&ctx.request, ctx.stamp, made).await
+    }
+
+    /// What a segment of this link needs to run, all of it within `turn`: one at a time for a link, so that one
+    /// that waits for its link holds no place of the others.
+    async fn places(&self, token: &str) -> Option<(Held, OwnedSemaphorePermit, Link)> {
+        let places = async {
+            let link = self.link(token).await?;
+            let place = self.turn(&self.segments).await?;
+            Some((shared().viewer(self.bounds.turn).await?, place, link))
+        };
+        timeout(self.bounds.turn, places).await.ok().flatten()
     }
 
     async fn turn(&self, of: &Arc<Semaphore>) -> Option<OwnedSemaphorePermit> {
