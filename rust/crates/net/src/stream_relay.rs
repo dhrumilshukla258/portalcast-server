@@ -516,8 +516,7 @@ impl Relays {
         play: &Play<'_>,
         lines: Vec<String>,
     ) -> Result<Response<Body>, &'static str> {
-        let Play { ctx, entry, .. } = play;
-        let part = entry.own.part;
+        let ctx = play.ctx;
         let mut headers = HeaderMap::new();
         headers.insert(header::ACCEPT, HeaderValue::from_static("*/*"));
         headers.insert(header::USER_AGENT, HeaderValue::from_static(PLAYER));
@@ -531,11 +530,7 @@ impl Relays {
         // asked for again there, and some links work once.
         let as_they_are = HeaderValue::from_static("identity");
         headers.insert(header::ACCEPT_ENCODING, as_they_are);
-        // A key or an init segment belongs to a stream that is seen by its own parts.
-        if part.is_none() {
-            let resource = folder_of(&play.url);
-            ctx.events.touch("proxy", ctx.peer, &resource, entry);
-        }
+        play.touch();
         let got = match self
             .follow(ctx, Method::GET, &play.url, &headers, VIDEO.first_byte)
             .await
@@ -550,6 +545,18 @@ impl Relays {
                 return Ok(play.failed(None, &lost.to_string(), &lost.to_string()));
             }
         };
+        self.passed(play, got, lines).await
+    }
+
+    /// The same once the provider has answered.
+    pub async fn passed(
+        &self,
+        play: &Play<'_>,
+        got: Got,
+        lines: Vec<String>,
+    ) -> Result<Response<Body>, &'static str> {
+        let Play { ctx, entry, .. } = play;
+        let part = entry.own.part;
         let status = got.status;
         let is_error = status.as_u16() >= 400;
         let made = self.pass_on(&play.url, play.used_as, got, part)?;
@@ -744,6 +751,15 @@ impl Relays {
 }
 
 impl Play<'_> {
+    /// "Now watching". A key or an init segment belongs to a stream that is seen by its own parts.
+    pub fn touch(&self) {
+        if self.entry.own.part.is_none() {
+            let resource = folder_of(&self.url);
+            let ctx = self.ctx;
+            ctx.events.touch("proxy", ctx.peer, &resource, &self.entry);
+        }
+    }
+
     /// The line both routes start with.
     pub fn arrow(&self) -> String {
         let host = host_of(&self.url);
@@ -1173,6 +1189,16 @@ mod tests {
     }
 
     async fn play(setup: &Setup, tokens: &StreamTokens, token: &Token, range: &str) -> Body {
+        play_by("/api/proxy/stream", setup, tokens, token, range).await
+    }
+
+    async fn play_by(
+        path: &str,
+        setup: &Setup,
+        tokens: &StreamTokens,
+        token: &Token,
+        range: &str,
+    ) -> Body {
         let mut headers = HeaderMap::new();
         if !range.is_empty() {
             headers.insert(header::RANGE, range.parse().unwrap());
@@ -1185,7 +1211,7 @@ mod tests {
                 headers: &headers,
                 secure: false,
             },
-            path: "/api/proxy/stream",
+            path,
             query: Some(&query),
             peer: "127.0.0.1",
             ip: "127.0.0.1",
@@ -1203,6 +1229,37 @@ mod tests {
         match setup.relays.answer(&ctx).await {
             Ok(answered) => answered.response.into_body(),
             Err(why) => panic!("left to Node: {why}"),
+        }
+    }
+
+    /// A film whose name does not say so, from a server that takes no HEAD.
+    #[tokio::test]
+    async fn a_film_plays_where_head_is_refused() {
+        const FILM: u64 = 9 * 1024 * 1024;
+        let (setup, tokens, _) = big_film(FILM).await;
+        *setup.provider.pages.lock().unwrap() = serde_json::json!({
+            "cdn.invalid/play/7": {
+                "headers": [["Content-Type", "video/mp4"]], "n": FILM,
+                "head": { "status": 405, "headers": [["Content-Type", "text/html"]] },
+            },
+        });
+        let (meta, own) = (Arc::new(Meta::default()), Own::default());
+        let film = "http://cdn.invalid/play/7";
+        let token = tokens.mint(film, "v", None, &meta, own, now_ms());
+        for (range, from, size, gets) in [
+            ("", 0, FILM, 1),
+            ("bytes=0-", 0, FILM, 1),
+            ("bytes=0-99", 0, 100, 1),
+            ("bytes=1000-1099", 1000, 100, 2),
+        ] {
+            let body = play_by("/api/proxy", &setup, &tokens, &token, range).await;
+            let got = body.collect().await.unwrap().to_bytes();
+            assert_eq!(got.len() as u64, size, "{range}");
+            assert_eq!(u64::from(got[0]), from % 251, "{range}");
+            let asked = std::mem::take(&mut *setup.provider.asked.lock().unwrap());
+            let asked: Vec<String> = asked.into_iter().map(|(asked, _)| asked).collect();
+            assert_eq!(asked[0], "HEAD cdn.invalid/play/7", "{range}");
+            assert_eq!(asked.len(), 1 + gets, "{range}: {asked:?}");
         }
     }
 

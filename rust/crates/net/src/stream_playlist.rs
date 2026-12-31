@@ -13,7 +13,8 @@
 //!   was none, after 10-30 s for a 429, never after a timeout or a refused address. Nothing is held
 //!   meanwhile, and the wait ends when the app leaves.
 //! - At most MAX_PLAYLIST of an answer is read. What is longer is a stream without an end, not a
-//!   playlist, and fails here: Node would hold all of it.
+//!   playlist, and fails here: Node would hold all of it. An answer that says it is longer is a film whose
+//!   server does not say so to a HEAD, and is relayed.
 
 use crate::body::Body;
 use crate::hapi_bytes::{self, Made, Payload};
@@ -245,6 +246,21 @@ pub async fn read(got: Got, most: usize) -> Read {
     }
 }
 
+/// Whether this is a film, by its length alone: some servers call their playlists video too.
+fn is_film(got: &Got) -> bool {
+    let length = got.headers.get(header::CONTENT_LENGTH);
+    let length = length.and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+    got.status == StatusCode::OK
+        && !is_packed(&got.headers)
+        && length.is_some_and(|n| n > MAX_PLAYLIST as u64)
+}
+
+/// Whether an app wants a film from its beginning, so that an answer without a range will do.
+fn is_from_start(headers: &HeaderMap) -> bool {
+    let range = headers.get(header::RANGE).map(HeaderValue::as_bytes);
+    range.is_none_or(|range| range.is_empty() || range.starts_with(b"bytes=0-"))
+}
+
 /// The answer to /api/proxy for this address.
 pub async fn answer(relays: &Relays, play: &Play<'_>) -> Result<Response<Body>, &'static str> {
     let ctx = play.ctx;
@@ -303,6 +319,15 @@ pub async fn answer(relays: &Relays, play: &Play<'_>) -> Result<Response<Body>, 
             return Ok(play.failed(status, &error, &trouble.reason()));
         }
     };
+    if is_film(&got) {
+        if is_from_start(ctx.request.headers) {
+            // The connection that is open: some links work once.
+            play.touch();
+            return relays.passed(play, got, lines).await;
+        }
+        drop(got);
+        return relays.bytes(play, lines).await;
+    }
     let status = got.status;
     let bytes = match read(got, MAX_PLAYLIST).await {
         Read::Whole(bytes) => bytes,
