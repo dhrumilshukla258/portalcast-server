@@ -10,7 +10,7 @@
 //! - **One that does not tell its length** and outgrows its room is not kept: its first viewer gets what is
 //!   here and the rest as it comes (`Rest`), all from one request; the room is taken until what is here has
 //!   gone out. A read-ahead stops there.
-//! - **A provider that wants fewer requests (429) gets no second one** for it: all who wait hear so (`Missing`).
+//! - **A provider that wants fewer requests (429)** is not asked again by each who waits: all hear so (`Missing`).
 //! - A failure is not kept, nor a segment whose number now stands for another address (a provider that
 //!   starts again from 1). Only the path counts: a query can carry a new token each time.
 
@@ -108,7 +108,7 @@ pub async fn read_segment(got: Got, length: Option<usize>, most: usize) -> Taken
 /// Why there is no segment to share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Missing {
-    /// The provider answered 429.
+    /// The provider wants fewer requests: nobody asks again at once.
     TooMany,
     /// Whoever wants it asks for it alone.
     Unshared,
