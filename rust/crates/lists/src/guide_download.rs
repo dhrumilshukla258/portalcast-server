@@ -545,9 +545,7 @@ impl Empty {
     fn skip(&self, id: &str, recheck_ms: u64, now: u64) -> bool {
         match self.get(id) {
             Some(&Entry::Pair(n, at)) => {
-                recheck_ms > 0
-                    && n >= EMPTY_IN_A_ROW
-                    && i128::from(now) - i128::from(at) < i128::from(recheck_ms)
+                recheck_ms > 0 && n >= EMPTY_IN_A_ROW && is_within(now, at, recheck_ms)
             }
             _ => false,
         }
@@ -2170,6 +2168,9 @@ mod tests {
         assert!(
             !empty.skip("a", 1000, 60) && !empty.skip("c", 1000, 60) && !empty.skip("zz", 1000, 60)
         );
+        // Asked with a clock that was ahead.
+        let ahead = Empty::parse(r#"{"b":[2,100000]}"#).unwrap();
+        assert!(!ahead.skip("b", 1000, 500));
         empty.note("a", false, 300);
         empty.note("b", true, 300);
         empty.note("new", false, 300);

@@ -19,7 +19,7 @@ use crate::list_source::{Pace, RealPace};
 use crate::list_store;
 use crate::match_rules::{get, js_number, list, norm_name, to_number, truthy, truthy_text};
 use crate::settings::js_trim;
-use crate::time::sequelize_date;
+use crate::time::{is_within, sequelize_date};
 use crate::title_clean::{compile, exact};
 use crate::tmdb_http::{self, Key, Said, Tmdb, component};
 use crate::upstream::Upstream;
@@ -785,7 +785,7 @@ pub(crate) async fn imdb_ratings<W: Web>(x: &Run<'_, W>) -> Result<Filled, Troub
         .optional()
     })?;
     let last = last.flatten().and_then(|at| at.parse::<f64>().ok());
-    if (x.web.now_ms() as f64) - last.unwrap_or(0.0) < RATINGS_EVERY_MS as f64 {
+    if is_within(x.web.now_ms(), last.unwrap_or(0.0) as u64, RATINGS_EVERY_MS) {
         return Ok(done);
     }
     let wanted: HashSet<String> = x.with_db(|c| {

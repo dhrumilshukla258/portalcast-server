@@ -389,7 +389,8 @@ struct State {
     sent_trending_value: Option<Value>,
     sent_charts_value: Option<Value>,
     /// homeOnline.ts createRefresher.
-    failures: HashMap<String, (u32, u64)>,
+    /// How many in a row, when the last was, and how long to wait after it.
+    failures: HashMap<String, (u32, u64, u64)>,
     refreshing: HashSet<String>,
     active: (u64, bool),
 }
@@ -1316,11 +1317,12 @@ impl OnlineLists {
         for (id, at, ttl) in sources {
             {
                 let mut state = locked(&self.state);
-                let retry_at = state.failures.get(&id).map_or(0, |f| f.1);
+                let failed = state.failures.get(&id);
+                let rests = failed.is_some_and(|&(_, at, wait)| is_within(now, at, wait));
                 if at == 0
                     || state.refreshing.contains(&id)
                     || is_within(now, at, (ttl * REFRESH_AT) as u64)
-                    || now < retry_at
+                    || rests
                 {
                     continue;
                 }
@@ -1344,9 +1346,8 @@ impl OnlineLists {
                 } else {
                     let count = state.failures.get(&id).map_or(0, |f| f.0) + 1;
                     let wait = BACKOFF_FIRST_MS << (count - 1).min(16);
-                    state
-                        .failures
-                        .insert(id.clone(), (count, done + wait.min(BACKOFF_MAX_MS)));
+                    let wait = wait.min(BACKOFF_MAX_MS);
+                    state.failures.insert(id.clone(), (count, done, wait));
                 }
                 state.refreshing.remove(&id);
             }));
@@ -1847,6 +1848,21 @@ mod fetch_tests {
         r.clock.store(due + 226 * 60_000, Ordering::SeqCst);
         r.lists.refresh_due().await;
         assert_eq!(r.lists.message_now()["trending"]["at"], due + 226 * 60_000);
+    }
+
+    #[tokio::test]
+    async fn a_failure_while_the_clock_was_ahead_does_not_stop_the_refreshes() {
+        let r = rig("ahead3", |_| {}).await;
+        make_active(&r);
+        r.lists.want(&["IN".to_string()]).await;
+        all_loaded(&r).await;
+        r.stub
+            .show(json!({ MOVIES: rate_limited(), SERIES: rate_limited() }));
+        for (hours, asked) in [(100, 2), (7, 3), (7, 3)] {
+            r.clock.store(T0 + hours * HOUR, Ordering::SeqCst);
+            r.lists.refresh_due().await;
+            assert_eq!(page1(&r.stub, MOVIES), asked, "{hours}");
+        }
     }
 
     #[tokio::test]

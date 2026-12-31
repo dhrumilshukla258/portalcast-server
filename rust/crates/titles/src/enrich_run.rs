@@ -44,7 +44,7 @@ use crate::match_rules::{
 };
 use crate::provider_json::{entries, is_list, member, members, plain_text, quoted};
 use crate::settings::js_trim;
-use crate::time::{parse_sequelize_date, sequelize_date};
+use crate::time::{is_within, parse_sequelize_date, sequelize_date};
 use crate::title_clean::{Rules, exact};
 use crate::title_store::{self, Merges, Title, Was};
 use crate::tmdb_http::Said;
@@ -1720,7 +1720,7 @@ pub async fn new_episodes<W: Web, S: SeriesReader>(
         .ok_or(Trouble::Odd)?;
     let look = |state: &JsObject, id: &str| state.get(id).and_then(look_of);
     last.retain(|(id, _)| {
-        look(&state, &id.to_string()).is_none_or(|l| now.saturating_sub(l.at) >= LOOK_AGAIN_MS)
+        look(&state, &id.to_string()).is_none_or(|l| !is_within(now, l.at, LOOK_AGAIN_MS))
     });
     {
         let mut failed = locked(failed);
@@ -1969,7 +1969,7 @@ pub async fn end_hidden<S: ListSource>(
         }
         let mut is_there = note.is_back(&locked(x.db))?;
         if !is_there {
-            if x.now < note.at.saturating_add(KEEP_HIDDEN_MS) {
+            if is_within(x.now, note.at, KEEP_HIDDEN_MS) {
                 continue;
             }
             // Not known which of its two questions the provider's series answer to: not asked.
@@ -2616,6 +2616,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ratings_read_with_a_clock_that_was_ahead_are_read_again() {
+        let rules = Rules::new(None);
+        for (read_at, is_due) in [(NOW + 90 * DAY_MS, true), (NOW - 3_600_000, false)] {
+            let conn = catalog();
+            let at = read_at.to_string();
+            set_config(&conn, "imdb_ratings_synced_at", &at, read_at).unwrap();
+            let db = Mutex::new(conn);
+            let web = Stand::new(NOW, &[], Some(json!({ "status": 404 })));
+            whole_pass(&run(&web, &db, &rules), false).await;
+            let asked = web.asked().iter().any(|asked| asked == "ratings file");
+            assert_eq!(asked, is_due, "{read_at}");
+        }
+    }
+
+    #[tokio::test]
     async fn tvmaze_away_is_not_a_series_it_does_not_know() {
         let rules = Rules::new(None);
         let bay = |n: u32| {
@@ -2770,6 +2785,10 @@ mod tests {
                 "{run_no}"
             );
         }
+        // The clock was ahead: what was looked at then is due.
+        let web = Stand::new(NOW - DAY_MS, &[], None);
+        let done = new_episodes(&run(&web, &db, &rules), &shows, &Zone::utc(), &failed).await;
+        assert_eq!(done.unwrap().checked, 2);
     }
 
     // ── library titles ─────────────────────────────────────────────────────────
