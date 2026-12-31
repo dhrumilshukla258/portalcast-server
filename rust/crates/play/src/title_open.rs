@@ -1161,19 +1161,13 @@ where
         self.with_database(move |run, conn| {
             let ctx = &run.ctx;
             let mut items = items;
-            // catalog_page.rs leaves every address in `cmd` to Node, this server's own too: here
-            // it is taken out meanwhile.
-            let mut links: Vec<Option<String>> = Vec::with_capacity(items.len());
-            for item in &mut items {
-                let link = item.get("cmd").and_then(raw_str);
-                let link = link.map(|l| seal(&l, Some(&ctx.origin), &ctx.secret).into_owned());
-                if link.is_some() {
-                    item.set("cmd", Some("null".into()));
-                }
-                links.push(link);
-            }
-            let mut items = if asked.kind == Kind::Series && asked.has_season() {
+            let items = if asked.kind == Kind::Series && asked.has_season() {
                 for item in &mut items {
+                    let link = item.get("cmd").and_then(raw_str);
+                    if let Some(link) = link {
+                        let sealed = seal(&link, Some(&ctx.origin), &ctx.secret);
+                        item.set("cmd", Some(json_str(&sealed)));
+                    }
                     episode_out(item, ctx).or_else(|| why("episode_item"))?;
                 }
                 items
@@ -1197,11 +1191,6 @@ where
                 };
                 enriched(conn, asked.kind, items, owner, &page_ctx).or_else(|| why("title_item"))?
             };
-            for (item, link) in items.iter_mut().zip(links) {
-                if let Some(link) = link {
-                    item.set("cmd", Some(json_str(&link)));
-                }
-            }
             Body::new(asked.page(), &total, items, ctx.is_portal)
         })
         .await

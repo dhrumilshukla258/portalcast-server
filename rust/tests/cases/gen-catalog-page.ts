@@ -5,7 +5,7 @@
 // details and signed image addresses, the title group's rating and details, upstream fields
 // dropped, title_key / clean_name) and, for movies, content/mediaInfo.ts withVideoInfo.
 // Each case: the items as the catalog list holds them, the settings and address used, and the
-// page's data as sent. rust/crates/catalog/src/catalog_page.rs must give the same, or leave it to Node.
+// page's data as sent. rust/crates/catalog/src/catalog_page.rs must give the same.
 // Run: node scripts/in-temp.mjs rust/tests/cases/gen-catalog-page.ts
 import fs from "fs";
 import os from "os";
@@ -42,6 +42,7 @@ const MEDIA: [number, string, string, number, number, number | null, string | nu
   [1, "episode", "4", 640, 480, 29.97, "mpeg2"],
   [1, "movie", "11", 720, 576, 50, "h264"],
   [2, "movie", "1", 1920, 800, 24, "av1"],
+  [1, "movie", "2533274790395911", 1920, 1080, 24, "h264"],
 ];
 
 const movie = (id: number | null, name: string | undefined, extra: Record<string, unknown> = {}) => ({
@@ -77,7 +78,7 @@ const SERIES = [
   series(103, "Colors Marathi Show Three", { backdrop_path: ["http://portal.invalid/b.jpg"], is_series: 0 }),
 ];
 
-type Scenario = { name: string; kind: "movie" | "series"; items: any[]; imageCacheGb?: number; profileId?: number; origin?: string; seriesFlag?: string; node?: boolean; owner?: string | null };
+type Scenario = { name: string; kind: "movie" | "series"; items: any[]; imageCacheGb?: number; profileId?: number; origin?: string; seriesFlag?: string; owner?: string | null };
 const scenarios: Scenario[] = [
   { name: "movies", kind: "movie", items: MOVIES },
   { name: "movies, image cache off", kind: "movie", items: MOVIES, imageCacheGb: 0 },
@@ -86,7 +87,9 @@ const scenarios: Scenario[] = [
   { name: "series", kind: "series", items: SERIES },
   { name: "series, own flag", kind: "series", items: SERIES, seriesFlag: "kind_series" },
   { name: "empty page", kind: "movie", items: [] },
-  { name: "upstream stream link", kind: "movie", items: [movie(1, "A"), movie(20, "B", { cmd: "http://portal.invalid/play/20.ts" })], node: true },
+  // Sealed links are recorded opened, after "SEALED ": every seal is different.
+  { name: "upstream stream link", kind: "movie", items: [movie(1, "A"), movie(20, "B", { cmd: "http://portal.invalid/play/20.ts" }), movie(22, "C", { cmd: "ffmpeg http://portal.invalid/play/22.ts" }), movie(23, "D", { cmd: `${ORIGIN}/api/proxy?t=23` }), movie(24, "E", { cmd: null })] },
+  { name: "long ids and other letters in addresses", kind: "movie", items: [movie(2533274790395911, "Long"), movie(25, "\u00c9t\u00e9", { screenshot_uri: "http://portal.invalid/\u00e9t\u00e9/\u{1f3ac}.jpg" }), movie(26, "Tab", { screenshot_uri: "http://portal.invalid/a\tb.jpg" }), movie(27, "Scheme", { screenshot_uri: "httpx://portal.invalid/a.jpg" })] },
   { name: "local title", kind: "movie", items: [movie(1, "A"), { ...movie(21, "Local"), is_local: 1 }] },
   // Whose details the items get (enrichArtworkFromTmdb ownerId): not a page, no route changes.
   { name: "a title's files", kind: "movie", items: MOVIES, owner: "1" },
@@ -112,39 +115,38 @@ async function main() {
   const { enrichArtworkFromTmdb } = await import("../../../src/routes/stalkerV2/shared");
   const { withVideoInfo } = await import("../../../src/content/mediaInfo");
   const { seriesFlag } = await import("../../../src/config/server");
+  const { isSealed, unsealCmd } = await import("../../../src/infra/sealedCmd");
   const cases = [];
   for (const s of scenarios) {
     await saveSetting("imageCacheGb", s.imageCacheGb ?? 200);
     await saveSetting("seriesFlag", s.seriesFlag ?? "is_series");
     const origin = s.origin ?? ORIGIN;
     const profileId = s.profileId ?? 1;
-    let data: any[] | null = null;
-    if (!s.node) {
-      if (s.owner !== undefined) {
-        data = await enrichArtworkFromTmdb(s.items, s.kind, origin, s.owner);
-      } else if (s.kind === "movie") {
-        // movies.ts, category "*": the route's own changes, then the page's.
-        const pageData = s.items.map((m: any) => ({ ...m, id: String(m.stream_id), screenshot_uri: m.screenshot_uri || m.stream_icon || "" }));
-        data = await withVideoInfo(await enrichArtworkFromTmdb(pageData, "movie", origin), profileId, "movie", (m: any) => m.stream_id ?? m.id);
-      } else {
-        // series.ts, category "*".
-        const pageData = s.items.map((x: any) => ({
-          ...x,
-          id: String(x.series_id),
-          [seriesFlag()]: 1,
-          screenshot_uri: x.screenshot_uri || x.cover || "",
-          description: x.description || x.plot || "",
-          actors: x.actors || x.cast || "",
-          genres_str: x.genres_str || x.genre || "",
-        }));
-        data = await enrichArtworkFromTmdb(pageData, "series", origin);
-      }
+    let data: any[];
+    if (s.owner !== undefined) {
+      data = await enrichArtworkFromTmdb(s.items, s.kind, origin, s.owner);
+    } else if (s.kind === "movie") {
+      // movies.ts, category "*": the route's own changes, then the page's.
+      const pageData = s.items.map((m: any) => ({ ...m, id: String(m.stream_id), screenshot_uri: m.screenshot_uri || m.stream_icon || "" }));
+      data = await withVideoInfo(await enrichArtworkFromTmdb(pageData, "movie", origin), profileId, "movie", (m: any) => m.stream_id ?? m.id);
+    } else {
+      // series.ts, category "*".
+      const pageData = s.items.map((x: any) => ({
+        ...x,
+        id: String(x.series_id),
+        [seriesFlag()]: 1,
+        screenshot_uri: x.screenshot_uri || x.cover || "",
+        description: x.description || x.plot || "",
+        actors: x.actors || x.cast || "",
+        genres_str: x.genres_str || x.genre || "",
+      }));
+      data = await enrichArtworkFromTmdb(pageData, "series", origin);
     }
     cases.push({
       name: s.name, kind: s.kind, origin, profileId, imageCacheGb: s.imageCacheGb ?? 200, seriesFlag: s.seriesFlag ?? "is_series",
       ...(s.owner !== undefined ? { owner: s.owner ?? false } : {}),
       items: s.items.map((i) => JSON.stringify(i)),
-      data: data ? data.map((i) => JSON.stringify(i)) : null,
+      data: data.map((i) => JSON.stringify(isSealed(i.cmd) ? { ...i, cmd: `SEALED ${unsealCmd(i.cmd)}` } : i)),
     });
   }
   const tables = {

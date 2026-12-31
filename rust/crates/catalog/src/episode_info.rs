@@ -307,15 +307,6 @@ pub fn apply_tmdb_episodes(
 
 // ── measured quality ───────────────────────────────────────────────────────────
 
-/// mediaInfo.ts normalizeId, also for the longer ids of a second profile (profileIds.ts).
-fn normal_id(id: &str) -> Option<String> {
-    normalize_id(id).or_else(|| {
-        let digits = js_trim(id).trim_start_matches('0');
-        let n: u64 = digits.parse().ok().filter(|n| *n <= MAX_SAFE)?;
-        Some(n.to_string())
-    })
-}
-
 /// mediaInfo.ts withVideoInfo of episodes, by their `id`.
 pub fn with_episode_video(conn: &Connection, items: &mut [JsObject], profile: i64) -> Option<()> {
     if items.is_empty() {
@@ -333,14 +324,14 @@ pub fn with_episode_video(conn: &Connection, items: &mut [JsObject], profile: i6
         .iter()
         .map(|item| match given(&[item.get("id")]) {
             None => Some(None),
-            id => normal_id(&js_string(id)?).map(Some),
+            id => Some(Some(normalize_id(&js_string(id)?))),
         })
         .collect::<Option<_>>()?;
     let mut video: HashMap<String, String> = HashMap::new();
     while let Some(row) = rows.next().ok()? {
         let c = |i: usize| row.get_ref(i).ok().and_then(Cell::of);
         let Cell::Text(id) = c(0)? else { return None };
-        let id = normal_id(&id)?;
+        let id = normalize_id(&id);
         if !wanted.iter().flatten().any(|w| *w == id) {
             continue;
         }
@@ -440,15 +431,5 @@ mod tests {
         assert_eq!(names[..2], ["\"Episode 1\"", "\"Episode 2\""]);
         assert_eq!(names[3..], ["\"Episode 4\"", "\"Episode 5. A Real Name\""]);
         assert_eq!(items[0].get("title"), Some("\"Episode 1\""));
-    }
-
-    #[test]
-    fn ids_of_a_second_profile_are_exact() {
-        assert_eq!(
-            normal_id("2533274790395911").as_deref(),
-            Some("2533274790395911")
-        );
-        assert_eq!(normal_id("episode_007").as_deref(), Some("7"));
-        assert_eq!(normal_id("99007199254740993"), None);
     }
 }
