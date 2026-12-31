@@ -6,13 +6,14 @@
 //! rust/tests/cases/catalog-all.json is recorded from Node.
 //!
 //! Left to Node (None) where this could answer differently: a list this cannot read as Node
-//! does (a number JavaScript writes another way, over the 40 MB kept for changed lists), an
+//! does or over the 40 MB kept for changed lists (catalog_changed.rs; without Node its
+//! `without_node` stands in), an
 //! override this cannot read as Node does, a rename of an entry that is not an object, and a
 //! search over a changed list with a title or year that is not text or a number. An empty
 //! catalog is None too (Node then answers another way).
 
 pub use crate::catalog_changed::ListChecks;
-use crate::catalog_changed::{EXTRA_BIT, ExtraSet, ItemRef, ListState, list_state};
+use crate::catalog_changed::{EXTRA_BIT, ExtraSet, ItemRef, ListState, list_state, without_node};
 use crate::catalog_file::CatalogFile;
 use crate::catalog_groups::{order, strip_id, truthy};
 use crate::catalog_search::SearchView;
@@ -229,8 +230,12 @@ pub fn all_list(
     // The visible lists as they are now: the snapshot's, or what the cache holds.
     let mut raw: Vec<u32> = Vec::new();
     let mut extras = ExtraSet::default();
+    let now = |id: &str| {
+        list_state(conn, cat, series, id, checks)
+            .or_else(|| without_node(conn, cat, series, id).filter(|_| is_alone))
+    };
     for id in &cats {
-        match list_state(conn, cat, series, id, checks)? {
+        match now(id)? {
             ListState::Snapshot(c) => {
                 let l = cat.list_category(c).ok()?;
                 let end = u32::try_from(l.end).ok().filter(|e| *e < EXTRA_BIT)?;
@@ -347,7 +352,7 @@ pub fn all_list(
             continue;
         }
         let original = text_of(&ov.original)??;
-        let source = list_state(conn, cat, series, &original, checks)?.items(cat)?;
+        let source = now(&original)?.items(cat)?;
         let mut found: Option<ItemRef> = None;
         for item in source {
             if item.id(cat)? == item_id {
@@ -508,6 +513,39 @@ mod tests {
             assert!(list.page(&cat, 0, 14).unwrap().is_empty());
             assert!(list.search(&cat, "amber").unwrap().is_empty());
         }
+    }
+
+    /// Over the memory for changed lists there is still an answer without Node: the file's older list.
+    #[test]
+    fn lists_over_the_cap_are_answered_without_node() {
+        let dir = portalcast_base::testing::cases();
+        let text = std::fs::read_to_string(dir.join("catalog-all.json")).unwrap();
+        let data: Value = serde_json::from_str(&text).unwrap();
+        let file = dir.join("catalog").join(data["file"].as_str().unwrap());
+        let cat = CatalogFile::open(&file, &crate::catalog_file::Tiers::default()).unwrap();
+        let (mut over, mut older) = (0, 0);
+        for case in data["cases"].as_array().unwrap() {
+            let conn = tables_of(case);
+            let (series, active) = (case["type"] == "series", case["active"].as_i64());
+            let ask = |cap, is_alone| {
+                let checks = ListChecks::with_cap(cap);
+                let profile = active.unwrap_or(0);
+                all_list(&conn, &cat, series, profile, active, &checks, is_alone)
+            };
+            if ask(crate::catalog_changed::CAP_BYTES, false).is_none() || ask(0, false).is_some() {
+                continue;
+            }
+            over += 1;
+            let got = ask(0, true).unwrap_or_else(|| panic!("{}: no answer", case["name"]));
+            let page = |list: &AllList| list.page(&cat, 0, list.len()).unwrap();
+            conn.execute("DELETE FROM catalog_changes", []).unwrap();
+            let before = ask(crate::catalog_changed::CAP_BYTES, false);
+            older += usize::from(before.is_some_and(|b| page(&b) == page(&got)));
+        }
+        assert!(
+            over >= 2 && older >= 1,
+            "{over} over the cap, {older} as the file has them"
+        );
     }
 
     /// The memory a changed list of 5,000 items takes (see catalog_changed.rs) and the cap.

@@ -10,8 +10,8 @@
 //! - a category with no list in the snapshot or the cache, an empty one, and a list past its
 //!   expiry (Node answers it but also refreshes it from the portal in the background, which only
 //!   Node does);
-//! - a list this cannot read as Node does (catalog_changed.rs: a number JavaScript writes
-//!   another way, an id that is an object, over the memory kept for changed lists);
+//! - a list this cannot read as Node does (catalog_changed.rs: an entry that is no object, an id
+//!   that is one, over the memory kept for changed lists);
 //! - an item moved in whose fields the later `catalog_page::page_data` would change (Node does
 //!   not give moved-in items the route's field changes: a series has no series flag, an item
 //!   without `screenshot_uri` gets none), and any override this cannot read as Node does.

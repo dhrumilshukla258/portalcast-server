@@ -8,8 +8,8 @@
 //! terms sorted for lookups. For 5,000 items of about 600 bytes that is 3.0 MB of item text, 20 KB
 //! of offsets, about 50 KB of ids, 150 KB of titles, 10 KB of years and about 0.9 MB of terms
 //! (8 terms of 7 bytes, 12 bytes each): roughly 4.2 MB. All kept lists together are capped at
-//! `CAP_BYTES`; a list that would pass the cap is left to Node (None), as is one this cannot
-//! write as Node does (restringify, ids that are objects).
+//! `CAP_BYTES`; a list that would pass the cap is left to Node (None), as is one with an entry that
+//! is no object or an id that is one. Without Node, `without_node` says what is shown instead.
 //!
 //! A list with a title or year that is not text or a number is browsable but not `searchable`.
 
@@ -17,6 +17,7 @@ use crate::catalog_all::prefix;
 use crate::catalog_file::CatalogFile;
 use crate::catalog_search::normalize;
 use crate::js_json::{self, JsObject};
+use portalcast_base::provider_json;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
@@ -128,7 +129,12 @@ impl Changed {
     /// cannot give what Node's parsed list gives. Anything that is not an array is an empty list
     /// (Node: `Array.isArray(value) ? value : null`).
     pub fn parse(text: &str, series: bool) -> Option<Changed> {
-        let canon = js_json::restringify(text)?;
+        // Lists are stored as JSON.stringify writes them; any other JSON takes the longer way.
+        let canon = js_json::restringify(text).or_else(|| {
+            let all = provider_json::read_body(text.as_bytes().to_vec()).ok()?;
+            // What is no JSON comes back as one quoted text: a damaged list is not an empty one.
+            all.starts_with('[').then(|| all.to_string())
+        })?;
         let mut out = Changed {
             items: Packed::default(),
             ids: Packed::default(),
@@ -410,8 +416,30 @@ impl Store {
 
 /// Lists written since the snapshot, already compared with it: one verdict per list and change
 /// number, so a list is read once per change.
-#[derive(Default)]
-pub struct ListChecks(Mutex<Store>);
+pub struct ListChecks {
+    store: Mutex<Store>,
+    /// All kept lists together, in bytes.
+    cap: usize,
+}
+
+impl Default for ListChecks {
+    fn default() -> Self {
+        ListChecks {
+            store: Mutex::default(),
+            cap: CAP_BYTES,
+        }
+    }
+}
+
+impl ListChecks {
+    #[cfg(test)]
+    pub fn with_cap(cap: usize) -> Self {
+        ListChecks {
+            cap,
+            ..ListChecks::default()
+        }
+    }
+}
 
 /// The snapshot's list of a category.
 pub fn find_list(cat: &CatalogFile, series: bool, id: &str) -> Option<Option<usize>> {
@@ -448,6 +476,23 @@ pub fn cached_text(conn: &Connection, key: &str) -> Option<Option<String>> {
     })
 }
 
+/// What stands in, without Node, for a list `list_state` gives none for (over the cap): the
+/// snapshot's older one until the next file, minutes later. One the snapshot lacks is read again, past
+/// the cap (the "*" list made from it is kept until then); it is empty when it cannot be read.
+pub fn without_node(
+    conn: &Connection,
+    cat: &CatalogFile,
+    series: bool,
+    id: &str,
+) -> Option<ListState> {
+    if let Some(c) = find_list(cat, series, id)? {
+        return Some(ListState::Snapshot(c));
+    }
+    let text = cached_text(conn, &format!("{}{id}", prefix(series)))??;
+    let list = Changed::parse(&text, series);
+    Some(list.map_or(ListState::Empty, |l| ListState::Changed(Arc::new(l))))
+}
+
 /// What the category list `id` is now: the snapshot's, or what the cache holds. A list the
 /// snapshot lacks is read from the cache (None: nothing in it). None leaves it to Node.
 pub fn list_state(
@@ -470,7 +515,7 @@ pub fn list_state(
         return Some(ListState::Snapshot(c));
     }
     let seq = seq.unwrap_or(0);
-    let lock = || checks.0.lock().unwrap_or_else(|e| e.into_inner());
+    let lock = || checks.store.lock().unwrap_or_else(|e| e.into_inner());
     {
         let mut store = lock();
         store.follow(cat.version);
@@ -518,7 +563,7 @@ pub fn list_state(
     store.follow(cat.version);
     store.remove(&key);
     let (verdict, answer) = match verdict {
-        Verdict::Changed(list) if store.bytes + list.bytes() > CAP_BYTES => {
+        Verdict::Changed(list) if store.bytes + list.bytes() > checks.cap => {
             (Verdict::Refused, None)
         }
         Verdict::Changed(list) => {
@@ -584,10 +629,24 @@ mod tests {
         .unwrap();
         assert!(!list.searchable());
         assert_eq!((list.id(0), list.id(1)), ("1", "2"));
-        // Not an object, or a number this does not write as JavaScript would: not read at all.
+        // Not an object: not read at all.
         assert!(Changed::parse("[1]", false).is_none());
-        assert!(Changed::parse(r#"[{"stream_id":1e5}]"#, false).is_none());
         assert_eq!(Changed::parse("null", false).unwrap().len(), 0);
         assert_eq!(Changed::parse(r#"{"a":1}"#, true).unwrap().len(), 0);
+    }
+
+    /// The wanted text is Node's JSON.stringify(JSON.parse(..)).
+    #[test]
+    fn json_written_another_way_is_read_as_javascript_reads_it() {
+        let text = r#"[{"stream_id":1e5,"name":"Caf\u00e9 \/ Bar","n":-0,"big":12345678901234567890,"name":"\ud83d\ude00 Two","half":"\ud83d"}]"#;
+        let list = Changed::parse(text, false).unwrap();
+        assert_eq!(
+            list.json(0),
+            "{\"stream_id\":100000,\"name\":\"\u{1f600} Two\",\"n\":0,\"big\":12345678901234567000,\"half\":\"\\ud83d\"}"
+        );
+        assert_eq!((list.id(0), list.norm(0)), ("100000", "two"));
+        for damaged in [r#"[{"stream_id":1"#, "[{", ""] {
+            assert!(Changed::parse(damaged, false).is_none(), "{damaged}");
+        }
     }
 }

@@ -122,7 +122,7 @@ true now; update it in place and add the step to the history.
 | Cast pages, people search and the People tab (its columns held, 8-12 MB estimated) | person.rs, people_search.rs |
 | A viewer's Continue Watching, My List, Watched, Not interested | progress.rs, viewer.rs |
 | One provider category browsed, from the snapshot, while its list is fresh | catalog_category.rs |
-| Provider lists changed since the snapshot, read once from the cache and kept packed (at most 40 MB) | catalog_changed.rs |
+| Provider lists changed since the snapshot, read once from the cache and kept packed (at most 40 MB; past that Node answers, and without Node the list as the catalog file has it) | catalog_changed.rs |
 | What a viewer changes: progress, watched, "Not interested", preferences, clear history, on a connection of its own; the Home version counted with Node's part | viewer_writes.rs, home_version.rs (Node: src/infra/viewerSync.ts) |
 | The TV guide: read once when it changes, packed (21-24 MB estimated for 550k programmes), windows of the current hour kept compressed; what an admin chose per channel laid over it | guide.rs, guide_choice.rs (Node: src/content/guideChoice.ts) |
 | Sports: games matched to channels over the guide, the leagues list; the league files: the row "Online lists" | sports.rs, sports_match.rs, sports_leagues.rs (Node: src/infra/sportsOnline.ts) |

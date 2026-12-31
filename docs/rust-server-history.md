@@ -1544,3 +1544,9 @@ folder fails. On Linux `npm test` keeps that folder in memory (/dev/shm), with t
 Node now leaves the same rows alone, as Rust already did (`replace_tags`, `store_people`), and leaves the "shown" flag of an NFO's tags to the step after the scan. title-store.json
 recorded again (rows keep their ids). gen-enrich-run.ts records the empty answer of a series as it was read, no longer the stored one before it. Tests: `test/same-again.test.ts`,
 `test/jellyfin-sync.test.ts`; both fail without the change.
+
+2026-12-30: "All" lists without Node. One changed list that Rust could not read, or that no longer fitted in the 40 MB kept for changed lists, left the whole page to Node: an error for
+everyone once Node is gone. On a real catalog the film lists are 49 MB of text, the largest 24 MB, so a provider that changes most of them overnight gets there. Without Node such a
+list is now shown as the catalog file has it, until the next file minutes later; one the file lacks is read all the same. JSON written in another way (exponents, escapes, a
+key twice) is read as JavaScript reads it; none was found in 69,126 stored values. An entry that is no object is still not read. Tests: `lists_over_the_cap_are_answered_without_node`,
+`json_written_another_way_is_read_as_javascript_reads_it`.
