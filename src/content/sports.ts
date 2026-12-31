@@ -494,6 +494,8 @@ async function guideGames(sports: string[]): Promise<GuideGame[]> {
   return all.filter((g) => sports.includes(g.sport));
 }
 const ALL_GUIDE_SPORTS = [...new Set(GUIDE_SPORTS.map((r) => r.sport))];
+/** A programme name is kept for the guide scan when it holds any sport's words or one of its team names. */
+export const GUIDE_PREFILTER = new RegExp(GUIDE_SPORTS.flatMap((r) => (r.teams ? [r.words.source, r.teams.source] : [r.words.source])).join("|"));
 async function guideGamesAll(): Promise<GuideGame[]> {
   const wanted = ALL_GUIDE_SPORTS;
   const snap = await getEpgSnapshot().catch(() => null);
@@ -504,12 +506,11 @@ async function guideGamesAll(): Promise<GuideGame[]> {
     const result = (async () => {
       const nowSec = Math.floor(Date.now() / 1000);
       const programmes: GuideProgramme[] = [];
-      const pre = new RegExp(GUIDE_SPORTS.map((r) => r.words.source).join("|"));
       const replays = await replayChannels();
       await forEachProgramme(snap, nowSec - 4 * 3600, guideEnd(snap) + 1, (channelId, name, start, stop) => {
         // Only names of a wanted sport are kept (a few hundred of ~180k); never a channel of
         // a replays group ("SPORTS REPLAYS").
-        if (!replays.has(channelId) && pre.test(norm(name))) programmes.push({ channelId, name, start, stop });
+        if (!replays.has(channelId) && GUIDE_PREFILTER.test(norm(name))) programmes.push({ channelId, name, start, stop });
       });
       // Titles aired several times count every airing in the guide, so all of them are passed.
       const games = guideGamesFrom(programmes, wanted, nowSec);
@@ -699,7 +700,7 @@ export async function sportsAnswer(days: number, chosen: string[] | null = null)
   scheduleHourly();
   const slugs = chosen && chosen.length ? chosen : configuredLeagues();
   for (const s of slugs) requested.set(s, Date.now());
-  if (mustLoad({ updatedAt, settingsChanged, hasAll: slugs.every((s) => leagues.has(s)), hourlyElsewhere: onlineFromRust }, Date.now())) {
+  if (mustLoad({ updatedAt, settingsChanged, hasAll: slugs.every((s) => leagues.has(s) || failedOnce.has(s)), hourlyElsewhere: onlineFromRust }, Date.now())) {
     await Promise.race([loadOnce().catch(() => ""), new Promise((r) => setTimeout(r, FIRST_WAIT_MS))]);
   }
   const now = Date.now();
@@ -786,7 +787,7 @@ export async function sportsSkippedChannels(): Promise<string[]> {
 export async function noteWanted(slugs: string[]): Promise<void> {
   lastRequest = Date.now();
   for (const s of slugs) requested.set(s, Date.now());
-  if (updatedAt === 0 || settingsChanged || slugs.some((s) => !leagues.has(s))) {
+  if (updatedAt === 0 || settingsChanged || slugs.some((s) => !leagues.has(s) && !failedOnce.has(s))) {
     await Promise.race([loadOnce().catch(() => ""), new Promise((r) => setTimeout(r, FIRST_WAIT_MS))]);
   }
 }

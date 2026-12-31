@@ -514,9 +514,10 @@ impl SportsFetch {
             }
             state.updated_at == 0
                 || state.settings_changed
-                || slugs
-                    .iter()
-                    .any(|s| !state.leagues.iter().any(|l| l.slug == *s))
+                || slugs.iter().any(|s| {
+                    // One that just failed waits for the hourly job.
+                    !state.leagues.iter().any(|l| l.slug == *s) && !state.failed_once.contains(s)
+                })
         };
         if must_load {
             let _ = tokio::time::timeout(FIRST_WAIT, self.load_once()).await;
@@ -931,6 +932,8 @@ mod fetch_tests {
         ] {
             let r = rig().await;
             r.stub.show(json!({ PAGE: page }));
+            r.fetch.note_wanted(&slugs()).await;
+            // Asked for again: the file that just failed is not fetched for every visit.
             r.fetch.note_wanted(&slugs()).await;
             assert_eq!(r.stub.times(PAGE), 1, "{name}");
             assert!(locked(&r.fetch.state).leagues.is_empty(), "{name}");

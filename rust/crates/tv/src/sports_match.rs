@@ -516,10 +516,14 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         .collect()
 });
 
-/// The union of every sport's words: a programme name is kept for the guide scan only when it
-/// holds some (sports.ts guideGamesAll `pre`).
+/// The union of every sport's words and team names: a programme name is kept for the guide scan
+/// only when it holds some (sports.ts GUIDE_PREFILTER).
 static PRE: LazyLock<Regex> = LazyLock::new(|| {
-    let all: Vec<&str> = GUIDE_SPORTS.iter().map(|r| r.1).collect();
+    let all: Vec<&str> = GUIDE_SPORTS
+        .iter()
+        .flat_map(|r| [Some(r.1), r.2])
+        .flatten()
+        .collect();
     Regex::new(&all.join("|")).unwrap()
 });
 
