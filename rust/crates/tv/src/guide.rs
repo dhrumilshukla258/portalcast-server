@@ -1201,7 +1201,7 @@ mod tests {
         assert!(channels(r#"{"a":[]} x"#).is_none());
         assert!(channels(r#"{"a":[],}"#).is_none());
         assert!(channels(r#"{"a" [] }"#).is_none());
-        assert!(channels(r#"{"a\/b":[]}"#).is_none());
+        assert_eq!(channels(r#"{"a\/b":[]}"#).unwrap()[0].0, "a/b");
         assert!(channels("{}").unwrap().is_empty());
     }
 

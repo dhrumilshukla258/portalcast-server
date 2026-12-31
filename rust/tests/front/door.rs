@@ -162,11 +162,12 @@ fn the_live_connection_is_held_here() {
     post("3");
     live_body(&from(&format!("GET {LIVE}"), "198.51.100.4", ""));
 
-    // Nothing of it is in the access log, which would show the session's id.
+    // Nothing of it is in the access log, which would show the session's id; only that a path was written oddly.
     std::thread::sleep(Duration::from_millis(300));
     let lines = from("GET /api/test/access-log", "198.51.100.4", "");
-    assert!(json_body(&lines).is_array());
-    assert!(!lines.contains("socket.io"), "{lines}");
+    let lines = json_body(&lines);
+    let odd = "127.0.0.1: GET /x/../socket.io/ is read as /socket.io/";
+    assert_eq!(lines, serde_json::json!([odd]));
 }
 
 #[test]

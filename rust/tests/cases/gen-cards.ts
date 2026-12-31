@@ -284,7 +284,7 @@ async function main() {
   await cardsCase("a local title with a TMDB picture", ["movie_27", "movie_1"]);
   await cardsCase("local picture", ["movie_1", "movie_90"]);
   await cardsCase("local logo", ["movie_93"]);
-  await cardsCase("a name Rust cannot fold", ["movie_91"], { node: true });
+  await cardsCase("a name with a rare letter", ["movie_91"]);
   await cardsCase("a title without a name", ["movie_1", "movie_92"], { node: true });
 
   const variants: unknown[] = [];
@@ -313,7 +313,7 @@ async function main() {
   await variantsCase("another address, image cache off", "movie_100", { imageCacheGb: 0, headers: OTHER });
   await variantsCase("the portal's word lists changed", "movie_100", { edits: EDITS });
   await variantsCase("a local version", "movie_401");
-  await variantsCase("a name Rust cannot fold", "movie_411", { node: true });
+  await variantsCase("a name with a rare letter", "movie_411");
   if (!variants.some((c: any) => c.want === "{\"variants\":[]}")) throw new Error("no empty answer recorded");
 
   // The helpers, for the default lists and for changed ones.

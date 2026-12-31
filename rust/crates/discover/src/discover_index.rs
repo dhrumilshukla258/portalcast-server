@@ -963,7 +963,7 @@ mod tests {
             "INSERT INTO genres (id, title, type, profileId, createdAt, updatedAt) VALUES
                  ('movie_10', 'Mu\u{17f}ik | HINDI', 'movie', 1, '', '');
              INSERT INTO content_meta (id, type, name, groupKey, portalCategoryId, isRepresentative, createdAt, updatedAt) VALUES
-                 ('movie_1', 'movie', 'Netflix : \u{212a}ing Harbour - Tamil', 'movie:a', '11', 1, '', ''),
+                 ('movie_1', 'movie', 'A Plus : \u{212a}ing Harbour - Tamil', 'movie:a', '11', 1, '', ''),
                  ('movie_2', 'movie', 'Mi\u{17f}sion', 'movie:b', '10', 1, '', ''),
                  ('movie_3', 'movie', 'Glass Orchard', 'movie:c', NULL, 1, '', '')",
         )

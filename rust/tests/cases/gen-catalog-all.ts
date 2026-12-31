@@ -58,7 +58,7 @@ const scenarios: Scenario[] = [
   { name: "moved in from a list the snapshot lacks", rewrite: { vod_streams_77: [movie(98, "From a new list")] }, overrides: [{ key: "movie_98", target: "*", original: "77" }, { key: "movie_99", target: "*", original: "78" }] },
   { name: "moved in, ordered", overrides: [{ key: "movie_9", target: "*", original: "13", sort_order: 0 }, { key: "movie_8", target: "*", original: "12", sort_order: 1 }] },
   { name: "changed list with a fractional number", rewrite: { vod_streams_11: [{ ...movie(5, "Epsilon"), rating: 7.25 }] } },
-  { name: "changed list, an id Rust cannot read", rewrite: { vod_streams_11: [{ ...movie(5, "Epsilon"), stream_id: [5] }] }, rustNone: true },
+  { name: "changed list, an id that is a list", rewrite: { vod_streams_11: [{ ...movie(5, "Epsilon"), stream_id: [5] }] } },
 ];
 const PAGES: [number, number][] = [[0, 14], [0, 3], [3, 3], [8, 14], [100, 14]];
 

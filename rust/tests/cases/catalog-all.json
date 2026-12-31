@@ -4777,7 +4777,7 @@
    ]
   },
   {
-   "name": "changed list, an id Rust cannot read",
+   "name": "changed list, an id that is a list",
    "active": 1,
    "type": "movie",
    "tables": {
@@ -4922,9 +4922,51 @@
      }
     ]
    },
-   "rustNone": true,
+   "rustNone": false,
    "length": 7,
-   "pages": []
+   "pages": [
+    {
+     "offset": 0,
+     "count": 14,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":[5],\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":8,\"name\":\"Theta\",\"stream_type\":\"movie\",\"stream_id\":8,\"stream_icon\":\"http://portal.invalid/8.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"container_extension\":\"mkv\"}"
+     ]
+    },
+    {
+     "offset": 0,
+     "count": 3,
+     "items": [
+      "{\"num\":1,\"name\":\"Alpha\",\"stream_type\":\"movie\",\"stream_id\":1,\"stream_icon\":\"http://portal.invalid/1.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":2,\"name\":\"Beta\",\"stream_type\":\"movie\",\"stream_id\":2,\"stream_icon\":\"http://portal.invalid/2.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\",\"rating_5based\":3.55,\"year\":\"2001\"}",
+      "{\"num\":3,\"name\":\"Gamma\",\"stream_type\":\"movie\",\"stream_id\":3,\"stream_icon\":\"http://portal.invalid/3.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 3,
+     "count": 3,
+     "items": [
+      "{\"num\":4,\"name\":\"Delta \\\"quoted\\\" 日本\",\"stream_type\":\"movie\",\"stream_id\":4,\"stream_icon\":\"http://portal.invalid/4.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":5,\"name\":\"Epsilon\",\"stream_type\":\"movie\",\"stream_id\":[5],\"stream_icon\":\"http://portal.invalid/5.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}",
+      "{\"num\":7,\"name\":\"Eta\",\"stream_type\":\"movie\",\"stream_id\":7,\"stream_icon\":\"http://portal.invalid/7.jpg\",\"rating\":\"7.1\",\"added\":\"1700000000\",\"category_id\":\"10\"}"
+     ]
+    },
+    {
+     "offset": 8,
+     "count": 14,
+     "items": []
+    },
+    {
+     "offset": 100,
+     "count": 14,
+     "items": []
+    }
+   ]
   }
  ]
 }

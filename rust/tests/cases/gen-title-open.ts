@@ -283,7 +283,7 @@ const STALKER: Scenario[] = [
       S("movieId=151&seasonId=89", { sql: keptRow("series-detail-v2:151:89:1", { origin: HOME, response: answerOf([], { total_items: "0" }) }) }),
     ],
   },
-  { name: "left to Node", steps: [M("movieId=101&search=copper", { node: "shape" }), M("category=10&movieId=120", { node: "title_item" }), M("category=10&movieId=120", away), S("movieId=0201", { node: "shape" }), S("movieId=201&seasonId=m:7:oops", { node: "shape" }), M("category=10&movieId=160", { node: "odd_answer", portal: { 160: { js: { data: false } } } }), S("movieId=201&token=x", { node: "shape" })] },
+  { name: "left to Node", steps: [M("movieId=101&search=copper", { node: "shape" }), M("category=10&movieId=120"), M("category=10&movieId=120", away), S("movieId=0201", { node: "shape" }), S("movieId=201&seasonId=m:7:oops", { node: "shape" }), M("category=10&movieId=160", { node: "odd_answer", portal: { 160: { js: { data: false } } } }), S("movieId=201&token=x", { node: "shape" })] },
   { name: "the portal's own shows", native: true, steps: [S("category=20&movieId=201&pageAtaTime=1&v=abc.1"), S("category=*&movieId=201&seasonId=5601&pageAtaTime=1"), S("category=vcat_3&movieId=205&seasonId=5641"), S("category=*&movieId=201&seasonId=5601&episodeId=7001&pageAtaTime=1"), S("category=*&movieId=201&seasonId=5601&episodeId=7004"), M("category=*&movieId=201&seasonId=5601&episodeId=7003"), S("category=20&movieId=302&seasonId=m:7:302.7070~301.1&page=2"), S("category=20&movieId=201", { sql: runOut })] },
   {
     name: "a second profile", profile: 2, steps: [
