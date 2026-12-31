@@ -368,6 +368,11 @@ export async function fetchAllPages(
 }
 
 // Fetch pages until a known item is encountered; returns only the new items.
+/** A film category's page as the films are read. Where series are apart, a flagged item among the films is left
+ *  alone: its number is no series of this portal's, and a page of only such ends the reading. */
+const filmsOnly = (items: any[], isNativeSeries: boolean): any[] =>
+  isNativeSeries ? items.filter((i) => i[seriesFlag()] != 1) : items;
+
 async function fetchUntilKnown(
   fetcher: (page: number) => Promise<any[]>,
   isKnown: (item: any) => boolean,
@@ -514,12 +519,13 @@ function refreshVodStreamsInBackground(categoryId: string, cached: any[]): void 
     const provider = serverManager.getProvider();
     const existingMovieIds = new Set(cached.map((m: any) => String(m.stream_id)));
     // Where the portal keeps its series apart, their numbers are no films' (also in the warm-ups below).
-    const existingSeries = (await isNativeSeriesSource()) ? null : await xtreamCache.get<any[]>(`series_list_${categoryId}`);
+    const isNativeSeries = await isNativeSeriesSource();
+    const existingSeries = isNativeSeries ? null : await xtreamCache.get<any[]>(`series_list_${categoryId}`);
     const existingSeriesIds = new Set((existingSeries || []).map((s: any) => String(s.series_id)));
     const newRaw = await fetchUntilKnown(
       async (page) => {
         const res = await provider.getMovies({ category: categoryId, page });
-        return res?.js?.data || [];
+        return filmsOnly(res?.js?.data || [], isNativeSeries);
       },
       (item) => existingMovieIds.has(String(item.id)) || existingSeriesIds.has(String(item.id)),
     );
@@ -1306,7 +1312,7 @@ async function warmVodCacheNow(): Promise<boolean> {
           const newRaw = await fetchUntilKnown(
             async (page) => {
               const res = await provider.getMovies({ category: genre.id, page });
-              return res?.js?.data || [];
+              return filmsOnly(res?.js?.data || [], isNativeSeries);
             },
             isKnown,
           );

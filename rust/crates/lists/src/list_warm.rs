@@ -825,11 +825,20 @@ impl Found {
 async fn until_known<S: ListSource, P: Pace>(
     walk: &mut Walk<'_, S, P>,
     known: &HashSet<Key>,
+    films_apart: bool,
 ) -> Result<Found, Missed> {
     let mut found = Found::default();
     while let Some(page) = walk.next().await? {
+        // Films where series are apart (xtreamCache.ts filmsOnly): a flagged item among them is left alone,
+        // and a page of only such ends the reading.
+        if films_apart && page.iter().all(|(key, _)| key.0) {
+            break;
+        }
         let mut is_met = false;
         for (key, item) in page.iter() {
+            if films_apart && key.0 {
+                continue;
+            }
             if known.contains(&key) {
                 is_met |= key.1.is_some();
             } else {
@@ -845,7 +854,7 @@ async fn until_known<S: ListSource, P: Pace>(
 
 /// fetchAllPages.
 async fn all_pages<S: ListSource, P: Pace>(walk: &mut Walk<'_, S, P>) -> Result<Found, Missed> {
-    until_known(walk, &HashSet::new()).await
+    until_known(walk, &HashSet::new(), false).await
 }
 
 // ---- a title as it is stored ----
@@ -1102,7 +1111,7 @@ async fn new_films<S: ListSource, P: Pace>(
     still_there(x, genre).await?;
     let known = known_of(x, &genre.id).await?;
     let mut walk = Walk::new(x, slot, false, &genre.id);
-    let mut found = until_known(&mut walk, &known.titles(is_native)).await?;
+    let mut found = until_known(&mut walk, &known.titles(is_native), is_native).await?;
     let is_new = !found.is_empty();
     let has_films = has_any(known.films.as_ref());
     // The first time: series may be deeper in the category than the first known film. An answer that
@@ -1150,7 +1159,7 @@ async fn new_shows<S: ListSource, P: Pace>(
     still_there(x, genre).await?;
     let known = known_of(x, &genre.id).await?;
     let mut walk = Walk::new(x, slot, is_native, &genre.id);
-    let found = until_known(&mut walk, &known.titles(is_native)).await?;
+    let found = until_known(&mut walk, &known.titles(is_native), false).await?;
     let genre = genre.clone();
     let (id, of) = (genre.id.clone(), vec![genre.clone()]);
     // Before the category's lock: a viewer who opens the category waits for that one.
@@ -1356,7 +1365,13 @@ async fn refreshed<S: ListSource, P: Pace>(
     let of = category_rows(x, id).await?;
     let known = known_of(x, id).await?;
     let mut walk = Walk::new(x, slot, is_native, id);
-    let mut found = until_known(&mut walk, &known.titles(is_native)).await?;
+    // For films too: where series are apart, their numbers are no films'.
+    let is_apart = on_db(x.db, move |c| {
+        Ok(native_series_source(c, slot)?.unwrap_or(false))
+    })
+    .await?;
+    let films_apart = is_apart && kind == Kind::Films;
+    let mut found = until_known(&mut walk, &known.titles(is_apart), films_apart).await?;
     // The other kind is the warm-up's, which also shows the category among those.
     match kind {
         Kind::Films => found.shows = Batch::default(),

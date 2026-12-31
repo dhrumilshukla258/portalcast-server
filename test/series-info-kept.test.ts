@@ -11,7 +11,9 @@ process.env.LOG_LEVEL = "fatal";
 const { initDB } = require("../src/db") as typeof import("../src/db");
 const { serverManager } = require("../src/serverManager") as typeof import("../src/serverManager");
 const { readGenres, upsertGenre } = require("../src/infra/storage") as typeof import("../src/infra/storage");
-const { cleanupGenres, fetchSeriesInfo, invalidateSeriesSourceCache, xtreamCache } = require("../src/services/xtreamCache") as typeof import("../src/services/xtreamCache");
+const { cleanupGenres, fetchSeriesInfo, invalidateSeriesSourceCache, warmVodCache, xtreamCache } = require("../src/services/xtreamCache") as typeof import("../src/services/xtreamCache");
+
+const { seriesFlag } = require("../src/config/server") as typeof import("../src/config/server");
 
 const season = { id: "71", is_season: 1, season_number: 1 };
 const episode = { id: "711", is_episode: 1, name: "One", series_number: 1 };
@@ -51,4 +53,21 @@ test("where series are kept apart, a film category says nothing of the series ca
   await xtreamCache.set("vod_streams_20", [{ stream_id: 5, name: "A film" }]);
   await cleanupGenres();
   assert.ok((await readGenres("series")).some((g) => g.id === "20"));
+});
+
+test("where series are kept apart, a flagged item among the films leaves the series list whole and ends the reading", async () => {
+  await xtreamCache.set("portal_series_source", "native");
+  invalidateSeriesSourceCache();
+  await upsertGenre({ id: "30", title: "Films" }, "movie");
+  await xtreamCache.set("series_list_30", [{ series_id: 1, name: "One" }, { series_id: 2, name: "Two" }]);
+  const asked: number[] = [];
+  (serverManager as any).getProvider = () => ({
+    getMovies: async ({ category, page }: any) => {
+      if (category === "30") asked.push(page);
+      return { js: { data: page === 1 ? [{ id: "9", name: "Stray", [seriesFlag()]: 1 }] : [] } };
+    },
+  });
+  await warmVodCache();
+  assert.equal((await xtreamCache.get<any[]>("series_list_30"))?.length, 2);
+  assert.deepEqual(asked, [1]);
 });
