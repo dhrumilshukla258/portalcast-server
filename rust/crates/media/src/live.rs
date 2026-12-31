@@ -35,7 +35,7 @@ use crate::live_segments::{Rest, Segment, Segments, read_segment};
 use crate::settings::js_trim;
 use crate::stream_events::refusal;
 use crate::stream_playlist::{
-    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, Trouble, ask, links, read, rewrite_tag,
+    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, Taken, Trouble, ask, links, read, rewrite_tag,
 };
 use crate::stream_relay::{Answered, CODINGS, Ctx, Lost, PLAYER, Relays, Use, logged};
 use crate::stream_tokens::{Entry, Found, ItemType, Meta, Own, RequestLine, Token, network_of};
@@ -817,12 +817,17 @@ impl Play<'_> {
             return None;
         };
         let kind = got.headers.get(header::CONTENT_TYPE).cloned();
-        let bytes = read_segment(got, length, most, Some(rest)).await;
-        let Some(bytes) = bytes.filter(|_| status != 429) else {
-            if locked(rest).is_none() {
-                relays.count_live(false, Some(status));
+        let bytes = match read_segment(got, length, most).await {
+            Taken::Whole(bytes) if status != 429 => bytes,
+            Taken::Large(mut got) => {
+                got.body.hold(room);
+                *locked(rest) = Some(got);
+                return None;
             }
-            return None;
+            Taken::Whole(_) | Taken::Cut => {
+                relays.count_live(false, Some(status));
+                return None;
+            }
         };
         relays.count_live(true, Some(status));
         Some(Segment::new(bytes, kind))

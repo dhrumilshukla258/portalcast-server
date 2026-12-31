@@ -8,11 +8,11 @@
 //! - **At most `FETCHING` are on their way** at once: each takes room before it is asked for. One that
 //!   gets none in time is None here, and is passed on as it arrives, which holds next to nothing.
 //! - **One that does not tell its length** and outgrows its room is not kept: its first viewer gets what is
-//!   here and the rest as it comes (`Rest`), all from one request. A read-ahead stops there.
+//!   here and the rest as it comes (`Rest`), all from one request; the room is taken until what is here has
+//!   gone out. A read-ahead stops there.
 //! - A failure is not kept, nor a segment whose number now stands for another address (a provider that
 //!   starts again from 1). Only the path counts: a query can carry a new token each time.
 
-use crate::live::locked;
 use crate::stream_playlist::{Read, Taken, read, take};
 use crate::stream_relay::is_packed;
 use crate::upstream::Got;
@@ -90,31 +90,17 @@ impl Segment {
     }
 }
 
-/// The answer whose segment outgrew its room, for the viewer it was asked for.
+/// The answer whose segment outgrew its room, with that room, for the viewer it was asked for.
 pub type Rest = Mutex<Option<Box<Got>>>;
 
-/// A segment's body, of this length, with room for `most` bytes. None: it was cut, or is in `rest`.
-pub async fn read_segment(
-    got: Got,
-    length: Option<usize>,
-    most: usize,
-    rest: Option<&Rest>,
-) -> Option<Vec<u8>> {
-    if length.is_some() || is_packed(&got.headers) {
-        return match read(got, most).await {
-            Read::Whole(bytes) => Some(bytes),
-            _ => None,
-        };
+/// A segment's body, of this length, with room for `most` bytes. `Large`: it does not tell its length.
+pub async fn read_segment(got: Got, length: Option<usize>, most: usize) -> Taken {
+    if length.is_none() && !is_packed(&got.headers) {
+        return take(got, most).await;
     }
-    match take(got, most).await {
-        Taken::Whole(bytes) => Some(bytes),
-        Taken::Large(got) => {
-            if let Some(rest) = rest {
-                *locked(rest) = Some(got);
-            }
-            None
-        }
-        Taken::Cut => None,
+    match read(got, most).await {
+        Read::Whole(bytes) => Taken::Whole(bytes),
+        _ => Taken::Cut,
     }
 }
 

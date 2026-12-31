@@ -722,6 +722,7 @@ impl Upstream {
             alarm: Box::pin(sleep(self.limits.silent)),
             waiting: false,
             back: Bytes::new(),
+            hold: None,
         };
         if body.incoming.is_end_stream() {
             body.finish();
@@ -1111,6 +1112,8 @@ pub struct Reading {
     waiting: bool,
     /// Read before, and given again before the rest.
     back: Bytes,
+    /// Dropped when that is gone.
+    hold: Option<Box<dyn Send + Sync>>,
 }
 
 /// What was put back goes out in parts of this size, so that a viewer who leaves in the middle is noticed.
@@ -1118,8 +1121,14 @@ const BACK: usize = 256 * 1024;
 
 impl Reading {
     /// Bytes that were read, for the next one who reads.
-    pub fn put_back(&mut self, bytes: Vec<u8>) {
+    pub fn put_back(&mut self, mut bytes: Vec<u8>) {
+        bytes.shrink_to_fit();
         self.back = bytes.into();
+    }
+
+    /// Keeps what counts the bytes put back for as long as they are here.
+    pub fn hold(&mut self, count: impl Send + Sync + 'static) {
+        self.hold = Some(Box::new(count));
     }
 
     /// What was put back and is not read again yet.
@@ -1147,6 +1156,7 @@ impl hyper::body::Body for Reading {
             let part = me.back.split_to(me.back.len().min(BACK));
             return Poll::Ready(Some(Ok(Frame::data(part))));
         }
+        me.hold = None;
         match Pin::new(&mut me.incoming).poll_frame(cx) {
             Poll::Ready(Some(Ok(frame))) => {
                 me.waiting = false;

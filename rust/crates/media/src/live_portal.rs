@@ -11,7 +11,8 @@
 //! - **What one request asks for, all who wait for it get**, a failure too (`Shared`), and a playlist
 //!   answers everybody for `FRESH`.
 //! - **When the viewer leaves, the connections close.** Only that request reads the playlists; the
-//!   segment read ahead for the viewer ends with the answer it was read beside (`Ahead`).
+//!   segment read ahead for the viewer ends with the answer it was read beside (`Ahead`). None is read ahead
+//!   while the channel's segments outgrow their room (`Slot::outgrows`): it would be thrown away.
 //! - **Only what begins as a playlist is one.** Error pages and notes come with status 200 too, and a
 //!   link may lead to the stream itself, which has no end.
 //! - **What is known of a channel is the active profile's** (`Facts::slot`): two portals may use the same
@@ -44,7 +45,9 @@ use crate::live_channel::{
 };
 use crate::live_segments::{Rest, Segment, Segments, read_segment};
 use crate::settings::js_trim;
-use crate::stream_playlist::{AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, links, read, rewrite_tag};
+use crate::stream_playlist::{
+    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, Taken, links, read, rewrite_tag,
+};
 use crate::stream_relay::{Answered, Ctx, Relays, Use, host_of, is_packed, logged};
 use crate::stream_tokens::{Entry, ItemType, Own, StreamTokens, Token, network_of};
 use crate::time::now_ms;
@@ -74,6 +77,8 @@ const LINK_WAIT: Duration = Duration::from_secs(120);
 /// up to `MAX_PAUSE`.
 const PAUSE: Duration = Duration::from_secs(3);
 const MAX_PAUSE: Duration = Duration::from_secs(30);
+/// No segment is read ahead this long after one that outgrew its room.
+const OUTGROWN: Duration = Duration::from_secs(600);
 /// A link nobody has used yet is good this long.
 const UNUSED: Duration = Duration::from_secs(30);
 /// A playlist answers everybody this long: less than any player waits before it asks again.
@@ -615,9 +620,17 @@ struct Slot {
     renewal: Shared<Result<(), Wrong>>,
     master: Reading,
     media: Mutex<HashMap<String, Arc<Reading>>>,
+    /// When a segment last was larger than the room for one that does not tell its length; none that fitted
+    /// came since.
+    outgrown: Mutex<Option<Instant>>,
 }
 
 impl Slot {
+    fn outgrows(&self) -> bool {
+        let outgrown = *locked(&self.outgrown);
+        outgrown.is_some_and(|since| since.elapsed() < OUTGROWN)
+    }
+
     /// What `look` finds in the channel. None: it is not known, or was not asked for in a long time.
     fn with<T>(&self, look: impl FnOnce(&mut Record) -> T) -> Option<T> {
         let mut held = locked(&self.held);
@@ -921,6 +934,7 @@ async fn fetch_segment(
     ctx: &Ctx<'_>,
     address: &Url,
     segments: &Segments,
+    slot: &Slot,
     rest: Option<&Rest>,
 ) -> Option<Segment> {
     let mut room = segments.room().await?;
@@ -943,13 +957,27 @@ async fn fetch_segment(
     }
     let most = room.fit(length).await?;
     let kind = got.headers.get(header::CONTENT_TYPE).cloned();
-    let bytes = read_segment(got, length, most, rest).await?;
-    Some(Segment::new(bytes, kind))
+    match read_segment(got, length, most).await {
+        Taken::Whole(bytes) => {
+            *locked(&slot.outgrown) = None;
+            Some(Segment::new(bytes, kind))
+        }
+        Taken::Large(mut got) => {
+            *locked(&slot.outgrown) = Some(Instant::now());
+            if let Some(rest) = rest {
+                got.body.hold(room);
+                *locked(rest) = Some(got);
+            }
+            None
+        }
+        Taken::Cut => None,
+    }
 }
 
 /// A segment to be read ahead, with all that needs: the request it is read beside may end first.
 struct ReadAhead {
     relays: Arc<Relays>,
+    slot: Arc<Slot>,
     segments: Arc<Segments>,
     facts: Facts,
     home_network: bool,
@@ -984,8 +1012,9 @@ impl ReadAhead {
             events: &events,
             access_log: &access_log,
         };
-        let fetch = || fetch_segment(&self.relays, &ctx, &self.address, &self.segments, None);
-        let read = self.segments.get(&self.key, self.address.path(), fetch);
+        let (relays, slot, segments) = (&self.relays, &self.slot, &self.segments);
+        let fetch = || fetch_segment(relays, &ctx, &self.address, segments, slot, None);
+        let read = segments.get(&self.key, self.address.path(), fetch);
         read.await;
     }
 }
@@ -1718,14 +1747,20 @@ impl<N: PortalCalls> Play<'_, N> {
             return said(ctx, StatusCode::NOT_FOUND, "Segment not found").await;
         }
         let next = slot.place_of(list, seq + 1);
-        let ahead = next.map(|address| self.read_ahead(self.key(list, seq + 1), address));
+        let next = next.filter(|_| !slot.outgrows());
+        let mut ahead = next.map(|address| self.read_ahead(self.key(list, seq + 1), address));
         let Some(address) = slot.place_of(list, seq) else {
             self.say("[Player] Error fetching segment: no address".into());
             let json = r#"{"error":"Internal Server Error","details":"Unexpected error"}"#;
             let status = StatusCode::INTERNAL_SERVER_ERROR;
             return Ok(api::answer(&ctx.request, ctx.stamp, status, json.into()));
         };
-        let response = match self.segment_from(&self.key(list, seq), &address).await {
+        let made = self.segment_from(&self.key(list, seq), &address).await;
+        if slot.outgrows() {
+            // The one beside it will hardly fit either.
+            ahead = None;
+        }
+        let response = match made {
             Ok(made) => {
                 let response = hapi_bytes::send(&ctx.request, ctx.stamp, made).await?;
                 ctx.events.succeeded(&self.token, &self.entry, now_ms());
@@ -1755,6 +1790,7 @@ impl<N: PortalCalls> Play<'_, N> {
     fn read_ahead(&self, key: String, address: Url) -> Ahead {
         let next = ReadAhead {
             relays: self.relays.clone(),
+            slot: self.slot.clone(),
             segments: self.segments.clone(),
             facts: self.ctx.facts.clone(),
             home_network: self.ctx.home_network,
@@ -1810,7 +1846,7 @@ impl<N: PortalCalls> Play<'_, N> {
         if is_whole || segments.has(key, address.path()) {
             // A part cannot be cut out of what has no length.
             let rest = is_whole.then_some(&rest);
-            let fetch = || fetch_segment(relays, ctx, address, segments, rest);
+            let fetch = || fetch_segment(relays, ctx, address, segments, &self.slot, rest);
             if let Some(segment) = segments.get(key, address.path(), fetch).await {
                 self.slot.reads_well(true);
                 let mut headers = HeaderMap::new();

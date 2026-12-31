@@ -1211,6 +1211,7 @@ async fn a_large_segment_of_unknown_length_comes_once() {
             // With s2.ts, which is read ahead.
             let written = viewer.setup.provider.written.load(Ordering::SeqCst) - before;
             is_whole = written >= SIZE;
+            assert!(viewer.segments.room_taken() > 0, "not counted");
         }
         assert!(
             data.iter()
@@ -1221,6 +1222,7 @@ async fn a_large_segment_of_unknown_length_comes_once() {
     }
     assert_eq!(size, SIZE);
     assert!(!is_whole, "the first bytes waited for the last");
+    until("the room is free", || viewer.segments.room_taken() == 0).await;
     let asked = viewer.asked();
     let times = asked.iter().filter(|a| a.ends_with("/s1.ts")).count();
     assert_eq!(times, 1, "{asked:?}");
@@ -1253,6 +1255,51 @@ async fn a_large_segment_is_not_read_ahead_to_its_end() {
     let asked = viewer.asked();
     let times = asked.iter().filter(|a| a.ends_with("/s2.ts")).count();
     assert_eq!(times, 2, "{asked:?}");
+}
+
+/// A channel of such segments: once that is known nothing is read ahead, until one fits again.
+#[tokio::test]
+async fn large_segments_are_not_read_ahead() {
+    const SIZE: usize = 17 * 1024 * 1024;
+    let viewer = a_viewer(Duration::ZERO).await;
+    let mut pages = channel(1);
+    let mut list = String::from("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n");
+    for n in 1..=6 {
+        list += &format!("#EXTINF:4,\ns{n}.ts\n");
+        pages[format!("cdn.invalid/a/s{n}.ts")] = json!({ "n": SIZE, "frame": "chunked" });
+    }
+    pages["cdn.invalid/a/s5.ts"] = json!({ "n": 1000 });
+    pages["cdn.invalid/a/s6.ts"] = json!({ "n": 1000 });
+    pages["cdn.invalid/a/v.m3u8?t=1"] = json!({ "text": list });
+    viewer.pages(pages);
+    let node = node(links_to(1), 0);
+    let play = format!("{}&play=1", viewer.link(CMD));
+    let (_, text) = text_of(viewer.ask(&node, &play).await).await;
+    for (at, link) in links_in(&text)[..5].iter().enumerate() {
+        let answered = viewer.ask(&node, link).await;
+        let response = answered.unwrap_or_else(|why| panic!("{why}")).response;
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(bytes.len(), if at < 4 { SIZE } else { 1000 });
+    }
+    let asked = viewer.asked();
+    let times = |n: u32| {
+        let name = format!("/s{n}.ts");
+        asked.iter().filter(|a| a.ends_with(&name)).count()
+    };
+    // The second was on its way beside the first, before anything was known.
+    assert!(times(2) <= 2, "{asked:?}");
+    assert_eq!([1, 3, 4, 5, 6].map(times), [1, 1, 1, 1, 0], "{asked:?}");
+    // The fifth fitted.
+    assert_eq!(
+        text_of(viewer.ask(&node, &links_in(&text)[4]).await)
+            .await
+            .0,
+        200
+    );
+    until("the sixth is read ahead", || {
+        viewer.asked().iter().any(|a| a.ends_with("/s6.ts"))
+    })
+    .await;
 }
 
 #[tokio::test]
