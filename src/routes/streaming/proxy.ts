@@ -53,7 +53,7 @@ export async function handleProxyStream(
   const part = meta?.part;
   // A key is 16 bytes used as they are: never compressed on the way.
   if (part === "key") requestHeaders["Accept-Encoding"] = "identity";
-  if (!part) streamTracker.touch("proxy", request.info.remoteAddress, resourceKeyFor(decodedUrl), userLabel, meta);
+  if (!part) streamTracker.touch("proxy", clientIp(request), resourceKeyFor(decodedUrl), userLabel, meta);
 
   const response = await httpClient.get(decodedUrl, {
     responseType: "stream",
@@ -124,7 +124,7 @@ export const proxy: ServerRoute[] = [
 
       try {
         assertHttpUrl(entry.resource);
-        logger.info(`[/proxy/stream] ${request.info.remoteAddress} → ${hostLabel(entry.resource)}`);
+        logger.info(`[/proxy/stream] ${clientIp(request)} → ${hostLabel(entry.resource)}`);
         return await handleProxyStream(request, h, entry.resource, entry.referer, entry.userLabel, entry);
       } catch (error: any) {
         logger.error(`[/proxy/stream] ${hostLabel(entry.resource)} failed: ${reasonOf(error)}`);
@@ -163,7 +163,7 @@ export const proxy: ServerRoute[] = [
         }
 
         const playlistUrl = assertHttpUrl(decodedUrl).href;
-        logger.info(`[/proxy] ${request.info.remoteAddress} → ${hostLabel(playlistUrl)}`);
+        logger.info(`[/proxy] ${clientIp(request)} → ${hostLabel(playlistUrl)}`);
 
         const u = new URL(playlistUrl);
         const pathLower = u.pathname.toLowerCase();

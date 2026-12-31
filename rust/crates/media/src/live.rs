@@ -307,7 +307,7 @@ impl Live {
         if locked(&self.slots).get(cmd).is_some_and(|s| s.is_left()) {
             return Err("odd_channel");
         }
-        ctx.events.touch("live", ctx.peer, cmd, &play.entry);
+        ctx.events.touch("live", ctx.ip, cmd, &play.entry);
         let answered = match segment {
             Some((seq, list)) => self.segment(&play, seq, list).await,
             None => {
@@ -1026,7 +1026,6 @@ mod tests {
                     },
                     path,
                     query,
-                    peer: "127.0.0.1",
                     ip: "127.0.0.1",
                     agent: None,
                     stamp: None,
@@ -1212,7 +1211,6 @@ mod tests {
                 },
                 path: "/live.m3u8",
                 query: Some(query),
-                peer: "127.0.0.1",
                 ip: "127.0.0.1",
                 agent: None,
                 stamp: None,

@@ -172,8 +172,8 @@ impl StreamEvents {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// streamTracker.touch: `transport` is "proxy", "live" or "vod", `ip` the front door's peer (as
-    /// Node's request.info.remoteAddress), `resource` the session's key text.
+    /// streamTracker.touch: `transport` is "proxy", "live" or "vod", `ip` the client's address (as
+    /// Node's clientIp), `resource` the session's key text.
     pub fn touch(&self, transport: &'static str, ip: &str, resource: &str, entry: &Entry) {
         let own = || Arc::new(Watching::new(DEFAULT_IDLE_MS));
         let meta = crate::watching::Meta {

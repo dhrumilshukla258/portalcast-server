@@ -273,6 +273,77 @@ X-Portalcast-Gate: banned
     );
 }
 
+/// The first `count` lines of the access log, as Node reads them.
+fn logged(front: &Front, count: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for _ in 0..50 {
+        let said = exchange(front.port, "GET /api/test/access-log HTTP/1.1\r\n", "");
+        lines = serde_json::from_value(json_body(&said)).unwrap();
+        if lines.len() >= count {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    lines
+}
+
+/// By the rule of the limits and bans: what X-Forwarded-For says counts from a trusted proxy only.
+#[test]
+fn the_access_log_names_the_client() {
+    let public = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/public");
+    let public = ("PORTALCAST_PUBLIC", public.to_str().unwrap());
+    let forwarded = "X-Forwarded-For: 192.0.2.1, 203.0.113.9\r\n";
+    let page = format!("GET /movies/1 HTTP/1.1\r\n{forwarded}");
+    let front = start_with(&[public, ("TRUSTED_PROXIES", "private")]);
+    exchange(front.port, &page, "");
+    // Read as another path: how it was sent is there too.
+    let sent = format!("GET /m%6Fvies/2 HTTP/1.1\r\n{forwarded}");
+    exchange(front.port, &sent, "");
+    let lines = logged(&front, 3);
+    let starts = [
+        "203.0.113.9: GET /movies/1 --> 200 (",
+        "203.0.113.9: GET /m%6Fvies/2 is read as /movies/2",
+        "203.0.113.9: GET /movies/2 --> 200 (",
+    ];
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    for (line, start) in lines.iter().zip(starts) {
+        assert!(line.starts_with(start), "{lines:?}");
+    }
+
+    let front = start_with(&[public]);
+    exchange(front.port, &page, "");
+    let lines = logged(&front, 1);
+    assert!(
+        lines[0].starts_with("127.0.0.1: GET /movies/1 "),
+        "{lines:?}"
+    );
+}
+
+/// A request nobody can read has its line, and a `%` that starts no code counts towards a ban.
+#[test]
+fn what_nobody_can_read_leaves_a_trace() {
+    let front = start_with(&[("TRUSTED_PROXIES", "private")]);
+    let ask = |path: &str, more: &str, ip: &str| {
+        let head = format!("GET {path} HTTP/1.1\r\nX-Forwarded-For: {ip}\r\n{more}");
+        exchange(front.port, &head, "")
+    };
+    let is_banned = |ip: &str| {
+        let echo = json_body(&ask("/api/v2/movies", "", ip));
+        echo["headers"]["x-portalcast-gate"] == "banned"
+    };
+    for _ in 0..20 {
+        let answer = ask("/%zz?password=secret", "", "203.0.113.9");
+        assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+        let answer = ask("/", "Host: [\r\n", "203.0.113.10");
+        assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+    }
+    assert!(is_banned("203.0.113.9"));
+    assert!(!is_banned("203.0.113.10"), "a broken proxy bans nobody");
+    let lines = logged(&front, 40);
+    assert_eq!(lines[0], "203.0.113.9: GET /%zz?password=*** --> 400");
+    assert_eq!(lines[1], "203.0.113.10: GET / --> 400");
+}
+
 #[test]
 fn the_web_app_is_answered_here_and_logged_to_node() {
     let public = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rust/tests/cases/public");

@@ -108,9 +108,7 @@ pub struct Ctx<'a> {
     /// As the client sent them.
     pub path: &'a str,
     pub query: Option<&'a str>,
-    /// The front door's peer, as the log and "Now watching" name it.
-    pub peer: &'a str,
-    /// Security::client_ip.
+    /// Security::client_ip, as the log and "Now watching" name them.
     pub ip: &'a str,
     pub agent: Option<&'a str>,
     /// The stamp as this caller's answers carry it (`Stamp::for_viewer`).
@@ -534,7 +532,7 @@ impl Relays {
         // A key or an init segment belongs to a stream that is seen by its own parts.
         if part.is_none() {
             let resource = folder_of(&play.url);
-            ctx.events.touch("proxy", ctx.peer, &resource, entry);
+            ctx.events.touch("proxy", ctx.ip, &resource, entry);
         }
         let got = match self
             .follow(ctx, Method::GET, &play.url, &headers, VIDEO.first_byte)
@@ -747,7 +745,7 @@ impl Play<'_> {
     /// The line both routes start with.
     pub fn arrow(&self) -> String {
         let host = host_of(&self.url);
-        format!("[{}] {} → {host}", self.route, self.ctx.peer)
+        format!("[{}] {} → {host}", self.route, self.ctx.ip)
     }
 
     pub fn say(&self, lines: Vec<String>) {
@@ -799,7 +797,7 @@ pub fn logged(ctx: &Ctx<'_>, started: Instant, response: Response<Body>) -> Resp
     let status = response.status().as_u16();
     let start = format!(
         "{}: {} {}{} -->",
-        ctx.peer,
+        ctx.ip,
         ctx.request.method,
         ctx.path,
         logged_query(ctx.query)
@@ -1008,7 +1006,6 @@ mod tests {
                     },
                     path,
                     query: (case["how"] != "none").then_some(&*query),
-                    peer: "127.0.0.1",
                     ip: "127.0.0.1",
                     agent: None,
                     stamp: Some(&stamp),
@@ -1187,7 +1184,6 @@ mod tests {
             },
             path: "/api/proxy/stream",
             query: Some(&query),
-            peer: "127.0.0.1",
             ip: "127.0.0.1",
             agent: None,
             stamp: None,

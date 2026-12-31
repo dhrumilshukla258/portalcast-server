@@ -194,7 +194,6 @@ impl Viewer {
             },
             path,
             query,
-            peer: "127.0.0.1",
             ip: &self.ip,
             agent: None,
             stamp: None,

@@ -384,7 +384,7 @@ async function serveLivePlaylist(request: any, h: any, entry: NonNullable<Return
   const cmd = entry.resource;
   const userLabel = entry.userLabel;
   const meta: StreamTokenMeta = inheritTokenMeta(entry);
-  streamTracker.touch("live", request.info.remoteAddress, cmd, userLabel, meta);
+  streamTracker.touch("live", clientIp(request), cmd, userLabel, meta);
   if (id && !directLinks()) {
     stalkerApi.setActiveChannel(portalId(id, activeSlot()));
   }
@@ -475,7 +475,7 @@ async function servePlayerSegment(request: any, h: any) {
       // resourceId is the channel's cmd, then the segment (segmentCache.ts segmentKey). Only the
       // cmd is used here, so a channel's segments are one session with its playlist.
       const streamKey = resourceId.split("<_>")[0];
-      streamTracker.touch("live", request.info.remoteAddress, streamKey, segmentUser, segmentMeta);
+      streamTracker.touch("live", clientIp(request), streamKey, segmentUser, segmentMeta);
       const { liveStreamService } = await import("@/services/LiveStreamService");
       try {
         const streamResponse = await liveStreamService.getSegmentByResourceId(resourceId, request.headers, segmentUser, clientIp(request));
@@ -519,7 +519,7 @@ async function servePlayerSegment(request: any, h: any) {
       return h.response("Invalid sequence ID").code(400);
     }
 
-    streamTracker.touch("live", request.info.remoteAddress, cmd, segmentUser, segmentMeta);
+    streamTracker.touch("live", clientIp(request), cmd, segmentUser, segmentMeta);
 
     let record: CacheRecord | undefined = cache.get(cmd);
 

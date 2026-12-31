@@ -48,6 +48,8 @@ export class SocketService {
   private feeds: Map<string, Map<string, Caller>> = new Map();
 
   public init(httpServer: Server) {
+    // engine.io listens for errors of an upgrade that is not its own only after a second; one that nobody hears ends the process.
+    httpServer.on("upgrade", (_request, socket) => socket.on("error", () => socket.destroy()));
     this.io = new SocketIOServer(httpServer, {
       // The apps bring their own socket.io client; the packaged server has no copy of it to serve
       // (dependencies are bundled into dist/server.js, tsup.config.ts).

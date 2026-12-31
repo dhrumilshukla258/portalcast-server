@@ -423,7 +423,7 @@ const init = async () => {
     }
 
     logger.info(
-      request.info.remoteAddress +
+      clientIp(request) +
         ": " +
         request.method.toUpperCase() +
         " " +

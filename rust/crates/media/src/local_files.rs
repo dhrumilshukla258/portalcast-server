@@ -189,9 +189,7 @@ pub struct Ctx<'a> {
     /// As the client sent them.
     pub path: &'a str,
     pub query: Option<&'a str>,
-    /// The front door's peer, as the log names it.
-    pub peer: &'a str,
-    /// Security::client_ip: "Now watching" names a viewer of the library by it.
+    /// Security::client_ip, as the log and "Now watching" name them.
     pub ip: &'a str,
     pub agent: Option<&'a str>,
     /// The stamp as this caller's answers carry it (`Stamp::for_viewer`).
@@ -1410,7 +1408,7 @@ fn logged(ctx: &Ctx<'_>, started: Instant, response: Response<Body>) -> Response
     let status = response.status().as_u16();
     let start = format!(
         "{}: {} {}{} -->",
-        ctx.peer,
+        ctx.ip,
         ctx.request.method,
         ctx.path,
         logged_query(ctx.query)

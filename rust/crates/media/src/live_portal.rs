@@ -976,7 +976,6 @@ impl ReadAhead {
             },
             path: "",
             query: None,
-            peer: "",
             ip: "",
             agent: None,
             stamp: None,
@@ -1178,7 +1177,7 @@ impl Portal {
                 return Err("odd_channel");
             }
         }
-        ctx.events.touch("live", ctx.peer, cmd, &play.entry);
+        ctx.events.touch("live", ctx.ip, cmd, &play.entry);
         let response = if let Some((seq, list)) = segment {
             play.segment(list, seq).await?
         } else {

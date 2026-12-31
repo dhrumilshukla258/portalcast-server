@@ -76,7 +76,7 @@ Every variable below except the server-start ones (`PORT`, `TLS_*`, `SQLITE_DB_P
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `ADMIN_EMAILS` | — | Comma-separated extra admin emails (in addition to `ADMIN_EMAIL`) |
-| `TRUSTED_PROXIES` | — | `private` (any private/loopback address) or a list of proxy IPs/CIDRs. Lets the server see each viewer's real address for rate limits, the security log and automatic bans; without it every viewer behind a proxy shares one address and auto-bans stay off |
+| `TRUSTED_PROXIES` | — | `private` (any private/loopback address) or a list of proxy IPs/CIDRs. Lets the server see each viewer's real address for rate limits, the security log, automatic bans, the access log and "Now watching"; the proxy must send `X-Forwarded-For` (and `X-Forwarded-Proto`). Without it every viewer behind a proxy shares one address: five tries to sign in within five minutes, whoever makes them, and nobody else can until they are over; auto-bans stay off when that address is a private one. The proxy's exact address is the strictest: with `private`, a device on the home network that connects without the proxy can name another address. Also in Admin › Settings |
 | `SECURITY_BAN_AFTER` | `20` | Failures (bad sign-ins, rejected tokens, hostile requests…) within 15 min that ban an address |
 | `SECURITY_BAN_MINUTES` | `60` | How long a ban lasts. Admin › Security lists events and bans and can lift them |
 | `ALLOW_DIRECT_STREAMS` | `false` | Off: every live stream is relayed by the server, so the provider's addresses never reach a client. `true` lets a client that asks (TV app "Direct live streams") be redirected to the provider's CDN |
