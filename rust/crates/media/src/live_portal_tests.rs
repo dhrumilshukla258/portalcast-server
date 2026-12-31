@@ -701,6 +701,24 @@ async fn who_watches_together_asks_once() {
     assert_eq!(locked(&node.0.linked).len(), 1);
 }
 
+/// A CDN slower than a playlist stays fresh: the first look's master is the answer, not a reason for another.
+#[tokio::test]
+async fn a_slow_channel_is_opened_with_one_look() {
+    let viewer = a_viewer(Duration::from_millis(300)).await;
+    let mut pages = channel(1);
+    pages["cdn.invalid/a/v.m3u8?t=1"]["wait"] = 500.into();
+    viewer.pages(pages);
+    let node = node(links_to(1), 0);
+    let link = viewer.link(CMD);
+    assert_eq!(text_of(viewer.ask(&node, &link).await).await.0, 200);
+    let opened = [
+        "GET cdn.invalid/a/m.m3u8?t=1",
+        "GET cdn.invalid/a/v.m3u8?t=1",
+    ];
+    assert_eq!(viewer.asked(), opened);
+    assert_eq!(locked(&node.0.linked).len(), 1);
+}
+
 #[tokio::test]
 async fn who_waits_for_a_portal_shares_its_failure() {
     let viewer = a_viewer(Duration::ZERO).await;

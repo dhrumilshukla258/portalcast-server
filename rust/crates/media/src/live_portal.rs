@@ -1342,6 +1342,11 @@ impl<N: PortalCalls> Play<'_, N> {
             list.keep(&media.lines()?, None);
             list.media = Some((Arc::new(media), Instant::now()));
         }
+        // It waited only for the playlist behind it. Asked for again it would cost the viewer that time once
+        // more, and a link that works once is used up.
+        if let Some((_, at)) = &mut record.master {
+            *at = Instant::now();
+        }
         locked(&self.slot.held).record = Some(record);
         if works {
             self.slot.works(MAIN);
