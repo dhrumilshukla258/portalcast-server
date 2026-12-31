@@ -42,7 +42,7 @@ use crate::live::{
 use crate::live_channel::{
     KEPT_SEGMENTS, Line, MAX_SEQUENCE, SEQUENCE, is_variant_line, segment_key,
 };
-use crate::live_segments::{Segment, Segments};
+use crate::live_segments::{Rest, Segment, Segments, read_segment};
 use crate::settings::js_trim;
 use crate::stream_playlist::{AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, links, read, rewrite_tag};
 use crate::stream_relay::{Answered, Ctx, Relays, Use, host_of, is_packed, logged};
@@ -58,7 +58,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -915,12 +915,13 @@ impl hyper::body::Body for Slices {
     }
 }
 
-/// fetchSegmentBuffer: the segment whole. None: it is asked for again and passed on.
+/// fetchSegmentBuffer: the segment whole. None: its answer is in `rest`, or it is asked for again, and passed on.
 async fn fetch_segment(
     relays: &Relays,
     ctx: &Ctx<'_>,
     address: &Url,
     segments: &Segments,
+    rest: Option<&Rest>,
 ) -> Option<Segment> {
     let mut room = segments.room().await?;
     let mut headers = HeaderMap::new();
@@ -942,14 +943,8 @@ async fn fetch_segment(
     }
     let most = room.fit(length).await?;
     let kind = got.headers.get(header::CONTENT_TYPE).cloned();
-    let kind = kind.filter(|k| !k.is_empty());
-    let Read::Whole(bytes) = room.read(got, length, most).await else {
-        return None;
-    };
-    Some(Segment {
-        bytes: bytes.into(),
-        content_type: kind.unwrap_or_else(|| HeaderValue::from_static("video/mp2t")),
-    })
+    let bytes = read_segment(got, length, most, rest).await?;
+    Some(Segment::new(bytes, kind))
 }
 
 /// A segment to be read ahead, with all that needs: the request it is read beside may end first.
@@ -989,7 +984,7 @@ impl ReadAhead {
             events: &events,
             access_log: &access_log,
         };
-        let fetch = || fetch_segment(&self.relays, &ctx, &self.address, &self.segments);
+        let fetch = || fetch_segment(&self.relays, &ctx, &self.address, &self.segments, None);
         let read = self.segments.get(&self.key, self.address.path(), fetch);
         read.await;
     }
@@ -1778,6 +1773,32 @@ impl<N: PortalCalls> Play<'_, N> {
         }
     }
 
+    /// The CDN's answer, for one viewer.
+    async fn ask_segment(&self, address: &Url) -> Result<upstream::Got, Unsent> {
+        let (relays, ctx) = (self.relays, self.ctx);
+        let mut headers = HeaderMap::new();
+        for name in [header::RANGE, header::ACCEPT] {
+            let value = ctx.request.headers.get(&name);
+            if let Some(value) = value.filter(|v| !v.is_empty()) {
+                headers.insert(name, value.clone());
+            }
+        }
+        let as_they_are = HeaderValue::from_static("identity");
+        headers.insert(header::ACCEPT_ENCODING, as_they_are);
+        let asked = relays.follow(ctx, Method::GET, address, &headers, SEGMENT_LIMIT);
+        match tokio::time::timeout(SEGMENT_LIMIT, asked).await {
+            Ok(Ok((got, _))) => Ok(got),
+            Ok(Err(lost)) => {
+                if let Some(why) = lost.for_node() {
+                    return Err(self.odd_segment(why));
+                }
+                self.say(format!("[Player] HTTP stream error: {lost}"));
+                Err(Unsent::Failed("Stream connection failed".into()))
+            }
+            Err(_) => Err(Unsent::Failed("Stream request timeout".into())),
+        }
+    }
+
     /// The segment from the shared ones, which a part is cut out of when it is there; else what the CDN
     /// answers as it arrives.
     async fn segment_from(&self, key: &str, address: &Url) -> Result<Made, Unsent> {
@@ -1785,8 +1806,11 @@ impl<N: PortalCalls> Play<'_, N> {
         let cache = HeaderValue::from_static(SEGMENT_CACHE);
         let range = ctx.request.headers.get(header::RANGE);
         let is_whole = range.is_none_or(HeaderValue::is_empty);
+        let rest = Rest::default();
         if is_whole || segments.has(key, address.path()) {
-            let fetch = || fetch_segment(relays, ctx, address, segments);
+            // A part cannot be cut out of what has no length.
+            let rest = is_whole.then_some(&rest);
+            let fetch = || fetch_segment(relays, ctx, address, segments, rest);
             if let Some(segment) = segments.get(key, address.path(), fetch).await {
                 self.slot.reads_well(true);
                 let mut headers = HeaderMap::new();
@@ -1801,26 +1825,10 @@ impl<N: PortalCalls> Play<'_, N> {
                 });
             }
         }
-        let mut headers = HeaderMap::new();
-        for name in [header::RANGE, header::ACCEPT] {
-            let value = ctx.request.headers.get(&name);
-            if let Some(value) = value.filter(|v| !v.is_empty()) {
-                headers.insert(name, value.clone());
-            }
-        }
-        let as_they_are = HeaderValue::from_static("identity");
-        headers.insert(header::ACCEPT_ENCODING, as_they_are);
-        let asked = relays.follow(ctx, Method::GET, address, &headers, SEGMENT_LIMIT);
-        let got = match tokio::time::timeout(SEGMENT_LIMIT, asked).await {
-            Ok(Ok((got, _))) => got,
-            Ok(Err(lost)) => {
-                if let Some(why) = lost.for_node() {
-                    return Err(self.odd_segment(why));
-                }
-                self.say(format!("[Player] HTTP stream error: {lost}"));
-                return Err(Unsent::Failed("Stream connection failed".into()));
-            }
-            Err(_) => return Err(Unsent::Failed("Stream request timeout".into())),
+        let rest = rest.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let got = match rest {
+            Some(got) => *got,
+            None => self.ask_segment(address).await?,
         };
         let status = got.status;
         if !matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT) {

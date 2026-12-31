@@ -31,7 +31,7 @@ use crate::body::Body;
 use crate::hapi_bytes::{self, Made, Payload};
 use crate::live_channel::{Bad, Channel, Line, read_segment_key, segment_key};
 use crate::live_portal::{Portal, PortalCalls};
-use crate::live_segments::{Segment, Segments};
+use crate::live_segments::{Rest, Segment, Segments, read_segment};
 use crate::settings::js_trim;
 use crate::stream_events::refusal;
 use crate::stream_playlist::{
@@ -594,24 +594,30 @@ impl Live {
         let address = relays.address_of(address.as_str(), |_| Use::Segment);
         let address = &address.map_err(Wrong::Node)?;
         let range = ctx.request.headers.get(header::RANGE);
+        let rest = Rest::default();
         if range.is_none_or(HeaderValue::is_empty) {
             let key = segment_key(play.cmd, seq, list);
-            let fetch = || play.fetch_segment(address, &self.segments);
+            let fetch = || play.fetch_segment(address, &self.segments, &rest);
             if let Some(segment) = self.segments.get(&key, address.path(), fetch).await {
                 return Ok(whole(segment));
             }
         }
-        let headers = play.segment_headers();
-        let asked = relays.follow(ctx, Method::GET, address, &headers, ctx.limit());
-        let got = match tokio::time::timeout(ctx.limit(), asked).await {
-            Ok(Ok((got, _))) => got,
-            Ok(Err(lost)) => {
-                if let Some(why) = lost.for_node() {
-                    relays.leave_host(address, Use::Segment, why);
+        let rest = rest.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let got = if let Some(got) = rest {
+            *got
+        } else {
+            let headers = play.segment_headers();
+            let asked = relays.follow(ctx, Method::GET, address, &headers, ctx.limit());
+            match tokio::time::timeout(ctx.limit(), asked).await {
+                Ok(Ok((got, _))) => got,
+                Ok(Err(lost)) => {
+                    if let Some(why) = lost.for_node() {
+                        relays.leave_host(address, Use::Segment, why);
+                    }
+                    return Err(play.lost(lost));
                 }
-                return Err(play.lost(lost));
+                Err(_) => return Err(play.lost(Lost::Failed(Failed::Timeout("first byte")))),
             }
-            Err(_) => return Err(play.lost(Lost::Failed(Failed::Timeout("first byte")))),
         };
         let status = got.status;
         relays.count_live(
@@ -778,8 +784,13 @@ impl Play<'_> {
     }
 
     /// fetchSegmentBuffer: the segment whole, whatever its status but 429. None: it is tried again as
-    /// a stream.
-    async fn fetch_segment(&self, address: &Url, segments: &Segments) -> Option<Segment> {
+    /// a stream, unless its answer is in `rest`, which is counted when it is passed on.
+    async fn fetch_segment(
+        &self,
+        address: &Url,
+        segments: &Segments,
+        rest: &Rest,
+    ) -> Option<Segment> {
         let (relays, ctx) = (self.relays, self.ctx);
         let mut room = segments.room().await?;
         let headers = self.segment_headers();
@@ -802,19 +813,15 @@ impl Play<'_> {
             return None;
         };
         let kind = got.headers.get(header::CONTENT_TYPE).cloned();
-        let kind = kind.filter(|k| !k.is_empty());
-        let bytes = match room.read(got, length, most).await {
-            Read::Whole(bytes) if status != 429 => bytes,
-            _ => {
+        let bytes = read_segment(got, length, most, Some(rest)).await;
+        let Some(bytes) = bytes.filter(|_| status != 429) else {
+            if locked(rest).is_none() {
                 relays.count_live(false, Some(status));
-                return None;
             }
+            return None;
         };
         relays.count_live(true, Some(status));
-        Some(Segment {
-            bytes: bytes.into(),
-            content_type: kind.unwrap_or_else(|| HeaderValue::from_static("video/mp2t")),
-        })
+        Some(Segment::new(bytes, kind))
     }
 
     /// A link that stays the same for this viewer and network.

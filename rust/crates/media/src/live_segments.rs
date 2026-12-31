@@ -6,17 +6,17 @@
 //! - **At most `MAX_BYTES` are kept** (Node counts only segments, 500 of them); the oldest go first. What
 //!   is being sent stays until it is sent, whether kept or not.
 //! - **At most `FETCHING` are on their way** at once: each takes room before it is asked for. One that
-//!   gets none in time is None here, and is passed on as it arrives, which holds next to nothing. One that
-//!   does not tell its length gets more room as it grows: asked for again, all that came would come twice.
+//!   gets none in time is None here, and is passed on as it arrives, which holds next to nothing.
+//! - **One that does not tell its length** and outgrows its room is not kept: its first viewer gets what is
+//!   here and the rest as it comes (`Rest`), all from one request. A read-ahead stops there.
 //! - A failure is not kept, nor a segment whose number now stands for another address (a provider that
 //!   starts again from 1). Only the path counts: a query can carry a new token each time.
 
-use crate::live::MAX_SEGMENT;
-use crate::stream_playlist::{PLAYLIST_LIMIT, Read, read};
+use crate::live::locked;
+use crate::stream_playlist::{Read, Taken, read, take};
 use crate::stream_relay::is_packed;
 use crate::upstream::Got;
 use bytes::Bytes;
-use http_body_util::BodyExt;
 use hyper::header::HeaderValue;
 use std::collections::HashMap;
 use std::future::Future;
@@ -70,39 +70,52 @@ impl Room {
         }
         Some(most)
     }
-
-    /// The body of a segment of this length, for which there is room for `most` bytes.
-    pub async fn read(&mut self, got: Got, length: Option<usize>, mut most: usize) -> Read {
-        if length.is_some() || is_packed(&got.headers) {
-            return read(got, most).await;
-        }
-        let (mut body, mut bytes) = (got.body, Vec::new());
-        loop {
-            let frame = match tokio::time::timeout(PLAYLIST_LIMIT, body.frame()).await {
-                Ok(Some(Ok(frame))) => frame,
-                Ok(None) => return Read::Whole(bytes),
-                Ok(Some(Err(_))) | Err(_) => return Read::Cut,
-            };
-            let Ok(data) = frame.into_data() else {
-                continue;
-            };
-            let size = bytes.len() + data.len();
-            if size > most {
-                let more = (2 * most).min(MAX_SEGMENT);
-                if size > more || self.fit(Some(more)).await.is_none() {
-                    return Read::Large;
-                }
-                most = more;
-            }
-            bytes.extend_from_slice(&data);
-        }
-    }
 }
 
 #[derive(Clone)]
 pub struct Segment {
     pub bytes: Bytes,
     pub content_type: HeaderValue,
+}
+
+impl Segment {
+    pub fn new(mut bytes: Vec<u8>, content_type: Option<HeaderValue>) -> Segment {
+        // What is kept counts by its length.
+        bytes.shrink_to_fit();
+        let kind = content_type.filter(|k| !k.is_empty());
+        Segment {
+            bytes: bytes.into(),
+            content_type: kind.unwrap_or_else(|| HeaderValue::from_static("video/mp2t")),
+        }
+    }
+}
+
+/// The answer whose segment outgrew its room, for the viewer it was asked for.
+pub type Rest = Mutex<Option<Box<Got>>>;
+
+/// A segment's body, of this length, with room for `most` bytes. None: it was cut, or is in `rest`.
+pub async fn read_segment(
+    got: Got,
+    length: Option<usize>,
+    most: usize,
+    rest: Option<&Rest>,
+) -> Option<Vec<u8>> {
+    if length.is_some() || is_packed(&got.headers) {
+        return match read(got, most).await {
+            Read::Whole(bytes) => Some(bytes),
+            _ => None,
+        };
+    }
+    match take(got, most).await {
+        Taken::Whole(bytes) => Some(bytes),
+        Taken::Large(got) => {
+            if let Some(rest) = rest {
+                *locked(rest) = Some(got);
+            }
+            None
+        }
+        Taken::Cut => None,
+    }
 }
 
 struct Slot {
@@ -149,6 +162,12 @@ impl Segments {
     /// Room for one more segment on its way. None: there is none in time.
     pub async fn room(&self) -> Option<Room> {
         Room::take(&self.fetching, units(FIRST_ROOM), self.room_wait).await
+    }
+
+    /// The room taken now.
+    #[cfg(test)]
+    pub fn room_taken(&self) -> usize {
+        units(FETCHING) - self.fetching.available_permits()
     }
 
     /// Whether this segment is kept, or on its way.

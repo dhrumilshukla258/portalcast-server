@@ -721,6 +721,7 @@ impl Upstream {
             silent: self.limits.silent,
             alarm: Box::pin(sleep(self.limits.silent)),
             waiting: false,
+            back: Bytes::new(),
         };
         if body.incoming.is_end_stream() {
             body.finish();
@@ -1108,9 +1109,24 @@ pub struct Reading {
     alarm: Pin<Box<Sleep>>,
     /// The alarm is set: the last look found nothing to read.
     waiting: bool,
+    /// Read before, and given again before the rest.
+    back: Bytes,
 }
 
+/// What was put back goes out in parts of this size, so that a viewer who leaves in the middle is noticed.
+const BACK: usize = 256 * 1024;
+
 impl Reading {
+    /// Bytes that were read, for the next one who reads.
+    pub fn put_back(&mut self, bytes: Vec<u8>) {
+        self.back = bytes.into();
+    }
+
+    /// What was put back and is not read again yet.
+    pub fn back(&self) -> &[u8] {
+        &self.back
+    }
+
     fn finish(&mut self) {
         if let Some(lease) = self.lease.take() {
             lease.upstream.keep(&lease.key, lease.connection);
@@ -1127,6 +1143,10 @@ impl hyper::body::Body for Reading {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         let me = self.get_mut();
+        if !me.back.is_empty() {
+            let part = me.back.split_to(me.back.len().min(BACK));
+            return Poll::Ready(Some(Ok(Frame::data(part))));
+        }
         match Pin::new(&mut me.incoming).poll_frame(cx) {
             Poll::Ready(Some(Ok(frame))) => {
                 me.waiting = false;
@@ -1160,11 +1180,17 @@ impl hyper::body::Body for Reading {
     }
 
     fn is_end_stream(&self) -> bool {
-        self.incoming.is_end_stream()
+        self.back.is_empty() && self.incoming.is_end_stream()
     }
 
     fn size_hint(&self) -> SizeHint {
-        self.incoming.size_hint()
+        let (rest, back) = (self.incoming.size_hint(), self.back.len() as u64);
+        let mut hint = SizeHint::new();
+        if let Some(upper) = rest.upper() {
+            hint.set_upper(upper + back);
+        }
+        hint.set_lower(rest.lower() + back);
+        hint
     }
 }
 

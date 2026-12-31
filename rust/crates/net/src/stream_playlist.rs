@@ -198,26 +198,42 @@ pub enum Read {
     Node(&'static str),
 }
 
+/// A body as it comes, to its end or a little beyond a size.
+pub enum Taken {
+    Whole(Vec<u8>),
+    /// Larger: the answer again, with what was read put back.
+    Large(Box<Got>),
+    Cut,
+}
+
+pub async fn take(mut got: Got, most: usize) -> Taken {
+    let mut bytes = Vec::new();
+    loop {
+        let frame = match tokio::time::timeout(PLAYLIST_LIMIT, got.body.frame()).await {
+            Ok(Some(Ok(frame))) => frame,
+            Ok(None) => return Taken::Whole(bytes),
+            Ok(Some(Err(_))) | Err(_) => return Taken::Cut,
+        };
+        if let Ok(data) = frame.into_data() {
+            bytes.extend_from_slice(&data);
+            if bytes.len() > most {
+                got.body.put_back(bytes);
+                return Taken::Large(Box::new(got));
+            }
+        }
+    }
+}
+
 /// The body, unpacked unless it is an error page, which nobody reads.
 /// At most `most` bytes, packed or not.
 pub async fn read(got: Got, most: usize) -> Read {
     let packed = got.status.is_success() && is_packed(&got.headers);
     let coding = got.headers.get(header::CONTENT_ENCODING).cloned();
-    let mut bytes = Vec::new();
-    let mut body = got.body;
-    loop {
-        let frame = match tokio::time::timeout(PLAYLIST_LIMIT, body.frame()).await {
-            Ok(Some(Ok(frame))) => frame,
-            Ok(None) => break,
-            Ok(Some(Err(_))) | Err(_) => return Read::Cut,
-        };
-        if let Ok(data) = frame.into_data() {
-            if bytes.len() + data.len() > most {
-                return Read::Large;
-            }
-            bytes.extend_from_slice(&data);
-        }
-    }
+    let bytes = match take(got, most).await {
+        Taken::Whole(bytes) => bytes,
+        Taken::Large(_) => return Read::Large,
+        Taken::Cut => return Read::Cut,
+    };
     if !packed {
         return Read::Whole(bytes);
     }

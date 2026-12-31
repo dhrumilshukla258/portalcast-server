@@ -10,6 +10,7 @@ use portalcast_net::testing::{Setup, follow_events, lines_of, log_of, set_up, sh
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
+use std::sync::atomic::Ordering;
 
 static LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(\?t=|/player/)([0-9a-f]{32})").unwrap());
@@ -1187,27 +1188,71 @@ async fn segments_only_node_reads_move_the_channel() {
     assert!(since() > before, "as long as it is watched");
 }
 
-/// A segment in chunks, larger than what is first held for one: it is asked for once, and kept.
+/// A segment in chunks that outgrows its room: the viewer gets it while it comes, from one request.
 #[tokio::test]
 async fn a_large_segment_of_unknown_length_comes_once() {
-    const SIZE: usize = 17 * 1024 * 1024;
+    const SIZE: usize = 20 * 1024 * 1024;
     let viewer = a_viewer(Duration::ZERO).await;
     let mut pages = channel(1);
-    pages["cdn.invalid/a/s1.ts"] = json!({ "n": SIZE, "frame": "chunked" });
+    pages["cdn.invalid/a/s1.ts"] = json!({ "n": SIZE, "frame": "chunked", "pause": 2000 });
     viewer.pages(pages);
     let node = node(links_to(1), 0);
     let play = format!("{}&play=1", viewer.link(CMD));
     let (_, text) = text_of(viewer.ask(&node, &play).await).await;
-    let segment = links_in(&text)[0].clone();
-    for _ in 0..2 {
-        let response = viewer.ask(&node, &segment).await.ok().unwrap().response;
-        assert_eq!(response.status(), StatusCode::OK);
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(bytes.len(), SIZE);
+    let before = viewer.setup.provider.written.load(Ordering::SeqCst);
+    let answered = viewer.ask(&node, &links_in(&text)[0]).await;
+    let response = answered.unwrap_or_else(|why| panic!("{why}")).response;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    let (mut size, mut is_whole) = (0, true);
+    while let Some(frame) = body.frame().await {
+        let data = frame.unwrap().into_data().unwrap();
+        if size == 0 {
+            // With s2.ts, which is read ahead.
+            let written = viewer.setup.provider.written.load(Ordering::SeqCst) - before;
+            is_whole = written >= SIZE;
+        }
+        assert!(
+            data.iter()
+                .zip(size..)
+                .all(|(b, at)| usize::from(*b) == at % 251)
+        );
+        size += data.len();
     }
+    assert_eq!(size, SIZE);
+    assert!(!is_whole, "the first bytes waited for the last");
     let asked = viewer.asked();
     let times = asked.iter().filter(|a| a.ends_with("/s1.ts")).count();
     assert_eq!(times, 1, "{asked:?}");
+}
+
+/// The same, read ahead: it stops at its room, and the viewer who wants it asks for it.
+#[tokio::test]
+async fn a_large_segment_is_not_read_ahead_to_its_end() {
+    const SIZE: usize = 20 * 1024 * 1024;
+    let viewer = a_viewer(Duration::ZERO).await;
+    let mut pages = channel(1);
+    // Whoever reads it to its end waits for a minute.
+    pages["cdn.invalid/a/s2.ts"] = json!({ "n": SIZE, "frame": "chunked", "pause": 60_000 });
+    viewer.pages(pages.clone());
+    let node = node(links_to(1), 0);
+    let play = format!("{}&play=1", viewer.link(CMD));
+    let (_, text) = text_of(viewer.ask(&node, &play).await).await;
+    let links = links_in(&text);
+    let small = text_of(viewer.ask(&node, &links[0]).await).await;
+    assert_eq!(small.0, 200);
+    let written = || viewer.setup.provider.written.load(Ordering::SeqCst);
+    until("it is read ahead", || written() > 16 * 1024 * 1024).await;
+    until("it stopped", || viewer.segments.room_taken() == 0).await;
+    pages["cdn.invalid/a/s2.ts"]["pause"] = 0.into();
+    viewer.pages(pages);
+    let answered = viewer.ask(&node, &links[1]).await;
+    let response = answered.unwrap_or_else(|why| panic!("{why}")).response;
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(bytes.len(), SIZE);
+    let asked = viewer.asked();
+    let times = asked.iter().filter(|a| a.ends_with("/s2.ts")).count();
+    assert_eq!(times, 2, "{asked:?}");
 }
 
 #[tokio::test]
