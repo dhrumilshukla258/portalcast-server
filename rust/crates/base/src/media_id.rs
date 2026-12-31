@@ -1,5 +1,6 @@
 //! content/mediaInfo.ts normalizeId: the id a title's measured quality is stored under.
 
+use crate::js_number::digits_text;
 use crate::settings::js_trim;
 
 /// "movie_123", "0123" and " 123 " are "123"; an id that is not all digits stays as it is. Past 2^53
@@ -13,23 +14,7 @@ pub fn normalize_id(id: &str) -> String {
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
         return id.into();
     }
-    let digits = id.trim_start_matches('0');
-    if digits.is_empty() {
-        return "0".into();
-    }
-    // Any number of 15 digits is exact.
-    if digits.len() <= 15 {
-        return digits.into();
-    }
-    let n: f64 = digits.parse().unwrap_or(f64::INFINITY);
-    if n.is_infinite() {
-        "Infinity".into()
-    } else if n < 1e21 {
-        // The shortest digits that read back as this number, then zeros: JavaScript's own.
-        format!("{n}")
-    } else {
-        format!("{n:e}").replace('e', "e+")
-    }
+    digits_text(id)
 }
 
 #[cfg(test)]

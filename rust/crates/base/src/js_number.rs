@@ -10,6 +10,27 @@ pub fn js_number(f: f64) -> Option<String> {
     (f.is_finite() && f.abs() >= 1e-6 && f.abs() < 1e21).then(|| format!("{f}"))
 }
 
+/// `String(parseInt(digits, 10))` of a text that is all ASCII digits: past 2^53 JavaScript's rounded
+/// number.
+pub fn digits_text(digits: &str) -> String {
+    let digits = digits.trim_start_matches('0');
+    // Any number of 15 digits is exact.
+    match digits.len() {
+        0 => return "0".into(),
+        1..=15 => return digits.into(),
+        _ => {}
+    }
+    let n: f64 = digits.parse().unwrap_or(f64::INFINITY);
+    if n.is_infinite() {
+        "Infinity".into()
+    } else if n < 1e21 {
+        // The shortest digits that read back as this number, then zeros: JavaScript's own.
+        format!("{n}")
+    } else {
+        format!("{n:e}").replace('e', "e+")
+    }
+}
+
 /// `Number(value)`, NaN too. None: an object, a list, or a text this cannot be sure of.
 pub fn number_of(raw: Option<&str>) -> Option<f64> {
     let Some(raw) = raw else {

@@ -9,14 +9,13 @@
 //! of offsets, about 50 KB of ids, 150 KB of titles, 10 KB of years and about 0.9 MB of terms
 //! (8 terms of 7 bytes, 12 bytes each): roughly 4.2 MB. All kept lists together are capped at
 //! `CAP_BYTES`; a list that would pass the cap is left to Node (None), as is one with an entry that
-//! is no object or an id that is one. Without Node, `without_node` says what is shown instead.
-//!
-//! A list with a title or year that is not text or a number is browsable but not `searchable`.
+//! is no object. Without Node, `without_node` says what is shown instead.
 
 use crate::catalog_all::prefix;
 use crate::catalog_file::CatalogFile;
 use crate::catalog_search::normalize;
 use crate::js_json::{self, JsObject};
+pub use portalcast_base::js_json::js_string;
 use portalcast_base::provider_json;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension};
@@ -62,25 +61,12 @@ impl Packed {
 pub struct Changed {
     items: Packed,
     ids: Packed,
-    /// Normalized titles (empty when not `searchable`).
+    /// Normalized titles.
     norms: Packed,
     years: Vec<u16>,
-    searchable: bool,
     /// Terms of the titles (words and two words joined), sorted: (start, length, item).
     term_text: String,
     terms: Vec<(u32, u32, u32)>,
-}
-
-/// `String(v)` of a stored value; None for an object or array.
-pub fn js_string(raw: Option<&str>) -> Option<String> {
-    let Some(raw) = raw else {
-        return Some("undefined".into());
-    };
-    match raw.as_bytes().first()? {
-        b'"' => serde_json::from_str::<String>(raw).ok(),
-        b'{' | b'[' => None,
-        _ => Some(raw.to_string()),
-    }
 }
 
 /// Splits `JSON.stringify` text of an array into its items' texts.
@@ -140,7 +126,6 @@ impl Changed {
             ids: Packed::default(),
             norms: Packed::default(),
             years: Vec::new(),
-            searchable: true,
             term_text: String::new(),
             terms: Vec::new(),
         };
@@ -158,12 +143,7 @@ impl Changed {
                 None | Some("null") => Some(String::new()),
                 raw => js_string(raw),
             };
-            let name = optional("name");
-            let year = optional("year");
-            let (Some(name), Some(year)) = (name, year) else {
-                out.searchable = false;
-                continue;
-            };
+            let (name, year) = (optional("name")?, optional("year")?);
             let first: Vec<char> = year.chars().take(4).collect();
             let y = if first.len() == 4 && first.iter().all(char::is_ascii_digit) {
                 first.iter().collect::<String>().parse().ok()?
@@ -183,11 +163,6 @@ impl Changed {
             }
             terms.extend(set.into_iter().map(|t| (t, n as u32)));
             out.norms.push(&norm)?;
-        }
-        if !out.searchable {
-            out.years.clear();
-            out.norms = Packed::default();
-            return Some(out);
         }
         terms.sort();
         for (term, item) in terms {
@@ -214,10 +189,6 @@ impl Changed {
     /// `String(item.stream_id)` (`series_id`).
     pub fn id(&self, i: usize) -> &str {
         self.ids.get(i)
-    }
-
-    pub fn searchable(&self) -> bool {
-        self.searchable
     }
 
     pub fn norm(&self, i: usize) -> &str {
@@ -284,10 +255,6 @@ impl ExtraSet {
         &self.parts
     }
 
-    pub fn searchable(&self) -> bool {
-        self.parts.iter().all(|(_, l)| l.searchable())
-    }
-
     fn locate(&self, g: u32) -> Option<(&Changed, usize)> {
         let p = self
             .parts
@@ -307,10 +274,10 @@ impl ExtraSet {
         (i < list.len()).then(|| list.id(i))
     }
 
-    /// The item's normalized title and year (a searchable list's).
+    /// The item's normalized title and year.
     pub fn norm_year(&self, g: u32) -> Option<(&str, i64)> {
         let (list, i) = self.locate(g)?;
-        (i < list.len() && list.searchable()).then(|| (list.norm(i), list.year(i)))
+        (i < list.len()).then(|| (list.norm(i), list.year(i)))
     }
 }
 
@@ -601,7 +568,6 @@ mod tests {
         let text = r#"[{"stream_id":5,"name":"Spider-Man 2","year":"2004-05-01"},{"stream_id":"7","name":null},{"stream_id":9,"name":"Dragon","year":2018}]"#;
         let list = Changed::parse(text, false).unwrap();
         assert_eq!(list.len(), 3);
-        assert!(list.searchable());
         assert_eq!((list.id(0), list.id(1), list.id(2)), ("5", "7", "9"));
         assert_eq!(list.norm(0), "spider man 2");
         assert_eq!(list.norm(1), "");
@@ -621,14 +587,19 @@ mod tests {
     }
 
     #[test]
-    fn what_cannot_be_searched_is_still_browsable() {
+    fn a_title_that_is_no_text_is_read_as_its_text() {
         let list = Changed::parse(
-            r#"[{"stream_id":1,"name":{"a":1}},{"stream_id":2,"name":"X"}]"#,
+            r#"[{"stream_id":1,"name":{"a":1}},{"stream_id":2,"name":["X",null,3],"year":[2001]},{"stream_id":[3],"name":"Cut \ud83d"}]"#,
             false,
         )
         .unwrap();
-        assert!(!list.searchable());
-        assert_eq!((list.id(0), list.id(1)), ("1", "2"));
+        assert_eq!((list.id(0), list.id(1), list.id(2)), ("1", "2", "3"));
+        // As String(name) and String(year) give them in Node.
+        assert_eq!(
+            (list.norm(0), list.norm(1), list.norm(2)),
+            ("object object", "x 3", "cut")
+        );
+        assert_eq!(list.year(1), 2001);
         // Not an object: not read at all.
         assert!(Changed::parse("[1]", false).is_none());
         assert_eq!(Changed::parse("null", false).unwrap().len(), 0);

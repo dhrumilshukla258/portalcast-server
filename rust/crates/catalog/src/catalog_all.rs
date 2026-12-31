@@ -7,10 +7,8 @@
 //!
 //! Left to Node (None) where this could answer differently: a list this cannot read as Node
 //! does or over the 40 MB kept for changed lists (catalog_changed.rs; without Node its
-//! `without_node` stands in), an
-//! override this cannot read as Node does, a rename of an entry that is not an object, and a
-//! search over a changed list with a title or year that is not text or a number. An empty
-//! catalog is None too (Node then answers another way).
+//! `without_node` stands in), and an
+//! override this cannot read as Node does. An empty catalog is None too (Node then answers another way).
 
 pub use crate::catalog_changed::ListChecks;
 use crate::catalog_changed::{EXTRA_BIT, ExtraSet, ItemRef, ListState, list_state, without_node};
@@ -18,6 +16,7 @@ use crate::catalog_file::CatalogFile;
 use crate::catalog_groups::{order, strip_id, truthy};
 use crate::catalog_search::SearchView;
 use crate::js_json::JsObject;
+use portalcast_base::js_number::digits_text;
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
 use std::collections::{HashMap, HashSet};
@@ -73,7 +72,7 @@ impl AllList {
         }
         let view = self
             .search
-            .get_or_init(|| SearchView::new(cat, &self.raw, &self.extras));
+            .get_or_init(|| SearchView::new(&self.raw, &self.extras));
         let mut found = view.search(cat, &self.raw, &self.extras, query)?;
         found.retain(|p| !self.dropped.contains(p));
         Some(found)
@@ -125,9 +124,8 @@ pub const fn kind(series: bool) -> &'static str {
     if series { "series" } else { "movie" }
 }
 
-/// JavaScript's String(parseInt(id)) for an id, as overrides are keyed (contentKey); None where
-/// the number would not come back as written (past 2^53).
-pub fn parse_int_text(id: &str) -> Option<String> {
+/// JavaScript's String(parseInt(id)) for an id, as overrides are keyed (contentKey).
+pub fn parse_int_text(id: &str) -> String {
     let t = id.trim_start_matches([
         ' ', '\t', '\n', '\r', '\u{b}', '\u{c}', '\u{a0}', '\u{feff}',
     ]);
@@ -138,14 +136,14 @@ pub fn parse_int_text(id: &str) -> Option<String> {
     };
     let digits: &str = &t[..t.bytes().take_while(u8::is_ascii_digit).count()];
     if digits.is_empty() {
-        return Some("NaN".into());
+        return "NaN".into();
     }
-    let n: u64 = digits.parse().ok().filter(|n| *n < (1 << 53))?;
-    Some(if negative && n != 0 {
-        format!("-{n}")
+    let text = digits_text(digits);
+    if negative && text != "0" {
+        format!("-{text}")
     } else {
-        n.to_string()
-    })
+        text
+    }
 }
 
 /// The visible categories' ids for the profile, in genre order (storage.ts readGenres without
@@ -313,7 +311,7 @@ pub fn all_list(
     let mut keys: Vec<String> = Vec::with_capacity(n);
     let mut names = HashMap::new();
     for position in 0..n {
-        let id = parse_int_text(&list.id_at(cat, position)?)?;
+        let id = parse_int_text(&list.id_at(cat, position)?);
         let key = format!("{kind}_{id}");
         let position = position as u32;
         present.insert(id);
@@ -368,7 +366,7 @@ pub fn all_list(
             item.set("name", Some(serde_json::to_string(&name).ok()?));
         }
         shown.push(u32::try_from(n + moved.len()).ok()?);
-        keys.push(format!("{kind}_{}", parse_int_text(&item_id)?));
+        keys.push(format!("{kind}_{}", parse_int_text(&item_id)));
         moved.push(item.to_json());
         used.insert(key.clone());
     }
@@ -410,17 +408,17 @@ mod tests {
     #[test]
     fn ids_are_keyed_as_parse_int_gives_them() {
         for (id, want) in [
-            ("42", Some("42")),
-            (" 7x", Some("7")),
-            ("-0", Some("0")),
-            ("-3", Some("-3")),
-            ("+5", Some("5")),
-            ("undefined", Some("NaN")),
-            ("", Some("NaN")),
-            ("007", Some("7")),
-            ("9007199254740993", None),
+            ("42", "42"),
+            (" 7x", "7"),
+            ("-0", "0"),
+            ("-3", "-3"),
+            ("+5", "5"),
+            ("undefined", "NaN"),
+            ("", "NaN"),
+            ("007", "7"),
+            ("9007199254740993", "9007199254740992"),
         ] {
-            assert_eq!(parse_int_text(id).as_deref(), want, "{id:?}");
+            assert_eq!(parse_int_text(id), want, "{id:?}");
         }
     }
 

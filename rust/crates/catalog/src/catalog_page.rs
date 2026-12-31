@@ -18,7 +18,7 @@
 //! signed image addresses with characters the two URL parsers may write differently, and stored
 //! values of a type Node would turn into something else (text in a number column).
 
-use crate::js_json::{JsObject, falsy};
+use crate::js_json::{JsObject, falsy, js_string};
 use crate::local_art::{art_url, is_marker, with_art_urls};
 use crate::local_titles;
 use crate::sealed_cmd::seal;
@@ -205,9 +205,7 @@ pub use portalcast_base::js_json::json_str;
 
 /// The text of a JSON string value; None for anything else.
 pub fn raw_str(raw: &str) -> Option<String> {
-    raw.starts_with('"')
-        .then(|| serde_json::from_str::<String>(raw).ok())
-        .flatten()
+    raw.starts_with('"').then(|| js_string(Some(raw))).flatten()
 }
 
 fn truthy(raw: Option<&str>) -> bool {
@@ -221,18 +219,6 @@ fn or<'a>(values: &[Option<&'a str>]) -> Option<&'a str> {
         .copied()
         .find(|v| truthy(*v))
         .unwrap_or(*values.last()?)
-}
-
-/// `String(v)` of a stored value; None for an object or array.
-fn js_string_of(raw: Option<&str>) -> Option<String> {
-    let Some(raw) = raw else {
-        return Some("undefined".into());
-    };
-    match raw.as_bytes().first()? {
-        b'"' => raw_str(raw),
-        b'{' | b'[' => None,
-        _ => Some(raw.to_string()),
-    }
 }
 
 /// `x ?? y` of stored values (absent and null go to the next).
@@ -342,7 +328,7 @@ fn proxied_cell(cell: &Cell, ctx: &PageCtx) -> Option<String> {
 fn route_changes(item: &mut JsObject, kind: Kind, series_flag: &str) -> Option<()> {
     match kind {
         Kind::Movie => {
-            let id = json_str(&js_string_of(item.get("stream_id"))?);
+            let id = json_str(&js_string(item.get("stream_id"))?);
             let shot = or(&[
                 item.get("screenshot_uri"),
                 item.get("stream_icon"),
@@ -356,7 +342,7 @@ fn route_changes(item: &mut JsObject, kind: Kind, series_flag: &str) -> Option<(
             if series_flag == "__proto__" {
                 return None;
             }
-            let id = json_str(&js_string_of(item.get("series_id"))?);
+            let id = json_str(&js_string(item.get("series_id"))?);
             let empty = Some("\"\"");
             let shot = or(&[item.get("screenshot_uri"), item.get("cover"), empty])?.to_string();
             let description = or(&[item.get("description"), item.get("plot"), empty])?.to_string();
@@ -667,9 +653,9 @@ fn without_upstream_fields(item: &mut JsObject, ctx: &PageCtx) -> Option<()> {
     }
     let name = or(&[item.get("name"), item.get("title")]).filter(|v| truthy(Some(*v)));
     let Some(name) = name else { return Some(()) };
-    let name = js_string_of(Some(name))?;
+    let name = js_string(Some(name))?;
     let year = match or(&[item.get("year"), item.get("releaseDate")]).filter(|v| truthy(Some(*v))) {
-        Some(raw) => js_string_of(Some(raw))?,
+        Some(raw) => js_string(Some(raw))?,
         None => String::new(),
     };
     let (key, clean) = ctx.rules.title_fields(&name, &year)?;
@@ -684,7 +670,7 @@ pub fn with_video_info(conn: &Connection, items: &mut [JsObject], ctx: &PageCtx)
         .iter()
         .map(|it| match coalesce(it.get("stream_id"), it.get("id")) {
             None | Some("null") => Some(None),
-            Some(raw) => Some(Some(normalize_id(&js_string_of(Some(raw))?))),
+            Some(raw) => Some(Some(normalize_id(&js_string(Some(raw))?))),
         })
         .collect::<Option<_>>()?;
     let wanted: Vec<&String> = ids.iter().flatten().collect();
@@ -741,7 +727,7 @@ fn label_id(item: &JsObject) -> Option<String> {
     let id = [item.get("stream_id"), item.get("series_id"), item.get("id")]
         .into_iter()
         .fold(None, coalesce);
-    js_string_of(Some(id.unwrap_or("\"\"")))
+    js_string(Some(id.unwrap_or("\"\"")))
 }
 
 /// The stored original language of each of these items' titles, by content_meta id.
@@ -782,7 +768,7 @@ fn version_label(
 ) -> Option<String> {
     let id = label_id(item)?;
     let flag = item.get("is_local");
-    if (flag.is_some() && js_string_of(flag)? == "1") || local_titles::is_title_id(&id) {
+    if (flag.is_some() && js_string(flag)? == "1") || local_titles::is_title_id(&id) {
         let label = local_titles::version_label(conn, &format!("{}{id}", kind.prefix()))?;
         return Some(label.unwrap_or_else(|| "Local".into()));
     }
@@ -790,8 +776,8 @@ fn version_label(
         return None;
     }
     let name = coalesce(coalesce(None, item.get("name")), item.get("title"));
-    let name = js_string_of(Some(name.filter(|n| *n != "null").unwrap_or("\"\"")))?;
-    let category = categories.get(&js_string_of(item.get("category_id"))?);
+    let name = js_string(Some(name.filter(|n| *n != "null").unwrap_or("\"\"")))?;
+    let category = categories.get(&js_string(item.get("category_id"))?);
     let original = originals.get(&format!("{}{id}", kind.prefix()));
     rules.version_label(
         &name,
@@ -809,7 +795,7 @@ fn stored_id(item: &JsObject) -> Option<Option<String>> {
         .filter(|raw| truthy(Some(*raw)));
     match id {
         None => Some(None),
-        Some(raw) => js_string_of(Some(raw)).map(Some),
+        Some(raw) => js_string(Some(raw)).map(Some),
     }
 }
 
@@ -867,7 +853,7 @@ pub fn enriched(
                 }
                 match coalesce(it.get(own_field), it.get("id")) {
                     None | Some("null") | Some("\"\"") => Some(None),
-                    Some(raw) => Some(Some(format!("{prefix}{}", js_string_of(Some(raw))?))),
+                    Some(raw) => Some(Some(format!("{prefix}{}", js_string(Some(raw))?))),
                 }
             })
             .collect::<Option<_>>()?;
