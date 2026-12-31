@@ -65,11 +65,11 @@ const VIEWERS: Record<number, P[]> = {
   ],
   4: [{ media: "x", progress: 1, completed: 0, age: 1, meta: { catalogId: "movie_art", screenshot_uri: "ok" } }], // art that is a local-library marker
   5: [{ media: "x", progress: 1, completed: 0, age: 1, meta: `{"title":"${BS}ud800"}` }],
-  6: [{ media: "x", progress: 1, completed: 0, age: 1, meta: `{"big":1e21,"small":1e-7}` }],
+  6: [{ media: "x", progress: 5e-7, completed: 0, age: 1, meta: `{"big":1e21,"small":1e-7}` }],
   7: [{ media: "x", progress: 1, completed: 0, age: 1, meta: { screenshot_uri: "local-art:12:poster:3" } }],
 };
 // Users whose answer Rust leaves to Node.
-const LEFT = new Set([5, 6]);
+const LEFT = new Set([5]);
 
 interface Title { id: string; group: string | null; hd?: string | null; sd?: string | null }
 const TITLES: Title[] = [

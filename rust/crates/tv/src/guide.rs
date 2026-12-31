@@ -21,8 +21,8 @@
 //!
 //! Left to Node (None): a request with a Range, a repeated `hours` or `ids`, an `hours` that is not
 //! a plain number, more than one If-None-Match or Accept-Encoding; and a stored guide that is not
-//! JSON as JavaScript writes it back (js_json.rs), has a time this cannot read as JavaScript does,
-//! or holds one above 32 bits. Such a guide is remembered by its row, so it is not tried again.
+//! JSON or has half a surrogate pair (js_json.rs). Such a guide is remembered by its row, so it is
+//! not tried again.
 
 use crate::api::{self, Stamp};
 use crate::body::{self, Body};
@@ -36,6 +36,7 @@ use flate2::Compression;
 use http_body_util::{BodyExt, Full};
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Response, StatusCode};
+use portalcast_base::catalog_build_json::number_of;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
@@ -220,44 +221,23 @@ struct Windows {
 }
 
 /// Programmes of one channel as they are kept while a guide is made.
-type Kept = Vec<(u32, u32, String)>;
+type Kept = Vec<(f64, f64, String)>;
 
-/// A time as epgServe.ts toSec reads it.
-enum Time {
-    /// NaN: the programme is left out.
-    Skip,
-    At(u32),
+/// epgServe.ts toSec for a value of the JSON the stored guide holds. None: no time, the programme is
+/// left out (also one written as a list or in another base, which no guide has: the others stay).
+fn seconds(value: Option<&Value>) -> Option<f64> {
+    let n = match value? {
+        Value::Bool(true) => 1.0,
+        Value::Number(n) => n.as_f64()?,
+        Value::String(text) => number_of(text).ok()?,
+        _ => return None,
+    };
+    (n.is_finite() && n > 0.0).then(|| n.floor())
 }
 
-/// `toSec(p?.start_timestamp)` for a value of the JSON the stored guide holds; None where
-/// JavaScript's Number() would do something this does not copy.
-fn seconds(value: Option<&Value>) -> Option<Time> {
-    let from = |n: f64| -> Option<Time> {
-        if !n.is_finite() || n <= 0.0 {
-            return Some(Time::Skip);
-        }
-        let whole = n.floor();
-        (whole <= f64::from(u32::MAX)).then_some(Time::At(whole as u32))
-    };
-    match value {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => Some(Time::Skip),
-        Some(Value::Number(n)) => from(n.as_f64()?),
-        Some(Value::String(s)) => {
-            // Without a digit Number() gives NaN, 0 or Infinity: all left out.
-            if !s.bytes().any(|b| b.is_ascii_digit()) {
-                return Some(Time::Skip);
-            }
-            let (whole, fraction) = s
-                .split_once('.')
-                .map_or((s.as_str(), None), |(w, f)| (w, Some(f)));
-            let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
-            if !digits(whole) || !fraction.is_none_or(digits) {
-                return None;
-            }
-            from(s.parse().ok()?)
-        }
-        _ => None,
-    }
+/// What a Uint32Array holds of a time.
+fn in_u32(seconds: f64) -> u32 {
+    seconds.rem_euclid(4_294_967_296.0) as u32
 }
 
 /// A scanner over JSON text that finds where each value ends and leaves what is inside it to
@@ -413,10 +393,10 @@ fn programmes(value: &str, drop_before: u64) -> Option<Kept> {
             let Value::Object(fields) = serde_json::from_str::<Value>(&canonical).ok()? else {
                 return None;
             };
-            let start = seconds(fields.get("start_timestamp"))?;
-            let stop = seconds(fields.get("stop_timestamp"))?;
-            if let (Time::At(s), Time::At(e)) = (start, stop)
-                && u64::from(e) > drop_before
+            let start = seconds(fields.get("start_timestamp"));
+            let stop = seconds(fields.get("stop_timestamp"));
+            if let (Some(s), Some(e)) = (start, stop)
+                && e > drop_before as f64
             {
                 kept.push((s, e, canonical));
             }
@@ -428,7 +408,7 @@ fn programmes(value: &str, drop_before: u64) -> Option<Kept> {
             _ => return None,
         }
     }
-    kept.sort_by_key(|k| k.0);
+    kept.sort_by(|a, b| a.0.total_cmp(&b.0));
     Some(kept)
 }
 
@@ -461,19 +441,19 @@ impl Stored {
         for (id, value) in list {
             let kept = programmes(value, drop_before)?;
             let mut raw: Vec<u8> = Vec::new();
-            let mut run_max = 0u32;
+            let mut run_max = 0.0f64;
             for (k, (s, e, json)) in kept.iter().enumerate() {
                 if k > 0 {
                     raw.push(b',');
                 }
                 guide.at.push(u32::try_from(raw.len()).ok()?);
                 raw.extend_from_slice(json.as_bytes());
-                guide.start.push(*s);
-                guide.stop.push(*e);
+                guide.start.push(in_u32(*s));
+                guide.stop.push(in_u32(*e));
                 run_max = run_max.max(*e);
-                guide.max_stop.push(run_max);
+                guide.max_stop.push(in_u32(run_max));
             }
-            guide.end = guide.end.max(run_max);
+            guide.end = guide.end.max(in_u32(run_max));
             guide.raw_len.push(u32::try_from(raw.len()).ok()?);
             if !raw.is_empty() {
                 let mut packer =
@@ -1288,15 +1268,44 @@ mod tests {
         assert!(window.starts_with(r#"{"timestamp":"1970-01-01T00:00:01.000Z","windowStart":3600,"windowEnd":7200,"data":{"b":["#));
     }
 
+    /// One odd programme does not take the guide of every channel away.
+    #[test]
+    fn an_odd_programme_is_one_programme() {
+        let good = r#"{"name":"Good","start_timestamp":3700,"stop_timestamp":7000}"#;
+        for (odd, kept) in [
+            (
+                r#"{"x":1,"x":2,"start_timestamp":3600,"stop_timestamp":7000}"#,
+                2,
+            ),
+            (
+                r#"{"x":1e21,"start_timestamp":3600,"stop_timestamp":7000}"#,
+                2,
+            ),
+            (r#"{"start_timestamp":true,"stop_timestamp":7000}"#, 2),
+            (r#"{"start_timestamp":"3.6e3","stop_timestamp":7000}"#, 2),
+            // In milliseconds, past what 32 bits hold.
+            (
+                r#"{"start_timestamp":3600,"stop_timestamp":1797933600000}"#,
+                2,
+            ),
+            (r#"{"start_timestamp":"3600s","stop_timestamp":7000}"#, 1),
+            (
+                r#"{"start_timestamp":"2026-12-22 10:00","stop_timestamp":7000}"#,
+                1,
+            ),
+            (r#"{"start_timestamp":[3600],"stop_timestamp":7000}"#, 1),
+        ] {
+            let text = format!(r#"{{"a":[{good},{odd}]}}"#);
+            let made = Stored::make(&text, 3600, "k".into(), 1, 0);
+            assert_eq!(made.expect(odd).start.len(), kept, "{odd}");
+        }
+        assert_eq!(in_u32(4_294_967_297.0), 1);
+    }
+
     #[test]
     fn a_guide_that_cannot_be_read_exactly_is_left_out() {
         for text in [
-            r#"{"a":[{"x":1,"x":2,"start_timestamp":3700,"stop_timestamp":7000}]}"#,
-            r#"{"a":[{"x":1e21,"start_timestamp":3700,"stop_timestamp":7000}]}"#,
-            r#"{"a":[{"start_timestamp":true,"stop_timestamp":7000}]}"#,
-            r#"{"a":[{"start_timestamp":3700,"stop_timestamp":4294967296}]}"#,
-            r#"{"a":[{"start_timestamp":[3700],"stop_timestamp":7000}]}"#,
-            r#"{"a":[{"start_timestamp":"3700s","stop_timestamp":7000}]}"#,
+            r#"{"a":[{"x":"\ud800","start_timestamp":3700,"stop_timestamp":7000}]}"#,
             r#"{"a":[1,2"#,
         ] {
             assert!(
@@ -1561,7 +1570,7 @@ mod tests {
             }
         }
         assert!(
-            answered >= 100 && left >= 20,
+            answered >= 100 && left >= 12,
             "{answered} answered, {left} left"
         );
     }

@@ -3,16 +3,14 @@
 //!
 //! Written without a JSON library, so the key order is kept as given, then reordered as
 //! JavaScript orders an object's keys: whole-number keys ("0", "17") first, ascending, then the
-//! rest in the order written. Anything this cannot write exactly as JavaScript would is None
-//! (the request goes to Node): a number with an exponent, or a whole one past what JavaScript holds
-//! exactly, a key given twice, a lone surrogate, an escape JavaScript would write another way,
-//! or text that is not JSON.
+//! rest in the order written; a key given twice keeps its first place and takes the last value.
+//! None: text that is not JSON, a lone surrogate, or lists and objects deeper than `MAX_DEPTH`.
 
-/// The largest whole number a JavaScript number holds exactly.
-const MAX_SAFE: u64 = (1 << 53) - 1;
+use crate::js_number::js_number;
+
 /// Keys up to this are array indexes, which JavaScript orders first.
 const MAX_INDEX: u64 = u32::MAX as u64 - 1;
-/// Deeper than this is left to Node (no deep recursion here).
+/// Deeper than this is not read (no deep recursion here).
 const MAX_DEPTH: usize = 64;
 
 /// A text as a JSON string (JSON.stringify of it).
@@ -70,57 +68,75 @@ impl Reader<'_> {
         }
     }
 
-    /// `-?(0|[1-9][0-9]*)` within JavaScript's exact range, never -0; or a fraction, written as
-    /// JavaScript writes the number: the fewest digits that give it back, as Rust's Display does
-    /// too. Not an exponent, nor a fraction so small or large that JavaScript writes one.
+    /// Passes over digits: how many.
+    fn digits(&mut self) -> usize {
+        let start = self.at;
+        while self.bytes.get(self.at).is_some_and(u8::is_ascii_digit) {
+            self.at += 1;
+        }
+        self.at - start
+    }
+
+    /// A number as JavaScript writes it: the fewest digits that give it back, with an exponent
+    /// where it is very small or large; one past what it can hold is null.
     fn number(&mut self) -> Option<String> {
         let start = self.at;
         if self.bytes.get(self.at) == Some(&b'-') {
             self.at += 1;
         }
-        let digits = self.at;
-        while self.bytes.get(self.at).is_some_and(u8::is_ascii_digit) {
-            self.at += 1;
-        }
-        let text = std::str::from_utf8(&self.bytes[digits..self.at]).ok()?;
-        if text.is_empty() || (text.len() > 1 && text.starts_with('0')) {
+        let first = self.bytes.get(self.at) == Some(&b'0');
+        let whole = self.digits();
+        if whole == 0 || (whole > 1 && first) {
             return None;
         }
         if self.bytes.get(self.at) == Some(&b'.') {
             self.at += 1;
-            let fraction = self.at;
-            while self.bytes.get(self.at).is_some_and(u8::is_ascii_digit) {
-                self.at += 1;
-            }
-            let more = matches!(self.bytes.get(self.at), Some(b'e' | b'E'));
-            if self.at == fraction || more {
+            if self.digits() == 0 {
                 return None;
             }
-            let n: f64 = std::str::from_utf8(&self.bytes[start..self.at])
-                .ok()?
-                .parse()
-                .ok()?;
-            return (1e-6..1e21).contains(&n.abs()).then(|| n.to_string());
         }
         if let Some(b'e' | b'E') = self.bytes.get(self.at) {
-            return None;
+            self.at += 1;
+            if let Some(b'+' | b'-') = self.bytes.get(self.at) {
+                self.at += 1;
+            }
+            if self.digits() == 0 {
+                return None;
+            }
         }
-        let n: u64 = text.parse().ok()?;
-        if n > MAX_SAFE || (n == 0 && digits != start) {
-            return None;
+        let text = std::str::from_utf8(&self.bytes[start..self.at]).ok()?;
+        // Up to 15 digits and nothing else: written as it stands.
+        let bare = text.strip_prefix('-').unwrap_or(text);
+        if bare.len() == whole && whole <= 15 && text != "-0" {
+            return Some(text.into());
         }
-        Some(
-            std::str::from_utf8(&self.bytes[start..self.at])
-                .ok()?
-                .to_string(),
-        )
+        let n: f64 = text.parse().ok()?;
+        Some(js_number(n).unwrap_or_else(|| "null".into()))
     }
 
-    /// A string as JavaScript writes it, and its text. Escapes are kept only where JavaScript
-    /// writes the same one.
+    /// The four digits of a `\u` escape.
+    fn hex(&mut self) -> Option<u32> {
+        let digits = self.bytes.get(self.at..self.at + 4)?;
+        self.at += 4;
+        digits.iter().try_fold(0, |n, digit| {
+            Some(n * 16 + char::from(*digit).to_digit(16)?)
+        })
+    }
+
+    /// The character of a `\u` escape, or of the two of a surrogate pair. None: half a pair.
+    fn escaped(&mut self) -> Option<char> {
+        let code = self.hex()?;
+        if !(0xd800..0xdc00).contains(&code) {
+            return char::from_u32(code);
+        }
+        self.eat(b"\\u")?;
+        let low = self.hex()?.checked_sub(0xdc00).filter(|low| *low < 0x400)?;
+        char::from_u32(0x10000 + ((code - 0xd800) << 10) + low)
+    }
+
+    /// A string as JavaScript writes it, and its text.
     fn string(&mut self) -> Option<(String, String)> {
         self.at += 1;
-        let mut raw = String::from("\"");
         let mut text = String::new();
         loop {
             // One character: checking the whole rest each time would take the square of its length.
@@ -139,45 +155,22 @@ impl Reader<'_> {
                 '\\' => {
                     let e = *self.bytes.get(self.at)?;
                     self.at += 1;
-                    let (escape, ch) = match e {
-                        b'"' => ("\\\"", '"'),
-                        b'\\' => ("\\\\", '\\'),
-                        b'b' => ("\\b", '\u{8}'),
-                        b'f' => ("\\f", '\u{c}'),
-                        b'n' => ("\\n", '\n'),
-                        b'r' => ("\\r", '\r'),
-                        b't' => ("\\t", '\t'),
-                        b'u' => {
-                            let hex =
-                                std::str::from_utf8(self.bytes.get(self.at..self.at + 4)?).ok()?;
-                            self.at += 4;
-                            let code = u32::from_str_radix(hex, 16).ok()?;
-                            // JavaScript writes \u only for control characters without a short
-                            // form, in lower case; anything else would come back as itself.
-                            let short = matches!(code, 0x08 | 0x09 | 0x0a | 0x0c | 0x0d);
-                            if code >= 0x20 || short || hex != format!("{code:04x}") {
-                                return None;
-                            }
-                            raw.push_str("\\u");
-                            raw.push_str(hex);
-                            text.push(char::from_u32(code)?);
-                            continue;
-                        }
-                        // "\/" comes back as "/".
+                    text.push(match e {
+                        b'"' | b'\\' | b'/' => char::from(e),
+                        b'b' => '\u{8}',
+                        b'f' => '\u{c}',
+                        b'n' => '\n',
+                        b'r' => '\r',
+                        b't' => '\t',
+                        b'u' => self.escaped()?,
                         _ => return None,
-                    };
-                    raw.push_str(escape);
-                    text.push(ch);
+                    });
                 }
                 c if (c as u32) < 0x20 => return None,
-                c => {
-                    raw.push(c);
-                    text.push(c);
-                }
+                c => text.push(c),
             }
         }
-        raw.push('"');
-        Some((raw, text))
+        Some((json_str(&text), text))
     }
 
     fn array(&mut self, depth: usize) -> Option<String> {
@@ -218,10 +211,10 @@ impl Reader<'_> {
                 self.eat(b":")?;
                 self.space();
                 let value = self.value(depth + 1)?;
-                if members.iter().any(|(_, t, _)| *t == text) {
-                    return None;
+                match members.iter_mut().find(|(_, t, _)| *t == text) {
+                    Some(member) => member.2 = value,
+                    None => members.push((raw, text, value)),
                 }
-                members.push((raw, text, value));
                 self.space();
                 match *self.bytes.get(self.at)? {
                     b',' => self.at += 1,
@@ -447,23 +440,35 @@ mod tests {
             ("[0.30000000000000004]", Some("[0.30000000000000004]")),
             ("[123456789.123456789]", Some("[123456789.12345679]")),
             ("[9007199254740993.5]", Some("[9007199254740994]")),
-            ("[0.0000001]", None),
-            ("[-0.0]", None),
-            ("[1.5e3]", None),
+            (
+                "[0.0000001,-0.0,1.5e3,1e999,9007199254740993,-0,1E-7,1e21,-1e999]",
+                Some("[1e-7,0,1500,null,9007199254740992,0,1e-7,1e+21,null]"),
+            ),
+            (
+                "[12345678901234567890123]",
+                Some("[1.2345678901234568e+22]"),
+            ),
             ("[1.]", None),
-            (r#"{"a":1e3}"#, None),
-            (r#"{"a":-0}"#, None),
-            (r#"{"a":9007199254740992}"#, None),
+            ("[1e]", None),
+            ("[1e+]", None),
+            ("[.5]", None),
+            ("[01]", None),
+            ("[-]", None),
             (
                 r#"{"a":-9007199254740991}"#,
                 Some(r#"{"a":-9007199254740991}"#),
             ),
-            (r#""\/""#, None),
-            (r#""\u0041""#, None),
-            (r#""\u000A""#, None),
-            (r#""\u001F""#, None),
+            (r#""\/""#, Some(r#""/""#)),
+            (r#""\u0041""#, Some(r#""A""#)),
+            (r#""\u000A""#, Some(r#""\n""#)),
+            (r#""\u001F""#, Some(r#""\u001f""#)),
+            (r#""\u007f\uD83D\ude00""#, Some("\"\u{7f}\u{1f600}\"")),
             (r#""\ud800""#, None),
-            (r#"{"a":1,"a":2}"#, None),
+            (r#""\ud800\u0041""#, None),
+            (r#""\ude00""#, None),
+            (r#""\u+041""#, None),
+            (r#""\x""#, None),
+            (r#"{"a":1,"b":2,"\u0061":3}"#, Some(r#"{"a":3,"b":2}"#)),
             ("not json", None),
             ("{\"a\":1} x", None),
             ("[1,]", None),

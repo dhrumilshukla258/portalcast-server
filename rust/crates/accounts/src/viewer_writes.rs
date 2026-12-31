@@ -18,10 +18,10 @@ pub use crate::home_version::Written;
 use crate::js_json::{JsObject, falsy, restringify};
 use crate::left_to_node::{watched, why};
 use crate::secret::Secret;
-use crate::settings::js_trim;
 use crate::viewer::{ProgressRow, is_content_id, progress_row, recent_progress, sequelize_text};
 use bytes::Bytes;
 use hyper::{Method, StatusCode};
+use portalcast_base::catalog_build_json::number_of;
 use portalcast_base::league_choice::clean_league_choice;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -146,62 +146,22 @@ impl Asked {
 
 // ── JSON as JavaScript holds it ─────────────────────────────────────────────────
 
-/// `JSON.stringify(JSON.parse(text))`, for text any client may have written: strings and
-/// numbers are first put in the form `restringify` knows (Kotlin writes 1.0E7, some escape "/").
-/// None: not JSON, or a value JavaScript would write in a way this cannot be sure of.
+/// `JSON.stringify(JSON.parse(text))`, for text any client may have written. None: not JSON, or
+/// more of it than this looks through.
 fn as_javascript(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    if bytes.iter().filter(|b| **b == b':').count() > MAX_COLONS {
+    let colons = text.bytes().filter(|b| *b == b':').count();
+    if colons > MAX_COLONS {
         return None;
     }
-    let mut plain = String::with_capacity(text.len());
-    let mut at = 0;
-    while let Some(first) = bytes.get(at) {
-        let mut end = at + 1;
-        match first {
-            b'"' => {
-                while *bytes.get(end)? != b'"' {
-                    end += if bytes[end] == b'\\' { 2 } else { 1 };
-                }
-                end += 1;
-                let value: String = serde_json::from_str(text.get(at..end)?).ok()?;
-                plain.push_str(&serde_json::to_string(&value).ok()?);
-            }
-            b'-' | b'0'..=b'9' => {
-                while matches!(
-                    bytes.get(end),
-                    Some(b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E')
-                ) {
-                    end += 1;
-                }
-                let number = text.get(at..end)?;
-                // Its form is checked by serde_json, its value read by the standard library, which
-                // always gives the nearest number, as JavaScript does.
-                serde_json::from_str::<f64>(number).ok()?;
-                let n: f64 = number.parse().ok()?;
-                if n == 0.0 {
-                    plain.push('0');
-                } else if (1e-6..1e21).contains(&n.abs()) {
-                    plain.push_str(&n.to_string());
-                } else {
-                    return None;
-                }
-            }
-            b if b.is_ascii() => plain.push(char::from(*b)),
-            _ => return None,
-        }
-        at = end;
-    }
-    restringify(&plain)
+    restringify(text)
 }
 
 /// A JSON object in a body. hapi refuses `__proto__` anywhere in it.
 fn object_of(body: &[u8]) -> Option<JsObject> {
-    let text = as_javascript(std::str::from_utf8(body).ok()?)?;
-    if text.contains("__proto__") {
-        return None;
-    }
-    JsObject::from_js(&text)
+    let text = std::str::from_utf8(body).ok().and_then(as_javascript);
+    let text = text.filter(|text| !text.contains("__proto__"));
+    let object = text.and_then(|text| JsObject::from_js(&text));
+    object.or_else(|| why("shape"))
 }
 
 /// `!!value`, of a member as written; undefined is false.
@@ -209,7 +169,7 @@ fn truthy(value: Option<&str>) -> bool {
     value.is_some_and(|v| !falsy(v))
 }
 
-/// `Number(value || 0)`. None: a list, an object, or text that is not a plain number.
+/// `Number(value || 0)`. None: a list, an object, or text that is no number.
 fn seconds(value: Option<&str>) -> Option<f64> {
     let Some(value) = value.filter(|v| !falsy(v)) else {
         return Some(0.0);
@@ -221,16 +181,7 @@ fn seconds(value: Option<&str>) -> Option<f64> {
         return value.parse().ok();
     }
     let text: String = serde_json::from_str(value).ok()?;
-    let text = js_trim(&text);
-    if text.is_empty() {
-        return Some(0.0);
-    }
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    let plain = match text.split_once('.') {
-        Some((whole, part)) => digits(whole) && digits(part),
-        None => digits(text),
-    };
-    plain.then(|| text.parse().ok()).flatten()
+    number_of(&text).ok().filter(|n| n.is_finite())
 }
 
 // ── stream links ────────────────────────────────────────────────────────────────
@@ -1071,10 +1022,11 @@ mod tests {
         for (text, want) in [
             (r#"{"a":1.0E7,"b":-0.0}"#, Some(r#"{"a":10000000,"b":0}"#)),
             (r#"["\/A\u001F"]"#, Some(r#"["/A\u001f"]"#)),
+            // A position in the first moment of a film, as some apps write it.
+            (r#"{"progress":5.0E-7}"#, Some(r#"{"progress":5e-7}"#)),
+            (r#"{"a":1,"a":1e300}"#, Some(r#"{"a":1e+300}"#)),
             ("[1 2]", None),
             ("[01]", None),
-            ("[1e999]", None),
-            ("[1e-9]", None),
             (r#"["a"#, None),
             (r#"["a\"#, None),
             ("é", None),
@@ -1082,6 +1034,14 @@ mod tests {
             assert_eq!(as_javascript(text).as_deref(), want, "{text}");
         }
         assert_eq!(as_javascript(&":".repeat(MAX_COLONS + 1)), None);
+        for (value, want) in [
+            ("5e-7", Some(5e-7)),
+            (r#"" 1.5e1 ""#, Some(15.0)),
+            (r#""5e-7""#, Some(5e-7)),
+            (r#""inf""#, None),
+        ] {
+            assert_eq!(seconds(Some(value)), want, "{value}");
+        }
     }
 
     /// A Node that is slow to hear of a write delays its answer by a moment, no more, and the

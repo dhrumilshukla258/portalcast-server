@@ -5,11 +5,11 @@
 //! wide art as `backdrop_path`. rust/tests/cases/progress.json is recorded from Node.
 //!
 //! Left to Node (None): a stored value of an unexpected type or date form, a meta JavaScript
-//! and this parser could read differently (a lone surrogate, a number too large or small to
-//! write the same way), a meta that is neither an object nor a plain value where the code
+//! and this parser could read differently (a lone surrogate, a number too large to hold), a meta
+//! that is neither an object nor a plain value where the code
 //! would spread or compare it, and a request with a query.
 
-use crate::catalog_page::{ImageCtx, proxied_image_url};
+use crate::catalog_page::{ImageCtx, js_number, proxied_image_url};
 use crate::outcome::{Outcome, reply};
 use hyper::StatusCode;
 use rusqlite::Connection;
@@ -285,24 +285,12 @@ fn parse(text: &str) -> Result<J, Bad> {
     }
 }
 
-/// A number as JavaScript writes it (positional range only).
-fn js_num(f: f64) -> Option<String> {
-    if f == 0.0 {
-        return Some("0".into());
-    }
-    let a = f.abs();
-    if !f.is_finite() || !(1e-6..1e21).contains(&a) {
-        return None;
-    }
-    Some(format!("{f}"))
-}
-
 /// JSON.stringify of a value.
 fn write(j: &J, out: &mut String) -> Option<()> {
     match j {
         J::Null => out.push_str("null"),
         J::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        J::Num(n) => out.push_str(&js_num(*n)?),
+        J::Num(n) => out.push_str(&js_number(*n)?),
         J::Str(s) => out.push_str(&serde_json::to_string(s).ok()?),
         J::Arr(items) => {
             out.push('[');
@@ -409,7 +397,7 @@ fn loosely_one(j: Option<&J>) -> Option<bool> {
 fn text_of(j: &J) -> Option<String> {
     match j {
         J::Str(s) => Some(s.clone()),
-        J::Num(n) => js_num(*n),
+        J::Num(n) => js_number(*n),
         J::Bool(b) => Some(b.to_string()),
         _ => None,
     }
@@ -861,9 +849,10 @@ mod tests {
         assert!(matches!(parse("{bad"), Err(Bad::Invalid)));
         assert!(matches!(parse("1e999"), Err(Bad::Unsupported)));
         assert_eq!(iso(1_797_933_600_250), "2026-12-22T10:00:00.250Z");
-        assert_eq!(js_num(1e21), None);
-        assert_eq!(js_num(0.000001).as_deref(), Some("0.000001"));
-        assert_eq!(js_num(123456.789).as_deref(), Some("123456.789"));
+        // A position in the first moment of a film: once stored, it is in every answer.
+        let mut small = String::new();
+        write(&J::Num(5e-7), &mut small).unwrap();
+        assert_eq!(small, "5e-7");
     }
 
     #[test]
@@ -904,6 +893,6 @@ mod tests {
             answered += 1;
         }
         assert!(answered >= 10, "{answered} answered");
-        assert!(left >= 2, "{left} left to Node");
+        assert!(left >= 1, "{left} left to Node");
     }
 }

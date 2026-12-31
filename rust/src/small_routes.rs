@@ -147,12 +147,12 @@ fn ids_of(query: &str) -> Option<String> {
 
 /// The members of a JSON body. None: hapi or JavaScript may read it another way.
 fn object_of(body: &[u8]) -> Option<JsObject> {
-    let text = std::str::from_utf8(body).ok()?;
-    // hapi refuses it anywhere; `restringify` takes no escape that could spell it.
+    let text = restringify(std::str::from_utf8(body).ok()?)?;
+    // hapi refuses it anywhere, however it was spelt.
     if text.contains("__proto__") {
         return None;
     }
-    JsObject::from_js(&restringify(text)?)
+    JsObject::from_js(&text)
 }
 
 // ── telling Node ────────────────────────────────────────────────────────────────
