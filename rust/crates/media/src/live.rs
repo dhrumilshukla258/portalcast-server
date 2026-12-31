@@ -35,8 +35,8 @@ use crate::live_segments::{Rest, Segment, Segments, read_segment};
 use crate::settings::js_trim;
 use crate::stream_events::refusal;
 use crate::stream_playlist::{
-    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, TOO_LARGE, Taken, Trouble, ask, has_too_many_links,
-    links, read, rewrite_tag,
+    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, TOO_LARGE, Taken, Trouble, ask, has_too_long_names,
+    has_too_many_links, links, read, rewrite_tag,
 };
 use crate::stream_relay::{Answered, CODINGS, Ctx, Lost, PLAYER, Relays, Use, logged};
 use crate::stream_tokens::{Entry, Found, ItemType, Meta, Own, RequestLine, Token, network_of};
@@ -159,6 +159,7 @@ impl From<Bad> for Wrong {
         match bad {
             Bad::Address => Wrong::Failed("ERR_INVALID_URL Invalid URL".into()),
             Bad::Number => Wrong::Node("number"),
+            Bad::Large => Wrong::Failed(TOO_LARGE.into()),
         }
     }
 }
@@ -497,7 +498,7 @@ impl Live {
                 c.offer(crate::live_channel::variants_in(&got.text));
                 c.keep("", &got.text, &got.from)
             });
-            let text = play.master_with_links(&lines.ok_or_else(gone)??, &got.from);
+            let text = play.master_with_links(&lines.ok_or_else(gone)??, &got.from)?;
             slot.used();
             return Ok(text);
         };
@@ -875,7 +876,8 @@ impl Play<'_> {
     }
 
     /// The channel's own playlist: a master, or the segments themselves.
-    fn master_with_links(&self, lines: &[Line<'_>], from: &Url) -> String {
+    fn master_with_links(&self, lines: &[Line<'_>], from: &Url) -> Result<String, Bad> {
+        self.check_names("", lines)?;
         // Nothing is said about the channel in these links: only the first one is counted.
         let meta: Arc<Meta> = Arc::default();
         let mut link = links(
@@ -901,11 +903,21 @@ impl Play<'_> {
                 self.variant_link(line, &meta)
             }
         });
-        lines.collect::<Vec<_>>().join("\n")
+        Ok(lines.collect::<Vec<_>>().join("\n"))
+    }
+
+    /// Before the first link is made: each keeps the channel's address, and a segment's its playlist's name.
+    fn check_names(&self, list: &str, lines: &[Line<'_>]) -> Result<(), Bad> {
+        let name = self.cmd.len() + list.len();
+        if has_too_long_names(lines.iter().map(|(line, _)| *line), name) {
+            return Err(Bad::Large);
+        }
+        Ok(())
     }
 
     /// A playlist of segments, kept under `list`.
     fn media_with_links(&self, list: &str, lines: &[Line<'_>], from: &Url) -> Result<String, Bad> {
+        self.check_names(list, lines)?;
         let meta: Arc<Meta> = Arc::default();
         let mut link = links(
             self.ctx.tokens,

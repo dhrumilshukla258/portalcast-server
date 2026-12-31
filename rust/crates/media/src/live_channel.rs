@@ -32,6 +32,8 @@ pub enum Bad {
     Address,
     /// A number JavaScript would round: left to Node.
     Number,
+    /// More than any playlist holds.
+    Large,
 }
 
 fn path_of(name: &str) -> &str {

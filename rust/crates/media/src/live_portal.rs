@@ -46,7 +46,8 @@ use crate::live_channel::{
 use crate::live_segments::{Rest, Segment, Segments, read_segment};
 use crate::settings::js_trim;
 use crate::stream_playlist::{
-    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, Taken, has_too_many_links, links, read, rewrite_tag,
+    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, TOO_LARGE, Taken, has_too_long_names,
+    has_too_many_links, links, read, rewrite_tag,
 };
 use crate::stream_relay::{Answered, Ctx, Relays, Use, host_of, is_packed, logged};
 use crate::stream_tokens::{Entry, ItemType, Own, StreamTokens, Token, network_of};
@@ -1603,6 +1604,11 @@ impl<N: PortalCalls> Play<'_, N> {
     /// one it is; None: the link's own.
     fn with_links(&self, text: &Text, list: Option<&str>) -> Result<String, Wrong> {
         let (ctx, tokens) = (self.ctx, self.ctx.tokens);
+        let lines = text.lines()?;
+        let name = self.cmd.len() + list.unwrap_or(MAIN).len();
+        if has_too_long_names(lines.iter().map(|(line, _)| *line), name) {
+            return Err(Wrong::failed(TOO_LARGE));
+        }
         let meta = tokens.child(&self.token, &self.entry);
         let token_for = |resource: &str, track: Option<&str>| {
             let own = Own {
@@ -1620,7 +1626,7 @@ impl<N: PortalCalls> Play<'_, N> {
         };
         let mut link = links(tokens, &self.entry, meta.clone(), ctx.ip, true);
         let mut out = Vec::new();
-        for (line, seq) in text.lines()? {
+        for (line, seq) in lines {
             out.push(if let Some(seq) = seq {
                 let key = segment_key(self.cmd, seq, list.unwrap_or(MAIN));
                 format!("/player/{}.ts", token_for(&key, None))

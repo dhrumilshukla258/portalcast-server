@@ -1387,6 +1387,26 @@ mod tests {
         }
     }
 
+    /// The part has no place, but the whole has a length: the range is cut out of that answer, for some links work once.
+    #[tokio::test]
+    async fn a_range_is_cut_out_of_the_whole_without_a_third_request() {
+        const FILM: u64 = 9 * 1024 * 1024;
+        let (setup, tokens, _) = big_film(FILM).await;
+        let kind = serde_json::json!([["Content-Type", "video/mp4"]]);
+        let address = "cdn.invalid/placeless";
+        *setup.provider.pages.lock().unwrap() = serde_json::json!({ address: {
+            "headers": kind, "n": FILM, "head": { "status": 405 },
+            "when": { "bytes=1000-1099": { "status": 206, "n": 50, "headers": kind } },
+        } });
+        let (meta, own) = (Arc::new(Meta::default()), Own::default());
+        let link = format!("http://{address}");
+        let token = tokens.mint(&link, "v", None, &meta, own, now_ms());
+        let body = play_by("/api/proxy", &setup, &tokens, &token, "bytes=1000-1099").await;
+        let got = body.collect().await.unwrap().to_bytes();
+        assert_eq!((got.len(), got[0]), (100, 247));
+        assert_eq!(asked_of(&setup).len(), 3, "HEAD and two GETs");
+    }
+
     #[tokio::test]
     async fn a_playlist_without_end_gets_no_links() {
         let (setup, tokens, _) = big_film(0).await;
