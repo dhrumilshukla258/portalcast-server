@@ -1613,8 +1613,13 @@ fn series_candidates(media_id: &str, meta: Option<&str>) -> Vec<i64> {
 
 /// episodeWatch.ts episodeSummary: how many episodes, and the newest date the provider gave (0: none).
 fn episode_summary(info: &Value, zone: &Zone, now: u64) -> (i64, i64) {
-    let seasons = info["episodes"].as_object().into_iter().flatten();
-    let episodes = seasons.filter_map(|(_, list)| list.as_array()).flatten();
+    // Seasons numbered from 0 on come as a list, others by their number (Node's Object.values reads both).
+    let seasons: Vec<&Value> = match &info["episodes"] {
+        Value::Object(seasons) => seasons.values().collect(),
+        Value::Array(seasons) => seasons.iter().collect(),
+        _ => Vec::new(),
+    };
+    let episodes = seasons.into_iter().filter_map(Value::as_array).flatten();
     episodes.fold((0, 0), |(n, newest), e| {
         let at = provider_seconds(&e["info"]["releasedate"], zone, now);
         (n + 1, newest.max(at.unwrap_or(0)))
@@ -2707,6 +2712,18 @@ mod tests {
         let web = Stand::new(NOW, &[], Some(nothing));
         let count = open_titles(&run(&web, &db, &rules)).await;
         assert_eq!((count.stored, count.open), (2, 0));
+    }
+
+    #[test]
+    fn episodes_in_a_list_of_seasons_are_counted_as_those_by_number() {
+        let episodes = json!([{ "id": "1" }, { "id": "2" }]);
+        for info in [
+            json!({ "episodes": [episodes, episodes] }),
+            json!({ "episodes": { "0": episodes, "1": episodes } }),
+        ] {
+            assert_eq!(episode_summary(&info, &Zone::utc(), NOW), (4, 0), "{info}");
+        }
+        assert_eq!(episode_summary(&json!({}), &Zone::utc(), NOW), (0, 0));
     }
 
     #[tokio::test]
