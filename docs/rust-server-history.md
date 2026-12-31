@@ -1555,3 +1555,12 @@ key twice) is read as JavaScript reads it; none was found in 69,126 stored value
 answered yet. Both stay noted now and are said again. Tests: `a_first_message_node_missed_is_said_again`, `what_was_being_told_stays_noted_when_its_caller_leaves`.
 
 2026-12-31: the web app's files are named inside its folder only, as Node does: a name from the root of the disk gets the page. Recorded from Node (web-app.json), test `only_files_of_the_web_app_are_named`.
+
+2026-12-31: streams, downloads and provider answers (a review of the media, net, play and provider crates). An audio or subtitle track's segment is found when the channel has to be looked at first
+(after a restart it was "not found"). A library segment too long to keep holds its link's one place until ffmpeg ends, and breaks off when ffmpeg fails at the very end. A playlist download's entries are
+beside where the playlist came from after redirects, and an episode of a merged season is asked only of that season's parts (both in Node too). An ended stream link is not taken again from a
+repeated message. Smaller: the OpenSubtitles pool is noted as failing after an ended session, a Gestdown show without a name is passed over (both in Node too), the lowest 64-bit number is
+refused in the list tables, expired Xtream answers are let go, a guide title with an escaped slash is decoded. No recorded answer changed; the generators were not run. Tests:
+`a_tracks_segment_is_found_after_a_restart`, `a_segment_sent_as_it_comes_breaks_off_when_ffmpeg_fails`, `a_redirected_playlists_entries_are_beside_where_it_came_from`,
+`an_episode_is_not_asked_of_another_shows_part`, `a_link_that_ended_is_not_taken_again`, `the_shared_pool_is_noted_after_an_ended_session`, `a_show_without_a_name_is_passed_over`,
+`the_lowest_number_is_past_2_53_too`, `an_answer_past_its_time_is_let_go`, `a_title_with_an_escaped_slash_is_read`. Not compiled or run when this was written.
