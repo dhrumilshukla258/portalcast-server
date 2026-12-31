@@ -1584,3 +1584,14 @@ order of questions asked side by side.
 2026-12-31: a request that can be read in more than one way is answered 400 at the first step: a `%` in the path that starts no code, a target that is no path (`*`), a Host that is none. Node reads a request's address
 through `urlOf`, so logging one never throws. `Connection` no longer drops Host, Authorization or X-Forwarded-*. Tests: `a_request_nobody_can_read_goes_no_further`, `requests_nobody_can_read_are_told_apart`,
 test/request-url.test.ts.
+
+2026-12-31: requests that Rust still handed to Node, and that nobody would answer without it, are answered in Rust, with Node running too. Catalog pages: a provider's stream link is sealed, ids of up to
+2^53 - 1 and pictures with any letters in their address are read, a picture that is no text is none (in Node too: `proxiedImageUrl`). Movies and Series: a search inside a category, a category named in words
+or missing. My Library: names of languages with a region or script (`language_tags.in`, made by `language-names.ts`), a season TMDB was not asked for yet (`local_season.rs`). Opened titles: a show's season
+count (`tmdb_season.rs`; through Node's provider door, `tmdb_season_count`, where Node keeps the titles), a category named in words; an answer that holds no list is a failed one. Titles with a long s or a
+Kelvin sign have their key, versions and seasons as in Node; one of them had stopped the Discover index. Continue Watching: texts cut inside a letter, numbers of any size.
+Tests: `ids_are_normal_as_in_javascript`, `a_title_with_a_long_id_is_measured`, `ids_not_in_normal_form_are_found`, `a_providers_stream_link_goes_out_sealed`,
+`a_picture_with_any_letters_in_its_address_is_signed`, `tags_have_nodes_names`, `languages_have_nodes_names`, `a_title_that_is_no_text_is_read_as_its_text`, `a_category_is_searched`,
+`a_season_is_kept_as_node_keeps_it`, `seasons_are_counted`, `only_a_season_tmdb_was_not_asked_for_is_asked_for`, `what_a_page_asks_of_tmdb_is_answered_here`,
+`a_range_below_its_first_season_needs_tmdbs_count`, `an_answer_that_is_no_list_is_a_failed_one`, `a_title_with_such_a_letter_has_its_key_and_name`, `a_title_with_a_rare_letter_does_not_stop_the_index`,
+`json_keeps_javascripts_key_order`, test/provider-door.test.ts. To be recorded again: gen-catalog-page, gen-catalog-route, gen-local-titles, gen-title-open. Not compiled or run when this was written.

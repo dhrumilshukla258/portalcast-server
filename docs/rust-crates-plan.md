@@ -20,7 +20,7 @@ dependencies; this split was checked against them; what pointed the wrong way is
 | `base` | 10,956 | time, kind, search_fold, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, language_names, media_id, js_number, query, log, setting_list, title_clean | – |
 | `net` | 13,726 | http_out, list_store, list_source, provider_door, upstream, tmdb_http, api, hapi_bytes, outcome, small_facts, home_version, watching, security, route_gate, engine_polling, stream_tokens, stream_events, stream_playlist, stream_relay, viewer | base |
 | `accounts` | 9,765 | auth, account, accounts_write, mail, google, jellyfin, sign_in_page, viewer_writes, media_info, live_connection | net |
-| `titles` | 23,520 | match_rules, imdb_match, imdb_build, tmdb_meta, title_people, catalog_build, catalog_build_store, library_names, library_nfo, enrich_run, enrich_sources, enrich_fixups, title_store, match_fix, people_jobs | base, net (with `list_store`, `list_source`, `provider_door`) |
+| `titles` | 23,520 | match_rules, imdb_match, imdb_build, tmdb_meta, tmdb_season, title_people, catalog_build, catalog_build_store, library_names, library_nfo, enrich_run, enrich_sources, enrich_fixups, title_store, match_fix, people_jobs | base, net (with `list_store`, `list_source`, `provider_door`) |
 | `catalog` | 10,442 | catalog_all, catalog_category, catalog_changed, catalog_file, catalog_groups, catalog_page, catalog_route, catalog_search, answer_version, cards, local_art, local_titles, episode_info, season_merge, title_details, progress | base, net |
 | `discover` | 9,571 | discover_index, discover_route, person, people_search, similar, home, home_facts, home_themes, online_lists | catalog, base, net |
 | `tv` | 6,444 | guide, channel_list, sports, sports_fetch, sports_leagues, sports_match, sports_skip | catalog, base, net |
@@ -31,7 +31,7 @@ dependencies; this split was checked against them; what pointed the wrong way is
 | `media` | 19,286 | image_*, local_files, local_images, jellyfin_relay, media_probe, subtitle*, live, live_portal, live_channel, live_segments | net |
 | `play` | 3,783 | title_open, play_link, downloads | catalog, media, provider, net, base |
 | `upkeep` | 5,002 | catalog_keeper, catalog_triggers, cleanup, poster_prefill, storage_steps, jobs | catalog, titles, media, net, base |
-| `portalcast` (the program, `rust/src`) | 11,700 | front, control, launch, small_routes, admin_desk, start_up, alone, title_side: what joins two crates | all |
+| `portalcast` (the program, `rust/src`) | 11,700 | front, control, launch, small_routes, admin_desk, start_up, alone, title_side, local_season: what joins two crates | all |
 
 `accounts`, `titles`, `provider` and `media` do not know each other; `library` (over titles and media) and `lists` (over provider) sit beside them. What joins two of them stays in the program (`title_side`, `admin_desk`). `catalog` was the largest part; it is now three crates: `discover` and `tv` use `catalog`, not each other.
 

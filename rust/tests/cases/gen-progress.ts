@@ -2,7 +2,7 @@
 // route (src/routes/account/user.ts, with the viewer store, content/progressMirror.ts and
 // titleRows behind it), signed in with a real token, on a temp database (the catalogSnapshot
 // setting is off, so titleRows reads the database). The tables Rust reads are dumped once;
-// each case records the status and body, and `leftToNode` where Rust must not answer.
+// each case records the body.
 // Run: node scripts/in-temp.mjs rust/tests/cases/gen-progress.ts
 import fs from "fs";
 import os from "os";
