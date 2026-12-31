@@ -177,6 +177,8 @@ struct Stored {
     /// `${profile}:${row id}:${stored time in ms}` (epgServe.ts rowKey): names the stored guide.
     row_key: String,
     row_id: i64,
+    /// Programmes that ended at or before it were left out.
+    drop_before: u64,
     /// JSON.stringify of the stored time.
     timestamp_json: String,
     /// Channel ids in the order of Object.keys of the stored guide.
@@ -446,6 +448,7 @@ impl Stored {
         let mut guide = Stored {
             row_key,
             row_id,
+            drop_before,
             timestamp_json: format!("\"{}\"", iso(timestamp_ms)),
             ids: Vec::with_capacity(list.len()),
             chan_off: vec![0],
@@ -871,8 +874,10 @@ impl Guides {
             ended: Some((key.clone(), now_ms)),
             ..Slot::default()
         };
+        // A clock set back to before what was left out: made anew.
         if let Some(guide) = &slot.guide
             && guide.stored.row_key == key
+            && now_ms / 1000 >= guide.stored.drop_before
         {
             if !is_served(&guide.stored) {
                 *slot = over();
@@ -1359,6 +1364,19 @@ mod tests {
         // The clock was ahead.
         assert!(is_served(start + 14 * hour));
         assert!(!is_served(end));
+    }
+
+    #[test]
+    fn a_clock_set_back_brings_what_was_left_out() {
+        let (conn, now) = chosen(&[]);
+        let guides = Guides::default();
+        let shown = |at| match guides.current(&conn, at) {
+            Current::Ready(guide) => names(&guide, at).len(),
+            _ => panic!("a guide"),
+        };
+        // Made three hours on: what ran at `now` has ended and is not kept.
+        assert_eq!(shown(now + 3 * 3_600_000), 0);
+        assert_eq!(shown(now), 3);
     }
 
     /// A guide of three channels that show matches and films, all of them now, in a database with choices.
