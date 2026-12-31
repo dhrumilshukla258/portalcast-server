@@ -1686,3 +1686,7 @@ not wait for slow trending; a name cut inside a character does not take Sports a
 Not compiled or run when this was written.
 - Node downloads behind an outbound proxy: a redirect is judged by where it leads, not by the proxy's name, and the proxy's own
   headers stay (`test/redirected-playlist.test.ts`). Found by the review of the security batch.
+
+2026-12-31: a text cut inside an emoji (half a surrogate pair, `"\ud83d"` in JSON) no longer leaves the guide, a saved position or saved preferences to Node: it is written back and stored as the escape it is, as `JSON.stringify` does
+(`js_json::restringify`). Where such a text is only looked into, the half is U+FFFD (`js_json::value_of`), so Sports shows a replacement sign where Node sends the escape. Tests: `values_come_back_as_javascript_writes_them`,
+`half_a_surrogate_pair_is_looked_past`, `a_name_cut_inside_a_character_stays_in_the_guide`. Not compiled or run when this was written.
