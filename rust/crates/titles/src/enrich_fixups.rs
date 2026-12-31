@@ -772,7 +772,6 @@ async fn fill_credits<W: Web>(x: &Run<'_, W>) -> Result<usize, Trouble> {
         })?;
         found.collect()
     })?;
-    let is_matched = |row: &Row| row.tmdb_id.is_some_and(|id| id != 0);
     let mut plots: HashMap<String, String> = HashMap::new();
     // A matched title may have no description at TMDB either.
     if titles.iter().any(|t| !t.has_overview) {

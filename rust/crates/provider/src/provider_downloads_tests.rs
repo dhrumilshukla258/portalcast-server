@@ -165,8 +165,8 @@ async fn a_paused_file_goes_on_where_it_was() {
     asked["ifRange"] = "\"abc\"".into();
     let link = "http://portal.invalid/get.php?f=1";
     let (file, heard) = got(files, &[link], asked.clone()).await;
-    // Named as the whole file is, and as Node names it: by the link, not by where that leads.
-    assert_eq!(file, Some((206, "php".into(), "film".into())));
+    // Named as the whole file is, and as Node names it: by the link, whose ending is no video's here.
+    assert_eq!(file, Some((206, "mp4".into(), "film".into())));
     assert_eq!(heard.len(), 2);
     for head in &heard {
         let head = head.to_lowercase();
@@ -191,7 +191,7 @@ async fn a_redirect_leaves_the_session_behind() {
         ("/film.mp4", "200 OK", "the film"),
     ];
     let (file, heard) = got(files, &["http://portal.invalid/get.php?f=1"], film()).await;
-    assert_eq!(file, Some((200, "php".into(), "the film".into())));
+    assert_eq!(file, Some((200, "mp4".into(), "the film".into())));
     assert_eq!(heard.len(), 2);
     let own = &heard[0];
     assert!(own.starts_with("GET /get.php?f=1&mac=00:1A:79:00:00:01&token=a+session HTTP"));

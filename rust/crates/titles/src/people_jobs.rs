@@ -176,10 +176,10 @@ fn drop_rows(
     let mut removed = 0;
     for chunk in ids.chunks(CHUNK) {
         let t = immediate(c)?;
-        if let Some(titles) = guard {
-            if is_down(titles, count_titles(&t)?) {
-                break;
-            }
+        if let Some(titles) = guard
+            && is_down(titles, count_titles(&t)?)
+        {
+            break;
         }
         let marks = vec!["?"; chunk.len()].join(",");
         let sql = format!("DELETE FROM {from} WHERE rowid IN ({marks}) AND {cond}");
