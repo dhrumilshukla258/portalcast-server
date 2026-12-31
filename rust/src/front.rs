@@ -4249,7 +4249,8 @@ async fn answer_here(
         .as_ref()
         .and_then(|(asked, ..)| asked.person());
     if let (Some(titles), Some(id)) = (titles_here, person) {
-        titles.refresh_person(id).await;
+        // Without TMDB's answer the page shows what is stored.
+        let _ = titles.refresh_person(id).await;
     }
     let is_person_asked = titles_here.is_some() || crate::alone::is_on();
     let kept = discover_page
