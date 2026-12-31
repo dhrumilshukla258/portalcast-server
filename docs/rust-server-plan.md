@@ -106,7 +106,7 @@ true now; update it in place and add the step to the history.
 
 | Area | Files |
 |---|---|
-| Front door: holds `PORT`, starts Node behind it, streams everything else to it, WebSocket pass-through | front.rs |
+| Front door: holds `PORT`, starts Node behind it, streams everything else to it, WebSocket pass-through | front.rs; its longer answers to viewers: front/answers.rs |
 | Request gate: client address, bans, hygiene, rate limits, `security_events` | security.rs, control.rs, client_ip.rs, hygiene.rs |
 | Route gate: who may reach each API route (`x-portalcast-access`) | route_gate.rs |
 | Web app files | web_app.rs |
