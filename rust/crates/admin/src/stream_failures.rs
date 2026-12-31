@@ -75,6 +75,7 @@ const NOT_HIDDEN: &str =
 const OTHER_PROFILE: &str =
     "This item belongs to a profile that is not active — switch profiles to test it.";
 const NO_CMD: &str = "No channel cmd recorded for this item — play it once to capture it.";
+const NO_ID: &str = "No usable id recorded for this item — play it once to capture it.";
 
 // ---- what the caller says ------------------------------------------------------------------
 
@@ -1061,13 +1062,17 @@ fn question_for(row: &Stored) -> Result<Question, Refused> {
         Some(Value::Number(n)) => n.as_f64(),
         Some(_) => return Err(not_here("an odd link parameter")),
     };
-    let id = id
-        .filter(|n| n.fract() == 0.0 && n.abs() <= SAFE)
-        .ok_or_else(|| not_here("a link id that is no whole number"))? as i64;
+    let cmd = param_text(&params, "cmd")?;
+    let id = match id.filter(|n| n.fract() == 0.0 && n.abs() <= SAFE) {
+        Some(n) => n as i64,
+        // A portal is asked by the command alone.
+        None if cmd.as_deref().is_some_and(|c| !c.is_empty()) => 0,
+        None => return Ok(Question::Answer(Probe::lost(None, NO_ID))),
+    };
     let series = param_text(&params, "series")?.unwrap_or_default();
     let is_series = !series.is_empty() && series != "0" && series != "false";
     let mut args = serde_json::json!({ "series": series, "id": id, "download": 0 });
-    if let Some(cmd) = param_text(&params, "cmd")? {
+    if let Some(cmd) = cmd {
         args["cmd"] = cmd.into();
     }
     Ok(Question::Ask(
@@ -1894,6 +1899,20 @@ mod tests {
             lists.asked.lock().unwrap()[0].1,
             json!({ "series": "", "id": 10, "download": 0 })
         );
+        // An id that is no number: the command says it, and without one there is nothing to ask.
+        let db = with_row(r#"{"id":"12:3","cmd":"/media/12.mpg"}"#, "movie");
+        let lists = scripted(Script::Down);
+        tested(&db, &lists, false).await;
+        assert_eq!(
+            lists.asked.lock().unwrap()[0].1,
+            json!({ "series": "", "id": 0, "download": 0, "cmd": "/media/12.mpg" })
+        );
+        let db = with_row(r#"{"id":"12:3"}"#, "movie");
+        let lists = scripted(Script::Down);
+        let said = tested(&db, &lists, false).await;
+        assert_eq!(said.status, 200);
+        assert!(said.json.contains("No usable id"), "{}", said.json);
+        assert!(lists.asked.lock().unwrap().is_empty());
         // Parameters this does not read are Node's.
         let db = with_row(r#"{"id":[1]}"#, "movie");
         let said = tested(&db, &scripted(Script::Down), false).await;
