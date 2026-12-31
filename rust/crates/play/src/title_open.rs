@@ -37,7 +37,7 @@
 use crate::catalog_changed::{cached_text, js_string};
 use crate::catalog_groups::strip_id;
 use crate::catalog_page::{
-    ImageCtx, Kind, Owner, PageCtx, enriched, js_number, json_str, proxied_image_url, raw_str,
+    ImageCtx, Kind, Owner, PageCtx, enriched, json_str, proxied_image_url, raw_str,
 };
 use crate::catalog_route::{Catalog, decoded};
 use crate::episode_info::{
@@ -58,6 +58,7 @@ use crate::secret::Secret;
 use crate::time::{now_ms, parse_sequelize_date, sequelize_date};
 use crate::title_clean::{Edits, Rules};
 use hyper::StatusCode;
+use portalcast_base::catalog_build_json::{self, push_js_text, push_number};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -372,6 +373,22 @@ struct Listed {
     is_list: bool,
 }
 
+/// Why `listed` has nothing where Node's route fails too: `data` is no list, or holds a null.
+const NO_LIST: &str = "no_list";
+
+/// `Number(total_items)`. None: a number in another base, or an object with a `toString` of its own.
+fn total_of(raw: Option<&str>) -> Option<f64> {
+    let raw = match raw {
+        None => return Some(f64::NAN),
+        Some("null" | "false") => return Some(0.0),
+        Some("true") => return Some(1.0),
+        Some(raw) => raw,
+    };
+    let mut text = Vec::new();
+    push_js_text(raw.as_bytes(), &mut text).ok()?;
+    catalog_build_json::number_of(std::str::from_utf8(&text).ok()?).ok()
+}
+
 /// The list in a provider's answer, its items marked as episodes or seasons as the routes do.
 fn listed(asked: &Asked, text: &str, is_portal: bool) -> Option<Listed> {
     let js = if text.starts_with('{') {
@@ -386,8 +403,15 @@ fn listed(asked: &Asked, text: &str, is_portal: bool) -> Option<Listed> {
     let field = |key: &str| object.as_ref().and_then(|o| o.get(key));
     let (mut items, is_list) = match field("data") {
         None | Some("null") => (Vec::new(), false),
-        Some(list) if list.starts_with('[') => (objects(list)?, true),
-        Some(_) => return why("odd_answer"),
+        Some(list) if list.starts_with('[') => match objects(list) {
+            Some(items) => (items, true),
+            None => {
+                let entries: Vec<Value> = serde_json::from_str(list).ok()?;
+                let fails = entries.iter().any(Value::is_null);
+                return why(if fails { NO_LIST } else { "odd_answer" });
+            }
+        },
+        Some(_) => return why(NO_LIST),
     };
     let total = field("total_items");
     let total = match asked.kind {
@@ -398,11 +422,16 @@ fn listed(asked: &Asked, text: &str, is_portal: bool) -> Option<Listed> {
             None | Some("null") => "0".into(),
             Some(js) if falsy(js) => js.into(),
             _ => {
-                let n = number_of(total)?;
-                if n.is_nan() {
-                    "null".into()
+                let Some(n) = total_of(total) else {
+                    return why("odd_total");
+                };
+                // As JSON.stringify writes it.
+                if n.is_finite() {
+                    let mut text = Vec::new();
+                    push_number(n, &mut text);
+                    String::from_utf8(text).ok()?
                 } else {
-                    js_number(n)?
+                    "null".into()
                 }
             }
         },
@@ -1079,9 +1108,15 @@ where
         let Answer::Ok(given) = &*answer else {
             return Ok(None);
         };
-        // What holds no list of titles where one belongs is a failed answer, as in Node.
-        let (made, _) = watched(|| listed(asked, given, self.ctx.is_portal));
-        Ok(made.map(|made| (made, given.slot)))
+        match watched(|| listed(asked, given, self.ctx.is_portal)) {
+            (Some(made), _) => Ok(Some((made, given.slot))),
+            (None, NO_LIST) => {
+                let id = format!("{}_{}", asked.kind_text(), asked.movie);
+                crate::log::log(json!({ "event": "title_not_listed", "id": id, "why": NO_LIST }));
+                Ok(None)
+            }
+            (None, reason) => Err(reason),
+        }
     }
 
     /// The category of a title asked for with "*". On a connection of its own: it can read every
@@ -1417,7 +1452,7 @@ where
             }
             let count = body.data.len();
             all.extend(body.data);
-            let total = number_of(body.head.get("total_items")).ok_or("odd_value")?;
+            let total = total_of(body.head.get("total_items")).ok_or("odd_total")?;
             let total = if total.is_nan() { 0.0 } else { total };
             if all.len() as f64 >= total || count < PER_PAGE {
                 break;
@@ -2023,9 +2058,32 @@ mod tests {
         let (titles, door, step, folder) = first_step("no-list", 0);
         let secret = Secret::from_value("the secret of this test");
         let (route, query) = step["url"].as_str().unwrap().split_once('?').unwrap();
-        for answer in [
-            r#"{"js":{"total_items":1,"data":false}}"#,
-            r#"{"js":{"total_items":1,"data":[null]}}"#,
+        // The answer, and the `total_items` it gets; "" for a failed one, None: left to Node.
+        for (answer, want) in [
+            (r#"{"js":{"total_items":1,"data":false}}"#, Some("")),
+            (r#"{"js":{"total_items":1,"data":[null]}}"#, Some("")),
+            (r#"{"js":{"total_items":1,"data":[7]}}"#, None),
+            (r#"{"js":{"total_items":"0x10","data":[{"id":"1"}]}}"#, None),
+            (
+                r#"{"js":{"total_items":{},"data":[{"id":"1"}]}}"#,
+                Some("null"),
+            ),
+            (
+                r#"{"js":{"total_items":"Infinity","data":[{"id":"1"}]}}"#,
+                Some("null"),
+            ),
+            (
+                r#"{"js":{"total_items":"many","data":[{"id":"1"}]}}"#,
+                Some("null"),
+            ),
+            (
+                r#"{"js":{"total_items":"1e3","data":[{"id":"1"}]}}"#,
+                Some("1000"),
+            ),
+            (
+                r#"{"js":{"total_items":[5],"data":[{"id":"1"}]}}"#,
+                Some("5"),
+            ),
         ] {
             let answers = door
                 .answers
@@ -2043,10 +2101,25 @@ mod tests {
             let node = Told::default();
             let asked = Asked::read(route, Some(query)).unwrap();
             let got = titles.answer(asked, ctx(&step, &secret, true), odd, node.clone());
-            let got = got.await.unwrap();
-            assert_eq!(got.status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
+            let got = got.await;
             assert!(node.0.lock().unwrap().is_empty(), "nothing is gone");
-            assert_eq!(kept(&door.path, &secret), json!({}));
+            match want {
+                None => assert!(got.is_err(), "{answer}"),
+                Some("") => {
+                    let status = got.unwrap().status;
+                    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
+                }
+                Some(total) => {
+                    let got = got.unwrap();
+                    assert_eq!(got.status, StatusCode::OK, "{answer}");
+                    let total = format!(r#""total_items":{total},"#);
+                    assert!(got.json.contains(&total), "{answer}: {}", got.json);
+                    // A kept page would answer the next one.
+                    let conn = crate::db::for_tests(&door.path);
+                    conn.execute("DELETE FROM content_cache", []).unwrap();
+                }
+            }
+            assert_eq!(kept(&door.path, &secret), json!({}), "{answer}");
         }
         let _ = std::fs::remove_dir_all(folder);
     }

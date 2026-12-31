@@ -1686,3 +1686,6 @@ not wait for slow trending; a name cut inside a character does not take Sports a
 Not compiled or run when this was written.
 - Node downloads behind an outbound proxy: a redirect is judged by where it leads, not by the proxy's name, and the proxy's own
   headers stay (`test/redirected-playlist.test.ts`). Found by the review of the security batch.
+
+2026-12-31, found by the review of the opened titles: only a `data` that is no list, or holds a null, is a failed answer (logged as `title_not_listed`); an odd `total_items` is read as JavaScript's `Number` does and
+the title is shown. Test: `an_answer_that_is_no_list_is_a_failed_one`. Not compiled or run when this was written.
