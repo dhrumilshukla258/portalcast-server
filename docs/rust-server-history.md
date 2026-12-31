@@ -1694,3 +1694,14 @@ the title is shown. Test: `an_answer_that_is_no_list_is_a_failed_one`. Not compi
 `half_a_surrogate_pair_is_looked_past`, `a_name_cut_inside_a_character_stays_in_the_guide`. Not compiled or run when this was written.
 2026-12-31: front.rs had grown over 5,000 lines; the answers to viewers (streams, files, pictures, Sports, titles, links, channels, guide) moved to front/answers.rs, unchanged.
 2026-12-31, without Node: a damaged row in `content_meta`, the tags or the categories costs only that row in Discover's index, Home's facts, the charts by name and the vote charts (logged as `odd_rows_left_out`), not all of Discover. With Node it is still left to Node. The row reading both files had is shared in stored_rows.rs. Test: `without_node_only_the_odd_row_is_left_out`.
+
+2026-12-31, relays and connections to the provider. Not compiled or run when this was written.
+- A link-local address is nobody's provider or guide, in both programs, from the first lookup on. With streams from the home network off, a provider whose name has a public IPv4 address does not open the home network to
+  its playlists because the name has a home address too; a public IPv6 address says nothing, for machines at home have one. Tests: `link_local_addresses_are_told_apart`, `a_link_local_address_is_nobodys_provider`,
+  `a_provider_with_a_public_ipv4_address_is_not_at_home`, `test/upstream-guard.test.ts`.
+- A playlist with more than 100,000 addresses, or more than 64 MB of them written in full, gets no links: counted before the first is made, for films, Xtream, M3U and portals. A day in segments of one second has 86,400.
+  Tests: `a_long_playlist_is_not_too_long`, `a_playlist_without_end_gets_no_links`, `one_channel_does_not_move_the_others`, `a_list_longer_than_any_playlist_is_none`.
+- A film from a server that refuses HEAD: a part whose whole size the server does not know (`/*`) is passed on when it ends beyond the size of a playlist; after a look at the beginning the app's range is asked for again;
+  a few bytes from the start (`bytes=0-1`) are asked for by range when the answer has no length. Test: `a_film_of_unknown_size_is_sought_in`.
+- Requests to a provider's account try its addresses as the relays do, a new one each 250 ms, not after 5 s, and connecting ends with the caller's time limit, as with axios, not after 130 s. Test:
+  `an_address_that_does_not_answer_holds_nobody_up` (Linux).
