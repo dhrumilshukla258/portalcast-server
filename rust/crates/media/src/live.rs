@@ -862,7 +862,8 @@ impl Play<'_> {
         };
         let Some(most) = most else {
             if is_second {
-                // Not asked for a third time: this answer is passed on.
+                // The viewer whose request this is gets this answer, not a third request; others who wait ask for
+                // their own.
                 *locked(rest) = Some(Box::new(got));
                 return Err(Missing::Unshared);
             }
