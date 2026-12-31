@@ -1537,5 +1537,5 @@ name any more. Test: `test/version-label.test.ts`. Not compiled or run in Rust w
 
 2026-12-31: the web app's files are named inside its folder only, as Node does: a name from the root of the disk gets the page. Recorded from Node (web-app.json), test `only_files_of_the_web_app_are_named`.
 
-2026-12-31: a request's path is read once, at the first step, as Node's router reads it (codes for plain signs are the signs themselves): every check and every route sees the same path. Recorded from hapi
-(`gen-routed-path.ts`, 185 paths). Tests: `paths_are_read_as_hapi_routes_them`, `a_target_is_routed_by_its_plain_path`, `the_route_gate_decides_with_the_live_account`.
+2026-12-31: a request's path is read once, at the first step, as Node's router reads it (codes for plain signs are the signs themselves, then dot segments; also for a path that starts with `//`): every check and every route sees the same path. Recorded from hapi
+(`gen-routed-path.ts`, 204 paths). Tests: `paths_are_read_as_hapi_routes_them`, `a_target_is_routed_by_its_plain_path`, `the_route_gate_decides_with_the_live_account`.

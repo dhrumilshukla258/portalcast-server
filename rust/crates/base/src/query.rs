@@ -5,13 +5,23 @@ use std::borrow::Cow;
 /// Node's parser stops there.
 const MAX_PAIRS: usize = 1000;
 
-/// A path as hapi's router compares it (@hapi/call `normalize`; its dot segments are the URL parser's): signs that
-/// need no code are plain, the other codes are in capitals. Every check and route must see this one, never the path
-/// as sent: Node finds its route by it.
+/// A path as hapi finds its route by (@hapi/call `normalize`): signs that need no code are plain, the other codes are
+/// in capitals, and dot segments are resolved after that. Every check and route must see this one, never the path as
+/// sent. (Not the URL parser's: to that a `\` is a `/`, to hapi it is a sign like any other.)
 pub fn routed_path(path: &str) -> Cow<'_, str> {
-    if !path.contains('%') {
-        return Cow::Borrowed(path);
+    let plain = if path.contains('%') {
+        Cow::Owned(without_codes(path))
+    } else {
+        Cow::Borrowed(path)
+    };
+    if plain.contains("/.") || plain.starts_with('.') {
+        Cow::Owned(without_dots(&plain))
+    } else {
+        plain
     }
+}
+
+fn without_codes(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     let mut rest = path;
     while let Some(at) = rest.find('%') {
@@ -31,7 +41,31 @@ pub fn routed_path(path: &str) -> Cow<'_, str> {
         rest = &rest[at + 3..];
     }
     out.push_str(rest);
-    Cow::Owned(out)
+    out
+}
+
+fn without_dots(path: &str) -> String {
+    let mut kept = Vec::new();
+    let mut last = "";
+    for segment in path.split('/') {
+        match segment {
+            ".." => {
+                kept.pop();
+            }
+            "." => {}
+            _ => kept.push(segment),
+        }
+        last = segment;
+    }
+    if matches!(last, "." | "..") {
+        kept.push("");
+    }
+    let out = kept.join("/");
+    if path.starts_with('/') && !out.starts_with('/') {
+        format!("/{out}")
+    } else {
+        out
+    }
 }
 
 /// A query value as hapi's URLSearchParams reads it; None for control characters, and for bytes

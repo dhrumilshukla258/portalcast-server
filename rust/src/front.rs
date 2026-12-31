@@ -1837,19 +1837,23 @@ fn routed(uri: &hyper::Uri) -> Option<hyper::Uri> {
     hyper::Uri::from_parts(parts).ok()
 }
 
-/// The path and `?query` as hapi's `request.url` holds them: the WHATWG URL parser's form of
-/// the request target (dot segments resolved, non-ASCII percent-encoded). None for targets the
-/// gate leaves to Node (not a plain path).
+/// The path hapi finds its route by, and the target as the checks for hostile requests read it (the URL parser's form:
+/// dot segments resolved, non-ASCII percent-encoded). None for a target that is no path.
 fn parsed_target(target: &str) -> Option<(String, String)> {
-    if !target.starts_with('/') || target.starts_with("//") {
+    if !target.starts_with('/') {
         return None;
+    }
+    let sent = target.split_once('?').map_or(target, |(path, _)| path);
+    let path = crate::query::routed_path(sent).into_owned();
+    if target.starts_with("//") {
+        // To the URL parser this names a host.
+        return Some((path, target.to_string()));
     }
     let base = url::Url::parse("http://localhost/").ok()?;
     let url = base.join(target).ok()?;
-    let path = crate::query::routed_path(url.path()).into_owned();
     let raw = match url.query() {
-        Some(q) if !q.is_empty() => format!("{path}?{q}"),
-        _ => path.clone(),
+        Some(q) if !q.is_empty() => format!("{}?{q}", url.path()),
+        _ => url.path().to_string(),
     };
     Some((path, raw))
 }
@@ -4959,24 +4963,28 @@ mod tests {
         assert_eq!(said("/%61pi/x?a=%61"), Some("/api/x?a=%61".into()));
         assert_eq!(said("/a%20b/%41"), Some("/a%20b/A".into()));
         assert_eq!(said("/a%20b"), None);
+        assert_eq!(said("/a/../%61pi"), Some("/api".into()));
     }
 
     #[test]
     fn targets_read_as_hapi_reads_them() {
+        let said = |target: &str| parsed_target(target).map(|(path, _)| path);
+        let raw = |target: &str| parsed_target(target).map(|(_, raw)| raw);
         assert_eq!(
             parsed_target("/api/v2/movies?page=2"),
             Some(("/api/v2/movies".into(), "/api/v2/movies?page=2".into()))
         );
         assert_eq!(parsed_target("/a/../b?"), Some(("/b".into(), "/b".into())));
+        assert_eq!(raw("/caf\u{e9}"), Some("/caf%C3%A9".into()));
+        assert_eq!(said("/%61pi/%2e%2E/b%2fc"), Some("/b%2Fc".into()));
+        // No other host, and no way round the checks.
+        assert_eq!(said("//evil.example/x"), Some("//evil.example/x".into()));
+        assert_eq!(said("//../api/auth/login"), Some("/api/auth/login".into()));
+        // A `\` leads nowhere.
         assert_eq!(
-            parsed_target("/caf\u{e9}"),
-            Some(("/caf%C3%A9".into(), "/caf%C3%A9".into()))
+            said("/api/admin/users/5\\..\\..\\x"),
+            Some("/api/admin/users/5\\..\\..\\x".into())
         );
-        assert_eq!(
-            parsed_target("/%61pi/%2e%2E/b%2fc"),
-            Some(("/b%2Fc".into(), "/b%2Fc".into()))
-        );
-        assert_eq!(parsed_target("//evil.example/x"), None);
         assert_eq!(parsed_target("http://x/y"), None);
     }
 
