@@ -983,10 +983,10 @@ pub fn authorize(
     if !truthy(input) {
         return Some(reply(StatusCode::BAD_REQUEST, error("Missing user code")));
     }
-    // Text only, and plain ASCII (toUpperCase changes some other letters' length).
-    let input = input.as_str().filter(|s| s.is_ascii())?;
+    // Of every letter, as Node does it: typed with a long dash or a space of another kind it is the same code.
     let sanitized: String = input
-        .to_ascii_uppercase()
+        .as_str()?
+        .to_uppercase()
         .chars()
         .filter(|c| c.is_ascii_uppercase() || ('2'..='9').contains(c))
         .collect();
@@ -1664,6 +1664,44 @@ mod tests {
         for _ in 0..200 {
             assert_eq!(shape(&user_code()), "<user code>");
         }
+    }
+
+    #[test]
+    fn a_pairing_code_is_read_however_it_was_typed() {
+        let secret = Secret::from_value("a-secret-of-this-test-only-0123456789");
+        let ctx = Context {
+            secret: &secret,
+            now_ms: crate::time::now_ms(),
+            ip: "127.0.0.1",
+        };
+        let approve = |typed: &str, code: &str| {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(include_str!("../../../schema/schema.sql"))
+                .unwrap();
+            let until = sequelize_date(ctx.now_ms + 60_000);
+            conn.execute_batch("INSERT INTO users (id, email, role, isActive, createdAt, updatedAt) VALUES (1, 'a@example.org', 'user', 1, '', '')")
+                .unwrap();
+            conn.execute(
+                "INSERT INTO device_codes (deviceCode, userCode, status, expiresAt, createdAt, updatedAt) VALUES ('d', ?1, 'pending', ?2, '', '')",
+                params![code, until],
+            )
+            .unwrap();
+            let token = serde_json::json!({ "exp": ctx.now_ms / 1000 + ACCESS_S });
+            let body = serde_json::json!({ "userCode": typed });
+            authorize(&conn, &ctx, 1, &token, &body)
+                .expect(typed)
+                .status
+        };
+        for typed in [
+            "abc\u{2013}def",
+            "abc\u{a0}def\u{2009}",
+            "\u{feff}ABC\u{2011}DEF",
+        ] {
+            assert_eq!(approve(typed, "ABCDEF"), StatusCode::OK, "{typed:?}");
+        }
+        // As JavaScript's toUpperCase: two letters for one, and a letter of another script.
+        assert_eq!(approve("ab\u{df}def", "ABSSDEF"), StatusCode::OK);
+        assert_eq!(approve("abcde\u{444}", "ABCDEF"), StatusCode::BAD_REQUEST);
     }
 
     /// Every case in rust/tests/cases/auth-pairing.json (gen-auth-pairing.ts).

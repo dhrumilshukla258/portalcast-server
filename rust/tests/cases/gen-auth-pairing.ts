@@ -50,6 +50,8 @@ const scenarios: Scenario[] = [
   { name: "code with a body", path: CODE, publicBaseUrl: "https://play.example.org", users: [], codes: [{ ...code("pending", 200) }], body: { anything: 1 } },
   { name: "approve", path: AUTH, signedInAs: 1, users: [anna], codes: [code("pending", 200), { ...code("pending", 200), deviceCode: "dev-2", userCode: "GHJKLM" }], body: { userCode: "abc-def" } },
   { name: "approve with spaces and odd characters", path: AUTH, signedInAs: 1, users: [anna], codes: [code("pending", 200)], body: { userCode: " a b c - d e f !" } },
+  { name: "approve with a long dash and a space that is not one", path: AUTH, signedInAs: 1, users: [anna], codes: [code("pending", 200)], body: { userCode: "\u00a0abc\u2013def" } },
+  { name: "approve with letters of another kind", path: AUTH, signedInAs: 1, users: [anna], codes: [{ ...code("pending", 200), userCode: "ABSSDE" }], body: { userCode: "ab\u00dfde" } },
   { name: "approve an expired code", path: AUTH, signedInAs: 1, users: [anna], codes: [code("pending", -5)], body: { userCode: "ABCDEF" } },
   { name: "approve a code without expiry", path: AUTH, signedInAs: 1, users: [anna], codes: [code("pending", null)], body: { userCode: "ABCDEF" } },
   { name: "approve a code already approved", path: AUTH, signedInAs: 1, users: [anna], codes: [code("authorized", 200, 2)], body: { userCode: "ABCDEF" } },
