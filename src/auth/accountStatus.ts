@@ -5,7 +5,8 @@ import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 const accountCache = new Map<number, { at: number; isActive: boolean; role: string; signInsEndedAt: Date | string | null }>();
 export async function accountStatus(userId: number): Promise<{ isActive: boolean; role: string; signInsEndedAt: Date | string | null } | null> {
   const hit = accountCache.get(userId);
-  if (hit && Date.now() - hit.at < 60_000) return hit;
+  // From a time still to come (the clock was set back since): read again.
+  if (hit && Date.now() >= hit.at && Date.now() - hit.at < 60_000) return hit;
   const u = await User.findByPk(userId, { attributes: ["id", "isActive", "role", "signInsEndedAt"], raw: true }) as any;
   if (!u) { accountCache.delete(userId); return null; }
   const v = { at: Date.now(), isActive: !!u.isActive, role: String(u.role), signInsEndedAt: u.signInsEndedAt ?? null };

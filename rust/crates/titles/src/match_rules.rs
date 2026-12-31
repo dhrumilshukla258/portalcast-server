@@ -151,7 +151,7 @@ pub(crate) fn js_f64_string(f: f64) -> Option<String> {
 pub(crate) fn js_num_string(n: &Number) -> Option<String> {
     const SAFE: i64 = 1 << 53;
     if let Some(i) = n.as_i64() {
-        return if i.abs() <= SAFE {
+        return if (-SAFE..=SAFE).contains(&i) {
             Some(i.to_string())
         } else {
             odd()

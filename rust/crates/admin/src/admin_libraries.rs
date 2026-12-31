@@ -89,14 +89,19 @@ impl Scans {
 
     /// The same for a scan of one library, or all; one that cannot begin now follows (scanner.ts scanLibraries).
     pub fn ask(self: &Arc<Self>, only: Option<i64>) -> Option<Scan> {
-        let begun = self.begin();
-        if begun.is_none() {
-            let mut reading = locked(&self.0);
-            if !reading.waiting.contains(&only) {
-                reading.waiting.push(only);
-            }
+        // One lock for both: a turn that ended in between would leave this one waiting for nobody.
+        let mut reading = locked(&self.0);
+        if !reading.is_on {
+            reading.is_on = true;
+            return Some(Scan {
+                scans: self.clone(),
+                is_over: false,
+            });
         }
-        begun
+        if !reading.waiting.contains(&only) {
+            reading.waiting.push(only);
+        }
+        None
     }
 }
 

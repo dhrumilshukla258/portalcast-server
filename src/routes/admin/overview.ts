@@ -52,7 +52,8 @@ let counts: { at: number; value: Counts } | null = null;
 let countsInflight: Promise<Counts> | null = null;
 
 async function loadCounts(): Promise<Counts> {
-  if (counts && Date.now() - counts.at < COUNTS_TTL_MS) return counts.value;
+  // Counts from a time still to come (the clock was set back since) are read again.
+  if (counts && Date.now() >= counts.at && Date.now() - counts.at < COUNTS_TTL_MS) return counts.value;
   if (countsInflight) return countsInflight;
   countsInflight = (async () => {
     const dayAgo = new Date(Date.now() - 24 * 3600 * 1000);

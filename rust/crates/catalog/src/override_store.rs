@@ -91,7 +91,7 @@ pub fn units(text: &str) -> usize {
 pub fn json_of(v: &Sql) -> Option<Value> {
     match v {
         Sql::Null => Some(Value::Null),
-        Sql::Integer(n) if n.abs() <= SAFE => Some((*n).into()),
+        Sql::Integer(n) if (-SAFE..=SAFE).contains(n) => Some((*n).into()),
         Sql::Text(t) => Some(Value::String(t.clone())),
         _ => None,
     }
@@ -101,7 +101,7 @@ pub fn json_of(v: &Sql) -> Option<Value> {
 pub fn place_of(v: &Sql) -> Option<Option<i64>> {
     match v {
         Sql::Null => Some(None),
-        Sql::Integer(n) if n.abs() <= SAFE => Some(Some(*n)),
+        Sql::Integer(n) if (-SAFE..=SAFE).contains(n) => Some(Some(*n)),
         _ => None,
     }
 }
@@ -642,5 +642,12 @@ mod tests {
         assert_eq!(place, 5);
         assert_eq!(created, sequelize_date(1_000));
         assert_eq!(updated, sequelize_date(2_000));
+    }
+
+    #[test]
+    fn the_smallest_number_is_too_large() {
+        assert_eq!(json_of(&Sql::Integer(i64::MIN)), None);
+        assert_eq!(place_of(&Sql::Integer(i64::MIN)), None);
+        assert_eq!(place_of(&Sql::Integer(-SAFE)), Some(Some(-SAFE)));
     }
 }

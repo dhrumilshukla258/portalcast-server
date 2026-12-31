@@ -198,7 +198,7 @@ fn flag_in(v: Option<&Value>) -> Result<bool, Refused> {
 /// A whole number JavaScript can hold exactly.
 fn whole(v: &Value) -> Option<i64> {
     if let Some(n) = v.as_i64() {
-        return (n.abs() <= SAFE).then_some(n);
+        return (-SAFE..=SAFE).contains(&n).then_some(n);
     }
     let f = v.as_f64()?;
     (f.fract() == 0.0 && f.abs() <= SAFE as f64).then_some(f as i64)
@@ -1104,7 +1104,14 @@ pub fn change_category(
         } => {
             check_name(display_name.as_deref())?;
             check_name(virtual_title.as_deref())?;
-            let key = genre_key(kind.name(), id, profile);
+            let mut key = genre_key(kind.name(), id, profile);
+            // An own category from before categories were per profile has only the old row: that one is changed.
+            if !has_genre(&tx, &key)? {
+                let old = genre_key(kind.name(), id, None);
+                if genre_row_of(&tx, &old)?.is_some_and(|row| truthy(&row.is_virtual)) {
+                    key = old;
+                }
+            }
             match genre_row_of(&tx, &key)? {
                 Some(row) if truthy(&row.is_virtual) => {
                     if let Some(title) = virtual_title {
@@ -1829,5 +1836,30 @@ mod tests {
             Value::Null,
         );
         assert!(matches!(empty, Asked::Items(GenreKind::Channel, None)));
+    }
+
+    #[test]
+    fn an_old_own_category_is_renamed_and_not_shadowed() {
+        let old = json!({
+            "genre_overrides": [{
+                "genre_key": "movie_vcat_1000", "display_name": null, "hidden": 0, "sort_order": 3,
+                "virtual": 1, "virtual_title": "Favorites", "holds": null, "createdAt": "", "updatedAt": "",
+            }],
+            "content_overrides": [],
+        });
+        let db = database(&json!({ "profile": 1 }), &old, 5);
+        let change = CategoryChange::Edit {
+            display_name: None,
+            hidden: false,
+            virtual_title: Some("Best".into()),
+        };
+        let mut c = db.lock().unwrap();
+        change_category(&mut c, GenreKind::Movie, "vcat_1000", &change, &who(1), 5).unwrap();
+        drop(c);
+        let after = rows(&db, "genre_overrides");
+        assert_eq!(after.as_array().unwrap().len(), 1, "{after}");
+        assert_eq!(after[0]["genre_key"], "movie_vcat_1000");
+        assert_eq!(after[0]["virtual_title"], "Best");
+        assert_eq!(after[0]["sort_order"], 3);
     }
 }

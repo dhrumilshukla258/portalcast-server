@@ -142,7 +142,12 @@ export const genreRoutes: ServerRoute[] = [
       }
       const { display_name, hidden, virtual_title } = body;
       const key = genreKey(type as GenreType, id, pid);
-      const existing = await GenreOverride.findByPk(key);
+      let existing = await GenreOverride.findByPk(key);
+      // An own category from before categories were per profile has only the old row: that one is changed.
+      if (!existing) {
+        const old = await GenreOverride.findByPk(genreKey(type as GenreType, id));
+        if (old?.virtual) existing = old;
+      }
       if (existing?.virtual) {
         await existing.update({ virtual_title: virtual_title ?? existing.virtual_title });
       } else if (existing) {

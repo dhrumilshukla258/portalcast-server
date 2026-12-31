@@ -37,7 +37,7 @@ const GENRE_COLUMNS: [&str; 9] = [
 fn json(v: &Sql) -> Option<Value> {
     match v {
         Sql::Null => Some(Value::Null),
-        Sql::Integer(n) if n.abs() <= MAX_SAFE => Some((*n).into()),
+        Sql::Integer(n) if (-MAX_SAFE..=MAX_SAFE).contains(n) => Some((*n).into()),
         Sql::Text(t) => Some(t.clone().into()),
         _ => None,
     }

@@ -9,7 +9,7 @@
 
 use crate::log::{self, Level};
 use crate::portal_figures::{Contact, Figures};
-use crate::time::{iso, now_ms};
+use crate::time::{is_within, iso, now_ms};
 use serde_json::json;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -112,6 +112,8 @@ impl Health {
         s.online = !is_missing;
         s.since = now;
         s.fails = 0;
+        // A probe of the provider before says nothing of this one.
+        s.last_probe = 0;
         !is_missing
     }
 }
@@ -126,7 +128,7 @@ pub async fn look(h: &Health, last: Contact, now: u64, knock: &impl Knock) -> Op
         // Real traffic answered recently, with no failure since: online, no request needed.
         if s.online
             && last.answered > 0
-            && now.saturating_sub(last.answered) < QUIET_PROBE_MS
+            && is_within(now, last.answered, QUIET_PROBE_MS)
             && last.answered >= last.failed
         {
             s.checked = last.answered;
@@ -134,10 +136,7 @@ pub async fn look(h: &Health, last: Contact, now: u64, knock: &impl Knock) -> Op
             return None;
         }
         // Probed recently and nothing has failed since: wait for the quiet period to pass.
-        if s.online
-            && now.saturating_sub(s.last_probe) < QUIET_PROBE_MS
-            && last.failed <= s.last_probe
-        {
+        if s.online && is_within(now, s.last_probe, QUIET_PROBE_MS) && last.failed <= s.last_probe {
             return None;
         }
         s.last_probe = now;
@@ -286,6 +285,37 @@ mod tests {
         assert_eq!(portal.probes.load(Ordering::Relaxed), 0);
         assert!(h.set_missing(false, T0 + 20));
         assert!(h.shown().online);
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_is_back_is_probed_at_once() {
+        let h = Health::new(T0);
+        let portal = Portal {
+            up: AtomicBool::new(true),
+            probes: AtomicU32::new(0),
+        };
+        look(&h, Contact::default(), T0 + 1000, &portal).await;
+        h.set_missing(true, T0 + 2000);
+        assert!(h.set_missing(false, T0 + 3000));
+        look(&h, Contact::default(), T0 + 3000, &portal).await;
+        assert_eq!(portal.probes.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn a_clock_set_back_does_not_put_off_the_probe() {
+        let h = Health::new(T0);
+        let portal = Portal {
+            up: AtomicBool::new(false),
+            probes: AtomicU32::new(0),
+        };
+        // Answered and probed while the clock was an hour ahead.
+        look(&h, Contact::default(), T0 + 3_600_000, &portal).await;
+        let contact = Contact {
+            answered: T0 + 3_600_000,
+            failed: T0,
+        };
+        look(&h, contact, T0 + 60_000, &portal).await;
+        assert_eq!(portal.probes.load(Ordering::Relaxed), 2);
     }
 
     #[tokio::test]

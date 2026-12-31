@@ -234,7 +234,7 @@ impl Accounts {
         let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache
             .get(&id)
-            .filter(|(at, _)| now_ms.saturating_sub(*at) < ACCOUNT_TTL_MS)
+            .filter(|(at, _)| crate::time::is_within(now_ms, *at, ACCOUNT_TTL_MS))
             .map(|(_, account)| account.clone())
     }
 

@@ -1555,3 +1555,11 @@ key twice) is read as JavaScript reads it; none was found in 69,126 stored value
 answered yet. Both stay noted now and are said again. Tests: `a_first_message_node_missed_is_said_again`, `what_was_being_told_stays_noted_when_its_caller_leaves`.
 
 2026-12-31: the web app's files are named inside its folder only, as Node does: a name from the root of the disk gets the page. Recorded from Node (web-app.json), test `only_files_of_the_web_app_are_named`.
+
+2026-12-31: faults found by reading the code. A clock that was set back left things "recent" till it caught up: the overview's counts, the portal probe, the hourly traffic lines, the
+request limits, the account cache, Live TV links and the online lists (`time::is_within`; Node's overview, probe, limits and account cache too). An own category from before categories
+were per provider could not be renamed (Node too). A library scan asked for as another one ended waited for nobody. A provider that is back is probed at once. An older write of the
+online lists no longer replaces a newer one. A Jellyfin library an admin switches off after it came back stays off. A refused guide refresh waits even when the old guide's date cannot
+be read. Tests: `a_time_to_come_is_not_recent`, `a_clock_set_back_does_not_put_off_the_probe`, `a_clock_set_back_loses_no_hour`, `an_old_own_category_is_renamed_and_not_shadowed`,
+`a_provider_that_is_back_is_probed_at_once`, `a_write_that_runs_late_does_not_put_the_older_lists_back`, `what_an_admin_switches_off_after_it_came_back_stays_off`,
+`a_refused_refresh_waits_even_when_the_old_guides_date_is_unreadable`, `the_smallest_number_is_too_large`.

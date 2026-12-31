@@ -17,7 +17,7 @@ use crate::admin::{Admin, Refused, Said, must_be_admin};
 use crate::log::{self, Level};
 use crate::portal_figures::Figures;
 use crate::portal_health::Health;
-use crate::time::{iso, sequelize_date};
+use crate::time::{is_within, iso, sequelize_date};
 use crate::watching::Watching;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -97,7 +97,7 @@ impl CountsCache {
     fn get(&self, c: &Connection, now: u64) -> rusqlite::Result<Counts> {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((at, counts)) = *held
-            && now.saturating_sub(at) < COUNTS_TTL_MS
+            && is_within(now, at, COUNTS_TTL_MS)
         {
             return Ok(counts);
         }

@@ -342,7 +342,7 @@ const init = async () => {
       const key = `${p}:${bucketAddress(ip)}`;
       const now = Date.now();
       const entry = adminLoginRlMap.get(key);
-      if (!entry || now - entry.windowStart > ADMIN_LOGIN_RL_WINDOW()) {
+      if (!entry || now < entry.windowStart || now - entry.windowStart > ADMIN_LOGIN_RL_WINDOW()) {
         adminLoginRlMap.set(key, { count: 1, windowStart: now });
       } else {
         entry.count++;
@@ -367,7 +367,7 @@ const init = async () => {
       const key = `${isLiveStream ? "live" : isVodStream ? "vod" : "img"}:${ip}`;
       const now = Date.now();
       const entry = rlMap.get(key);
-      if (!entry || now - entry.windowStart > RL_WINDOW()) {
+      if (!entry || now < entry.windowStart || now - entry.windowStart > RL_WINDOW()) {
         rlMap.set(key, { count: 1, windowStart: now });
       } else {
         entry.count++;

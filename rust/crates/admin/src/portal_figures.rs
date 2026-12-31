@@ -116,7 +116,6 @@ struct State {
     /// In the order first seen.
     kinds: Vec<(String, u64)>,
     last_hour: Option<Hour>,
-    rolled_at: u64,
     /// By kind, in the order first seen.
     links: Vec<(&'static str, VecDeque<Sample>)>,
     contact: Contact,
@@ -170,7 +169,6 @@ impl Figures {
             recent: VecDeque::new(),
             kinds: Vec::new(),
             last_hour: None,
-            rolled_at: now,
             links: Vec::new(),
             contact: Contact::default(),
         }))
@@ -429,13 +427,10 @@ impl Figures {
     }
 
     /// The hourly step of outboundTraffic.ts and linkTimings.ts: keeps the hour's counts as "last
-    /// hour", starts a new one, and gives the two log events. Nothing when the hour is not over.
+    /// hour", starts a new one, and gives the two log events. `keep` calls it once an hour, by a clock
+    /// that is never set, so it does not ask the wall clock whether the hour is over.
     pub fn roll(&self, now: u64) -> Vec<Value> {
         let mut s = self.state();
-        if now.saturating_sub(s.rolled_at) < HOUR_MS {
-            return Vec::new();
-        }
-        s.rolled_at = now;
         let mut kinds = std::mem::take(&mut s.kinds);
         kinds.sort_by_key(|kind| std::cmp::Reverse(kind.1));
         let total: u64 = kinds.iter().map(|k| k.1).sum();
@@ -568,6 +563,13 @@ mod tests {
             }
         }
         assert!(looks >= 12, "{looks} looks replayed");
+    }
+
+    #[test]
+    fn a_clock_set_back_loses_no_hour() {
+        let f = Figures::new(T0);
+        f.outbound("epg", 1);
+        assert_eq!(f.roll(T0 - 86_400_000).len(), 1);
     }
 
     #[test]

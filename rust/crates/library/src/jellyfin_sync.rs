@@ -1223,6 +1223,8 @@ fn store_libraries(c: &mut Connection, remote: &[Remote<'_>], now: u64) -> rusql
         if let Some(row) = known.iter().find(|row| row.remote == there.id) {
             if !row.is_on && row.was_gone {
                 columns.push(switch(true));
+                // No longer switched off for being gone: an admin's switch-off must hold.
+                columns.push(("lastScanSummary", Sql::Null));
             }
             update_row(&tx, "libraries", row.id.into(), &columns, now)?;
         } else {
@@ -1961,6 +1963,26 @@ mod tests {
         }))
         .await;
         assert_eq!(on(), 1);
+    }
+
+    #[test]
+    fn what_an_admin_switches_off_after_it_came_back_stays_off() {
+        let home = Home::new();
+        home.execute(&format!(
+            "INSERT INTO libraries (name, kind, folders, source, enabled, lastScanSummary, createdAt, updatedAt) VALUES ('Films', 'movies', '[\"a\"]', '{ROOT}', 0, '{GONE}', '', '')"
+        ));
+        let back = [Remote {
+            id: "a",
+            name: Some("Films"),
+            kind: "movies",
+        }];
+        let store = || store_libraries(&mut home.db.lock().unwrap(), &back, 5).unwrap();
+        let on = || home.count("SELECT COUNT(*) FROM libraries WHERE enabled = 1");
+        store();
+        assert_eq!(on(), 1);
+        home.execute("UPDATE libraries SET enabled = 0");
+        store();
+        assert_eq!(on(), 0);
     }
 
     /// Everything with other ids, as after the library was made anew.
