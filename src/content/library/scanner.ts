@@ -305,12 +305,13 @@ export async function applyFolderArt(item: LocalItem): Promise<void> {
   }
   if (!art) return;
   const contentId = localContentId(item.id, item.kind);
-  const meta = await ContentMeta.findByPk(contentId, { attributes: ["id", "poster", "backdrop", "backdropHd", "artLocked"] });
+  const meta = await ContentMeta.findByPk(contentId, { attributes: ["id", "poster", "backdrop", "backdropHd", "logo", "artLocked"] });
   if (!meta) return;
   const lock = lockOf(meta); // custom art chosen in the admin page wins over folder art
   const want: Record<string, string> = {};
   if (art.poster && !lock.poster) want.poster = artMarker(item.id, "poster", artVersion(art, "poster"));
   if (art.backdrop && !lock.backdrop) want.backdrop = want.backdropHd = artMarker(item.id, "backdrop", artVersion(art, "backdrop"));
+  if (art.logo && !lock.logo) want.logo = artMarker(item.id, "logo", artVersion(art, "logo"));
   const changed = Object.entries(want).some(([k, v]) => (meta as any)[k] !== v);
   if (changed) await ContentMeta.update(want, { where: { id: contentId } });
 }
@@ -319,7 +320,7 @@ export async function applyFolderArt(item: LocalItem): Promise<void> {
  * A title's NFO (Jellyfin's or Kodi's) as a metadata source: it fills whatever TMDB did not
  * give (description, cast, crew, genres, countries, age rating, tagline, runtime, studios,
  * collection, IMDb id), and a locked NFO ("lockdata", your edits in Jellyfin) wins over TMDB.
- * Folder art stays the logo when there is one. Run after every match and art pass.
+ * Run after every match and art pass.
  */
 export async function applyNfoMeta(item: LocalItem): Promise<void> {
   const nfo = item.nfo as NfoData | null;
@@ -347,7 +348,6 @@ export async function applyNfoMeta(item: LocalItem): Promise<void> {
   if (fill("premiered", nfo.premiered)) patch.premiered = nfo.premiered;
   if (fill("writers", nfo.writers.join(", "))) patch.writers = nfo.writers.slice(0, 6).join(", ");
   if ((locked || !meta.rating) && nfo.rating) patch.rating = nfo.rating;
-  if (item.art?.logo && !lockOf(meta).logo) patch.logo = artMarker(item.id, "logo", artVersion(item.art, "logo"));
   if (Object.keys(patch).length) await ContentMeta.update(patch, { where: { id: contentId } });
 
   // Cast and crew: from the NFO when TMDB gave none, or when the NFO is locked.

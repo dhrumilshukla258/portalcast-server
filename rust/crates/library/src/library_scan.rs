@@ -1333,8 +1333,7 @@ fn dress(c: &mut Connection, item: &Item, now: u64) -> rusqlite::Result<()> {
             columns.push(("backdrop", of("backdrop")));
             columns.push(("backdropHd", of("backdrop")));
         }
-        // As Node: only with an NFO.
-        if art.logo.is_some() && !lock.logo && item.nfo.is_some() {
+        if art.logo.is_some() && !lock.logo {
             columns.push(("logo", of("logo")));
         }
     }
