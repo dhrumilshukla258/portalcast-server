@@ -1343,6 +1343,69 @@ mod tests {
         );
     }
 
+    /// What a server that takes no HEAD may say of a part, and how the bytes asked for still come.
+    #[tokio::test]
+    async fn a_film_of_unknown_size_is_sought_in() {
+        const FILM: u64 = 9 * 1024 * 1024;
+        let (setup, tokens, _) = big_film(FILM).await;
+        let part = |n: u64, range: Option<&str>| {
+            let mut headers = vec![["Content-Type", "video/mp4"]];
+            headers.extend(range.map(|range| ["Content-Range", range]));
+            serde_json::json!({ "status": 206, "n": n, "headers": headers })
+        };
+        let far = format!("bytes 9000000-{}/*", FILM - 1);
+        let film = serde_json::json!({
+            "headers": [["Content-Type", "video/mp4"]], "n": FILM, "frame": "chunked",
+            "head": { "status": 405, "headers": [["Content-Type", "text/html"]] },
+            "when": {
+                "bytes=9000000-": part(700, Some(&far)),
+                "bytes=1000-1099": part(100, None),
+                "bytes=0-1": part(2, Some("bytes 0-1/*")),
+            },
+        });
+        for (at, (range, size, gets)) in [
+            // Large by where the part ends: passed on from the one request.
+            ("bytes=9000000-", 700, 1),
+            // Nothing says how large it is: looked at from its beginning, then asked for again.
+            ("bytes=1000-1099", 100, 3),
+            // A few bytes to look at, which are not cut out of an answer without a length.
+            ("bytes=0-1", 2, 2),
+            ("bytes=0-", FILM, 1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let address = format!("cdn.invalid/untold/{at}");
+            *setup.provider.pages.lock().unwrap() = serde_json::json!({ address.clone(): film });
+            let (meta, own) = (Arc::new(Meta::default()), Own::default());
+            let link = format!("http://{address}");
+            let token = tokens.mint(&link, "v", None, &meta, own, now_ms());
+            let body = play_by("/api/proxy", &setup, &tokens, &token, range).await;
+            let got = body.collect().await.unwrap().to_bytes();
+            assert_eq!(got.len() as u64, size, "{range}");
+            assert_eq!(asked_of(&setup).len(), 1 + gets, "{range}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_playlist_without_end_gets_no_links() {
+        let (setup, tokens, _) = big_film(0).await;
+        let (meta, own) = (Arc::new(Meta::default()), Own::default());
+        for (count, is_answered) in [(1000, true), (100_001, false)] {
+            let text = format!("#EXTM3U\n{}", "a\n".repeat(count));
+            *setup.provider.pages.lock().unwrap() =
+                serde_json::json!({ "cdn.invalid/list.m3u8": { "text": text } });
+            let list = "http://cdn.invalid/list.m3u8";
+            let token = tokens.mint(list, "v", None, &meta, own.clone(), now_ms());
+            let body = play_by("/api/proxy", &setup, &tokens, &token, "").await;
+            let got = body.collect().await.unwrap().to_bytes();
+            assert_eq!(got.starts_with(b"#EXTM3U\n/api/"), is_answered, "{count}");
+            if !is_answered {
+                assert_eq!(&got[..], br#"{"error":"Failed to proxy playlist"}"#);
+            }
+        }
+    }
+
     /// What is large or a part, and yet no film.
     #[tokio::test]
     async fn a_playlist_is_never_relayed_as_a_film() {

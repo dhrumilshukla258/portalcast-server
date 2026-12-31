@@ -46,7 +46,7 @@ use crate::live_channel::{
 use crate::live_segments::{Rest, Segment, Segments, read_segment};
 use crate::settings::js_trim;
 use crate::stream_playlist::{
-    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, Taken, links, read, rewrite_tag,
+    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, Taken, has_too_many_links, links, read, rewrite_tag,
 };
 use crate::stream_relay::{Answered, Ctx, Relays, Use, host_of, is_packed, logged};
 use crate::stream_tokens::{Entry, ItemType, Own, StreamTokens, Token, network_of};
@@ -1269,6 +1269,8 @@ impl<N: PortalCalls> Play<'_, N> {
             } else {
                 None
             };
+            // One that names more than any playlist does is none.
+            let text = text.filter(|text| !has_too_many_links(text, &from));
             let playlist = text.map(|text| Text { text, from });
             Ok::<Got, Miss>(Got { status, playlist })
         };

@@ -1348,6 +1348,19 @@ fn a_playlist_is_known_by_its_first_bytes() {
     assert_eq!(read.as_deref(), Some("#EXTM3U\n"));
 }
 
+#[tokio::test]
+async fn a_list_longer_than_any_playlist_is_none() {
+    let viewer = a_viewer(Duration::ZERO).await;
+    let text = format!(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:1\n{}",
+        "#EXTINF:1,\na\n".repeat(100_001)
+    );
+    viewer.pages(json!({ "cdn.invalid/a/m.m3u8?t=1": { "text": text } }));
+    let node = node(links_to(1), 0);
+    let link = viewer.link(CMD);
+    assert_eq!(text_of(viewer.ask(&node, &link).await).await.0, 500);
+}
+
 /// A link that leads to the stream itself, which never ends.
 #[tokio::test]
 async fn a_stream_is_let_go_at_once() {

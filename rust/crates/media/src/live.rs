@@ -35,7 +35,8 @@ use crate::live_segments::{Rest, Segment, Segments, read_segment};
 use crate::settings::js_trim;
 use crate::stream_events::refusal;
 use crate::stream_playlist::{
-    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, Taken, Trouble, ask, links, read, rewrite_tag,
+    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, TOO_LARGE, Taken, Trouble, ask, has_too_many_links,
+    links, read, rewrite_tag,
 };
 use crate::stream_relay::{Answered, CODINGS, Ctx, Lost, PLAYER, Relays, Use, logged};
 use crate::stream_tokens::{Entry, Found, ItemType, Meta, Own, RequestLine, Token, network_of};
@@ -766,13 +767,17 @@ impl Play<'_> {
             // A stream without an end, not a playlist: Node would hold all of it.
             Read::Large => {
                 relays.count_live(false, Some(status.as_u16()));
-                return Err(Wrong::Failed("larger than any playlist".into()));
+                return Err(Wrong::Failed(TOO_LARGE.into()));
             }
             Read::Node(why) => return Err(Wrong::Node(why)),
         };
-        relays.count_live(true, Some(status.as_u16()));
         let text = String::from_utf8_lossy(&bytes);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
+        let is_read = !status.is_success() || !has_too_many_links(&text, &from);
+        relays.count_live(is_read, Some(status.as_u16()));
+        if !is_read {
+            return Err(Wrong::Failed(TOO_LARGE.into()));
+        }
         let text = as_axios_reads(text).ok_or(Wrong::Node("json"))?;
         Ok(Text { status, text, from })
     }
@@ -1350,6 +1355,7 @@ mod tests {
             "tv.invalid/ok.m3u8": { "text": "#EXTM3U\na.ts\n" },
             "tv.invalid/dead.m3u8": { "text": "7" },
             "tv.invalid/endless.m3u8": { "n": MAX_PLAYLIST + 1 },
+            "tv.invalid/crowded.m3u8": { "text": format!("#EXTM3U\n{}", "a\n".repeat(100_001)) },
         });
         let live = Live::default();
         let channel = |name: &str| format!("http://tv.invalid/{name}.m3u8");
@@ -1363,6 +1369,8 @@ mod tests {
         assert_eq!(then, [Ok(200), Err("odd_channel"), Ok(500)]);
         let last = asked_at_once(&live, &setup, &[&endless]).await;
         assert_eq!(last, [Ok(500)], "nor is it left later");
+        let crowded = asked_at_once(&live, &setup, &[&channel("crowded")]).await;
+        assert_eq!(crowded, [Ok(500)], "more segments than any playlist has");
     }
 
     /// A provider that fails for a moment: the app gets the error, and the segments it has stay known, of a

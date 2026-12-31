@@ -12,6 +12,7 @@
 //! - Provider answers are asked for again as Node does (streaming/httpClient.ts): after 1, 2, 4 s when there
 //!   was none, after 10-30 s for a 429, never after a timeout or a refused address. Nothing is held
 //!   meanwhile, and the wait ends when the app leaves.
+//! - A playlist with more addresses than any real one has gets no links (`has_too_many_links`).
 //! - At most MAX_PLAYLIST of an answer is read. What is longer is a stream without an end, not a
 //!   playlist, and fails here: Node would hold all of it.
 //! - A film whose server refuses HEAD is known by its size, or by its type when it does not tell that, and then
@@ -33,10 +34,16 @@ use std::borrow::Cow;
 use std::io::Read as _;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
-use url::Url;
+use url::{Position, Url};
 
 /// A long film's playlist is a few hundred KB.
 pub const MAX_PLAYLIST: usize = 8 * 1024 * 1024;
+/// Each address becomes a link that is kept for hours. A day in segments of one second has 86,400.
+const MAX_LINKS: usize = 100_000;
+/// What a playlist's addresses may hold together, written in full.
+const MAX_ADDRESSES: usize = 64 * 1024 * 1024;
+/// Why such a playlist fails, for the log.
+pub const TOO_LARGE: &str = "larger than any playlist";
 /// Enough to know a playlist by, with a byte order mark.
 const FIRST_BYTES: usize = 16;
 /// For the playlist's headers, and for a body that sends nothing.
@@ -96,6 +103,22 @@ pub fn rewrite_tag<'a>(
             _ => whole.to_string(),
         }
     })
+}
+
+/// Whether a playlist names more than any real one does. Asked before the first link is made; `from`: where it was read,
+/// whose folder each short address begins with.
+pub fn has_too_many_links(text: &str, from: &Url) -> bool {
+    let links: usize = text
+        .split(['\n', '\r'])
+        .map(|line| {
+            if line.starts_with('#') {
+                line.matches("URI=\"").count()
+            } else {
+                usize::from(!js_trim(line).is_empty())
+            }
+        })
+        .sum();
+    links > MAX_LINKS || links * from[..Position::AfterPath].len() > MAX_ADDRESSES
 }
 
 /// The playlist with a link for each address: the lines between the tags, and those in the
@@ -278,9 +301,16 @@ fn is_film(got: &Got) -> bool {
     let text = |name: HeaderName| got.headers.get(name).and_then(|v| v.to_str().ok());
     let size = match got.status {
         StatusCode::OK => text(header::CONTENT_LENGTH),
-        StatusCode::PARTIAL_CONTENT => {
-            text(header::CONTENT_RANGE).and_then(|v| Some(v.rsplit_once('/')?.1))
-        }
+        StatusCode::PARTIAL_CONTENT => text(header::CONTENT_RANGE).and_then(|v| {
+            let (part, all) = v.rsplit_once('/')?;
+            // A size it does not know: at least up to the end of this part.
+            let is_told = all.trim() != "*";
+            Some(if is_told {
+                all
+            } else {
+                part.rsplit_once('-')?.1
+            })
+        }),
         _ => None,
     };
     let size = size.and_then(|size| size.trim().parse::<u64>().ok());
@@ -324,6 +354,12 @@ fn is_playlist(bytes: &[u8]) -> bool {
 fn is_from_start(headers: &HeaderMap) -> bool {
     let range = headers.get(header::RANGE).map(HeaderValue::as_bytes);
     range.is_none_or(|range| range.is_empty() || range.starts_with(b"bytes=0-"))
+}
+
+/// Whether an app wants all there is from there on, not a few bytes to look at (`bytes=0-1`).
+fn is_to_the_end(headers: &HeaderMap) -> bool {
+    let range = headers.get(header::RANGE).map(HeaderValue::as_bytes);
+    range.is_none_or(|range| range.is_empty() || range.trim_ascii_end().ends_with(b"-"))
 }
 
 /// The answer to /api/proxy for this address.
@@ -375,7 +411,7 @@ pub async fn answer(relays: &Relays, play: &Play<'_>) -> Result<Response<Body>, 
     // From its start a film is cut here, and nobody seeks in a playlist.
     let from_start = is_from_start(ctx.request.headers);
     let range = ctx.request.headers.get(header::RANGE);
-    let is_seek = is_refused && !from_start;
+    let mut is_seek = is_refused && !from_start;
     let mut found = {
         let mut headers = headers.clone();
         if let Some(range) = range.filter(|_| is_seek) {
@@ -399,8 +435,9 @@ pub async fn answer(relays: &Relays, play: &Play<'_>) -> Result<Response<Body>, 
         && matches!(got.status.as_u16(), 206 | 416)
         && !is_film(got)
     {
-        // Its connection closes first.
+        // Its connection closes first. What comes now begins at the beginning.
         drop(found);
+        is_seek = false;
         found = ask(
             relays,
             ctx,
@@ -434,6 +471,8 @@ pub async fn answer(relays: &Relays, play: &Play<'_>) -> Result<Response<Body>, 
     }
     let has_length = got.headers.contains_key(header::CONTENT_LENGTH);
     let is_open = status == StatusCode::OK && !has_length && may_be_film(&got.headers);
+    // Without a length nothing is cut here: a few bytes are the provider's to give.
+    let is_asked = is_asked && (is_seek || !is_open || is_to_the_end(ctx.request.headers));
     let read = if is_large || is_open {
         // Without a length or a type that says so, what is no playlist is a film only when it is large.
         let is_told = is_large || says_film(&got.headers);
@@ -459,9 +498,8 @@ pub async fn answer(relays: &Relays, play: &Play<'_>) -> Result<Response<Body>, 
         // An error is answered by its status alone.
         Read::Node(_) | Read::Large if status.as_u16() >= 400 => Vec::new(),
         Read::Large => {
-            const LARGE: &str = "larger than any playlist";
             play.say(lines);
-            return Ok(play.failed(Some(status.as_u16()), LARGE, LARGE));
+            return Ok(play.failed(Some(status.as_u16()), TOO_LARGE, TOO_LARGE));
         }
         Read::Node(why) => {
             relays.leave(play, why);
@@ -489,6 +527,10 @@ pub async fn answer(relays: &Relays, play: &Play<'_>) -> Result<Response<Body>, 
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let mut headers = HeaderMap::new();
     let body = if text.starts_with("#EXTM3U") {
+        if has_too_many_links(text, &from) {
+            play.say(lines);
+            return Ok(play.failed(Some(status.as_u16()), TOO_LARGE, TOO_LARGE));
+        }
         let kind = HeaderValue::from_static("application/vnd.apple.mpegurl");
         headers.insert(header::CONTENT_TYPE, kind);
         rewrite(text, &from, linker(play)).ok_or("line")?
@@ -551,5 +593,33 @@ pub fn links(
             "/api/proxy/stream"
         };
         format!("{route}?t={}", token.hex())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_playlist_is_not_too_long() {
+        let from = Url::parse("http://cdn.invalid/films/7/index.m3u8?token=1").unwrap();
+        let of = |count: usize, entry: &str| format!("#EXTM3U\n{}", entry.repeat(count));
+        // A day in segments of one second, and in some of two with a key each.
+        let day = of(86_400, "#EXTINF:1.000,\r\nsegment-12345.ts\r\n");
+        assert!(!has_too_many_links(&day, &from));
+        let keys = "#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:2,\ns.ts\n";
+        assert!(!has_too_many_links(&of(43_200, keys), &from));
+        // Lines without an address do not count.
+        assert!(!has_too_many_links(&of(300_000, "#\n\n \n"), &from));
+
+        assert!(has_too_many_links(&of(MAX_LINKS + 1, "a\n"), &from));
+        assert!(has_too_many_links(&of(MAX_LINKS + 1, "a\r"), &from));
+        let tag = "#EXT-X-MAP:URI=\"a\",URI=\"b\"\n";
+        assert!(has_too_many_links(&of(MAX_LINKS / 2 + 1, tag), &from));
+        // Each short line stands for its whole folder.
+        let deep = format!("http://cdn.invalid/{}/index.m3u8", "d".repeat(8000));
+        let deep = Url::parse(&deep).unwrap();
+        assert!(!has_too_many_links(&of(5000, "a\n"), &deep));
+        assert!(has_too_many_links(&of(10_000, "a\n"), &deep));
     }
 }
