@@ -21,6 +21,7 @@ const LISTS: Record<string, unknown[]> = {
   vod_streams_10: Array.from({ length: 20 }, (_, i) => movie(i + 1, `Film ${i + 1} (20${String(i).padStart(2, "0")}) - Hindi`)),
   vod_streams_11: Array.from({ length: 12 }, (_, i) => movie(i + 31, `Other ${i + 31} 4K`, { year: "2020", category_id: "11" })),
   vod_streams_12: [movie(60, "Hidden one")],
+  "vod_streams_Krími & Drama": [movie(61, "First case"), movie(62, "Second case")],
   series_list_20: Array.from({ length: 16 }, (_, i) => show(i + 101, `Show ${i + 101}`)),
 };
 const TABLES = ["config_profiles", "genres", "genre_overrides", "content_overrides", "content_cache", "catalog_changes", "xtream_cache", "content_meta", "media_info", "local_items", "media_files"];
@@ -53,7 +54,22 @@ const PLAIN: Ask[] = [
   { url: "/api/v2/movies?category=10&page=2&v=VERSION" },
   { url: "/api/v2/movies?category=11&sort=added" },
   { url: "/api/v2/series?category=20&page=2" },
-  { url: "/api/v2/movies?category=10&search=film", node: true },
+  { url: "/api/v2/movies?category=10&search=film" },
+  { url: "/api/v2/movies?category=10&search=film&page=2&v=VERSION" },
+  { url: "/api/v2/movies?category=10&search=flim%2012" },
+  { url: "/api/v2/movies?category=11&search=film" },
+  { url: "/api/v2/movies?category=11&search=othr%2020" },
+  { url: "/api/v2/movies?category=10&search=%21" },
+  { url: "/api/v2/movies?category=77&search=film" },
+  { url: "/api/v2/series?category=20&search=show%20103" },
+  { url: "/api/v2/movies?category=*&search=%E6%97%A5%E6%9C%AC" },
+  // A provider may name its categories in words, and an app may send what the route does not know.
+  { url: "/api/v2/movies?category=Kr%C3%ADmi%20%26%20Drama" },
+  { url: "/api/v2/movies?category=Kr%C3%ADmi+%26+Drama&search=second&other=1" },
+  { url: "/api/v2/movies?category=*&page=2&other=1&movieId=" },
+  { url: "/api/v2/movies?category=0" },
+  { url: "/api/v2/movies" },
+  { url: "/api/v2/series?category=&page=1" },
   { url: "/api/v2/movies?category=vcat_1", node: true },
 ];
 
@@ -126,8 +142,8 @@ async function main() {
       const headers = a.headers ?? HOST;
       const res = a.node ? null : await server.inject({ method: "GET", url: url(), headers });
       if (publicBaseUrl) await saveSetting("publicBaseUrl", "");
-      if (res && res.statusCode !== 200) throw new Error(`${name} ${url()}: ${res.statusCode} ${res.payload}`);
-      cases.push({ url: url(), headers, publicBaseUrl, isPortal: isPortal(), ...(res ? { body: res.payload, cacheControl: res.headers["cache-control"] } : { node: true }) });
+      if (res && res.statusCode !== 200 && res.statusCode !== 302) throw new Error(`${name} ${url()}: ${res.statusCode} ${res.payload}`);
+      cases.push({ url: url(), headers, publicBaseUrl, isPortal: isPortal(), ...(res?.statusCode === 302 ? { location: res.headers.location } : res ? { body: res.payload, cacheControl: res.headers["cache-control"] } : { node: true }) });
     }
     states.push({ name, tables, cases });
   };
@@ -136,7 +152,10 @@ async function main() {
 
   await ContentOverride.create({ item_key: "movie_2", item_type: "movie", display_name: "Renamed", hidden: false } as any);
   await ContentOverride.create({ item_key: "movie_3", item_type: "movie", hidden: true } as any);
-  await record("overrides", [{ url: "/api/v2/movies?category=*" }, { url: "/api/v2/movies?category=*&page=2" }, { url: "/api/v2/movies?category=*&search=film" }, { url: "/api/v2/movies?category=*&search=renamed" }]);
+  // Moved to another category, and one put last: a search leaves the first out and keeps its own order.
+  await ContentOverride.create({ item_key: "movie_4", item_type: "movie", hidden: false, original_category_id: "10", target_category_id: "88" } as any);
+  await ContentOverride.create({ item_key: "movie_20", item_type: "movie", hidden: false, sort_order: 1 } as any);
+  await record("overrides", [{ url: "/api/v2/movies?category=*" }, { url: "/api/v2/movies?category=*&page=2" }, { url: "/api/v2/movies?category=*&search=film" }, { url: "/api/v2/movies?category=*&search=renamed" }, { url: "/api/v2/movies?category=10&search=film" }, { url: "/api/v2/movies?category=88&search=film" }, { url: "/api/v2/movies?category=10" }]);
 
   // Answers Node kept for the same query: a live one is Node's, an old one is not used.
   const kept = (page: string, ms: number) => ContentCache.create({ cacheKey: generateCacheKey("movies", { page, category: "*" }), profileId: 1, response: { kept: page }, expiresAt: new Date(nowMs + ms) } as any);

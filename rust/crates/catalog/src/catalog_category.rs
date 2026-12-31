@@ -1,4 +1,4 @@
-//! One category's browse list (`category=10`, no search) of "Movies" / "Series", as Node's
+//! One category's list (`category=10`, browsed or searched) of "Movies" / "Series", as Node's
 //! routes/stalkerV2/movies.ts and series.ts build it before enrichArtworkFromTmdb: the
 //! category's cached list (services/xtreamCache.ts getOrRefreshVodStreams / ...SeriesList) with
 //! the route's own field changes, then overrides.ts applyPortalItemOverrides without a search
@@ -6,12 +6,15 @@
 //! sort_order). The list is read from the catalog snapshot, or from the cache where it changed.
 //! rust/tests/cases/catalog-category.json is recorded from Node's functions.
 //!
+//! With a search: the titles that match, best first (searchIndex.ts, by the catalog's own index), then
+//! the overrides without what was moved in and without sort_order.
+//!
 //! Left to Node (None) where Node would call the portal or answer differently:
 //! - a category with no list in the snapshot or the cache, an empty one, and a list past its
 //!   expiry (Node answers it but also refreshes it from the portal in the background, which only
 //!   Node does);
-//! - a list this cannot read as Node does (catalog_changed.rs: an entry that is no object, an id
-//!   that is one, over the memory kept for changed lists);
+//! - a list this cannot read as Node does (catalog_changed.rs: an entry that is no object,
+//!   over the memory kept for changed lists);
 //! - an item moved in whose fields the later `catalog_page::page_data` would change (Node does
 //!   not give moved-in items the route's field changes: a series has no series flag, an item
 //!   without `screenshot_uri` gets none), and any override this cannot read as Node does.
@@ -32,10 +35,13 @@
 //! second time, and a key that exists keeps its place.
 
 use crate::catalog_all::{ListChecks, kind, parse_int_text, prefix};
-use crate::catalog_changed::{Changed, ItemRef, ListState, cached_text, list_state};
+use crate::catalog_changed::{
+    Changed, EXTRA_BIT, ExtraSet, ItemRef, ListState, cached_text, list_state,
+};
 use crate::catalog_file::CatalogFile;
 use crate::catalog_groups::{order, truthy};
-use crate::js_json::{JsObject, falsy};
+use crate::catalog_search::SearchView;
+use crate::js_json::{JsObject, falsy, js_string};
 use crate::time::parse_sequelize_date;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension};
@@ -85,18 +91,6 @@ fn or<'a>(values: &[Option<&'a str>]) -> Option<&'a str> {
         .copied()
         .find(|v| truthy_raw(*v))
         .unwrap_or(*values.last()?)
-}
-
-/// `String(v)` of a stored value (None for an object or array).
-fn js_string(raw: Option<&str>) -> Option<String> {
-    let Some(raw) = raw else {
-        return Some("undefined".into());
-    };
-    match raw.as_bytes().first()? {
-        b'"' => serde_json::from_str::<String>(raw).ok(),
-        b'{' | b'[' => None,
-        _ => Some(raw.to_string()),
-    }
 }
 
 /// The route's own changes to a category item (movies.ts / series.ts).
@@ -179,9 +173,31 @@ fn items_of(
     state?.items(cat)
 }
 
+/// shared.ts filterBySearch over a category's list: the titles that match, best first, by the names
+/// the provider gives them. All of them for a search without letters or digits. The catalog's index
+/// finds them.
+fn matches(cat: &CatalogFile, items: &[ItemRef], query: &str) -> Option<Vec<ItemRef>> {
+    let mut extras = ExtraSet::default();
+    if let Some(ItemRef::Extra(list, _)) = items.first() {
+        extras.push(list.clone())?;
+    }
+    let raw: Vec<u32> = items
+        .iter()
+        .map(|item| match item {
+            ItemRef::Snap(k) => u32::try_from(*k).ok().filter(|k| *k < EXTRA_BIT),
+            ItemRef::Extra(_, i) => u32::try_from(*i).ok().map(|i| EXTRA_BIT | i),
+        })
+        .collect::<Option<_>>()?;
+    let found = SearchView::new(&raw, &extras).search(cat, &raw, &extras, query)?;
+    let item = |position: u32| items.get(position as usize).cloned();
+    found.into_iter().map(item).collect()
+}
+
 /// The category's browse list as of `now_ms` (its freshness is part of the answer); None leaves
 /// the request to Node. Not per profile: neither the lists nor the item overrides are.
 /// `series_flag` is the setting seriesFlag (read for a series list only). `is_alone`: there is no Node.
+/// With `search` the titles that match, best first: over the list as it is stored, however old (Node
+/// never asks the portal for a search), and without what was moved in.
 #[allow(clippy::too_many_arguments)]
 pub fn category_list(
     conn: &Connection,
@@ -192,16 +208,17 @@ pub fn category_list(
     checks: &ListChecks,
     now: u64,
     is_alone: bool,
+    search: Option<&str>,
 ) -> Option<CategoryList> {
     let is_own = category.starts_with("vcat_");
     if category.is_empty() || category == "*" || (is_own && !is_alone) {
         return None;
     }
     let kind = kind(series);
-    let key = format!("{}{category}", prefix(series));
     // Fresh: Node answers a list past its expiry from the cache but also refreshes it from the
     // portal (xtreamCache.getWithStaleness, `expiresAt < new Date()`).
-    if !is_alone {
+    if !is_alone && search.is_none() {
+        let key = format!("{}{category}", prefix(series));
         let expires: Option<Sql> = conn
             .query_row(
                 "SELECT expiresAt FROM xtream_cache WHERE key = ?1",
@@ -219,12 +236,15 @@ pub fn category_list(
     }
     // The list as it is now: the snapshot's, or what the cache holds (written since the
     // snapshot, or one it lacks). One that is not there or is empty makes Node ask the portal.
-    let list = if is_own {
-        Vec::new()
-    } else {
-        items_of(conn, cat, series, category, checks, is_alone)?
+    let list = match search {
+        _ if is_own => Vec::new(),
+        Some(query) => {
+            let all = items_of(conn, cat, series, category, checks, true)?;
+            matches(cat, &all, query)?
+        }
+        None => items_of(conn, cat, series, category, checks, is_alone)?,
     };
-    if list.is_empty() && !is_alone {
+    if list.is_empty() && !is_alone && search.is_none() {
         return None;
     }
 
@@ -284,7 +304,7 @@ pub fn category_list(
     let mut used: HashMap<String, usize> = HashMap::new();
     for entry in list {
         let id = entry.id(cat)?;
-        let key = format!("{kind}_{}", parse_int_text(&id)?);
+        let key = format!("{kind}_{}", parse_int_text(&id));
         let Some(&oi) = by_key.get(&key) else {
             result.push(Shown {
                 entry,
@@ -310,10 +330,10 @@ pub fn category_list(
     }
 
     // Moved in from other categories, appended in override order.
-    if !ovs.is_empty() {
+    if !ovs.is_empty() && search.is_none() {
         let mut existing: HashSet<String> = HashSet::new();
         for s in &result {
-            existing.insert(parse_int_text(&s.id)?);
+            existing.insert(parse_int_text(&s.id));
         }
         for (oi, ov) in ovs.iter().enumerate() {
             if text_of(&ov.target)?.as_deref() != Some(category) || truthy(&ov.hidden) {
@@ -346,15 +366,17 @@ pub fn category_list(
         }
     }
 
-    // sort_order, when any override that applies has one (stable; the rest last). Node's own categories have none.
+    // sort_order, when any override that applies has one (stable; the rest last). Node's own categories have none,
+    // and matches keep their rank.
     if !is_own
+        && search.is_none()
         && used
             .values()
             .any(|&oi| !matches!(ovs[oi].sort_order, Sql::Null))
     {
         let mut keyed: Vec<(f64, Shown)> = Vec::with_capacity(result.len());
         for s in result {
-            let key = format!("{kind}_{}", parse_int_text(&s.id)?);
+            let key = format!("{kind}_{}", parse_int_text(&s.id));
             let o = match used.get(&key) {
                 Some(&oi) => order(&ovs[oi].sort_order)?,
                 None => f64::INFINITY,
@@ -549,6 +571,7 @@ mod tests {
                 &checks,
                 case["now"].as_u64().unwrap(),
                 false,
+                None,
             );
             if case["rustNone"].as_bool().unwrap() {
                 assert!(got.is_none(), "{name}: should be left to Node");
@@ -578,6 +601,87 @@ mod tests {
         }
         assert!(answered >= 15, "{answered} answered");
         assert!(pages >= 40, "{pages} pages");
+    }
+
+    /// A search inside a category: the same with Node and without, however old the list is.
+    #[test]
+    fn a_category_is_searched() {
+        let dir = portalcast_base::testing::cases();
+        let text = std::fs::read_to_string(dir.join("catalog-category.json")).unwrap();
+        let data: Value = serde_json::from_str(&text).unwrap();
+        let file = dir.join("catalog").join(data["file"].as_str().unwrap());
+        let cat = CatalogFile::open(&file, &crate::catalog_file::Tiers::default()).unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
+            .unwrap();
+        conn.execute_batch("CREATE TABLE catalog_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT, key TEXT)").unwrap();
+        let old = "2026-12-01 10:00:00.000 +00:00";
+        let films = r#"[{"stream_id":71,"name":"Amber Tide Returns"},{"stream_id":72,"name":"Glass Orchard"},{"stream_id":73,"name":"Amber Tide"},{"stream_id":74,"name":"Tide of Amber"},{"stream_id":75,"name":"Amber Tide Hidden"}]"#;
+        conn.execute(
+            "INSERT INTO xtream_cache (key, value, expiresAt) VALUES ('vod_streams_Krimi 99', ?1, ?2)",
+            [films, old],
+        )
+        .unwrap();
+        // Renamed and put first, hidden, and one moved in from elsewhere.
+        conn.execute_batch(
+            "INSERT INTO content_overrides (item_key, item_type, display_name, original_category_id, target_category_id, hidden, sort_order, createdAt, updatedAt) VALUES
+             ('movie_74', 'movie', 'Another Name', NULL, NULL, 0, 1, 'x', 'x'),
+             ('movie_75', 'movie', NULL, NULL, NULL, 1, NULL, 'x', 'x'),
+             ('movie_81', 'movie', 'Amber Tide Moved', '9901', 'Krimi 99', 0, NULL, 'x', 'x')",
+        )
+        .unwrap();
+        let checks = ListChecks::default();
+        let found = |series: bool, category: &str, query: &str| -> Vec<(String, String)> {
+            let of = |is_alone| {
+                let list = category_list(
+                    &conn,
+                    &cat,
+                    series,
+                    category,
+                    "is_series",
+                    &checks,
+                    parse_sequelize_date("2026-12-23 10:00:00.000 +00:00").unwrap(),
+                    is_alone,
+                    Some(query),
+                );
+                let list = list.unwrap_or_else(|| panic!("{category} {query}: no answer"));
+                list.page(&cat, 0, list.len()).unwrap()
+            };
+            let page = of(true);
+            assert_eq!(page, of(false), "{category} {query}");
+            let item = |text: &String| {
+                let item: Value = serde_json::from_str(text).unwrap();
+                let text = |key: &str| item[key].as_str().unwrap_or_default().to_string();
+                (text("id"), text("name"))
+            };
+            page.iter().map(item).collect()
+        };
+        let ids = |query: &str| -> Vec<String> {
+            let found = found(false, "Krimi 99", query);
+            found.into_iter().map(|(id, _)| id).collect()
+        };
+        assert_eq!(ids("amber tide"), ["73", "71", "74"]);
+        assert_eq!(ids("orchrd"), ["72"]);
+        assert_eq!(ids("nothing like it"), [""; 0]);
+        // Without letters or digits: all of them, as the provider lists them.
+        assert_eq!(ids("!"), ["71", "72", "73", "74"]);
+        assert_eq!(
+            found(false, "Krimi 99", "tide of amber")[0],
+            ("74".to_string(), "Another Name".to_string())
+        );
+        assert!(found(false, "9903", "amber").is_empty());
+        // Categories of the catalog's own file.
+        for c in 0..cat.list_category_count() {
+            let l = cat.list_category(c).unwrap();
+            let (series, id) = (l.series, l.id.to_string());
+            for (item, name) in found(series, &id, " ").into_iter().take(5) {
+                if crate::catalog_search::normalize(&name).is_empty() {
+                    continue;
+                }
+                let hits = found(series, &id, &name);
+                assert!(hits.iter().any(|h| h.0 == item), "{id}: {name}");
+            }
+        }
     }
 
     /// Without Node each of these has an answer: what Node was asked for is answered here.
@@ -627,6 +731,7 @@ mod tests {
                 &checks,
                 now,
                 is_alone,
+                None,
             )
         };
         let names = |category: &str| -> Vec<String> {

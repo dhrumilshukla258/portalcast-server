@@ -4,14 +4,15 @@
 //! "mirror" rows for the other versions of a title (content/progressMirror.ts) and the title's
 //! wide art as `backdrop_path`. rust/tests/cases/progress.json is recorded from Node.
 //!
-//! Left to Node (None): a stored value of an unexpected type or date form, a meta JavaScript
-//! and this parser could read differently (a lone surrogate, a number too large or small to
-//! write the same way), a meta that is neither an object nor a plain value where the code
-//! would spread or compare it, and a request with a query.
+//! Left to Node (None): a stored value of an unexpected type or date form, a meta nested over 64
+//! deep, one that is neither an object nor a plain value where the code would spread or compare it,
+//! and a request with a query.
 
 use crate::catalog_page::{ImageCtx, proxied_image_url};
 use crate::outcome::{Outcome, reply};
 use hyper::StatusCode;
+use portalcast_base::catalog_build_json::push_number;
+use portalcast_base::js_number::number_of;
 use rusqlite::Connection;
 use rusqlite::types::ValueRef;
 use std::collections::{HashMap, HashSet};
@@ -50,6 +51,10 @@ enum Bad {
     /// JavaScript would read it, this cannot write it back the same.
     Unsupported,
 }
+
+/// Half a surrogate pair, which a text cut in the middle of a letter ends with and a `String` cannot hold: this
+/// character and its four digits stand for it (`quoted`).
+const HALF: char = '\u{fdd0}';
 
 /// An array index: "0", or digits without a leading zero up to 2^32 - 2.
 fn array_index(key: &str) -> Option<u32> {
@@ -202,12 +207,7 @@ impl Parser<'_> {
             }
         }
         let text = std::str::from_utf8(&self.b[from..self.at]).map_err(|_| Bad::Invalid)?;
-        let n: f64 = text.parse().map_err(|_| Bad::Invalid)?;
-        if n.is_finite() {
-            Ok(J::Num(n))
-        } else {
-            Err(Bad::Unsupported)
-        }
+        text.parse().map(J::Num).map_err(|_| Bad::Invalid)
     }
 
     fn hex4(&mut self) -> Result<u32, Bad> {
@@ -218,6 +218,19 @@ impl Parser<'_> {
         }
         self.at += 4;
         u32::from_str_radix(text, 16).map_err(|_| Bad::Invalid)
+    }
+
+    /// The letter whose first half was read, when its second follows.
+    fn second_half(&mut self, first: u32) -> Option<char> {
+        let from = self.at;
+        if (0xD800..0xDC00).contains(&first)
+            && self.eat("\\u")
+            && let Ok(second @ 0xDC00..0xE000) = self.hex4()
+        {
+            return char::from_u32(0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00));
+        }
+        self.at = from;
+        None
     }
 
     fn string(&mut self) -> Result<String, Bad> {
@@ -243,21 +256,13 @@ impl Parser<'_> {
                         b't' => '\t',
                         b'u' => {
                             let first = self.hex4()?;
-                            let code = if (0xD800..0xDC00).contains(&first) {
-                                if !self.eat("\\u") {
-                                    return Err(Bad::Unsupported);
+                            match char::from_u32(first).or_else(|| self.second_half(first)) {
+                                Some(ch) => ch,
+                                None => {
+                                    out.extend_from_slice(format!("{HALF}{first:04x}").as_bytes());
+                                    continue;
                                 }
-                                let second = self.hex4()?;
-                                if !(0xDC00..0xE000).contains(&second) {
-                                    return Err(Bad::Unsupported);
-                                }
-                                0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00)
-                            } else if (0xDC00..0xE000).contains(&first) {
-                                return Err(Bad::Unsupported);
-                            } else {
-                                first
-                            };
-                            char::from_u32(code).ok_or(Bad::Invalid)?
+                            }
                         }
                         _ => return Err(Bad::Invalid),
                     };
@@ -285,16 +290,28 @@ fn parse(text: &str) -> Result<J, Bad> {
     }
 }
 
-/// A number as JavaScript writes it (positional range only).
-fn js_num(f: f64) -> Option<String> {
-    if f == 0.0 {
-        return Some("0".into());
+/// `String(number)`.
+fn js_num(f: f64) -> String {
+    let mut out = Vec::new();
+    push_number(f, &mut out);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// JSON.stringify of a text.
+fn quoted(text: &str) -> Option<String> {
+    let json = serde_json::to_string(text).ok()?;
+    let mut parts = json.split(HALF);
+    let mut out = parts.next()?.to_string();
+    for part in parts {
+        let code = part.get(..4).and_then(|c| u32::from_str_radix(c, 16).ok());
+        if code.is_some_and(|code| (0xD800..0xE000).contains(&code)) {
+            out.push_str("\\u");
+        } else {
+            out.push(HALF);
+        }
+        out.push_str(part);
     }
-    let a = f.abs();
-    if !f.is_finite() || !(1e-6..1e21).contains(&a) {
-        return None;
-    }
-    Some(format!("{f}"))
+    Some(out)
 }
 
 /// JSON.stringify of a value.
@@ -302,8 +319,10 @@ fn write(j: &J, out: &mut String) -> Option<()> {
     match j {
         J::Null => out.push_str("null"),
         J::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        J::Num(n) => out.push_str(&js_num(*n)?),
-        J::Str(s) => out.push_str(&serde_json::to_string(s).ok()?),
+        // One too large for a number is infinite, which JSON has no word for.
+        J::Num(n) if !n.is_finite() => out.push_str("null"),
+        J::Num(n) => out.push_str(&js_num(*n)),
+        J::Str(s) => out.push_str(&quoted(s)?),
         J::Arr(items) => {
             out.push('[');
             for (i, item) in items.iter().enumerate() {
@@ -320,7 +339,7 @@ fn write(j: &J, out: &mut String) -> Option<()> {
                 if i > 0 {
                     out.push(',');
                 }
-                out.push_str(&serde_json::to_string(k).ok()?);
+                out.push_str(&quoted(k)?);
                 out.push(':');
                 write(v, out)?;
             }
@@ -358,36 +377,16 @@ fn truthy(j: Option<&J>) -> bool {
     }
 }
 
-fn js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{B}' | '\u{C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
-
-/// `Number(x) || 0` for what a stored timestamp may be. None: not a plain value.
+/// `Number(x) || 0` for what a stored timestamp may be. None: not a plain value, or a text like "1e3".
 fn number_or_zero(j: Option<&J>) -> Option<f64> {
     Some(match j {
         None | Some(J::Null) | Some(J::Bool(false)) => 0.0,
         Some(J::Bool(true)) => 1.0,
         Some(J::Num(n)) => *n,
-        Some(J::Str(s)) if s.chars().all(js_space) => 0.0,
-        Some(J::Str(s))
-            if s.split_once('.')
-                .map_or(s.bytes().all(|b| b.is_ascii_digit()), |(a, b)| {
-                    !a.is_empty()
-                        && !b.is_empty()
-                        && a.bytes().chain(b.bytes()).all(|c| c.is_ascii_digit())
-                }) =>
-        {
-            s.parse().ok()?
+        // A date written out, words: no number.
+        Some(J::Str(s)) => {
+            let n = number_of(Some(&serde_json::to_string(s).ok()?))?;
+            if n.is_nan() { 0.0 } else { n }
         }
         _ => return None,
     })
@@ -409,7 +408,7 @@ fn loosely_one(j: Option<&J>) -> Option<bool> {
 fn text_of(j: &J) -> Option<String> {
     match j {
         J::Str(s) => Some(s.clone()),
-        J::Num(n) => js_num(*n),
+        J::Num(n) => Some(js_num(*n)),
         J::Bool(b) => Some(b.to_string()),
         _ => None,
     }
@@ -857,13 +856,26 @@ mod tests {
             out,
             r#"{"2":3,"10":2,"b":4,"a":{"1":0,"2":0,"x":1.5},"é":"é😀"}"#
         );
-        assert!(matches!(parse(r#""\ud800""#), Err(Bad::Unsupported)));
         assert!(matches!(parse("{bad"), Err(Bad::Invalid)));
-        assert!(matches!(parse("1e999"), Err(Bad::Unsupported)));
         assert_eq!(iso(1_797_933_600_250), "2026-12-22T10:00:00.250Z");
-        assert_eq!(js_num(1e21), None);
-        assert_eq!(js_num(0.000001).as_deref(), Some("0.000001"));
-        assert_eq!(js_num(123456.789).as_deref(), Some("123456.789"));
+        for (text, want) in [
+            // A letter cut in half, alone, before another escape, and before a whole one.
+            (r#""\ud800""#, r#""\ud800""#),
+            (r#"{"\uD83C":"a\uDFAC\n"}"#, r#"{"\ud83c":"a\udfac\n"}"#),
+            (r#""\ud83c\ud83d\ude00""#, "\"\\ud83c\u{1f600}\""),
+            (r#""\ufdd0beef""#, "\"\u{fdd0}beef\""),
+            ("[1e21,1e-7,-1.5e+300]", "[1e+21,1e-7,-1.5e+300]"),
+            ("[0.000001,123456.789]", "[0.000001,123456.789]"),
+            ("[1e999]", "[null]"),
+        ] {
+            let Ok(v) = parse(text) else { panic!("{text}") };
+            let mut out = String::new();
+            write(&v, &mut out).unwrap();
+            assert_eq!(out, want, "{text}");
+        }
+        let stamp = |text: &str| number_or_zero(Some(&J::Str(text.into())));
+        assert_eq!(stamp("2026-12-22T10:00:00.250Z"), Some(0.0));
+        assert_eq!(stamp(" 7.5 "), Some(7.5));
     }
 
     #[test]
@@ -876,7 +888,7 @@ mod tests {
         conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         fill(&conn, &data["tables"]);
-        let (mut answered, mut left) = (0, 0);
+        let mut answered = 0;
         for case in data["cases"].as_array().unwrap() {
             let label = format!("{}: user {}", case["name"], case["user"]);
             let images = ImageCtx {
@@ -893,17 +905,11 @@ mod tests {
                 .unwrap();
             }
             let got = progress(&conn, case["user"].as_i64().unwrap(), &images);
-            if case["leftToNode"].as_bool().unwrap() {
-                assert!(got.is_none(), "{label}");
-                left += 1;
-                continue;
-            }
             let got = got.expect(&label);
             assert_eq!(got.status.as_u16(), 200, "{label}");
             assert_eq!(got.json, case["body"].as_str().unwrap(), "{label}");
             answered += 1;
         }
-        assert!(answered >= 10, "{answered} answered");
-        assert!(left >= 2, "{left} left to Node");
+        assert!(answered >= 12, "{answered} answered");
     }
 }

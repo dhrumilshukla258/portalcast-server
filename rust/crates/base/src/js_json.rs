@@ -31,6 +31,26 @@ pub fn restringify(text: &str) -> Option<String> {
     (reader.at == reader.bytes.len()).then_some(out)
 }
 
+/// `String(value)` of a member as `JSON.stringify` wrote it; an absent one is "undefined". Half a surrogate
+/// pair (a title a provider cut in the middle of an emoji) is U+FFFD, which looks the same. None: it is not
+/// JSON.
+pub fn js_string(raw: Option<&str>) -> Option<String> {
+    let Some(raw) = raw else {
+        return Some("undefined".into());
+    };
+    match raw.as_bytes().first()? {
+        b'"' => serde_json::from_str(raw).ok().or_else(|| other_text(raw)),
+        b'{' | b'[' => other_text(raw),
+        _ => Some(raw.into()),
+    }
+}
+
+fn other_text(raw: &str) -> Option<String> {
+    let mut out = Vec::new();
+    crate::catalog_build_json::push_js_text(raw.as_bytes(), &mut out).ok()?;
+    String::from_utf8(out).ok()
+}
+
 /// Whether the value is one JavaScript treats as false (`x || {}` takes the `{}`):
 /// null, false, 0, "".
 pub fn falsy(restringified: &str) -> bool {

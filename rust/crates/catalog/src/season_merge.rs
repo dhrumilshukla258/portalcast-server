@@ -5,8 +5,7 @@
 //! A merged season's id names the parts it comes from ("m:2:15362.2~20983.5602"), so whoever gets
 //! it back knows the season's number and where to ask, whichever half made it.
 //!
-//! Left to Node (None): names with a character the patterns read another way than JavaScript, and
-//! numbers with a fraction.
+//! Left to Node (None): numbers with a fraction.
 
 use crate::cards::hidden_keys;
 use crate::catalog_changed::js_string;
@@ -16,7 +15,7 @@ use crate::episode_info::{episode_number_of, given, number_of};
 use crate::js_json::JsObject;
 use crate::local_titles::CATEGORY;
 use crate::settings::js_trim;
-use crate::title_clean::{Rules, compile, exact};
+use crate::title_clean::{Rules, compile, lend};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension};
 use std::cmp::Reverse;
@@ -62,7 +61,7 @@ static BARE_EPISODE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// seasonMarkerOf (`name` passes title_clean::exact).
+/// seasonMarkerOf.
 pub fn season_marker(rules: &Rules, name: &str) -> Option<Marker> {
     let key = rules.normalize_title_key(name);
     let key = TRAILING_YEAR.replacen(&key, 1, "");
@@ -228,9 +227,6 @@ pub fn find_parts(
         .ok()?
         .collect::<Result<_, _>>()
         .ok()?;
-    if !members.iter().all(|m| exact(&m.name)) {
-        return None;
-    }
     if !members
         .iter()
         .any(|m| season_marker(rules, &m.name).is_some())
@@ -244,9 +240,6 @@ pub fn find_parts(
     let mut languages: HashMap<&str, String> = HashMap::new();
     for m in &members {
         let category = series.get(&m.category).or_else(|| movies.get(&m.category));
-        if category.is_some_and(|c| !exact(c)) {
-            return None;
-        }
         let language = rules.audio_language_of(&m.name, category.map(String::as_str));
         languages.insert(&m.id, language);
     }
@@ -278,9 +271,6 @@ pub fn find_parts(
     parts.sort_by_key(|p| !p.opened);
     // One part alone too, when its name says which season it is.
     let name = name?;
-    if !exact(&name) {
-        return None;
-    }
     let show = parts.len() > 1 || season_marker(rules, &name).is_some();
     Some(show.then_some(parts))
 }
@@ -298,7 +288,7 @@ pub fn qualities(conn: &Connection, rules: &Rules, sources: &[Source]) -> Option
                 .optional()
                 .ok()?;
             let name = name.flatten().unwrap_or_default();
-            exact(&name).then(|| quality_rank(rules, &name, None))
+            Some(quality_rank(rules, &name, None))
         })
         .collect()
 }
@@ -321,9 +311,9 @@ fn provider_number(item: &JsObject) -> Option<Option<i64>> {
     }
     let name = match given(&[item.get("name"), item.get("season_name")]) {
         None => String::new(),
-        raw => js_string(raw).filter(|name| exact(name))?,
+        raw => js_string(raw)?,
     };
-    if let Some(found) = SEASON_NAME.captures(&name) {
+    if let Some(found) = SEASON_NAME.captures(&lend(&name)) {
         return found.get(1)?.as_str().parse().ok().map(Some);
     }
     // Xtream: the id is the number.
@@ -332,11 +322,12 @@ fn provider_number(item: &JsObject) -> Option<Option<i64>> {
     Some(is_number.then_some(id as i64))
 }
 
-/// numberSeasons without TMDB's season count: the real number of each season, and whether that
-/// count could still change them.
+/// numberSeasons: the real number of each season, and whether TMDB's season count, not given, could
+/// still change them.
 fn number_seasons<'a>(
     rules: &Rules,
     list: &'a PartSeasons,
+    count: Option<i64>,
 ) -> Option<(Vec<(i64, &'a JsObject)>, bool)> {
     let marker = season_marker(rules, &list.part.name);
     let items: Vec<&JsObject> = list
@@ -356,12 +347,18 @@ fn number_seasons<'a>(
         Some(m) if m.to != Some(m.from) && numbers.iter().all(Option::is_some) => {
             // Season 0 (specials) stays where it is.
             let regular = numbers.iter().flatten().copied().filter(|n| *n > 0);
-            let shift = (m.from - regular.min().unwrap_or(m.from)).max(0);
+            let least = regular.min().unwrap_or(m.from);
+            let most = numbers.iter().flatten().max().copied().unwrap_or(m.from);
+            let mut shift = (m.from - least).max(0);
+            // Moved past the show's last season it would name seasons there are not.
+            if count.is_some_and(|count| most <= count && most + shift > count) {
+                shift = 0;
+            }
             let moved = known().filter_map(|(n, item)| {
                 let n = (*n)?;
                 Some((if n == 0 { 0 } else { n + shift }, *item))
             });
-            return Some((moved.collect(), shift > 0));
+            return Some((moved.collect(), shift > 0 && count.is_none()));
         }
         _ => {}
     }
@@ -370,12 +367,16 @@ fn number_seasons<'a>(
 }
 
 /// mergeSeasonLists: one list from the parts of a show, the newest season first. True beside it:
-/// TMDB's season count could change it, and Node has to say (it remembers the count).
-pub fn merge_seasons(rules: &Rules, lists: &[PartSeasons]) -> Option<(Vec<JsObject>, bool)> {
+/// `count`, how many seasons TMDB lists, is not given and could change it.
+pub fn merge_seasons(
+    rules: &Rules,
+    lists: &[PartSeasons],
+    count: Option<i64>,
+) -> Option<(Vec<JsObject>, bool)> {
     let mut by_number: BTreeMap<i64, Vec<(&Part, &JsObject)>> = BTreeMap::new();
     let mut undecided = false;
     for list in lists {
-        let (numbered, unsure) = number_seasons(rules, list)?;
+        let (numbered, unsure) = number_seasons(rules, list, count)?;
         undecided |= unsure;
         for (n, item) in numbered {
             by_number.entry(n).or_default().push((&list.part, item));
@@ -417,9 +418,9 @@ pub fn merge_seasons(rules: &Rules, lists: &[PartSeasons]) -> Option<(Vec<JsObje
 fn has_own_title(item: &JsObject) -> Option<bool> {
     let name = match given(&[item.get("name"), item.get("title")]) {
         None => String::new(),
-        raw => js_string(raw).filter(|name| exact(name))?,
+        raw => js_string(raw)?,
     };
-    Some(!BARE_EPISODE.is_match(&name))
+    Some(!BARE_EPISODE.is_match(&lend(&name)))
 }
 
 /// mergeEpisodeLists: each episode from the best copy that has it, copies given best first with
@@ -566,7 +567,7 @@ mod tests {
                 seasons: vec![item(r#"{"id":"70","season_number":"7"}"#)],
             },
         ];
-        let (merged, undecided) = merge_seasons(&rules, &lists).unwrap();
+        let (merged, undecided) = merge_seasons(&rules, &lists, None).unwrap();
         assert!(!undecided);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].get("id"), Some("\"m:7:7.70~5.1\""));
@@ -581,12 +582,21 @@ mod tests {
                 .map(|n| item(&format!(r#"{{"id":"{n}","season_number":{n}}}"#)))
                 .collect()
         };
-        for (first, want, unsure) in [(1, vec![6, 5, 4], true), (4, vec![6, 5, 4], false)] {
+        for (first, count, want, unsure) in [
+            (1, None, vec![6, 5, 4], true),
+            (4, None, vec![6, 5, 4], false),
+            // Six seasons or more: these are its fourth to sixth. Fewer: its first to third.
+            (1, Some(6), vec![6, 5, 4], false),
+            (1, Some(5), vec![3, 2, 1], false),
+            (1, Some(3), vec![3, 2, 1], false),
+            // TMDB lists fewer than there are: it says nothing about these.
+            (1, Some(2), vec![6, 5, 4], false),
+        ] {
             let list = PartSeasons {
                 part: part("9", "Quiet Harbour : Season 04 To Current", 0, true),
                 seasons: seasons(first),
             };
-            let (merged, undecided) = merge_seasons(&rules, &[list]).unwrap();
+            let (merged, undecided) = merge_seasons(&rules, &[list], count).unwrap();
             let numbers: Vec<i64> = merged
                 .iter()
                 .map(|s| js_string(s.get("season_number")).unwrap().parse().unwrap())

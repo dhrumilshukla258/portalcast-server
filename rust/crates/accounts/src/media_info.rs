@@ -8,6 +8,7 @@ use crate::auth::{Outcome, reply};
 use crate::js_json::{JsObject, falsy};
 use crate::settings::js_trim;
 use hyper::StatusCode;
+use portalcast_base::media_id::normalize_id;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
@@ -16,8 +17,6 @@ use serde_json::Value;
 pub const MAX_BODY: usize = 2048;
 /// The GET answers for this many ids; the rest are ignored.
 const MAX_IDS: usize = 200;
-/// Digits a JavaScript number holds exactly, whatever they are.
-const EXACT_DIGITS: usize = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
@@ -77,25 +76,6 @@ impl Video {
             Value::from(self.codec.clone()),
             self.label()
         )
-    }
-}
-
-/// mediaInfo.ts normalizeId: "movie_123", "0123" and " 123 " are "123". None: a number too long to be
-/// exact in JavaScript.
-fn normalize_id(id: &str) -> Option<String> {
-    let id = js_trim(id);
-    let id = ["movie_", "series_", "episode_"]
-        .iter()
-        .find_map(|kind| id.strip_prefix(kind))
-        .unwrap_or(id);
-    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
-        return Some(id.into());
-    }
-    let digits = id.trim_start_matches('0');
-    match digits.len() {
-        0 => Some("0".into()),
-        1..=EXACT_DIGITS => Some(digits.into()),
-        _ => None,
     }
 }
 
@@ -196,7 +176,7 @@ fn report_of(body: &JsObject) -> Option<Report> {
         fps,
         codec,
     };
-    Some(Ok((kind, normalize_id(&id)?, video)))
+    Some(Ok((kind, normalize_id(&id), video)))
 }
 
 /// `(await getActiveProfileId()) ?? 0`.
@@ -285,7 +265,7 @@ pub fn list(conn: &Connection, ids: &str) -> Option<Outcome> {
         if found.iter().any(|(known, _)| *known == key) {
             continue;
         }
-        if let Some(video) = stored(conn, profile, kind, &normalize_id(id)?)? {
+        if let Some(video) = stored(conn, profile, kind, &normalize_id(id))? {
             found.push((key, video.json()));
         }
     }
@@ -301,17 +281,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ids_lose_their_kind_and_leading_zeros() {
-        for (id, want) in [
-            (" movie_0123 ", Some("123")),
-            ("000", Some("0")),
-            ("series_", Some("")),
-            ("episode_movie_5", Some("movie_5")),
-            ("L12", Some("L12")),
-            ("281474976715657", Some("281474976715657")),
-            ("1234567890123456", None),
-        ] {
-            assert_eq!(normalize_id(id).as_deref(), want, "{id}");
+    fn a_title_with_a_long_id_is_measured() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
+            .unwrap();
+        for id in ["2533274790395911", "12345678901234567890"] {
+            let body =
+                format!(r#"{{"itemType":"episode","itemId":"{id}","width":1920,"height":1080}}"#);
+            let body = JsObject::from_js(&body).unwrap();
+            let (said, is_new) = record(&conn, &body, 0).expect(id);
+            assert!(is_new && said.status == StatusCode::OK, "{id}");
+            let found = list(&conn, &format!("episode:{id}")).expect(id);
+            assert!(found.json.contains("1080p"), "{id}: {}", found.json);
         }
     }
 

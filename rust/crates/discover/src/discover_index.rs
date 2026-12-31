@@ -6,15 +6,14 @@
 //! offsets, type and IMDb score as bytes, language as a u16 index into a short list.
 //! rust/tests/cases/discover-index.json is recorded from Node's own functions.
 //!
-//! Left to Node (build gives None): a stored value of an unexpected type, a name the rules can't
-//! match exactly (`title_clean::exact`), a database error.
+//! Left to Node (build gives None): a stored value of an unexpected type, a database error.
 //!
 //! Build peak above what is kept: one (value, rank) pair list per kind (8 bytes a tag, about 3 MB
 //! for 330k tags) and the representatives' group keys (about 4 MB); both are dropped before it
 //! returns. Held for 95k representative titles with 330k tags: about 4 MB.
 
 use crate::catalog_groups::strip_id;
-use crate::title_clean::{Rules, exact};
+use crate::title_clean::Rules;
 use rusqlite::{Connection, Row, types::ValueRef};
 use std::collections::{HashMap, HashSet};
 
@@ -350,9 +349,6 @@ fn categories(conn: &Connection, rules: &Rules, profile: Option<i64>) -> Option<
             titles
                 .entry(format!("*:{id}"))
                 .or_insert_with(|| title.to_string());
-            if !exact(title) {
-                return None;
-            }
             let Some(l) = rules.language_of_category(Some(title)) else {
                 return Some(());
             };
@@ -524,9 +520,6 @@ pub fn build(conn: &Connection, rules: &Rules, profile: Option<i64>) -> Option<D
                 .or_else(|| cats.titles.get(&format!("*:{c}")))
                 .map(String::as_str);
             let name = text(row, 3)?;
-            if !exact(name) {
-                return None;
-            }
             let code = rules.language_code_of_name(&rules.audio_language_of(name, title));
             if let Some(code) = code {
                 audio.add(&code, r)?;
@@ -569,9 +562,6 @@ pub fn build(conn: &Connection, rules: &Rules, profile: Option<i64>) -> Option<D
         rusqlite::params![],
         |row| {
             let name = text(row, 1)?;
-            if !exact(name) {
-                return None;
-            }
             match rules.channel_of(name) {
                 Some(channel) => c.add(&channel, ids.find(text(row, 0)?)?),
                 None => Some(()),
@@ -961,6 +951,26 @@ mod tests {
                 count: f["count"].as_u64().unwrap() as u32,
             })
             .collect()
+    }
+
+    /// One name with a letter whose case JavaScript folds another way is a title like the others.
+    #[test]
+    fn a_title_with_a_rare_letter_does_not_stop_the_index() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO genres (id, title, type, profileId, createdAt, updatedAt) VALUES
+                 ('movie_10', 'Mu\u{17f}ik | HINDI', 'movie', 1, '', '');
+             INSERT INTO content_meta (id, type, name, groupKey, portalCategoryId, isRepresentative, createdAt, updatedAt) VALUES
+                 ('movie_1', 'movie', 'Netflix : \u{212a}ing Harbour - Tamil', 'movie:a', '11', 1, '', ''),
+                 ('movie_2', 'movie', 'Mi\u{17f}sion', 'movie:b', '10', 1, '', ''),
+                 ('movie_3', 'movie', 'Glass Orchard', 'movie:c', NULL, 1, '', '')",
+        )
+        .unwrap();
+        let index = build(&conn, &Rules::new(None), Some(1)).expect("built");
+        assert_eq!(index.len(), 3);
+        assert_eq!(index.facets(None).networks.len(), 1);
     }
 
     #[test]

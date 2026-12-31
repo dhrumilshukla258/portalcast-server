@@ -27,6 +27,7 @@ pub mod left_to_node;
 pub mod local_time;
 pub mod log;
 pub mod md5;
+pub mod media_id;
 pub mod password;
 pub mod private_address;
 pub mod provider_ids;

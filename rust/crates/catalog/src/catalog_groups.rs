@@ -181,7 +181,7 @@ pub fn channel_groups(conn: &Connection, shown: Option<&[Value]>) -> Option<Outc
 }
 
 /// A 302: `json` is the place to go (front.rs).
-fn moved(place: &str) -> Outcome {
+pub fn moved(place: &str) -> Outcome {
     reply(StatusCode::FOUND, place.into())
 }
 

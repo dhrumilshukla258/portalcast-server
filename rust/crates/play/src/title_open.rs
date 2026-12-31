@@ -31,8 +31,7 @@
 //! out (`Memory`); after a restart, or when Node gave them, from the lists kept in content_cache.
 //! No released TV app sends the number. For a season's episodes left to Node, `for_node` adds it.
 //!
-//! Left to Node (Err): a search inside a title, parameters no app sends, a show whose numbers
-//! depend on TMDB's season count (`season_count`: Node remembers it), and whatever the modules
+//! Left to Node (Err): a search inside a title, parameters no app sends, and whatever the modules
 //! this uses leave to it.
 
 use crate::catalog_changed::{cached_text, js_string};
@@ -163,16 +162,18 @@ impl Asked {
         if take("search").is_some_and(|s| !s.is_empty()) {
             return None;
         }
+        // A provider's own name for a category may be words.
         let category = take("category");
+        if category.as_ref().is_some_and(|c| c.len() > 1024) {
+            return None;
+        }
         let sort = take("sort");
         let others: Vec<(&'static str, String)> = ["pageAtaTime", "v"]
             .into_iter()
             .filter_map(|key| Some((key, take(key)?)))
             .collect();
-        let rest = [&category, &sort].into_iter().flatten();
-        let plain = rest
-            .chain(others.iter().map(|(_, v)| v))
-            .all(|v| word(v, b""));
+        let mut rest = sort.iter().chain(others.iter().map(|(_, v)| v));
+        let plain = rest.all(|v| word(v, b""));
         (plain && given.is_empty()).then_some(Asked {
             kind,
             movie,
@@ -1078,8 +1079,9 @@ where
         let Answer::Ok(given) = &*answer else {
             return Ok(None);
         };
-        let (made, reason) = watched(|| listed(asked, given, self.ctx.is_portal));
-        Ok(Some((made.ok_or(reason)?, given.slot)))
+        // What holds no list of titles where one belongs is a failed answer, as in Node.
+        let (made, _) = watched(|| listed(asked, given, self.ctx.is_portal));
+        Ok(made.map(|made| (made, given.slot)))
     }
 
     /// The category of a title asked for with "*". On a connection of its own: it can read every
@@ -1161,19 +1163,13 @@ where
         self.with_database(move |run, conn| {
             let ctx = &run.ctx;
             let mut items = items;
-            // catalog_page.rs leaves every address in `cmd` to Node, this server's own too: here
-            // it is taken out meanwhile.
-            let mut links: Vec<Option<String>> = Vec::with_capacity(items.len());
-            for item in &mut items {
-                let link = item.get("cmd").and_then(raw_str);
-                let link = link.map(|l| seal(&l, Some(&ctx.origin), &ctx.secret).into_owned());
-                if link.is_some() {
-                    item.set("cmd", Some("null".into()));
-                }
-                links.push(link);
-            }
-            let mut items = if asked.kind == Kind::Series && asked.has_season() {
+            let items = if asked.kind == Kind::Series && asked.has_season() {
                 for item in &mut items {
+                    let link = item.get("cmd").and_then(raw_str);
+                    if let Some(link) = link {
+                        let sealed = seal(&link, Some(&ctx.origin), &ctx.secret);
+                        item.set("cmd", Some(json_str(&sealed)));
+                    }
                     episode_out(item, ctx).or_else(|| why("episode_item"))?;
                 }
                 items
@@ -1197,11 +1193,6 @@ where
                 };
                 enriched(conn, asked.kind, items, owner, &page_ctx).or_else(|| why("title_item"))?
             };
-            for (item, link) in items.iter_mut().zip(links) {
-                if let Some(link) = link {
-                    item.set("cmd", Some(json_str(&link)));
-                }
-            }
             Body::new(asked.page(), &total, items, ctx.is_portal)
         })
         .await
@@ -1371,8 +1362,7 @@ where
             ..asked.clone()
         });
         let answers = self.each(asks.collect(), PARTS_AT_ONCE).await?;
-        let all_answered = answers.iter().all(|a| matches!(a, Got::Body(_)));
-        let counted = parts.iter().any(|p| p.tmdb.is_some());
+        let tmdb = parts.iter().find_map(|p| p.tmdb);
         let lists: Vec<PartSeasons> = parts
             .into_iter()
             .zip(&answers)
@@ -1385,12 +1375,18 @@ where
                 }
             })
             .collect();
-        let (merged, undecided) = merge_seasons(&self.rules, &lists).ok_or("odd_value")?;
-        // Every list is kept by now. With one that failed, Node would ask for it once more: then
-        // the count stays unknown, as when TMDB does not answer. So it does without Node.
-        let node_counts = !crate::rust_switch::is_on();
-        if undecided && counted && all_answered && node_counts {
-            return Err("season_count");
+        let merge = |count| merge_seasons(&self.rules, &lists, count).ok_or("odd_value");
+        let (mut merged, undecided) = merge(None)?;
+        if undecided && let Some(show) = tmdb {
+            // Asked for only where it could change the numbers. Unknown, they stay as they are.
+            let answer = self
+                .ask(Op::TmdbSeasonCount, json!({ "tmdbId": show }))
+                .await;
+            if let Answer::Ok(given) = &*answer
+                && let Ok(count) = given.json.parse::<i64>()
+            {
+                merged = merge(Some(count))?.0;
+            }
         }
         if merged.is_empty() {
             // Node asks for the opened title once more, and gets the same.
@@ -1554,6 +1550,7 @@ mod tests {
             "movieId=5",
             "movieId=5&seasonId=&page=1",
             "movieId=5&search=",
+            "movieId=5&category=Kr%C3%ADmi+%26+Drama",
         ] {
             assert_eq!(key(series(q)).as_deref(), Some("series-detail-v2:5:0:1"));
         }
@@ -1639,7 +1636,7 @@ mod tests {
     fn same(op: &str, a: &Value, b: &Value, is_portal: bool) -> bool {
         if !op.ends_with("_link") {
             let mut a = a.clone();
-            if !is_portal && op != "tmdb_season" {
+            if !is_portal && !op.starts_with("tmdb_") {
                 a["category"] = b["category"].clone();
             }
             return a == *b;
@@ -2017,6 +2014,39 @@ mod tests {
             assert_eq!(got.await.unwrap().status, StatusCode::OK);
             tokio::time::sleep(Duration::from_millis(200)).await;
             assert_eq!(node.0.lock().unwrap().len(), told, "slot {slot}");
+        }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_answer_that_is_no_list_is_a_failed_one() {
+        let (titles, door, step, folder) = first_step("no-list", 0);
+        let secret = Secret::from_value("the secret of this test");
+        let (route, query) = step["url"].as_str().unwrap().split_once('?').unwrap();
+        for answer in [
+            r#"{"js":{"total_items":1,"data":false}}"#,
+            r#"{"js":{"total_items":1,"data":[null]}}"#,
+        ] {
+            let answers = door
+                .answers
+                .iter()
+                .map(|(op, args, _)| (op.clone(), args.clone(), json!({ "ok": answer })));
+            let odd = Arc::new(Recorded {
+                answers: answers.collect(),
+                asked: Mutex::default(),
+                path: door.path.clone(),
+                slow: false,
+                is_portal: true,
+                slot: 0,
+                strange: Mutex::default(),
+            });
+            let node = Told::default();
+            let asked = Asked::read(route, Some(query)).unwrap();
+            let got = titles.answer(asked, ctx(&step, &secret, true), odd, node.clone());
+            let got = got.await.unwrap();
+            assert_eq!(got.status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
+            assert!(node.0.lock().unwrap().is_empty(), "nothing is gone");
+            assert_eq!(kept(&door.path, &secret), json!({}));
         }
         let _ = std::fs::remove_dir_all(folder);
     }

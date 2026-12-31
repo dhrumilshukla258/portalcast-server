@@ -13,24 +13,25 @@
 //! vocabulary would cost more memory than it saves time. The same words match, and the same score
 //! orders them.
 //!
-//! Left to Node (None): an episode list whose TMDB season is not stored yet (Node fetches it,
-//! `season_missing`), a language tag with a region ("pt-BR"), an episode file without an episode
-//! number, and stored values of a type or form Node would read another way.
+//! A season TMDB was not asked for yet is asked for before the page is made (rust/src/local_season.rs).
+//!
+//! Left to Node (None): an episode file without an episode number, and stored values of a type or form
+//! Node would read another way.
 
 use crate::catalog_page::{Cell, ImageCtx, Kind, json_str};
 use crate::catalog_search::{MIN_FUZZY_LEN, STOP_WORDS, is_year, normalize};
 use crate::episode_info::{
     Season, apply_tmdb_episodes, plain_episode_names, stored_season, tmdb_id_of,
 };
-use crate::home_names;
 use crate::js_json::{JsObject, falsy, restringify};
 use crate::left_to_node::why;
 use crate::local_art::{marker, with_art_urls};
 use crate::settings::js_trim;
 use crate::time::parse_sequelize_date;
-use portalcast_base::language_names::LANGUAGES;
+use portalcast_base::language_names::name_of;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -1168,28 +1169,14 @@ pub fn page_of(conn: &Connection, ask: &Ask, page: usize) -> Option<usize> {
 
 // ── the version picker's label ─────────────────────────────────────────────────
 
-/// catalog.ts languageName: "mal" -> "Malayalam"; Some(None) for a code without a name.
-fn language_name(code: Option<&Value>) -> Option<Option<&'static str>> {
-    let code = match code {
-        None | Some(Value::Null) => return Some(None),
-        Some(Value::String(s)) => js_trim(s).to_lowercase(),
-        // Neither a number nor "true" is a language.
-        Some(Value::Number(_) | Value::Bool(_)) => return Some(None),
-        Some(_) => return None,
-    };
-    if ["", "und", "zxx", "mis", "mul", "root"].contains(&code.as_str()) {
-        return Some(None);
+/// catalog.ts languageName: "mal" -> "Malayalam", "pt-BR" -> "Brazilian Portuguese"; None for what
+/// has no name.
+fn language_name(code: Option<&Value>) -> Option<Cow<'static, str>> {
+    let code = js_trim(code?.as_str()?).to_lowercase();
+    if ["und", "zxx", "mis", "mul", "root"].contains(&code.as_str()) {
+        return None;
     }
-    let table = match code.len() {
-        2 => home_names::LANGUAGE_NAMES,
-        3 => LANGUAGES,
-        // "pt-br": a language and more, which only Node can name. Any other form has no name.
-        _ if code.contains('-') => return None,
-        _ => return Some(None),
-    };
-    let found = table.binary_search_by_key(&code.as_str(), |e| e.0).ok();
-    let name = found.map(|i| table[i].1);
-    Some(name.filter(|n| n.to_lowercase() != code))
+    name_of(&code).filter(|name| name.to_lowercase() != code)
 }
 
 /// catalog.ts localVersionLabel: "Local · Malayalam, English 1080p", from the audio languages of
@@ -1210,12 +1197,12 @@ pub fn version_label(conn: &Connection, content_id: &str) -> Option<Option<Strin
     let mut statement = conn.prepare_cached(&sql).ok()?;
     let mut rows = statement.query([id]).ok()?;
     let mut files = Vec::new();
-    let mut counts: Vec<(&str, usize)> = Vec::new();
+    let mut counts: Vec<(Cow<'static, str>, usize)> = Vec::new();
     while let Some(row) = rows.next().ok()? {
         files.push(File::read(row)?);
-        let mut own: Vec<&str> = Vec::new();
+        let mut own: Vec<Cow<'static, str>> = Vec::new();
         for track in list(&cell(row, 7)?)? {
-            if let Some(name) = language_name(track.as_object()?.get("language"))?
+            if let Some(name) = language_name(track.as_object()?.get("language"))
                 && !own.contains(&name)
             {
                 own.push(name);
@@ -1229,7 +1216,7 @@ pub fn version_label(conn: &Connection, content_id: &str) -> Option<Option<Strin
         }
     }
     counts.sort_by_key(|(_, count)| Reverse(*count));
-    let languages: Vec<&str> = counts.iter().take(3).map(|(n, _)| *n).collect();
+    let languages: Vec<&str> = counts.iter().take(3).map(|(n, _)| &**n).collect();
     let mut label = "Local".to_string();
     if !languages.is_empty() {
         label.push_str(" · ");
@@ -1244,6 +1231,22 @@ pub fn version_label(conn: &Connection, content_id: &str) -> Option<Option<Strin
         }
     }
     Some(Some(label))
+}
+
+/// The show on TMDB to ask for season `season` of the title `id`, when that was never asked and the season has
+/// episodes here.
+pub fn show_to_ask(conn: &Connection, id: i64, season: i64) -> Option<i64> {
+    let show = tmdb_id_of(conn, &format!("L{id}"))??;
+    if !matches!(stored_season(conn, show, season)?, Season::Missing) {
+        return None;
+    }
+    let sql = "SELECT EXISTS (SELECT 1 FROM media_files WHERE itemId = ?1 AND missingSince IS NULL
+                AND episode IS NOT NULL AND COALESCE(season, 1) = ?2)";
+    let has_episodes = conn
+        .prepare_cached(sql)
+        .ok()?
+        .query_row([id, season], |r| r.get::<_, bool>(0));
+    has_episodes.ok()?.then_some(show)
 }
 
 /// tmdbEpisodes.ts withTmdbEpisodes for a season whose number is known.
@@ -1267,7 +1270,8 @@ fn with_tmdb_episodes(
     match stored_season(conn, tmdb, season)? {
         Season::Episodes(episodes) => apply_tmdb_episodes(&mut items, &episodes, images)?,
         Season::None => {}
-        Season::Missing => return why("season_missing"),
+        // local_season.rs asked TMDB before this, and it did not answer.
+        Season::Missing => {}
     }
     Some(items)
 }
@@ -1366,13 +1370,17 @@ mod tests {
     #[test]
     fn languages_have_nodes_names() {
         let name = |code: &str| language_name(Some(&Value::from(code)));
-        assert_eq!(name(" MAL "), Some(Some("Malayalam")));
-        assert_eq!(name("en"), Some(Some("English")));
-        assert_eq!(name("ger"), Some(Some("German")));
-        for none in ["und", "", "xx", "qaa", "english", "e1", "en_us"] {
-            assert_eq!(name(none), Some(None), "{none}");
+        for (code, want) in [
+            (" MAL ", "Malayalam"),
+            ("en", "English"),
+            ("ger", "German"),
+            ("pt-BR", "Brazilian Portuguese"),
+            ("zh-Hant-TW", "Chinese (Traditional, Taiwan)"),
+        ] {
+            assert_eq!(name(code).as_deref(), Some(want), "{code}");
         }
-        assert_eq!(name("pt-BR"), None);
-        assert!(LANGUAGES.is_sorted_by_key(|e| e.0));
+        for none in ["und", "", "xx", "qaa", "english", "e1", "en_us"] {
+            assert_eq!(name(none), None, "{none}");
+        }
     }
 }

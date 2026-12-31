@@ -17,7 +17,7 @@ use crate::match_rules::{
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-const IMG_BASE: &str = "https://image.tmdb.org/t/p";
+pub(crate) const IMG_BASE: &str = "https://image.tmdb.org/t/p";
 /// The widest backdrops below this are not "high-res" (tmdb.ts MIN_BACKDROP_WIDTH).
 const MIN_BACKDROP_WIDTH: f64 = 1920.0;
 const CERT_COUNTRIES: [&str; 5] = ["US", "IN", "GB", "CA", "AU"];

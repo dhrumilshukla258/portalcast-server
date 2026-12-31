@@ -2,17 +2,16 @@
 // (rust/tests/cases/catalog/search-<version>.bin): what Node's ranked title search gives
 // (src/content/catalog/views.ts AllView.searchPositions) over a catalog of about 400 movie titles in
 // 3 categories (one of them hidden) and one series category: the raw position -> snapshot entry
-// table of each "*" view, and for each query the raw positions in Node's order. Queries Rust leaves
-// to Node (nothing to match on) carry `node: true`. Further views have lists
+// table of each "*" view, and for each query the raw positions in Node's order. A query with
+// nothing to match on gives every title. Further views have lists
 // written after the snapshot was built (Node's "extra" entries, a negative raw ref: item -1 - ref of
 // the changed lists in order, recorded as `changed` list texts; a list the snapshot lacks among
-// them); one has a changed title that is not ASCII (`nonAscii`: Rust leaves every query to Node).
-// rust/crates/catalog/src/catalog_search.rs must give the same positions, or None for the `node` ones.
+// them); one has changed titles that are not ASCII.
+// rust/crates/catalog/src/catalog_search.rs must give the same positions.
 // Run: node scripts/in-temp.mjs rust/tests/cases/gen-catalog-search.ts
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { normalizeText } from "../../../src/content/searchIndex";
 
 process.env.SQLITE_DB_PATH = fs.mkdtempSync(path.join(os.tmpdir(), "pc-gen-catalog-search-"));
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
@@ -81,10 +80,9 @@ const typo = (w: string, kind: number) => {
   return w.slice(0, i) + "q" + w.slice(i); // inserted
 };
 
-function queries(type: "movie" | "series", more: any[] = []): { query: string; node?: boolean }[] {
-  const out: { query: string; node?: boolean }[] = [];
-  // Left to Node: nothing to match on.
-  const add = (query: string, _was = false) => { const node = !normalizeText(query); out.push(node ? { query, node } : { query }); };
+function queries(type: "movie" | "series", more: any[] = []): string[] {
+  const out: string[] = [];
+  const add = (query: string) => out.push(query);
   const list = (LISTS[type === "movie" ? "vod_streams_10" : "series_list_20"] as any[]).concat(type === "movie" ? (LISTS.vod_streams_11 as any[]) : [], more);
   // From sampled titles: whole title, first word, 3-letter prefix, joined first two words, a typo each way.
   const pickRand = rng(7);
@@ -107,8 +105,8 @@ function queries(type: "movie" | "series", more: any[] = []): { query: string; n
   // One-edit typos of the four kinds, on words of the catalog (and one only the hidden category has, with and without a typo).
   for (const w of ["midnight", "galaxy", "captain", "dragon", "shadow", "spiderman", "batman", "furious", "express", "kingdom"]) for (let k = 0; k < 4; k++) add(typo(w, k));
   for (const q of ["zephyrwood", "zephyrwod", "zephyrwood chronicles", "quillbert", "qulibert", "quillbert returns", "dragon zephyrwood", "dragon zephyrwod"]) add(q);
-  for (const q of ["amélie", "AMÉLIE", "don’t look up", "日本語", "日本", "café", "spider–man", "ñ"]) add(q, true);
-  for (const q of ["", "   ", "!!!", "&&", "' '"]) add(q, ["", "   ", "!!!", "' '"].includes(q));
+  for (const q of ["amélie", "AMÉLIE", "don’t look up", "日本語", "日本", "café", "spider–man", "ñ"]) add(q);
+  for (const q of ["", "   ", "!!!", "&&", "' '"]) add(q);
   return out;
 }
 
@@ -187,9 +185,9 @@ async function main() {
     if (!view) throw new Error(`no ${type} view`);
     const raw = Array.from(view.refs as Int32Array);
     if (raw.some((r) => r < 0)) throw new Error("extra entries in the view");
-    const cases = queries(type).map(({ query, node }) => {
+    const cases = queries(type).map((query) => {
       const positions = Array.from(view.searchPositions(query) as ArrayLike<number>);
-      return node ? { query, node, positions } : { query, positions };
+      return { query, positions };
     });
     total += cases.length;
     views.push({ type, raw, cases });
@@ -203,7 +201,7 @@ async function main() {
   // A category the snapshot has no list for: visible, its list written after.
   await run("INSERT INTO genres (id, title, number, alias, censored, type, profileId, createdAt, updatedAt) VALUES ('1_movie_13', 'T 1_movie_13', 1, '1_movie_13', 0, 'movie', 1, ?, ?)", [AT, AT]);
   await Genre.update({ title: "touch" }, { where: { id: "none" } });
-  const scenarios: { name: string; type: "movie" | "series"; lists: Record<string, unknown[]>; order: string[]; nonAscii?: boolean }[] = [
+  const scenarios: { name: string; type: "movie" | "series"; lists: Record<string, unknown[]>; order: string[] }[] = [
     { name: "movie lists changed", type: "movie", lists: changedMovies(), order: ["vod_streams_10", "vod_streams_11", "vod_streams_13"] },
     { name: "one movie list changed", type: "movie", lists: { vod_streams_11: changedMovies().vod_streams_11 }, order: ["vod_streams_11"] },
     { name: "a list the snapshot lacks", type: "movie", lists: { vod_streams_13: changedMovies().vod_streams_13 }, order: ["vod_streams_13"] },
@@ -217,9 +215,9 @@ async function main() {
     const raw = Array.from(view.refs as Int32Array);
     if (!raw.some((r) => r < 0)) throw new Error(`${sc.name}: no extra entries`);
     const more = sc.order.flatMap((k) => sc.lists[k] as any[]).filter((i: any) => typeof i?.name === "string");
-    const cases = queries(sc.type, more).map(({ query, node }) => {
+    const cases = queries(sc.type, more).map((query) => {
       const positions = Array.from(view.searchPositions(query) as ArrayLike<number>);
-      return node ? { query, node, positions } : { query, positions };
+      return { query, positions };
     });
     // Titles of the changed lists, whole and in part, ranked with the snapshot's.
     const extra = more.slice(0, 120);
@@ -229,7 +227,7 @@ async function main() {
       for (const query of [q, q.split(" ")[0], q.slice(0, 4)]) cases.push({ query, positions: Array.from(view.searchPositions(query) as ArrayLike<number>) });
     }
     total += cases.length;
-    views.push({ type: sc.type, name: sc.name, raw, changed: sc.order.map((k) => JSON.stringify(sc.lists[k])), nonAscii: !!sc.nonAscii, cases });
+    views.push({ type: sc.type, name: sc.name, raw, changed: sc.order.map((k) => JSON.stringify(sc.lists[k])), cases });
     console.log(`${sc.name}: ${raw.length} positions (${raw.filter((r) => r < 0).length} extra), ${cases.length} queries, ${cases.filter((c) => c.positions.length > 0).length} with hits`);
     await putBack(sc.lists);
   }

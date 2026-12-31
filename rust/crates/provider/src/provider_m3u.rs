@@ -585,7 +585,7 @@ impl M3u {
 }
 
 impl ProviderDoor for M3u {
-    /// `TmdbSeason` is not a question for a playlist: whoever wires this asks Node for it.
+    /// TMDB's questions are not for a playlist: whoever wires this asks elsewhere.
     async fn ask_provider(&self, op: Op, args: Value) -> provider_door::Answer {
         use provider_door::Answer;
         let Some(list) = self.list() else {
@@ -597,7 +597,7 @@ impl ProviderDoor for M3u {
             Op::MovieLink => list.movie_link(LinkAsk::from_args(&args)).await,
             Op::SeriesLink => list.series_link(LinkAsk::from_args(&args)).await,
             Op::Expiry => Ok(list.expiry()),
-            Op::TmdbSeason => return Answer::Failed(None),
+            Op::TmdbSeason | Op::TmdbSeasonCount => return Answer::Failed(None),
         };
         door_answer(got)
     }

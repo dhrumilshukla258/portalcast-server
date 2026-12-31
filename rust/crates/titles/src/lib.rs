@@ -18,6 +18,7 @@ pub mod testing;
 pub mod title_people;
 pub mod title_store;
 pub mod tmdb_meta;
+pub mod tmdb_season;
 
 // The crates' modules by their old names, `crate::time` and so on (docs/rust-crates-plan.md).
 #[cfg(test)]

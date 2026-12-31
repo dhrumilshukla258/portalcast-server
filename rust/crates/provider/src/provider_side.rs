@@ -684,7 +684,9 @@ impl<C: AskText> ProviderDoor for Doors<C> {
         };
         match (side.now(), op) {
             // TMDB is asked, not the provider.
-            (_, Op::TmdbSeason) | (Now::Node, _) => self.node.ask_provider(op, args).await,
+            (_, Op::TmdbSeason | Op::TmdbSeasonCount) | (Now::Node, _) => {
+                self.node.ask_provider(op, args).await
+            }
             (Now::Nobody, _) => Answer::Down,
             (Now::Stalker, _) => side.stalker.ask_provider(op, args).await,
             (Now::Xtream, Op::Expiry) => {

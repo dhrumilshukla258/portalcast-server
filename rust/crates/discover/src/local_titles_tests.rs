@@ -180,7 +180,7 @@ fn answers_match_nodes_routes() {
     }
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
     assert!(
-        answered >= 155 && left >= 7,
+        answered >= 158 && left >= 3,
         "{answered} answered, {left} left"
     );
 }

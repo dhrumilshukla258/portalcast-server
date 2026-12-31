@@ -688,7 +688,7 @@ impl Stalker {
 }
 
 impl ProviderDoor for Stalker {
-    /// `TmdbSeason` is not a question for a portal: whoever wires this asks Node for it.
+    /// TMDB's questions are not for a portal: whoever wires this asks elsewhere.
     async fn ask_provider(&self, op: Op, args: Value) -> provider_door::Answer {
         use provider_door::Answer;
         let Some(session) = self.session() else {
@@ -700,7 +700,7 @@ impl ProviderDoor for Stalker {
             Op::MovieLink => session.movie_link(LinkAsk::from_args(&args)).await,
             Op::SeriesLink => session.series_link(LinkAsk::from_args(&args)).await,
             Op::Expiry => Ok(session.expiry().await),
-            Op::TmdbSeason => return Answer::Failed(None),
+            Op::TmdbSeason | Op::TmdbSeasonCount => return Answer::Failed(None),
         };
         door_answer(got)
     }

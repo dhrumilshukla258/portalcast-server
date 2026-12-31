@@ -7,6 +7,7 @@ mod alone;
 mod control;
 mod front;
 mod launch;
+mod local_season;
 mod notices;
 mod small_routes;
 mod start_up;
@@ -29,8 +30,8 @@ use portalcast_base::{
     local_time, log, password, query, schema, secret, settings, time, title_clean, web_app,
 };
 use portalcast_catalog::{
-    answer_version, catalog_category, catalog_groups, catalog_page, catalog_route, override_store,
-    title_details,
+    answer_version, catalog_category, catalog_groups, catalog_page, catalog_route, local_titles,
+    override_store, title_details,
 };
 use portalcast_discover::{discover_route, home_facts, online_lists};
 use portalcast_library::{jellyfin_sync, library_probe, library_scan};
@@ -48,7 +49,7 @@ use portalcast_play::{downloads, play_link, title_open};
 use portalcast_provider::{provider_pace, provider_side, provider_wire};
 use portalcast_titles::{
     catalog_build, enrich_fixups, enrich_run, enrich_sources, imdb_build, imdb_match, match_fix,
-    people_jobs, title_store,
+    people_jobs, title_store, tmdb_season,
 };
 use portalcast_tv::{channel_list, guide, sports, sports_fetch, sports_leagues, sports_skip};
 use portalcast_upkeep::{catalog_keeper, cleanup, jobs, poster_prefill, storage_steps};

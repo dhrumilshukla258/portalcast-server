@@ -50,7 +50,8 @@ const SAFE_ABSOLUTE_IMAGE_HOSTS = new Set(["image.tmdb.org"]);
 // same way an absolute TMDB URL already does. Callers with no request
 // context don't pass origin and get the relative result back.
 export function proxiedImageUrl(url?: string, origin?: string): string {
-  if (!url) return "";
+  // A portal may write an empty list for "none".
+  if (!url || typeof url !== "string") return "";
   // Local-library artwork (content/library/art.ts): a signed URL to the file on the NAS.
   if (isArtMarker(url)) return artUrl(url, origin);
   if (!url.startsWith("http")) return url;

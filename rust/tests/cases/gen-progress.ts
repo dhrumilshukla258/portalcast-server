@@ -2,7 +2,7 @@
 // route (src/routes/account/user.ts, with the viewer store, content/progressMirror.ts and
 // titleRows behind it), signed in with a real token, on a temp database (the catalogSnapshot
 // setting is off, so titleRows reads the database). The tables Rust reads are dumped once;
-// each case records the status and body, and `leftToNode` where Rust must not answer.
+// each case records the body.
 // Run: node scripts/in-temp.mjs rust/tests/cases/gen-progress.ts
 import fs from "fs";
 import os from "os";
@@ -68,8 +68,6 @@ const VIEWERS: Record<number, P[]> = {
   6: [{ media: "x", progress: 1, completed: 0, age: 1, meta: `{"big":1e21,"small":1e-7}` }],
   7: [{ media: "x", progress: 1, completed: 0, age: 1, meta: { screenshot_uri: "local-art:12:poster:3" } }],
 };
-// Users whose answer Rust leaves to Node.
-const LEFT = new Set([5, 6]);
 
 interface Title { id: string; group: string | null; hd?: string | null; sd?: string | null }
 const TITLES: Title[] = [
@@ -147,7 +145,7 @@ async function main() {
     const res = await server.inject({ method: "GET", url: "/api/user/progress", headers });
     if (res.statusCode !== 200) throw new Error(`${a.name}: ${res.statusCode} ${res.payload}`);
     const origin = `${(a.headers ?? HOST)["x-forwarded-proto"] ?? "http"}://${(a.headers ?? HOST)["x-forwarded-host"] ?? (a.headers ?? HOST).host}`;
-    cases.push({ name: a.name, user: a.user, origin, imageCacheGb, activeProfile: a.activeProfile ?? null, leftToNode: LEFT.has(a.user), body: res.payload });
+    cases.push({ name: a.name, user: a.user, origin, imageCacheGb, activeProfile: a.activeProfile ?? null, body: res.payload });
   }
   const file = path.join(here, "progress.json");
   fs.writeFileSync(file, JSON.stringify({ secret: SECRET, tables, cases }) + "\n");

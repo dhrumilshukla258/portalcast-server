@@ -147,7 +147,7 @@ const GENRES = [["1_movie_10", "Hindi Films", "movie", 1], ["1_movie_11", "World
 const MEDIA = [[1, "episode", "7001", 1920, 800], [1, "episode", "7003", 1280, 720], [1, "movie", "101", 3840, 2160], [2, "episode", String(SPAN + 7001), 720, 480], [1, "episode", "8801", 1920, 1080], [1, "episode", "1", 640, 360]];
 
 // ---- requests --------------------------------------------------------------------------------
-interface Ask { url: string; origin?: string; user?: number; sql?: string; restart?: boolean; node?: string; portal?: Row }
+interface Ask { url: string; origin?: string; user?: number; sql?: string; restart?: boolean; node?: string; counts?: number; portal?: Row }
 interface Scenario { name: string; profile?: number; native?: boolean; steps: Ask[] }
 const M = (q: string, more: Partial<Ask> = {}): Ask => ({ url: `/api/v2/movies?${q}`, ...more });
 const S = (q: string, more: Partial<Ask> = {}): Ask => ({ url: `/api/v2/series?${q}`, ...more });
@@ -271,7 +271,7 @@ const STALKER: Scenario[] = [
   },
   { name: "a part shown again", steps: [S("category=20&movieId=305"), S("category=20&movieId=305&seasonId=m:4:305.4040"), S("category=20&movieId=305&seasonId=m:4:305.4040", away), S("category=20&movieId=305&seasonId=4040"), S("category=20&movieId=305&seasonId=m:0:305.4040")] },
   { name: "one part alone", steps: [S("category=*&movieId=311"), S("category=*&movieId=311&seasonId=m:3:311.3131"), S("category=*&movieId=311&seasonId=m:3:311.3131&page=2"), S("category=*&movieId=311", { ...away, ...forget }), S("category=*&movieId=311&page=2")] },
-  { name: "TMDB's count decides", steps: [S("category=20&movieId=321", { node: "season_count" }), S("category=20&movieId=321&seasonId=m:4:321.3214"), S("category=20&movieId=331"), S("category=20&movieId=332"), S("category=20&movieId=331&seasonId=m:4:331.3311"), S("category=20&movieId=332&seasonId=m:1:332.3321")] },
+  { name: "TMDB's count decides", steps: [S("category=20&movieId=321", { counts: 8321 }), S("category=20&movieId=321", { ...away, ...forget, counts: 8321 }), S("category=20&movieId=321&seasonId=m:4:321.3214"), S("category=20&movieId=331"), S("category=20&movieId=332"), S("category=20&movieId=331&seasonId=m:4:331.3311"), S("category=20&movieId=332&seasonId=m:1:332.3321")] },
   { name: "parts that are gone", steps: [S("category=20&movieId=341")] },
   { name: "a part that fails", steps: [S("category=20&movieId=352", { portal: { 351: new Refused(500) } }), S("category=20&movieId=352&seasonId=m:2:351.9~352.3521", { portal: { 351: new Refused(500) } }), S("category=20&movieId=352&seasonId=m:2:351.9", { portal: { 351: new Refused(500) } })] },
   {
@@ -509,11 +509,13 @@ async function main() {
           const kept = await xtreamCache.get<any>(`tmdb_tv_season_${tmdbId}_${season}`);
           asked.push(["tmdb_season", { tmdbId, season }, { ok: JSON.stringify(Array.isArray(kept) ? kept : null) }]);
         }
+        // Node asks for every show in parts, Rust where the count could change the numbers.
+        if (step.counts) asked.push(["tmdb_season_count", { tmdbId: step.counts }, { ok: String(TMDB_COUNTS[step.counts]) }]);
         const common = { url: step.url, origin, ...(sql ? { sql } : {}), ...(step.restart ? { restart: true } : {}), asked: asked.filter((a, i) => asked.findIndex((b) => JSON.stringify(b) === JSON.stringify(a)) === i), count: asked.length };
         const keptRows = await detail();
         if (step.node) {
           steps.push({ ...common, node: step.node });
-          if (step.node !== "season_count") for (const r of keptRows) if (!had.has(r.cacheKey)) removed += keptRow(r.cacheKey, JSON.parse(plain(r.response)), LATER, r.profileId);
+          for (const r of keptRows) if (!had.has(r.cacheKey)) removed += keptRow(r.cacheKey, JSON.parse(plain(r.response)), LATER, r.profileId);
           continue;
         }
         steps.push({ ...common, status: res.statusCode, body: plain(res.payload), gone: [...empty].map(([id, category]) => ({ id, category, slot: profile - 1, titles: 0 })).sort((a, b) => (a.id < b.id ? -1 : 1)), kept: Object.fromEntries(keptRows.map((r) => [r.cacheKey, md5(plain(r.response))])) });

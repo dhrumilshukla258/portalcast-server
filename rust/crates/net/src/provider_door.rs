@@ -17,13 +17,14 @@
 //! | `Movies`, `Series` | those of getMovies and getSeries (src/providers/Provider.ts), with this server's ids: `{category, page, movieId?, seasonId?, episodeId?, search?, sort?}` |
 //! | `MovieLink`, `SeriesLink` | `{series, id, download?, cmd?}`. `id` may be the text of a query: Node makes the number of it as its own route does. `cmd` is the opened command (sealed_cmd.rs) |
 //! | `Expiry` | `{}` |
-//! | `TmdbSeason` | `{tmdbId, season}`: Node asks TMDB and keeps the answer (`tmdb_tv_season_*` in xtream_cache). Look there first |
+//! | `TmdbSeason` | `{tmdbId, season}`: whoever keeps the titles (title_side.rs, else Node) asks TMDB and keeps the answer (`tmdb_tv_season_*` in xtream_cache). Look there first |
+//! | `TmdbSeasonCount` | `{tmdbId}`: how many seasons TMDB lists, `null` for unknown; remembered for a day by the same one |
 
 use serde_json::{Value, json};
 use std::future::Future;
 use std::time::Duration;
 
-const PATH: &str = "/__front/provider";
+pub const PATH: &str = "/__front/provider";
 /// Node is the side that gives up: the setting providerTimeoutMs (120 s, up to 600 s) for each try, and
 /// there can be several. This only ends a call Node has forgotten.
 const LIMIT: Duration = Duration::from_secs(60 * 60);
@@ -36,6 +37,7 @@ pub enum Op {
     SeriesLink,
     Expiry,
     TmdbSeason,
+    TmdbSeasonCount,
 }
 
 impl Op {
@@ -47,6 +49,7 @@ impl Op {
             Op::SeriesLink => "series_link",
             Op::Expiry => "expiry",
             Op::TmdbSeason => "tmdb_season",
+            Op::TmdbSeasonCount => "tmdb_season_count",
         }
     }
 }

@@ -1,14 +1,14 @@
 //! GET /api/v2/movies and /api/v2/series with `category=*` ("All Movies" / "All Series",
-//! browsed or searched), one of the provider's categories, and My Library's titles
-//! (local_titles.rs): the whole answer, as Node's routes/stalkerV2/movies.ts and series.ts give it.
+//! browsed or searched), one of the provider's categories (browsed or searched), and My Library's
+//! titles (local_titles.rs): the whole answer, as Node's routes/stalkerV2/movies.ts and series.ts give it.
 //! The list is catalog_all.rs, each item catalog_page.rs; this holds what they share between
 //! requests: the newest snapshot file Node saved, a connection of its own (a page never waits
 //! for, nor holds up, the gate's), and the browse list, kept until a list, an override or a
 //! genre changes. rust/tests/cases/catalog-route.json is recorded from Node's own routes.
 //!
 //! Left to Node (None): any other query (a provider title's seasons or files, a virtual
-//! category), an answer Node kept in content_cache for the same query, and whatever
-//! catalog_all.rs, catalog_page.rs and local_titles.rs leave to it.
+//! category while there is Node, a page that is no number), an answer Node kept in content_cache for
+//! the same query, and whatever catalog_all.rs, catalog_page.rs and local_titles.rs leave to it.
 
 use crate::catalog_all::{AllList, ListChecks, all_list};
 use crate::catalog_file::{CatalogFile, Tiers};
@@ -34,14 +34,15 @@ const PER_PAGE: usize = 14;
 /// The file blocks kept in memory for this route (catalog_file.rs tier 2). A page reads a few
 /// columns at 14 places, so a small cache does.
 const CACHE_BYTES: usize = 8 << 20;
-/// A longer search goes to Node.
-const MAX_SEARCH: usize = 200;
+/// The longest search, category or other value taken, in bytes; no title is near it.
+const MAX_VALUE: usize = 1000;
 
 /// What a request for a page of a list, or for a title of My Library, asks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
     kind: Kind,
-    /// "*" for all, else one of the provider's categories.
+    /// "*" for all, "" for none given (the groups are shown then), else one of the provider's
+    /// categories.
     category: String,
     page: usize,
     /// The search, when there is one.
@@ -65,20 +66,24 @@ impl Asked {
             _ => return None,
         };
         let mut given: BTreeMap<&str, String> = BTreeMap::new();
-        for pair in query?.split('&') {
-            let (key, value) = pair.split_once('=')?;
+        for pair in query.unwrap_or_default().split('&') {
+            if pair.is_empty() {
+                continue;
+            }
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
             let value = decoded(value)?;
-            let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'*');
             let ok = match key {
                 "page" => {
                     (1..=6).contains(&value.len())
                         && value.bytes().all(|b| b.is_ascii_digit())
                         && !value.starts_with('0')
                 }
-                "search" => value.len() <= MAX_SEARCH,
-                "category" | "movieId" | "seasonId" | "episodeId" | "sort" | "pageAtaTime"
-                | "v" | "seasonNumber" => value.bytes().all(plain),
-                _ => false,
+                // The routes pass over what they do not know; "__proto__" is another thing to hapi.
+                _ => {
+                    value.len() <= MAX_VALUE
+                        && key != "__proto__"
+                        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                }
             };
             // A repeated name is a list to hapi.
             if !ok || given.insert(key, value).is_some() {
@@ -103,26 +108,25 @@ impl Asked {
                 local,
             });
         }
-        if titles
-            .iter()
-            .any(|k| given.get(k).is_some_and(|v| v != "0"))
-            || given.contains_key("seasonNumber")
-        {
+        if titles.iter().any(|k| {
+            given
+                .get(k)
+                .is_some_and(|v| !matches!(v.as_str(), "" | "0"))
+        }) {
             return None;
         }
-        // A provider category's id; "0" is a redirect, "vcat_" one of our own.
-        let category = given.get("category").cloned()?;
-        let provider =
-            category.bytes().all(|b| b.is_ascii_digit()) && category.bytes().any(|b| b != b'0');
-        // One of the admin's own: only without Node, who answers it else.
-        let is_own = category.starts_with("vcat_") && crate::rust_switch::is_on();
-        if category != "*" && !provider && !is_own {
+        // Any text a provider names a category with. `category == 0` is none in Node.
+        let mut category = given.get("category").cloned().unwrap_or_default();
+        if category.bytes().all(|b| b == b'0') {
+            category.clear();
+        }
+        // One of the admin's own ("vcat_"): only without Node, who answers it else; a search there is
+        // passed over, as in Node.
+        let is_own = category.starts_with("vcat_");
+        if is_own && !crate::rust_switch::is_on() {
             return None;
         }
-        // A search inside one category is another list in Node (filterBySearch).
-        if category != "*" && search.is_some() {
-            return None;
-        }
+        let search = search.filter(|_| !is_own);
         let json = serde_json::to_string(&given).ok()?;
         Some(Asked {
             kind,
@@ -138,11 +142,22 @@ impl Asked {
 
     /// What this page needs from the provider first (catalog_category.rs); `conn` reads the server's database.
     pub fn needs(&self, conn: &Connection, now_ms: u64) -> crate::catalog_category::Needs {
-        if self.local.is_some() || self.search.is_some() {
+        if self.local.is_some() || self.search.is_some() || self.category.is_empty() {
             return crate::catalog_category::Needs::Nothing;
         }
         let is_series = self.kind == Kind::Series;
         crate::catalog_category::needs(conn, is_series, &self.category, now_ms)
+    }
+
+    /// The title of My Library and its season, when that season's episodes are asked for. Specials have no number on TMDB.
+    pub fn local_season(&self) -> Option<(i64, i64)> {
+        match self.local {
+            Some(Ask::Episodes {
+                title,
+                season: Some(season),
+            }) if season > 0 => Some((title, season)),
+            _ => None,
+        }
     }
 
     /// Whether it is of the series, and which category.
@@ -284,6 +299,12 @@ impl Catalog {
     pub fn answer(&self, asked: &Asked, ctx: &Ctx) -> Option<Outcome> {
         if let Some(ask) = &asked.local {
             return self.local(asked, ask, ctx);
+        }
+        if asked.category.is_empty() {
+            return Some(crate::catalog_groups::moved(match asked.kind {
+                Kind::Movie => "/api/v2/movie-groups",
+                Kind::Series => "/api/v2/series-groups",
+            }));
         }
         let (file, number) = {
             let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
@@ -438,6 +459,7 @@ impl Catalog {
                 &self.checks,
                 ctx.now_ms,
                 is_alone,
+                asked.search.as_deref(),
             )
             .or_else(|| why("list_changed"))?;
             let items = objects(list.page(file, offset, PER_PAGE)?)?;
@@ -659,11 +681,25 @@ mod checks {
             search("category=*&search=caf%C3%A9").as_deref(),
             Some("café")
         );
+        // As hapi reads them; what the routes do not know is passed over.
         for q in [
-            "category=0",
+            "category=*&movieId=",
+            "category=*&seasonNumber=1",
+            "category=*&other=1",
+            "category=*&",
+            "category=*&sort=a%20b",
+        ] {
+            assert_eq!(page(q), Some(1), "{q}");
+        }
+        let category = |q: &str| Asked::read("/api/v2/movies", Some(q)).unwrap().category;
+        assert_eq!(category("category=10&search=a"), "10");
+        assert_eq!(category("category=4k_movies"), "4k_movies");
+        assert_eq!(category("category=Kr%C3%ADmi+%26%20Drama"), "Krími & Drama");
+        for none in ["category=0", "category=", "category", "page=1", ""] {
+            assert_eq!(category(none), "", "{none}");
+        }
+        for q in [
             "category=vcat_1",
-            "category=10&search=a",
-            "page=1",
             "category=*&page=0",
             "category=*&page=01",
             "category=*&page=x",
@@ -672,21 +708,16 @@ mod checks {
             "category=*&search=a%0Ab",
             "category=*&search=50%",
             "category=*&movieId=5",
-            "category=*&movieId=",
-            "category=*&seasonNumber=1",
             "category=local&movieId=5",
             "category=*&movieId=L05",
             "category=*&movieId=Lx",
             "category=*&page=1&page=2",
-            "category=*&other=1",
-            "category=*&",
-            "category",
-            "category=*&sort=a%20b",
+            "category=*&__proto__=1",
             "category=*&page=1234567",
         ] {
             assert_eq!(page(q), None, "{q}");
         }
-        assert_eq!(Asked::read("/api/v2/movies", None), None);
+        assert!(Asked::read("/api/v2/movies", None).is_some());
         assert_eq!(Asked::read("/api/v2/groups", Some("category=*")), None);
     }
 
@@ -738,7 +769,7 @@ mod checks {
             for case in state["cases"].as_array().unwrap() {
                 let url = case["url"].as_str().unwrap();
                 let label = format!("{name}: {url}");
-                let (path, query) = url.split_once('?').unwrap();
+                let (path, query) = url.split_once('?').unwrap_or((url, ""));
                 let mut headers = HeaderMap::new();
                 for (k, v) in case["headers"].as_object().unwrap() {
                     headers.insert(
@@ -773,6 +804,13 @@ mod checks {
                     wrong.push(format!("{label}: not left to Node"));
                     continue;
                 }
+                if let Some(place) = case["location"].as_str() {
+                    if outcome.status != StatusCode::FOUND || outcome.json != place {
+                        wrong.push(format!("{label}: not sent to {place}"));
+                    }
+                    answered += 1;
+                    continue;
+                }
                 let want = case["body"].as_str().unwrap();
                 if outcome.json != want {
                     wrong.push(format!("{label}: {}", difference(&outcome.json, want)));
@@ -788,7 +826,7 @@ mod checks {
         }
         assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
         assert!(
-            answered >= 24 && left >= 4,
+            answered >= 30 && left >= 3,
             "{answered} answered, {left} left"
         );
     }

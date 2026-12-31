@@ -14,23 +14,24 @@
 //! A title of My Library among the items (local_titles.rs) keeps its own art and gets its files'
 //! version label.
 //!
-//! The database is read as Node reads it, per page. Left to Node (None): a stream link pointing
-//! upstream (Node seals it), an image address with characters the two URL parsers may read
-//! differently, stored values of a type Node would turn into something else (text in a number
-//! column), and media_info ids not stored in normal form.
+//! The database is read as Node reads it, per page. Left to Node (None): one of this server's own
+//! signed image addresses with characters the two URL parsers may write differently, and stored
+//! values of a type Node would turn into something else (text in a number column).
 
-use crate::js_json::{JsObject, falsy};
+use crate::js_json::{JsObject, falsy, js_string};
 use crate::local_art::{art_url, is_marker, with_art_urls};
 use crate::local_titles;
+use crate::sealed_cmd::seal;
 use crate::secret::{Secret, b64url};
-use crate::settings::js_trim;
 use crate::title_clean::Rules;
 pub use portalcast_base::js_number::js_number;
+pub use portalcast_base::media_id::normalize_id;
 use regex::Regex;
 use rusqlite::Connection;
 use rusqlite::types::ValueRef;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 pub use portalcast_base::kind::Kind;
@@ -69,10 +70,12 @@ pub enum Owner<'a> {
     Nobody,
 }
 
-/// Whether every media_info id is stored as mediaInfo.ts normalizeId writes it (Node's lookup
-/// normalizes stored ids; this one reads them by their normal form). Every row Node writes is
-/// normal, so a yes is kept; a no is looked at again after a minute.
-pub struct MediaIds(Mutex<Option<(Instant, bool)>>);
+/// The media_info ids that are not stored as mediaInfo.ts normalizeId writes them, by their normal
+/// form (Node's lookup normalizes stored ids; the index has them as they are stored). Both servers
+/// write normal ones only, so "none" is kept; any others are looked for again after a minute.
+pub struct MediaIds(Mutex<Option<(Instant, OddIds)>>);
+
+type OddIds = Arc<HashMap<String, Vec<String>>>;
 
 impl Default for MediaIds {
     fn default() -> MediaIds {
@@ -85,34 +88,34 @@ impl MediaIds {
         MediaIds(Mutex::new(None))
     }
 
-    fn all_normal(&self, conn: &Connection) -> Option<bool> {
+    fn odd(&self, conn: &Connection) -> Option<OddIds> {
         let mut slot = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((at, ok)) = *slot
-            && (ok || at.elapsed() < Duration::from_secs(60))
+        if let Some((at, odd)) = &*slot
+            && (odd.is_empty() || at.elapsed() < Duration::from_secs(60))
         {
-            return Some(ok);
+            return Some(odd.clone());
         }
         let mut statement = conn.prepare_cached("SELECT itemId FROM media_info").ok()?;
         let mut rows = statement.query([]).ok()?;
-        let mut ok = true;
+        let mut odd: HashMap<String, Vec<String>> = HashMap::new();
         while let Some(row) = rows.next().ok()? {
-            let normal = match row.get_ref(0).ok()? {
-                ValueRef::Text(t) => std::str::from_utf8(t)
-                    .ok()
-                    .and_then(|s| normalize_id(s).map(|n| n == s))
-                    .unwrap_or(false),
-                _ => false,
+            let ValueRef::Text(id) = row.get_ref(0).ok()? else {
+                continue;
             };
-            if !normal {
-                ok = false;
-                break;
+            let Ok(id) = std::str::from_utf8(id) else {
+                continue;
+            };
+            let normal = normalize_id(id);
+            if normal != id {
+                odd.entry(normal).or_default().push(id.into());
             }
         }
-        *slot = Some((Instant::now(), ok));
-        Some(ok)
+        let odd = Arc::new(odd);
+        *slot = Some((Instant::now(), odd.clone()));
+        Some(odd)
     }
 }
 
@@ -202,9 +205,7 @@ pub use portalcast_base::js_json::json_str;
 
 /// The text of a JSON string value; None for anything else.
 pub fn raw_str(raw: &str) -> Option<String> {
-    raw.starts_with('"')
-        .then(|| serde_json::from_str::<String>(raw).ok())
-        .flatten()
+    raw.starts_with('"').then(|| js_string(Some(raw))).flatten()
 }
 
 fn truthy(raw: Option<&str>) -> bool {
@@ -220,42 +221,9 @@ fn or<'a>(values: &[Option<&'a str>]) -> Option<&'a str> {
         .unwrap_or(*values.last()?)
 }
 
-/// `String(v)` of a stored value; None for an object or array.
-fn js_string_of(raw: Option<&str>) -> Option<String> {
-    let Some(raw) = raw else {
-        return Some("undefined".into());
-    };
-    match raw.as_bytes().first()? {
-        b'"' => raw_str(raw),
-        b'{' | b'[' => None,
-        _ => Some(raw.to_string()),
-    }
-}
-
 /// `x ?? y` of stored values (absent and null go to the next).
 fn coalesce<'a>(a: Option<&'a str>, b: Option<&'a str>) -> Option<&'a str> {
     a.filter(|v| *v != "null").or(b)
-}
-
-/// mediaInfo.ts normalizeId; None where JavaScript's number would not be exact.
-pub fn normalize_id(id: &str) -> Option<String> {
-    let s = js_trim(id);
-    let s = ["movie_", "series_", "episode_"]
-        .iter()
-        .find_map(|p| s.strip_prefix(p))
-        .unwrap_or(s);
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
-        return Some(s.to_string());
-    }
-    let digits = s.trim_start_matches('0');
-    if digits.len() > 15 {
-        return None;
-    }
-    Some(if digits.is_empty() {
-        "0".into()
-    } else {
-        digits.to_string()
-    })
 }
 
 /// mediaInfo.ts qualityLabel.
@@ -314,13 +282,7 @@ pub fn proxied_image_url(url: &str, ctx: &ImageCtx) -> Option<String> {
     if !url.starts_with("http") {
         return Some(url.to_string());
     }
-    if url.chars().any(|c| !c.is_ascii() || c.is_ascii_control()) {
-        return None;
-    }
     if let Ok(parsed) = url::Url::parse(url) {
-        if parsed.scheme() != "http" && parsed.scheme() != "https" {
-            return None;
-        }
         if parsed.host_str() == Some("image.tmdb.org") {
             return Some(cached_tmdb_url(url, ctx));
         }
@@ -346,13 +308,12 @@ pub fn proxied_image_url(url: &str, ctx: &ImageCtx) -> Option<String> {
     Some(format!("{}/api/images/proxy?u={u}&s={s}", ctx.origin))
 }
 
-/// proxiedImageUrl of an item's value, as JSON: "" for a falsy one; None for a value that is
-/// not text (Node's call would throw).
-fn proxied_value(raw: Option<&str>, ctx: &PageCtx) -> Option<String> {
-    if !truthy(raw) {
-        return Some("\"\"".into());
+/// proxiedImageUrl of an item's value, as JSON: "" for a falsy one, and for one that is not text.
+fn proxied_value(raw: Option<&str>, images: &ImageCtx) -> Option<String> {
+    match raw.filter(|raw| raw.starts_with('"') && *raw != "\"\"") {
+        None => Some("\"\"".into()),
+        Some(raw) => Some(json_str(&proxied_image_url(&raw_str(raw)?, images)?)),
     }
-    Some(json_str(&proxied_image_url(&raw_str(raw?)?, &ctx.images)?))
 }
 
 fn proxied_cell(cell: &Cell, ctx: &PageCtx) -> Option<String> {
@@ -366,7 +327,7 @@ fn proxied_cell(cell: &Cell, ctx: &PageCtx) -> Option<String> {
 fn route_changes(item: &mut JsObject, kind: Kind, series_flag: &str) -> Option<()> {
     match kind {
         Kind::Movie => {
-            let id = json_str(&js_string_of(item.get("stream_id"))?);
+            let id = json_str(&js_string(item.get("stream_id"))?);
             let shot = or(&[
                 item.get("screenshot_uri"),
                 item.get("stream_icon"),
@@ -380,7 +341,7 @@ fn route_changes(item: &mut JsObject, kind: Kind, series_flag: &str) -> Option<(
             if series_flag == "__proto__" {
                 return None;
             }
-            let id = json_str(&js_string_of(item.get("series_id"))?);
+            let id = json_str(&js_string(item.get("series_id"))?);
             let empty = Some("\"\"");
             let shot = or(&[item.get("screenshot_uri"), item.get("cover"), empty])?.to_string();
             let description = or(&[item.get("description"), item.get("plot"), empty])?.to_string();
@@ -451,7 +412,7 @@ fn with_stored_details(item: &mut JsObject, meta: Option<&Meta>, ctx: &PageCtx) 
         .filter(|r| r.starts_with('"') && *r != "\"\"")
         .map(String::from);
     let Some(meta) = meta.filter(|m| m.tmdb_id.truthy()) else {
-        let shot = proxied_value(item.get("screenshot_uri"), ctx)?;
+        let shot = proxied_value(item.get("screenshot_uri"), &ctx.images)?;
         item.set("screenshot_uri", Some(shot));
         item.set("backdrop_path", existing_backdrop);
         return Some(());
@@ -459,7 +420,7 @@ fn with_stored_details(item: &mut JsObject, meta: Option<&Meta>, ctx: &PageCtx) 
     let shot = if meta.poster.truthy() {
         proxied_cell(&meta.poster, ctx)?
     } else {
-        proxied_value(item.get("screenshot_uri"), ctx)?
+        proxied_value(item.get("screenshot_uri"), &ctx.images)?
     };
     let backdrop = if meta.backdrop.truthy() {
         Some(proxied_cell(&meta.backdrop, ctx)?)
@@ -685,18 +646,18 @@ fn without_upstream_fields(item: &mut JsObject, ctx: &PageCtx) -> Option<()> {
     }
     if let Some(cmd) = item.get("cmd")
         && let Some(text) = raw_str(cmd)
-        && crate::sealed_cmd::is_upstream_link(&text, None)
+        && let Cow::Owned(sealed) = seal(&text, Some(ctx.images.origin), ctx.images.secret)
     {
-        return None; // Node seals it (infra/sealedCmd.ts)
+        item.set("cmd", Some(json_str(&sealed)));
     }
     let name = or(&[item.get("name"), item.get("title")]).filter(|v| truthy(Some(*v)));
     let Some(name) = name else { return Some(()) };
-    let name = js_string_of(Some(name))?;
+    let name = js_string(Some(name))?;
     let year = match or(&[item.get("year"), item.get("releaseDate")]).filter(|v| truthy(Some(*v))) {
-        Some(raw) => js_string_of(Some(raw))?,
+        Some(raw) => js_string(Some(raw))?,
         None => String::new(),
     };
-    let (key, clean) = ctx.rules.title_fields(&name, &year)?;
+    let (key, clean) = ctx.rules.title_fields(&name, &year);
     item.set("title_key", Some(json_str(&key)));
     item.set("clean_name", Some(json_str(&clean)));
     Some(())
@@ -708,25 +669,30 @@ pub fn with_video_info(conn: &Connection, items: &mut [JsObject], ctx: &PageCtx)
         .iter()
         .map(|it| match coalesce(it.get("stream_id"), it.get("id")) {
             None | Some("null") => Some(None),
-            Some(raw) => normalize_id(&js_string_of(Some(raw))?).map(Some),
+            Some(raw) => Some(Some(normalize_id(&js_string(Some(raw))?))),
         })
         .collect::<Option<_>>()?;
     let wanted: Vec<&String> = ids.iter().flatten().collect();
     if wanted.is_empty() {
         return Some(());
     }
-    if !ctx.media_ids.all_normal(conn)? {
-        return None;
-    }
+    // Also as an older row may have them stored.
+    let odd = ctx.media_ids.odd(conn)?;
+    let as_stored: Vec<&String> = wanted
+        .iter()
+        .filter_map(|id| odd.get(*id))
+        .flatten()
+        .chain(wanted.iter().copied())
+        .collect();
     let sql = format!(
-        "SELECT itemId, width, height, fps, codec FROM media_info WHERE profileId = ? AND itemType = 'movie' AND itemId IN ({})",
-        in_list(wanted.len())
+        "SELECT itemId, width, height, fps, codec FROM media_info WHERE profileId = ? AND itemType = 'movie' AND itemId IN ({}) ORDER BY rowid",
+        in_list(as_stored.len())
     );
     let mut statement = conn.prepare(&sql).ok()?;
     let params: Vec<rusqlite::types::Value> =
         std::iter::once(rusqlite::types::Value::Integer(ctx.profile_id))
             .chain(
-                wanted
+                as_stored
                     .iter()
                     .map(|s| rusqlite::types::Value::Text((*s).clone())),
             )
@@ -745,7 +711,7 @@ pub fn with_video_info(conn: &Connection, items: &mut [JsObject], ctx: &PageCtx)
             c(3)?.json()?,
             c(4)?.json()?
         );
-        video.insert(id, json);
+        video.insert(normalize_id(&id), json);
     }
     for (item, id) in items.iter_mut().zip(&ids) {
         if let Some(json) = id.as_ref().and_then(|id| video.get(id)) {
@@ -760,7 +726,7 @@ fn label_id(item: &JsObject) -> Option<String> {
     let id = [item.get("stream_id"), item.get("series_id"), item.get("id")]
         .into_iter()
         .fold(None, coalesce);
-    js_string_of(Some(id.unwrap_or("\"\"")))
+    js_string(Some(id.unwrap_or("\"\"")))
 }
 
 /// The stored original language of each of these items' titles, by content_meta id.
@@ -801,7 +767,7 @@ fn version_label(
 ) -> Option<String> {
     let id = label_id(item)?;
     let flag = item.get("is_local");
-    if (flag.is_some() && js_string_of(flag)? == "1") || local_titles::is_title_id(&id) {
+    if (flag.is_some() && js_string(flag)? == "1") || local_titles::is_title_id(&id) {
         let label = local_titles::version_label(conn, &format!("{}{id}", kind.prefix()))?;
         return Some(label.unwrap_or_else(|| "Local".into()));
     }
@@ -809,8 +775,8 @@ fn version_label(
         return None;
     }
     let name = coalesce(coalesce(None, item.get("name")), item.get("title"));
-    let name = js_string_of(Some(name.filter(|n| *n != "null").unwrap_or("\"\"")))?;
-    let category = categories.get(&js_string_of(item.get("category_id"))?);
+    let name = js_string(Some(name.filter(|n| *n != "null").unwrap_or("\"\"")))?;
+    let category = categories.get(&js_string(item.get("category_id"))?);
     let original = originals.get(&format!("{}{id}", kind.prefix()));
     rules.version_label(
         &name,
@@ -828,7 +794,7 @@ fn stored_id(item: &JsObject) -> Option<Option<String>> {
         .filter(|raw| truthy(Some(*raw)));
     match id {
         None => Some(None),
-        Some(raw) => js_string_of(Some(raw)).map(Some),
+        Some(raw) => js_string(Some(raw)).map(Some),
     }
 }
 
@@ -886,7 +852,7 @@ pub fn enriched(
                 }
                 match coalesce(it.get(own_field), it.get("id")) {
                     None | Some("null") | Some("\"\"") => Some(None),
-                    Some(raw) => Some(Some(format!("{prefix}{}", js_string_of(Some(raw))?))),
+                    Some(raw) => Some(Some(format!("{prefix}{}", js_string(Some(raw))?))),
                 }
             })
             .collect::<Option<_>>()?;
@@ -977,6 +943,17 @@ mod tests {
         conn
     }
 
+    /// The item with its sealed link opened (every seal is different): recorded that way.
+    fn opened(item: &str, secret: &Secret) -> String {
+        let mut item = JsObject::from_js(item).unwrap();
+        let cmd = item.get("cmd").and_then(raw_str);
+        if let Some(sealed) = cmd.filter(|c| c.starts_with("sealed:")) {
+            let link = crate::sealed_cmd::unseal(&sealed, secret).unwrap();
+            item.set("cmd", Some(json_str(&format!("SEALED {link}"))));
+        }
+        item.to_json()
+    }
+
     #[test]
     fn pages_match_node() {
         let all = recorded();
@@ -1025,25 +1002,108 @@ mod tests {
                     let got = got.unwrap_or_else(|| panic!("{name}: Rust left it to Node"));
                     assert_eq!(got.len(), want.len(), "{name}");
                     for (g, w) in got.iter().zip(want) {
-                        assert_eq!(g, w.as_str().unwrap(), "{name}");
+                        assert_eq!(opened(g, &secret), w.as_str().unwrap(), "{name}");
                     }
                     answered += 1;
                 }
             }
         }
-        assert!(answered >= 13, "only {answered} cases answered");
+        assert!(answered >= 14, "only {answered} cases answered");
     }
 
     #[test]
-    fn ids_not_in_normal_form_are_left_to_node() {
+    fn ids_not_in_normal_form_are_found() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(include_str!("../../../schema/schema.sql"))
             .unwrap();
         conn.execute_batch("INSERT INTO media_info (profileId, itemType, itemId, width, height, createdAt, updatedAt) VALUES (1, 'movie', '007', 640, 480, 'x', 'x')").unwrap();
-        assert_eq!(MediaIds::new().all_normal(&conn), Some(false));
-        assert_eq!(normalize_id(" movie_007 ").as_deref(), Some("7"));
-        assert_eq!(normalize_id("abc").as_deref(), Some("abc"));
-        assert_eq!(normalize_id("1234567890123456"), None);
+        conn.execute_batch("INSERT INTO media_info (profileId, itemType, itemId, width, height, createdAt, updatedAt) VALUES (1, 'movie', '2533274790395911', 1920, 1080, 'x', 'x')").unwrap();
+        let page = one_page(
+            &conn,
+            Kind::Movie,
+            &[
+                r#"{"stream_id":7,"name":"A"}"#,
+                r#"{"stream_id":2533274790395911,"name":"B"}"#,
+                r#"{"stream_id":8,"name":"C"}"#,
+            ],
+        );
+        assert!(page[0].contains(r#""label":"480p""#), "{}", page[0]);
+        assert!(page[1].contains(r#""label":"1080p""#), "{}", page[1]);
+        assert!(!page[2].contains("label"), "{}", page[2]);
+    }
+
+    /// A page of these items, by an address and a secret of its own.
+    fn one_page(conn: &Connection, kind: Kind, items: &[&str]) -> Vec<String> {
+        let secret = Secret::from_value("the secret of this test");
+        let ctx = PageCtx {
+            images: ImageCtx {
+                origin: "http://tv.invalid",
+                secret: &secret,
+                image_cache: true,
+            },
+            series_flag: "is_series",
+            profile_id: 1,
+            rules: &Rules::new(None),
+            media_ids: &MediaIds::new(),
+            categories: None,
+        };
+        let items = items.iter().map(|i| JsObject::from_js(i).unwrap());
+        page_data(conn, kind, items.collect(), &ctx).expect("a page")
+    }
+
+    #[test]
+    fn a_providers_stream_link_goes_out_sealed() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
+            .unwrap();
+        let secret = Secret::from_value("the secret of this test");
+        for (cmd, sealed) in [
+            ("http://portal.invalid/play/20.ts", true),
+            ("ffmpeg http://portal.invalid/play/20.ts", true),
+            ("http://tv.invalid/api/proxy?t=1", false),
+            ("/media/20.mpg", false),
+        ] {
+            let item = format!(r#"{{"stream_id":20,"cmd":"{cmd}","name":"B"}}"#);
+            let page = one_page(&conn, Kind::Movie, &[&item]);
+            let item = JsObject::from_js(&page[0]).unwrap();
+            let sent = raw_str(item.get("cmd").unwrap()).unwrap();
+            assert_eq!(sent != cmd, sealed, "{cmd}");
+            assert!(!sent.contains("portal.invalid"), "{cmd}");
+            let back = crate::sealed_cmd::unseal(&sent, &secret);
+            assert_eq!(back.as_deref(), Some(cmd));
+        }
+    }
+
+    #[test]
+    fn a_picture_with_any_letters_in_its_address_is_signed() {
+        let secret = Secret::from_value("the secret of this test");
+        let ctx = ImageCtx {
+            origin: "http://tv.invalid",
+            secret: &secret,
+            image_cache: true,
+        };
+        for url in [
+            "http://portal.invalid/\u{e9}t\u{e9}/\u{1f3ac}.jpg",
+            "http://portal.invalid/a\tb.jpg",
+            "httpx://portal.invalid/a.jpg",
+        ] {
+            let u = b64url(url.as_bytes());
+            let s = secret.image_proxy_signature(&u);
+            let want = format!("http://tv.invalid/api/images/proxy?u={u}&s={s}");
+            assert_eq!(proxied_image_url(url, &ctx), Some(want), "{url}");
+        }
+        // No text is no picture.
+        for raw in [
+            None,
+            Some("null"),
+            Some("\"\""),
+            Some("[]"),
+            Some("{}"),
+            Some("7"),
+        ] {
+            let shown = proxied_value(raw, &ctx);
+            assert_eq!(shown.as_deref(), Some("\"\""), "{raw:?}");
+        }
     }
 
     #[test]
