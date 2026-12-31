@@ -200,7 +200,13 @@ export const seriesRoutes: ServerRoute[] = [
             allItems.push({ ...srcItem, id: itemId, name: ov.display_name ?? srcItem.name, [seriesFlag()]: 1 });
           }
           const offset = (startApiPage - 1) * itemsPerApiPage;
-          const pageData = allItems.slice(offset, offset + itemsPerApiPage);
+          const pageData = allItems.slice(offset, offset + itemsPerApiPage).map((s: any) => ({
+            ...s,
+            screenshot_uri: s.screenshot_uri || s.cover || "",
+            description: s.description || s.plot || "",
+            actors: s.actors || s.cast || "",
+            genres_str: s.genres_str || s.genre || "",
+          }));
           return h.response({
             success: true,
             page: Number(page),
@@ -208,7 +214,8 @@ export const seriesRoutes: ServerRoute[] = [
             total_items: allItems.length,
             actual_length: itemsPerApiPage,
             total_loaded: pageData.length,
-            data: pageData,
+            // As every other list: without the provider's addresses (shared.ts stripUpstreamFields).
+            data: await enrichArtworkFromTmdb(pageData, "series", getPublicOrigin(request)),
             errors: false,
             isPortal: isPortal(),
           });

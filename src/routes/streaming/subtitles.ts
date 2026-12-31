@@ -4,6 +4,7 @@ import { spawn, execFile } from "child_process";
 import { promisify } from "util";
 import NodeCache from "node-cache";
 import { logger } from "@/infra/logger";
+import { reasonOf } from "@/infra/logSafe";
 import { streamTokenFromRequest } from "@/services/StreamTokens";
 import { finalAddress } from "@/streaming/finalAddress";
 import { Readable } from "stream";
@@ -158,7 +159,8 @@ export const subtitleRoutes: ServerRoute[] = [
         const meta = await probeMetadata(raw);
         return h.response(local ? { ...meta, external: externalSubtitles(local, token) } : meta);
       } catch (e: any) {
-        logger.error(`[Subtitles] /media/info error: ${e.message}`);
+        // Not e.message: a failed ffprobe's holds its command line, with the stream's address.
+        logger.error(`[Subtitles] /media/info error: ${reasonOf(e)}`);
         return h.response({ error: "Probe failed" }).code(500);
       }
     },
@@ -205,7 +207,7 @@ export const subtitleRoutes: ServerRoute[] = [
         proc.stderr.on("data", () => {});
         return h.response(proc.stdout).type("text/vtt").header("Access-Control-Allow-Origin", "*");
       } catch (e: any) {
-        logger.error(`[Subtitles] subtitle error: ${e.message}`);
+        logger.error(`[Subtitles] subtitle error: ${reasonOf(e)}`);
         return h.response("Failed").code(500);
       }
     },

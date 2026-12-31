@@ -275,7 +275,8 @@ export const movieRoutes: ServerRoute[] = [
             allItems.push({ ...srcItem, id: itemId, name: ov.display_name ?? srcItem.name });
           }
           const offset = (startApiPage - 1) * itemsPerApiPage;
-          const pageData = allItems.slice(offset, offset + itemsPerApiPage);
+          const pageData = allItems.slice(offset, offset + itemsPerApiPage)
+            .map((m: any) => ({ ...m, screenshot_uri: m.screenshot_uri || m.stream_icon || "" }));
           return h.response({
             success: true,
             page: Number(page),
@@ -283,7 +284,8 @@ export const movieRoutes: ServerRoute[] = [
             total_items: allItems.length,
             actual_length: itemsPerApiPage,
             total_loaded: pageData.length,
-            data: pageData,
+            // As every other list: without the provider's addresses (shared.ts stripUpstreamFields).
+            data: await withVideoInfo(await enrichArtworkFromTmdb(pageData, "movie", getPublicOrigin(request)), profileId, "movie", (m: any) => m.stream_id ?? m.id),
             errors: false,
             isPortal: isPortal(),
           });
@@ -555,6 +557,7 @@ export const movieRoutes: ServerRoute[] = [
           });
         }
 
+        let isDownloadLink = false;
         if (movieLink && (download == 1 || download === "1")) {
           const rawUrl = movieLink?.js?.cmd || movieLink?.cmd;
           if (
@@ -571,6 +574,7 @@ export const movieRoutes: ServerRoute[] = [
               userLabel
             );
             const proxiedDownloadUrl = `/api/v2/download?t=${downloadToken}`;
+            isDownloadLink = true;
             if (movieLink.js) {
               movieLink.js.cmd = proxiedDownloadUrl;
             } else {
@@ -584,8 +588,9 @@ export const movieRoutes: ServerRoute[] = [
         // credentials in plaintext) — never hand that to the client directly.
         // Wrap it behind an opaque token so the client only ever sees
         // /api/proxy?t=<random>, with the real URL kept server-side only.
+        // So too with download=1 when the answer is an address already, not a portal's download path.
         const rawUrl = movieLink?.js?.cmd || movieLink?.cmd;
-        if (typeof rawUrl === "string" && !(download == 1 || download === "1")) {
+        if (typeof rawUrl === "string" && !isDownloadLink) {
           const userLabel = streamUserLabel(request);
           if (!userLabel) {
             // Must never fall through to returning the raw upstream URL —
