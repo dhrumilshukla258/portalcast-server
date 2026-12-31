@@ -3,6 +3,7 @@
 //! of GET /api/v2/sports/leagues (routes/sports.ts). rust/tests/cases/sports.json is recorded
 //! from Node's own functions.
 
+use crate::js_json::value_of;
 pub use portalcast_base::league_choice::{CATALOGUE, MAX_LEAGUES, clean_league_choice};
 use serde_json::Value;
 
@@ -173,7 +174,7 @@ pub fn viewer_choice(preferences: Option<&str>) -> Option<Option<Vec<String>>> {
     let Some(text) = preferences else {
         return Some(None);
     };
-    let prefs: Value = serde_json::from_str(text).ok()?;
+    let prefs = value_of(text).ok()?;
     let choice = prefs
         .as_object()
         .and_then(|m| m.get("sportsLeagues"))

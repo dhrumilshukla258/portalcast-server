@@ -45,7 +45,7 @@
 #![allow(dead_code)] // wired by the lead
 
 use crate::guide_choice::{self, Choices};
-use crate::js_json::{JsObject, falsy};
+use crate::js_json::{JsObject, falsy, value_of};
 use crate::list_source::{ListSource, NO_SLOT, Pace, Reply};
 use crate::list_store;
 use crate::provider_ids::portal_id;
@@ -798,7 +798,7 @@ fn has_upcoming(programmes: &str, now_ms: u64) -> bool {
         let stop = stop.as_f64().or_else(|| stop.as_str()?.trim().parse().ok());
         stop.is_some_and(|stop| stop * 1000.0 > now_ms as f64)
     };
-    serde_json::from_str::<Vec<Value>>(programmes).is_ok_and(|all| all.iter().any(runs))
+    value_of(programmes).is_ok_and(|all| all.as_array().is_some_and(|all| all.iter().any(runs)))
 }
 
 /// Whether the stored guide has a programme that has not ended (epg.ts hasProgrammesLeft).

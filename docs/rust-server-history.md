@@ -1689,3 +1689,6 @@ Not compiled or run when this was written.
 
 2026-12-31, found by the review of the opened titles: only a `data` that is no list, or holds a null, is a failed answer (logged as `title_not_listed`); an odd `total_items` is read as JavaScript's `Number` does and
 the title is shown. Test: `an_answer_that_is_no_list_is_a_failed_one`. Not compiled or run when this was written.
+2026-12-31: a text cut inside an emoji (half a surrogate pair, `"\ud83d"` in JSON) no longer leaves the guide, a saved position or saved preferences to Node: it is written back and stored as the escape it is, as `JSON.stringify` does
+(`js_json::restringify`). Where such a text is only looked into, the half is U+FFFD (`js_json::value_of`), so Sports shows a replacement sign where Node sends the escape. Tests: `values_come_back_as_javascript_writes_them`,
+`half_a_surrogate_pair_is_looked_past`, `a_name_cut_inside_a_character_stays_in_the_guide`. Not compiled or run when this was written.

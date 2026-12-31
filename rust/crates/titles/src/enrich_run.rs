@@ -32,7 +32,7 @@
 use crate::enrich_sources::{self, Filled, Web};
 use crate::heavy_turn;
 use crate::imdb_match::{ImdbIndex, PortalPeople, parse_year, portal_people_hashes};
-use crate::js_json::{JsObject, restringify};
+use crate::js_json::{JsObject, restringify, value_of};
 use crate::kind::Kind;
 use crate::list_source::{ListSource, NO_SLOT, Reply};
 use crate::list_store;
@@ -1582,7 +1582,7 @@ fn series_number(v: &Value) -> Option<i64> {
 /// not of a series.
 fn series_candidates(media_id: &str, meta: Option<&str>) -> Vec<i64> {
     let meta: Value = meta
-        .and_then(|text| serde_json::from_str(text).ok())
+        .and_then(|text| value_of(text).ok())
         .unwrap_or_default();
     let catalog_id = get(&meta, "catalogId");
     let of_series = match meta["type"].as_str() {

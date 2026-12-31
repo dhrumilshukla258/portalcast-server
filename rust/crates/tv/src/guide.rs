@@ -21,14 +21,14 @@
 //!
 //! Left to Node (None): a request with a Range, a repeated `hours` or `ids`, an `hours` that is not
 //! a plain number, more than one If-None-Match or Accept-Encoding; and a stored guide that is not
-//! JSON or has half a surrogate pair (js_json.rs). Such a guide is remembered by its row, so it is
-//! not tried again.
+//! JSON. Such a guide is remembered by its row, so it is not tried again. A text cut inside a character
+//! is written back as it was; Sports and Admin show it with U+FFFD.
 
 use crate::api::{self, Stamp};
 use crate::body::{self, Body};
 use crate::catalog_route::decoded;
 use crate::guide_choice::Choices;
-use crate::js_json::restringify;
+use crate::js_json::{restringify, value_of};
 use crate::time::{iso, parse_sequelize_date};
 use crate::web_app::{Encoding, compress};
 use bytes::Bytes;
@@ -344,7 +344,8 @@ fn channels(text: &str) -> Option<Vec<(String, &str)>> {
             if cur.byte()? != b'"' {
                 return None;
             }
-            let key: String = serde_json::from_str(&restringify(cur.value()?)?).ok()?;
+            let key = value_of(&restringify(cur.value()?)?).ok()?;
+            let key = key.as_str()?.to_string();
             cur.space();
             cur.eat(b':')?;
             cur.space();
@@ -392,7 +393,7 @@ fn programmes(value: &str, drop_before: u64) -> Option<Kept> {
         cur.space();
         let canonical = restringify(cur.value()?)?;
         if canonical.starts_with('{') {
-            let Value::Object(fields) = serde_json::from_str::<Value>(&canonical).ok()? else {
+            let Value::Object(fields) = value_of(&canonical).ok()? else {
                 return None;
             };
             let start = seconds(fields.get("start_timestamp"));
@@ -511,6 +512,12 @@ impl Stored {
         };
         block.get(from..to).unwrap_or(&[])
     }
+
+    /// The same, read.
+    fn programme(&self, c: usize, block: &[u8], i: usize) -> Option<Value> {
+        let text = std::str::from_utf8(self.text(c, block, i)).ok()?;
+        value_of(text).ok()
+    }
 }
 
 /// A programme for Admin: its name and its times in seconds.
@@ -567,10 +574,8 @@ impl Guide {
         hits.into_iter()
             .take(most)
             .map(|i| {
-                let fields = serde_json::from_slice::<Value>(stored.text(c, &block, i));
-                let name = fields
-                    .ok()
-                    .and_then(|f| f["name"].as_str().map(String::from));
+                let fields = stored.programme(c, &block, i);
+                let name = fields.and_then(|f| f["name"].as_str().map(String::from));
                 Programme {
                     name: name.unwrap_or_default(),
                     start: stored.start[i],
@@ -594,8 +599,7 @@ impl Guide {
                 continue;
             }
             for i in hits {
-                let Ok(Value::Object(fields)) = serde_json::from_slice(stored.text(c, &block, i))
-                else {
+                let Some(Value::Object(fields)) = stored.programme(c, &block, i) else {
                     continue;
                 };
                 if let Some(Value::String(name)) = fields.get("name")
@@ -1309,15 +1313,28 @@ mod tests {
 
     #[test]
     fn a_guide_that_cannot_be_read_exactly_is_left_out() {
-        for text in [
-            r#"{"a":[{"x":"\ud800","start_timestamp":3700,"stop_timestamp":7000}]}"#,
-            r#"{"a":[1,2"#,
-        ] {
+        for text in [r#"{"a":[1,2"#, r#"{"a":[{"x":"\ud80"}]}"#, "[1]"] {
             assert!(
                 Stored::make(text, 3600, "k".into(), 1, 0).is_none(),
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn a_name_cut_inside_a_character_stays_in_the_guide() {
+        let cut = r#"{"name":"Final \ud83d","start_timestamp":3700,"stop_timestamp":7000}"#;
+        let text = format!(r#"{{"a":[{cut}],"b":[]}}"#);
+        let stored = Stored::make(&text, 3600, "k".into(), 1, 0).unwrap();
+        let guide = Guide::of(Arc::new(stored), Choices::default());
+        let window = guide.window_bytes(3600, 7200, None).unwrap();
+        assert!(String::from_utf8(window).unwrap().contains(cut));
+        let mut seen = Vec::new();
+        guide.for_each(3600, 7200, |id, name, _, _| {
+            seen.push((id.to_string(), name.to_string()));
+        });
+        assert_eq!(seen, [("a".to_string(), "Final \u{fffd}".to_string())]);
+        assert_eq!(guide.own_programmes("a", 3700, 5)[0].name, "Final \u{fffd}");
     }
 
     #[test]

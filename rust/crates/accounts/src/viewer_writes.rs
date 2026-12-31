@@ -15,7 +15,7 @@
 use crate::auth::{Outcome, reply};
 use crate::home_version::HomeCounters;
 pub use crate::home_version::Written;
-use crate::js_json::{JsObject, falsy, restringify};
+use crate::js_json::{JsObject, falsy, restringify, value_of};
 use crate::left_to_node::{watched, why};
 use crate::secret::Secret;
 use crate::viewer::{ProgressRow, is_content_id, progress_row, recent_progress, sequelize_text};
@@ -196,9 +196,10 @@ fn meta_to_store(meta: Option<&str>, secret: &Secret) -> Option<String> {
         return Some(meta.into());
     }
     let mut fields = JsObject::from_js(meta)?;
-    let link = match fields.get("cmd").filter(|c| c.starts_with('"')) {
-        Some(text) => serde_json::from_str::<String>(text).ok()?,
-        None => return Some(meta.into()),
+    // Half a character in it is sealed as U+FFFD, as Node's encryption writes it.
+    let link = fields.get("cmd").and_then(|cmd| value_of(cmd).ok());
+    let Some(Value::String(link)) = link else {
+        return Some(meta.into());
     };
     if !crate::sealed_cmd::is_upstream_link(&link, None) {
         return Some(meta.into());
@@ -300,10 +301,7 @@ fn keep_marks(before: &ProgressRow, completed: bool, meta: String) -> Option<Str
     };
     // Asked only to leave a stored text to Node that JavaScript may read differently.
     in_progress.is_watched()?;
-    let had: Option<Value> = before
-        .meta
-        .as_deref()
-        .and_then(|m| serde_json::from_str(m).ok());
+    let had = before.meta.as_deref().and_then(|m| value_of(m).ok());
     let had = had.unwrap_or(Value::Null);
     let mark = before.completed
         || had.get("watched") == Some(&Value::Bool(true))
@@ -319,15 +317,15 @@ fn keep_marks(before: &ProgressRow, completed: bool, meta: String) -> Option<Str
         fields.set("watched", Some("true".into()));
     }
     if let Some(card) = card {
-        let new: Value = serde_json::from_str(&meta).ok()?;
+        let new = value_of(&meta).ok()?;
         let file = file_of(&had);
         if id_text(new.get("episodeCardId")).is_none() && file.is_some() && file_of(&new) == file {
             fields.set("episodeCardId", Some(Value::from(card).to_string()));
         }
     }
     if !also.is_empty() {
-        let new: Option<Value> = match fields.get("alsoWatched") {
-            Some(list) => Some(serde_json::from_str(list).ok()?),
+        let new = match fields.get("alsoWatched") {
+            Some(list) => Some(value_of(list).ok()?),
             None => None,
         };
         also.extend(texts(new.as_ref()));
@@ -429,7 +427,7 @@ fn mark_watched(conn: &Connection, who: &Who, id: &str, written: &mut Written) -
             None => "{}".to_string(),
             Some(text) => match as_javascript(text) {
                 Some(meta) => meta,
-                None if serde_json::from_str::<Value>(text).is_err() => "{}".to_string(),
+                None if value_of(text).is_err() => "{}".to_string(),
                 None => return None,
             },
         };
@@ -466,10 +464,7 @@ fn is_of_show(row: &ProgressRow, id: &str) -> bool {
     let Some(show) = id.strip_prefix("series_") else {
         return false;
     };
-    let meta: Option<Value> = row
-        .meta
-        .as_deref()
-        .and_then(|m| serde_json::from_str(m).ok());
+    let meta = row.meta.as_deref().and_then(|m| value_of(m).ok());
     meta.is_some_and(|m| is_series(&m) && id_text(m.get("mediaId")).as_deref() == Some(show))
 }
 
@@ -529,7 +524,7 @@ fn save_preferences(conn: &Connection, who: &Who, preferences: &str) -> Option<(
 /// notInterested.ts listOf.
 fn hidden_titles(preferences: &JsObject) -> Option<Vec<String>> {
     let list = match preferences.get("hiddenTitles") {
-        Some(text) => serde_json::from_str(text).ok()?,
+        Some(text) => value_of(text).ok()?,
         None => Value::Null,
     };
     let Value::Array(list) = list else {
@@ -577,7 +572,7 @@ fn chosen_preferences(body: &JsObject, is_alone: bool) -> Option<Vec<(&'static s
         match key {
             // content/sports.ts cleanLeagueChoice: anything but a list is dropped.
             "sportsLeagues" if value.starts_with('[') && is_alone => {
-                let list = clean_league_choice(&serde_json::from_str(value).ok()?)?;
+                let list = clean_league_choice(&value_of(value).ok()?)?;
                 chosen.push((key, serde_json::to_string(&list).ok()?));
             }
             "sportsLeagues" if value.starts_with('[') => return why("leagues"),

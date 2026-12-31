@@ -4,9 +4,11 @@
 //! Written without a JSON library, so the key order is kept as given, then reordered as
 //! JavaScript orders an object's keys: whole-number keys ("0", "17") first, ascending, then the
 //! rest in the order written; a key given twice keeps its first place and takes the last value.
-//! None: text that is not JSON, a lone surrogate, or lists and objects deeper than `MAX_DEPTH`.
+//! Half a surrogate pair (a text cut in the middle of an emoji) stays the escape it is, `\ud83d`.
+//! None: text that is not JSON, or lists and objects deeper than `MAX_DEPTH`.
 
 use crate::js_number::js_number;
+use serde_json::Value;
 
 /// Keys up to this are array indexes, which JavaScript orders first.
 const MAX_INDEX: u64 = u32::MAX as u64 - 1;
@@ -27,6 +29,40 @@ pub fn restringify(text: &str) -> Option<String> {
     let out = reader.value(0)?;
     reader.space();
     (reader.at == reader.bytes.len()).then_some(out)
+}
+
+/// The value of a JSON text to look into, not to write back: half a surrogate pair, which no `String` holds and
+/// serde_json refuses, is U+FFFD in it.
+pub fn value_of(text: &str) -> serde_json::Result<Value> {
+    serde_json::from_str(text).or_else(|error| match halves_shown(text) {
+        Some(text) => serde_json::from_str(&text),
+        None => Err(error),
+    })
+}
+
+/// The JSON text with an escaped U+FFFD for each half of a surrogate pair; None when it has none.
+fn halves_shown(text: &str) -> Option<String> {
+    let unit = |at: usize| {
+        let digits = text.get(at..at + 6)?.strip_prefix("\\u")?;
+        u32::from_str_radix(digits, 16).ok()
+    };
+    let mut out = String::new();
+    let (mut from, mut at) = (0, 0);
+    while let Some(next) = text[at..].find('\\') {
+        at += next;
+        match unit(at) {
+            Some(0xd800..=0xdbff) if matches!(unit(at + 6), Some(0xdc00..=0xdfff)) => at += 12,
+            Some(0xd800..=0xdfff) => {
+                out.push_str(&text[from..at]);
+                out.push_str("\\ufffd");
+                at += 6;
+                from = at;
+            }
+            // The backslash and what it escapes, one character of any length.
+            _ => at += 1 + text[at + 1..].chars().next().map_or(0, char::len_utf8),
+        }
+    }
+    (from > 0).then(|| out + &text[from..])
 }
 
 /// `String(value)` of a member as `JSON.stringify` wrote it; an absent one is "undefined". Half a surrogate
@@ -143,21 +179,27 @@ impl Reader<'_> {
         })
     }
 
-    /// The character of a `\u` escape, or of the two of a surrogate pair. None: half a pair.
-    fn escaped(&mut self) -> Option<char> {
+    /// The character of a `\u` escape, or of the two of a surrogate pair. Err: half a pair, its number.
+    fn escaped(&mut self) -> Option<Result<char, u32>> {
         let code = self.hex()?;
-        if !(0xd800..0xdc00).contains(&code) {
-            return char::from_u32(code);
+        let after = self.at;
+        if (0xd800..0xdc00).contains(&code)
+            && self.eat(b"\\u").is_some()
+            && let Some(low @ 0xdc00..=0xdfff) = self.hex()
+        {
+            return char::from_u32(0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00)).map(Ok);
         }
-        self.eat(b"\\u")?;
-        let low = self.hex()?.checked_sub(0xdc00).filter(|low| *low < 0x400)?;
-        char::from_u32(0x10000 + ((code - 0xd800) << 10) + low)
+        // What follows is an escape of its own.
+        self.at = after;
+        Some(char::from_u32(code).ok_or(code))
     }
 
-    /// A string as JavaScript writes it, and its text.
+    /// A string as JavaScript writes it, and its text (U+FFFD for half a surrogate pair).
     fn string(&mut self) -> Option<(String, String)> {
         self.at += 1;
         let mut text = String::new();
+        // What is written up to the last half of a pair, and where the text goes on after it.
+        let (mut written, mut from) = (String::new(), 0);
         loop {
             // One character: checking the whole rest each time would take the square of its length.
             let first = *self.bytes.get(self.at)?;
@@ -175,22 +217,39 @@ impl Reader<'_> {
                 '\\' => {
                     let e = *self.bytes.get(self.at)?;
                     self.at += 1;
-                    text.push(match e {
+                    let c = match e {
                         b'"' | b'\\' | b'/' => char::from(e),
                         b'b' => '\u{8}',
                         b'f' => '\u{c}',
                         b'n' => '\n',
                         b'r' => '\r',
                         b't' => '\t',
-                        b'u' => self.escaped()?,
+                        b'u' => match self.escaped()? {
+                            Ok(c) => c,
+                            Err(half) => {
+                                // The opening quote with the first of them only.
+                                let before = json_str(&text[from..]);
+                                let start = usize::from(from > 0);
+                                written.push_str(&before[start..before.len() - 1]);
+                                written.push_str(&format!("\\u{half:04x}"));
+                                text.push(char::REPLACEMENT_CHARACTER);
+                                from = text.len();
+                                continue;
+                            }
+                        },
                         _ => return None,
-                    });
+                    };
+                    text.push(c);
                 }
                 c if (c as u32) < 0x20 => return None,
                 c => text.push(c),
             }
         }
-        Some((json_str(&text), text))
+        if from == 0 {
+            return Some((json_str(&text), text));
+        }
+        written.push_str(&json_str(&text[from..])[1..]);
+        Some((written, text))
     }
 
     fn array(&mut self, depth: usize) -> Option<String> {
@@ -231,7 +290,8 @@ impl Reader<'_> {
                 self.eat(b":")?;
                 self.space();
                 let value = self.value(depth + 1)?;
-                match members.iter_mut().find(|(_, t, _)| *t == text) {
+                // By what is written: the texts of two halves look alike.
+                match members.iter_mut().find(|(r, _, _)| *r == raw) {
                     Some(member) => member.2 = value,
                     None => members.push((raw, text, value)),
                 }
@@ -483,9 +543,18 @@ mod tests {
             (r#""\u000A""#, Some(r#""\n""#)),
             (r#""\u001F""#, Some(r#""\u001f""#)),
             (r#""\u007f\uD83D\ude00""#, Some("\"\u{7f}\u{1f600}\"")),
-            (r#""\ud800""#, None),
-            (r#""\ud800\u0041""#, None),
-            (r#""\ude00""#, None),
+            // Half a surrogate pair.
+            (r#""\uD83D""#, Some(r#""\ud83d""#)),
+            (r#""a\"\ud800\u0041\n""#, Some(r#""a\"\ud800A\n""#)),
+            (r#""\ude00é\ud83d""#, Some(r#""\ude00é\ud83d""#)),
+            (r#""\ud83d\ud83d\ude00""#, Some("\"\\ud83d\u{1f600}\"")),
+            (r#""\ud83d\\ude00""#, Some(r#""\ud83d\\ude00""#)),
+            (
+                r#"{"\ud800":1,"\ud801":2,"\uD800":3}"#,
+                Some(r#"{"\ud800":3,"\ud801":2}"#),
+            ),
+            (r#""\ud800\u00""#, None),
+            (r#""\ud80""#, None),
             (r#""\u+041""#, None),
             (r#""\x""#, None),
             (r#"{"a":1,"b":2,"\u0061":3}"#, Some(r#"{"a":3,"b":2}"#)),
@@ -498,6 +567,33 @@ mod tests {
         assert!(falsy(&restringify("null").unwrap()));
         assert!(falsy(&restringify("\"\"").unwrap()));
         assert!(!falsy(&restringify("{}").unwrap()));
+    }
+
+    #[test]
+    fn half_a_surrogate_pair_is_looked_past() {
+        for (text, want) in [
+            (r#"{"a":"x\ud83d","b":2}"#, "{\"a\":\"x\u{fffd}\",\"b\":2}"),
+            (
+                r#""\uDE00\ud83d\ude00\uD83D""#,
+                "\"\u{fffd}\u{1f600}\u{fffd}\"",
+            ),
+            (r#""\\ud83d \ud83d""#, "\"\\\\ud83d \u{fffd}\""),
+        ] {
+            assert_eq!(value_of(text).unwrap().to_string(), want, "{text}");
+        }
+        for text in [
+            r#"{"a":"\ud83d""#,
+            r#""\é\ud83d""#,
+            r#""\u+83d""#,
+            "\"\\",
+            "x",
+        ] {
+            assert!(value_of(text).is_err(), "{text}");
+        }
+        // Written back as it was, by an object that is changed too.
+        let mut o = JsObject::from_js(r#"{"t":"x\ud83d","\ud800":1}"#).unwrap();
+        o.set("n", Some("1".into()));
+        assert_eq!(o.to_json(), r#"{"t":"x\ud83d","\ud800":1,"n":1}"#);
     }
 
     #[test]

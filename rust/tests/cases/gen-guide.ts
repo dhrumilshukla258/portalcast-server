@@ -390,6 +390,7 @@ async function main() {
     ["an escape JavaScript writes another way", `{"1":[{"name":"A\\/B","start_timestamp":${h(0)},"stop_timestamp":${h(1)}}]}`],
     ["a time as true", `{"1":[{"name":"A","start_timestamp":true,"stop_timestamp":${h(1)}}]}`],
     ["a time past 32 bits", `{"1":[{"name":"A","start_timestamp":${h(0)},"stop_timestamp":4294967296}]}`],
+    ["a lone surrogate", `{"1":[{"name":"A\\ud800","start_timestamp":${h(0)},"stop_timestamp":${h(1)}}]}`],
     ["a time as text with a unit", `{"1":[{"name":"A","start_timestamp":"${h(0)}s","stop_timestamp":${h(1)}}]}`],
   ];
   for (const [name, text] of oddGuides) {
@@ -400,7 +401,6 @@ async function main() {
     ].map((s) => s as Step));
   }
   const leftGuides: [string, string][] = [
-    ["a lone surrogate", `{"1":[{"name":"A\\ud800","start_timestamp":${h(0)},"stop_timestamp":${h(1)}}]}`],
     ["not JSON", `{"1":[{"name":"A"`],
     ["a list at the top", `[1,2,3]`],
   ];

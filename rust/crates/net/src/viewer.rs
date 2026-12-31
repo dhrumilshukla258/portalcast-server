@@ -11,6 +11,7 @@
 //! Sequelize writes it, a meta JavaScript and serde_json could read differently, a catalog id
 //! that is not text).
 
+use portalcast_base::js_json::value_of;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
@@ -52,12 +53,12 @@ impl ProgressRow {
         let Some(text) = &self.meta else {
             return Some(Value::Null);
         };
-        match serde_json::from_str::<Value>(text) {
+        match value_of(text) {
             Ok(v) => Some(v),
             Err(e) => {
                 let why = e.to_string();
                 // JavaScript reads these where serde_json refuses.
-                // Half a surrogate has more than one message; any escape in doubt is Node's.
+                // Any escape in doubt is Node's.
                 if text.contains("\\u") || why.contains("recursion") || why.contains("range") {
                     None
                 } else {
@@ -379,7 +380,7 @@ pub fn not_interested(conn: &Connection, user: i64) -> Option<Vec<String>> {
         ValueRef::Text(t) => std::str::from_utf8(t).ok()?.to_string(),
         _ => return None,
     };
-    let prefs: Value = serde_json::from_str(&text).ok()?;
+    let prefs = value_of(&text).ok()?;
     // A double-encoded string, an array, a number: no `hiddenTitles` on it.
     let Some(Value::Array(list)) = prefs.as_object().and_then(|m| m.get("hiddenTitles")) else {
         return Some(Vec::new());
