@@ -1605,7 +1605,7 @@ mod tests {
             }
         }
         assert!(
-            answered >= 100 && left >= 12,
+            answered >= 150 && left >= 11,
             "{answered} answered, {left} left"
         );
     }

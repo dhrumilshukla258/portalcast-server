@@ -5,7 +5,6 @@
 
 use crate::js_json::value_of;
 pub use portalcast_base::league_choice::{CATALOGUE, MAX_LEAGUES, clean_league_choice};
-use serde_json::Value;
 
 /// sports.ts NAME_FIXES.
 const NAME_FIXES: &[(&str, &str)] = &[
@@ -208,6 +207,7 @@ pub fn leagues_body(chosen: Option<&[String]>, configured: &[String]) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     fn recorded() -> Value {
         let path = portalcast_base::testing::cases().join("sports.json");

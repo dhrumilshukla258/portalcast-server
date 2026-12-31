@@ -963,8 +963,8 @@ mod tests {
             versions.push(everyone.clone());
             assert_eq!(case["versions"], serde_json::json!(versions), "{name}");
         }
-        assert!(answered >= 110, "{answered} answered");
-        assert!(left >= 20, "{left} left to Node");
+        assert!(answered >= 150, "{answered} answered");
+        assert!(left >= 18, "{left} left to Node");
     }
 
     #[test]
