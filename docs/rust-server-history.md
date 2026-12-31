@@ -1580,3 +1580,11 @@ order of questions asked side by side.
 
 2026-12-31: a request's path is read once, at the first step, as Node's router reads it (codes for plain signs are the signs themselves, then dot segments; also for a path that starts with `//`): every check and every route sees the same path. Recorded from hapi
 (`gen-routed-path.ts`, 204 paths). Tests: `paths_are_read_as_hapi_routes_them`, `a_target_is_routed_by_its_plain_path`, `the_route_gate_decides_with_the_live_account`.
+
+2026-12-31, both halves: a sealed link of this server's own is one whose host ends where this server's does. The TV guide's pre-filter keeps programmes that name only the teams, and a league whose
+file just failed is not asked for again by every visit. Specials stay season 0 when a part's seasons are moved up into the range of its name. A title's logo file is taken without an NFO, an NFO
+actor without an order keeps their place in the file, and a roman season number is a mark like a digit one. In Node only: provider addresses no longer go out with a download-marked film link
+or a virtual category, nor into the subtitle log; the live relay resolves segments beside their own playlist, two openings at once share one reading, and an error page is no playlist; a packed
+playlist that breaks off, a subtitle zip, a download check, the IMDb files, a rewritten catalog snapshot and category clean-up where series are kept apart were corrected. `library-scan.json`
+and `match-imdb.json` were changed by hand to what Node now answers; the generators were not run. Tests: `addresses_of_others_are_sealed`, `bad_answers_give_no_league_and_are_asked_once`,
+and in `test/`: `sealed-cmd`, `sports`, `season-parts`, `live-subpath`, `m3u`, `subdl`, `download-head`, `series-info-kept`. Not compiled or run when this was written.
