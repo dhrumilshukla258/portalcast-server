@@ -533,6 +533,10 @@ impl Live {
         }
         if !slot.is_known() {
             self.fill(play, &slot).await?;
+            // A channel that is its own playlist: that was all there is to read.
+            if let Some(place) = find() {
+                return Ok(place);
+            }
         }
         let first = slot.with(|c| c.subpath().map(String::from)).flatten();
         let name = list.map(String::from).or(first);
@@ -1242,7 +1246,7 @@ mod tests {
         setup: &portalcast_net::testing::Setup,
         channels: &[&str],
     ) -> Vec<Result<u16, &'static str>> {
-        asked_with(live, setup, channels, "").await
+        asked_with(live, setup, channels, Some("")).await
     }
 
     /// The same for the playlist that plays.
@@ -1251,36 +1255,41 @@ mod tests {
         setup: &portalcast_net::testing::Setup,
         channels: &[&str],
     ) -> Vec<Result<u16, &'static str>> {
-        asked_with(live, setup, channels, "&play=1").await
+        asked_with(live, setup, channels, Some("&play=1")).await
     }
 
+    /// `more`: of the playlist's query. None: these are segments.
     async fn asked_with(
         live: &Live,
         setup: &portalcast_net::testing::Setup,
-        channels: &[&str],
-        more: &str,
+        resources: &[&str],
+        more: Option<&str>,
     ) -> Vec<Result<u16, &'static str>> {
         let (tokens, events) = (StreamTokens::default(), StreamEvents::default());
         let access_log: Arc<AccessLog> = Arc::default();
         let (method, headers) = (Method::GET, HeaderMap::new());
-        let queries: Vec<String> = channels
+        let urls: Vec<(String, Option<String>)> = resources
             .iter()
-            .map(|cmd| {
+            .map(|resource| {
                 let (meta, own) = (Arc::default(), Own::default());
-                let token = tokens.mint(cmd, "v", None, &meta, own, now_ms());
-                format!("t={}{more}", token.hex())
+                let token = tokens.mint(resource, "v", None, &meta, own, now_ms());
+                let id = token.hex();
+                match more {
+                    Some(more) => ("/live.m3u8".into(), Some(format!("t={id}{more}"))),
+                    None => (format!("/player/{id}.ts"), None),
+                }
             })
             .collect();
-        let ctxs: Vec<Ctx<'_>> = queries
+        let ctxs: Vec<Ctx<'_>> = urls
             .iter()
-            .map(|query| Ctx {
+            .map(|(path, query)| Ctx {
                 request: api::Asked {
                     method: &method,
                     headers: &headers,
                     secure: false,
                 },
-                path: "/live.m3u8",
-                query: Some(query),
+                path,
+                query: query.as_deref(),
                 peer: "127.0.0.1",
                 ip: "127.0.0.1",
                 agent: None,
@@ -1381,8 +1390,7 @@ mod tests {
     async fn a_channel_is_opened_with_one_request() {
         let all = recorded();
         let setup = set_up(&all, &all["scenarios"][0]["head"]).await;
-        *setup.provider.pages.lock().unwrap() =
-            json!({ "tv.invalid/x": { "text": "#EXTM3U\n#EXTINF:4,\na.ts\n" } });
+        *setup.provider.pages.lock().unwrap() = json!({ "tv.invalid/x": { "text": "#EXTM3U\n#EXTINF:4,\na.ts\n" }, "tv.invalid/a.ts": { "n": 1000 } });
         let live = Live::default();
         let cmd = "http://tv.invalid/x";
         let asked = || setup.provider.asked.lock().unwrap().len();
@@ -1391,6 +1399,12 @@ mod tests {
         // A refresh is a request of its own.
         assert_eq!(asked_at_once(&live, &setup, &[cmd]).await, [Ok(200)]);
         assert_eq!(asked(), 2);
+        // A link from before a restart: the playlist once, and the segment.
+        let live = Live::default();
+        let segment = segment_key(cmd, 0, "");
+        let got = asked_with(&live, &setup, &[&segment], None).await;
+        assert_eq!(got, [Ok(200)]);
+        assert_eq!(asked(), 4);
     }
 
     #[tokio::test]
