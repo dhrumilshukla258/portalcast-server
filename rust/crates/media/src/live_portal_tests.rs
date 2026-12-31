@@ -1199,7 +1199,6 @@ async fn a_large_segment_of_unknown_length_comes_once() {
     let play = format!("{}&play=1", viewer.link(CMD));
     let (_, text) = text_of(viewer.ask(&node, &play).await).await;
     let segment = links_in(&text)[0].clone();
-    viewer.asked();
     for _ in 0..2 {
         let response = viewer.ask(&node, &segment).await.ok().unwrap().response;
         assert_eq!(response.status(), StatusCode::OK);
