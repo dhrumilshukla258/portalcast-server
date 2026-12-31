@@ -92,6 +92,19 @@ export function allowedSubpath(
   return nearest([...record.offered.keys()].reverse(), name) ?? record.subpath;
 }
 
+const isPlaylist = (res: { status: number; data: unknown }): boolean =>
+  res.status >= 200 && res.status < 300 && String(res.data).trim().startsWith("#EXTM3U");
+
+/**
+ * A playlist of segments that is none, twice. Players ask again after a 5xx, and stop at a playlist that is none, or
+ * at a 4xx, which says that their own link is over: the provider's is not about that.
+ */
+function noneTwice(status: number): { error: string; code: number } {
+  const code = status >= 500 && status < 600 ? status : 502;
+  if (code !== status) logger.warn(`Error generating playlist: HTTP ${status}, and no playlist`);
+  return { error: `Upstream Error ${code}`, code };
+}
+
 /** The headers a segment request takes to the provider. */
 function upstreamHeaders(headers: any): Record<string, string> {
   const out: Record<string, string> = {};
@@ -194,7 +207,8 @@ export class LiveStreamService {
       `[LiveStreamService] getPlaylist called (play=${play}, variant=${subpathQuery ? "yes" : "no"})`,
     );
     try {
-      if (!this.cache.get(cmd)) {
+      const isNew = !this.cache.get(cmd);
+      if (isNew) {
         await this.populateCache(cmd);
       }
       const record: CacheRecord | undefined = this.cache.get(cmd);
@@ -252,7 +266,7 @@ export class LiveStreamService {
         const subUrl = new URL(subpath, record.baseUrl).href;
         let res = await fetchPlaylist(subUrl, true);
 
-        if (res.status < 200 || res.status >= 300 || !res.data) {
+        if (!isPlaylist(res)) {
           logger.warn(
             `[LiveStreamService] Subpath fetch failed (status ${res.status}). Refreshing master URL...`,
           );
@@ -280,10 +294,7 @@ export class LiveStreamService {
             refreshedRes.status >= 300 ||
             !refreshedRes.data
           ) {
-            return {
-              error: `Upstream Error ${refreshedRes.status}`,
-              code: refreshedRes.status,
-            };
+            return noneTwice(refreshedRes.status);
           }
 
           record.baseUrl = newBaseUrl;
@@ -297,8 +308,8 @@ export class LiveStreamService {
           const subUrl = new URL(newSubpath || subpath, record.baseUrl).href;
           res = await fetchPlaylist(subUrl, true);
           this.cache.set(cmd, record as CacheRecord);
-          // An error page is no playlist: its lines would be taken for segments.
-          if (res.status < 200 || res.status >= 300 || !res.data) return { error: `Upstream Error ${res.status}`, code: res.status };
+          // The lines of another page would take the place of the real segments.
+          if (!isPlaylist(res)) return noneTwice(res.status);
         }
 
         const from = res.request?.res?.responseUrl || res.config?.url || subUrl;
@@ -332,7 +343,16 @@ export class LiveStreamService {
           .getProvider()
           .getChannelLink(cmd)
           .then((res) => res.js.cmd);
-        const res = await fetchPlaylist(masterUrl);
+        // A known channel that is its own playlist.
+        const isOwn = !isNew && record.offered.size === 0;
+        let res = await fetchPlaylist(masterUrl, isOwn);
+        if (isOwn && !isPlaylist(res)) {
+          // As for a variant: a page's lines would take the place of the segments.
+          res = await fetchPlaylist(masterUrl, true);
+          if (!isPlaylist(res)) return noneTwice(res.status);
+          const finalUrl = res.request?.res?.responseUrl || masterUrl;
+          record.baseUrl = finalUrl.substring(0, finalUrl.lastIndexOf("/") + 1);
+        }
 
         if (res.status < 200 || res.status >= 300) {
           return { error: `Upstream Error ${res.status}`, code: res.status };

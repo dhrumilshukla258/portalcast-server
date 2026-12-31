@@ -14,6 +14,8 @@
 //!   meanwhile, and the wait ends when the app leaves.
 //! - At most MAX_PLAYLIST of an answer is read. What is longer is a stream without an end, not a
 //!   playlist, and fails here: Node would hold all of it.
+//! - A film whose server refuses HEAD is known by its size, or by its type when it does not tell that, and then
+//!   by its first bytes; it is relayed from the answer that is open. The app's range goes with that request. Its next requests go straight to the film (`Relays::keep_film`).
 
 use crate::body::Body;
 use crate::hapi_bytes::{self, Made, Payload};
@@ -24,7 +26,7 @@ use crate::time::now_ms;
 use crate::upstream::{Failed, Got};
 use bytes::Bytes;
 use http_body_util::BodyExt;
-use hyper::header::{self, HeaderMap, HeaderValue};
+use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Response, StatusCode};
 use regex::Regex;
 use std::borrow::Cow;
@@ -35,6 +37,8 @@ use url::Url;
 
 /// A long film's playlist is a few hundred KB.
 pub const MAX_PLAYLIST: usize = 8 * 1024 * 1024;
+/// Enough to know a playlist by, with a byte order mark.
+const FIRST_BYTES: usize = 16;
 /// For the playlist's headers, and for a body that sends nothing.
 pub const PLAYLIST_LIMIT: Duration = Duration::from_secs(15);
 /// What axios sends for text, and the name it goes by where Node sets none.
@@ -197,26 +201,42 @@ pub enum Read {
     Node(&'static str),
 }
 
+/// A body as it comes, to its end or a little beyond a size.
+pub enum Taken {
+    Whole(Vec<u8>),
+    /// Larger: the answer again, with what was read put back.
+    Large(Box<Got>),
+    Cut,
+}
+
+pub async fn take(mut got: Got, most: usize) -> Taken {
+    let mut bytes = Vec::new();
+    loop {
+        let frame = match tokio::time::timeout(PLAYLIST_LIMIT, got.body.frame()).await {
+            Ok(Some(Ok(frame))) => frame,
+            Ok(None) => return Taken::Whole(bytes),
+            Ok(Some(Err(_))) | Err(_) => return Taken::Cut,
+        };
+        if let Ok(data) = frame.into_data() {
+            bytes.extend_from_slice(&data);
+            if bytes.len() > most {
+                got.body.put_back(bytes);
+                return Taken::Large(Box::new(got));
+            }
+        }
+    }
+}
+
 /// The body, unpacked unless it is an error page, which nobody reads.
 /// At most `most` bytes, packed or not.
 pub async fn read(got: Got, most: usize) -> Read {
     let packed = got.status.is_success() && is_packed(&got.headers);
     let coding = got.headers.get(header::CONTENT_ENCODING).cloned();
-    let mut bytes = Vec::new();
-    let mut body = got.body;
-    loop {
-        let frame = match tokio::time::timeout(PLAYLIST_LIMIT, body.frame()).await {
-            Ok(Some(Ok(frame))) => frame,
-            Ok(None) => break,
-            Ok(Some(Err(_))) | Err(_) => return Read::Cut,
-        };
-        if let Ok(data) = frame.into_data() {
-            if bytes.len() + data.len() > most {
-                return Read::Large;
-            }
-            bytes.extend_from_slice(&data);
-        }
-    }
+    let bytes = match take(got, most).await {
+        Taken::Whole(bytes) => bytes,
+        Taken::Large(_) => return Read::Large,
+        Taken::Cut => return Read::Cut,
+    };
     if !packed {
         return Read::Whole(bytes);
     }
@@ -245,10 +265,78 @@ pub async fn read(got: Got, most: usize) -> Read {
     }
 }
 
+/// Whether an answer may be a film by its type. Relayed, a playlist's addresses would go out as they are.
+fn may_be_film(headers: &HeaderMap) -> bool {
+    let kind = headers.get(header::CONTENT_TYPE);
+    let kind = kind.map(|v| String::from_utf8_lossy(v.as_bytes()).to_ascii_lowercase());
+    let is_text = |kind: String| kind.contains("mpegurl") || kind.trim_start().starts_with("text/");
+    !is_packed(headers) && !kind.is_some_and(is_text)
+}
+
+/// Whether this is a film, or a part of one, by its size: some servers call their playlists video too.
+fn is_film(got: &Got) -> bool {
+    let text = |name: HeaderName| got.headers.get(name).and_then(|v| v.to_str().ok());
+    let size = match got.status {
+        StatusCode::OK => text(header::CONTENT_LENGTH),
+        StatusCode::PARTIAL_CONTENT => {
+            text(header::CONTENT_RANGE).and_then(|v| Some(v.rsplit_once('/')?.1))
+        }
+        _ => None,
+    };
+    let size = size.and_then(|size| size.trim().parse::<u64>().ok());
+    may_be_film(&got.headers) && size.is_some_and(|n| n > MAX_PLAYLIST as u64)
+}
+
+/// Whether the type says a film: the first bytes are enough then.
+fn says_film(headers: &HeaderMap) -> bool {
+    let kind = headers.get(header::CONTENT_TYPE);
+    let kind = kind.and_then(|v| v.to_str().ok()).unwrap_or("");
+    let kind = kind.trim_start().to_ascii_lowercase();
+    kind.starts_with("video/") || kind.starts_with("application/octet-stream")
+}
+
+/// Passes on the answer that is open: some links work once. `is_asked`: it is for the range the app wants.
+async fn film(
+    relays: &Relays,
+    play: &Play<'_>,
+    got: Got,
+    lines: Vec<String>,
+    is_asked: bool,
+) -> Result<Response<Body>, &'static str> {
+    relays.keep_film(&play.url);
+    if !is_asked {
+        drop(got);
+        return relays.bytes(play, lines).await;
+    }
+    play.touch();
+    relays.passed(play, got, lines).await
+}
+
+fn is_playlist(bytes: &[u8]) -> bool {
+    let mark = "\u{feff}".as_bytes();
+    bytes
+        .strip_prefix(mark)
+        .unwrap_or(bytes)
+        .starts_with(b"#EXTM3U")
+}
+
+/// Whether an app wants a film from its beginning, so that an answer without a range will do.
+fn is_from_start(headers: &HeaderMap) -> bool {
+    let range = headers.get(header::RANGE).map(HeaderValue::as_bytes);
+    range.is_none_or(|range| range.is_empty() || range.starts_with(b"bytes=0-"))
+}
+
 /// The answer to /api/proxy for this address.
 pub async fn answer(relays: &Relays, play: &Play<'_>) -> Result<Response<Body>, &'static str> {
     let ctx = play.ctx;
     let mut lines = vec![play.arrow()];
+    if relays.is_film(&play.url) {
+        let response = relays.bytes(play, lines).await?;
+        if !may_be_film(response.headers()) {
+            relays.forget_film(&play.url);
+        }
+        return Ok(response);
+    }
     let mut headers = HeaderMap::new();
     headers.insert(header::ACCEPT, HeaderValue::from_static(TEXT));
     let agent = if ctx.direct_links { PLAYER } else { AXIOS };
@@ -256,7 +344,7 @@ pub async fn answer(relays: &Relays, play: &Play<'_>) -> Result<Response<Body>, 
     play.add_referer(&mut headers)?;
     headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(CODINGS));
 
-    match ask(relays, ctx, &play.url, Method::HEAD, &headers, ctx.limit()).await {
+    let is_refused = match ask(relays, ctx, &play.url, Method::HEAD, &headers, ctx.limit()).await {
         Ok((got, _)) => {
             let kind = got.headers.get(header::CONTENT_TYPE);
             let kind = kind.and_then(|v| v.to_str().ok()).unwrap_or("");
@@ -267,28 +355,63 @@ pub async fn answer(relays: &Relays, play: &Play<'_>) -> Result<Response<Body>, 
                 drop(got);
                 return relays.bytes(play, lines).await;
             }
+            got.status.as_u16() >= 400
         }
         Err(Trouble::Node(why)) => {
             relays.leave(play, why);
             return Err(why);
         }
-        Err(trouble) => lines.push(format!(
-            "[SmartProxy] HEAD request to {} failed ({}), falling back to GET",
-            host_of(&play.url),
-            trouble.reason()
-        )),
-    }
+        Err(trouble) => {
+            lines.push(format!(
+                "[SmartProxy] HEAD request to {} failed ({}), falling back to GET",
+                host_of(&play.url),
+                trouble.reason()
+            ));
+            // Some servers close the connection instead.
+            matches!(trouble, Trouble::Lost(Lost::Failed(Failed::Closed)))
+        }
+    };
 
-    let (got, from) = match ask(
-        relays,
-        ctx,
-        &play.url,
-        Method::GET,
-        &headers,
-        PLAYLIST_LIMIT,
-    )
-    .await
+    // From its start a film is cut here, and nobody seeks in a playlist.
+    let from_start = is_from_start(ctx.request.headers);
+    let range = ctx.request.headers.get(header::RANGE);
+    let is_seek = is_refused && !from_start;
+    let mut found = {
+        let mut headers = headers.clone();
+        if let Some(range) = range.filter(|_| is_seek) {
+            headers.insert(header::RANGE, range.clone());
+            let as_they_are = HeaderValue::from_static("identity");
+            headers.insert(header::ACCEPT_ENCODING, as_they_are);
+        }
+        ask(
+            relays,
+            ctx,
+            &play.url,
+            Method::GET,
+            &headers,
+            PLAYLIST_LIMIT,
+        )
+        .await
+    };
+    // A part of something small, or of nothing: that is cut out of the whole here.
+    if is_seek
+        && let Ok((got, _)) = &found
+        && matches!(got.status.as_u16(), 206 | 416)
+        && !is_film(got)
     {
+        // Its connection closes first.
+        drop(found);
+        found = ask(
+            relays,
+            ctx,
+            &play.url,
+            Method::GET,
+            &headers,
+            PLAYLIST_LIMIT,
+        )
+        .await;
+    }
+    let (got, from) = match found {
         Ok(found) => found,
         Err(Trouble::Node(why)) => {
             relays.leave(play, why);
@@ -303,8 +426,30 @@ pub async fn answer(relays: &Relays, play: &Play<'_>) -> Result<Response<Body>, 
             return Ok(play.failed(status, &error, &trouble.reason()));
         }
     };
+    let is_asked = from_start || is_seek;
     let status = got.status;
-    let bytes = match read(got, MAX_PLAYLIST).await {
+    let is_large = is_film(&got);
+    if is_large && status == StatusCode::PARTIAL_CONTENT {
+        return film(relays, play, got, lines, is_asked).await;
+    }
+    let has_length = got.headers.contains_key(header::CONTENT_LENGTH);
+    let is_open = status == StatusCode::OK && !has_length && may_be_film(&got.headers);
+    let read = if is_large || is_open {
+        // Without a length or a type that says so, what is no playlist is a film only when it is large.
+        let is_told = is_large || says_film(&got.headers);
+        let most = if is_told { FIRST_BYTES } else { MAX_PLAYLIST };
+        match take(got, most).await {
+            Taken::Whole(bytes) => Read::Whole(bytes),
+            Taken::Large(got) if !is_playlist(got.body.back()) => {
+                return film(relays, play, *got, lines, is_asked).await;
+            }
+            Taken::Large(got) => read(*got, MAX_PLAYLIST).await,
+            Taken::Cut => Read::Cut,
+        }
+    } else {
+        read(got, MAX_PLAYLIST).await
+    };
+    let bytes = match read {
         Read::Whole(bytes) => bytes,
         Read::Cut => {
             play.say(lines);

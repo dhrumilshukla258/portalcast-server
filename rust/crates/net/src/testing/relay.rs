@@ -84,6 +84,9 @@ impl Provider {
         if frame == "none" {
             return None;
         }
+        if let Some(wait) = page["wait"].as_u64() {
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+        }
         let body: Option<Vec<u8>> = match (page["text"].as_str(), page["b64"].as_str()) {
             (Some(text), _) => Some(text.into()),
             (_, Some(packed)) => Some(crate::crypto::base64_decode(packed)?),
@@ -124,6 +127,13 @@ impl Provider {
             }
             tcp.write_all(&part).await.ok()?;
             self.written.fetch_add(part.len(), Ordering::SeqCst);
+            // A server that sends slowly: a while before the last part.
+            if let Some(pause) = page["pause"].as_u64()
+                && to < length
+                && to + 16384 >= length
+            {
+                tokio::time::sleep(Duration::from_millis(pause)).await;
+            }
             if is_chunked {
                 tcp.write_all(b"\r\n").await.ok()?;
             }

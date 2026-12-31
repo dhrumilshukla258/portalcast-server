@@ -120,6 +120,11 @@ impl Channel {
         Ok(channel)
     }
 
+    /// Its address gives the segments themselves, not a master.
+    pub fn is_own_playlist(&self) -> bool {
+        self.offered.is_empty()
+    }
+
     pub fn subpath(&self) -> Option<&str> {
         self.subpath.as_deref()
     }

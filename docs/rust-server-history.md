@@ -1603,3 +1603,23 @@ or a virtual category, nor into the subtitle log; the live relay resolves segmen
 playlist that breaks off, a subtitle zip, a download check, the IMDb files, a rewritten catalog snapshot and category clean-up where series are kept apart were corrected. `library-scan.json`
 and `match-imdb.json` were changed by hand to what Node now answers; the generators were not run. Tests: `addresses_of_others_are_sealed`, `bad_answers_give_no_league_and_are_asked_once`,
 and in `test/`: `sealed-cmd`, `sports`, `season-parts`, `live-subpath`, `m3u`, `subdl`, `download-head`, `series-info-kept`. Not compiled or run when this was written.
+
+2026-12-31: streams, second review (live channels, films, the provider clients).
+**Live, Xtream and M3U:** a channel that is opened asks for its own playlist once, by a segment's link too; Node asks twice, and where the address redirects to a session of its own each time, that was a second
+session. A variant that is no playlist (an error, or a page that does not start with `#EXTM3U`), also after the master was read again, is answered 502, or with the provider's 5xx, in Node too
+(`LiveStreamService.ts`): the page was sent as a playlist, at which players stop for good, and its lines took the place of the known segments. A 4xx of the provider's would have read as "your link is over"; it
+is in the log. The same holds for a channel that is its own playlist once it is known: it is asked for a second time, then 502 or the 5xx. Its very first look is answered as before.
+**Live, portals:** when the playlist behind the link took longer than a second, the link's own was asked for again before the app got its first answer.
+**Both:** a segment that does not tell its length and is larger than 16 MB was thrown away there and asked for again. Now its first viewer gets what is here and the rest as it comes, from the one request
+(`Reading::put_back`), and its room counts until what is here has gone out (`Reading::hold`); it is not kept, and a read-ahead stops there. For portals none is read ahead for ten minutes after one that outgrew
+its room, or until one fits again (`Slot::outgrows`). Kept segments hold no more memory than their length.
+**Films:** one whose address has no file name, from a server that refuses HEAD, failed as "larger than any playlist". Its size tells it now, or without a length its type and its first 16 bytes (its size again where
+the type says nothing), never against a type that says playlist or text. The app's range goes with the request, and for ten minutes the address is known as a film (at most 200 of them, forgotten when another type
+comes), so a seek is one request. A server that closes the connection at a HEAD refuses it too.
+Left as they are, on purpose: the read-ahead beside the first segment, the second request for a segment that failed, the pause after a first link that did not play, no second handshake or play link for a
+portal that packs as `br`.
+In `live.json` seven steps were set by hand, after the pattern of the steps beside them: "empty, then empty", "the second try fails too", "the channel refuses once more", and "asked again" of the channels with
+nothing in it, a page, a JSON object and a 302 without a place. `gen-live.ts` was not run. The replay takes Node's second
+look at a new channel's master away, when it repeats the first exactly.
+Tests: `a_channel_is_opened_with_one_request`, `an_error_page_is_no_playlist`, `a_slow_channel_is_opened_with_one_look`, `a_large_segment_of_unknown_length_comes_once`,
+`a_large_segment_is_not_read_ahead_to_its_end`, `large_segments_are_not_read_ahead`, `a_film_plays_where_head_is_refused`, `a_playlist_is_never_relayed_as_a_film`, `test/live-lists.test.ts`. Not compiled or run when this was written.

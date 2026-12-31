@@ -7,9 +7,15 @@
 //!   is being sent stays until it is sent, whether kept or not.
 //! - **At most `FETCHING` are on their way** at once: each takes room before it is asked for. One that
 //!   gets none in time is None here, and is passed on as it arrives, which holds next to nothing.
+//! - **One that does not tell its length** and outgrows its room is not kept: its first viewer gets what is
+//!   here and the rest as it comes (`Rest`), all from one request; the room is taken until what is here has
+//!   gone out. A read-ahead stops there.
 //! - A failure is not kept, nor a segment whose number now stands for another address (a provider that
 //!   starts again from 1). Only the path counts: a query can carry a new token each time.
 
+use crate::stream_playlist::{Read, Taken, read, take};
+use crate::stream_relay::is_packed;
+use crate::upstream::Got;
 use bytes::Bytes;
 use hyper::header::HeaderValue;
 use std::collections::HashMap;
@@ -72,6 +78,32 @@ pub struct Segment {
     pub content_type: HeaderValue,
 }
 
+impl Segment {
+    pub fn new(mut bytes: Vec<u8>, content_type: Option<HeaderValue>) -> Segment {
+        // What is kept counts by its length.
+        bytes.shrink_to_fit();
+        let kind = content_type.filter(|k| !k.is_empty());
+        Segment {
+            bytes: bytes.into(),
+            content_type: kind.unwrap_or_else(|| HeaderValue::from_static("video/mp2t")),
+        }
+    }
+}
+
+/// The answer whose segment outgrew its room, with that room, for the viewer it was asked for.
+pub type Rest = Mutex<Option<Box<Got>>>;
+
+/// A segment's body, of this length, with room for `most` bytes. `Large`: it does not tell its length.
+pub async fn read_segment(got: Got, length: Option<usize>, most: usize) -> Taken {
+    if length.is_none() && !is_packed(&got.headers) {
+        return take(got, most).await;
+    }
+    match read(got, most).await {
+        Read::Whole(bytes) => Taken::Whole(bytes),
+        _ => Taken::Cut,
+    }
+}
+
 struct Slot {
     since: Instant,
     /// The path of its address.
@@ -116,6 +148,12 @@ impl Segments {
     /// Room for one more segment on its way. None: there is none in time.
     pub async fn room(&self) -> Option<Room> {
         Room::take(&self.fetching, units(FIRST_ROOM), self.room_wait).await
+    }
+
+    /// The room taken now.
+    #[cfg(test)]
+    pub fn room_taken(&self) -> usize {
+        units(FETCHING) - self.fetching.available_permits()
     }
 
     /// Whether this segment is kept, or on its way.

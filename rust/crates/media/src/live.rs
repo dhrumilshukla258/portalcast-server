@@ -15,7 +15,11 @@
 //! - What goes to the provider with a segment is the app's User-Agent, Accept and Range, nothing else.
 //!
 //! As Node does, though it looks odd: a segment's error page is kept and sent as a 200 (players skip
-//! one bad segment, and stop at an error), and a playlist's second try is used whatever its status.
+//! one bad segment, and stop at an error). A playlist is the other way round: players ask again after a 5xx,
+//! and stop at a playlist that is none, or at a 4xx, which says that their own link is over (`none_twice`).
+//!
+//! Not as Node: who opens a channel gets the master that the first look brought. Node asks for it twice, and
+//! where it is a redirect to an address of its own each time, that is a second session.
 //!
 //! Stalker portals are live_portal.rs, by `answer_portal`.
 //!
@@ -27,11 +31,11 @@ use crate::body::Body;
 use crate::hapi_bytes::{self, Made, Payload};
 use crate::live_channel::{Bad, Channel, Line, read_segment_key, segment_key};
 use crate::live_portal::{Portal, PortalCalls};
-use crate::live_segments::{Segment, Segments};
+use crate::live_segments::{Rest, Segment, Segments, read_segment};
 use crate::settings::js_trim;
 use crate::stream_events::refusal;
 use crate::stream_playlist::{
-    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, Trouble, ask, links, read, rewrite_tag,
+    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, Taken, Trouble, ask, links, read, rewrite_tag,
 };
 use crate::stream_relay::{Answered, CODINGS, Ctx, Lost, PLAYER, Relays, Use, logged};
 use crate::stream_tokens::{Entry, Found, ItemType, Meta, Own, RequestLine, Token, network_of};
@@ -169,6 +173,10 @@ struct Text {
 impl Text {
     fn is_usable(&self) -> bool {
         self.status.is_success() && !self.text.is_empty()
+    }
+
+    fn is_playlist(&self) -> bool {
+        self.status.is_success() && js_trim(&self.text).starts_with("#EXTM3U")
     }
 }
 
@@ -336,12 +344,13 @@ impl Live {
         slot
     }
 
-    /// populateCache, for one request at a time. Its failure is that of all who waited for it.
-    async fn fill(&self, play: &Play<'_>, slot: &Slot) -> Result<(), Wrong> {
+    /// populateCache, for one request at a time. Its failure is that of all who waited for it. Some: the
+    /// master, for the one who read it.
+    async fn fill(&self, play: &Play<'_>, slot: &Slot) -> Result<Option<Text>, Wrong> {
         let before = locked(&slot.failed).0;
         let _one = slot.filling.lock().await;
         if slot.is_known() {
-            return Ok(());
+            return Ok(None);
         }
         let (count, last) = locked(&slot.failed).clone();
         if let Some(wrong) = last.filter(|_| count != before) {
@@ -354,17 +363,17 @@ impl Live {
             }
             *locked(&slot.failed) = (count + 1, Some(wrong.clone()));
         }
-        filled
+        filled.map(Some)
     }
 
-    async fn read_master(&self, play: &Play<'_>, slot: &Slot) -> Result<(), Wrong> {
+    async fn read_master(&self, play: &Play<'_>, slot: &Slot) -> Result<Text, Wrong> {
         let master = play.fetch(&play.master).await?;
         if master.status.as_u16() >= 400 {
             return Err(Wrong::First(master.status.as_u16()));
         }
         let channel = Channel::new(&master.text, &master.from)?;
         *locked(&slot.held) = Some((channel, Instant::now()));
-        Ok(())
+        Ok(master)
     }
 
     async fn playlist(
@@ -433,10 +442,12 @@ impl Live {
         asked: Option<&str>,
     ) -> Result<String, Wrong> {
         let slot = self.slot(play.cmd);
-        if !slot.is_known() {
-            self.fill(play, &slot).await?;
-        }
-        let text = self.read_text(play, &slot, plays, asked).await;
+        let master = if slot.is_known() {
+            None
+        } else {
+            self.fill(play, &slot).await?
+        };
+        let text = self.read_text(play, &slot, plays, asked, master).await;
         match &text {
             Ok(_) => slot.reads_well(),
             Err(Wrong::Node(why)) => slot.leave(why),
@@ -445,21 +456,36 @@ impl Live {
         text
     }
 
-    /// The same for a channel that is known.
+    /// The same for a channel that is known. `master`: it was read a moment ago.
     async fn read_text(
         &self,
         play: &Play<'_>,
         slot: &Slot,
         plays: bool,
         asked: Option<&str>,
+        master: Option<Text>,
     ) -> Result<String, Wrong> {
         const GONE: &str = "the channel is gone";
         let gone = || Wrong::Failed(GONE.into());
         let name = slot.with(|c| c.allowed(asked).map(String::from));
         let name = name.ok_or_else(gone)?.filter(|n| plays && !n.is_empty());
         let Some(name) = name else {
-            let mut got = play.fetch(&play.master).await?;
-            if matches!(got.status.as_u16(), 301 | 302 | 403) {
+            let is_own = slot.with(|c| c.is_own_playlist()).unwrap_or(false);
+            let is_known_own = is_own && master.is_none();
+            let mut got = match master {
+                Some(master) => master,
+                None => play.fetch(&play.master).await?,
+            };
+            if is_known_own {
+                // As for a variant: a page's lines would take the place of the segments.
+                if !got.is_playlist() {
+                    got = play.fetch(&play.master).await?;
+                    if !got.is_playlist() {
+                        return Err(play.none_twice(got.status));
+                    }
+                    slot.with(|c| c.moved(&got.from));
+                }
+            } else if matches!(got.status.as_u16(), 301 | 302 | 403) {
                 got = play.fetch(&play.master).await?;
                 slot.with(|c| c.moved(&got.from));
             }
@@ -476,14 +502,18 @@ impl Live {
         };
         let address = slot.with(|c| c.address_of(&name)).ok_or_else(gone)?;
         let mut got = play.fetch(&address.ok_or(Bad::Address)?).await?;
-        if !got.is_usable() {
+        if !got.is_playlist() {
             let master = play.fetch(&play.master).await?;
             if !master.is_usable() {
-                return Err(Wrong::Upstream(master.status.as_u16()));
+                return Err(play.none_twice(master.status));
             }
             let address = slot.with(|c| c.renewed(&name, &master.text, &master.from));
             let address = address.ok_or_else(gone)?.ok_or(Bad::Address)?;
             got = play.fetch(&address).await?;
+            // The lines of another page would take the place of the real segments.
+            if !got.is_playlist() {
+                return Err(play.none_twice(got.status));
+            }
         }
         // Under the name the app was given, not the one it leads to now: its links stay the same.
         let kept = slot.with(|c| {
@@ -514,6 +544,10 @@ impl Live {
         }
         if !slot.is_known() {
             self.fill(play, &slot).await?;
+            // A channel that is its own playlist: that was all there is to read.
+            if let Some(place) = find() {
+                return Ok(place);
+            }
         }
         let first = slot.with(|c| c.subpath().map(String::from)).flatten();
         let name = list.map(String::from).or(first);
@@ -575,24 +609,30 @@ impl Live {
         let address = relays.address_of(address.as_str(), |_| Use::Segment);
         let address = &address.map_err(Wrong::Node)?;
         let range = ctx.request.headers.get(header::RANGE);
+        let rest = Rest::default();
         if range.is_none_or(HeaderValue::is_empty) {
             let key = segment_key(play.cmd, seq, list);
-            let fetch = || play.fetch_segment(address, &self.segments);
+            let fetch = || play.fetch_segment(address, &self.segments, &rest);
             if let Some(segment) = self.segments.get(&key, address.path(), fetch).await {
                 return Ok(whole(segment));
             }
         }
-        let headers = play.segment_headers();
-        let asked = relays.follow(ctx, Method::GET, address, &headers, ctx.limit());
-        let got = match tokio::time::timeout(ctx.limit(), asked).await {
-            Ok(Ok((got, _))) => got,
-            Ok(Err(lost)) => {
-                if let Some(why) = lost.for_node() {
-                    relays.leave_host(address, Use::Segment, why);
+        let rest = rest.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let got = if let Some(got) = rest {
+            *got
+        } else {
+            let headers = play.segment_headers();
+            let asked = relays.follow(ctx, Method::GET, address, &headers, ctx.limit());
+            match tokio::time::timeout(ctx.limit(), asked).await {
+                Ok(Ok((got, _))) => got,
+                Ok(Err(lost)) => {
+                    if let Some(why) = lost.for_node() {
+                        relays.leave_host(address, Use::Segment, why);
+                    }
+                    return Err(play.lost(lost));
                 }
-                return Err(play.lost(lost));
+                Err(_) => return Err(play.lost(Lost::Failed(Failed::Timeout("first byte")))),
             }
-            Err(_) => return Err(play.lost(Lost::Failed(Failed::Timeout("first byte")))),
         };
         let status = got.status;
         relays.count_live(
@@ -674,6 +714,19 @@ impl Play<'_> {
         Wrong::Node(why)
     }
 
+    /// A playlist of segments that is none, twice. The provider's 5xx is passed on; its 4xx is not about the
+    /// app's link.
+    fn none_twice(&self, status: StatusCode) -> Wrong {
+        if status.is_server_error() {
+            return Wrong::Upstream(status.as_u16());
+        }
+        let status = status.as_u16();
+        self.say(&format!(
+            "Error generating playlist: HTTP {status}, and no playlist"
+        ));
+        Wrong::Upstream(502)
+    }
+
     /// A request that got no answer.
     fn lost(&self, lost: Lost) -> Wrong {
         if let Some(why) = lost.for_node() {
@@ -746,8 +799,13 @@ impl Play<'_> {
     }
 
     /// fetchSegmentBuffer: the segment whole, whatever its status but 429. None: it is tried again as
-    /// a stream.
-    async fn fetch_segment(&self, address: &Url, segments: &Segments) -> Option<Segment> {
+    /// a stream, unless its answer is in `rest`, which is counted when it is passed on.
+    async fn fetch_segment(
+        &self,
+        address: &Url,
+        segments: &Segments,
+        rest: &Rest,
+    ) -> Option<Segment> {
         let (relays, ctx) = (self.relays, self.ctx);
         let mut room = segments.room().await?;
         let headers = self.segment_headers();
@@ -770,19 +828,20 @@ impl Play<'_> {
             return None;
         };
         let kind = got.headers.get(header::CONTENT_TYPE).cloned();
-        let kind = kind.filter(|k| !k.is_empty());
-        let bytes = match read(got, most).await {
-            Read::Whole(bytes) if status != 429 => bytes,
-            _ => {
+        let bytes = match read_segment(got, length, most).await {
+            Taken::Whole(bytes) if status != 429 => bytes,
+            Taken::Large(mut got) => {
+                got.body.hold(room);
+                *locked(rest) = Some(got);
+                return None;
+            }
+            Taken::Whole(_) | Taken::Cut => {
                 relays.count_live(false, Some(status));
                 return None;
             }
         };
         relays.count_live(true, Some(status));
-        Some(Segment {
-            bytes: bytes.into(),
-            content_type: kind.unwrap_or_else(|| HeaderValue::from_static("video/mp2t")),
-        })
+        Some(Segment::new(bytes, kind))
     }
 
     /// A link that stays the same for this viewer and network.
@@ -967,6 +1026,7 @@ mod tests {
 
     /// Every channel's requests in turn: what was asked of the provider, the status, headers and bytes,
     /// the links (the same ones again where Node gives the same again), what is counted, and the log.
+    /// Node reads a new channel's master twice in a row; here it is read once.
     #[test]
     fn channels_are_answered_as_node_answers_them() {
         let all = recorded();
@@ -1100,9 +1160,21 @@ mod tests {
                 }
 
                 let asked = std::mem::take(&mut *setup.provider.asked.lock().unwrap());
-                let wanted: Vec<(String, BTreeMap<String, String>)> = step["asked"]
-                    .as_array()
-                    .unwrap()
+                let mut of_node = step["asked"].as_array().unwrap().as_slice();
+                let mut metrics = step["metrics"].as_array().unwrap().as_slice();
+                let is_first = step["name"] == scenario["steps"][0]["name"];
+                let opens = is_first && path == "/live.m3u8";
+                if opens && metrics.first().is_some_and(|m| m["ok"] == true) {
+                    let first = &of_node[0]["asked"];
+                    let again = of_node.iter().skip(1).position(|a| a["asked"] == *first);
+                    if let Some(at) = again {
+                        let (once, twice) = of_node.split_at(at + 1);
+                        assert_eq!(once, &twice[..once.len()], "{name}: read twice");
+                        assert_eq!(metrics[0], metrics[1], "{name}: read twice");
+                        (of_node, metrics) = (twice, &metrics[1..]);
+                    }
+                }
+                let wanted: Vec<(String, BTreeMap<String, String>)> = of_node
                     .iter()
                     .map(|a| {
                         let mut headers = words(&a["headers"]);
@@ -1116,7 +1188,7 @@ mod tests {
                     .collect();
                 assert_eq!(asked, wanted, "{name}: what was asked");
                 let mut wanted: BTreeMap<(bool, Option<u64>), u64> = BTreeMap::new();
-                for m in step["metrics"].as_array().unwrap() {
+                for m in metrics {
                     let key = (m["ok"] == true, m["status"].as_u64());
                     *wanted.entry(key).or_default() += 1;
                 }
@@ -1131,7 +1203,6 @@ mod tests {
                 // Results are told at once, "Now watching" every 2 s.
                 let counted = &step["counted"];
                 let mut result = Value::Null;
-                let is_first = step["name"] == scenario["steps"][0]["name"];
                 let is_seen = step["touches"].as_array().is_some_and(|t| !t.is_empty());
                 let is_told = !counted.is_null() || (is_first && is_seen);
                 let wait = Duration::from_secs(if is_told { 10 } else { 0 });
@@ -1191,27 +1262,50 @@ mod tests {
         setup: &portalcast_net::testing::Setup,
         channels: &[&str],
     ) -> Vec<Result<u16, &'static str>> {
+        asked_with(live, setup, channels, Some("")).await
+    }
+
+    /// The same for the playlist that plays.
+    async fn played_at_once(
+        live: &Live,
+        setup: &portalcast_net::testing::Setup,
+        channels: &[&str],
+    ) -> Vec<Result<u16, &'static str>> {
+        asked_with(live, setup, channels, Some("&play=1")).await
+    }
+
+    /// `more`: of the playlist's query. None: these are segments.
+    async fn asked_with(
+        live: &Live,
+        setup: &portalcast_net::testing::Setup,
+        resources: &[&str],
+        more: Option<&str>,
+    ) -> Vec<Result<u16, &'static str>> {
         let (tokens, events) = (StreamTokens::default(), StreamEvents::default());
         let access_log: Arc<AccessLog> = Arc::default();
         let (method, headers) = (Method::GET, HeaderMap::new());
-        let queries: Vec<String> = channels
+        let urls: Vec<(String, Option<String>)> = resources
             .iter()
-            .map(|cmd| {
+            .map(|resource| {
                 let (meta, own) = (Arc::default(), Own::default());
-                let token = tokens.mint(cmd, "v", None, &meta, own, now_ms());
-                format!("t={}", token.hex())
+                let token = tokens.mint(resource, "v", None, &meta, own, now_ms());
+                let id = token.hex();
+                match more {
+                    Some(more) => ("/live.m3u8".into(), Some(format!("t={id}{more}"))),
+                    None => (format!("/player/{id}.ts"), None),
+                }
             })
             .collect();
-        let ctxs: Vec<Ctx<'_>> = queries
+        let ctxs: Vec<Ctx<'_>> = urls
             .iter()
-            .map(|query| Ctx {
+            .map(|(path, query)| Ctx {
                 request: api::Asked {
                     method: &method,
                     headers: &headers,
                     secure: false,
                 },
-                path: "/live.m3u8",
-                query: Some(query),
+                path,
+                query: query.as_deref(),
                 peer: "127.0.0.1",
                 ip: "127.0.0.1",
                 agent: None,
@@ -1271,6 +1365,66 @@ mod tests {
         assert_eq!(then, [Ok(200), Err("odd_channel"), Ok(500)]);
         let last = asked_at_once(&live, &setup, &[&endless]).await;
         assert_eq!(last, [Ok(500)], "nor is it left later");
+    }
+
+    /// A provider that fails for a moment: the app gets the error, and the segments it has stay known, of a
+    /// variant and of a channel that is its own playlist.
+    #[tokio::test]
+    async fn an_error_page_is_no_playlist() {
+        let all = recorded();
+        let setup = set_up(&all, &all["scenarios"][0]["head"]).await;
+        let master = json!({ "text": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n" });
+        let pages = |variant: Value| {
+            *setup.provider.pages.lock().unwrap() = json!({ "tv.invalid/x": master, "tv.invalid/v.m3u8": variant, "tv.invalid/own": variant });
+        };
+        let live = Live::default();
+        let (cmd, own) = ("http://tv.invalid/x", "http://tv.invalid/own");
+        let known = |cmd: &str, list: &str| {
+            let place = live.slot(cmd).with(|c| c.segment(50, Some(list)));
+            place.flatten().is_some()
+        };
+        pages(json!({ "text": "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:50\n#EXTINF:4,\na.ts\n" }));
+        assert_eq!(played_at_once(&live, &setup, &[cmd]).await, [Ok(200)]);
+        assert_eq!(asked_at_once(&live, &setup, &[own]).await, [Ok(200)]);
+        assert!(known(cmd, "v.m3u8") && known(own, ""));
+        for (page, status) in [
+            (json!({ "status": 503, "text": "busy" }), 503),
+            (json!({ "status": 403, "text": "no" }), 502),
+            (json!({ "status": 404, "text": "gone" }), 502),
+            (json!({ "text": "<html>\nbusy\n</html>" }), 502),
+            (json!({ "text": "" }), 502),
+        ] {
+            pages(page.clone());
+            let got = played_at_once(&live, &setup, &[cmd]).await;
+            assert_eq!(got, [Ok(status)], "{page}");
+            setup.provider.asked.lock().unwrap().clear();
+            let got = asked_at_once(&live, &setup, &[own]).await;
+            assert_eq!(got, [Ok(status)], "{page}");
+            assert_eq!(setup.provider.asked.lock().unwrap().len(), 2, "{page}");
+            assert!(known(cmd, "v.m3u8") && known(own, ""), "{page}");
+        }
+    }
+
+    /// The channel's address leads to another session each time it is asked for.
+    #[tokio::test]
+    async fn a_channel_is_opened_with_one_request() {
+        let all = recorded();
+        let setup = set_up(&all, &all["scenarios"][0]["head"]).await;
+        *setup.provider.pages.lock().unwrap() = json!({ "tv.invalid/x": { "text": "#EXTM3U\n#EXTINF:4,\na.ts\n" }, "tv.invalid/a.ts": { "n": 1000 } });
+        let live = Live::default();
+        let cmd = "http://tv.invalid/x";
+        let asked = || setup.provider.asked.lock().unwrap().len();
+        assert_eq!(asked_at_once(&live, &setup, &[cmd]).await, [Ok(200)]);
+        assert_eq!(asked(), 1);
+        // A refresh is a request of its own.
+        assert_eq!(asked_at_once(&live, &setup, &[cmd]).await, [Ok(200)]);
+        assert_eq!(asked(), 2);
+        // A link from before a restart: the playlist once, and the segment.
+        let live = Live::default();
+        let segment = segment_key(cmd, 0, "");
+        let got = asked_with(&live, &setup, &[&segment], None).await;
+        assert_eq!(got, [Ok(200)]);
+        assert_eq!(asked(), 4);
     }
 
     #[tokio::test]

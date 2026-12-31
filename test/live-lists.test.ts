@@ -18,16 +18,18 @@ const media = (first: number, count: number) =>
   `#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:${first}\n${Array.from({ length: count }, (_, i) => `#EXTINF:4,\nseg${first + i}.ts`).join("\n")}\n`;
 
 /** Runs with every media playlist answering `list()`, and segments answering their own address. */
-async function withChannel(list: (url: string) => string, fn: (asked: string[]) => Promise<void>) {
+async function withChannel(list: (url: string) => string | { status: number; data: string }, fn: (asked: string[]) => Promise<void>) {
   Object.assign(initialConfig, { providerType: "xtream" });
   const get = httpClient.get, provider = serverManager.getProvider;
   const asked: string[] = [];
   (httpClient as any).get = async (url: string, config: any) => {
     asked.push(url);
     if (config?.responseType) return { status: 200, data: Buffer.from(url), headers: { "content-type": "video/mp2t" }, config: { url } };
-    return { status: 200, data: url.endsWith("master.m3u8") ? MASTER : list(url), headers: {}, config: { url } };
+    const got = url.endsWith("master.m3u8") ? MASTER : list(url);
+    return { ...(typeof got === "string" ? { status: 200, data: got } : got), headers: {}, config: { url } };
   };
-  (serverManager as any).getProvider = () => ({ getChannelLink: async () => ({ js: { cmd: `${BASE}master.m3u8` } }) });
+  // A channel called own-… is its own playlist.
+  (serverManager as any).getProvider = () => ({ getChannelLink: async (cmd: string) => ({ js: { cmd: `${BASE}${cmd.startsWith("own-") ? "own" : "master"}.m3u8` } }) });
   try { await fn(asked); } finally { (httpClient as any).get = get; (serverManager as any).getProvider = provider; }
 }
 const play = async (cmd: string, name: string) => String(await liveStreamService.getPlaylist(cmd, "1", name, "viewer"));
@@ -62,6 +64,29 @@ test("a segment asked for before its playlist: that playlist is read", async () 
     // A link from before the playlist was part of it: the variant played when none is named.
     assert.equal(await fetched("lists-2<_>8"), at(NAMES[5], 8));
     await assert.rejects(liveStreamService.getSegmentByResourceId("lists-2<_>99<_>sd/index.m3u8", {}, "viewer"), /not found/);
+  });
+});
+
+test("what is no playlist is an error the app asks again after, and the segments stay known", async () => {
+  let page: string | { status: number; data: string } = media(50, 2);
+  await withChannel(() => page, async (asked) => {
+    await play("lists-error", NAMES[0]);
+    const own = () => liveStreamService.getPlaylist("own-error", undefined, undefined, "viewer");
+    assert.equal(typeof (await own()), "string");
+    for (const [status, data, code] of [[503, "busy", 503], [403, "no", 502], [404, "gone", 502], [200, "<html>\nbusy\n</html>", 502], [200, "", 502]] as const) {
+      page = { status, data };
+      assert.deepEqual(await liveStreamService.getPlaylist("lists-error", "1", NAMES[0], "viewer"), { error: `Upstream Error ${code}`, code });
+      asked.length = 0;
+      assert.deepEqual(await own(), { error: `Upstream Error ${code}`, code });
+      assert.equal(asked.length, 2);
+    }
+    // Without another look at the playlist.
+    asked.length = 0;
+    assert.equal(await fetched("lists-error<_>51<_>hd/index.m3u8"), at(NAMES[0], 51));
+    assert.deepEqual(asked, [at(NAMES[0], 51)]);
+    asked.length = 0;
+    assert.equal(await fetched("own-error<_>51"), `${BASE}seg51.ts`);
+    assert.deepEqual(asked, [`${BASE}seg51.ts`]);
   });
 });
 
