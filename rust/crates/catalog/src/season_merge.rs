@@ -332,11 +332,12 @@ fn provider_number(item: &JsObject) -> Option<Option<i64>> {
     Some(is_number.then_some(id as i64))
 }
 
-/// numberSeasons without TMDB's season count: the real number of each season, and whether that
-/// count could still change them.
+/// numberSeasons: the real number of each season, and whether TMDB's season count, not given, could
+/// still change them.
 fn number_seasons<'a>(
     rules: &Rules,
     list: &'a PartSeasons,
+    count: Option<i64>,
 ) -> Option<(Vec<(i64, &'a JsObject)>, bool)> {
     let marker = season_marker(rules, &list.part.name);
     let items: Vec<&JsObject> = list
@@ -355,9 +356,14 @@ fn number_seasons<'a>(
         }
         Some(m) if m.to != Some(m.from) && numbers.iter().all(Option::is_some) => {
             let least = numbers.iter().flatten().min().copied().unwrap_or(m.from);
-            let shift = (m.from - least).max(0);
+            let most = numbers.iter().flatten().max().copied().unwrap_or(m.from);
+            let mut shift = (m.from - least).max(0);
+            // Moved past the show's last season it would name seasons there are not.
+            if count.is_some_and(|count| most <= count && most + shift > count) {
+                shift = 0;
+            }
             let moved = known().filter_map(|(n, item)| Some(((*n)? + shift, *item)));
-            return Some((moved.collect(), shift > 0));
+            return Some((moved.collect(), shift > 0 && count.is_none()));
         }
         _ => {}
     }
@@ -366,12 +372,16 @@ fn number_seasons<'a>(
 }
 
 /// mergeSeasonLists: one list from the parts of a show, the newest season first. True beside it:
-/// TMDB's season count could change it, and Node has to say (it remembers the count).
-pub fn merge_seasons(rules: &Rules, lists: &[PartSeasons]) -> Option<(Vec<JsObject>, bool)> {
+/// `count`, how many seasons TMDB lists, is not given and could change it.
+pub fn merge_seasons(
+    rules: &Rules,
+    lists: &[PartSeasons],
+    count: Option<i64>,
+) -> Option<(Vec<JsObject>, bool)> {
     let mut by_number: BTreeMap<i64, Vec<(&Part, &JsObject)>> = BTreeMap::new();
     let mut undecided = false;
     for list in lists {
-        let (numbered, unsure) = number_seasons(rules, list)?;
+        let (numbered, unsure) = number_seasons(rules, list, count)?;
         undecided |= unsure;
         for (n, item) in numbered {
             by_number.entry(n).or_default().push((&list.part, item));
@@ -562,7 +572,7 @@ mod tests {
                 seasons: vec![item(r#"{"id":"70","season_number":"7"}"#)],
             },
         ];
-        let (merged, undecided) = merge_seasons(&rules, &lists).unwrap();
+        let (merged, undecided) = merge_seasons(&rules, &lists, None).unwrap();
         assert!(!undecided);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].get("id"), Some("\"m:7:7.70~5.1\""));
@@ -577,12 +587,21 @@ mod tests {
                 .map(|n| item(&format!(r#"{{"id":"{n}","season_number":{n}}}"#)))
                 .collect()
         };
-        for (first, want, unsure) in [(1, vec![6, 5, 4], true), (4, vec![6, 5, 4], false)] {
+        for (first, count, want, unsure) in [
+            (1, None, vec![6, 5, 4], true),
+            (4, None, vec![6, 5, 4], false),
+            // Six seasons or more: these are its fourth to sixth. Fewer: its first to third.
+            (1, Some(6), vec![6, 5, 4], false),
+            (1, Some(5), vec![3, 2, 1], false),
+            (1, Some(3), vec![3, 2, 1], false),
+            // TMDB lists fewer than there are: it says nothing about these.
+            (1, Some(2), vec![6, 5, 4], false),
+        ] {
             let list = PartSeasons {
                 part: part("9", "Quiet Harbour : Season 04 To Current", 0, true),
                 seasons: seasons(first),
             };
-            let (merged, undecided) = merge_seasons(&rules, &[list]).unwrap();
+            let (merged, undecided) = merge_seasons(&rules, &[list], count).unwrap();
             let numbers: Vec<i64> = merged
                 .iter()
                 .map(|s| js_string(s.get("season_number")).unwrap().parse().unwrap())

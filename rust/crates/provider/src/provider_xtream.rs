@@ -291,8 +291,8 @@ impl Xtream {
 }
 
 impl ProviderDoor for Xtream {
-    /// Whoever wires this asks Node for `TmdbSeason`, and for `Expiry` (the text depends on the server's
-    /// zone): neither is a question for this one.
+    /// Not for this one, whoever wires it asks elsewhere: TMDB's questions, and `Expiry` (the text depends on
+    /// the server's zone).
     async fn ask_provider(&self, op: Op, args: Value) -> provider_door::Answer {
         use provider_door::Answer;
         let Some(account) = self.account() else {
@@ -311,7 +311,7 @@ impl ProviderDoor for Xtream {
             }
             Op::MovieLink => account.movie_link(LinkAsk::from_args(&args)).await,
             Op::SeriesLink => account.series_link(LinkAsk::from_args(&args)).await,
-            Op::Expiry | Op::TmdbSeason => return Answer::Failed(None),
+            Op::Expiry | Op::TmdbSeason | Op::TmdbSeasonCount => return Answer::Failed(None),
         };
         door_answer(got)
     }

@@ -13,8 +13,9 @@
 //! vocabulary would cost more memory than it saves time. The same words match, and the same score
 //! orders them.
 //!
-//! Left to Node (None): an episode list whose TMDB season is not stored yet (Node fetches it,
-//! `season_missing`), an episode file without an episode number, and stored values of a type or form
+//! A season TMDB was not asked for yet is asked for before the page is made (rust/src/local_season.rs).
+//!
+//! Left to Node (None): an episode file without an episode number, and stored values of a type or form
 //! Node would read another way.
 
 use crate::catalog_page::{Cell, ImageCtx, Kind, json_str};
@@ -1232,6 +1233,22 @@ pub fn version_label(conn: &Connection, content_id: &str) -> Option<Option<Strin
     Some(Some(label))
 }
 
+/// The show on TMDB to ask for season `season` of the title `id`, when that was never asked and the season has
+/// episodes here.
+pub fn show_to_ask(conn: &Connection, id: i64, season: i64) -> Option<i64> {
+    let show = tmdb_id_of(conn, &format!("L{id}"))??;
+    if !matches!(stored_season(conn, show, season)?, Season::Missing) {
+        return None;
+    }
+    let sql = "SELECT EXISTS (SELECT 1 FROM media_files WHERE itemId = ?1 AND missingSince IS NULL
+                AND episode IS NOT NULL AND COALESCE(season, 1) = ?2)";
+    let has_episodes = conn
+        .prepare_cached(sql)
+        .ok()?
+        .query_row([id, season], |r| r.get::<_, bool>(0));
+    has_episodes.ok()?.then_some(show)
+}
+
 /// tmdbEpisodes.ts withTmdbEpisodes for a season whose number is known.
 fn with_tmdb_episodes(
     conn: &Connection,
@@ -1253,7 +1270,8 @@ fn with_tmdb_episodes(
     match stored_season(conn, tmdb, season)? {
         Season::Episodes(episodes) => apply_tmdb_episodes(&mut items, &episodes, images)?,
         Season::None => {}
-        Season::Missing => return why("season_missing"),
+        // local_season.rs asked TMDB before this, and it did not answer.
+        Season::Missing => {}
     }
     Some(items)
 }

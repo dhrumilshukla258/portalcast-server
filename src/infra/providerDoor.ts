@@ -20,7 +20,7 @@
 
 import { keepSeason } from "@/content/tmdbEpisodes";
 import type { Server } from "@hapi/hapi";
-import { fetchTvSeasonAsked } from "@/content/tmdb";
+import { fetchTvSeasonAsked, fetchTvSeasonCount } from "@/content/tmdb";
 import { behindFrontDoor, isFrontToken } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 import { reasonOf } from "@/infra/logSafe";
@@ -51,6 +51,7 @@ const OPS: Record<string, (provider: IProvider, args: Args) => Promise<unknown>>
   series_link: (provider, args) => provider.getSeriesLink(linkArgs(args)),
   expiry: (provider) => provider.getExpiry(),
   tmdb_season: (_provider, args) => tmdbSeason(args),
+  tmdb_season_count: (_provider, args) => fetchTvSeasonCount(Number(args.tmdbId)),
 };
 
 /** `provider` and `slotOf`: other ones in tests. */

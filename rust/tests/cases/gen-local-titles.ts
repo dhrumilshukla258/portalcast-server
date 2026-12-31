@@ -14,6 +14,8 @@ import { writeLanguageNames } from "./language-names";
 
 const SECRET = "test-secret-for-the-route-parity-cases-only-9876543210";
 process.env.JWT_SECRET = SECRET;
+// Without a key TMDB is not asked: a season that is not stored stays as the files name it.
+delete process.env.TMDB_API_READ_TOKEN;
 process.env.SQLITE_DB_PATH = fs.mkdtempSync(path.join(os.tmpdir(), "pc-gen-local-titles-"));
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 
@@ -150,7 +152,7 @@ const LIBRARY: Ask[] = [
   // Among the provider's titles, the library's first.
   ...["lantern", "copper", "harbour", "lantern+2019", "tale+14", "cafe", "orchard", "nothinglikeit", "moonbase", "comet", "harbor"].map((q) => M(`category=*&search=${q}`)),
   M("category=*&search=harbour&page=2"), M("category=*&search=harbour&page=3"), M("category=*&search=lantern&v=VERSION"), M("category=*&search=lantern", other), M("category=*&search=lantern", { imageCacheGb: 0 }),
-  M("category=*&search=reel"), M("category=*&search=regional"), M("category=*&search=%21", { node: true }),
+  M("category=*&search=reel"), M("category=*&search=regional"), M("category=*&search=%21"),
   ...["glass", "lantern", "parade", "tin+parad", "runner", "meridian+2018"].map((q) => S(`category=*&search=${q}`)), S("category=*&search=glass", other),
   M("category=10"), M("category=10&page=2"), S("category=20"), M("category=*&page=2"),
   // A title's files.
@@ -162,7 +164,7 @@ const LIBRARY: Ask[] = [
   S("movieId=L31"), S("movieId=L31&category=*&seasonId=0", other), S("movieId=L31&seasonId="), S("movieId=L1"), S("movieId=L999"), S("movieId=L38"), S("movieId=L37"), S("movieId=L32&category=local"),
   S("movieId=L31&seasonId=L31S1&category=*&page=1&pageAtaTime=1"), S("movieId=L31&seasonId=L31S1", other), S("movieId=L31&seasonId=L31S1", { imageCacheGb: 0 }), S("movieId=L31&seasonId=L31S1&page=2"), S("movieId=L31&seasonId=L31S2&seasonNumber=7"), S("movieId=L31&seasonId=L31S0&seasonNumber=1"), S("movieId=L31&seasonId=L31S10"), S("movieId=L31&seasonId=L31S4"), S("movieId=L31&seasonId=77&page=3"), S("movieId=L999&seasonId=L999S1&page=2"),
   S("movieId=L32&seasonId=L32S1"), S("movieId=L33&seasonId=L33S1"), S("movieId=L35&seasonId=L35S1"), S("movieId=L36&seasonId=L36S1&page=2"), S("movieId=L36&seasonId=L99S1&page=9"),
-  S("movieId=L34&seasonId=L34S1", { node: true }), S("movieId=L33&seasonId=L33S2", { node: true }), S("movieId=LF1", { node: true }),
+  S("movieId=L34&seasonId=L34S1"), S("movieId=L33&seasonId=L33S2"), S("movieId=LF1", { node: true }),
   // Where a local title's picture or label shows.
   U("/api/v2/discover/variants?id=movie_1"), U("/api/v2/discover/variants?id=movie_L1", other), U("/api/v2/discover/variants?id=movie_14"), U("/api/v2/discover/variants?id=series_101"), U("/api/v2/discover/variants?id=series_103"), U("/api/v2/discover/variants?id=movie_L10", { imageCacheGb: 0 }),
   U("/api/v2/discover/details?id=movie_L1"), U("/api/v2/discover/details?id=movie_1", other), U("/api/v2/discover/details?id=movie_2"), U("/api/v2/discover/details?type=series&raw=L31"),

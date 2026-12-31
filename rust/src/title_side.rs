@@ -41,6 +41,7 @@ use crate::list_side::{Call, Lists};
 use crate::list_source::RealPace;
 use crate::list_store;
 use crate::local_time::Zone;
+use crate::provider_door::Op;
 use crate::provider_lists::ProviderLists;
 use crate::provider_pace::locked;
 use crate::provider_side::{Asks, Side};
@@ -51,7 +52,9 @@ use crate::title_clean::{Edits, Rules};
 use crate::title_store::{TakeOut, choose_shown, hide, hide_for_scan};
 use crate::tmdb_http::Key;
 use crate::upstream::{Resolver, Upstream};
-use crate::{channel_logos, enrich_fixups, enrich_run, heavy_turn, match_fix, people_jobs};
+use crate::{
+    channel_logos, enrich_fixups, enrich_run, heavy_turn, match_fix, people_jobs, tmdb_season,
+};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -91,6 +94,9 @@ const TITLE_KEYS: [&str; 6] = [
 ];
 /// Keys of `xtream_cache`: a season's episodes as TMDB has them.
 const SEASONS: &str = "tmdb_tv_season_";
+/// tmdb.ts fetchTvSeasonCount: how long a count is remembered, and of how many shows.
+const COUNT_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+const COUNTS_MOST: usize = 5000;
 
 type Work<T> = Pin<Box<dyn Future<Output = T>>>;
 
@@ -145,6 +151,8 @@ pub struct TitleSide {
     sweep: tokio::sync::Mutex<()>,
     /// The series that could not be read for new episodes, and when.
     unread: Mutex<HashMap<i64, u64>>,
+    /// How many seasons TMDB lists of a show, and when it said so.
+    counts: Mutex<HashMap<i64, (Instant, Option<i64>)>>,
     untold: Mutex<Untold>,
     telling: tokio::sync::Mutex<Told>,
     news: Notify,
@@ -300,6 +308,7 @@ impl TitleSide {
             words: Mutex::default(),
             sweep: tokio::sync::Mutex::default(),
             unread: Mutex::default(),
+            counts: Mutex::default(),
             untold: Mutex::default(),
             telling: tokio::sync::Mutex::default(),
             news: Notify::new(),
@@ -1262,6 +1271,54 @@ impl TitleSide {
             }
             _ => None,
         }
+    }
+
+    /// The questions a title's page has for TMDB (provider_door.rs), answered as that door answers. None: another
+    /// question.
+    pub async fn of_tmdb(&self, message: &Value) -> Option<Result<String, String>> {
+        let op = message["op"].as_str()?;
+        let number = |name: &str| message["args"][name].as_i64().filter(|n| *n > 0);
+        if op == Op::TmdbSeason.as_str() {
+            Some(self.season(number("tmdbId")?, number("season")?).await)
+        } else if op == Op::TmdbSeasonCount.as_str() {
+            Some(ok(self.season_count(number("tmdbId")?).await.into()))
+        } else {
+            None
+        }
+    }
+
+    /// A season's episodes, or null; what TMDB said is kept, also that it has none.
+    async fn season(&self, show: i64, season: i64) -> Result<String, String> {
+        let web = self.web();
+        let Some(found) = tmdb_season::episodes(&web, show, season).await else {
+            return ok(Value::Null);
+        };
+        let said = found.as_deref().unwrap_or("null");
+        let said = format!("{{\"ok\":{said}}}");
+        let key = format!("{SEASONS}{show}_{season}");
+        let value = found.unwrap_or_else(|| tmdb_season::NO_SEASON.to_string());
+        let kept =
+            self.writes(move |c| list_store::write(c, &key, &value, now_ms()).map(|_| true.into()));
+        if let Err(why) = kept.await {
+            // Asked for again at the next view.
+            log("season_not_kept", why);
+        }
+        Ok(said)
+    }
+
+    async fn season_count(&self, show: i64) -> Option<i64> {
+        let known = locked(&self.counts).get(&show).copied();
+        if let Some((_, count)) = known.filter(|(at, _)| at.elapsed() < COUNT_AGE) {
+            return count;
+        }
+        let web = self.web();
+        let count = tmdb_season::count(&web, show).await?;
+        let mut counts = locked(&self.counts);
+        if counts.len() > COUNTS_MOST {
+            counts.clear();
+        }
+        counts.insert(show, (Instant::now(), count));
+        count
     }
 
     async fn writes(

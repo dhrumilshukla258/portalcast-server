@@ -149,6 +149,17 @@ impl Asked {
         crate::catalog_category::needs(conn, is_series, &self.category, now_ms)
     }
 
+    /// The title of My Library and its season, when that season's episodes are asked for. Specials have no number on TMDB.
+    pub fn local_season(&self) -> Option<(i64, i64)> {
+        match self.local {
+            Some(Ask::Episodes {
+                title,
+                season: Some(season),
+            }) if season > 0 => Some((title, season)),
+            _ => None,
+        }
+    }
+
     /// Whether it is of the series, and which category.
     pub fn list(&self) -> (bool, &str) {
         (self.kind == Kind::Series, &self.category)

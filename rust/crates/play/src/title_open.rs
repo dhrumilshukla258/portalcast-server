@@ -31,8 +31,7 @@
 //! out (`Memory`); after a restart, or when Node gave them, from the lists kept in content_cache.
 //! No released TV app sends the number. For a season's episodes left to Node, `for_node` adds it.
 //!
-//! Left to Node (Err): a search inside a title, parameters no app sends, a show whose numbers
-//! depend on TMDB's season count (`season_count`: Node remembers it), and whatever the modules
+//! Left to Node (Err): a search inside a title, parameters no app sends, and whatever the modules
 //! this uses leave to it.
 
 use crate::catalog_changed::{cached_text, js_string};
@@ -1360,8 +1359,7 @@ where
             ..asked.clone()
         });
         let answers = self.each(asks.collect(), PARTS_AT_ONCE).await?;
-        let all_answered = answers.iter().all(|a| matches!(a, Got::Body(_)));
-        let counted = parts.iter().any(|p| p.tmdb.is_some());
+        let tmdb = parts.iter().find_map(|p| p.tmdb);
         let lists: Vec<PartSeasons> = parts
             .into_iter()
             .zip(&answers)
@@ -1374,12 +1372,18 @@ where
                 }
             })
             .collect();
-        let (merged, undecided) = merge_seasons(&self.rules, &lists).ok_or("odd_value")?;
-        // Every list is kept by now. With one that failed, Node would ask for it once more: then
-        // the count stays unknown, as when TMDB does not answer. So it does without Node.
-        let node_counts = !crate::rust_switch::is_on();
-        if undecided && counted && all_answered && node_counts {
-            return Err("season_count");
+        let merge = |count| merge_seasons(&self.rules, &lists, count).ok_or("odd_value");
+        let (mut merged, undecided) = merge(None)?;
+        if undecided && let Some(show) = tmdb {
+            // Asked for only where it could change the numbers. Unknown, they stay as they are.
+            let answer = self
+                .ask(Op::TmdbSeasonCount, json!({ "tmdbId": show }))
+                .await;
+            if let Answer::Ok(given) = &*answer
+                && let Ok(count) = given.json.parse::<i64>()
+            {
+                merged = merge(Some(count))?.0;
+            }
         }
         if merged.is_empty() {
             // Node asks for the opened title once more, and gets the same.
@@ -1628,7 +1632,7 @@ mod tests {
     fn same(op: &str, a: &Value, b: &Value, is_portal: bool) -> bool {
         if !op.ends_with("_link") {
             let mut a = a.clone();
-            if !is_portal && op != "tmdb_season" {
+            if !is_portal && !op.starts_with("tmdb_") {
                 a["category"] = b["category"].clone();
             }
             return a == *b;

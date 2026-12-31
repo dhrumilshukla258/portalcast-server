@@ -1537,6 +1537,12 @@ impl crate::provider_door::AskText for NodeCalls {
         message: serde_json::Value,
         limit: Duration,
     ) -> Result<String, String> {
+        if path == crate::provider_door::PATH
+            && let Some(titles) = self.titles.get()
+            && let Some(said) = titles.of_tmdb(&message).await
+        {
+            return said;
+        }
         self.text(path, message, limit, PROVIDER_ANSWER).await
     }
 }
@@ -2786,6 +2792,14 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             let read: Sendable<_> = Box::pin(read_category(&parts, state));
             no_page = read.await.err();
         }
+        let (path, query) = (parts.uri.path(), parts.uri.query());
+        let season: Sendable<_> = Box::pin(crate::local_season::ask(
+            path,
+            query,
+            &state.catalog,
+            &state.calls,
+        ));
+        season.await;
         let wanted = Wanted::default();
         let answer = || answer_here(&parts, &bytes, seen, state, peer, signed_in_as, &wanted);
         let mut answered = match no_page {

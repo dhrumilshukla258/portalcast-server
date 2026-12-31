@@ -80,6 +80,11 @@ test("requests that share an answer each get it as it came", async () => {
   for (const got of await Promise.all(both)) assert.equal(got.text, '{"ok":{"js":{"cmd":"http://cdn.invalid/a"}},"slot":0}');
 });
 
+test("how many seasons TMDB lists is unknown without a key", async () => {
+  assert.equal((await call({ op: "tmdb_season_count", args: { tmdbId: 7 } })).text, '{"ok":null,"slot":0}');
+  assert.deepEqual(asked, [], "the provider is not asked");
+});
+
 test("a failure tells the front door only its kind, and the log no account and no path", async () => {
   const address = "http://portal.invalid/player_api.php?username=someone&password=hidden";
   const failing = (more: object) => () => { throw Object.assign(new Error(`GET ${address} failed`), { config: { url: address } }, more); };

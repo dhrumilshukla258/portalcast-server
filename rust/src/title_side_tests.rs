@@ -187,6 +187,33 @@ async fn nodes_questions() {
     );
 }
 
+/// A title's page asks TMDB by the provider's door; there is no key here, so nothing is known and nothing is kept.
+#[tokio::test]
+async fn what_a_page_asks_of_tmdb_is_answered_here() {
+    let world = World::new(false).await;
+    let ask = |op: &str, args: Value| {
+        let (titles, message) = (world.titles.clone(), json!({ "op": op, "args": args }));
+        async move { titles.of_tmdb(&message).await }
+    };
+    let nothing = Some(Ok(r#"{"ok":null}"#.to_string()));
+    let season = json!({ "tmdbId": 7, "season": 2 });
+    assert_eq!(ask("tmdb_season", season).await, nothing);
+    let stored = "SELECT COUNT(*) FROM xtream_cache";
+    assert_eq!(world.count(stored), 0);
+    let count = || ask("tmdb_season_count", json!({ "tmdbId": 7 }));
+    assert_eq!(count().await, nothing);
+    // One that is known is not asked for again that day.
+    locked(&world.titles.counts).insert(7, (Instant::now(), Some(9)));
+    assert_eq!(count().await, Some(Ok(r#"{"ok":9}"#.to_string())));
+    for (op, args) in [
+        ("movies", json!({})),
+        ("tmdb_season", json!({ "tmdbId": 7 })),
+        ("tmdb_season_count", json!({ "tmdbId": 0 })),
+    ] {
+        assert_eq!(ask(op, args).await, None, "{op}");
+    }
+}
+
 #[tokio::test]
 async fn node_hears_of_the_version_until_it_has_heard() {
     let world = World::new(true).await;
