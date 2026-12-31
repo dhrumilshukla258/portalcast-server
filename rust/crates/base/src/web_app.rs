@@ -11,8 +11,8 @@
 //!   and more; the compressed bytes are made once per file version and kept.
 //!
 //! Anything this does not answer exactly as Node would goes on to Node: other methods, paths
-//! that need decoding or normalising, Node's own routes, ranges, missing files, dates it
-//! cannot read.
+//! that need decoding or normalising, Node's own routes, ranges (without Node the whole file is
+//! sent), missing files, dates it cannot read.
 
 use crate::body::{self, Body};
 use bytes::Bytes;
@@ -419,7 +419,7 @@ impl WebApp {
             Method::HEAD => true,
             _ => return None,
         };
-        if !ours(asked.path) || asked.headers.contains_key(header::RANGE) {
+        if !ours(asked.path) || crate::rust_switch::leaves_part(asked.headers) {
             return None;
         }
         let param = &asked.path[1..];

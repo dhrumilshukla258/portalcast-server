@@ -171,7 +171,7 @@ true now; update it in place and add the step to the history.
 - PUT and DELETE /api/user/progress, /watched, /hidden; GET /api/user/hidden; PUT /api/user/preferences; POST /api/user/clear-history (Node: sports leagues lists)
 - GET /api/v2/sports, /api/v2/sports/leagues
 - GET /api/v2/refresh-groups, refresh-channels, refresh-movie-groups, refresh-series-groups, when Rust keeps the lists
-- GET /api/v2/epg, /api/v2/epg/window (a Range request: Node)
+- GET /api/v2/epg, /api/v2/epg/window (a Range request: Node; without Node such a request for any page gets the whole)
 - GET /api/v2/home (its own ETag; Node while an online list is missing or past its time)
 - GET /api/user/: progress, list, list/ids, hidden/cards, watched; PUT and DELETE /api/user/list/{id}
 - GET /api/v2/movies, /api/v2/series with one provider category, no search

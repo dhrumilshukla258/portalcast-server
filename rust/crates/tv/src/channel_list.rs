@@ -272,7 +272,7 @@ impl Channels {
             return Err("links_in_node");
         }
         // hapi cuts ranges itself.
-        if http.headers.contains_key(header::RANGE) || http.headers.contains_key(header::IF_RANGE) {
+        if crate::rust_switch::leaves_part(http.headers) {
             return Err("range");
         }
         let gzip = accepts_gzip(http.headers).ok_or("odd_header")?;

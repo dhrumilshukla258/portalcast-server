@@ -354,6 +354,21 @@ fn what_only_node_answered(front: &Front, head: &str) {
     let (status, _) = asked(front, "GET /api/v2/movies?category=12&page=1", head);
     assert!(matches!(status, 502 | 503), "{status}");
 
+    // Who asks for a part of a page gets what everybody gets: the whole.
+    for path in [
+        "/api/v2/provider-key",
+        "/api/v2/media-info?ids=5",
+        "/api/v2/epg",
+        "/api/v2/channels",
+        "/api/v2/movies?movieId=5&category=12",
+        "/api/v2/movie-link?id=5",
+    ] {
+        let request = format!("GET {path}");
+        let part = format!("Range: bytes=0-1\r\n{head}");
+        let (status, whole) = asked(front, &request, head);
+        assert_eq!(asked(front, &request, &part), (status, whole), "{path}");
+    }
+
     // The apps know an older server by this.
     let (status, _) = asked(front, "GET /api/v2/from-a-newer-app", head);
     assert_eq!(status, 404);

@@ -384,7 +384,7 @@ pub(super) fn title_asked(parts: &hyper::http::request::Parts) -> Option<crate::
     let (path, query) = (parts.uri.path(), parts.uri.query());
     if parts.method != hyper::Method::GET
         // hapi cuts ranges itself.
-        || parts.headers.contains_key(header::RANGE)
+        || portalcast_base::rust_switch::leaves_part(&parts.headers)
         || crate::catalog_route::Asked::read(path, query).is_some()
     {
         return None;
