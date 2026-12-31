@@ -1188,6 +1188,28 @@ async fn segments_only_node_reads_move_the_channel() {
     assert!(since() > before, "as long as it is watched");
 }
 
+/// A segment that fails is asked for again alone: what is read ahead beside it may hold the account's one
+/// connection.
+#[tokio::test]
+async fn a_failed_segment_is_asked_for_again_alone() {
+    let viewer = a_viewer(Duration::ZERO).await;
+    let mut pages = channel(1);
+    // Refused when the next one is on its way already, which takes a minute.
+    pages["cdn.invalid/a/s1.ts"] = json!({ "status": 403, "text": "no", "wait": 300 });
+    pages["cdn.invalid/a/s2.ts"] = json!({ "n": 40_000, "pause": 60_000 });
+    viewer.pages(pages);
+    let node = node(links_to(1), 0);
+    let play = format!("{}&play=1", viewer.link(CMD));
+    let (_, text) = text_of(viewer.ask(&node, &play).await).await;
+    viewer.asked();
+    let (status, _) = text_of(viewer.ask(&node, &links_in(&text)[0]).await).await;
+    assert_eq!(status, 502);
+    let asked = viewer.asked();
+    let times = |name: &str| asked.iter().filter(|a| a.ends_with(name)).count();
+    assert_eq!((times("/s1.ts"), times("/s2.ts")), (2, 1), "{asked:?}");
+    assert_eq!(viewer.segments.room_taken(), 0, "still read ahead");
+}
+
 /// A segment in chunks that outgrows its room: the viewer gets it while it comes, from one request.
 #[tokio::test]
 async fn a_large_segment_of_unknown_length_comes_once() {
@@ -1391,14 +1413,15 @@ async fn a_viewer_who_leaves_ends_what_is_read_ahead() {
         (6, false, true),
         (0, true, true),
     ] {
-        let task = tokio::spawn(std::future::pending::<()>());
+        let running = tokio::spawn(std::future::pending::<()>());
+        let task = running.abort_handle();
         let body = Slices(Bytes::from(vec![7; SIZE])).boxed_unsync();
         let mut response = Response::new(body);
         let length = HeaderValue::from(SIZE);
         response
             .headers_mut()
             .insert(header::CONTENT_LENGTH, length);
-        let ahead = Ahead(Some(task.abort_handle()));
+        let ahead = Ahead(Some(running));
         let mut body = with_ahead(response, is_head, Some(ahead)).into_body();
         let mut size = 0;
         for _ in 0..frames {
