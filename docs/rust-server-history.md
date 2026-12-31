@@ -1584,3 +1584,17 @@ order of questions asked side by side.
 2026-12-31: a request that can be read in more than one way is answered 400 at the first step: a `%` in the path that starts no code, a target that is no path (`*`), a Host that is none. Node reads a request's address
 through `urlOf`, so logging one never throws. `Connection` no longer drops Host, Authorization or X-Forwarded-*. Tests: `a_request_nobody_can_read_goes_no_further`, `requests_nobody_can_read_are_told_apart`,
 test/request-url.test.ts.
+
+2026-12-31: accounts, links and the log, in both programs.
+- An account that nobody had let in, or that was switched off, starts over when it becomes an admin's by ADMIN_PASSWORD or Google: its password, reset link and sign-ins are gone. One in use keeps them. Google
+  switches such an account on; an admin whom another admin switched off gets 403 instead of tokens that no route takes. `auth-login.json` and `auth-google.json`: one case each changed by hand, not recorded again.
+  Tests: `an_account_that_becomes_an_admins_starts_over`, `test/admin-sign-in.test.ts`.
+- Stream links, and what is open on them, end with a new password by a reset link, with the first set-up of an account that was there, and when an admin signs somebody out everywhere; before, only Admin › Users did
+  that. Tests: `stream_links_end_with_the_sign_ins`, `test/password-reset.test.ts`, `test/admin-sign-in.test.ts`.
+- Node's own live connection ends what an older token opened once the sign-ins are ended, and a log or metrics feed by the token that opened it, as Rust's does. An upgrade that breaks at once ends only its own
+  connection. Tests: `test/socket-sign-in.test.ts`, `test/upgrade-errors.test.ts`.
+- The access log and "Now watching" name the client by the rule of the limits and bans: X-Forwarded-For counts from a trusted proxy only. A path that is read as another one has a line with how it was sent. A request
+  that is answered 400 because nobody can read it has its line, and a `%` that starts no code counts towards a ban; a Host with an interface (`[fe80::1%25eth0]`) passes. `live-portal.json`: the address in six steps
+  changed by hand. Tests: `the_access_log_names_the_client`, `what_nobody_can_read_leaves_a_trace`, `requests_nobody_can_read_are_told_apart`.
+- The provider's name and the guide link's, once they have had a public address, do not lead to this machine or a link-local address; home addresses stay allowed. Tests:
+  `a_name_that_was_public_never_leads_to_this_machine`, `test/upstream-guard.test.ts`.

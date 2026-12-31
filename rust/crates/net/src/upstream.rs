@@ -240,6 +240,8 @@ pub struct Resolver {
     turns: Arc<Semaphore>,
     /// Provider names last seen with a public address.
     seen_public: Mutex<HashSet<String>>,
+    /// The names an admin typed that have had a public address since the start (`typed`).
+    were_public: Mutex<HashSet<String>>,
     lookup_limit: Duration,
     lookup_turn: Duration,
     pub(crate) proxied_limit: Duration,
@@ -262,6 +264,7 @@ impl Resolver {
             answers: Mutex::default(),
             turns: Arc::new(Semaphore::new(LOOKUPS)),
             seen_public: Mutex::default(),
+            were_public: Mutex::default(),
             lookup_limit: LOOKUP_LIMIT,
             lookup_turn: LOOKUP_TURN,
             proxied_limit: PROXIED_LOOKUP,
@@ -369,13 +372,19 @@ impl Resolver {
         };
         if facts.is_provider_host(&host) {
             self.watch_provider(&host, &found);
-            return Ok(found);
+            return self.typed(&host, &found);
         }
-        if facts.is_guide(&host, port) || !found.iter().any(|a| is_not_public(*a)) {
+        if facts.is_guide(&host, port) {
+            return self.typed(&host, &found);
+        }
+        if !found.iter().any(|a| is_not_public(*a)) {
             return Ok(found);
         }
         let own = match &facts.provider {
-            Some(provider) => self.find(&provider.host, false).await.ok(),
+            Some(provider) => {
+                let own = self.find(&provider.host, false).await;
+                own.and_then(|own| self.typed(&provider.host, &own)).ok()
+            }
             None => None,
         };
         let own = own.as_deref().unwrap_or_default();
@@ -383,6 +392,25 @@ impl Resolver {
         only(&found, |a| {
             !is_not_public(a) || own.contains(&a) || (home_allowed && is_home(a))
         })
+    }
+
+    /// Where a name leads that an admin typed (the provider, the guide): anywhere, but one that has a public address, or
+    /// had one since the start, not to this machine or a link-local address. Its name server is somebody else's. Home
+    /// addresses stay: at home the same name may have both.
+    fn typed(&self, host: &str, found: &Arc<[IpAddr]>) -> Found {
+        let is_near = |a: IpAddr| is_not_public(a) && !is_home(a);
+        let name = host_key(host);
+        let was_public = {
+            let mut were_public = locked(&self.were_public);
+            if found.iter().any(|a| !is_not_public(*a)) && !were_public.contains(&name) {
+                were_public.insert(name.clone());
+            }
+            were_public.contains(&name)
+        };
+        if was_public && found.iter().any(|a| is_near(*a)) {
+            return only(found, |a| !is_near(a));
+        }
+        Ok(found.clone())
     }
 
     /// The same for a request that an outbound proxy sends on. A name without an address here is refused, but for the
@@ -1209,6 +1237,63 @@ mod tests {
             }
         }
         assert!(asked >= 280, "{asked} hosts");
+    }
+
+    /// The provider's own name and the guide's (`typed`), whatever their name server says later.
+    #[tokio::test]
+    async fn a_name_that_was_public_never_leads_to_this_machine() {
+        let answers = Arc::new(Mutex::new(HashMap::<String, Vec<IpAddr>>::new()));
+        let given = answers.clone();
+        let resolver = Resolver::with(Arc::new(move |name| {
+            let found = locked(&given).get(name).cloned();
+            found.ok_or_else(|| std::io::Error::other("no such name"))
+        }));
+        let facts = |provider: &str| {
+            Facts::from_json(&serde_json::json!({
+                "base": format!("http://{provider}:80"),
+                "provider": { "host": provider, "port": 80 },
+                "guide": { "host": "guide.example", "port": 80 },
+                "direct": true, "slot": 1,
+            }))
+            .unwrap()
+        };
+        let ask = async |provider: &str, host: &str, found: &[&str], home_network: bool| {
+            let found = found.iter().map(|a| a.parse().unwrap()).collect();
+            locked(&answers).insert(host.into(), found);
+            // As after its 30 s.
+            locked(&resolver.answers).clear();
+            let url = Url::parse(&format!("http://{host}/")).unwrap();
+            let reach = Reach::Relay { home_network };
+            let said = resolver.allowed(&url, reach, &facts(provider)).await;
+            said.map(|list| list.iter().map(ToString::to_string).collect::<Vec<_>>())
+        };
+        let refused = Err(Failed::Refused { home: false });
+        for name in ["tv.example", "guide.example"] {
+            // On this machine from the start: that is where it is.
+            let own = ask("tv.example", name, &["127.0.0.1"], true).await;
+            assert_eq!(own.unwrap(), ["127.0.0.1"], "{name}");
+            let mixed = ["93.184.216.34", "127.0.0.1", "fe80::1", "192.168.1.5"];
+            let both = ask("tv.example", name, &mixed, true).await;
+            assert_eq!(both.unwrap(), ["93.184.216.34", "192.168.1.5"], "{name}");
+            for near in ["127.0.0.1", "::1", "169.254.169.254", "0.0.0.0"] {
+                let later = ask("tv.example", name, &[near], true).await;
+                assert_eq!(later, refused, "{name}, {near}");
+            }
+            // Split DNS, and a server that moves home.
+            let home = ask("tv.example", name, &["192.168.1.5"], true).await;
+            assert_eq!(home.unwrap(), ["192.168.1.5"], "{name}");
+        }
+        // An address of this machine in a public provider's answer opens the home network to nobody.
+        ask(
+            "two.example",
+            "two.example",
+            &["93.184.216.34", "127.0.0.1"],
+            false,
+        )
+        .await
+        .unwrap();
+        let other = ask("two.example", "lan.example", &["192.168.1.6"], false).await;
+        assert_eq!(other, Err(Failed::Refused { home: true }));
     }
 
     /// A name server that hangs: a name's own time starts at its turn, one without a turn is `Busy`
