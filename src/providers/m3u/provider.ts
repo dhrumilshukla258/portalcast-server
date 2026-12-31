@@ -16,7 +16,7 @@
 
 import fs from "fs";
 import path from "path";
-import { Readable } from "stream";
+import { pipeline, Readable } from "stream";
 import zlib from "zlib";
 import { createHash } from "crypto";
 import { IProvider } from "@/providers/Provider";
@@ -67,13 +67,14 @@ async function* downloadLines(url: string, maxBytes: number): AsyncGenerator<str
       stream.once("error", reject);
       stream.once("end", () => resolve(Buffer.alloc(0)));
     });
-    if (head.length === 2 && head[0] === 0x1f && head[1] === 0x8b) stream = stream.pipe(zlib.createGunzip());
+    // pipeline, not pipe(): a connection that drops must end the loop below with an error.
+    if (head.length === 2 && head[0] === 0x1f && head[1] === 0x8b) stream = pipeline(stream, zlib.createGunzip(), () => undefined);
     let bytes = 0, rest = "";
     stream.setEncoding("utf8");
     for await (const chunk of stream as AsyncIterable<string>) {
       bytes += chunk.length;
       if (bytes > maxBytes) throw new Error(`larger than ${Math.round(maxBytes / 1048576)} MB`);
-      clearTimeout(timer);
+      timer.refresh(); // from here the limit is on silence, not on the whole download
       const text = rest + chunk;
       const lines = text.split(/\r?\n/);
       rest = lines.pop() ?? "";

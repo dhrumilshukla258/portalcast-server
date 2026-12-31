@@ -1,7 +1,7 @@
 // Sports schedule parsing and the strict guide match (content/sports.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseLeague, needlesOf, programmeMatches, sportOf, norm, CATALOGUE, cleanLeagueChoice, leagueName } from "../src/content/sports";
+import { parseLeague, needlesOf, programmeMatches, sportOf, norm, CATALOGUE, cleanLeagueChoice, leagueName, GUIDE_PREFILTER } from "../src/content/sports";
 
 const NOW = Date.parse("2026-10-22T12:00:00Z");
 const file = {
@@ -105,4 +105,9 @@ test("channels the admin listed are matched by name, whatever the case and spaci
   assert.ok(!names.has(channelNameKey("ZEE BUSINESS HD")), "only the channel named");
   assert.ok(!names.has(""));
   assert.equal(excludedNames(undefined).size, 0, "nothing set: every channel");
+});
+
+test("the guide scan keeps a programme that names only the teams", () => {
+  assert.ok(GUIDE_PREFILTER.test(norm("Brewers at Dodgers")));
+  assert.ok(!GUIDE_PREFILTER.test(norm("The Evening News")));
 });

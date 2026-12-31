@@ -140,6 +140,8 @@ export class XtreamClient implements IProvider {
   }
 
   private setProcessedList(cacheKey: string, items: any[]): void {
+    // A search's key is mostly never asked again: the old ones go here, or they stay for good.
+    for (const [key, entry] of this.processedListCache) if (entry.expiresAt < Date.now()) this.processedListCache.delete(key);
     this.processedListCache.set(cacheKey, { items, expiresAt: Date.now() + this.PROCESSED_LIST_TTL_MS });
   }
 

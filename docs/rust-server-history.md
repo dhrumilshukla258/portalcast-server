@@ -1596,3 +1596,10 @@ door does. Tests: `a_disk_that_folds_case_holds_a_file_once`, `episodes_in_a_lis
 `a_guide_stored_by_a_clock_that_was_ahead_is_due`, `a_missing_index_waits_for_the_start_up_unless_matching_is_turned_on`, `a_folder_of_the_sockets_is_taken_again_but_no_link`,
 `two_disks_of_one_size_are_two`, `a_folder_that_takes_no_picture_ends_the_pass`, `test/ffmpeg.test.ts`, `test/download-name.test.ts`. No test for the sports load's end or for a power loss at the
 first run. Recordings not made again. Not compiled or run when this was written.
+2026-12-31, both halves: a sealed link of this server's own is one whose host ends where this server's does. The TV guide's pre-filter keeps programmes that name only the teams, and a league whose
+file just failed is not asked for again by every visit. Specials stay season 0 when a part's seasons are moved up into the range of its name. A title's logo file is taken without an NFO, an NFO
+actor without an order keeps their place in the file, and a roman season number is a mark like a digit one. In Node only: provider addresses no longer go out with a download-marked film link
+or a virtual category, nor into the subtitle log; the live relay resolves segments beside their own playlist, two openings at once share one reading, and an error page is no playlist; a packed
+playlist that breaks off, a subtitle zip, a download check, the IMDb files, a rewritten catalog snapshot and category clean-up where series are kept apart were corrected. `library-scan.json`
+and `match-imdb.json` were changed by hand to what Node now answers; the generators were not run. Tests: `addresses_of_others_are_sealed`, `bad_answers_give_no_league_and_are_asked_once`,
+and in `test/`: `sealed-cmd`, `sports`, `season-parts`, `live-subpath`, `m3u`, `subdl`, `download-head`, `series-info-kept`. Not compiled or run when this was written.

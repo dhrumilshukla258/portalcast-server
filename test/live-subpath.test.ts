@@ -119,3 +119,11 @@ test("addresses that are not on the internet are told apart in every spelling", 
     assert.equal(isNotPublicAddress(a), false, a);
   }
 });
+
+test("two who open a channel at once both get it, also while it is still being read", async () => {
+  await withPortal(async () => {
+    const [a, b] = await Promise.all(["one", "two"].map((who) => liveStreamService.getPlaylist("chan-both", undefined, undefined, who)));
+    assert.equal(typeof a, "string");
+    assert.equal(typeof b, "string");
+  });
+});

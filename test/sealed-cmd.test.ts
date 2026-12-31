@@ -7,7 +7,7 @@ import { isUpstreamLink, sealCmd, unsealCmd } from "../src/infra/sealedCmd";
 const OWN = "http://tv.invalid";
 const CASES: [string, boolean][] = [
   ["http://cdn.invalid/a.mkv", true], ["HTTPS://cdn.invalid/a", true], ["ffmpeg http://cdn.invalid/a", true], [" FFRT\u00a0 http://cdn.invalid/a", true], ["  http://cdn.invalid/a", true],
-  ["http://tv.invalid/api/proxy?t=1", false], ["ffmpeg http://tv.invalid/a", false], [" http://tv.invalid/a", true], ["ffmpeghttp://cdn.invalid/a", false], ["/media/file_7.mpg", false],
+  ["http://tv.invalid/api/proxy?t=1", false], ["ffmpeg http://tv.invalid/a", false], ["http://tv.invalid.cdn.invalid/a", true], ["http://tv.invalid:8080/a", true], [" http://tv.invalid/a", true], ["ffmpeghttp://cdn.invalid/a", false], ["/media/file_7.mpg", false],
   ["ffrt4 http://cdn.invalid", true], ["auto\thttps://cdn.invalid/a", true], ["ffrt3 http://tv.invalid/a", false], ["ffrt http://localhost/ch/7_", true], ["two words http://cdn.invalid", false], ["http://cdn.invalid/a http://tv.invalid/b", true], ["auto rtmp://cdn.invalid/a", false],
   ["rtmp://cdn.invalid/a", false], ["é http://cdn.invalid", true], ["ffmpeg ", false], ["  ", false], ["", false],
 ];

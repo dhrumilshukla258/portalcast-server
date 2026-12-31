@@ -319,7 +319,8 @@ fn actors(xml: &str) -> Vec<Actor> {
         if !one(&text, &["type"]).is_none_or(is_actor) {
             continue;
         }
-        let order = number(one(&text, &["sortorder", "order"]));
+        // None given: its place in the file, not 0.
+        let order = one(&text, &["sortorder", "order"]).map_or(f64::NAN, |t| number(Some(t)));
         out.push(Actor {
             name: short(name),
             role: one(&text, &["role"]).map(short),

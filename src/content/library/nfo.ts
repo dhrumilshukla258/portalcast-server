@@ -98,7 +98,8 @@ export function parseNfoFull(raw: string): NfoData {
       const name = one(a, "name");
       const type = one(a, "type");
       if (!name || (type && !/actor|guest/i.test(type))) return null;
-      const order = Number(one(a, "sortorder", "order"));
+      const given = one(a, "sortorder", "order");
+      const order = given === null ? i : Number(given); // none given: its place in the file, not 0
       return { name, role: one(a, "role"), order: Number.isFinite(order) ? order : i };
     })
     .filter((a): a is NfoActor => a !== null)

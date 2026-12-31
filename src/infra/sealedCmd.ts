@@ -18,7 +18,9 @@ export function isUpstreamLink(value: unknown, origin?: string): boolean {
   if (typeof value !== "string") return false;
   const url = value.replace(PLAYER, "");
   if (!/^\s*https?:\/\//i.test(url)) return false;
-  return !(origin && url.startsWith(origin));
+  const own = origin?.replace(/\/+$/, "");
+  // The host must end where ours ends: "http://10.0.0.1" is not "http://10.0.0.10".
+  return !(own && url.startsWith(own) && /^([/?#]|$)/.test(url.slice(own.length)));
 }
 
 /** An upstream link sealed for a client; anything else (relative paths, our own URLs) as is. */

@@ -656,14 +656,16 @@ export async function keptByFront(file: string | null): Promise<void> {
 
 async function takeFromFront(file: string | null): Promise<void> {
   if (!file) { kept = null; return; }
-  if (kept?.file === file) return;
   try {
-    await setKept(await readSnapshotHeader(file), file);
+    const header = await readSnapshotHeader(file);
+    // A rebuild that no change asked for (a profile switch) writes the same name again.
+    if (kept?.file === file && kept.builtAt === header.builtAt) return;
+    await setKept(header, file);
   } catch (e: any) {
     logger.warn(`[catalog] the front door's file is not readable here: ${e?.message ?? e}`);
     return;
   }
-  if (current && current.version !== kept?.version) {
+  if (current && current.builtAt !== kept?.builtAt) {
     // Held always, the new one takes its place; else it goes, and the next reader loads it.
     if (holdOnDemand()) dropCurrent();
     else await withHeavyLock(async () => { await installFromFile(file, false); });

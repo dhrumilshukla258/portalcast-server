@@ -3136,10 +3136,12 @@ pub fn only_tags_left(rules: &Rules, leftover: &str) -> Option<bool> {
             || matches!(w, "to" | "current" | "complete");
         if plain {
             i += 1;
-        } else if MARK_WORDS.contains(&w) && rest.get(i + 1).is_some_and(|n| all_digits(n, 3)) {
+        } else if MARK_WORDS.contains(&w)
+            && rest
+                .get(i + 1)
+                .is_some_and(|n| all_digits(n, 3) || is_roman(n))
+        {
             i += 2;
-        } else if is_roman(w) && i > 0 && MARK_WORDS.contains(&rest[i - 1]) {
-            i += 1;
         } else {
             return Some(false);
         }

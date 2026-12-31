@@ -354,9 +354,13 @@ fn number_seasons<'a>(
             return Some((vec![(m.from, items[0])], false));
         }
         Some(m) if m.to != Some(m.from) && numbers.iter().all(Option::is_some) => {
-            let least = numbers.iter().flatten().min().copied().unwrap_or(m.from);
-            let shift = (m.from - least).max(0);
-            let moved = known().filter_map(|(n, item)| Some(((*n)? + shift, *item)));
+            // Season 0 (specials) stays where it is.
+            let regular = numbers.iter().flatten().copied().filter(|n| *n > 0);
+            let shift = (m.from - regular.min().unwrap_or(m.from)).max(0);
+            let moved = known().filter_map(|(n, item)| {
+                let n = (*n)?;
+                Some((if n == 0 { 0 } else { n + shift }, *item))
+            });
             return Some((moved.collect(), shift > 0));
         }
         _ => {}
