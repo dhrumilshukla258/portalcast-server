@@ -551,7 +551,8 @@ impl SportsFetch {
                     let mut state = locked(&me.state);
                     let wanted = me.wanted_of(&mut state, configured);
                     let more = wanted.iter().any(|s| {
-                        !state.leagues.iter().any(|l| l.slug == *s) && !state.failed_once.contains(s)
+                        !state.leagues.iter().any(|l| l.slug == *s)
+                            && !state.failed_once.contains(s)
                     });
                     if !more {
                         state.loading = false;

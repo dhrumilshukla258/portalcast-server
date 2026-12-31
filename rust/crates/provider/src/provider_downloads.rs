@@ -412,7 +412,9 @@ fn headers_for(all: &[(&'static str, String)], is_own: bool) -> HeaderMap {
 pub fn ending_of(url: &str) -> HeaderValue {
     let path = url.split('?').next().unwrap_or_default();
     let ending = path.rsplit('.').next().unwrap_or_default();
-    let is_one = VIDEO_EXTS.iter().any(|v| v[1..].eq_ignore_ascii_case(ending));
+    let is_one = VIDEO_EXTS
+        .iter()
+        .any(|v| v[1..].eq_ignore_ascii_case(ending));
     let ending = HeaderValue::from_str(ending).ok().filter(|_| is_one);
     ending.unwrap_or(HeaderValue::from_static("mp4"))
 }

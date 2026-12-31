@@ -4643,7 +4643,8 @@ fn private_dir_in(base: &std::path::Path) -> Result<PathBuf, String> {
     make(&fresh).map_err(|e| e.to_string())?;
     // A restarted container keeps /tmp and its PID: the folder from before serves again, but only a folder
     // (no link) of this user's, which the new one tells. Who else made it would get what Node is sent.
-    let owner = |dir: &std::path::Path| std::fs::symlink_metadata(dir).map(|m| (m.is_dir(), m.uid()));
+    let owner =
+        |dir: &std::path::Path| std::fs::symlink_metadata(dir).map(|m| (m.is_dir(), m.uid()));
     let (_, own) = owner(&fresh).map_err(|e| e.to_string())?;
     if !owner(&dir).is_ok_and(|(is_dir, of)| is_dir && of == own) {
         return Ok(fresh);

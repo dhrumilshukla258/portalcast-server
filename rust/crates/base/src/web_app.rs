@@ -532,7 +532,10 @@ mod tests {
 
     #[test]
     fn a_disk_that_folds_case_holds_a_file_once() {
-        let (a, b) = (Path::new("public/assets/App.js"), Path::new("public/ASSETS/app.JS"));
+        let (a, b) = (
+            Path::new("public/assets/App.js"),
+            Path::new("public/ASSETS/app.JS"),
+        );
         assert_eq!(cache_key(a, true), cache_key(b, true));
         assert_ne!(cache_key(a, false), cache_key(b, false));
     }

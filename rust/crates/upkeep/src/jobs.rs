@@ -1378,11 +1378,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let i = DEFS.iter().position(|d| d.name == "imdb-titles").unwrap();
-        for (mut was_on, up, is_asked) in [
-            (true, 30, false),
-            (false, 30, true),
-            (true, 600, true),
-        ] {
+        for (mut was_on, up, is_asked) in [(true, 30, false), (false, 30, true), (true, 600, true)]
+        {
             let jobs = with_failing_imdb(&dir);
             jobs.imdb_looked_at(&mut was_on, Duration::from_secs(up));
             assert_eq!(jobs.core().state[i].queued, is_asked, "{up}");
