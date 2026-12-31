@@ -162,16 +162,18 @@ impl Asked {
         if take("search").is_some_and(|s| !s.is_empty()) {
             return None;
         }
+        // A provider's own name for a category may be words.
         let category = take("category");
+        if category.as_ref().is_some_and(|c| c.len() > 1024) {
+            return None;
+        }
         let sort = take("sort");
         let others: Vec<(&'static str, String)> = ["pageAtaTime", "v"]
             .into_iter()
             .filter_map(|key| Some((key, take(key)?)))
             .collect();
-        let rest = [&category, &sort].into_iter().flatten();
-        let plain = rest
-            .chain(others.iter().map(|(_, v)| v))
-            .all(|v| word(v, b""));
+        let mut rest = sort.iter().chain(others.iter().map(|(_, v)| v));
+        let plain = rest.all(|v| word(v, b""));
         (plain && given.is_empty()).then_some(Asked {
             kind,
             movie,
@@ -1077,8 +1079,9 @@ where
         let Answer::Ok(given) = &*answer else {
             return Ok(None);
         };
-        let (made, reason) = watched(|| listed(asked, given, self.ctx.is_portal));
-        Ok(Some((made.ok_or(reason)?, given.slot)))
+        // What holds no list of titles where one belongs is a failed answer, as in Node.
+        let (made, _) = watched(|| listed(asked, given, self.ctx.is_portal));
+        Ok(made.map(|made| (made, given.slot)))
     }
 
     /// The category of a title asked for with "*". On a connection of its own: it can read every
@@ -1547,6 +1550,7 @@ mod tests {
             "movieId=5",
             "movieId=5&seasonId=&page=1",
             "movieId=5&search=",
+            "movieId=5&category=Kr%C3%ADmi+%26+Drama",
         ] {
             assert_eq!(key(series(q)).as_deref(), Some("series-detail-v2:5:0:1"));
         }
@@ -2010,6 +2014,39 @@ mod tests {
             assert_eq!(got.await.unwrap().status, StatusCode::OK);
             tokio::time::sleep(Duration::from_millis(200)).await;
             assert_eq!(node.0.lock().unwrap().len(), told, "slot {slot}");
+        }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_answer_that_is_no_list_is_a_failed_one() {
+        let (titles, door, step, folder) = first_step("no-list", 0);
+        let secret = Secret::from_value("the secret of this test");
+        let (route, query) = step["url"].as_str().unwrap().split_once('?').unwrap();
+        for answer in [
+            r#"{"js":{"total_items":1,"data":false}}"#,
+            r#"{"js":{"total_items":1,"data":[null]}}"#,
+        ] {
+            let answers = door
+                .answers
+                .iter()
+                .map(|(op, args, _)| (op.clone(), args.clone(), json!({ "ok": answer })));
+            let odd = Arc::new(Recorded {
+                answers: answers.collect(),
+                asked: Mutex::default(),
+                path: door.path.clone(),
+                slow: false,
+                is_portal: true,
+                slot: 0,
+                strange: Mutex::default(),
+            });
+            let node = Told::default();
+            let asked = Asked::read(route, Some(query)).unwrap();
+            let got = titles.answer(asked, ctx(&step, &secret, true), odd, node.clone());
+            let got = got.await.unwrap();
+            assert_eq!(got.status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
+            assert!(node.0.lock().unwrap().is_empty(), "nothing is gone");
+            assert_eq!(kept(&door.path, &secret), json!({}));
         }
         let _ = std::fs::remove_dir_all(folder);
     }
