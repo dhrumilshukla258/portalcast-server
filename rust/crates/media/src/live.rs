@@ -17,6 +17,9 @@
 //! As Node does, though it looks odd: a segment's error page is kept and sent as a 200 (players skip
 //! one bad segment, and stop at an error), and a playlist's second try is used whatever its status.
 //!
+//! Not as Node: who opens a channel gets the master that the first look brought. Node asks for it twice, and
+//! where it is a redirect to an address of its own each time, that is a second session.
+//!
 //! Stalker portals are live_portal.rs, by `answer_portal`.
 //!
 //! Left to Node: `allowDirectStreams` (apps are sent to the provider then); what
@@ -336,12 +339,13 @@ impl Live {
         slot
     }
 
-    /// populateCache, for one request at a time. Its failure is that of all who waited for it.
-    async fn fill(&self, play: &Play<'_>, slot: &Slot) -> Result<(), Wrong> {
+    /// populateCache, for one request at a time. Its failure is that of all who waited for it. Some: the
+    /// master, for the one who read it.
+    async fn fill(&self, play: &Play<'_>, slot: &Slot) -> Result<Option<Text>, Wrong> {
         let before = locked(&slot.failed).0;
         let _one = slot.filling.lock().await;
         if slot.is_known() {
-            return Ok(());
+            return Ok(None);
         }
         let (count, last) = locked(&slot.failed).clone();
         if let Some(wrong) = last.filter(|_| count != before) {
@@ -354,17 +358,17 @@ impl Live {
             }
             *locked(&slot.failed) = (count + 1, Some(wrong.clone()));
         }
-        filled
+        filled.map(Some)
     }
 
-    async fn read_master(&self, play: &Play<'_>, slot: &Slot) -> Result<(), Wrong> {
+    async fn read_master(&self, play: &Play<'_>, slot: &Slot) -> Result<Text, Wrong> {
         let master = play.fetch(&play.master).await?;
         if master.status.as_u16() >= 400 {
             return Err(Wrong::First(master.status.as_u16()));
         }
         let channel = Channel::new(&master.text, &master.from)?;
         *locked(&slot.held) = Some((channel, Instant::now()));
-        Ok(())
+        Ok(master)
     }
 
     async fn playlist(
@@ -433,10 +437,12 @@ impl Live {
         asked: Option<&str>,
     ) -> Result<String, Wrong> {
         let slot = self.slot(play.cmd);
-        if !slot.is_known() {
-            self.fill(play, &slot).await?;
-        }
-        let text = self.read_text(play, &slot, plays, asked).await;
+        let master = if slot.is_known() {
+            None
+        } else {
+            self.fill(play, &slot).await?
+        };
+        let text = self.read_text(play, &slot, plays, asked, master).await;
         match &text {
             Ok(_) => slot.reads_well(),
             Err(Wrong::Node(why)) => slot.leave(why),
@@ -445,20 +451,24 @@ impl Live {
         text
     }
 
-    /// The same for a channel that is known.
+    /// The same for a channel that is known. `master`: it was read a moment ago.
     async fn read_text(
         &self,
         play: &Play<'_>,
         slot: &Slot,
         plays: bool,
         asked: Option<&str>,
+        master: Option<Text>,
     ) -> Result<String, Wrong> {
         const GONE: &str = "the channel is gone";
         let gone = || Wrong::Failed(GONE.into());
         let name = slot.with(|c| c.allowed(asked).map(String::from));
         let name = name.ok_or_else(gone)?.filter(|n| plays && !n.is_empty());
         let Some(name) = name else {
-            let mut got = play.fetch(&play.master).await?;
+            let mut got = match master {
+                Some(master) => master,
+                None => play.fetch(&play.master).await?,
+            };
             if matches!(got.status.as_u16(), 301 | 302 | 403) {
                 got = play.fetch(&play.master).await?;
                 slot.with(|c| c.moved(&got.from));
@@ -967,6 +977,7 @@ mod tests {
 
     /// Every channel's requests in turn: what was asked of the provider, the status, headers and bytes,
     /// the links (the same ones again where Node gives the same again), what is counted, and the log.
+    /// Node reads a new channel's master twice; here it is read once.
     #[test]
     fn channels_are_answered_as_node_answers_them() {
         let all = recorded();
@@ -1100,9 +1111,17 @@ mod tests {
                 }
 
                 let asked = std::mem::take(&mut *setup.provider.asked.lock().unwrap());
-                let wanted: Vec<(String, BTreeMap<String, String>)> = step["asked"]
-                    .as_array()
-                    .unwrap()
+                let mut of_node = step["asked"].as_array().unwrap().as_slice();
+                let mut metrics = step["metrics"].as_array().unwrap().as_slice();
+                let is_first = step["name"] == scenario["steps"][0]["name"];
+                if is_first && metrics.first().is_some_and(|m| m["ok"] == true) {
+                    let first = &of_node[0]["asked"];
+                    let again = of_node.iter().skip(1).position(|a| a["asked"] == *first);
+                    if let Some(at) = again {
+                        (of_node, metrics) = (&of_node[at + 1..], &metrics[1..]);
+                    }
+                }
+                let wanted: Vec<(String, BTreeMap<String, String>)> = of_node
                     .iter()
                     .map(|a| {
                         let mut headers = words(&a["headers"]);
@@ -1116,7 +1135,7 @@ mod tests {
                     .collect();
                 assert_eq!(asked, wanted, "{name}: what was asked");
                 let mut wanted: BTreeMap<(bool, Option<u64>), u64> = BTreeMap::new();
-                for m in step["metrics"].as_array().unwrap() {
+                for m in metrics {
                     let key = (m["ok"] == true, m["status"].as_u64());
                     *wanted.entry(key).or_default() += 1;
                 }
@@ -1131,7 +1150,6 @@ mod tests {
                 // Results are told at once, "Now watching" every 2 s.
                 let counted = &step["counted"];
                 let mut result = Value::Null;
-                let is_first = step["name"] == scenario["steps"][0]["name"];
                 let is_seen = step["touches"].as_array().is_some_and(|t| !t.is_empty());
                 let is_told = !counted.is_null() || (is_first && is_seen);
                 let wait = Duration::from_secs(if is_told { 10 } else { 0 });
@@ -1271,6 +1289,23 @@ mod tests {
         assert_eq!(then, [Ok(200), Err("odd_channel"), Ok(500)]);
         let last = asked_at_once(&live, &setup, &[&endless]).await;
         assert_eq!(last, [Ok(500)], "nor is it left later");
+    }
+
+    /// The channel's address leads to another session each time it is asked for.
+    #[tokio::test]
+    async fn a_channel_is_opened_with_one_request() {
+        let all = recorded();
+        let setup = set_up(&all, &all["scenarios"][0]["head"]).await;
+        *setup.provider.pages.lock().unwrap() =
+            json!({ "tv.invalid/x": { "text": "#EXTM3U\n#EXTINF:4,\na.ts\n" } });
+        let live = Live::default();
+        let cmd = "http://tv.invalid/x";
+        let asked = || setup.provider.asked.lock().unwrap().len();
+        assert_eq!(asked_at_once(&live, &setup, &[cmd]).await, [Ok(200)]);
+        assert_eq!(asked(), 1);
+        // A refresh is a request of its own.
+        assert_eq!(asked_at_once(&live, &setup, &[cmd]).await, [Ok(200)]);
+        assert_eq!(asked(), 2);
     }
 
     #[tokio::test]
