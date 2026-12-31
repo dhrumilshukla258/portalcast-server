@@ -24,6 +24,8 @@ pub(crate) async fn settle() {
 
 pub(crate) struct TestClock {
     now: AtomicU64,
+    /// The clock on the wall is ahead by this.
+    slept: AtomicU64,
     number: AtomicU64,
     sleepers: Mutex<BTreeMap<(u64, u64), oneshot::Sender<()>>>,
 }
@@ -32,6 +34,7 @@ impl TestClock {
     pub(crate) fn at(now: u64) -> Arc<TestClock> {
         Arc::new(TestClock {
             now: AtomicU64::new(now),
+            slept: AtomicU64::new(0),
             number: AtomicU64::new(0),
             sleepers: Mutex::default(),
         })
@@ -60,6 +63,11 @@ impl TestClock {
         self.now.fetch_add(ms, Ordering::SeqCst);
     }
 
+    /// The machine sleeps for `ms`: only the clock on the wall goes on.
+    fn sleeps(&self, ms: u64) {
+        self.slept.fetch_add(ms, Ordering::SeqCst);
+    }
+
     /// Lets `ms` pass, one wake-up after the other.
     pub(crate) async fn pass(&self, ms: u64) {
         let end = self.now() + ms;
@@ -79,7 +87,7 @@ impl Clock for TestClock {
     }
 
     fn wall(&self) -> u64 {
-        self.now()
+        self.now() + self.slept.load(Ordering::SeqCst)
     }
 
     fn sleep(&self, ms: u64) -> Later<()> {
@@ -251,7 +259,11 @@ impl Wire for TestPortal {
         let token = token.unwrap().1.as_str();
         // As the recording: without a token the word itself is left.
         let token = token.strip_prefix("Bearer ").unwrap_or(token);
-        let heard = (now - self.began, with_time_named(url, now), token.into());
+        let heard = (
+            now - self.began,
+            with_time_named(url, self.clock.wall()),
+            token.into(),
+        );
         let said = (self.says)(&heard);
         locked(&self.rules).asked(&heard);
         let (rules, to) = (self.rules.clone(), heard.1.clone());
@@ -1354,6 +1366,99 @@ async fn a_cut_after_the_handshake_costs_no_second_one() {
     assert!(plays(&world, &stalker, 1000).await);
     assert_eq!(count_of(&world.portal, "action=handshake"), 1);
     assert_eq!(world.memory.tokens(), ["new 1"]);
+}
+
+/// The same after a session whose hour is over: the handshake's token is tried first, and the portal's no to the old
+/// one does not end it.
+#[tokio::test]
+async fn a_begun_sign_in_outlives_the_session_before_it() {
+    let asked = AtomicU64::new(0);
+    let says: Says = Box::new(move |heard| {
+        if !heard.1.contains("action=get_profile") {
+            return said(10, 200, r#"{"js":{"cmd":"ffmpeg http://cdn.invalid/1"}}"#);
+        }
+        match (heard.2.as_str(), asked.fetch_add(1, Ordering::SeqCst)) {
+            ("begun", 0) => said(10, 502, ""),
+            ("begun", _) => said(10, 200, r#"{"js":{"id":7}}"#),
+            _ => said(10, 403, ""),
+        }
+    });
+    let world = world(START, Some("old"), Knobs::default(), says);
+    locked(&world.memory.session).as_mut().unwrap().at = START - 2 * TOKEN_MS;
+    let note = SignInNote {
+        unfinished: Some(Unfinished {
+            token: "begun".into(),
+            random: "5".into(),
+            until: START + UNFINISHED_MS / 2,
+        }),
+        ..SignInNote::default()
+    };
+    let device = profile_of(&Value::Null, 0).device();
+    *locked(&world.memory.sign_in) = Some((device, note));
+    let stalker = started_again(&world);
+    assert!(!plays(&world, &stalker, 1000).await);
+    world.clock.pass(31_000).await;
+    assert!(plays(&world, &stalker, 1000).await);
+    assert_eq!(count_of(&world.portal, "action=handshake"), 0);
+    let tokens = world.portal.heard().into_iter().map(|heard| heard.2);
+    let tokens: Vec<String> = tokens.collect();
+    assert_eq!(tokens, ["begun", "old", "begun", "begun"]);
+    assert_eq!(world.memory.tokens(), ["begun"]);
+}
+
+/// The portal gives no new token while the old one lives: the session goes on, and nothing says that the portal is away.
+#[tokio::test]
+async fn a_session_that_goes_on_is_no_failure() {
+    let links = AtomicU64::new(0);
+    let says: Says = Box::new(move |heard| {
+        if heard.1.contains("action=handshake") {
+            return said(10, 200, r#"{"js":{}}"#);
+        }
+        if heard.1.contains("action=get_profile") {
+            return said(10, 200, r#"{"js":{"id":7}}"#);
+        }
+        match links.fetch_add(1, Ordering::SeqCst) {
+            0 => said(10, 200, "Authorization failed."),
+            _ => said(10, 200, r#"{"js":{"cmd":"ffmpeg http://cdn.invalid/1"}}"#),
+        }
+    });
+    let knobs = Knobs {
+        breaker_failures: 1,
+        ..Knobs::default()
+    };
+    let world = world(START, Some("old"), knobs, says);
+    world.stalker.switch(usual_profile());
+    assert!(plays(&world, &world.stalker, 1000).await);
+    assert_eq!(count_of(&world.portal, "action=handshake"), 1);
+    // But no other handshake for a while.
+    assert!(world.stalker.sign_in_waits().is_some());
+}
+
+/// The machine sleeps for two hours just after a sign-in: the token is renewed before anything is asked with it.
+#[tokio::test]
+async fn a_tokens_hour_goes_on_while_the_machine_sleeps() {
+    let says = portal_with(|_| said(10, 200, r#"{"js":{"cmd":"ffmpeg http://cdn.invalid/1"}}"#));
+    let world = world(START, None, Knobs::default(), says);
+    world.stalker.switch(usual_profile());
+    assert!(plays(&world, &world.stalker, 1000).await);
+    let before = world.portal.heard().len();
+    world.clock.sleeps(2 * TOKEN_MS);
+    assert!(plays(&world, &world.stalker, 1000).await);
+    let heard = world.portal.heard().split_off(before);
+    assert!(heard[0].1.contains("action=get_profile"), "{heard:?}");
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert_eq!(count_of(&world.portal, "action=handshake"), 1);
+}
+
+#[test]
+fn only_a_jump_forward_is_sleep() {
+    let mut slept = Slept::new(1000, START);
+    // The clock on the wall is corrected a little, and set back.
+    assert_eq!(slept.until(2000, START + 1000 + SLEPT_MS - 1), 0);
+    assert_eq!(slept.until(3000, START - TOKEN_MS), 0);
+    assert_eq!(slept.until(4000, START - TOKEN_MS + 1000), 0);
+    assert_eq!(slept.until(5000, START + 2000), TOKEN_MS);
+    assert_eq!(slept.until(6000, START + 3000), TOKEN_MS);
 }
 
 /// Node says at the start which profile there is, twice when it isn't sure: no brake is lifted by that.

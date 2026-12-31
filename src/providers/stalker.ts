@@ -593,7 +593,7 @@ export class StalkerAPI implements IProvider {
             return currentToken;
           }
           logger.warn("Token refresh failed, forcing full re-handshake.");
-          this.unfinished = null; // it may be this token
+          if (this.unfinished?.token === currentToken) this.unfinished = null;
           this.lastKnown = null;
         }
       }
@@ -643,7 +643,7 @@ export class StalkerAPI implements IProvider {
         assertCurrent();
         this.signedIn(before, device);
         logger.info("[StalkerAPI] Session renewed");
-        this.signInFailed(refused); // no other handshake for a while
+        this.signInFailed(refused, true); // no other handshake for a while
         return before;
       }
       const newToken = response.js.token;
@@ -712,15 +712,16 @@ export class StalkerAPI implements IProvider {
     }
   }
 
-  /** No new sign-in for a while (signInBrake.ts), and a failure for the breaker unless it was a 429. */
-  private signInFailed(err: unknown) {
+  /** No new sign-in for a while (signInBrake.ts), and a failure for the breaker unless it was a 429 or the session
+   *  of before goes on (`hasSession`): then the portal is well. */
+  private signInFailed(err: unknown, hasSession = false) {
     if ((err as any)?.notSent) return; // the portal asked to be left alone: it was not asked
     const kind = failureOf(err);
     // Counted here, not by the request too; and the apps say "not answering" for a portal that is away.
     if (err instanceof Error) Object.assign(err, { signInFailed: true, providerDown: kind === "away" });
     const isLimit = axios.isAxiosError(err) && err.response?.status === 429;
     const ms = this.signInBrake.failed(kind, reasonOf(err), notePortalLimit(this.getBaseUrl(), err));
-    if (!isLimit) this.breaker.recordFailure();
+    if (!isLimit && !hasSession) this.breaker.recordFailure();
     logger.warn(`[StalkerAPI] Signing in failed (${reasonOf(err)}): no new try for ${Math.round(ms / 1000)} s`);
   }
 

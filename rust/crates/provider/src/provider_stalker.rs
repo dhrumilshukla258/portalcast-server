@@ -85,6 +85,8 @@ const FRESH_SESSION_MS: u64 = 5 * 60 * 1000;
 /// in does not help (several forbidden channels in a row look the same).
 const TAKEN_AGAIN_MS: u64 = 30 * 1000;
 const TAKEN_AGAIN_LONGEST_MS: u64 = 30 * 60 * 1000;
+/// The clock on the wall is corrected by less than this all the time.
+const SLEPT_MS: u64 = 60 * 1000;
 /// A handshake's token whose profile call did not get through is used for the next try this long.
 const UNFINISHED_MS: u64 = 60 * 60 * 1000;
 /// Some portals say no to a dead token with a page. So many answers in a row that are neither yes nor no,
@@ -534,6 +536,36 @@ impl State {
     }
 }
 
+/// For how long the machine has slept. The clock that never jumps stands still meanwhile on most systems, and a
+/// portal's hour does not.
+struct Slept {
+    /// How far the clock on the wall was ahead of the other one.
+    ahead: u64,
+    total: u64,
+}
+
+impl Slept {
+    fn new(now: u64, wall: u64) -> Slept {
+        Slept {
+            ahead: wall.saturating_sub(now),
+            total: 0,
+        }
+    }
+
+    /// A clock that is set forward looks the same; one that is set back changes nothing.
+    fn until(&mut self, now: u64, wall: u64) -> u64 {
+        let ahead = wall.saturating_sub(now);
+        let more = ahead.saturating_sub(self.ahead);
+        if more >= SLEPT_MS {
+            self.total += more;
+        }
+        if more >= SLEPT_MS || ahead < self.ahead {
+            self.ahead = ahead;
+        }
+        self.total
+    }
+}
+
 /// What outlives a profile.
 struct Parts {
     wire: Arc<dyn Wire>,
@@ -733,6 +765,7 @@ pub struct Session {
     closed: AtomicBool,
     /// Nothing new is asked: `Stalker::hold`.
     is_held: AtomicBool,
+    slept: Mutex<Slept>,
     state: Mutex<State>,
 }
 
@@ -760,8 +793,13 @@ impl Session {
             state.random = kept.random;
             state.packs_as_br = kept.packs_as_br;
         }
-        if let Some(begun) = note.unfinished {
-            let left = begun.until.saturating_sub(wall).min(UNFINISHED_MS);
+        if let Some(begun) = note.unfinished.filter(|begun| begun.until > wall) {
+            let left = (begun.until - wall).min(UNFINISHED_MS);
+            if state.known.as_ref() != Some(&begun.token) && state.good_token(now).is_none() {
+                // It came in the place of that session, whose hour is over: as `sign_in_after` leaves it.
+                state.known = None;
+                state.replaced = state.token.take();
+            }
             state.unfinished = Some((begun.token, now + left));
             state.random = begun.random;
         }
@@ -774,6 +812,7 @@ impl Session {
             profile,
             closed: AtomicBool::new(false),
             is_held: AtomicBool::new(false),
+            slept: Mutex::new(Slept::new(now, wall)),
             state: Mutex::new(state),
         }))
     }
@@ -786,8 +825,10 @@ impl Session {
         self.slot.load(Ordering::Acquire)
     }
 
+    /// The clock's, and what the machine slept: only for what this session keeps.
     fn now(&self) -> u64 {
-        self.parts.clock.now()
+        let (now, wall) = (self.parts.clock.now(), self.parts.clock.wall());
+        now + locked(&self.slept).until(now, wall)
     }
 
     fn knobs(&self) -> Knobs {
@@ -1115,8 +1156,8 @@ impl Session {
                     let mut state = self.wanted(generation)?;
                     state.token = None;
                     state.known = None;
-                    // It may be this one.
-                    state.unfinished = None;
+                    let unfinished = state.unfinished.take();
+                    state.unfinished = unfinished.filter(|(begun, _)| *begun != token);
                 }
             }
         }
@@ -1126,7 +1167,7 @@ impl Session {
             Err(NO_TOKEN) => {
                 // The session there was, rather than none for everybody.
                 let before = self.renew_before(generation).await?;
-                self.sign_in_failed(generation, &NO_TOKEN)?;
+                self.no_sign_in_for_now(generation, &NO_TOKEN, before.is_none())?;
                 before.ok_or(NO_TOKEN)
             }
             Err(trouble) => {
@@ -1216,6 +1257,16 @@ impl Session {
 
     /// No new sign-in for a while, and a failure for the breaker unless the portal wants fewer requests.
     fn sign_in_failed(&self, generation: u64, trouble: &Trouble) -> Result<(), Trouble> {
+        self.no_sign_in_for_now(generation, trouble, true)
+    }
+
+    /// `is_without`: there is no session now. With one the portal is well, and the breaker hears nothing of it.
+    fn no_sign_in_for_now(
+        &self,
+        generation: u64,
+        trouble: &Trouble,
+        is_without: bool,
+    ) -> Result<(), Trouble> {
         let failure = trouble.failure();
         let is_limit = self.parts.paces.note_limit(&self.base, trouble);
         let at_least = match is_limit {
@@ -1239,7 +1290,7 @@ impl Session {
         let wait = state.brake.failed(failure, at_least, now);
         let brake = state.brake.clone();
         drop(self.note_sign_in(&mut state, &brake));
-        if !is_limit {
+        if is_without && !is_limit {
             state.breaker.failure(now, &knobs);
         }
         drop(state);
