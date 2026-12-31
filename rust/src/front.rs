@@ -1689,9 +1689,12 @@ async fn answer_on<T>(stream: T, state: Arc<State>, peer: IpAddr)
 where
     T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let service = service_fn(move |request: Request<Incoming>| {
+    let service = service_fn(move |mut request: Request<Incoming>| {
         let state = state.clone();
         async move {
+            if let Some(uri) = routed(request.uri()) {
+                *request.uri_mut() = uri;
+            }
             let link = crate::stream_tokens::RequestLine {
                 method: request.method(),
                 path: request.uri().path(),
@@ -1819,6 +1822,21 @@ fn upstream_headers(
     }
 }
 
+/// The target with the path as Node's router reads it (`routed_path`), when that is another one.
+fn routed(uri: &hyper::Uri) -> Option<hyper::Uri> {
+    let path = crate::query::routed_path(uri.path());
+    if path == uri.path() {
+        return None;
+    }
+    let target = match uri.query() {
+        Some(query) => format!("{path}?{query}"),
+        None => path.into_owned(),
+    };
+    let mut parts = uri.clone().into_parts();
+    parts.path_and_query = Some(target.parse().ok()?);
+    hyper::Uri::from_parts(parts).ok()
+}
+
 /// The path and `?query` as hapi's `request.url` holds them: the WHATWG URL parser's form of
 /// the request target (dot segments resolved, non-ASCII percent-encoded). None for targets the
 /// gate leaves to Node (not a plain path).
@@ -1828,7 +1846,7 @@ fn parsed_target(target: &str) -> Option<(String, String)> {
     }
     let base = url::Url::parse("http://localhost/").ok()?;
     let url = base.join(target).ok()?;
-    let path = url.path().to_string();
+    let path = crate::query::routed_path(url.path()).into_owned();
     let raw = match url.query() {
         Some(q) if !q.is_empty() => format!("{path}?{q}"),
         _ => path.clone(),
@@ -4935,6 +4953,15 @@ mod tests {
     }
 
     #[test]
+    fn a_target_is_routed_by_its_plain_path() {
+        let said = |target: &str| routed(&target.parse().unwrap()).map(|uri| uri.to_string());
+        assert_eq!(said("/api/v2/movies?a=%61"), None);
+        assert_eq!(said("/%61pi/x?a=%61"), Some("/api/x?a=%61".into()));
+        assert_eq!(said("/a%20b/%41"), Some("/a%20b/A".into()));
+        assert_eq!(said("/a%20b"), None);
+    }
+
+    #[test]
     fn targets_read_as_hapi_reads_them() {
         assert_eq!(
             parsed_target("/api/v2/movies?page=2"),
@@ -4944,6 +4971,10 @@ mod tests {
         assert_eq!(
             parsed_target("/caf\u{e9}"),
             Some(("/caf%C3%A9".into(), "/caf%C3%A9".into()))
+        );
+        assert_eq!(
+            parsed_target("/%61pi/%2e%2E/b%2fc"),
+            Some(("/b%2Fc".into(), "/b%2Fc".into()))
         );
         assert_eq!(parsed_target("//evil.example/x"), None);
         assert_eq!(parsed_target("http://x/y"), None);

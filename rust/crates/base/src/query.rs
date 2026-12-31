@@ -1,7 +1,38 @@
-//! A request's query, as hapi reads it.
+//! A request's path and query, as hapi reads them.
+
+use std::borrow::Cow;
 
 /// Node's parser stops there.
 const MAX_PAIRS: usize = 1000;
+
+/// A path as hapi's router compares it (@hapi/call `normalize`; its dot segments are the URL parser's): signs that
+/// need no code are plain, the other codes are in capitals. Every check and route must see this one, never the path
+/// as sent: Node finds its route by it.
+pub fn routed_path(path: &str) -> Cow<'_, str> {
+    if !path.contains('%') {
+        return Cow::Borrowed(path);
+    }
+    let mut out = String::with_capacity(path.len());
+    let mut rest = path;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let code = rest.get(at + 1..at + 3);
+        let code = code.filter(|code| code.bytes().all(|b| b.is_ascii_hexdigit()));
+        let Some(byte) = code.and_then(|code| u8::from_str_radix(code, 16).ok()) else {
+            out.push('%');
+            rest = &rest[at + 1..];
+            continue;
+        };
+        if byte.is_ascii_alphanumeric() || b"_!$&'()*+,;=:@-.~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&rest[at..at + 3].to_ascii_uppercase());
+        }
+        rest = &rest[at + 3..];
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
 
 /// A query value as hapi's URLSearchParams reads it; None for control characters, and for bytes
 /// that are not UTF-8 (JavaScript would put U+FFFD in their place).
@@ -49,4 +80,22 @@ pub fn values<const N: usize>(
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// rust/tests/cases/routed-path.json: hapi's own answers (gen-routed-path.ts).
+    #[test]
+    fn paths_are_read_as_hapi_routes_them() {
+        let text = std::fs::read_to_string(crate::testing::cases().join("routed-path.json"));
+        let cases: Vec<(String, String)> = serde_json::from_str(&text.unwrap()).unwrap();
+        for (sent, routed) in cases {
+            assert_eq!(routed_path(&sent), routed, "{sent}");
+            assert_eq!(routed_path(&routed), routed, "again: {sent}");
+        }
+        assert_eq!(routed_path("/a%4"), "/a%4");
+        assert_eq!(routed_path("/a%zz%41"), "/a%zzA");
+    }
 }

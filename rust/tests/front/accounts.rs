@@ -82,6 +82,17 @@ fn the_route_gate_decides_with_the_live_account() {
         .as_deref(),
         Some("unauthorized")
     );
+    // Node finds its route by the plain path: one written in codes meets the same gate.
+    for (method, path, who, decision) in [
+        ("GET", "/%61pi/v2/movies", None, "unauthorized"),
+        ("GET", "/%61%70%69/v2/movies?a=%61", None, "unauthorized"),
+        ("POST", "/%61pi/v2/x", Some(2), "forbidden"),
+        ("GET", "/api/%70rofiles/x", Some(2), "forbidden"),
+    ] {
+        let signed_in = who.map(|id| bearer(id, "user")).unwrap_or_default();
+        let said = access(format!("{method} {path} HTTP/1.1\r\n{signed_in}"));
+        assert_eq!(said.0.as_deref(), Some(decision), "{method} {path}");
+    }
     // A client cannot send its own decision; preflights are left to Node.
     assert_eq!(
         access("GET /api/v2/movies HTTP/1.1\r\nX-Portalcast-Access: allowed\r\nX-Portalcast-Role: admin\r\n".into()),
