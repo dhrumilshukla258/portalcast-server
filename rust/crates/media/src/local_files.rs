@@ -36,8 +36,8 @@ use crate::api::{self, Stamp};
 use crate::body::{Body, BoxError};
 use crate::hapi_bytes::{self, End, Made, Payload};
 use crate::jellyfin_relay::{
-    Ids, Jellyfin, Link, Pass, ROOT, direct_link, first_sound, may_ask, needs_converting, no_range,
-    plays_sound, session_of,
+    Ids, Jellyfin, Link, Pass, ROOT, app_base, direct_link, first_sound, may_ask, needs_converting,
+    no_range, plays_sound, session_of,
 };
 use crate::local_hls::{self, Tools};
 use crate::local_images::Pictures;
@@ -1161,7 +1161,7 @@ impl Library {
         }
         let headers = ctx.request.headers;
         // hapi cuts ranges itself.
-        if headers.contains_key(header::RANGE) || headers.contains_key(header::IF_RANGE) {
+        if crate::rust_switch::leaves_part(headers) {
             return Err("range");
         }
         let id = asked.id.strip_prefix("LF").unwrap_or("");
@@ -1184,7 +1184,12 @@ impl Library {
                 return Ok(gone());
             }
         }
-        let ids = Ids::of(&file.rel).filter(|_| is_jellyfins && ctx.config.direct_streams);
+        // A page opened by https cannot play from an http address: no login is looked at for that.
+        let is_https = is_web && ctx.origin.starts_with("https:");
+        let is_blocked =
+            || is_https && app_base(ctx.config).is_some_and(|base| base.starts_with("http:"));
+        let ids = Ids::of(&file.rel)
+            .filter(|_| is_jellyfins && ctx.config.direct_streams && !is_blocked());
         // Before a link is made: this may leave the request to Node.
         let login = match &ids {
             Some(_) => self.login_of(ctx).await?,
@@ -1214,9 +1219,6 @@ impl Library {
         let direct = ids
             .zip(login)
             .and_then(|(ids, login)| direct_link(ctx.config, &ids, &login, &token, is_converted));
-        // A page opened by https cannot play from an http address.
-        let is_https = is_web && ctx.origin.starts_with("https:");
-        let direct = direct.filter(|link| !(is_https && link.starts_with("http:")));
         let link = if let Some(direct) = direct {
             direct
         } else if is_converted {

@@ -88,6 +88,26 @@ pub fn is_home(address: IpAddr) -> bool {
     }
 }
 
+/// True for a public IPv4 address, also one written inside an IPv6 one.
+pub fn is_public_v4(address: IpAddr) -> bool {
+    let four = match address {
+        IpAddr::V4(four) => Some(four),
+        IpAddr::V6(six) => carried(six),
+    };
+    four.is_some_and(|four| !within(&BLOCKED, four))
+}
+
+/// True for a link-local address: no server has one, but a cloud's own machine data does (169.254.169.254).
+pub fn is_link_local(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(four) => four.is_link_local(),
+        IpAddr::V6(six) => match carried(six) {
+            Some(four) => four.is_link_local(),
+            None => six.segments()[0] & 0xffc0 == 0xfe80,
+        },
+    }
+}
+
 /// An address as Node's net.isIP reads it; an IPv6 one may name an interface (`fe80::1%eth0`),
 /// which plays no part in the check. None: text that is not an address (never public, never home).
 pub fn parse(text: &str) -> Option<IpAddr> {
@@ -107,6 +127,25 @@ pub fn parse(text: &str) -> Option<IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn link_local_addresses_are_told_apart() {
+        for (text, is) in [
+            ("169.254.169.254", true),
+            ("::ffff:169.254.169.254", true),
+            ("64:ff9b::a9fe:a9fe", true),
+            ("fe80::1%eth0", true),
+            ("febf::1", true),
+            ("169.253.1.1", false),
+            ("192.168.1.5", false),
+            ("127.0.0.1", false),
+            ("fec0::1", false),
+            ("fd12::1", false),
+            ("::1", false),
+        ] {
+            assert_eq!(is_link_local(parse(text).unwrap()), is, "{text}");
+        }
+    }
 
     #[test]
     fn every_spelling_is_judged_as_node_judges_it() {

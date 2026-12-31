@@ -36,7 +36,6 @@ use crate::provider_door::{Answer, Op, ProviderDoor};
 use crate::sealed_cmd::unseal;
 use crate::secret::Secret;
 use crate::stream_tokens::{ItemType, Kind, Meta, Own, Resolve, StreamTokens};
-use hyper::header;
 use hyper::{Method, Response, StatusCode};
 pub use portalcast_base::query::values;
 use rusqlite::types::Value as Sql;
@@ -508,7 +507,7 @@ impl PlayLinks {
             return Err("links_in_node");
         }
         // hapi cuts ranges itself.
-        if http.headers.contains_key(header::RANGE) || http.headers.contains_key(header::IF_RANGE) {
+        if crate::rust_switch::leaves_part(http.headers) {
             return Err("range");
         }
         let play = match asked {
@@ -588,6 +587,7 @@ mod tests {
     use crate::stream_tokens::{Entry, Found, Token};
     use http_body_util::BodyExt;
     use hyper::HeaderMap;
+    use hyper::header;
     use std::time::Duration;
 
     /// Node, for one request: what its door says, and what it was asked.

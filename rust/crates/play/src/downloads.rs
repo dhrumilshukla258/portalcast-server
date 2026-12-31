@@ -25,7 +25,9 @@
 //! - Every hop of the provider's redirects is checked (upstream.rs `Reach::Relay`).
 //!
 //! Left to Node (Err): tokens not known here, a portal that is not asked from here, `{path}` tokens, a link that is
-//! no http address or holds an account, bodies packed with a coding, TLS or HTTP this cannot speak.
+//! no http address or holds an account, TLS or HTTP this cannot speak, and what a provider packs with a coding though
+//! it is asked not to. Without Node a playlist packed with gzip or deflate is unpacked here (one with another coding
+//! fails), and a file goes to the app as it came, with its coding named. That is for Xtream and M3U.
 
 use crate::api;
 use crate::body::{Body, BoxError};
@@ -37,6 +39,7 @@ use crate::provider_downloads::{
 use crate::provider_stalker::address_alone;
 use crate::settings::js_trim;
 use crate::stream_events::refusal;
+use crate::stream_playlist::{self, Read};
 use crate::stream_relay::{Answered, Ctx, Lost, PLAYER, VIDEO, is_packed, logged};
 use crate::stream_tokens::{Found, RequestLine};
 use crate::time::now_ms;
@@ -65,6 +68,10 @@ const REDIRECTS: usize = 21;
 const NAME_MAX: usize = 150;
 /// Pieces a segment is ahead of the app by.
 const AHEAD: usize = 4;
+/// The most a segment packed with gzip or deflate may be, before and after: it is held whole, one at a time.
+const PACKED_SEGMENT: usize = 32 * 1024 * 1024;
+/// What is unpacked goes out in pieces of this size.
+const PIECE: usize = 64 * 1024;
 /// An app that takes nothing for this long has gone: the relays' limit for a provider that says nothing.
 const STALLED: std::time::Duration = VIDEO.silent;
 /// A file is kept for a day at most.
@@ -108,6 +115,8 @@ pub struct Downloads {
     upstream: Arc<Upstream>,
     /// This process's environment lets Node connect as this does.
     direct: bool,
+    /// There is no Node.
+    alone: bool,
 }
 
 /// What a token holds.
@@ -416,6 +425,33 @@ async fn pour(hops: Hops, list: Vec<String>, pipe: mpsc::Sender<Result<Bytes, Bo
                 return;
             }
         };
+        if is_packed(&got.headers) {
+            let read = tokio::select! {
+                read = stream_playlist::read(got, PACKED_SEGMENT) => read,
+                () = pipe.closed() => return,
+            };
+            let bytes = match read {
+                Read::Whole(bytes) => Bytes::from(bytes),
+                Read::Cut | Read::Large | Read::Node(_) => {
+                    let why =
+                        "segment: packed, and cut short, too large or in a way not known here";
+                    let _ = pipe.send(Err(why.into())).await;
+                    return;
+                }
+            };
+            for from in (0..bytes.len()).step_by(PIECE) {
+                let piece = bytes.slice(from..bytes.len().min(from + PIECE));
+                if pipe.send(Ok(piece)).await.is_err() {
+                    return;
+                }
+            }
+            drop(bytes);
+            // Each piece holds the whole segment: the next one comes when the app has taken them all.
+            if pipe.reserve_many(AHEAD).await.is_err() {
+                return;
+            }
+            continue;
+        }
         loop {
             let frame = tokio::select! {
                 frame = got.body.frame() => frame,
@@ -447,7 +483,7 @@ enum Trouble {
 }
 
 /// shared.ts resolveHlsSegmentUrls: the segments of the playlist at `start`, through the lists it leads to.
-async fn segments_of(hops: &Hops, start: &Url) -> Result<Vec<String>, Trouble> {
+async fn segments_of(hops: &Hops, start: &Url, alone: bool) -> Result<Vec<String>, Trouble> {
     let (mut address, mut left) = (start.clone(), PLAYLISTS);
     let headers = player(&HeaderMap::new());
     loop {
@@ -456,16 +492,26 @@ async fn segments_of(hops: &Hops, start: &Url) -> Result<Vec<String>, Trouble> {
             Some(why) => Trouble::Node(why),
             None => Trouble::Said(public_reason(&lost)),
         })?;
-        if is_packed(&got.headers) {
+        let is_packed = is_packed(&got.headers);
+        if is_packed && !alone {
             return Err(Trouble::Node("encoding"));
         }
         if !is_file(got.status) {
             let said = format!("The provider answered HTTP {}", got.status.as_u16());
             return Err(Trouble::Said(said));
         }
-        let text = Limited::new(got.body, PLAYLIST_BYTES).collect().await;
-        let text = text.map_err(|_| Trouble::Said("Unexpected error".into()))?;
-        let text = String::from_utf8_lossy(&text.to_bytes()).into_owned();
+        let text = if is_packed {
+            match stream_playlist::read(got, PLAYLIST_BYTES).await {
+                Read::Whole(bytes) => Bytes::from(bytes),
+                Read::Node(why) => return Err(Trouble::Node(why)),
+                Read::Cut | Read::Large => return Err(Trouble::Said("Unexpected error".into())),
+            }
+        } else {
+            let text = Limited::new(got.body, PLAYLIST_BYTES).collect().await;
+            let text = text.map_err(|_| Trouble::Said("Unexpected error".into()))?;
+            text.to_bytes()
+        };
+        let text = String::from_utf8_lossy(&text).into_owned();
         // Entries are beside where the list came from, after redirects.
         match lines_of(&text, from.as_str()) {
             Lines::Segments(list) => return Ok(list),
@@ -489,6 +535,7 @@ impl Downloads {
         Downloads {
             upstream: Upstream::new(Arc::default(), LIMITS),
             direct: environment_is_direct(),
+            alone: crate::rust_switch::is_on(),
         }
     }
 
@@ -654,7 +701,8 @@ impl Downloads {
             got.status,
             StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED
         );
-        if has_body && is_packed(&got.headers) {
+        let is_packed = has_body && is_packed(&got.headers);
+        if is_packed && !self.alone {
             return Err("encoding");
         }
         if got.headers.contains_key(header::TRANSFER_ENCODING)
@@ -671,10 +719,14 @@ impl Downloads {
                 from.insert(name, value.clone());
             }
         }
+        let mut headers = for_app(&from, target, ending);
+        if is_packed && let Some(coding) = got.headers.get(header::CONTENT_ENCODING) {
+            headers.insert(header::CONTENT_ENCODING, coding.clone());
+        }
         let made = Made {
             status: got.status,
             fixed: true,
-            headers: for_app(&from, target, ending),
+            headers,
             payload: Payload::Stream(leashed(got.body.boxed_unsync())),
         };
         hapi_bytes::send(&ctx.request, ctx.stamp, made).await
@@ -688,7 +740,7 @@ impl Downloads {
         hops: &Hops,
         url: &Url,
     ) -> Result<Response<Body>, Left> {
-        let list = match segments_of(hops, url).await {
+        let list = match segments_of(hops, url, self.alone).await {
             Ok(list) => list,
             Err(Trouble::Node(why)) => return Err(why),
             Err(Trouble::Said(said)) => {

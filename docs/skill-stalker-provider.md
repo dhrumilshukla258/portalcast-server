@@ -48,7 +48,7 @@ Configured entirely through the browser UI's profile form — `POST`/`PUT /api/p
 ### Token management
 - Token is fetched via `getToken()` and cached in `NodeCache` under `"auth_token"` (1h TTL)
 - **An empty cache is no reason for a handshake.** The last token the portal took (`lastKnown`, after a restart the row in `tokens`) is renewed with one `get_profile` when its hour is over; only if the portal refuses it is there a handshake. While the portal is away it is neither used nor replaced. A page or another odd answer three times in a row counts as refused. `system_config` `stalker_session` says whose it is and since when: another device's is not used
-- A handshake answered without a token is a refusal; the log names the answer's fields (never values). The session there was is then renewed, and goes on if the portal still takes it
+- A handshake answered without a token is a refusal; the log names the answer's fields (never values). The session there was is then renewed, and goes on if the portal still takes it; that is no failure for the circuit breaker
 - Token refresh is protected by `profileRefreshPromise` — concurrent callers share one in-flight refresh
 - `isProfileFetching` flag prevents re-entrant fetches
 
@@ -59,7 +59,8 @@ One portal account is one device. Too many sign-ins, or two sessions at once, ca
 - **After a failed sign-in no new one starts for a while**, shared by every request. Only what the portal refused (401, 403, blocked, a proper answer without a token) doubles the wait from 30 s up to 30 min; a blocked account waits 30 min at once. Everything else (no connection, 5xx, a page instead of an answer, 429) waits at most 2 min and counts as "provider down" (503 `provider_unavailable`), so viewers are back soon after the portal is. A longer Retry-After is honoured.
 - A success ends the wait, and so does an admin's action (get-token, a saved or switched profile, clear-cache), which also ends a sign-in under way: the next one starts after it and with the new details.
 - **A refused question is not a dead session.** In a session younger than 5 minutes a 401 or 403 is returned as it is. Only when two different questions are refused with no answer in between is there one new sign-in, at least 30 s after the last; if it did not help, that time doubles.
-- A handshake whose profile call failed for a passing reason is finished later with the same token, not started again.
+- A handshake whose profile call failed for a passing reason is finished later with the same token, not started again. What becomes of an older token does not end it; Rust renews an older session, whose hour is over, before a new handshake when the portal refuses the begun one.
+- Rust: a token's hour goes on while the machine sleeps (the clock on the wall jumps ahead by a minute or more), so after waking it is renewed before anything is asked with it. The pauses go by the clock that never jumps: setting the clock ends none.
 - A live link is asked for again only when the answer held none, and once after a 5xx. Never after a refusal or a 429.
 - A token is stored only once the portal has accepted it. A guide refresh that was mostly refused is tried again after 30 min, then 1, 2 and at most 3 h (src/content/guideWait.ts); every 30 min while the provider is away, and at once after an admin's action.
 

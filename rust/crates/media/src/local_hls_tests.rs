@@ -403,6 +403,35 @@ async fn a_link_has_one_place_and_its_entry_goes_with_it() {
     assert!(tools.link("a").await.is_some());
 }
 
+/// The waits for a link and for a place are one wait, not one after the other.
+#[tokio::test]
+async fn a_segment_waits_once_for_all_its_places() {
+    let bounds = Bounds {
+        turn: Duration::from_secs(1),
+        ..Bounds::default()
+    };
+    let tools = Tools::with(Programs::default(), None, bounds);
+    let link = tools.link("a").await.unwrap();
+    let all = u32::try_from(SEGMENT_PLACES).unwrap();
+    let busy = tools
+        .segments
+        .clone()
+        .acquire_many_owned(all)
+        .await
+        .unwrap();
+    let started = Instant::now();
+    let frees = async {
+        sleep(Duration::from_millis(700)).await;
+        drop(link);
+    };
+    let (places, ()) = tokio::join!(tools.places("a"), frees);
+    assert!(places.is_none());
+    assert!(started.elapsed() < Duration::from_millis(1500));
+    assert!(locked(&tools.links).is_empty(), "the link is free again");
+    drop(busy);
+    assert!(tools.places("a").await.is_some());
+}
+
 #[tokio::test]
 async fn slow_viewers_do_not_hold_the_places_of_the_others() {
     // The places are given back when ffmpeg has ended, whatever the app does with the bytes: four segments

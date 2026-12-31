@@ -11,8 +11,9 @@
 //! - **What one request asks for, all who wait for it get**, a failure too (`Shared`), and a playlist
 //!   answers everybody for `FRESH`.
 //! - **When the viewer leaves, the connections close.** Only that request reads the playlists; the
-//!   segment read ahead for the viewer ends with the answer it was read beside (`Ahead`). None is read ahead
-//!   while the channel's segments outgrow their room (`Slot::outgrows`): it would be thrown away.
+//!   segment read ahead for the viewer ends with the answer it was read beside (`Ahead`), and before a segment
+//!   that failed is asked for again, unless others wait for it: an account may have one connection only.
+//!   None is read ahead while the channel's segments outgrow their room (`Slot::outgrows`): it would be thrown away.
 //! - **Only what begins as a playlist is one.** Error pages and notes come with status 200 too, and a
 //!   link may lead to the stream itself, which has no end.
 //! - **What is known of a channel is the active profile's** (`Facts::slot`): two portals may use the same
@@ -46,7 +47,8 @@ use crate::live_channel::{
 use crate::live_segments::{Rest, Segment, Segments, read_segment};
 use crate::settings::js_trim;
 use crate::stream_playlist::{
-    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, Taken, links, read, rewrite_tag,
+    AXIOS, Kind, MAX_PLAYLIST, Read, TEXT, TOO_LARGE, Taken, has_too_long_names,
+    has_too_many_links, links, read, rewrite_tag,
 };
 use crate::stream_relay::{Answered, Ctx, Relays, Use, host_of, is_packed, logged};
 use crate::stream_tokens::{Entry, ItemType, Own, StreamTokens, Token, network_of};
@@ -65,7 +67,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
-use tokio::task::AbortHandle;
+use tokio::task::JoinHandle;
 use url::Url;
 
 /// How long the task that asks Node for a link waits: Node tries ten times, and each may be slow. The
@@ -860,11 +862,19 @@ impl Watched {
 
 /// The segment read ahead for one viewer. It ends when that viewer leaves (this is dropped), unless
 /// `stays` was said.
-struct Ahead(Option<AbortHandle>);
+struct Ahead(Option<JoinHandle<()>>);
 
 impl Ahead {
     fn stays(mut self) {
         self.0 = None;
+    }
+
+    /// Ends it now: its connection is closed after this.
+    async fn ends(mut self) {
+        if let Some(task) = self.0.take() {
+            task.abort();
+            let _ = task.await;
+        }
     }
 }
 
@@ -1269,6 +1279,8 @@ impl<N: PortalCalls> Play<'_, N> {
             } else {
                 None
             };
+            // One that names more than any playlist does is none.
+            let text = text.filter(|text| !has_too_many_links(text, &from));
             let playlist = text.map(|text| Text { text, from });
             Ok::<Got, Miss>(Got { status, playlist })
         };
@@ -1601,6 +1613,11 @@ impl<N: PortalCalls> Play<'_, N> {
     /// one it is; None: the link's own.
     fn with_links(&self, text: &Text, list: Option<&str>) -> Result<String, Wrong> {
         let (ctx, tokens) = (self.ctx, self.ctx.tokens);
+        let lines = text.lines()?;
+        let name = self.cmd.len() + list.unwrap_or(MAIN).len();
+        if has_too_long_names(lines.iter().map(|(line, _)| *line), name) {
+            return Err(Wrong::failed(TOO_LARGE));
+        }
         let meta = tokens.child(&self.token, &self.entry);
         let token_for = |resource: &str, track: Option<&str>| {
             let own = Own {
@@ -1618,7 +1635,7 @@ impl<N: PortalCalls> Play<'_, N> {
         };
         let mut link = links(tokens, &self.entry, meta.clone(), ctx.ip, true);
         let mut out = Vec::new();
-        for (line, seq) in text.lines()? {
+        for (line, seq) in lines {
             out.push(if let Some(seq) = seq {
                 let key = segment_key(self.cmd, seq, list.unwrap_or(MAIN));
                 format!("/player/{}.ts", token_for(&key, None))
@@ -1741,16 +1758,19 @@ impl<N: PortalCalls> Play<'_, N> {
             ));
             return said(ctx, StatusCode::NOT_FOUND, "Segment not found").await;
         }
+        let next_key = self.key(list, seq + 1);
         let next = slot.place_of(list, seq + 1);
         let next = next.filter(|_| !slot.outgrows());
-        let mut ahead = next.map(|address| self.read_ahead(self.key(list, seq + 1), address));
+        let mut ahead = next.map(|address| self.read_ahead(next_key.clone(), address));
         let Some(address) = slot.place_of(list, seq) else {
             self.say("[Player] Error fetching segment: no address".into());
             let json = r#"{"error":"Internal Server Error","details":"Unexpected error"}"#;
             let status = StatusCode::INTERNAL_SERVER_ERROR;
             return Ok(api::answer(&ctx.request, ctx.stamp, status, json.into()));
         };
-        let made = self.segment_from(&self.key(list, seq), &address).await;
+        let key = self.key(list, seq);
+        let made = self.segment_from(&key, &address, &next_key, &mut ahead);
+        let made = made.await;
         if slot.outgrows() {
             // The one beside it will hardly fit either.
             ahead = None;
@@ -1792,7 +1812,7 @@ impl<N: PortalCalls> Play<'_, N> {
             key,
             address,
         };
-        Ahead(Some(tokio::spawn(next.run()).abort_handle()))
+        Ahead(Some(tokio::spawn(next.run())))
     }
 
     /// A segment, or a part of one, that Node may be able to pass on.
@@ -1831,8 +1851,14 @@ impl<N: PortalCalls> Play<'_, N> {
     }
 
     /// The segment from the shared ones, which a part is cut out of when it is there; else what the CDN
-    /// answers as it arrives.
-    async fn segment_from(&self, key: &str, address: &Url) -> Result<Made, Unsent> {
+    /// answers as it arrives. `ahead`: what is read ahead beside it, kept under `next_key`.
+    async fn segment_from(
+        &self,
+        key: &str,
+        address: &Url,
+        next_key: &str,
+        ahead: &mut Option<Ahead>,
+    ) -> Result<Made, Unsent> {
         let (relays, ctx, segments) = (self.relays, self.ctx, self.segments);
         let cache = HeaderValue::from_static(SEGMENT_CACHE);
         let range = ctx.request.headers.get(header::RANGE);
@@ -1859,7 +1885,17 @@ impl<N: PortalCalls> Play<'_, N> {
         let rest = rest.into_inner().unwrap_or_else(PoisonError::into_inner);
         let got = match rest {
             Some(got) => *got,
-            None => self.ask_segment(address).await?,
+            None => {
+                // It may have taken the account's one connection from this one. Another viewer who waits for
+                // it would have to begin anew.
+                if is_whole
+                    && !segments.is_shared(next_key)
+                    && let Some(ahead) = ahead.take()
+                {
+                    ahead.ends().await;
+                }
+                self.ask_segment(address).await?
+            }
         };
         let status = got.status;
         if !matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT) {

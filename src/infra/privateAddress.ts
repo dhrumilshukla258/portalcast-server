@@ -19,6 +19,10 @@ const home = new net.BlockList();
 for (const [address, bits] of [["10.0.0.0", 8], ["100.64.0.0", 10], ["172.16.0.0", 12], ["192.168.0.0", 16], ["198.18.0.0", 15]] as const) home.addSubnet(address, bits, "ipv4");
 home.addSubnet("fc00::", 7, "ipv6");
 
+const linkLocal = new net.BlockList();
+linkLocal.addSubnet("169.254.0.0", 16, "ipv4");
+linkLocal.addSubnet("fe80::", 10, "ipv6");
+
 /** The eight groups of an IPv6 address, or null. */
 function groups(address: string): number[] | null {
   let text = address.split("%")[0];
@@ -65,4 +69,17 @@ export function isNotPublicAddress(address: string): boolean {
 /** True for an address of a home or container network (never this machine or a link-local one). */
 export function isHomeAddress(address: string): boolean {
   return within(home, address, false);
+}
+
+/** True for a public IPv4 address, also one written inside an IPv6 one. */
+export function isPublicV4(address: string): boolean {
+  if (net.isIPv4(address)) return !blocked.check(address, "ipv4");
+  const g = net.isIPv6(address) ? groups(address) : null;
+  const v4 = g && embeddedV4(g);
+  return v4 !== null && !blocked.check(v4, "ipv4");
+}
+
+/** True for a link-local address: no server has one, but a cloud's own machine data does (169.254.169.254). */
+export function isLinkLocalAddress(address: string): boolean {
+  return within(linkLocal, address, false);
 }
