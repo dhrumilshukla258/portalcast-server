@@ -1,5 +1,6 @@
 //! The real client address, exactly as src/infra/clientIp.ts finds it: the socket address,
 //! or, when that is a trusted proxy (TRUSTED_PROXIES), the last X-Forwarded-For hop that is not.
+//! All of them trusted (a client at home, with "private"): the first hop, the one farthest away.
 //!
 //!   ""                       never trust the header (default)
 //!   "private"                trust loopback and RFC1918 / link-local / ULA peers
@@ -142,7 +143,7 @@ impl TrustedProxies {
                 return hop.clone();
             }
         }
-        remote
+        chain.into_iter().next().unwrap_or(remote)
     }
 }
 
@@ -173,9 +174,27 @@ mod tests {
             t.client_ip("203.0.113.50", ["198.51.100.1"].into_iter()),
             "203.0.113.50"
         );
+        assert_eq!(t.client_ip("10.0.0.1", ["junk"].into_iter()), "10.0.0.1");
+    }
+
+    /// The same cases as test/client-ip.test.ts.
+    #[test]
+    fn clients_at_home_behind_the_proxy_are_told_apart() {
+        let t = TrustedProxies::parse("private");
+        let from = |forwarded: &[&str]| t.client_ip("172.18.0.2", forwarded.iter().copied());
+        assert_eq!(from(&["192.168.1.20"]), "192.168.1.20");
+        assert_eq!(from(&["::ffff:192.168.1.21, 10.0.0.3"]), "192.168.1.21");
+        assert_eq!(from(&["junk, fe80::1%eth0", "fd00::7"]), "fd00::7");
+        // Always one that is trusted, so never banned.
+        assert!(t.trusts(&from(&["192.168.1.20, 10.0.0.3"])));
+        // One from outside still wins, whatever stands before it.
+        assert_eq!(from(&["192.168.1.20, 203.0.113.9"]), "203.0.113.9");
+        assert_eq!(from(&[]), "172.18.0.2");
+        assert_eq!(from(&["", "junk, unknown"]), "172.18.0.2");
+        // Not a trusted proxy: the header says nothing.
         assert_eq!(
-            t.client_ip("10.0.0.1", ["junk", "10.0.0.2"].into_iter()),
-            "10.0.0.1"
+            t.client_ip("203.0.113.50", ["192.168.1.20"].into_iter()),
+            "203.0.113.50"
         );
     }
 

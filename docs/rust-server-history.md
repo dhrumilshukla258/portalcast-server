@@ -1598,3 +1598,5 @@ test/request-url.test.ts.
   changed by hand. Tests: `the_access_log_names_the_client`, `what_nobody_can_read_leaves_a_trace`, `requests_nobody_can_read_are_told_apart`.
 - The provider's name and the guide link's, once they have had a public address, do not lead to this machine or a link-local address; home addresses stay allowed. Tests:
   `a_name_that_was_public_never_leads_to_this_machine`, `test/upstream-guard.test.ts`.
+- With `TRUSTED_PROXIES=private`, clients with a private address behind the proxy each have their own address in the limits, the log and "Now watching" (the first hop when all are trusted); before, they shared the
+  proxy's. They are still never banned. Tests: `clients_at_home_behind_the_proxy_are_told_apart`, `what_nobody_can_read_leaves_a_trace`, `test/client-ip.test.ts`.

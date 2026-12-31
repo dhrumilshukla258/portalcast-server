@@ -336,12 +336,16 @@ fn what_nobody_can_read_leaves_a_trace() {
         assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
         let answer = ask("/", "Host: [\r\n", "203.0.113.10");
         assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+        let answer = ask("/%zz", "", "192.168.1.20, 10.0.0.3");
+        assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
     }
     assert!(is_banned("203.0.113.9"));
     assert!(!is_banned("203.0.113.10"), "a broken proxy bans nobody");
-    let lines = logged(&front, 40);
+    assert!(!is_banned("192.168.1.20"), "nobody at home is banned");
+    let lines = logged(&front, 60);
     assert_eq!(lines[0], "203.0.113.9: GET /%zz?password=*** --> 400");
     assert_eq!(lines[1], "203.0.113.10: GET / --> 400");
+    assert_eq!(lines[2], "192.168.1.20: GET /%zz --> 400");
 }
 
 #[test]
