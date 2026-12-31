@@ -196,8 +196,24 @@ struct Untold {
 struct Told {
     /// Grows with each message: one that comes late is an old one.
     count: u64,
+    /// Once Node has heard one: before it, the same values are news too.
+    has_heard: bool,
     version: Option<String>,
     file: Option<String>,
+}
+
+/// What is being told. It stays noted when Node does not hear it, also when whoever waited for that is gone.
+struct Telling<'a> {
+    side: &'a TitleSide,
+    what: Untold,
+}
+
+impl Drop for Telling<'_> {
+    fn drop(&mut self) {
+        let mut now = locked(&self.side.untold);
+        now.titles |= self.what.titles;
+        now.progress |= self.what.progress;
+    }
 }
 
 /// What a piece of work has for itself: a connection, the settings and the words as they are at its start.
@@ -442,18 +458,21 @@ impl TitleSide {
     /// version and sends its stamp before it answers. Err: it stays noted.
     async fn tell(&self) -> Result<(), String> {
         let mut told = self.telling.lock().await;
-        let untold = std::mem::take(&mut *locked(&self.untold));
+        let mut telling = Telling {
+            side: self,
+            what: std::mem::take(&mut *locked(&self.untold)),
+        };
         let (version, file) = match &self.keeper {
             Some(keeper) => (keeper.version(), keeper.file()),
             None => (None, None),
         };
-        let is_same = told.count > 0 && told.version == version && told.file == file;
-        if !untold.titles && !untold.progress && is_same {
+        let is_same = told.has_heard && told.version == version && told.file == file;
+        if !telling.what.titles && !telling.what.progress && is_same {
             return Ok(());
         }
         told.count += 1;
         let message = json!({
-            "count": told.count, "titles": untold.titles, "progress": untold.progress,
+            "count": told.count, "titles": telling.what.titles, "progress": telling.what.progress,
             "kept": self.has_keeper(), "version": version, "file": file,
         });
         let said = tokio::time::timeout(
@@ -462,18 +481,13 @@ impl TitleSide {
         );
         match said.await {
             Ok(Ok(_)) => {
+                telling.what = Untold::default();
+                told.has_heard = true;
                 (told.version, told.file) = (version, file);
                 Ok(())
             }
-            failed => {
-                let mut now = locked(&self.untold);
-                now.titles |= untold.titles;
-                now.progress |= untold.progress;
-                Err(match failed {
-                    Ok(Err(why)) => why,
-                    _ => "no answer in time".into(),
-                })
-            }
+            Ok(Err(why)) => Err(why),
+            Err(_) => Err("no answer in time".into()),
         }
     }
 

@@ -1550,3 +1550,6 @@ everyone once Node is gone. On a real catalog the film lists are 49 MB of text, 
 list is now shown as the catalog file has it, until the next file minutes later; one the file lacks is read all the same. JSON written in another way (exponents, escapes, a
 key twice) is read as JavaScript reads it; none was found in 69,126 stored values. An entry that is no object is still not read. Tests: `lists_over_the_cap_are_answered_without_node`,
 `json_written_another_way_is_read_as_javascript_reads_it`.
+
+2026-12-31: what Node is told about changed titles could get lost in two cases: the very first message, when Node did not hear it and nothing had changed since, and one whose caller left while Node had not
+answered yet. Both stay noted now and are said again. Tests: `a_first_message_node_missed_is_said_again`, `what_was_being_told_stays_noted_when_its_caller_leaves`.

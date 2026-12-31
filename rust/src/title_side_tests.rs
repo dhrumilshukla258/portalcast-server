@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::settings::Settings;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 type Told = Arc<Mutex<Vec<(String, Value)>>>;
 
@@ -14,6 +14,8 @@ struct World {
     told: Told,
     /// Node does not answer as long as this is above 0.
     deaf: Arc<AtomicUsize>,
+    /// Node takes the message and never answers.
+    is_stuck: Arc<AtomicBool>,
 }
 
 impl Drop for World {
@@ -65,6 +67,8 @@ impl World {
         stamps.set(stamp());
         let (told, deaf) = (Told::default(), Arc::<AtomicUsize>::default());
         let (notes, is_deaf) = (told.clone(), deaf.clone());
+        let is_stuck = Arc::<AtomicBool>::default();
+        let stuck = is_stuck.clone();
         let node: Call = Arc::new(move |path, message| {
             let hears = is_deaf.load(Ordering::SeqCst) == 0;
             if hears {
@@ -72,7 +76,11 @@ impl World {
             } else {
                 is_deaf.fetch_sub(1, Ordering::SeqCst);
             }
+            let is_stuck = stuck.load(Ordering::SeqCst);
             Box::pin(async move {
+                if is_stuck {
+                    std::future::pending::<()>().await;
+                }
                 let heard = hears.then(|| json!({ "ok": true }));
                 heard.ok_or_else(|| "no answer in time".to_string())
             })
@@ -92,6 +100,7 @@ impl World {
             titles: titles.unwrap(),
             told,
             deaf,
+            is_stuck,
         }
     }
 
@@ -200,6 +209,41 @@ async fn node_hears_of_the_version_until_it_has_heard() {
     let note = json!({ "what": "override" });
     assert_eq!(world.ask("/titles/note", note).await, Ok(json!(true)));
     assert!(world.told().iter().all(|told| told["titles"] == false));
+}
+
+#[tokio::test]
+async fn a_first_message_node_missed_is_said_again() {
+    let world = World::new(false).await;
+    world.deaf.store(1, Ordering::SeqCst);
+    assert!(world.titles.tell().await.is_err());
+    assert!(world.told().is_empty());
+    world.titles.tell().await.unwrap();
+    assert_eq!(
+        world.told().len(),
+        1,
+        "nothing changed since, but Node knows nothing yet"
+    );
+    world.titles.tell().await.unwrap();
+    assert!(world.told().is_empty(), "heard: not said twice");
+}
+
+#[tokio::test]
+async fn what_was_being_told_stays_noted_when_its_caller_leaves() {
+    let world = World::new(false).await;
+    world.titles.tell().await.unwrap();
+    world.told();
+    world.titles.note(Input::TitlesCleared, true);
+    world.is_stuck.store(true, Ordering::SeqCst);
+    let left = tokio::time::timeout(Duration::from_millis(50), world.titles.tell()).await;
+    assert!(left.is_err());
+    world.is_stuck.store(false, Ordering::SeqCst);
+    world.told();
+    world.titles.tell().await.unwrap();
+    let told = world.told();
+    assert_eq!(
+        (&told[0]["titles"], &told[0]["progress"]),
+        (&json!(true), &json!(true))
+    );
 }
 
 #[tokio::test]
