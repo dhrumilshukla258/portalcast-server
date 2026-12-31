@@ -130,27 +130,28 @@ async function populateCache(cmd: string): Promise<void> {
       headers: { "User-Agent": "VLC/3.0.18" },
     });
 
-    const finalBaseUrl = subUrl.substring(0, subUrl.lastIndexOf("/") + 1);
-
     // One that is no playlist (yet) is asked for again, by a new link, when it is played.
     const mediaText: string = isPlaylist(mediaRes) ? mediaRes.data : "";
     const seqMatch = mediaText.match(sequenceRegex);
     const firstSeq = seqMatch ? parseInt(seqMatch[1], 10) : 0;
     let currentSeq = firstSeq;
 
+    // Whole addresses: they are beside the playlist that lists them, which may lie in a folder of its own.
+    // `baseUrl` stays the master's: the playlist's name is beside that.
+    const from = readFrom(mediaRes, subUrl);
     const segments = new Map<number, string>();
     mediaText.split("\n").forEach((line: string) => {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith("#")) return;
 
-      segments.set(currentSeq, trimmed);
+      segments.set(currentSeq, new URL(trimmed, from).href);
       currentSeq++;
     });
 
     logger.info(
       `Successfully cached ${segments.size} segments. Start Seq: ${seqMatch ? seqMatch[1] : 0}`,
     );
-    cache.set(cmd, { baseUrl: finalBaseUrl, segments, first: firstSeq, subpath, masterUrl });
+    cache.set(cmd, { baseUrl, segments, first: firstSeq, subpath, masterUrl });
   };
 
   const promise = initCache().finally(() => {
@@ -254,7 +255,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
         if (line.match(".m3u8")) return link(new URL(line.trim(), from).href, "playlist");
 
         const resourceId = `${cmd}<_>${currentSeq}`;
-        record.segments.set(currentSeq, line);
+        record.segments.set(currentSeq, new URL(line.trim(), from).href);
         currentSeq++;
 
         return generateSignedUrl(resourceId, userLabel, meta, ip);
@@ -294,7 +295,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
         }
 
         const resourceId = `${cmd}<_>${currentSeq}`;
-        record.segments.set(currentSeq, line);
+        record.segments.set(currentSeq, new URL(line.trim(), from).href);
         currentSeq++;
 
         return generateSignedUrl(resourceId, userLabel, meta, ip);

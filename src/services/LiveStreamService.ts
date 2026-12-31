@@ -101,7 +101,7 @@ function upstreamHeaders(headers: any): Record<string, string> {
 
 export class LiveStreamService {
   private cache: NodeCache;
-  private pendingCommands: Map<string, Promise<string | null>>;
+  private pendingCommands: Map<string, Promise<void>>;
   private sequenceRegex = /#EXT-X-MEDIA-SEQUENCE:(\d+)/;
 
   constructor() {
@@ -117,24 +117,18 @@ export class LiveStreamService {
     return `/player/${token}.ts`;
   }
 
-  private async populateCache(cmd: string): Promise<string> {
-    if (this.pendingCommands.has(cmd)) {
-      const result = await this.pendingCommands.get(cmd)!;
-      if (result === null) {
-        throw new Error("Stream Not Found");
-      }
-      return result;
+  /** Reads the channel once for everyone who asks while it is being read: they go on when the record is there. */
+  private populateCache(cmd: string): Promise<void> {
+    let reading = this.pendingCommands.get(cmd);
+    if (!reading) {
+      reading = this.readChannel(cmd).finally(() => this.pendingCommands.delete(cmd));
+      this.pendingCommands.set(cmd, reading);
     }
+    return reading;
+  }
 
-    const promise = serverManager
-      .getProvider()
-      .getChannelLink(cmd)
-      .then((res) => res.js.cmd);
-    this.pendingCommands.set(cmd, promise);
-
-    const masterUrl = await promise.finally(() => {
-      this.pendingCommands.delete(cmd);
-    });
+  private async readChannel(cmd: string): Promise<void> {
+    const masterUrl = (await serverManager.getProvider().getChannelLink(cmd)).js.cmd;
 
     if (!masterUrl) {
       throw new Error("Stream Not Found");
@@ -161,7 +155,6 @@ export class LiveStreamService {
     this.keepSegments(record, "", text, finalUrl);
 
     this.cache.set(cmd, record);
-    return "";
   }
 
   /**
@@ -304,6 +297,8 @@ export class LiveStreamService {
           const subUrl = new URL(newSubpath || subpath, record.baseUrl).href;
           res = await fetchPlaylist(subUrl, true);
           this.cache.set(cmd, record as CacheRecord);
+          // An error page is no playlist: its lines would be taken for segments.
+          if (res.status < 200 || res.status >= 300 || !res.data) return { error: `Upstream Error ${res.status}`, code: res.status };
         }
 
         const from = res.request?.res?.responseUrl || res.config?.url || subUrl;
