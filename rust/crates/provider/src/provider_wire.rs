@@ -17,7 +17,8 @@
 //! - A file is read as it comes (`Downloads`): a playlist or a guide can be hundreds of MB.
 //! - `Trouble` never holds an address, a command or a token: it may be logged.
 //!
-//! Unlike Node: a connection reset inside a body is not tried again (Node tells it from a closed one).
+//! Unlike Node: a connection reset inside a body is not tried again (Node tells it from a closed one). And
+//! packed JSON that stops in the middle is an answer cut short, not a text: read as one it holds no list.
 
 #![allow(dead_code)] // wired by the lead
 
@@ -544,9 +545,20 @@ async fn read(answer: Answer) -> Result<Reply, Broken> {
     let coding = coding_of(&answer.headers);
     // A list of 20 MB takes a while: not on a thread that serves requests.
     let data = tokio::task::spawn_blocking(move || {
-        let bytes = unpacked(answer.body, &coding, MAX_BODY)?;
-        crate::provider_json::read_body(bytes)
-            .map_err(|_| Broken::new("ERR_ODD_JSON", false, false))
+        let (bytes, is_ended) = unpacked(answer.body, &coding, MAX_BODY)?;
+        // A page or a refusal says what it says without its end; JSON, or nothing at all, does not.
+        let text = bytes.strip_prefix("\u{feff}".as_bytes());
+        let mut text = text.unwrap_or(&bytes).iter();
+        let first = text.find(|b| !b.is_ascii_whitespace());
+        let needs_its_end = matches!(first, None | Some(b'{' | b'['));
+        let data = crate::provider_json::read_body(bytes)
+            .map_err(|_| Broken::new("ERR_ODD_JSON", false, false))?;
+        // What is no JSON comes back as a text.
+        let is_cut = !is_ended && needs_its_end && data.starts_with('"');
+        if is_cut && (200..300).contains(&status) {
+            return Err(CUT);
+        }
+        Ok(data)
     })
     .await
     .unwrap_or(Err(CUT));
@@ -569,36 +581,50 @@ fn is_packed(coding: &str) -> bool {
     )
 }
 
-/// The body unpacked as axios does: by what it begins with, and what is there of one cut short.
-fn unpacked(bytes: Vec<u8>, coding: &str, most: usize) -> Result<Vec<u8>, Broken> {
+/// The body unpacked as axios does: by what it begins with, and what is there of one cut short. And whether
+/// its end was there: some servers never send it, though the text is whole.
+fn unpacked(bytes: Vec<u8>, coding: &str, most: usize) -> Result<(Vec<u8>, bool), Broken> {
     match coding {
         "br" => return Err(PACKED_AS_BR),
         "zstd" => return Err(Broken::new("ERR_CODING", false, false)),
         _ => {}
     }
     if !is_packed(coding) || bytes.is_empty() {
-        return Ok(bytes);
+        return Ok((bytes, true));
     }
     let packed = &bytes[..];
-    let reader: Box<dyn Read + '_> = if packed.starts_with(&[0x1f, 0x8b]) {
-        Box::new(flate2::read::MultiGzDecoder::new(packed))
-    } else if coding == "deflate" && packed[0] != 0x78 {
-        Box::new(flate2::read::DeflateDecoder::new(packed))
-    } else {
-        Box::new(flate2::read::ZlibDecoder::new(packed))
-    };
     let mut out = Vec::new();
     // One more than may be: what is longer is an error, not the beginning of it.
-    let read = reader.take(most as u64 + 1).read_to_end(&mut out);
+    let limit = most as u64 + 1;
+    let read = if packed.starts_with(&[0x1f, 0x8b]) {
+        gunzip(packed, limit, &mut out)
+    } else if coding == "deflate" && packed[0] != 0x78 {
+        let reader = flate2::read::DeflateDecoder::new(packed);
+        reader.take(limit).read_to_end(&mut out).map(drop)
+    } else {
+        let reader = flate2::read::ZlibDecoder::new(packed);
+        reader.take(limit).read_to_end(&mut out).map(drop)
+    };
     if out.len() > most {
         return Err(Broken::new("ERR_TOO_LARGE", false, false));
     }
     match read {
-        // What is there of one cut short counts, as in Node.
-        Err(error) if error.kind() != std::io::ErrorKind::UnexpectedEof => {
-            Err(Broken::new("Z_DATA_ERROR", false, false))
+        Ok(()) => Ok((out, true)),
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok((out, false)),
+        Err(_) => Err(Broken::new("Z_DATA_ERROR", false, false)),
+    }
+}
+
+/// One gzip after the other. As in Node a zero after one is the end, whatever follows: some servers fill up with them.
+fn gunzip(mut packed: &[u8], limit: u64, out: &mut Vec<u8>) -> std::io::Result<()> {
+    loop {
+        let left = limit.saturating_sub(out.len() as u64);
+        let mut one = flate2::bufread::GzDecoder::new(packed).take(left);
+        one.read_to_end(out)?;
+        packed = one.into_inner().into_inner();
+        if out.len() as u64 >= limit || matches!(packed.first(), None | Some(0)) {
+            return Ok(());
         }
-        _ => Ok(out),
     }
 }
 

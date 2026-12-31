@@ -160,6 +160,8 @@ async fn check(case: Value) {
         Err(broken) if name == "br" => assert_eq!(broken, PACKED_AS_BR.in_answer(200)),
         // Node says of this one that the provider was not reached; it was, and is not asked again either.
         Err(broken) if name == "cut in a packed body" => assert_eq!(broken, CUT.in_answer(200)),
+        // Node passes the piece on as a text.
+        Err(broken) if name == "gzip cut short inside" => assert_eq!(broken, CUT.in_answer(200)),
         Err(broken) => {
             assert_eq!(want["code"], broken.code, "{name}");
             assert_eq!(
@@ -189,9 +191,82 @@ fn what_is_too_long_is_no_answer() {
         std::io::Write::write_all(&mut pack, &vec![b'x'; length]).unwrap();
         pack.finish().unwrap()
     };
-    assert_eq!(unpacked(packed(1000), "gzip", 1000).unwrap().len(), 1000);
+    let (whole, is_ended) = unpacked(packed(1000), "gzip", 1000).unwrap();
+    assert_eq!((whole.len(), is_ended), (1000, true));
     let got = unpacked(packed(1001), "gzip", 1000);
     assert_eq!(got.unwrap_err().code, "ERR_TOO_LARGE");
+}
+
+/// What Node's zlib, asked as axios asks it, makes of gzip and zlib that are not quite right; but JSON that stops in
+/// the middle is an error here.
+#[tokio::test]
+async fn packed_json_cut_short_is_no_answer_and_sloppy_packing_is_one() {
+    const LIST: &str = r#"{"js":[{"id":"1"},{"id":"2"}]}"#;
+    let gzip = |text: &str| {
+        let mut pack = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut pack, text.as_bytes()).unwrap();
+        pack.finish().unwrap()
+    };
+    let zlib = |text: &str| {
+        let mut pack = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut pack, text.as_bytes()).unwrap();
+        pack.finish().unwrap()
+    };
+    let read_as = |status: u16, coding: &'static str, body: Vec<u8>| {
+        let mut headers = HeaderMap::new();
+        let coding = header::HeaderValue::from_static(coding);
+        headers.insert(header::CONTENT_ENCODING, coding);
+        read(Answer {
+            status,
+            headers,
+            body,
+        })
+    };
+    let (g, z) = (gzip(LIST), zlib(LIST));
+    let without = |packed: &[u8], n: usize| packed[..packed.len() - n].to_vec();
+    let and = |packed: &[u8], more: &[u8]| [packed, more].concat();
+    for (what, coding, body) in [
+        ("without its sums", "gzip", without(&g, 8)),
+        ("with half of them", "gzip", without(&g, 4)),
+        ("zeros after it", "gzip", and(&g, &[0; 10])),
+        ("a zero, then anything", "gzip", and(&g, b"\0rest")),
+        ("another begun", "gzip", and(&g, &[0x1f, 0x8b])),
+        ("zlib without its sum", "deflate", without(&z, 4)),
+        ("zlib, then anything", "deflate", and(&z, b"rest")),
+    ] {
+        let reply = read_as(200, coding, body).await;
+        let reply = reply.unwrap_or_else(|broken| panic!("{what}: {broken:?}"));
+        assert_eq!(&*reply.data, LIST, "{what}");
+    }
+    for (what, coding, body) in [
+        ("its last bytes", "gzip", without(&g, 12)),
+        ("the middle", "gzip", g[..g.len() / 2].to_vec()),
+        ("the head alone", "gzip", g[..10].to_vec()),
+        ("less than the head", "gzip", g[..5].to_vec()),
+        (
+            "a mark before it",
+            "gzip",
+            without(&gzip(&format!("\u{feff}{LIST}")), 12),
+        ),
+        ("the second of two", "gzip", and(&g, &g[..20])),
+        ("zlib", "deflate", without(&z, 8)),
+    ] {
+        let got = read_as(200, coding, body).await;
+        assert_eq!(got.err(), Some(CUT.in_answer(200)), "{what}");
+    }
+    let mut damaged = g.clone();
+    let sum = g.len() - 8;
+    damaged[sum] ^= 1;
+    for body in [damaged, and(&g, b"rest")] {
+        let got = read_as(200, "gzip", body).await;
+        assert_eq!(got.err().unwrap().code, "Z_DATA_ERROR");
+    }
+    // A refusal is one without its end too, and a status says enough.
+    let refusal = gzip("Authorization failed.");
+    let reply = read_as(200, "gzip", without(&refusal, 8)).await.ok();
+    assert_eq!(&*reply.unwrap().data, "\"Authorization failed.\"");
+    let reply = read_as(403, "gzip", without(&g, 12)).await.ok();
+    assert_eq!(reply.unwrap().status, 403);
 }
 
 /// With an outbound proxy or own certificates the provider would see another address from here.
