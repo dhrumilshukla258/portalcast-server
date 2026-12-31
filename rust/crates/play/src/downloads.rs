@@ -26,8 +26,8 @@
 //!
 //! Left to Node (Err): tokens not known here, a portal that is not asked from here, `{path}` tokens, a link that is
 //! no http address or holds an account, TLS or HTTP this cannot speak, and what a provider packs with a coding though
-//! it is asked not to. Without Node a packed playlist is unpacked here, and a packed file goes to the app as it came,
-//! with its coding named.
+//! it is asked not to. Without Node a playlist packed with gzip or deflate is unpacked here (one with another coding
+//! fails), and a file goes to the app as it came, with its coding named. That is for Xtream and M3U.
 
 use crate::api;
 use crate::body::{Body, BoxError};
@@ -68,8 +68,10 @@ const REDIRECTS: usize = 21;
 const NAME_MAX: usize = 150;
 /// Pieces a segment is ahead of the app by.
 const AHEAD: usize = 4;
-/// The most a packed segment may be, before and after: it is held whole.
+/// The most a segment packed with gzip or deflate may be, before and after: it is held whole, one at a time.
 const PACKED_SEGMENT: usize = 32 * 1024 * 1024;
+/// What is unpacked goes out in pieces of this size.
+const PIECE: usize = 64 * 1024;
 /// An app that takes nothing for this long has gone: the relays' limit for a provider that says nothing.
 const STALLED: std::time::Duration = VIDEO.silent;
 /// A file is kept for a day at most.
@@ -428,14 +430,24 @@ async fn pour(hops: Hops, list: Vec<String>, pipe: mpsc::Sender<Result<Bytes, Bo
                 read = stream_playlist::read(got, PACKED_SEGMENT) => read,
                 () = pipe.closed() => return,
             };
-            let piece: Result<Bytes, BoxError> = match read {
-                Read::Whole(bytes) => Ok(bytes.into()),
-                Read::Cut => Err("segment: cut short".into()),
-                Read::Large => Err("segment: packed, and too large".into()),
-                Read::Node(_) => Err("segment: packed in a way not known here".into()),
+            let bytes = match read {
+                Read::Whole(bytes) => Bytes::from(bytes),
+                Read::Cut | Read::Large | Read::Node(_) => {
+                    let why =
+                        "segment: packed, and cut short, too large or in a way not known here";
+                    let _ = pipe.send(Err(why.into())).await;
+                    return;
+                }
             };
-            let is_over = piece.is_err();
-            if pipe.send(piece).await.is_err() || is_over {
+            for from in (0..bytes.len()).step_by(PIECE) {
+                let piece = bytes.slice(from..bytes.len().min(from + PIECE));
+                if pipe.send(Ok(piece)).await.is_err() {
+                    return;
+                }
+            }
+            drop(bytes);
+            // Each piece holds the whole segment: the next one comes when the app has taken them all.
+            if pipe.reserve_many(AHEAD).await.is_err() {
                 return;
             }
             continue;
