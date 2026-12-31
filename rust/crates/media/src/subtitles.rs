@@ -10,7 +10,8 @@
 //!
 //! - **What is read is what a stream token names**, never an address or a path from the request.
 //! - **The provider is asked no more than Node asks it**: for a film's tracks once however many wait for
-//!   them, for its hash two pieces of 64 KB one after the other; both are kept for six hours.
+//!   them, for its hash two pieces of 64 KB one after the other; both are kept for six hours, also that there
+//!   is no hash. Not so for a file of the library, whose disk may only have been asleep.
 //! - **What goes to a site goes on when the app has left**, so that a download that was counted there is
 //!   stored; one that cannot be is kept in memory. The same work asked for by several at once is done once,
 //!   and what comes of it, also a failure, is for all of them.
@@ -812,8 +813,11 @@ impl Subtitles {
                     None => None,
                 },
             };
-            let size = hash.as_ref().map_or(0, String::len);
-            self.hashes.put(resource, hash.clone(), size);
+            // Also one marked missing (`file` is None then): it may be back.
+            if hash.is_some() || !resource.starts_with("local:") {
+                let size = hash.as_ref().map_or(0, String::len);
+                self.hashes.put(resource, hash.clone(), size);
+            }
             Ok(hash)
         };
         self.hashes_wanted.run(resource, work).await

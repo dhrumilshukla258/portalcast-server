@@ -10,7 +10,7 @@
 
 import { onDiscoverCacheClear } from "@/services/discoverCache";
 import { needsBrowserFallback } from "@/content/library/remux";
-import { JELLYFIN_ROOT, needsJellyfinTranscode, jellyfinIdsOf, jellyfinDirectLink, jellyfinTokenWorks } from "@/content/library/jellyfin";
+import { JELLYFIN_ROOT, needsJellyfinTranscode, jellyfinIdsOf, jellyfinAppUrl, jellyfinDirectLink, jellyfinTokenWorks } from "@/content/library/jellyfin";
 import { placeOf } from "@/content/library/place";
 import { User } from "@/models/User";
 import { decryptSecret } from "@/auth/crypto";
@@ -274,12 +274,12 @@ export async function localPlayLink(fileId: string, userLabel: string, title?: s
     // Signed in with Jellyfin: the app streams straight from Jellyfin with the viewer's own
     // Jellyfin login, and this server carries no video (owner 2026-10-29). Otherwise relayed.
     if (userId != null && setting<boolean>("jellyfinDirectStreams")) {
-      const ids = jellyfinIdsOf(file.relPath);
+      // A page opened over https cannot play from an http Jellyfin (the browser blocks it): no login is looked at then.
+      const blocked = client === "web" && pageIsHttps && jellyfinAppUrl()?.startsWith("http:");
+      const ids = blocked ? null : jellyfinIdsOf(file.relPath);
       const own = ids ? await viewerJellyfinToken(userId) : null;
       const direct = ids && own ? jellyfinDirectLink(ids.itemId, ids.sourceId, own, token, transcode) : null;
-      // A page opened over https cannot play from an http Jellyfin (the browser blocks it).
-      const blocked = client === "web" && pageIsHttps && direct?.startsWith("http:");
-      if (direct && !blocked) return direct;
+      if (direct) return direct;
     }
     return transcode ? `/api/local/jf/master.m3u8?t=${token}&m3u8=1` : `/api/local/stream?t=${token}`;
   }
