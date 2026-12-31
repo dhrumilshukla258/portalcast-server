@@ -2,8 +2,8 @@
 // configured host may have any address. Every other host (a redirect, a line in a playlist) may
 // be public, or on the home network (a tuner in a playlist, the streaming machine beside the
 // portal). With Admin's "Allow streams from the home network" off, the home network is only
-// allowed when the provider itself is on it. This machine and link-local addresses are always
-// refused, unless they are the provider's own address, and then too once its name had a public one.
+// allowed when the provider itself is on it. Link-local addresses are always refused, and so is this
+// machine, unless it is the provider's own address, and then too once its name had a public one.
 //
 // The check sits in the connection agents: the name is resolved once, checked, and the
 // connection goes to the addresses that were checked. Redirects pass through the same agents.
@@ -20,7 +20,7 @@ import { activeSlot } from "@/config/profileSlots";
 import { onSettingChange, setting } from "@/config/settings";
 import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
-import { isHomeAddress, isNotPublicAddress } from "@/infra/privateAddress";
+import { isHomeAddress, isLinkLocalAddress, isNotPublicAddress } from "@/infra/privateAddress";
 
 const KEEP_MS = 30_000;
 const KEEP_MAX = 500;
@@ -144,18 +144,24 @@ export function forgetPublicNames(config: { hostname?: unknown; m3uUrl?: unknown
 }
 
 /** Where a name leads that an admin typed (the provider, the guide): anywhere, but one that has a public address, or had one
- *  since the start (or since an admin saved it), not to this machine or a link-local address. Its name server is somebody else's. Home addresses stay: at
- *  home the same name may have both (rust/crates/net/src/upstream.rs `typed`). */
+ *  since the start (or since an admin saved it), not to this machine. Its name server is somebody else's. Home addresses stay: at
+ *  home the same name may have both. A link-local address is nobody's provider (rust/crates/net/src/upstream.rs `typed`). */
 function typedAddresses(name: string, found: dns.LookupAddress[]): dns.LookupAddress[] {
   if (found.some((a) => !isNotPublicAddress(a.address)) && !werePublic.has(name)) {
     if (werePublic.size >= PUBLIC_NAMES) werePublic.delete(werePublic.values().next().value as string);
     werePublic.add(name);
   }
-  if (!werePublic.has(name)) return found;
-  const allowed = found.filter(({ address }) => !isNotPublicAddress(address) || isHomeAddress(address));
+  const wasPublic = werePublic.has(name);
+  const allowed = found.filter(({ address }) =>
+    !isLinkLocalAddress(address) && (!wasPublic || !isNotPublicAddress(address) || isHomeAddress(address)));
   if (allowed.length === 0) throw new AddressRefusedError(name, false);
   return allowed;
 }
+
+/** Whether a provider with these addresses is on the home network, so that its playlists may name others there. One that has a
+ *  public IPv4 address as well is on the internet; a public IPv6 one many a machine at home has too. */
+const isAtHome = (own: dns.LookupAddress[]) =>
+  own.some((a) => isNotPublicAddress(a.address)) && !own.some((a) => net.isIPv4(a.address) && !isNotPublicAddress(a.address));
 
 /** The M3U profile's own guide link: typed by the admin, so its host and port are allowed. */
 function isGuideAddress(name: string, port: number | undefined): boolean {
@@ -181,7 +187,7 @@ export async function allowedAddresses(host: string, { port, hints }: { port?: n
   if (!found.some((a) => isNotPublicAddress(a.address))) return found;
   const provider = providerAddress();
   const own = provider ? await addressesOf(provider.hostname).then((all) => typedAddresses(hostKey(provider.hostname), all)).catch(() => []) : [];
-  const homeAllowed = setting<boolean>("homeNetworkStreams") || own.some((a) => isNotPublicAddress(a.address));
+  const homeAllowed = setting<boolean>("homeNetworkStreams") || isAtHome(own);
   const allowed = found.filter(({ address }) =>
     !isNotPublicAddress(address) || own.some((o) => o.address === address) || (homeAllowed && isHomeAddress(address)));
   if (allowed.length === 0) throw new AddressRefusedError(name, found.some((a) => isHomeAddress(a.address)));

@@ -26,7 +26,7 @@
 use crate::body::{self, Body, BoxError};
 use crate::env_file::is_alone;
 use crate::outbound_way::{By, Near, Proxy, Ways, near};
-use crate::private_address::{is_home, is_not_public};
+use crate::private_address::{is_home, is_link_local, is_not_public};
 use bytes::Bytes;
 use hyper::body::{Body as _, Frame, Incoming, SizeHint};
 use hyper::client::conn::http1::{Builder, SendRequest};
@@ -441,21 +441,22 @@ impl Resolver {
             None => None,
         };
         let own = own.as_deref().unwrap_or_default();
-        let home_allowed = home_network || own.iter().any(|a| is_not_public(*a));
+        let home_allowed = home_network || is_at_home(own);
         only(&found, |a| {
             !is_not_public(a) || own.contains(&a) || (home_allowed && is_home(a))
         })
     }
 
     /// Where a name leads that an admin typed (the provider, the guide): anywhere, but one that has a public address, or
-    /// had one since the start (or since an admin saved it), not to this machine or a link-local address. Its name server
-    /// is somebody else's. Home addresses stay: at home the same name may have both.
+    /// had one since the start (or since an admin saved it), not to this machine. Its name server is somebody else's. Home
+    /// addresses stay: at home the same name may have both. A link-local address is nobody's provider.
     fn typed(&self, host: &str, found: &Arc<[IpAddr]>) -> Found {
         let is_near = |a: IpAddr| is_not_public(a) && !is_home(a);
         let is_public = found.iter().any(|a| !is_not_public(*a));
         let was_public = self.public_names.note(&host_key(host), is_public);
-        if was_public && found.iter().any(|a| is_near(*a)) {
-            return only(found, |a| !is_near(a));
+        let is_refused = |a: IpAddr| is_link_local(a) || (was_public && is_near(a));
+        if found.iter().any(|a| is_refused(*a)) {
+            return only(found, |a| !is_refused(a));
         }
         Ok(found.clone())
     }
@@ -510,6 +511,12 @@ impl Resolver {
             }));
         }
     }
+}
+
+/// Whether a provider with these addresses is on the home network, so that its playlists may name others there. One that
+/// has a public IPv4 address as well is on the internet; a public IPv6 one many a machine at home has too.
+fn is_at_home(own: &[IpAddr]) -> bool {
+    own.iter().any(|a| is_not_public(*a)) && !own.iter().any(|a| a.is_ipv4() && !is_not_public(*a))
 }
 
 /// The addresses that pass, or a refusal.
@@ -1142,7 +1149,10 @@ fn in_turns(addresses: &[IpAddr]) -> Vec<IpAddr> {
 
 /// Tries every address, a new one each 250 ms or as soon as one fails; the first connection wins
 /// and the other tries end.
-async fn first_to_answer(addresses: &[IpAddr], port: u16) -> Result<(TcpStream, IpAddr), Failed> {
+pub async fn first_to_answer(
+    addresses: &[IpAddr],
+    port: u16,
+) -> Result<(TcpStream, IpAddr), Failed> {
     let mut left = in_turns(addresses).into_iter();
     let mut tries = JoinSet::new();
     let mut why = String::from("no address");
@@ -1377,6 +1387,93 @@ mod tests {
         .unwrap();
         let other = ask("two.example", "lan.example", &["192.168.1.6"], false).await;
         assert_eq!(other, Err(Failed::Refused { home: true }));
+    }
+
+    #[test]
+    fn a_provider_with_a_public_ipv4_address_is_not_at_home() {
+        for (own, is) in [
+            ("192.168.1.5", true),
+            ("127.0.0.1", true),
+            ("192.168.1.5 2606:4700::5", true),
+            ("93.184.216.34 10.0.0.2", false),
+            ("93.184.216.34", false),
+            ("2606:4700::5", false),
+            ("", false),
+        ] {
+            let list = own.split_whitespace().map(|a| a.parse().unwrap());
+            assert_eq!(is_at_home(&list.collect::<Vec<IpAddr>>()), is, "{own}");
+        }
+    }
+
+    /// From the first lookup on, whatever is known of the name. A provider at home stays reachable, also by a name, and so
+    /// does one on this machine.
+    #[tokio::test]
+    async fn a_link_local_address_is_nobodys_provider() {
+        let names: HashMap<String, Vec<IpAddr>> = [
+            ("meta.example", "169.254.169.254"),
+            ("mapped.example", "::ffff:169.254.169.254"),
+            ("nas.lan", "fe80::5 192.168.1.5"),
+            ("proxy.lan", "127.0.0.1"),
+            ("two.example", "93.184.216.34 10.0.0.2"),
+            ("tuner.lan", "192.168.1.6"),
+        ]
+        .into_iter()
+        .map(|(name, found)| {
+            let found = found.split_whitespace().map(|a| a.parse().unwrap());
+            (name.to_string(), found.collect())
+        })
+        .collect();
+        let resolver = Resolver::with(Arc::new(move |name| {
+            let found = names.get(name).cloned();
+            found.ok_or_else(|| std::io::Error::other("no such name"))
+        }));
+        let place = |host: &str| {
+            Some(Place {
+                host: host.into(),
+                port: 80,
+            })
+        };
+        let ask = async |facts: &Facts, host: &str| {
+            let url = Url::parse(&format!("http://{host}/")).unwrap();
+            let reach = Reach::Relay {
+                home_network: false,
+            };
+            let said = resolver.allowed(&url, reach, facts).await;
+            said.map(|list| list.iter().map(ToString::to_string).collect::<Vec<_>>())
+        };
+        for (host, want) in [
+            ("meta.example", None),
+            ("mapped.example", None),
+            ("169.254.169.254", None),
+            ("nas.lan", Some("192.168.1.5")),
+            ("192.168.1.5", Some("192.168.1.5")),
+            ("proxy.lan", Some("127.0.0.1")),
+            ("127.0.0.1", Some("127.0.0.1")),
+        ] {
+            let provider = Facts {
+                provider: place(host),
+                ..Facts::default()
+            };
+            let guide = Facts {
+                guide: place(host),
+                ..Facts::default()
+            };
+            for facts in [provider, guide] {
+                match (ask(&facts, host).await, want) {
+                    (Ok(got), Some(want)) => assert_eq!(got, [want], "{host}"),
+                    (got, _) => assert_eq!(got, Err(Failed::Refused { home: false }), "{host}"),
+                }
+            }
+        }
+        // Another host at home: with a provider there, not with one on the internet that names a home address too.
+        for (provider, is_allowed) in [("nas.lan", true), ("two.example", false)] {
+            let facts = Facts {
+                provider: place(provider),
+                ..Facts::default()
+            };
+            let got = ask(&facts, "tuner.lan").await;
+            assert_eq!(got.is_ok(), is_allowed, "{provider}");
+        }
     }
 
     /// What one part of the program saw counts for all, until an admin saves the address.

@@ -128,6 +128,33 @@ test("a provider's or guide's name that was public never leads to this machine",
   } finally { Date.now = now; initialConfig.xmltvUrl = ""; }
 });
 
+test("a link-local address is nobody's provider, from the first lookup on", async () => {
+  const names = stubNames({ "meta10.example": ["169.254.169.254"], "mapped10.example": ["::ffff:169.254.169.254"], "nas10.lan": ["fe80::5", "192.168.1.5"], "proxy10.lan": ["127.0.0.1"] });
+  try {
+    for (const host of ["meta10.example", "mapped10.example", "169.254.169.254"]) {
+      portal(host);
+      await refused(host);
+    }
+    for (const [host, address] of [["nas10.lan", "192.168.1.5"], ["proxy10.lan", "127.0.0.1"]]) {
+      portal(host);
+      assert.deepEqual(await addresses(host), [address]);
+    }
+  } finally { names.restore(); }
+});
+
+test("a provider with a public IPv4 address does not open the home network, whatever else its name says", async () => {
+  const names = stubNames({ "both11.example": ["93.184.216.34", "10.0.0.2"], "nas11.lan": ["192.168.1.5", "2606:4700::5"], "tuner11.lan": ["192.168.1.6"] });
+  try {
+    await homeOff(async () => {
+      portal("both11.example");
+      await refused("tuner11.lan");
+      assert.deepEqual(await addresses("both11.example"), ["93.184.216.34", "10.0.0.2"]);
+      portal("nas11.lan");
+      assert.deepEqual(await addresses("tuner11.lan"), ["192.168.1.6"]);
+    });
+  } finally { names.restore(); }
+});
+
 test("HTTPS goes through the same check, with the host's own name in the handshake", async () => {
   // A shared key instead of a certificate, so the test needs no files.
   const psk = randomBytes(16);
