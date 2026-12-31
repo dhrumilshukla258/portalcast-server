@@ -82,11 +82,13 @@ fn the_route_gate_decides_with_the_live_account() {
         .as_deref(),
         Some("unauthorized")
     );
-    // Node finds its route by the plain path: one written in codes meets the same gate.
+    // Node finds its route by the plain path: one written another way meets the same gate.
     for (method, path, who, decision) in [
         ("GET", "/%61pi/v2/movies", None, "unauthorized"),
         ("GET", "/%61%70%69/v2/movies?a=%61", None, "unauthorized"),
         ("POST", "/%61pi/v2/x", Some(2), "forbidden"),
+        ("GET", "//../api/v2/movies", None, "unauthorized"),
+        ("GET", "//x/%2e%2e/../api/v2/movies", None, "unauthorized"),
         ("GET", "/api/%70rofiles/x", Some(2), "forbidden"),
     ] {
         let signed_in = who.map(|id| bearer(id, "user")).unwrap_or_default();
