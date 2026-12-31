@@ -54,8 +54,15 @@ export function providerIsMissing(missing: boolean): void {
   online = !missing;
   since = Date.now();
   fails = 0;
+  // A probe of the provider before says nothing of this one.
+  lastProbe = 0;
   noteAway(missing ? since : null);
   if (!missing) void check();
+}
+
+/** A time still to come (the clock was set back since) is not recent. */
+function isRecent(now: number, at: number): boolean {
+  return now >= at && now - at < QUIET_PROBE_MS;
 }
 
 async function check(): Promise<void> {
@@ -74,13 +81,13 @@ async function check(): Promise<void> {
   const now = Date.now();
   const { lastAnswer, lastFailure } = portalContact();
   // Real traffic answered recently, with no failure since: online, no request needed.
-  if (online && lastAnswer > 0 && now - lastAnswer < QUIET_PROBE_MS && lastAnswer >= lastFailure) {
+  if (online && lastAnswer > 0 && isRecent(now, lastAnswer) && lastAnswer >= lastFailure) {
     lastCheck = lastAnswer;
     fails = 0;
     return;
   }
   // Probed recently and nothing has failed since: wait for the quiet period to pass.
-  if (online && now - lastProbe < QUIET_PROBE_MS && lastFailure <= lastProbe) return;
+  if (online && isRecent(now, lastProbe) && lastFailure <= lastProbe) return;
   lastProbe = now;
   lastCheck = now;
   let ok = false;

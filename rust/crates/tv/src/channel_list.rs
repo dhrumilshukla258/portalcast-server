@@ -30,6 +30,7 @@ use crate::catalog_page::{ImageCtx, json_str, proxied_image_url};
 use crate::channel_order::{nearest_key, sort_key};
 use crate::secret::Secret;
 use crate::stream_tokens::{ItemType, Kind, Meta, Resolve, StreamTokens, Token, network_of};
+use crate::time::is_within;
 use crate::upstream::{Facts, Place, host_key};
 use crate::web_app::{Encoding, compress};
 use bytes::Bytes;
@@ -252,7 +253,7 @@ impl Channels {
         viewers.turns.retain(|_, turn| Arc::strong_count(turn) > 1);
         viewers
             .new_sets
-            .retain(|_, (since, _)| now_ms.saturating_sub(*since) < HOUR_MS);
+            .retain(|_, (since, _)| is_within(now_ms, *since, HOUR_MS));
     }
 
     fn current(&self, ctx: &Ctx) -> Result<Arc<List>, Left> {
@@ -414,7 +415,7 @@ fn sent_bytes(links: &Links) -> usize {
 
 impl Links {
     fn is_fresh(&self, now_ms: u64) -> bool {
-        now_ms.saturating_sub(self.made_at) < KEEP_MS
+        is_within(now_ms, self.made_at, KEEP_MS)
     }
 }
 
@@ -425,7 +426,7 @@ impl Viewers {
             .new_sets
             .entry(label.to_string())
             .or_insert((now_ms, 0));
-        if now_ms.saturating_sub(*since) >= HOUR_MS {
+        if !is_within(now_ms, *since, HOUR_MS) {
             (*since, *made) = (now_ms, 0);
         }
         *made = made.saturating_add(1);
@@ -583,7 +584,7 @@ fn prints(conn: &Connection, profile: Option<i64>) -> rusqlite::Result<[Print; 4
 fn json(value: &Sql) -> Result<String, Left> {
     match value {
         Sql::Null => Ok("null".into()),
-        Sql::Integer(n) if n.abs() <= MAX_SAFE => Ok(n.to_string()),
+        Sql::Integer(n) if (-MAX_SAFE..=MAX_SAFE).contains(n) => Ok(n.to_string()),
         Sql::Text(text) => Ok(json_str(text)),
         _ => Err("odd_value"),
     }

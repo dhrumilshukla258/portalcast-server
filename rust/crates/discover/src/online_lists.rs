@@ -25,13 +25,14 @@
 //! not pass `NETFLIX_MAX` bytes (packed or not) or `NETFLIX_TOTAL` of time.
 
 use crate::home_facts::{Kind, NETFLIX_TTL_MS, Online, OnlineSlot, TMDB_TTL_MS, TRENDING_TTL_MS};
+use crate::time::is_within;
 use crate::tmdb_http::{self, Key, LIMITS, Odd, REDIRECTS, Tmdb};
 use crate::upstream::Upstream;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -118,8 +119,23 @@ fn charts_content(message: &Value) -> Value {
     json!({ "netflix": message["netflix"]["lists"], "countries": countries, "onAir": message["onAir"]["list"] })
 }
 
-/// One write of the kept file at a time.
-static KEEPING: Mutex<()> = Mutex::new(());
+/// Writes the kept file, unless a later message than this one (`nth` published) is in it already: the
+/// writes run beside each other and may come in any order. The lock lets one write at a time.
+fn write_kept(path: &Path, text: &str, nth: u64, written: &Mutex<u64>) {
+    let mut newest = locked(written);
+    if nth <= *newest {
+        return;
+    }
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, text).is_ok() {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => *newest = nth,
+            Err(_) => {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
+}
 
 fn kind_of(name: &str) -> Option<Kind> {
     match name {
@@ -364,6 +380,8 @@ struct State {
     asked: HashMap<String, u64>,
     /// The stamp last published, and what the Home version follows (homeCharts.ts chartsSent).
     sent: Option<String>,
+    /// How many messages were given to Home.
+    published: u64,
     sent_charts: Option<String>,
     sent_trending: Option<u64>,
     /// What those two stood for when they were last set: Home's version moves only when the lists
@@ -506,6 +524,8 @@ pub struct OnlineLists {
     config: Arc<dyn Fn() -> Config + Send + Sync>,
     clock: Clock,
     keep: Option<PathBuf>,
+    /// Which published message is in the kept file (`write_kept`).
+    written: Arc<Mutex<u64>>,
     /// How long `want` waits for trending; a field so a test can shorten it.
     wanted_wait: Duration,
     /// The most bytes of Netflix's file (packed or not); a field so a test can lower it.
@@ -539,6 +559,7 @@ impl OnlineLists {
             config: parts.config,
             clock: parts.clock,
             keep: parts.keep,
+            written: Arc::default(),
             wanted_wait: WANTED_WAIT,
             netflix_max: NETFLIX_MAX,
             state: Mutex::default(),
@@ -599,6 +620,8 @@ impl OnlineLists {
         let trending = state.trending_at().unwrap_or(0);
         self.slot.set(online);
         state.sent = Some(stamp);
+        state.published += 1;
+        let nth = state.published;
         let (trending_value, charts_value) = (
             message["trending"]["value"].clone(),
             charts_content(&message),
@@ -612,13 +635,13 @@ impl OnlineLists {
             state.sent_trending_value = Some(trending_value);
         }
         drop(state);
-        self.keep_message(&message);
+        self.keep_message(&message, nth);
         true
     }
 
     /// Writes the message Home was given beside the database, for the next start (a file then a
     /// rename, so a stop in the middle leaves the old one). Nothing is written for an empty one.
-    fn keep_message(&self, message: &Value) {
+    fn keep_message(&self, message: &Value, nth: u64) {
         let Some(path) = self.keep.clone() else {
             return;
         };
@@ -631,14 +654,8 @@ impl OnlineLists {
         if empty {
             return;
         }
-        let text = message.to_string();
-        let write = move || {
-            let _one = locked(&KEEPING);
-            let tmp = path.with_extension("tmp");
-            if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, &path).is_err() {
-                let _ = std::fs::remove_file(&tmp);
-            }
-        };
+        let (text, written) = (message.to_string(), self.written.clone());
+        let write = move || write_kept(&path, &text, nth, &written);
         match tokio::runtime::Handle::try_current() {
             Ok(handle) => {
                 handle.spawn_blocking(write);
@@ -797,7 +814,7 @@ impl OnlineLists {
                 return;
             }
             if let Some((at, _)) = &state.trending.shown
-                && now.saturating_sub(*at) < TRENDING_TTL_MS as u64
+                && is_within(now, *at, TRENDING_TTL_MS as u64)
             {
                 return;
             }
@@ -873,7 +890,7 @@ impl OnlineLists {
         let now = self.now();
         {
             let mut state = locked(&self.state);
-            let due = now.saturating_sub(state.netflix.at) >= NETFLIX_TTL_MS as u64;
+            let due = !is_within(now, state.netflix.at, NETFLIX_TTL_MS as u64);
             if !(forced || due) || state.netflix.loading.is_some() {
                 return;
             }
@@ -1005,7 +1022,7 @@ impl OnlineLists {
         {
             let mut state = locked(&self.state);
             let entry = state.country(country);
-            let due = now.saturating_sub(entry.at) >= TMDB_TTL_MS as u64;
+            let due = !is_within(now, entry.at, TMDB_TTL_MS as u64);
             if !(forced || due) || entry.loading.is_some() {
                 return;
             }
@@ -1143,7 +1160,7 @@ impl OnlineLists {
         let now = self.now();
         {
             let mut state = locked(&self.state);
-            let due = now.saturating_sub(state.on_air.at) >= TMDB_TTL_MS as u64;
+            let due = !is_within(now, state.on_air.at, TMDB_TTL_MS as u64);
             if !(forced || due) || state.on_air.loading.is_some() {
                 return;
             }
@@ -1209,7 +1226,7 @@ impl OnlineLists {
     async fn viewer_active(&self, now: u64) -> bool {
         {
             let state = locked(&self.state);
-            if now.saturating_sub(state.active.0) < ACTIVE_FOR_MS && state.active.0 > 0 {
+            if is_within(now, state.active.0, ACTIVE_FOR_MS) && state.active.0 > 0 {
                 return state.active.1;
             }
         }
@@ -1281,7 +1298,7 @@ impl OnlineLists {
                 let retry_at = state.failures.get(&id).map_or(0, |f| f.1);
                 if at == 0
                     || state.refreshing.contains(&id)
-                    || (now.saturating_sub(at) as f64) < ttl * REFRESH_AT
+                    || is_within(now, at, (ttl * REFRESH_AT) as u64)
                     || now < retry_at
                 {
                     continue;
@@ -1801,6 +1818,15 @@ mod fetch_tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_write_that_runs_late_does_not_put_the_older_lists_back() {
+        let dir = TempFolder::new("kept-order");
+        let (path, written) = (dir.0.join("online-lists.json"), Mutex::new(0));
+        write_kept(&path, "newer", 2, &written);
+        write_kept(&path, "older", 1, &written);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "newer");
     }
 
     #[tokio::test]

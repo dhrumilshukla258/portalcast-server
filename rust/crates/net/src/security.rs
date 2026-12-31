@@ -334,7 +334,12 @@ impl Security {
             &mut state.stream_buckets
         };
         match buckets.get_mut(&key) {
-            Some(b) if (now.saturating_sub(b.window_start) as f64) <= window => {
+            // A window that begins after `now` is over: the clock was set back.
+            Some(b)
+                if now
+                    .checked_sub(b.window_start)
+                    .is_some_and(|age| age as f64 <= window) =>
+            {
                 b.count += 1;
                 let count = b.count as f64;
                 if count > max {
