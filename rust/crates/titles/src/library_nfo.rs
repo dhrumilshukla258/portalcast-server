@@ -68,7 +68,10 @@ fn find(text: &str, word: &str, from: usize) -> Option<usize> {
     let first = *word.first()?;
     let mut at = from;
     loop {
-        at += text.get(at..)?.iter().position(|b| *b == first)?;
+        at += text
+            .get(at..)?
+            .iter()
+            .position(|b| b.eq_ignore_ascii_case(&first))?;
         let there = text.get(at..at + word.len())?;
         if there.eq_ignore_ascii_case(word) {
             return Some(at);
@@ -530,6 +533,14 @@ mod tests {
             assert_eq!(json, case[1].as_str().unwrap(), "{}", case[0]);
             assert_eq!(Nfo::from_json(&json), Some(nfo));
         }
+    }
+
+    #[test]
+    fn an_id_is_read_whatever_the_case_of_its_attribute() {
+        let nfo = parse_nfo("<movie><uniqueid TYPE=\"tmdb\">27205</uniqueid></movie>");
+        assert_eq!(nfo.tmdb_id, Some(27205));
+        let nfo = parse_nfo("<movie><uniqueid Type=\"imdb\">tt1375666</uniqueid></movie>");
+        assert_eq!(nfo.imdb_id.as_deref(), Some("tt1375666"));
     }
 
     #[test]
