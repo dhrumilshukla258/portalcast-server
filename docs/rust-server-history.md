@@ -1694,3 +1694,10 @@ the title is shown. Test: `an_answer_that_is_no_list_is_a_failed_one`. Not compi
 `half_a_surrogate_pair_is_looked_past`, `a_name_cut_inside_a_character_stays_in_the_guide`. Not compiled or run when this was written.
 2026-12-31: front.rs had grown over 5,000 lines; the answers to viewers (streams, files, pictures, Sports, titles, links, channels, guide) moved to front/answers.rs, unchanged.
 2026-12-31, without Node: a damaged row in `content_meta`, the tags or the categories costs only that row in Discover's index, Home's facts, the charts by name and the vote charts (logged as `odd_rows_left_out`), not all of Discover. With Node it is still left to Node. The row reading both files had is shared in stored_rows.rs. Test: `without_node_only_the_odd_row_is_left_out`.
+2026-12-31, streams, third review (live segments, library segments, subtitles, Jellyfin links). Live, portals: before a segment that failed is asked for again, what is read ahead beside it ends and its connection
+closes, so that the second request also works for an account with one connection; the read-ahead itself and the second request stay as they were. Live, Xtream and M3U: a segment the provider answers with 429 is
+not asked for again at once, and everybody who waited for it gets the 429 (`Segments::ask`); Node asks a second time for each, which the replay takes away. My Library: a segment, and a styled subtitle, waits 20 s
+for all its places together, not for each. That a library file has no hash is not kept for six hours: its disk may have been asleep; for a provider's film it still is, so that it is not asked more often. An https page
+gets the relayed link at once where Jellyfin's address is http, without a look at the viewer's Jellyfin login, in Node too (`catalog.ts`); in `local-files.json` that request was taken out by hand from "the web by https", the
+generator was not run. Tests: `a_failed_segment_is_asked_for_again_alone`, `a_segment_answered_429_is_asked_for_once`, `a_segment_waits_once_for_all_its_places`,
+`a_file_that_was_away_has_its_hash_when_it_is_back`. Not compiled or run when this was written.
