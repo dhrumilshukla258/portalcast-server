@@ -143,11 +143,14 @@ test("a link-local address is nobody's provider, from the first lookup on", asyn
 });
 
 test("a provider with a public IPv4 address does not open the home network, whatever else its name says", async () => {
-  const names = stubNames({ "both11.example": ["93.184.216.34", "10.0.0.2"], "nas11.lan": ["192.168.1.5", "2606:4700::5"], "tuner11.lan": ["192.168.1.6"] });
+  const names = stubNames({ "both11.example": ["93.184.216.34", "10.0.0.2"], "mapped11.example": ["::ffff:93.184.216.34", "10.0.0.2"], "nas11.lan": ["192.168.1.5", "2606:4700::5"], "tuner11.lan": ["192.168.1.6"] });
   try {
     await homeOff(async () => {
-      portal("both11.example");
-      await refused("tuner11.lan");
+      for (const host of ["mapped11.example", "both11.example"]) {
+        portal(host);
+        await refused("tuner11.lan");
+        await refused("10.0.0.2");
+      }
       assert.deepEqual(await addresses("both11.example"), ["93.184.216.34", "10.0.0.2"]);
       portal("nas11.lan");
       assert.deepEqual(await addresses("tuner11.lan"), ["192.168.1.6"]);

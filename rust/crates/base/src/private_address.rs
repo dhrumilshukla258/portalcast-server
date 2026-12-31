@@ -88,6 +88,15 @@ pub fn is_home(address: IpAddr) -> bool {
     }
 }
 
+/// True for a public IPv4 address, also one written inside an IPv6 one.
+pub fn is_public_v4(address: IpAddr) -> bool {
+    let four = match address {
+        IpAddr::V4(four) => Some(four),
+        IpAddr::V6(six) => carried(six),
+    };
+    four.is_some_and(|four| !within(&BLOCKED, four))
+}
+
 /// True for a link-local address: no server has one, but a cloud's own machine data does (169.254.169.254).
 pub fn is_link_local(address: IpAddr) -> bool {
     match address {

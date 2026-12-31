@@ -71,6 +71,14 @@ export function isHomeAddress(address: string): boolean {
   return within(home, address, false);
 }
 
+/** True for a public IPv4 address, also one written inside an IPv6 one. */
+export function isPublicV4(address: string): boolean {
+  if (net.isIPv4(address)) return !blocked.check(address, "ipv4");
+  const g = net.isIPv6(address) ? groups(address) : null;
+  const v4 = g && embeddedV4(g);
+  return v4 !== null && !blocked.check(v4, "ipv4");
+}
+
 /** True for a link-local address: no server has one, but a cloud's own machine data does (169.254.169.254). */
 export function isLinkLocalAddress(address: string): boolean {
   return within(linkLocal, address, false);

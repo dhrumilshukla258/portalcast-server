@@ -20,7 +20,7 @@ import { activeSlot } from "@/config/profileSlots";
 import { onSettingChange, setting } from "@/config/settings";
 import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
-import { isHomeAddress, isLinkLocalAddress, isNotPublicAddress } from "@/infra/privateAddress";
+import { isHomeAddress, isLinkLocalAddress, isNotPublicAddress, isPublicV4 } from "@/infra/privateAddress";
 
 const KEEP_MS = 30_000;
 const KEEP_MAX = 500;
@@ -158,10 +158,10 @@ function typedAddresses(name: string, found: dns.LookupAddress[]): dns.LookupAdd
   return allowed;
 }
 
-/** Whether a provider with these addresses is on the home network, so that its playlists may name others there. One that has a
+/** Whether a provider with these addresses is at home or on this machine, so that its playlists may lead there under other names. One that has a
  *  public IPv4 address as well is on the internet; a public IPv6 one many a machine at home has too. */
 const isAtHome = (own: dns.LookupAddress[]) =>
-  own.some((a) => isNotPublicAddress(a.address)) && !own.some((a) => net.isIPv4(a.address) && !isNotPublicAddress(a.address));
+  own.some((a) => isNotPublicAddress(a.address)) && !own.some((a) => isPublicV4(a.address));
 
 /** The M3U profile's own guide link: typed by the admin, so its host and port are allowed. */
 function isGuideAddress(name: string, port: number | undefined): boolean {
@@ -187,9 +187,10 @@ export async function allowedAddresses(host: string, { port, hints }: { port?: n
   if (!found.some((a) => isNotPublicAddress(a.address))) return found;
   const provider = providerAddress();
   const own = provider ? await addressesOf(provider.hostname).then((all) => typedAddresses(hostKey(provider.hostname), all)).catch(() => []) : [];
-  const homeAllowed = setting<boolean>("homeNetworkStreams") || isAtHome(own);
+  const atHome = isAtHome(own);
+  const homeAllowed = setting<boolean>("homeNetworkStreams") || atHome;
   const allowed = found.filter(({ address }) =>
-    !isNotPublicAddress(address) || own.some((o) => o.address === address) || (homeAllowed && isHomeAddress(address)));
+    !isNotPublicAddress(address) || (atHome && own.some((o) => o.address === address)) || (homeAllowed && isHomeAddress(address)));
   if (allowed.length === 0) throw new AddressRefusedError(name, found.some((a) => isHomeAddress(a.address)));
   return allowed;
 }

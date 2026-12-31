@@ -26,7 +26,7 @@
 use crate::body::{self, Body, BoxError};
 use crate::env_file::is_alone;
 use crate::outbound_way::{By, Near, Proxy, Ways, near};
-use crate::private_address::{is_home, is_link_local, is_not_public};
+use crate::private_address::{is_home, is_link_local, is_not_public, is_public_v4};
 use bytes::Bytes;
 use hyper::body::{Body as _, Frame, Incoming, SizeHint};
 use hyper::client::conn::http1::{Builder, SendRequest};
@@ -441,9 +441,10 @@ impl Resolver {
             None => None,
         };
         let own = own.as_deref().unwrap_or_default();
-        let home_allowed = home_network || is_at_home(own);
+        let at_home = is_at_home(own);
+        let home_allowed = home_network || at_home;
         only(&found, |a| {
-            !is_not_public(a) || own.contains(&a) || (home_allowed && is_home(a))
+            !is_not_public(a) || (at_home && own.contains(&a)) || (home_allowed && is_home(a))
         })
     }
 
@@ -513,10 +514,10 @@ impl Resolver {
     }
 }
 
-/// Whether a provider with these addresses is on the home network, so that its playlists may name others there. One that
-/// has a public IPv4 address as well is on the internet; a public IPv6 one many a machine at home has too.
+/// Whether a provider with these addresses is at home or on this machine, so that its playlists may lead there under other
+/// names. One that has a public IPv4 address as well is on the internet; a public IPv6 one many a machine at home has too.
 fn is_at_home(own: &[IpAddr]) -> bool {
-    own.iter().any(|a| is_not_public(*a)) && !own.iter().any(|a| a.is_ipv4() && !is_not_public(*a))
+    own.iter().any(|a| is_not_public(*a)) && !own.iter().any(|a| is_public_v4(*a))
 }
 
 /// The addresses that pass, or a refusal.
@@ -1396,6 +1397,10 @@ mod tests {
             ("127.0.0.1", true),
             ("192.168.1.5 2606:4700::5", true),
             ("93.184.216.34 10.0.0.2", false),
+            ("::ffff:93.184.216.34 10.0.0.2", false),
+            ("64:ff9b::5db8:d822 10.0.0.2", false),
+            ("2002:5db8:d822::1 10.0.0.2", false),
+            ("::ffff:192.168.1.5", true),
             ("93.184.216.34", false),
             ("2606:4700::5", false),
             ("", false),
@@ -1466,13 +1471,19 @@ mod tests {
             }
         }
         // Another host at home: with a provider there, not with one on the internet that names a home address too.
-        for (provider, is_allowed) in [("nas.lan", true), ("two.example", false)] {
+        for (provider, host, is_allowed) in [
+            ("nas.lan", "tuner.lan", true),
+            ("nas.lan", "192.168.1.5", true),
+            ("proxy.lan", "127.0.0.1", true),
+            ("two.example", "tuner.lan", false),
+            ("two.example", "10.0.0.2", false),
+        ] {
             let facts = Facts {
                 provider: place(provider),
                 ..Facts::default()
             };
-            let got = ask(&facts, "tuner.lan").await;
-            assert_eq!(got.is_ok(), is_allowed, "{provider}");
+            let got = ask(&facts, host).await;
+            assert_eq!(got.is_ok(), is_allowed, "{provider}, {host}");
         }
     }
 
