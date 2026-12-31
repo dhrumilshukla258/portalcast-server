@@ -61,6 +61,9 @@ const REDIRECTS: usize = 21;
 /// How long a host is left to Node for one kind of file, and how many are remembered.
 const ODD_FOR: Duration = Duration::from_secs(600);
 const ODD_MAX: usize = 256;
+/// How long, and how many of, the films that only their size told are remembered.
+const FILM_FOR: Duration = Duration::from_secs(600);
+const FILMS_MAX: usize = 200;
 
 pub const PLAYER: &str = "VLC/3.0.16 LibVLC/3.0.16";
 /// What axios offers (for playlists; bytes are asked for as they are).
@@ -154,6 +157,8 @@ pub struct Relays {
     /// Playlists are rewritten here too (else only bytes are relayed).
     playlists: bool,
     odd: Mutex<HashMap<String, Odd>>,
+    /// Addresses that are films though nothing but their size says so, and since when that is known.
+    films: Mutex<HashMap<String, Instant>>,
     asked: Mutex<Outbound>,
     /// The first wait before a retry.
     pub pace: Duration,
@@ -357,6 +362,7 @@ impl Relays {
             direct,
             playlists,
             odd: Mutex::default(),
+            films: Mutex::default(),
             asked: Mutex::default(),
             pace: Duration::from_secs(1),
         }
@@ -739,6 +745,25 @@ impl Relays {
                 odd.remove(&kind);
             }
         }
+    }
+
+    /// Remembers for a while that this address is a film: who seeks in it asks for its bytes at once.
+    pub fn keep_film(&self, url: &Url) {
+        let mut films = self.films.lock().unwrap_or_else(PoisonError::into_inner);
+        if films.len() >= FILMS_MAX {
+            films.retain(|_, since| since.elapsed() < FILM_FOR);
+        }
+        if films.len() < FILMS_MAX {
+            films.insert(url.to_string(), Instant::now());
+        }
+    }
+
+    pub fn is_film(&self, url: &Url) -> bool {
+        let films = self.films.lock().unwrap_or_else(PoisonError::into_inner);
+        !films.is_empty()
+            && films
+                .get(url.as_str())
+                .is_some_and(|since| since.elapsed() < FILM_FOR)
     }
 
     fn is_odd(&self, url: &Url, used_as: Use) -> bool {
@@ -1232,35 +1257,103 @@ mod tests {
         }
     }
 
-    /// A film whose name does not say so, from a server that takes no HEAD.
+    /// Films whose names do not say so, from a server that takes no HEAD: opened, and then sought in.
     #[tokio::test]
     async fn a_film_plays_where_head_is_refused() {
         const FILM: u64 = 9 * 1024 * 1024;
         let (setup, tokens, _) = big_film(FILM).await;
-        *setup.provider.pages.lock().unwrap() = serde_json::json!({
-            "cdn.invalid/play/7": {
-                "headers": [["Content-Type", "video/mp4"]], "n": FILM,
-                "head": { "status": 405, "headers": [["Content-Type", "text/html"]] },
-            },
+        let part = |from: u64| {
+            serde_json::json!({ "status": 206, "n": 100, "headers": [
+                ["Content-Type", "video/mp4"], ["Content-Range", format!("bytes {from}-{}/{FILM}", from + 99)],
+            ] })
+        };
+        let refused =
+            serde_json::json!({ "status": 405, "headers": [["Content-Type", "text/html"]] });
+        let film = serde_json::json!({
+            "headers": [["Content-Type", "video/mp4"]], "n": FILM, "head": refused,
+            "when": { "bytes=1000-1099": part(1000), "bytes=2000-2099": part(2000) },
         });
-        let (meta, own) = (Arc::new(Meta::default()), Own::default());
-        let film = "http://cdn.invalid/play/7";
-        let token = tokens.mint(film, "v", None, &meta, own, now_ms());
-        for (range, from, size, gets) in [
-            ("", 0, FILM, 1),
-            ("bytes=0-", 0, FILM, 1),
-            ("bytes=0-99", 0, 100, 1),
-            ("bytes=1000-1099", 1000, 100, 2),
-        ] {
+        let (mut whole, mut open) = (film.clone(), film.clone());
+        whole["when"] = Value::Null;
+        open["frame"] = "chunked".into();
+        for (at, (page, range, size, starts)) in [
+            (&film, "", FILM, 0),
+            (&film, "bytes=0-99", 100, 0),
+            (&film, "bytes=1000-1099", 100, 0),
+            // A server that knows no ranges.
+            (&whole, "bytes=1000-1099", 100, 247),
+            // No length: known by its first bytes.
+            (&open, "", FILM, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let address = format!("cdn.invalid/play/{at}");
+            *setup.provider.pages.lock().unwrap() = serde_json::json!({ address.clone(): page });
+            let (meta, own) = (Arc::new(Meta::default()), Own::default());
+            let film = format!("http://{address}");
+            let token = tokens.mint(&film, "v", None, &meta, own, now_ms());
             let body = play_by("/api/proxy", &setup, &tokens, &token, range).await;
             let got = body.collect().await.unwrap().to_bytes();
-            assert_eq!(got.len() as u64, size, "{range}");
-            assert_eq!(u64::from(got[0]), from % 251, "{range}");
-            let asked = std::mem::take(&mut *setup.provider.asked.lock().unwrap());
-            let asked: Vec<String> = asked.into_iter().map(|(asked, _)| asked).collect();
-            assert_eq!(asked[0], "HEAD cdn.invalid/play/7", "{range}");
-            assert_eq!(asked.len(), 1 + gets, "{range}: {asked:?}");
+            assert_eq!(got.len() as u64, size, "{at}");
+            assert_eq!(got[0], starts, "{at}");
+            let opened = [format!("HEAD {address}"), format!("GET {address}")];
+            assert_eq!(asked_of(&setup), opened, "{at}");
+            let seek = "bytes=2000-2099";
+            let body = play_by("/api/proxy", &setup, &tokens, &token, seek).await;
+            assert!(body.collect().await.is_ok(), "{at}");
+            assert_eq!(asked_of(&setup), opened[1..], "{at}: a seek");
         }
+    }
+
+    /// What is large or a part, and yet no film.
+    #[tokio::test]
+    async fn a_playlist_is_never_relayed_as_a_film() {
+        const LARGE: u64 = 9 * 1024 * 1024;
+        let (setup, tokens, _) = big_film(LARGE).await;
+        let refused = serde_json::json!({ "status": 405 });
+        let kinds = [
+            "application/vnd.apple.mpegurl",
+            "Audio/X-MpegURL",
+            "text/plain",
+        ];
+        for (at, kind) in kinds.into_iter().enumerate() {
+            for frame in ["length", "chunked"] {
+                let address = format!("cdn.invalid/list/{at}/{frame}");
+                *setup.provider.pages.lock().unwrap() = serde_json::json!({ address.clone(): {
+                    "headers": [["Content-Type", kind]], "n": LARGE, "head": refused, "frame": frame,
+                } });
+                let (meta, own) = (Arc::new(Meta::default()), Own::default());
+                let list = format!("http://{address}");
+                let token = tokens.mint(&list, "v", None, &meta, own, now_ms());
+                let body = play_by("/api/proxy", &setup, &tokens, &token, "").await;
+                let got = body.collect().await.unwrap().to_bytes();
+                assert_eq!(
+                    &got[..],
+                    br#"{"error":"Failed to proxy playlist"}"#,
+                    "{kind}"
+                );
+            }
+        }
+        // A part of a small one is cut out of the whole, whose addresses are links here.
+        *setup.provider.pages.lock().unwrap() = serde_json::json!({ "cdn.invalid/list": {
+            "headers": [["Content-Type", "video/mp4"]], "text": "#EXTM3U\nhttp://cdn.invalid/secret.ts\n",
+            "head": refused,
+            "when": { "bytes=8-30": { "status": 206, "text": "http://cdn.invalid/secr",
+                "headers": [["Content-Type", "video/mp4"], ["Content-Range", "bytes 8-30/37"]] } },
+        } });
+        let _ = asked_of(&setup);
+        let (meta, own) = (Arc::new(Meta::default()), Own::default());
+        let token = tokens.mint("http://cdn.invalid/list", "v", None, &meta, own, now_ms());
+        let body = play_by("/api/proxy", &setup, &tokens, &token, "bytes=8-30").await;
+        let got = body.collect().await.unwrap().to_bytes();
+        assert!(got.starts_with(b"/api/proxy/stream?t="), "{got:?}");
+        assert_eq!(asked_of(&setup).len(), 3);
+    }
+
+    fn asked_of(setup: &Setup) -> Vec<String> {
+        let asked = std::mem::take(&mut *setup.provider.asked.lock().unwrap());
+        asked.into_iter().map(|(asked, _)| asked).collect()
     }
 
     async fn all_closed(provider: &Provider) {
