@@ -49,7 +49,7 @@ use crate::js_json::{JsObject, falsy};
 use crate::list_source::{ListSource, NO_SLOT, Pace, Reply};
 use crate::list_store;
 use crate::provider_ids::portal_id;
-use crate::time::{parse_sequelize_date, sequelize_date};
+use crate::time::{is_within, parse_sequelize_date, sequelize_date};
 use flate2::Compression;
 use flate2::read::{DeflateDecoder, MultiGzDecoder};
 use flate2::write::{DeflateEncoder, GzEncoder};
@@ -186,9 +186,10 @@ impl Waits {
 
 /// `checkAndUpdateEpg`: a refresh nobody asked for starts when there is no stamp or it is over 6 hours
 /// old, the wait is over, and the provider is idle. `stored_at`: the stored guide's time, none when
-/// there is no guide or it is older than `STALE_MS` (epgServe.ts epgGuideStamp).
+/// there is no guide or it is older than `STALE_MS` (epgServe.ts epgGuideStamp). A guide from a time
+/// still to come (the clock was set back) is old too.
 pub fn is_due(stored_at: Option<u64>, now: u64, waits_over: bool, idle: bool) -> bool {
-    let old = stored_at.is_none_or(|at| now > at && now - at > UPDATE_INTERVAL_MS);
+    let old = stored_at.is_none_or(|at| !is_within(now, at, UPDATE_INTERVAL_MS + 1));
     old && waits_over && idle
 }
 
@@ -2047,6 +2048,14 @@ mod tests {
             assert_eq!(got, case["started"] == true, "{case}");
         }
         assert_eq!(due.len(), 40);
+    }
+
+    #[test]
+    fn a_guide_stored_by_a_clock_that_was_ahead_is_due() {
+        let now = 1_800_000_000_000u64;
+        assert!(is_due(Some(now + 11 * 3_600_000), now, true, true));
+        // A request's own clock may be a moment behind.
+        assert!(!is_due(Some(now + 30_000), now, true, true));
     }
 
     #[test]

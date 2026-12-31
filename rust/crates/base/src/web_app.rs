@@ -331,6 +331,18 @@ fn split_comma(s: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// The systems whose disks take `a.js` and `A.js` for one file.
+const FOLDS_CASE: bool = cfg!(any(windows, target_os = "macos"));
+
+/// What a file is held under. Where the disk folds case every spelling is one entry: else each one a caller
+/// makes up would keep a copy of its own.
+fn cache_key(path: &Path, folds_case: bool) -> PathBuf {
+    match path.to_str() {
+        Some(text) if folds_case => PathBuf::from(text.to_ascii_lowercase()),
+        _ => path.to_path_buf(),
+    }
+}
+
 impl WebApp {
     /// The web app in `PORTALCAST_PUBLIC`, else `public/` in the working folder, as Node.
     #[expect(clippy::new_without_default, reason = "it reads the environment")]
@@ -350,18 +362,19 @@ impl WebApp {
 
     /// The file's current version: read again when its size or time changed (a new build).
     fn entry(&self, path: &Path) -> Option<Arc<Entry>> {
+        let key = cache_key(path, FOLDS_CASE);
         let Some(meta) = std::fs::metadata(path).ok().filter(|m| m.is_file()) else {
             // Gone (a new build): forget the old version.
             self.files
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .remove(path);
+                .remove(&key);
             return None;
         };
         let modified = meta.modified().ok()?;
         {
             let files = self.files.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(entry) = files.get(path)
+            if let Some(entry) = files.get(&key)
                 && entry.len == meta.len()
                 && entry.modified == modified
             {
@@ -387,7 +400,7 @@ impl WebApp {
             deflate: OnceLock::new(),
         });
         let mut files = self.files.lock().unwrap_or_else(|e| e.into_inner());
-        files.insert(path.to_path_buf(), entry.clone());
+        files.insert(key, entry.clone());
         Some(entry)
     }
 
@@ -516,6 +529,16 @@ impl WebApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_disk_that_folds_case_holds_a_file_once() {
+        let (a, b) = (
+            Path::new("public/assets/App.js"),
+            Path::new("public/ASSETS/app.JS"),
+        );
+        assert_eq!(cache_key(a, true), cache_key(b, true));
+        assert_ne!(cache_key(a, false), cache_key(b, false));
+    }
 
     #[test]
     fn encodings_are_picked_as_hapi_picks_them() {

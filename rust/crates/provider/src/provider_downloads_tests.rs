@@ -308,6 +308,9 @@ fn addresses_are_read_as_node_reads_them() {
         ("http://f.invalid/a", "mp4"),
         ("http://f.invalid/a.b/c", "mp4"),
         ("http://f.invalid/a.long1", "mp4"),
+        ("http://f.invalid/a.MKV", "MKV"),
+        ("http://f.invalid/a.exe", "mp4"),
+        ("http://f.invalid/a.html", "mp4"),
     ] {
         assert_eq!(ending_of(url), want, "{url}");
     }

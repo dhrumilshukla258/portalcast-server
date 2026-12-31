@@ -97,6 +97,8 @@ fn the_names_node_made_are_made_the_same() {
         let id = payload["id"].as_str();
         let ours = disposition(title, is_series, id, &ending);
         let plain = ours.split("; filename*=").next().unwrap();
+        // A recording made since Node writes both names has the second too.
+        let said = said.split("; filename*=").next().unwrap();
         assert_eq!(plain, said.replace('%', "_"), "{}", case["name"]);
         seen += 1;
     }
@@ -336,6 +338,10 @@ async fn downloads_are_answered_as_node_answers_them() {
         wanted.retain(|name, _| !NOT_KEPT.contains(&&**name));
         wanted.remove("access-control-allow-credentials");
         headers.remove("access-control-allow-credentials");
+        if let Some(said) = wanted.get_mut("content-disposition") {
+            let plain = said.split("; filename*=").next().unwrap().to_string();
+            *said = plain;
+        }
         if !differs {
             assert_eq!(headers, wanted, "{name}");
         }

@@ -504,7 +504,8 @@ async function guideGamesAll(): Promise<GuideGame[]> {
     const result = (async () => {
       const nowSec = Math.floor(Date.now() / 1000);
       const programmes: GuideProgramme[] = [];
-      const pre = new RegExp(GUIDE_SPORTS.map((r) => r.words.source).join("|"));
+      // Team names too: a game may be told by them alone.
+      const pre = new RegExp(GUIDE_SPORTS.flatMap((r) => (r.teams ? [r.words.source, r.teams.source] : [r.words.source])).join("|"));
       const replays = await replayChannels();
       await forEachProgramme(snap, nowSec - 4 * 3600, guideEnd(snap) + 1, (channelId, name, start, stop) => {
         // Only names of a wanted sport are kept (a few hundred of ~180k); never a channel of

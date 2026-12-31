@@ -12,6 +12,8 @@ Rust answers the subtitle routes (`rust/crates/media/src/subtitles.rs`, `media_p
 
 ## 1. Embedded-subtitle extraction (`src/routes/streaming/subtitles.ts`)
 
+ffmpeg and ffprobe go by a file's first bytes, so every call names the protocols and formats it may open: a playlist named like a film or a picture is not opened (`src/infra/ffmpeg.ts`, the same lists as Rust's).
+
 For **progressive** (non-`.m3u8`) video files only, and for My Library / Jellyfin files. The web player probes the file with `ffprobe` for subtitle tracks muxed into the container, then extracts a chosen track as WebVTT with `ffmpeg`.
 
 | Endpoint | Description |

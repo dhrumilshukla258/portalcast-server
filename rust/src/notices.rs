@@ -491,8 +491,12 @@ impl NoticesHere {
             full.push(("the data folder", space));
         }
         // One disk is one matter.
-        let is_other = space.map(|space| space.total) != of_data.map(|space| space.total);
-        if let (true, true, Some(space)) = (is_other, disk::PICTURES.is_low(), space) {
+        let is_other = disk::PICTURES.is_low()
+            && is_other_disk(
+                (space, || device_of(&pictures)),
+                (of_data, || device_of(data)),
+            );
+        if let (true, Some(space)) = (is_other, space) {
             full.push(("the pictures", space));
         }
         (full, self.state().is_useless)
@@ -540,6 +544,25 @@ fn refused_keys(settings: &Settings, told: &[(String, String)]) -> Vec<&'static 
     sites.map(|(site, _)| site).collect()
 }
 
+/// The device a folder is on; None: not there, not known, or a share that does not answer.
+fn device_of(folder: &Path) -> Option<u64> {
+    let path = folder.to_path_buf();
+    let what = format!("dev {}", folder.display());
+    within(&what, Duration::from_secs(5), move || disk::device(&path)).flatten()
+}
+
+/// Whether the pictures are on another disk than the data: the sizes differ, or, as two disks may be of
+/// one size, the devices do.
+fn is_other_disk(
+    (pictures, device_of_pictures): (Option<Space>, impl FnOnce() -> Option<u64>),
+    (data, device_of_data): (Option<Space>, impl FnOnce() -> Option<u64>),
+) -> bool {
+    if pictures.map(|space| space.total) != data.map(|space| space.total) {
+        return true;
+    }
+    matches!((device_of_pictures(), device_of_data()), (Some(a), Some(b)) if a != b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,6 +571,16 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
     const SCHEMA: &str = include_str!("../schema/schema.sql");
+
+    #[test]
+    fn two_disks_of_one_size_are_two() {
+        let disk = |total| Some(Space { total, free: 1 });
+        let other = |a, on_a, b, on_b| is_other_disk((a, move || on_a), (b, move || on_b));
+        assert!(other(disk(100), Some(1), disk(100), Some(2)));
+        assert!(!other(disk(100), Some(1), disk(100), Some(1)));
+        assert!(!other(disk(100), None, disk(100), Some(1)));
+        assert!(other(disk(200), Some(1), disk(100), Some(1)));
+    }
 
     /// `asks`: Rust asks the provider. `asked`: how often Node was asked for something.
     fn here(database: &Path, asks: bool, asked: &Arc<AtomicUsize>) -> Arc<NoticesHere> {

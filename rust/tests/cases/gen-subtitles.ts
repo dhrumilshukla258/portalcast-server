@@ -350,7 +350,7 @@ async function main() {
     missing = c.missing ?? false;
     const url = `${c.path}${query ? `?${query}` : ""}`;
     const stamps = await moved();
-    // Without ffmpeg Node ends with an error nobody handles; a second moves the clock on for `updatedAt`.
+    // Not recorded without ffmpeg where Rust hands it to Node; a second moves the clock on for `updatedAt`.
     await later(3);
     const isBroken = c.rust && c.missing;
     const answers = isBroken ? [] : await Promise.all(Array.from({ length: c.together ?? 1 }, () => ask(c, url, c.leaves)));

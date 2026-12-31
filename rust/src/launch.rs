@@ -248,9 +248,10 @@ fn first_run(places: &Places) -> Result<bool, String> {
     let secret: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
     let write = |options: &std::fs::OpenOptions, path: &Path, text: &str| {
         let text = text.replace('\n', LINE_END);
-        let written = options
-            .open(path)
-            .and_then(|mut file| file.write_all(text.as_bytes()));
+        let written = options.open(path).and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        });
         written.map_err(|e| said(path, e))
     };
     // The note first: a file of settings says that the first run is over.
@@ -260,11 +261,16 @@ fn first_run(places: &Places) -> Result<bool, String> {
         &places.first_run(),
         &note,
     )?;
+    // Whole or not at all: a file cut short by a power loss would be taken for the settings from then on.
+    let mut part = places.config.clone().into_os_string();
+    part.push(".tmp");
+    let part = PathBuf::from(part);
     write(
-        private().create_new(true),
-        &places.config,
+        private().create(true).truncate(true),
+        &part,
         &settings_text(&secret),
     )?;
+    std::fs::rename(&part, &places.config).map_err(|e| said(&places.config, e))?;
     Ok(true)
 }
 

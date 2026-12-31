@@ -774,7 +774,8 @@ async fn fill_credits<W: Web>(x: &Run<'_, W>) -> Result<usize, Trouble> {
     })?;
     let is_matched = |row: &Row| row.tmdb_id.is_some_and(|id| id != 0);
     let mut plots: HashMap<String, String> = HashMap::new();
-    if titles.iter().any(|t| !is_matched(&t.row)) {
+    // A matched title may have no description at TMDB either.
+    if titles.iter().any(|t| !t.has_overview) {
         let without = titles.iter().filter(|t| !t.has_overview);
         let without: Vec<Row> = without.map(|t| t.row.clone()).collect();
         for (id, item) in items_anywhere(x, &without)? {
@@ -1554,6 +1555,20 @@ pub(crate) mod tests {
     fn listed(n: usize) -> String {
         let entry = |i: usize| json!({ "stream_id": format!("2{i}"), "plot": "The list's." });
         Value::Array((0..n).map(entry).collect()).to_string()
+    }
+
+    #[tokio::test]
+    async fn a_matched_title_gets_its_lists_description_when_no_title_is_unmatched() {
+        let rules = Rules::new(None);
+        let list = json!([{ "stream_id": 30, "plot": "Of its list." }]).to_string();
+        let db = database(&json!({
+            "content_meta": [title("movie_30", json!({ "tmdbId": 5 }))],
+            "xtream_cache": [{ "key": "vod_streams_1", "value": list, "expiresAt": BEFORE }],
+            "genres": [ONE_LIST.clone()],
+        }));
+        let web = Stand::new(NOW, &[], None);
+        let written = fill_credits(&run(&web, &db, &rules)).await;
+        assert_eq!(written.unwrap(), 1);
     }
 
     #[tokio::test]

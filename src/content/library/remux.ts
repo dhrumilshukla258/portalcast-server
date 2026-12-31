@@ -8,7 +8,8 @@
 // large file) and kept on the MediaFile row.
 
 import { askTitles, titlesByRust } from "@/content/titlesFromRust";
-import { execFile, spawn, ChildProcess } from "child_process";
+import { execFile, ChildProcess } from "child_process";
+import { FILE_INPUT, startFfmpeg } from "@/infra/ffmpeg";
 import { promisify } from "util";
 import path from "path";
 import { MediaFile } from "@/models/MediaFile";
@@ -52,7 +53,7 @@ export function keyframesFor(f: MediaFile, abs: string): Promise<number[] | null
     try {
       const { stdout } = await execFileAsync(
         "ffprobe",
-        ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", abs],
+        ["-v", "error", ...FILE_INPUT, "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", abs],
         { maxBuffer: 256 * 1024 * 1024, timeout: 10 * 60_000 },
       );
       const times: number[] = [];
@@ -109,7 +110,9 @@ export function playlistFor(segments: Segment[], token: string): string {
 export function segmentProcess(f: MediaFile, abs: string, seg: Segment): ChildProcess {
   const audio = defaultAudio(f);
   const args = [
+    "-nostdin",
     "-v", "error",
+    ...FILE_INPUT,
     "-ss", seg.start.toFixed(3),
     "-i", abs,
     "-t", seg.duration.toFixed(3),
@@ -123,5 +126,5 @@ export function segmentProcess(f: MediaFile, abs: string, seg: Segment): ChildPr
     "-f", "mpegts",
     "pipe:1",
   ];
-  return spawn("ffmpeg", args);
+  return startFfmpeg(args);
 }

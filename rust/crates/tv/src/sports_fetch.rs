@@ -477,9 +477,12 @@ impl SportsFetch {
 
     /// sports.ts wantedLeagues: the admin's leagues and those asked for in the last 3 days.
     fn wanted_leagues(&self) -> Vec<String> {
-        let now = self.now();
         let configured = self.configured();
-        let mut state = locked(&self.state);
+        self.wanted_of(&mut locked(&self.state), configured)
+    }
+
+    fn wanted_of(&self, state: &mut State, configured: Vec<String>) -> Vec<String> {
+        let now = self.now();
         state
             .requested
             .retain(|(_, at)| now.saturating_sub(*at) <= IN_USE_MS);
@@ -531,10 +534,11 @@ impl SportsFetch {
 
     /// sports.ts loadOnce: one load at a time; the caller returns when it ended.
     async fn load_once(self: &Arc<Self>) {
-        let mut ended = self.done.subscribe();
-        let start = {
+        // Listened for under the lock that says a load runs: its end cannot be another load's.
+        let (start, mut ended) = {
             let mut state = locked(&self.state);
-            !std::mem::replace(&mut state.loading, true)
+            let start = !std::mem::replace(&mut state.loading, true);
+            (start, self.done.subscribe())
         };
         if start {
             let me = self.clone();
@@ -542,16 +546,16 @@ impl SportsFetch {
                 // Asked for while a load ran: one more pass for them (a loop, not a call of itself).
                 loop {
                     me.load().await;
-                    let more = {
-                        let wanted = me.wanted_leagues();
-                        let state = locked(&me.state);
-                        wanted.iter().any(|s| {
-                            !state.leagues.iter().any(|l| l.slug == *s)
-                                && !state.failed_once.contains(s)
-                        })
-                    };
+                    let configured = me.configured();
+                    // One lock from the look to the end: a league asked for in between would wait for nothing.
+                    let mut state = locked(&me.state);
+                    let wanted = me.wanted_of(&mut state, configured);
+                    let more = wanted.iter().any(|s| {
+                        !state.leagues.iter().any(|l| l.slug == *s)
+                            && !state.failed_once.contains(s)
+                    });
                     if !more {
-                        locked(&me.state).loading = false;
+                        state.loading = false;
                         me.done.send_modify(|n| *n += 1);
                         break;
                     }

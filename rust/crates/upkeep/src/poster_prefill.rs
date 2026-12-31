@@ -15,6 +15,8 @@ const SIZE_STORED: &str = "w500";
 /// 1000 / PER_SECOND.
 const PAUSE: Duration = Duration::from_millis(500);
 pub const BUDGET: Duration = Duration::from_secs(3 * 60 * 60);
+/// Pictures in a row that could not be written, after which the pass ends.
+const UNWRITTEN_LIMIT: u32 = 3;
 
 /// What was got of one file.
 pub enum Fetched {
@@ -133,6 +135,7 @@ pub fn run(
         })
         .collect::<Result<_, _>>()?;
     let (mut fetched, mut cached, mut missing, mut done) = (0usize, 0usize, 0usize, 0usize);
+    let mut unwritten = 0;
     for poster in &posters {
         if outside.elapsed() > budget || outside.is_disk_full() {
             break;
@@ -150,11 +153,21 @@ pub fn run(
                 Got::Cached
             } else {
                 match outside.fetch(file) {
-                    Fetched::Image(bytes) => {
-                        // Saved in the background in Node, and counted either way.
-                        let _ = save(&target, &bytes);
-                        Got::Fetched
-                    }
+                    Fetched::Image(bytes) => match save(&target, &bytes) {
+                        Ok(()) => {
+                            unwritten = 0;
+                            Got::Fetched
+                        }
+                        // A folder that takes nothing is not asked TMDB for all night.
+                        Err(error) => {
+                            portalcast_base::disk::PICTURES.not_written(&error);
+                            unwritten += 1;
+                            if unwritten >= UNWRITTEN_LIMIT {
+                                return Err(format!("the pictures cannot be written: {error}"));
+                            }
+                            Got::Missing
+                        }
+                    },
                     Fetched::Saved => Got::Fetched,
                     Fetched::Nothing => Got::Missing,
                 }
@@ -328,6 +341,37 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         assert!(names.iter().all(|n| !n.ends_with(".part")), "{names:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_that_takes_no_picture_ends_the_pass() {
+        let dir = scratch("unwritable");
+        // A file where the folder of the pictures belongs.
+        std::fs::write(dir.join("w500"), b"in the way").unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
+            .unwrap();
+        let rows: Vec<Value> = (0..6)
+            .map(|n| {
+                serde_json::json!({
+                    "id": format!("movie_{n}"), "isRepresentative": 1,
+                    "poster": format!("https://image.tmdb.org/t/p/w342/file{n}xyz.jpg"),
+                })
+            })
+            .collect();
+        fill(&conn, &serde_json::json!({ "content_meta": rows }));
+        let mut stand = Stand {
+            has: (0..6).map(|n| format!("file{n}xyz.jpg")).collect(),
+            asked: vec![],
+            paused: Duration::ZERO,
+            clock: Duration::ZERO,
+            full_after: usize::MAX,
+            each: Duration::ZERO,
+        };
+        let said = run(&conn, &dir, 200.0, BUDGET, &mut stand);
+        assert!(said.is_err(), "{said:?}");
+        assert_eq!(stand.asked.len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

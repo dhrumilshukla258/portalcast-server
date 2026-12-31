@@ -18,6 +18,7 @@ use http_body_util::{BodyExt, Limited};
 use hyper::body::Frame;
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Response, StatusCode};
+use portalcast_base::kind::VIDEO_EXTS;
 use serde_json::Value;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -407,12 +408,13 @@ fn headers_for(all: &[(&'static str, String)], is_own: bool) -> HeaderMap {
     headers
 }
 
-/// `url.split("?")[0].split(".").pop()`, when it can be the end of a file's name; else `mp4`.
+/// `url.split("?")[0].split(".").pop()`, when it is a video file's ending; else `mp4` (downloadName.ts).
 pub fn ending_of(url: &str) -> HeaderValue {
     let path = url.split('?').next().unwrap_or_default();
     let ending = path.rsplit('.').next().unwrap_or_default();
-    let is_one = (1..=4).contains(&ending.len());
-    let is_one = is_one && ending.bytes().all(|b| b.is_ascii_alphanumeric());
+    let is_one = VIDEO_EXTS
+        .iter()
+        .any(|v| v[1..].eq_ignore_ascii_case(ending));
     let ending = HeaderValue::from_str(ending).ok().filter(|_| is_one);
     ending.unwrap_or(HeaderValue::from_static("mp4"))
 }

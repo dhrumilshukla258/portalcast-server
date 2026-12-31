@@ -1206,13 +1206,6 @@ fn spawn_upkeep(
     secret: Arc<OnceLock<crate::secret::Secret>>,
     jobs: Option<Arc<crate::jobs::Jobs>>,
 ) {
-    // server.ts: no IMDb index 10 minutes after the start, and matching on: build one (after the warm-ups).
-    if let Some(jobs) = jobs.clone() {
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(600)).await;
-            let _ = tokio::task::spawn_blocking(move || jobs.imdb_wanted()).await;
-        });
-    }
     let s = security.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(2));
@@ -1232,6 +1225,8 @@ fn spawn_upkeep(
     });
     let s = security;
     tokio::spawn(async move {
+        let began = std::time::Instant::now();
+        let mut was_matching = s.settings().flag("imdbMatching");
         loop {
             let _ =
                 tokio::time::timeout(Duration::from_secs(30), settings_changed.notified()).await;
@@ -1246,9 +1241,14 @@ fn spawn_upkeep(
                 }
             })
             .await;
-            // Turned on, or still missing: the build starts at once (Node: onSettingChange).
+            // No IMDb index and matching on: jobs.rs says when one is built.
             if let Some(jobs) = jobs.clone() {
-                let _ = tokio::task::spawn_blocking(move || jobs.imdb_wanted()).await;
+                let (up, mut seen) = (began.elapsed(), was_matching);
+                let looked = tokio::task::spawn_blocking(move || {
+                    jobs.imdb_looked_at(&mut seen, up);
+                    seen
+                });
+                was_matching = looked.await.unwrap_or(was_matching);
             }
         }
     });
@@ -4647,27 +4647,40 @@ fn node_entry() -> String {
     env("PORTALCAST_NODE_ENTRY").unwrap_or_else(|| "dist/server.js".into())
 }
 
-/// A folder only this user can open, for Node's socket.
+/// A folder only this user can open, for Node's socket, in `base` (/tmp, where others may write too).
 #[cfg(unix)]
-fn private_dir() -> Result<PathBuf, String> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    let dir = std::env::temp_dir().join(format!("portalcast-front-{}", std::process::id()));
-    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-        Ok(()) => {}
-        // A restarted container keeps /tmp and its PID: reuse the folder, private again.
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-                .map_err(|e| e.to_string())?;
-        }
+fn private_dir_in(base: &std::path::Path) -> Result<PathBuf, String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let make = |dir: &std::path::Path| std::fs::DirBuilder::new().mode(0o700).create(dir);
+    let name = format!("portalcast-front-{}", std::process::id());
+    let dir = base.join(&name);
+    match make(&dir) {
+        Ok(()) => return Ok(dir),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.to_string()),
     }
+    // A name nobody can guess, short: a socket's path has about 100 bytes.
+    let token = new_token()?;
+    let fresh = base.join(format!("{name}-{}", &token[..16]));
+    make(&fresh).map_err(|e| e.to_string())?;
+    // A restarted container keeps /tmp and its PID: the folder from before serves again, but only a folder
+    // (no link) of this user's, which the new one tells. Who else made it would get what Node is sent.
+    let owner =
+        |dir: &std::path::Path| std::fs::symlink_metadata(dir).map(|m| (m.is_dir(), m.uid()));
+    let (_, own) = owner(&fresh).map_err(|e| e.to_string())?;
+    if !owner(&dir).is_ok_and(|(is_dir, of)| is_dir && of == own) {
+        return Ok(fresh);
+    }
+    let _ = std::fs::remove_dir(&fresh);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+        .map_err(|e| e.to_string())?;
     Ok(dir)
 }
 
 /// Node's socket and the control socket, in the private folder (loopback ports on Windows).
 #[cfg(unix)]
 async fn sockets() -> Result<Sockets, String> {
-    let dir = private_dir()?;
+    let dir = private_dir_in(&std::env::temp_dir())?;
     let node = dir.join("node.sock");
     let control = dir.join("control.sock");
     let _ = std::fs::remove_file(&node);
@@ -4802,6 +4815,24 @@ async fn wait_healthy(upstream: &Upstream, child: &mut Child) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_of_the_sockets_is_taken_again_but_no_link() {
+        let base = crate::db::test_folder().join(format!("pc-front-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let elsewhere = base.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let usual = base.join(format!("portalcast-front-{}", std::process::id()));
+        std::os::unix::fs::symlink(&elsewhere, &usual).unwrap();
+        let made = private_dir_in(&base).unwrap();
+        assert_ne!(made, usual);
+        assert!(std::fs::symlink_metadata(&made).unwrap().is_dir());
+        std::fs::remove_file(&usual).unwrap();
+        assert_eq!(private_dir_in(&base).unwrap(), usual);
+        assert_eq!(private_dir_in(&base).unwrap(), usual, "after a restart");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn the_owners_young_space_wins() {

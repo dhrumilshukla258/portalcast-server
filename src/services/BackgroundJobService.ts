@@ -55,9 +55,10 @@ class BackgroundJobService {
     const cache = await epgGuideStamp();
     const now = Date.now();
 
+    // A guide from a time still to come (the clock was set back) is old too.
+    const age = cache ? now - new Date(cache.timestamp).getTime() : 0;
     const needsUpdate =
-      (!cache ||
-        now - new Date(cache.timestamp).getTime() > EPG_UPDATE_INTERVAL_MS) &&
+      (!cache || age > EPG_UPDATE_INTERVAL_MS || age < -60_000) &&
       (await guideMayRefresh());
 
     if (needsUpdate) {

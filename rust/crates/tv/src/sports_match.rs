@@ -516,10 +516,13 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         .collect()
 });
 
-/// The union of every sport's words: a programme name is kept for the guide scan only when it
-/// holds some (sports.ts guideGamesAll `pre`).
+/// The union of every sport's words and team names: a programme name is kept for the guide scan only
+/// when it holds some (sports.ts guideGamesAll `pre`). A game may be told by its teams alone.
 static PRE: LazyLock<Regex> = LazyLock::new(|| {
-    let all: Vec<&str> = GUIDE_SPORTS.iter().map(|r| r.1).collect();
+    let all: Vec<&str> = GUIDE_SPORTS
+        .iter()
+        .flat_map(|r| std::iter::once(r.1).chain(r.2))
+        .collect();
     Regex::new(&all.join("|")).unwrap()
 });
 
@@ -963,6 +966,25 @@ mod tests {
             .iter()
             .map(|s| s.as_str().unwrap().to_string())
             .collect()
+    }
+
+    #[test]
+    fn the_guide_scan_keeps_a_game_told_by_its_teams_alone() {
+        struct One(i64);
+        impl GuideWalk for One {
+            fn row_key(&self) -> &str {
+                "one"
+            }
+            fn end(&self) -> i64 {
+                self.0 + 7200
+            }
+            fn for_each(&self, _: i64, _: i64, visit: &mut dyn FnMut(&str, &str, i64, i64)) {
+                visit("1", "Lakers vs Celtics", self.0, self.0 + 7200);
+            }
+        }
+        let now = 1_800_000_000;
+        let games = guide_games_all(&One(now), &HashSet::new(), now).unwrap();
+        assert_eq!(games.len(), 1);
     }
 
     #[test]

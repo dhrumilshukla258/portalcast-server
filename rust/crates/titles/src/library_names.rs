@@ -12,15 +12,12 @@
 
 use crate::match_rules::is_space;
 use crate::settings::js_trim;
+use portalcast_base::kind::VIDEO_EXTS;
 use regex::Regex;
 use std::sync::LazyLock;
 
 const MAX_SAFE: i64 = (1 << 53) - 1;
 
-const VIDEO: [&str; 13] = [
-    ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".mpg", ".mpeg",
-    ".flv", ".3gp",
-];
 const SUBTITLE: [&str; 5] = [".srt", ".ass", ".ssa", ".vtt", ".sub"];
 /// Folders Jellyfin treats as extras: never read for titles.
 const EXTRA_FOLDERS: [&str; 16] = [
@@ -108,7 +105,7 @@ pub fn base(name: &str) -> &str {
 }
 
 pub fn is_video(name: &str) -> bool {
-    VIDEO.contains(&extension(name).to_lowercase().as_str())
+    VIDEO_EXTS.contains(&extension(name).to_lowercase().as_str())
 }
 
 pub fn is_subtitle(name: &str) -> bool {
