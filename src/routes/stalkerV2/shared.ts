@@ -80,6 +80,7 @@ export const resolveHlsSegmentUrls = async (
   headers: Record<string, any>,
   params: Record<string, any>,
 ): Promise<string[]> => {
+  let isRedirected = false;
   const res = await axios({
     ...relayAgents,
     method: "get",
@@ -87,6 +88,7 @@ export const resolveHlsSegmentUrls = async (
     headers,
     params,
     responseType: "text",
+    beforeRedirect: () => { isRedirected = true; },
     validateStatus: () => true,
   });
   if (res.status !== 200 && res.status !== 206) {
@@ -99,9 +101,7 @@ export const resolveHlsSegmentUrls = async (
   // ?token=...&filter=... query string, which relative segment URIs don't carry on their
   // own — so it has to be forwarded onto each resolved segment/variant URL.
   // Entries are beside where the list came from: after a redirect, not where it was asked for.
-  const final: string = res.request?.res?.responseUrl || playlistUrl;
-  const place = (url: string) => url.split("?")[0];
-  const from = place(final) === place(new URL(playlistUrl).href) ? playlistUrl : final;
+  const from: string = (isRedirected && res.request?.res?.responseUrl) || playlistUrl;
   const queryIndex = from.indexOf("?");
   const baseNoQuery = queryIndex === -1 ? from : from.slice(0, queryIndex);
   const playlistQuery = queryIndex === -1 ? "" : from.slice(queryIndex + 1);

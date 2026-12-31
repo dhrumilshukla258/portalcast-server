@@ -1423,6 +1423,24 @@ mod tests {
         assert!(case.channels.counts().channels > 0);
     }
 
+    /// Each request reads the clock when it comes, and may get its turn after a later one.
+    #[test]
+    fn a_request_that_waited_takes_nobodys_links_away() {
+        let all = recorded();
+        let case = Case::new("waited", &all["states"][0]);
+        let ask = |who: &str, now_ms| {
+            case.links(&Ctx {
+                now_ms,
+                ..case.ctx(who, HOME, "http://tv.example.invalid")
+            })
+        };
+        let first = ask("a@example.invalid", NOW + 5000);
+        assert_eq!(ask("a@example.invalid", NOW), first);
+        ask("b@example.invalid", NOW);
+        assert_eq!(ask("a@example.invalid", NOW + 5000), first);
+        assert_eq!(case.channels.counts().sets, 2);
+    }
+
     #[test]
     fn a_failed_read_is_not_kept() {
         let all = recorded();

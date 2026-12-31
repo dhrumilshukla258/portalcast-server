@@ -334,11 +334,12 @@ impl Security {
             &mut state.stream_buckets
         };
         match buckets.get_mut(&key) {
-            // A window that begins after `now` is over: the clock was set back.
             Some(b)
-                if now
-                    .checked_sub(b.window_start)
-                    .is_some_and(|age| age as f64 <= window) =>
+                if crate::time::is_within(
+                    now,
+                    b.window_start,
+                    (window as u64).saturating_add(1),
+                ) =>
             {
                 b.count += 1;
                 let count = b.count as f64;

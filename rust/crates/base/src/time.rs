@@ -9,10 +9,13 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// A request reads the clock when it comes and may then wait: what another one noted meanwhile is this far ahead at most.
+const AHEAD_MS: u64 = 60_000;
+
 /// Whether `at` is less than `span` before `now`. A time still to come (the clock was set back since) is
 /// not recent: what was kept then is read again, and what waits is due.
 pub fn is_within(now: u64, at: u64, span: u64) -> bool {
-    now.checked_sub(at).is_some_and(|age| age < span)
+    at <= now.saturating_add(AHEAD_MS) && now.saturating_sub(at) < span
 }
 
 /// (year, month, day, hour, minute, second, millisecond) in UTC.
@@ -90,7 +93,10 @@ mod tests {
     #[test]
     fn a_time_to_come_is_not_recent() {
         assert!(is_within(100, 100, 10) && is_within(109, 100, 10));
-        assert!(!is_within(110, 100, 10) && !is_within(99, 100, 10));
+        assert!(!is_within(110, 100, 10));
+        // Noted by a request that came a little later, and with a clock that was ahead.
+        assert!(is_within(99, 100, 10) && is_within(100, 100 + AHEAD_MS, 10));
+        assert!(!is_within(99, 100 + AHEAD_MS, 10));
     }
 
     #[test]

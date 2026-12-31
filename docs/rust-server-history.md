@@ -1563,6 +1563,7 @@ online lists no longer replaces a newer one. A Jellyfin library an admin switche
 be read. Tests: `a_time_to_come_is_not_recent`, `a_clock_set_back_does_not_put_off_the_probe`, `a_clock_set_back_loses_no_hour`, `an_old_own_category_is_renamed_and_not_shadowed`,
 `a_provider_that_is_back_is_probed_at_once`, `a_write_that_runs_late_does_not_put_the_older_lists_back`, `what_an_admin_switches_off_after_it_came_back_stays_off`,
 `a_refused_refresh_waits_even_when_the_old_guides_date_is_unreadable`, `the_smallest_number_is_too_large`.
+
 2026-12-31: streams, downloads and provider answers (a review of the media, net, play and provider crates). An audio or subtitle track's segment is found when the channel has to be looked at first
 (after a restart it was "not found"). A library segment too long to keep holds its link's one place until ffmpeg ends, and breaks off when ffmpeg fails at the very end. A playlist download's entries are
 beside where the playlist came from after redirects, and an episode of a merged season is asked only of that season's parts (both in Node too). An ended stream link is not taken again from a
@@ -1571,3 +1572,8 @@ refused in the list tables, expired Xtream answers are let go, a guide title wit
 `a_tracks_segment_is_found_after_a_restart`, `a_segment_sent_as_it_comes_breaks_off_when_ffmpeg_fails`, `a_redirected_playlists_entries_are_beside_where_it_came_from`,
 `an_episode_is_not_asked_of_another_shows_part`, `a_link_that_ended_is_not_taken_again`, `the_shared_pool_is_noted_after_an_ended_session`, `a_show_without_a_name_is_passed_over`,
 `the_lowest_number_is_past_2_53_too`, `an_answer_past_its_time_is_let_go`, `a_title_with_an_escaped_slash_is_read`. Not compiled or run when this was written.
+
+2026-12-31, found by the review of the two entries above: `time::is_within` counts a time up to a minute ahead as now. A request reads the clock when it comes and may wait; without the minute it took
+the channel links of everybody who came after it for old ones. The request limits use the same helper. A playlist whose redirect changes only the query gets the new query in Node too (`beforeRedirect`).
+Tests: `a_request_that_waited_takes_nobodys_links_away`, `a_time_to_come_is_not_recent`, `test/redirected-playlist.test.ts`. Node's answers recorded again: nothing changed but random keys and the
+order of questions asked side by side.
