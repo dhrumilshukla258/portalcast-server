@@ -1,5 +1,5 @@
 // Writes rust/tests/cases/local-titles.json, the snapshot it reads
-// (rust/tests/cases/local-titles/snapshot-<version>.bin) and rust/crates/base/src/language_names.in: whole
+// (rust/tests/cases/local-titles/snapshot-<version>.bin) and rust/crates/base/src/language_{names,tags}.in: whole
 // answers from Node's own routes over a library of invented titles. Movies and series (My
 // Library's lists, searches with and without the provider's titles, files, seasons, episodes),
 // and the routes that show local pictures and labels: versions, details, browse, rows, similar,
@@ -10,6 +10,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { writeLanguageNames } from "./language-names";
 
 const SECRET = "test-secret-for-the-route-parity-cases-only-9876543210";
 process.env.JWT_SECRET = SECRET;
@@ -81,7 +82,7 @@ const FILES: Row[] = [
   file(9, 4), file(10, 5, { missingSince: AT }),
   file(11, 6, { height: null, duration: 20, versionLabel: "" }),
   file(12, 7, { height: 1799, audioTracks: [track("ger"), track("fre"), track("sr")] }),
-  file(13, 8, { height: 699.5, versionLabel: "uhd" }), file(14, 9, { audioTracks: [track("pt-BR"), track("eng")] }),
+  file(13, 8, { height: 699.5, versionLabel: "uhd" }), file(14, 9, { audioTracks: [track("pt-BR"), track("zh-Hant-TW"), track("eng")] }),
   file(15, 10, { height: 576, versionLabel: "Extended · Cut" }), file(16, 11, { height: null, versionLabel: "Uhd" }), file(17, 12), file(18, 13), file(19, 14), file(20, 15),
   file(21, 16, { height: 2160 }), file(22, 17, { height: 480 }), file(23, 18, { height: 1000, hdr: "HLG" }), file(24, 19),
 ];
@@ -149,7 +150,7 @@ const LIBRARY: Ask[] = [
   // Among the provider's titles, the library's first.
   ...["lantern", "copper", "harbour", "lantern+2019", "tale+14", "cafe", "orchard", "nothinglikeit", "moonbase", "comet", "harbor"].map((q) => M(`category=*&search=${q}`)),
   M("category=*&search=harbour&page=2"), M("category=*&search=harbour&page=3"), M("category=*&search=lantern&v=VERSION"), M("category=*&search=lantern", other), M("category=*&search=lantern", { imageCacheGb: 0 }),
-  M("category=*&search=reel"), M("category=*&search=regional", { node: true }), M("category=*&search=%21", { node: true }),
+  M("category=*&search=reel"), M("category=*&search=regional"), M("category=*&search=%21", { node: true }),
   ...["glass", "lantern", "parade", "tin+parad", "runner", "meridian+2018"].map((q) => S(`category=*&search=${q}`)), S("category=*&search=glass", other),
   M("category=10"), M("category=10&page=2"), S("category=20"), M("category=*&page=2"),
   // A title's files.
@@ -168,19 +169,6 @@ const LIBRARY: Ask[] = [
   U("/api/v2/discover/browse?type=movie"), U("/api/v2/discover/browse?type=series", other), U("/api/v2/discover/browse?type=movie&genre=Drama"), U("/api/v2/discover/rows?type=movie&genres=Drama,Comedy"), U("/api/v2/discover/similar?id=movie_2"),
   U("/api/user/list"), U("/api/user/list", other), U("/api/user/list", { user: 2 }), U("/api/user/watched"), U("/api/user/progress"), U("/api/user/progress", other), U("/api/user/progress", { user: 2 }),
 ];
-
-function writeLanguageNames(): number {
-  const names = new Intl.DisplayNames(["en"], { type: "language" });
-  const letters = "abcdefghijklmnopqrstuvwxyz";
-  const lines: string[] = [];
-  for (const a of letters) for (const b of letters) for (const c of letters) {
-    const code = a + b + c;
-    const name = names.of(code);
-    if (name && name.toLowerCase() !== code) lines.push(`    (${JSON.stringify(code)}, ${JSON.stringify(name)}),`);
-  }
-  fs.writeFileSync(path.join(here, "..", "..", "crates", "base", "src", "language_names.in"), `&[\n${lines.join("\n")}\n]\n`);
-  return lines.length;
-}
 
 async function main() {
   const { initDB, sequelize } = await import("../../../src/db");
@@ -307,7 +295,7 @@ async function main() {
   const out = path.join(here, "local-titles.json");
   fs.writeFileSync(out, JSON.stringify({ secret: SECRET, file: snapshotFile, catalogVersion, nowMs, isPortal: isPortal(), states }) + "\n");
   const all = states.flatMap((s) => s.cases);
-  console.log(`${writeLanguageNames()} language names; ${all.filter((c) => c.body).length} answers, ${all.filter((c) => c.node).length} left to Node; ${fs.statSync(out).size} bytes`);
+  console.log(`${writeLanguageNames(path.join(here, "..", "..", "crates", "base", "src"))} language names; ${all.filter((c) => c.body).length} answers, ${all.filter((c) => c.node).length} left to Node; ${fs.statSync(out).size} bytes`);
   if (process.argv.includes("--show")) for (const c of all) console.log(c.url, String(c.body ?? "node").slice(0, 1500), "\n");
 }
 

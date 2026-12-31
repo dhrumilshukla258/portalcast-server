@@ -17,7 +17,7 @@ dependencies; this split was checked against them; what pointed the wrong way is
 
 | Crate (`rust/crates/…`) | Lines | Modules | Uses |
 |---|---|---|---|
-| `base` | 10,956 | time, kind, search_fold, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, language_names, js_number, query, log, setting_list, title_clean | – |
+| `base` | 10,956 | time, kind, search_fold, local_time, js_json, js_math, catalog_build_json, provider_json, provider_ids, settings, crypto, secret, sealed_cmd, md5, password, db, schema, backup, integrity, env_file, body, web_app, access_log, client_ip, private_address, hygiene, sniff_image, left_to_node, channel_order, home_names, language_names, media_id, js_number, query, log, setting_list, title_clean | – |
 | `net` | 13,726 | http_out, list_store, list_source, provider_door, upstream, tmdb_http, api, hapi_bytes, outcome, small_facts, home_version, watching, security, route_gate, engine_polling, stream_tokens, stream_events, stream_playlist, stream_relay, viewer | base |
 | `accounts` | 9,765 | auth, account, accounts_write, mail, google, jellyfin, sign_in_page, viewer_writes, media_info, live_connection | net |
 | `titles` | 23,520 | match_rules, imdb_match, imdb_build, tmdb_meta, title_people, catalog_build, catalog_build_store, library_names, library_nfo, enrich_run, enrich_sources, enrich_fixups, title_store, match_fix, people_jobs | base, net (with `list_store`, `list_source`, `provider_door`) |
