@@ -1206,13 +1206,6 @@ fn spawn_upkeep(
     secret: Arc<OnceLock<crate::secret::Secret>>,
     jobs: Option<Arc<crate::jobs::Jobs>>,
 ) {
-    // server.ts: no IMDb index 10 minutes after the start, and matching on: build one (after the warm-ups).
-    if let Some(jobs) = jobs.clone() {
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(600)).await;
-            let _ = tokio::task::spawn_blocking(move || jobs.imdb_wanted()).await;
-        });
-    }
     let s = security.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(2));
@@ -1232,6 +1225,8 @@ fn spawn_upkeep(
     });
     let s = security;
     tokio::spawn(async move {
+        let began = std::time::Instant::now();
+        let mut was_matching = s.settings().flag("imdbMatching");
         loop {
             let _ =
                 tokio::time::timeout(Duration::from_secs(30), settings_changed.notified()).await;
@@ -1246,9 +1241,14 @@ fn spawn_upkeep(
                 }
             })
             .await;
-            // Turned on, or still missing: the build starts at once (Node: onSettingChange).
+            // No IMDb index and matching on: jobs.rs says when one is built.
             if let Some(jobs) = jobs.clone() {
-                let _ = tokio::task::spawn_blocking(move || jobs.imdb_wanted()).await;
+                let (up, mut seen) = (began.elapsed(), was_matching);
+                let looked = tokio::task::spawn_blocking(move || {
+                    jobs.imdb_looked_at(&mut seen, up);
+                    seen
+                });
+                was_matching = looked.await.unwrap_or(was_matching);
             }
         }
     });

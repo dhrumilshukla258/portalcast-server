@@ -737,6 +737,18 @@ impl Jobs {
         }
     }
 
+    /// The look after each reading of the settings. Matching just turned on builds a missing index at once
+    /// (Node: onSettingChange); else that waits until the start-up is over (`up`: time since it began).
+    /// `was_on`: what the last look saw.
+    pub fn imdb_looked_at(&self, was_on: &mut bool, up: Duration) {
+        let is_on = (self.env.plan)().imdb_matching;
+        let before = std::mem::replace(was_on, is_on);
+        let is_started = up >= Duration::from_millis(AFTER_START_MS.unsigned_abs());
+        if (is_on && !before) || is_started {
+            self.imdb_wanted();
+        }
+    }
+
     /// The control socket's `/jobs/...` calls: (status, body). None: not one of them.
     /// (A turn is answered at once here; `answer` below holds it.)
     pub fn answer_now(&self, method: &str, path: &str, body: &Value) -> Option<(u16, Value)> {
@@ -1358,6 +1370,25 @@ mod tests {
             titles: None,
         };
         Jobs::with_zone(env, Zone::utc())
+    }
+
+    #[test]
+    fn a_missing_index_waits_for_the_start_up_unless_matching_is_turned_on() {
+        let dir = crate::db::test_folder().join(format!("pc-jobs-wait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let i = DEFS.iter().position(|d| d.name == "imdb-titles").unwrap();
+        for (mut was_on, up, is_asked) in [
+            (true, 30, false),
+            (false, 30, true),
+            (true, 600, true),
+        ] {
+            let jobs = with_failing_imdb(&dir);
+            jobs.imdb_looked_at(&mut was_on, Duration::from_secs(up));
+            assert_eq!(jobs.core().state[i].queued, is_asked, "{up}");
+            assert!(was_on);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
