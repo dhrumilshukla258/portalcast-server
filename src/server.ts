@@ -1,3 +1,4 @@
+import { urlOf } from "./infra/requestUrl";
 import { fillProviderDates } from "@/content/providerDates";
 import { registerHttpCaching } from "./infra/httpCaching";
 import axios from "axios";
@@ -189,6 +190,8 @@ const init = async () => {
     },
   });
 
+  // engine.io looks after a foreign upgrade's connection only after a second; an error before that had no listener.
+  server.listener.on("upgrade", (_request, socket) => socket.on("error", () => socket.destroy()));
   socketService.init(server.listener);
 
   await server.register(Inert);
@@ -287,7 +290,9 @@ const init = async () => {
 
     // Request hygiene: traversal, null bytes, script/SQL-shaped input and oversized URLs
     // have no legitimate use here. Rejected outright and counted toward a ban.
-    const rawUrl = request.url.pathname + request.url.search;
+    const url = urlOf(request);
+    if (!url) return h.response({ error: "Bad Request" }).code(400).takeover();
+    const rawUrl = url.pathname + url.search;
     const shady = suspiciousRequestReason(rawUrl, request.headers["user-agent"] as string | undefined);
     if (shady) {
       recordFromRequest(request, "suspicious_request", shady);
@@ -493,7 +498,7 @@ const init = async () => {
     // configured with the old Xtream-emulation URL keep polling
     // /player_api.php?username=…&password=… (now served by the SPA fallback)
     // — don't let those credentials land in the log.
-    let logQs = request.url.search || "";
+    let logQs = urlOf(request)?.search || "";
     if (logQs) {
       try {
         const params = new URLSearchParams(logQs);
