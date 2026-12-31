@@ -13,16 +13,19 @@ import type { Server } from "@hapi/hapi";
 import { rebuildCatalogSoon } from "@/content/catalog/store";
 import { listsByRust } from "@/content/listsFromRust";
 import { applyActiveProfileWords } from "@/content/titleWords";
+import { initialConfig } from "@/config/server";
 import { sendAnswerStampNow } from "@/infra/answerStamp";
 import { behindFrontDoor, isFrontToken } from "@/infra/frontDoor";
 import { listsChanged } from "@/infra/listCalls";
 import { logger } from "@/infra/logger";
+import { forgetPublicNames } from "@/infra/upstreamGuard";
 import { clearActiveProfileMemo } from "@/routes/stalkerV2/shared";
 import { serverManager } from "@/serverManager";
 
 async function profileChanged(missing: boolean): Promise<boolean> {
   clearActiveProfileMemo();
   if (!(await serverManager.profileTaken(missing))) return false;
+  forgetPublicNames(initialConfig, false);
   listsChanged({ keys: [], genres: true, channels: true, guide: true });
   await applyActiveProfileWords();
   rebuildCatalogSoon("profile changed by the front door");

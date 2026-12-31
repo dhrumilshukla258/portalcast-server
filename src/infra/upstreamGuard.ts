@@ -18,6 +18,7 @@ import type { Duplex } from "stream";
 import { initialConfig } from "@/config/server";
 import { activeSlot } from "@/config/profileSlots";
 import { onSettingChange, setting } from "@/config/settings";
+import { behindFrontDoor, frontDoorCall } from "@/infra/frontDoor";
 import { logger } from "@/infra/logger";
 import { isHomeAddress, isNotPublicAddress } from "@/infra/privateAddress";
 
@@ -126,12 +127,30 @@ function watchProvider(name: string, found: dns.LookupAddress[]): void {
 }
 
 const werePublic = new Set<string>();
+/** More names than an admin types. */
+const PUBLIC_NAMES = 64;
+
+/** An admin saved this provider's config: where it and its guide lead is judged anew. `isSaidHere`: the front door does not
+ *  know it yet (it keeps names of its own, upstream.rs forget_public_name). */
+export function forgetPublicNames(config: { hostname?: unknown; m3uUrl?: unknown; xmltvUrl?: unknown }, isSaidHere = true): void {
+  const addresses = [config.hostname, config.m3uUrl, config.xmltvUrl].filter((a): a is string => typeof a === "string" && a !== "");
+  for (const address of addresses) {
+    try { werePublic.delete(hostKey(new URL(address.includes("://") ? address : `http://${address}`).hostname)); } catch { /* no address */ }
+  }
+  answers.clear();
+  if (isSaidHere && behindFrontDoor) {
+    frontDoorCall("POST", "/names/forget", { addresses }).catch((e) => logger.error(`[provider] a saved address was not passed to the front door: ${e?.message ?? e}`));
+  }
+}
 
 /** Where a name leads that an admin typed (the provider, the guide): anywhere, but one that has a public address, or had one
- *  since the start, not to this machine or a link-local address. Its name server is somebody else's. Home addresses stay: at
+ *  since the start (or since an admin saved it), not to this machine or a link-local address. Its name server is somebody else's. Home addresses stay: at
  *  home the same name may have both (rust/crates/net/src/upstream.rs `typed`). */
 function typedAddresses(name: string, found: dns.LookupAddress[]): dns.LookupAddress[] {
-  if (found.some((a) => !isNotPublicAddress(a.address))) werePublic.add(name);
+  if (found.some((a) => !isNotPublicAddress(a.address)) && !werePublic.has(name)) {
+    if (werePublic.size >= PUBLIC_NAMES) werePublic.delete(werePublic.values().next().value as string);
+    werePublic.add(name);
+  }
   if (!werePublic.has(name)) return found;
   const allowed = found.filter(({ address }) => !isNotPublicAddress(address) || isHomeAddress(address));
   if (allowed.length === 0) throw new AddressRefusedError(name, false);
@@ -170,7 +189,7 @@ export async function allowedAddresses(host: string, { port, hints }: { port?: n
 }
 
 /** dns.lookup's shape, answering only allowed addresses. */
-const checkedLookup = (port: number) => (host: string, options: dns.LookupOptions, callback: (...args: any[]) => void): void => {
+export const checkedLookup = (port: number) => (host: string, options: dns.LookupOptions, callback: (...args: any[]) => void): void => {
   allowedAddresses(host, { port, hints: options.hints }).then((list) => {
     const wanted = options.family === 4 || options.family === 6 ? list.filter((a) => a.family === options.family) : list;
     if (wanted.length === 0) callback(Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" }));

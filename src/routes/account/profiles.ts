@@ -1,6 +1,7 @@
 import { copiedFrom, maskProfile, restoreConfig } from "@/config/providerSecrets";
 import { ServerRoute } from "@hapi/hapi";
 import { logger } from "@/infra/logger";
+import { forgetPublicNames } from "@/infra/upstreamGuard";
 import { ConfigProfile } from "@/models/ConfigProfile";
 import { CreateProfileRequest, UpdateProfileRequest } from "@/types/domain";
 import {
@@ -94,6 +95,7 @@ export const profileRoutes: ServerRoute[] = [
           config,
           isEnabled: payload.isEnabled,
         });
+        forgetPublicNames(profile.config);
 
         return h.response(maskProfile(profile)).code(201);
       } catch (error) {
@@ -143,6 +145,7 @@ export const profileRoutes: ServerRoute[] = [
           profile.isEnabled = payload.isEnabled;
 
         await profile.save();
+        forgetPublicNames(profile.config);
 
         if (profile.isActive && payload.config) {
           logger.info("Active profile updated. Reloading config without restart...");

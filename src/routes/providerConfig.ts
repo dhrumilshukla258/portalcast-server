@@ -8,6 +8,7 @@ import { markSetupDone } from "@/routes/account/setup";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { logger } from "@/infra/logger";
+import { forgetPublicNames } from "@/infra/upstreamGuard";
 import { serverManager } from "../serverManager";
 import { initialConfig, providerKey } from "@/config/server";
 import { stalkerApi } from "@/providers/stalker";
@@ -66,6 +67,7 @@ export const configRoutes: ServerRoute[] = [
           activeProfile.config = updatedConfig;
           finalConfig = updatedConfig;
           await activeProfile.save();
+          forgetPublicNames(finalConfig);
         } else {
           return h.response({ error: "No active profile found to update." }).code(404);
         }

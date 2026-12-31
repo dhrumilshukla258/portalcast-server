@@ -37,8 +37,8 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, ToSocketAddrs};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -230,6 +230,53 @@ type Lookup = Arc<dyn Fn(&str) -> std::io::Result<Vec<IpAddr>> + Send + Sync>;
 struct Answer {
     at: Instant,
     found: Arc<OnceCell<Found>>,
+    /// `PublicNames::forgotten` when it was asked for.
+    forgotten: u64,
+}
+
+/// More names than an admin types.
+const PUBLIC_NAMES: usize = 64;
+
+/// The names an admin typed that have had a public address since the start (`Resolver::typed`).
+#[derive(Default)]
+struct PublicNames {
+    names: Mutex<Vec<String>>,
+    /// Goes up when one is forgotten: answers of before then count no more.
+    forgotten: AtomicU64,
+}
+
+/// One for the process: what the relays saw counts for the images and the downloads too.
+static SEEN_HERE: LazyLock<Arc<PublicNames>> = LazyLock::new(Arc::default);
+
+impl PublicNames {
+    /// Whether the name has, or has had, a public address.
+    fn note(&self, name: &str, is_public: bool) -> bool {
+        let mut names = locked(&self.names);
+        let is_known = names.iter().any(|known| known == name);
+        if is_public && !is_known {
+            if names.len() >= PUBLIC_NAMES {
+                names.remove(0);
+            }
+            names.push(name.to_string());
+        }
+        is_public || is_known
+    }
+
+    fn forget(&self, name: &str) {
+        self.forgotten.fetch_add(1, Ordering::AcqRel);
+        locked(&self.names).retain(|known| known != name);
+    }
+}
+
+/// An admin saved this address (a link, or a host name) of a provider or a guide: where it leads is judged anew.
+pub fn forget_public_name(address: &str) {
+    let host = match address.contains("://") {
+        true => Url::parse(address),
+        false => Url::parse(&format!("http://{address}")),
+    };
+    if let Some(host) = host.ok().as_ref().and_then(Url::host_str) {
+        SEEN_HERE.forget(&host_key(host));
+    }
 }
 
 /// The names, looked up at most once in 30 s, and the check of what they lead to. A name that has
@@ -240,8 +287,7 @@ pub struct Resolver {
     turns: Arc<Semaphore>,
     /// Provider names last seen with a public address.
     seen_public: Mutex<HashSet<String>>,
-    /// The names an admin typed that have had a public address since the start (`typed`).
-    were_public: Mutex<HashSet<String>>,
+    public_names: Arc<PublicNames>,
     lookup_limit: Duration,
     lookup_turn: Duration,
     pub(crate) proxied_limit: Duration,
@@ -251,9 +297,12 @@ pub struct Resolver {
 
 impl Default for Resolver {
     fn default() -> Self {
-        Resolver::with(Arc::new(|name| {
-            Ok((name, 0u16).to_socket_addrs()?.map(|a| a.ip()).collect())
-        }))
+        let lookup: Lookup =
+            Arc::new(|name| Ok((name, 0u16).to_socket_addrs()?.map(|a| a.ip()).collect()));
+        Resolver {
+            public_names: SEEN_HERE.clone(),
+            ..Resolver::with(lookup)
+        }
     }
 }
 
@@ -264,7 +313,7 @@ impl Resolver {
             answers: Mutex::default(),
             turns: Arc::new(Semaphore::new(LOOKUPS)),
             seen_public: Mutex::default(),
-            were_public: Mutex::default(),
+            public_names: Arc::default(),
             lookup_limit: LOOKUP_LIMIT,
             lookup_turn: LOOKUP_TURN,
             proxied_limit: PROXIED_LOOKUP,
@@ -295,10 +344,13 @@ impl Resolver {
         if let Some(address) = crate::private_address::parse(&name) {
             return Ok(Arc::from([address]));
         }
+        let forgotten = self.public_names.forgotten.load(Ordering::Acquire);
         let cell = {
             let mut answers = locked(&self.answers);
             match answers.get(&name) {
-                Some(answer) if answer.at.elapsed() < KEEP => answer.found.clone(),
+                Some(answer) if answer.at.elapsed() < KEEP && answer.forgotten == forgotten => {
+                    answer.found.clone()
+                }
                 _ => {
                     if answers.len() >= KEEP_MAX {
                         let oldest = answers.iter().min_by_key(|(_, a)| a.at);
@@ -310,6 +362,7 @@ impl Resolver {
                     let answer = Answer {
                         at: Instant::now(),
                         found: found.clone(),
+                        forgotten,
                     };
                     answers.insert(name.clone(), answer);
                     found
@@ -395,18 +448,12 @@ impl Resolver {
     }
 
     /// Where a name leads that an admin typed (the provider, the guide): anywhere, but one that has a public address, or
-    /// had one since the start, not to this machine or a link-local address. Its name server is somebody else's. Home
-    /// addresses stay: at home the same name may have both.
+    /// had one since the start (or since an admin saved it), not to this machine or a link-local address. Its name server
+    /// is somebody else's. Home addresses stay: at home the same name may have both.
     fn typed(&self, host: &str, found: &Arc<[IpAddr]>) -> Found {
         let is_near = |a: IpAddr| is_not_public(a) && !is_home(a);
-        let name = host_key(host);
-        let was_public = {
-            let mut were_public = locked(&self.were_public);
-            if found.iter().any(|a| !is_not_public(*a)) && !were_public.contains(&name) {
-                were_public.insert(name.clone());
-            }
-            were_public.contains(&name)
-        };
+        let is_public = found.iter().any(|a| !is_not_public(*a));
+        let was_public = self.public_names.note(&host_key(host), is_public);
         if was_public && found.iter().any(|a| is_near(*a)) {
             return only(found, |a| !is_near(a));
         }
@@ -1294,6 +1341,54 @@ mod tests {
         .unwrap();
         let other = ask("two.example", "lan.example", &["192.168.1.6"], false).await;
         assert_eq!(other, Err(Failed::Refused { home: true }));
+    }
+
+    /// What one part of the program saw counts for all, until an admin saves the address.
+    #[tokio::test]
+    async fn a_public_name_is_known_to_all_until_it_is_saved() {
+        let near = Arc::new(AtomicBool::new(false));
+        let make = |names: &Arc<PublicNames>| {
+            let near = near.clone();
+            Resolver {
+                public_names: names.clone(),
+                ..Resolver::with(Arc::new(move |_| {
+                    let is_near = near.load(Ordering::Acquire);
+                    let address = if is_near {
+                        "127.0.0.1"
+                    } else {
+                        "93.184.216.34"
+                    };
+                    Ok(vec![address.parse().unwrap()])
+                }))
+            }
+        };
+        let names = Arc::default();
+        let (relay, images) = (make(&names), make(&names));
+        let facts = Facts {
+            provider: Some(Place {
+                host: "tv.example".into(),
+                port: 80,
+            }),
+            ..Facts::default()
+        };
+        let url = Url::parse("http://tv.example/").unwrap();
+        let reach = Reach::Relay {
+            home_network: false,
+        };
+        assert!(relay.allowed(&url, reach, &facts).await.is_ok());
+        near.store(true, Ordering::Release);
+        let refused = Err(Failed::Refused { home: false });
+        assert_eq!(images.allowed(&url, reach, &facts).await, refused);
+        // The answer that `relay` still keeps is one of before.
+        names.forget("tv.example");
+        for resolver in [&relay, &images] {
+            let found = resolver.allowed(&url, reach, &facts).await.unwrap();
+            assert_eq!(found[0].to_string(), "127.0.0.1");
+        }
+        for n in 0..200 {
+            names.note(&format!("{n}.example"), true);
+        }
+        assert_eq!(locked(&names.names).len(), PUBLIC_NAMES);
     }
 
     /// A name server that hangs: a name's own time starts at its turn, one without a turn is `Busy`

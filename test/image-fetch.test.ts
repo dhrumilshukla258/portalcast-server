@@ -3,7 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { initialConfig } from "@/config/server";
 import { fetchImage, ForbiddenHostError, ForbiddenRedirectError, isProviderImage, MAX_IMAGE_BYTES, readImageBody } from "@/infra/imageFetch";
-import { isProviderHost } from "@/infra/upstreamGuard";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { allowedAddresses, forgetPublicNames, isProviderHost } from "@/infra/upstreamGuard";
 import { stubNames } from "./fixtures/names";
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)]);
@@ -78,4 +80,29 @@ test("reading stops at the size cap", async () => {
   assert.equal(await readImageBody(new Response(new Uint8Array(PNG), { headers: { "content-length": String(MAX_IMAGE_BYTES + 1) } })), null);
   assert.equal((await readImageBody(new Response(new Uint8Array(PNG))))?.buf.length, PNG.length);
   assert.equal(await readImageBody(new Response("<html>")), null);
+});
+
+test("the provider's name, once it was public, brings no image from this machine until an admin saves it", async () => {
+  const server = http.createServer((_req, res) => void res.setHeader("connection", "close").end(PNG));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const port = (server.address() as AddressInfo).port;
+  Object.assign(initialConfig, { providerType: "stalker", hostname: "moved.example", port, https: false });
+  const now = Date.now;
+  let names = stubNames({ "moved.example": ["93.184.216.34"] });
+  const image = () => relay(`http://moved.example:${port}/a.png`);
+  try {
+    await allowedAddresses("moved.example");
+    names.restore();
+    names = stubNames({ "moved.example": ["127.0.0.1"] });
+    // As after the 30 s an answer is kept.
+    Date.now = () => now() + 60_000;
+    await assert.rejects(image(), ForbiddenHostError);
+    forgetPublicNames({ hostname: "Moved.example" });
+    assert.equal((await image()).image?.kind, "png");
+  } finally {
+    Date.now = now;
+    names.restore();
+    server.closeAllConnections();
+    server.close();
+  }
 });

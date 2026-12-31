@@ -19,6 +19,7 @@
 //!   POST /sports/leagues    the leagues and games Sports uses (src/infra/sportsOnline.ts, sports.rs) -> 204
 //!   POST /home/online       {tzOffsetMin, chartCountry, trending, netflix, countries, onAir}: the online lists Home uses (home_facts.rs) -> 204
 //!   POST /db/backup         {folder, keep, day}: the nightly backup (backup.rs) -> {summary}
+//!   POST /names/forget      {addresses}: an admin saved them, where they lead is judged anew (upstream.rs) -> 204
 //!   POST /provider/switch   {reason: "start" | "admin", defaults, direct}: which profile there is now (provider_side.rs) -> {ok, now} or {ok: false, why}
 //!   POST /provider/ask      {op, args, background}: a question for the provider -> {ok, slot}, {down} or {failed, paused}
 //!   POST /provider/download {id, series, isSeries, cmd} or {path}: a portal's file (provider_downloads.rs) -> its bytes, with `x-portalcast-ending`; 404 {error}, 502 {error}
@@ -446,6 +447,16 @@ async fn handle(request: Request<Incoming>, control: &Control) -> Response<Body>
                 }
                 Err(why) => json(&serde_json::json!({ "ok": false, "why": why })),
             }
+        }
+        (Method::POST, "/names/forget") => {
+            let Some(asked) = read_json(request).await else {
+                return status(StatusCode::BAD_REQUEST);
+            };
+            let addresses = asked["addresses"].as_array();
+            for address in addresses.into_iter().flatten().filter_map(|a| a.as_str()) {
+                crate::upstream::forget_public_name(address);
+            }
+            status(StatusCode::NO_CONTENT)
         }
         (Method::POST, "/provider/ask") => {
             let Some(side) = &control.provider else {

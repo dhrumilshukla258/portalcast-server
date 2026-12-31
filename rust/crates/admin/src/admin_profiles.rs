@@ -202,6 +202,19 @@ impl Row {
         self.config.as_ref().map(|config| open(config, key))
     }
 
+    /// An admin saved it: where its provider and its guide lead is judged anew (upstream.rs `typed`).
+    fn forget_public_names(&self, key: &[u8; 32]) {
+        let Some(config) = self.opened(key) else {
+            return;
+        };
+        for field in ["hostname", "m3uUrl", "xmltvUrl"] {
+            let address = config.get(field).map(serde_json::from_str::<String>);
+            if let Some(Ok(address)) = address {
+                crate::upstream::forget_public_name(&address);
+            }
+        }
+    }
+
     /// What the apps compare.
     fn stamp(&self, key: &[u8; 32]) -> String {
         let config = self.opened(key);
@@ -635,6 +648,7 @@ async fn change(
         Ok((changed, is_again))
     });
     let (changed, is_again) = made.await?;
+    changed.row.forget_public_names(&x.key);
     let mut why = None;
     if changed.is_retaken && !is_again {
         let done = Done {
@@ -692,6 +706,7 @@ pub async fn save(
         Ok(row)
     });
     let row = made.await?;
+    row.forget_public_names(&key);
     let detail = format!("IPTV profile {} created", row.id);
     let said = Said {
         status: 201,
