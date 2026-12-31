@@ -625,6 +625,10 @@ fn gunzip(mut packed: &[u8], limit: u64, out: &mut Vec<u8>) -> std::io::Result<(
         if out.len() as u64 >= limit || matches!(packed.first(), None | Some(0)) {
             return Ok(());
         }
+        // Too short for a head is not always one cut short: these bytes begin none.
+        if packed.len() > 1 && !packed.starts_with(&[0x1f, 0x8b]) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
     }
 }
 

@@ -241,10 +241,11 @@ async function readEmpty(profileId: number | undefined): Promise<EmptyState> {
   return row?.value && typeof row.value === "object" ? { ...row.value } : {};
 }
 
-/** Not asked this time: no guide at the last [EMPTY_IN_A_ROW] answers, asked less than [recheckMs] ago. */
+/** Not asked this time: no guide at the last [EMPTY_IN_A_ROW] answers, asked less than [recheckMs] ago. A time
+ * more than a minute ahead was noted by a clock that was wrong: asked again (Rust: time.rs, is_within). */
 export function skipEmpty(state: EmptyState, id: string, recheckMs: number, now = Date.now()): boolean {
   const e = state[id];
-  return recheckMs > 0 && !!e && e[0] >= EMPTY_IN_A_ROW && now - e[1] < recheckMs;
+  return recheckMs > 0 && !!e && e[0] >= EMPTY_IN_A_ROW && now - e[1] < recheckMs && !(e[1] > now + 60_000);
 }
 
 /** Whether the profile's stored guide has a programme that has not ended. One that cannot be read may have. */

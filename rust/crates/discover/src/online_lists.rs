@@ -1858,7 +1858,7 @@ mod fetch_tests {
         all_loaded(&r).await;
         r.stub
             .show(json!({ MOVIES: rate_limited(), SERIES: rate_limited() }));
-        for (hours, asked) in [(100, 2), (7, 3), (7, 3)] {
+        for (hours, asked) in [(100, 1), (7, 2), (7, 2)] {
             r.clock.store(T0 + hours * HOUR, Ordering::SeqCst);
             r.lists.refresh_due().await;
             assert_eq!(page1(&r.stub, MOVIES), asked, "{hours}");
