@@ -38,7 +38,15 @@ pub fn is_upstream_link(value: &str, origin: Option<&str>) -> bool {
     }
     // Node takes off the space before an address only together with the player's name.
     let url = bare.unwrap_or(value);
-    origin.is_none_or(|origin| origin.is_empty() || !url.starts_with(origin))
+    // The host must end where ours ends: "http://10.0.0.1" is not "http://10.0.0.10".
+    let is_own = |origin: &str| {
+        let own = origin.trim_end_matches('/');
+        !own.is_empty()
+            && url
+                .strip_prefix(own)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+    };
+    !origin.is_some_and(is_own)
 }
 
 /// sealCmd: a provider's address sealed for an app; anything else as it is.
@@ -78,6 +86,8 @@ mod tests {
             (" FFRT\u{a0} http://cdn.invalid/a", true),
             ("  http://cdn.invalid/a", true),
             ("http://tv.invalid/api/proxy?t=1", false),
+            ("http://tv.invalid.cdn.invalid/a", true),
+            ("http://tv.invalid:8080/a", true),
             ("ffmpeg http://tv.invalid/a", false),
             // As in Node, whose own check does not look past the space.
             (" http://tv.invalid/a", true),
