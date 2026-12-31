@@ -961,6 +961,108 @@
    "events": []
   },
   {
+   "name": "approve with a long dash and a space that is not one",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 1,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "userCode": " abc–def"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Device successfully authorized!"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABCDEF",
+     "userId": 1,
+     "status": "authorized",
+     "createdAt": "before",
+     "updatedAt": "now",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
+   "name": "approve with letters of another kind",
+   "path": "/api/auth/device/authorize",
+   "signedInAs": 1,
+   "users": [
+    {
+     "id": 1,
+     "email": "anna@example.org",
+     "name": "Anna",
+     "role": "user",
+     "isActive": true,
+     "avatarUrl": null
+    }
+   ],
+   "codes": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABSSDE",
+     "userId": null,
+     "status": "pending",
+     "expiresIn": 200
+    }
+   ],
+   "body": {
+    "userCode": "abßde"
+   },
+   "answer": {
+    "status": 200,
+    "body": {
+     "keys": [
+      "success",
+      "message"
+     ],
+     "success": true,
+     "message": "Device successfully authorized!"
+    }
+   },
+   "codesAfter": [
+    {
+     "deviceCode": "dev-1",
+     "userCode": "ABSSDE",
+     "userId": 1,
+     "status": "authorized",
+     "createdAt": "before",
+     "updatedAt": "now",
+     "expiresIn": 200
+    }
+   ],
+   "tokensAfter": [],
+   "events": []
+  },
+  {
    "name": "approve an expired code",
    "path": "/api/auth/device/authorize",
    "signedInAs": 1,
