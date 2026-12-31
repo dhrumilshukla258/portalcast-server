@@ -1,10 +1,9 @@
 // Writes rust/tests/cases/person.json: what GET /api/v2/people/{id} needs besides the cards,
 // from Node's own functions (src/content/people.ts personDetails and personCredits, then the
 // ordering and photo handling of personPage in src/routes/discover/index.ts, which is not
-// exported: its expressions are repeated here). fetchPerson is a stub: a case that makes Node ask
-// TMDB must say so (`fetches`), and Rust leaves it to Node. The "collation" part records
-// String.prototype.localeCompare for printable ASCII (the order of single characters and the sign
-// of random pairs), from which rust/crates/discover/src/person.rs derives its comparison.
+// exported: its expressions are repeated here). fetchPerson is a stub that gives nothing: a case that
+// makes Node ask TMDB must say so (`fetches`). The "collation" part records the sign of
+// String.prototype.localeCompare for random pairs of printable ASCII.
 // Run: node scripts/in-temp.mjs rust/tests/cases/gen-person.ts
 import fs from "fs";
 import os from "os";
@@ -23,13 +22,6 @@ const ORIGIN = "http://tv.example.invalid:3000";
 function collation() {
   const all: string[] = [];
   for (let c = 0x20; c <= 0x7e; c++) all.push(String.fromCharCode(c));
-  const sorted = [...all].sort((a, b) => a.localeCompare(b));
-  // Primary order: one character per group of characters that differ only in case.
-  const base = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" }) === 0;
-  const order: string[] = [];
-  for (const c of sorted) if (!order.some((o) => base(o, c))) order.push(c.toLowerCase());
-  for (const c of sorted) if (!order.includes(c.toLowerCase())) throw new Error(`character ${c} lost`);
-  for (const l of "abcdefghijklmnopqrstuvwxyz") if (!(l.localeCompare(l.toUpperCase()) < 0)) throw new Error("lowercase is not first");
   let seed = 12345;
   const rnd = () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -48,7 +40,7 @@ function collation() {
   for (let i = 0; i < 1500; i++) pairs.push([make("aAbB01 -_.", 5), make("aAbB01 -_.", 5), 0]);
   for (const p of pairs) p[2] = Math.sign(p[0].localeCompare(p[1]));
   if (!pairs.some((p) => p[2] === 0) || !pairs.some((p) => p[2] > 0) || !pairs.some((p) => p[2] < 0)) throw new Error("pairs lack a sign");
-  return { order: order.join(""), pairs };
+  return { pairs };
 }
 
 async function main() {
@@ -180,7 +172,7 @@ async function main() {
   for (const p of [8, 9, 11]) await credit("movie:1000", p, "cast", "X", 0);
   await credit("movie:1000", 10, "cast", "Zero", 0);
   await credit("movie:1000", 12, "cast", "Y", 0);
-  // person 13: a year Rust cannot read as JavaScript does; person 14: votes
+  // person 13: a year that is no number; person 14: votes
   await T("movie_y1", { tmdbId: 8001, isRepresentative: 1, year: "20x1", name: "Odd year" });
   await T("movie_y2", { tmdbId: 8002, isRepresentative: 1, year: "2001", name: "Normal" });
   await credit("movie:8001", 13, "cast", null, 0);
@@ -194,7 +186,7 @@ async function main() {
   // Columns that are NULL are left out of the dump (they load as NULL again), to keep the file small.
   for (const t of TABLES) tables[t] = (await rows(`SELECT * FROM \`${t}\` ORDER BY rowid`)).map((r) => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== null)));
 
-  interface Ask { name: string; id: number; hidden?: string[]; fetches?: boolean; rustNone?: boolean }
+  interface Ask { name: string; id: number; hidden?: string[]; fetches?: boolean }
   const ASKS: Ask[] = [
     { name: "many titles, groups, roles, billing", id: 1 },
     { name: "the same with hidden titles", id: 1, hidden: ["movie_9", "movie_2", "movie_local1", "series_8"] },
@@ -202,14 +194,14 @@ async function main() {
     { name: "writers only", id: 3 },
     { name: "details with no credits", id: 4 },
     { name: "name ties in one year", id: 5 },
-    { name: "a name that is not ASCII ties in a year", id: 6, rustNone: true },
+    { name: "a name that is not ASCII ties in a year", id: 6 },
     { name: "non-ASCII names in years of their own", id: 7 },
-    { name: "details asked from TMDB: stale", id: 8, fetches: true, rustNone: true },
-    { name: "details asked from TMDB: never checked", id: 9, fetches: true, rustNone: true },
+    { name: "details asked from TMDB: stale", id: 8, fetches: true },
+    { name: "details asked from TMDB: never checked", id: 9, fetches: true },
     { name: "tmdbPersonId 0 never asks", id: 10 },
-    { name: "unreadable check time with a TMDB id", id: 11, fetches: true, rustNone: true },
+    { name: "unreadable check time with a TMDB id", id: 11, fetches: true },
     { name: "check time with no TMDB id is not read", id: 12 },
-    { name: "a year that is not plain digits", id: 13, rustNone: true },
+    { name: "a year that is not plain digits", id: 13 },
     { name: "votes", id: 14 },
     { name: "unknown id", id: 999 },
   ];
@@ -222,7 +214,7 @@ async function main() {
     const d = await personDetails(a.id, fetchPerson);
     if (asked !== !!a.fetches) throw new Error(`${a.name}: fetch ${asked}`);
     if (!d) {
-      cases.push({ name: a.name, id: a.id, hidden: [], now, fetches: false, rustNone: false, found: false });
+      cases.push({ name: a.name, id: a.id, hidden: [], now, fetches: false, found: false });
       continue;
     }
     const hidden = new Set(a.hidden ?? []);
@@ -231,18 +223,17 @@ async function main() {
     const order = credits.map((c, i) => ({ i, lead: c.lead ? 1 : 0, v: votes(c.row) })).sort((x, y) => y.lead - x.lead || y.v - x.v);
     const shown = { ...d, photo: d.photo ? proxiedImageUrl(d.photo, ORIGIN) : null };
     cases.push({
-      name: a.name, id: a.id, hidden: [...hidden], now, fetches: !!a.fetches, rustNone: !!a.rustNone, found: true,
+      name: a.name, id: a.id, hidden: [...hidden], now, fetches: !!a.fetches, found: true,
       details: JSON.stringify(shown),
       credits: credits.map((c) => ({ id: c.row.id, roles: JSON.stringify(c.roles), lead: c.lead })),
       knownFor: order.map((o) => o.i),
     });
   }
-  const answered = cases.filter((c) => !c.rustNone).length;
   if (!cases.some((c) => c.found === false)) throw new Error("no unknown id");
   const out = { secret: SECRET, origin: ORIGIN, imageCacheGb: 200, tables, collation: collation(), cases };
   const file = path.join(here, "person.json");
   fs.writeFileSync(file, JSON.stringify(out) + "\n");
-  console.log(`person.json: ${cases.length} cases (${answered} Rust answers), ${fs.statSync(file).size} bytes`);
+  console.log(`person.json: ${cases.length} cases, ${fs.statSync(file).size} bytes`);
 }
 
 main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });

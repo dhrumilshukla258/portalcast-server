@@ -9,14 +9,13 @@
 //! minutes BEHIND UTC); Home only asks for "today", so the daylight-saving offset of another date
 //! is never needed.
 //!
-//! Left to Node (None): a language row whose name this has no table entry for (`home_names.rs`,
-//! generated from Intl.DisplayNames: the two-letter lower-case codes), a default chart country
-//! with letters beyond ASCII (JS upper-casing differs), and, for the charts, a list that is
-//! missing or past its TTL (Node answers and fetches it again).
+//! Left to Node (None): for the charts, a list that is missing or past its TTL (Node answers and
+//! fetches it again).
 
 use crate::home_facts::{ChartList, Facts, Online};
 use crate::home_names::LANGUAGE_NAMES;
 use crate::similar::Ranks;
+use portalcast_base::language_names::LANGUAGES;
 use std::collections::HashSet;
 
 const DAY_MS: i64 = 86_400_000;
@@ -138,21 +137,26 @@ enum Spec {
 
 struct Pending {
     key: String,
-    /// None: the language has no entry in the name table.
-    title: Option<String>,
+    title: String,
     spec: Spec,
 }
 
-fn language_name(code: &str) -> Option<&'static str> {
-    LANGUAGE_NAMES
-        .binary_search_by_key(&code, |&(c, _)| c)
-        .ok()
-        .map(|i| LANGUAGE_NAMES[i].1)
+/// homeThemes.ts `languageName`: the code itself when it has no name. Two and three letters each
+/// have their table.
+fn language_name(code: &str) -> &str {
+    let table = if code.len() == 2 {
+        LANGUAGE_NAMES
+    } else {
+        LANGUAGES
+    };
+    match table.binary_search_by_key(&code, |&(c, _)| c) {
+        Ok(i) if !table[i].1.eq_ignore_ascii_case(code) => table[i].1,
+        _ => code,
+    }
 }
 
 /// Today's themed rows for one viewer: up to `count`, each ranked best first, only titles `ok`
-/// allows. None when a row's language name is not in the table, or when the facts are shorter than
-/// the index.
+/// allows. None when the facts are shorter than the index.
 pub fn daily_themes<R: Ranks>(args: &ThemeArgs<R>) -> Option<Vec<Theme>> {
     let n = args.idx.count();
     let facts = args.facts;
@@ -168,17 +172,17 @@ pub fn daily_themes<R: Ranks>(args: &ThemeArgs<R>) -> Option<Vec<Theme>> {
         match kind {
             0 => Pending {
                 key: format!("theme:classics:{g}"),
-                title: Some(format!("{g} classics")),
+                title: format!("{g} classics"),
                 spec: Spec::Classics(g),
             },
             1 => Pending {
                 key: format!("theme:gems:{g}"),
-                title: Some(format!("Hidden gems: {g}")),
+                title: format!("Hidden gems: {g}"),
                 spec: Spec::Gems(g),
             },
             _ => Pending {
                 key: format!("theme:recent:{g}"),
-                title: Some(format!("Recent {g} favourites")),
+                title: format!("Recent {g} favourites"),
                 spec: Spec::Recent(g),
             },
         }
@@ -188,25 +192,25 @@ pub fn daily_themes<R: Ranks>(args: &ThemeArgs<R>) -> Option<Vec<Theme>> {
             let y = this_year - 1 - (rng.next() * 12.0).floor() as i32;
             return Pending {
                 key: format!("theme:year:{y}"),
-                title: Some(format!("Best of {y}")),
+                title: format!("Best of {y}"),
                 spec: Spec::Year(y),
             };
         }
         let d = *rng.pick(&[1970, 1980, 1990, 2000, 2010]).unwrap_or(&1970);
         Pending {
             key: format!("theme:decade:{d}"),
-            title: Some(format!("{d}s favourites")),
+            title: format!("{d}s favourites"),
             spec: Spec::Decade(d),
         }
     };
     let language_theme = |code: &str| Pending {
         key: format!("theme:lang:{code}"),
-        title: language_name(code).map(|name| format!("Best in {name}")),
+        title: format!("Best in {}", language_name(code)),
         spec: Spec::Language(code.to_string()),
     };
     let all_time = || Pending {
         key: "theme:alltime".to_string(),
-        title: Some("All-time greats".to_string()),
+        title: "All-time greats".to_string(),
         spec: Spec::AllTime,
     };
 
@@ -259,7 +263,7 @@ pub fn daily_themes<R: Ranks>(args: &ThemeArgs<R>) -> Option<Vec<Theme>> {
             if ranks.len() >= args.min_row {
                 out.push(Theme {
                     key: theme.key,
-                    title: theme.title?,
+                    title: theme.title,
                     ranks,
                 });
                 break;
@@ -379,10 +383,8 @@ pub fn viewer_countries(
 ) -> Option<Vec<String>> {
     let fallback = if chart_country.is_empty() {
         "US".to_string()
-    } else if chart_country.is_ascii() {
-        chart_country.to_ascii_uppercase()
     } else {
-        return None;
+        chart_country.to_uppercase()
     };
     let mut votes: Vec<(String, f64)> = Vec::new();
     let mut total = 0.0;
@@ -635,7 +637,6 @@ mod tests {
         let data = cases();
         let facts = facts_of(&data["catalog"]);
         let idx = catalog_of(&data["catalog"]);
-        let (mut answered, mut left) = (0, 0);
         let all = data["themes"].as_array().unwrap();
         assert_eq!(all.len(), 60);
         for (i, c) in all.iter().enumerate() {
@@ -666,11 +667,6 @@ mod tests {
                 this_year: year_of(now, tz),
             };
             let got = daily_themes(&args);
-            if c["needsName"].as_bool().unwrap() {
-                assert_eq!(got, None, "case {i}");
-                left += 1;
-                continue;
-            }
             let want: Vec<Theme> = c["themes"]
                 .as_array()
                 .unwrap()
@@ -687,9 +683,22 @@ mod tests {
                 })
                 .collect();
             assert_eq!(got, Some(want), "case {i} {}", c["seed"]);
-            answered += 1;
         }
-        assert_eq!((answered, left), (58, 2));
+    }
+
+    #[test]
+    fn every_language_has_a_name() {
+        // Recorded from Node: Intl.DisplayNames, else the code.
+        for (code, name) in [
+            ("en", "English"),
+            ("fil", "Filipino"),
+            ("yue", "Cantonese"),
+            ("cn", "cn"),
+            ("qqq", "qqq"),
+        ] {
+            assert_eq!(language_name(code), name);
+        }
+        assert!(LANGUAGES.is_sorted_by_key(|(code, _)| *code));
     }
 
     #[test]
@@ -705,7 +714,6 @@ mod tests {
         let data = cases();
         let all = data["countries"].as_array().unwrap();
         assert_eq!(all.len(), 30);
-        let (mut answered, mut left) = (0, 0);
         for (i, c) in all.iter().enumerate() {
             let chart = c["chart"].as_str().unwrap();
             let weights: Vec<(String, f64)> = c["weights"]
@@ -720,15 +728,8 @@ mod tests {
                 })
                 .collect();
             let got = viewer_countries(chart, &weights);
-            if chart.is_ascii() {
-                assert_eq!(got, Some(strings(&c["out"])), "case {i}");
-                answered += 1;
-            } else {
-                assert_eq!(got, None, "case {i}");
-                left += 1;
-            }
+            assert_eq!(got, Some(strings(&c["out"])), "case {i}");
         }
-        assert_eq!((answered, left), (29, 1));
     }
 
     fn chart_list(v: &Value) -> ChartList {

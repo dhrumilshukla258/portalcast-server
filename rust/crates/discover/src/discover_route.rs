@@ -254,10 +254,13 @@ impl Asked {
             "/api/v2/search/people" => {
                 let mut query = given.get("q").cloned().unwrap_or_default();
                 // `slice(0, 100)`, in UTF-16 units.
-                if query.is_ascii() {
-                    query.truncate(100);
-                } else if query.encode_utf16().count() > 100 {
-                    return None;
+                let mut units = 0;
+                let is_over = |c: char| {
+                    units += c.len_utf16();
+                    units > 100
+                };
+                if let Some(end) = query.find(is_over) {
+                    query.truncate(end);
                 }
                 let limit = match given.get("limit") {
                     None => 30,
@@ -328,6 +331,14 @@ impl Asked {
         self.version.as_deref()
     }
 
+    /// The person whose page is asked for.
+    pub fn person(&self) -> Option<i64> {
+        match self.what {
+            What::Person(id) => Some(id),
+            _ => None,
+        }
+    }
+
     /// Changes something: it needs the connection that writes.
     pub fn writes(&self) -> bool {
         matches!(self.what, What::Add(_) | What::Remove(_))
@@ -347,6 +358,8 @@ pub struct Ctx<'a> {
     /// The online lists Home uses, as Node last sent them.
     pub online: Option<Arc<Online>>,
     pub now_ms: u64,
+    /// TMDB was asked for the person of this page, when it was time to: what is stored is what there is.
+    pub is_person_asked: bool,
     /// Set when Home needs online lists Node has not sent: the countries to ask it for.
     pub wanted: std::cell::RefCell<Option<Vec<String>>>,
 }
@@ -637,7 +650,7 @@ impl Discover {
                 return why("index_missing");
             };
             if i.from.profile != Some(profile) || i.from.words.as_ref() != ctx.title_words {
-                return None;
+                return why("index_missing");
             }
             (i.index.clone(), i.facts.clone()?, i.from.change, i.titles)
         };
@@ -706,7 +719,9 @@ impl Discover {
         };
         let rules = catalog.rules(ctx.title_words);
         let (home, may_keep) = if asked.what == What::Home {
-            let profile = catalog.read(|conn, _| active_profile(conn))??;
+            let Some(profile) = catalog.read(|conn, _| active_profile(conn))? else {
+                return why("no_profile");
+            };
             let (rows, may_keep) = self.home_rows(catalog, asked, ctx, profile)?;
             (Some(rows), may_keep)
         } else {
@@ -716,7 +731,9 @@ impl Discover {
         // person or a credit changed since.
         let from_file = matches!(asked.what, What::PeopleSearch { .. } | What::People { .. });
         catalog.read(|conn, file| {
-            let profile = active_profile(conn)??;
+            let Some(profile) = active_profile(conn)? else {
+                return why("no_profile");
+            };
             let current = match &index {
                 None => false,
                 Some((_, from)) => {
@@ -803,7 +820,10 @@ impl Discover {
                     work.people_search(found)?
                 }
                 What::People { role, kind, page } => {
-                    work.people(file?, extras.as_deref()?, role, kind, *page)?
+                    let Some(extras) = extras.as_deref() else {
+                        return why("not_ready");
+                    };
+                    work.people(file?, extras, role, kind, *page)?
                 }
                 What::Progress => {
                     let outcome = crate::progress::progress(conn, ctx.user, &ctx.images)?;
@@ -832,7 +852,9 @@ impl Discover {
 /// PUT and DELETE /api/user/list/{id}, on the connection that writes.
 pub fn write(conn: &mut Connection, asked: &Asked, user: i64, now_ms: u64) -> Option<Outcome> {
     // Without one Node refuses: its answer.
-    let profile = active_profile(conn)??;
+    let Some(profile) = active_profile(conn)? else {
+        return why("no_profile");
+    };
     let ok = |json: String| Some(reply(StatusCode::OK, json));
     match &asked.what {
         What::Add(id) => match crate::viewer::add_to_list(conn, user, profile, id, now_ms)? {
@@ -1058,6 +1080,9 @@ impl Work<'_> {
         let Found::Person(person) = self.find_person(id)? else {
             return Some(None);
         };
+        if person.is_old && !self.ctx.is_person_asked {
+            return why("details_old");
+        }
         let credits: Vec<_> = person.credits.iter().collect();
         Some(Some(format!(
             r#"{{"person":{},"credits":{}}}"#,
@@ -1192,6 +1217,15 @@ mod tests {
             What::Rows(vec!["A".into(), "B".into()])
         );
         assert_eq!(get("/api/v2/people/12", "").unwrap().what, What::Person(12));
+        assert_eq!(get("/api/v2/people/12", "").unwrap().person(), Some(12));
+        // Cut after 100 characters as JavaScript counts them, in any script.
+        for (sent, kept) in [("a", 100), ("%C3%A9", 100), ("%F0%9F%98%80", 50)] {
+            let asked = get("/api/v2/search/people", &format!("q={}", sent.repeat(130))).unwrap();
+            let What::PeopleSearch { query, .. } = asked.what else {
+                panic!("{sent}");
+            };
+            assert_eq!(query.chars().count(), kept, "{sent}");
+        }
         assert_eq!(get("/api/user/list/ids", "").unwrap().what, What::MyListIds);
         for (path, query) in [
             ("/api/v2/people/012", ""),

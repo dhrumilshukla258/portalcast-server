@@ -35,6 +35,7 @@ use crate::enrich_sources::{Online, Web};
 use crate::imdb_match::ImdbIndex;
 use crate::integrity::{Repair, Repaired};
 use crate::jellyfin_sync::{self, JfCtx};
+use crate::js_json::JsObject;
 use crate::library_probe::{self, Probing};
 use crate::library_scan::{ByTmdb, Disks, ScanCtx, scan};
 use crate::list_side::{Call, Lists};
@@ -687,6 +688,17 @@ impl TitleSide {
         }
     }
 
+    /// A person as people.ts personDetails gives them: TMDB is asked first when it is time to, and its answer stored.
+    pub async fn refresh_person(self: &Arc<Self>, id: i64) -> Result<Option<JsObject>, String> {
+        let found = self.apart(move |me| {
+            Box::pin(async move {
+                let web = me.web();
+                people_jobs::person_details(&me.given.database, &web, id, now_ms()).await
+            })
+        });
+        found.await.unwrap_or_else(|| Err("the server ends".into()))
+    }
+
     // ---- what the lists say -------------------------------------------------------------------------
 
     /// The call to Node for list_side.rs, of whose questions those about titles are answered here.
@@ -1223,24 +1235,10 @@ impl TitleSide {
                 let Some(id) = message["id"].as_i64() else {
                     return bad();
                 };
-                let person = self
-                    .apart(move |me| {
-                        Box::pin(async move {
-                            let web = me.web();
-                            let found =
-                                people_jobs::person_details(&me.given.database, &web, id, now_ms());
-                            found.await
-                        })
-                    })
-                    .await;
-                Some(match person {
-                    Some(Ok(person)) => {
-                        let person = person.map_or("null".to_string(), |person| person.to_json());
-                        Ok(format!("{{\"ok\":{person}}}"))
-                    }
-                    Some(Err(why)) => Err(why),
-                    None => Err("the server ends".into()),
-                })
+                Some(self.refresh_person(id).await.map(|person| {
+                    let person = person.map_or("null".to_string(), |person| person.to_json());
+                    format!("{{\"ok\":{person}}}")
+                }))
             }
             "/titles/note" => {
                 let what = match message["what"].as_str() {

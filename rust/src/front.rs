@@ -4243,6 +4243,15 @@ async fn answer_here(
             ))
         }
     };
+    // TMDB's details of a person are stored first, when it is time for them.
+    let titles_here = state.calls.titles.get();
+    let person = discover_page
+        .as_ref()
+        .and_then(|(asked, ..)| asked.person());
+    if let (Some(titles), Some(id)) = (titles_here, person) {
+        titles.refresh_person(id).await;
+    }
+    let is_person_asked = titles_here.is_some() || crate::alone::is_on();
     let kept = discover_page
         .as_ref()
         .map(|(asked, ..)| (asked.kept(), asked.personal()));
@@ -4372,6 +4381,7 @@ async fn answer_here(
                     home_version: home_version.as_deref(),
                     online,
                     now_ms,
+                    is_person_asked,
                     wanted: std::cell::RefCell::default(),
                 };
                 let made = discover.answer(&catalog, asked, &ctx);
