@@ -147,7 +147,7 @@ const GENRES = [["1_movie_10", "Hindi Films", "movie", 1], ["1_movie_11", "World
 const MEDIA = [[1, "episode", "7001", 1920, 800], [1, "episode", "7003", 1280, 720], [1, "movie", "101", 3840, 2160], [2, "episode", String(SPAN + 7001), 720, 480], [1, "episode", "8801", 1920, 1080], [1, "episode", "1", 640, 360]];
 
 // ---- requests --------------------------------------------------------------------------------
-interface Ask { url: string; origin?: string; user?: number; sql?: string; restart?: boolean; node?: string; portal?: Row }
+interface Ask { url: string; origin?: string; user?: number; sql?: string; restart?: boolean; node?: string; counts?: number; portal?: Row }
 interface Scenario { name: string; profile?: number; native?: boolean; steps: Ask[] }
 const M = (q: string, more: Partial<Ask> = {}): Ask => ({ url: `/api/v2/movies?${q}`, ...more });
 const S = (q: string, more: Partial<Ask> = {}): Ask => ({ url: `/api/v2/series?${q}`, ...more });

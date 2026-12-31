@@ -7,10 +7,8 @@
 //! logo: the logos are Node's state, which reaches Rust in the answer stamp (`channelLogos`,
 //! content/channels.ts channelStampState).
 //!
-//! Left to Node (None): a name with a
-//! character this engine's case folding reads differently (`title_clean::exact`), stored
-//! values of a type Node would turn into something else (text in a number column), and the
-//! cases catalog_page.rs leaves to Node (images, media_info ids).
+//! Left to Node (None): stored values of a type Node would turn into something else (text in a
+//! number column), and the cases catalog_page.rs leaves to Node (images, media_info ids).
 
 use crate::catalog_page::{
     Cell, ImageCtx, MediaIds, PageCtx, json_str, proxied_image_url, to_fixed1, with_video_info,
@@ -18,7 +16,7 @@ use crate::catalog_page::{
 use crate::js_json::JsObject;
 use crate::local_titles;
 use crate::settings::js_trim;
-use crate::title_clean::{self, Rules, compile};
+use crate::title_clean::{Rules, compile};
 use regex::Regex;
 use rusqlite::Connection;
 use std::collections::{HashMap, HashSet};
@@ -194,7 +192,7 @@ fn card(
     let name = row.text(NAME)?;
     let (network, shown) =
         ctx.rules
-            .card_title(name, text_or_empty(c(TRIMMED))?, text_or_empty(c(YEAR))?)?;
+            .card_title(name, text_or_empty(c(TRIMMED))?, text_or_empty(c(YEAR))?);
     let network_logo = match &network {
         Some(n) => channel_logo(n, ctx)?.filter(|l| !l.is_empty()),
         None => None,
@@ -421,7 +419,7 @@ static TRAILING_YEAR: LazyLock<Regex> =
     LazyLock::new(|| compile(r"\s+[(\[]?(?:19|20)\d{2}[)\]]?$", false));
 static MARKER_EDGE: LazyLock<Regex> = LazyLock::new(|| compile(r"[\s\-–:|,.(]+$", false));
 
-/// seasonParts.ts seasonMarkerOf, as whether there is one (`name` passes title_clean::exact).
+/// seasonParts.ts seasonMarkerOf, as whether there is one.
 fn has_season_marker(rules: &Rules, name: &str) -> bool {
     let key = rules.normalize_title_key(name);
     let key = TRAILING_YEAR.replacen(&key, 1, "");
@@ -528,9 +526,6 @@ pub fn variants(
     let mut language = Vec::with_capacity(all.len());
     for row in &all {
         let name = row.text(NAME)?;
-        if !title_clean::exact(name) {
-            return None;
-        }
         table.push((
             row.text(ID)?.to_string(),
             name.to_string(),
@@ -544,9 +539,6 @@ pub fn variants(
             local_titles::CATEGORY.to_string()
         } else {
             let category = series_names.get(&category_key(row)?).cloned().flatten();
-            if category.as_deref().is_some_and(|c| !title_clean::exact(c)) {
-                return None;
-            }
             ctx.rules.audio_language_of(name, category.as_deref())
         });
     }

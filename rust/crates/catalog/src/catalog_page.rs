@@ -658,7 +658,7 @@ fn without_upstream_fields(item: &mut JsObject, ctx: &PageCtx) -> Option<()> {
         Some(raw) => js_string(Some(raw))?,
         None => String::new(),
     };
-    let (key, clean) = ctx.rules.title_fields(&name, &year)?;
+    let (key, clean) = ctx.rules.title_fields(&name, &year);
     item.set("title_key", Some(json_str(&key)));
     item.set("clean_name", Some(json_str(&clean)));
     Some(())

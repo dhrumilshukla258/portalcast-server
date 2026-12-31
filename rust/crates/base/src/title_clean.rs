@@ -10,12 +10,13 @@
 //! portal) come from Node in the answer stamp (`titleWords`), the changes title cleaning uses at
 //! that moment.
 //!
-//! Left to Node (None): a name with a character this engine's case folding matches to an
-//! ASCII letter and JavaScript's does not (U+017F, U+212A).
+//! Two letters (U+017F, U+212A) this engine's case folding matches to an ASCII letter and
+//! JavaScript's does not: the patterns get others in their place (`lend`).
 
 use crate::settings::js_trim;
 use regex::{Captures, Regex};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -662,7 +663,7 @@ static CATEGORY_LANGUAGES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(
 });
 
 /// False for a name with U+017F or U+212A: this engine's case folding matches those to ASCII
-/// letters and JavaScript's does not, so a caller leaves such a request to Node.
+/// letters and JavaScript's does not. A pattern gets such a name by way of `lend`.
 pub fn exact(name: &str) -> bool {
     !name.contains([LONG_S, KELVIN])
 }
@@ -671,6 +672,16 @@ const LONG_S: char = '\u{17f}';
 const KELVIN: char = '\u{212a}';
 /// A small letter without a capital and a capital without a small one.
 const STAND_INS: [char; 2] = ['\u{138}', '\u{3d2}'];
+
+/// `name` for a pattern without case: the two letters of `exact` as others of their kind that nothing here folds, so
+/// a letter, as in JavaScript, and never an "s" or a "k".
+pub fn lend(name: &str) -> Cow<'_, str> {
+    if exact(name) || name.contains(STAND_INS) {
+        return Cow::Borrowed(name);
+    }
+    let [small, capital] = STAND_INS.map(String::from);
+    Cow::Owned(name.replace(LONG_S, &small).replace(KELVIN, &capital))
+}
 
 /// The patterns built from the lists (defaults, with one portal's changes).
 pub struct Rules {
@@ -894,15 +905,12 @@ impl Rules {
         js_trim(&g).to_string()
     }
 
-    /// titleClean.ts stripReleaseNoise. The two letters of `exact` go through it as others of their kind that nothing here
-    /// folds: a letter for the patterns, as in JavaScript, and never an "s" or a "k".
+    /// titleClean.ts stripReleaseNoise.
     pub fn strip_release_noise(&self, name: &str) -> String {
-        if exact(name) || name.contains(STAND_INS) {
+        let Cow::Owned(lent) = lend(name) else {
             return self.strip_exact(name);
-        }
+        };
         let [small, capital] = STAND_INS;
-        let lent = name.replace(LONG_S, &small.to_string());
-        let lent = lent.replace(KELVIN, &capital.to_string());
         let stripped = self.strip_exact(&lent).replace(small, "\u{17f}");
         stripped.replace(capital, "\u{212a}")
     }
@@ -941,7 +949,7 @@ impl Rules {
     pub fn quality_tags(&self, name: &str) -> Vec<String> {
         let mut seen: HashSet<String> = HashSet::new();
         let mut tags = Vec::new();
-        for m in self.quality_re.find_iter(name) {
+        for m in self.quality_re.find_iter(&lend(name)) {
             let tag = js_trim(m.as_str());
             if seen.insert(tag.to_uppercase()) {
                 tags.push(tag.to_string());
@@ -952,6 +960,7 @@ impl Rules {
 
     /// titleClean.ts extractLanguageInfo: (audio, subtitles).
     fn language_info(&self, name: &str) -> (Option<&str>, Option<&str>) {
+        let name: &str = &lend(name);
         let sub = self.sub_tag_re.captures(name);
         let subtitles = sub.as_ref().and_then(|c| self.alias_of(c.get(1)?.as_str()));
         let remaining = match sub.as_ref().and_then(|c| c.get(0)) {
@@ -973,10 +982,9 @@ impl Rules {
         measured: Option<&str>,
         original: Option<&str>,
     ) -> Option<String> {
-        let odd = ['\u{17f}', '\u{212a}'];
-        if name.contains(odd) || category.is_some_and(|c| c.contains(odd)) {
-            return None;
-        }
+        let name: &str = &lend(name);
+        let category = category.map(lend);
+        let category = category.as_deref();
         let measured = measured.filter(|m| !m.is_empty());
         let subtitles = self.language_info(name).1;
         let audio = self.audio_language_of(name, category);
@@ -1003,7 +1011,8 @@ impl Rules {
     /// titleClean.ts channelOf: the channel a title airs on, when its name starts with one and
     /// a real title follows.
     pub fn channel_of(&self, name: &str) -> Option<String> {
-        let (spelling, title) = self.split_channel(name)?;
+        let name = lend(name);
+        let (spelling, title) = self.split_channel(&name)?;
         if self.strip_noise(title).is_empty() {
             return None;
         }
@@ -1018,7 +1027,7 @@ impl Rules {
 
     /// seasonParts.ts audioLanguageOf: the audio language of one provider copy; "" when none.
     pub fn audio_language_of(&self, name: &str, category: Option<&str>) -> String {
-        let cat = category.unwrap_or("");
+        let cat: &str = &lend(category.unwrap_or(""));
         if SOUTH_RE.is_match(cat) && DUB_RE.is_match(cat) {
             return "Hindi".to_string();
         }
@@ -1035,6 +1044,7 @@ impl Rules {
     /// titleClean.ts languageOfCategory: an ISO 639-1 code, or None (no language, several, or subtitles).
     pub fn language_of_category(&self, title: Option<&str>) -> Option<String> {
         let t = title.unwrap_or("").to_lowercase();
+        let t = lend(&t);
         if t.is_empty() || SUB_WORD_RE.is_match(&t) {
             return None;
         }
@@ -1055,16 +1065,8 @@ impl Rules {
     }
 
     /// discover/index.ts toMediaItem's title: (the channel, the name shown). `trimmed` is the
-    /// stored trimmedName and `year` the stored year, "" when null. None: left to Node.
-    pub fn card_title(
-        &self,
-        name: &str,
-        trimmed: &str,
-        year: &str,
-    ) -> Option<(Option<String>, String)> {
-        if !exact(name) {
-            return None;
-        }
+    /// stored trimmedName and `year` the stored year, "" when null.
+    pub fn card_title(&self, name: &str, trimmed: &str, year: &str) -> (Option<String>, String) {
         let network = self.channel_of(name);
         let own = || {
             if trimmed.is_empty() {
@@ -1092,15 +1094,12 @@ impl Rules {
         } else {
             without_year
         };
-        Some((network, shown))
+        (network, shown)
     }
 
     /// shared.ts withTitleKey: (`title_key`, `clean_name`) for an item's name and its year
-    /// text (`item.year || item.releaseDate`). None: left to Node (see the module note).
-    pub fn title_fields(&self, name: &str, year: &str) -> Option<(String, String)> {
-        if name.contains(['\u{17f}', '\u{212a}']) {
-            return None;
-        }
+    /// text (`item.year || item.releaseDate`).
+    pub fn title_fields(&self, name: &str, year: &str) -> (String, String) {
         let stripped = self.strip_release_noise(name);
         let cleaned = if stripped.is_empty() {
             name.to_string()
@@ -1115,7 +1114,7 @@ impl Rules {
             cleaned.clone()
         };
         let clean_name = if no_year.is_empty() { cleaned } else { no_year };
-        Some((self.normalize_title_key(name), clean_name))
+        (self.normalize_title_key(name), clean_name)
     }
 }
 
@@ -1215,7 +1214,7 @@ mod tests {
                     "{name:?} ({})",
                     set["label"]
                 );
-                let (key, clean) = rules.title_fields(name, year).expect("answered");
+                let (key, clean) = rules.title_fields(name, year);
                 assert_eq!(
                     key,
                     case["key"].as_str().expect("key"),
@@ -1260,7 +1259,7 @@ mod tests {
                 "recorded cases (node scripts/in-temp.mjs rust/tests/cases/gen-version-label.ts)",
             );
         let all: Value = serde_json::from_str(&text).expect("cases JSON");
-        let mut answered = 0;
+        let (mut answered, mut odd) = (0, 0);
         for set in all["sets"].as_array().expect("sets") {
             let edits = Edits::from_stamp(&set["edits"]).expect("edits apply");
             let rules = Rules::new(edits.as_ref());
@@ -1276,10 +1275,12 @@ mod tests {
                         set["label"]
                     );
                     answered += 1;
+                    odd += usize::from(!exact(name));
                 }
             }
         }
         assert!(answered > 2000, "only {answered} labels answered");
+        assert!(odd >= 20, "only {odd} with a letter of `exact`");
     }
 
     #[test]
@@ -1299,12 +1300,22 @@ mod tests {
     }
 
     #[test]
+    fn a_title_with_such_a_letter_has_its_key_and_name() {
+        let rules = Rules::new(None);
+        let fields = |name: &str| rules.title_fields(name, "");
+        let of = |key: &str, name: &str| (key.to_string(), name.to_string());
+        let want = of("mi\u{17f}sion", "Mi\u{17f}sion");
+        assert_eq!(fields("Mi\u{17f}sion HD"), want);
+        // toLowerCase makes a plain "k" of this one.
+        let want = of("king harbour", "\u{212a}ing Harbour");
+        assert_eq!(fields("\u{212a}ing Harbour 4K"), want);
+    }
+
+    #[test]
     fn changes_this_cannot_apply_exactly_are_left_to_node() {
         assert_eq!(Edits::from_stamp(&Value::Null), Some(None));
         let not_a_word = serde_json::json!({ "tags": { "add": [7] } });
         assert_eq!(Edits::from_stamp(&not_a_word), None);
-        let rules = Rules::new(None);
-        assert_eq!(rules.title_fields("Mi\u{17f}sion HD", ""), None);
     }
 
     #[test]
@@ -1312,16 +1323,13 @@ mod tests {
         let text = std::fs::read_to_string(crate::testing::cases().join("cards.json"))
             .expect("recorded cases (node scripts/in-temp.mjs rust/tests/cases/gen-cards.ts)");
         let all: Value = serde_json::from_str(&text).expect("cases JSON");
-        let (mut checked, mut left) = (0, 0);
+        let (mut checked, mut odd) = (0, 0);
         for set in all["helpers"].as_array().expect("helpers") {
             let edits = Edits::from_stamp(&set["edits"]).expect("edits apply");
             let rules = Rules::new(edits.as_ref());
             for case in set["names"].as_array().expect("names") {
                 let name = case[0].as_str().expect("name");
-                if !exact(name) {
-                    left += 1;
-                    continue;
-                }
+                odd += usize::from(!exact(name));
                 let at = |i: usize| case[i].as_str().map(String::from);
                 let label = format!("{name:?} ({})", set["label"]);
                 assert_eq!(rules.channel_of(name), at(1), "channel_of {label}");
@@ -1349,7 +1357,7 @@ mod tests {
             }
         }
         assert!(checked >= 300, "only {checked} names checked");
-        assert!(left >= 1, "no name was left to Node");
+        assert!(odd >= 2, "no name with a letter of `exact`");
     }
 
     #[test]

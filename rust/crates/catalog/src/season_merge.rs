@@ -5,8 +5,7 @@
 //! A merged season's id names the parts it comes from ("m:2:15362.2~20983.5602"), so whoever gets
 //! it back knows the season's number and where to ask, whichever half made it.
 //!
-//! Left to Node (None): names with a character the patterns read another way than JavaScript, and
-//! numbers with a fraction.
+//! Left to Node (None): numbers with a fraction.
 
 use crate::cards::hidden_keys;
 use crate::catalog_changed::js_string;
@@ -16,7 +15,7 @@ use crate::episode_info::{episode_number_of, given, number_of};
 use crate::js_json::JsObject;
 use crate::local_titles::CATEGORY;
 use crate::settings::js_trim;
-use crate::title_clean::{Rules, compile, exact};
+use crate::title_clean::{Rules, compile, lend};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension};
 use std::cmp::Reverse;
@@ -62,7 +61,7 @@ static BARE_EPISODE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// seasonMarkerOf (`name` passes title_clean::exact).
+/// seasonMarkerOf.
 pub fn season_marker(rules: &Rules, name: &str) -> Option<Marker> {
     let key = rules.normalize_title_key(name);
     let key = TRAILING_YEAR.replacen(&key, 1, "");
@@ -228,9 +227,6 @@ pub fn find_parts(
         .ok()?
         .collect::<Result<_, _>>()
         .ok()?;
-    if !members.iter().all(|m| exact(&m.name)) {
-        return None;
-    }
     if !members
         .iter()
         .any(|m| season_marker(rules, &m.name).is_some())
@@ -244,9 +240,6 @@ pub fn find_parts(
     let mut languages: HashMap<&str, String> = HashMap::new();
     for m in &members {
         let category = series.get(&m.category).or_else(|| movies.get(&m.category));
-        if category.is_some_and(|c| !exact(c)) {
-            return None;
-        }
         let language = rules.audio_language_of(&m.name, category.map(String::as_str));
         languages.insert(&m.id, language);
     }
@@ -278,9 +271,6 @@ pub fn find_parts(
     parts.sort_by_key(|p| !p.opened);
     // One part alone too, when its name says which season it is.
     let name = name?;
-    if !exact(&name) {
-        return None;
-    }
     let show = parts.len() > 1 || season_marker(rules, &name).is_some();
     Some(show.then_some(parts))
 }
@@ -298,7 +288,7 @@ pub fn qualities(conn: &Connection, rules: &Rules, sources: &[Source]) -> Option
                 .optional()
                 .ok()?;
             let name = name.flatten().unwrap_or_default();
-            exact(&name).then(|| quality_rank(rules, &name, None))
+            Some(quality_rank(rules, &name, None))
         })
         .collect()
 }
@@ -321,9 +311,9 @@ fn provider_number(item: &JsObject) -> Option<Option<i64>> {
     }
     let name = match given(&[item.get("name"), item.get("season_name")]) {
         None => String::new(),
-        raw => js_string(raw).filter(|name| exact(name))?,
+        raw => js_string(raw)?,
     };
-    if let Some(found) = SEASON_NAME.captures(&name) {
+    if let Some(found) = SEASON_NAME.captures(&lend(&name)) {
         return found.get(1)?.as_str().parse().ok().map(Some);
     }
     // Xtream: the id is the number.
@@ -423,9 +413,9 @@ pub fn merge_seasons(
 fn has_own_title(item: &JsObject) -> Option<bool> {
     let name = match given(&[item.get("name"), item.get("title")]) {
         None => String::new(),
-        raw => js_string(raw).filter(|name| exact(name))?,
+        raw => js_string(raw)?,
     };
-    Some(!BARE_EPISODE.is_match(&name))
+    Some(!BARE_EPISODE.is_match(&lend(&name)))
 }
 
 /// mergeEpisodeLists: each episode from the best copy that has it, copies given best first with

@@ -6,8 +6,8 @@
 //!
 //! A season TMDB was not asked for yet is `Season::Missing`: the caller decides who asks.
 //!
-//! Left to Node (None): names with a character the patterns read another way than JavaScript, and
-//! values of a type or form this cannot turn into JavaScript's text or number for certain.
+//! Left to Node (None): values of a type or form this cannot turn into JavaScript's text or number
+//! for certain.
 
 use crate::catalog_changed::{cached_text, js_string};
 use crate::catalog_page::{
@@ -15,7 +15,7 @@ use crate::catalog_page::{
 };
 use crate::js_json::{JsObject, falsy};
 use crate::settings::js_trim;
-use crate::title_clean::{compile, exact};
+use crate::title_clean::{compile, lend};
 pub use portalcast_base::js_number::number_of;
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension};
@@ -51,7 +51,7 @@ fn count_of(raw: Option<&str>) -> Option<i64> {
     (n.fract() == 0.0 && n <= MAX_SAFE as f64).then_some(n as i64)
 }
 
-/// `String(item.name || item.title || "")`, when the patterns below read it as JavaScript does.
+/// `String(item.name || item.title || "")`, for the patterns below.
 fn name_of(item: &JsObject) -> Option<String> {
     let raw = [item.get("name"), item.get("title")]
         .into_iter()
@@ -59,8 +59,7 @@ fn name_of(item: &JsObject) -> Option<String> {
         .find(|raw| !falsy(raw));
     match raw {
         None => Some(String::new()),
-        // The patterns' case folding differs from JavaScript's on two characters.
-        raw => js_string(raw).filter(|name| exact(name)),
+        raw => js_string(raw).map(|name| lend(&name).into_owned()),
     }
 }
 
@@ -279,10 +278,7 @@ pub fn apply_tmdb_episodes(
             && (is_placeholder(&stripped) || repeated.contains(&stripped.to_lowercase()))
         {
             let tmdb_name = js_trim(tmdb_name);
-            if !exact(tmdb_name) {
-                return None;
-            }
-            let name = if GENERIC_EPISODE.is_match(tmdb_name) {
+            let name = if GENERIC_EPISODE.is_match(&lend(tmdb_name)) {
                 format!("Episode {n}")
             } else {
                 format!("Episode {n}. {tmdb_name}")
@@ -409,7 +405,8 @@ mod tests {
                 Some(Some(4)),
             ),
             (r#"{"name":"Pilot"}"#, Some(None)),
-            ("{\"name\":\"Epi\u{17f}ode 3\"}", None),
+            ("{\"name\":\"Epi\u{17f}ode 3\"}", Some(None)),
+            ("{\"name\":\"Episode 3. \u{212a}ing\"}", Some(Some(3))),
         ] {
             assert_eq!(episode_number_of(&item(json)), want, "{json}");
         }
