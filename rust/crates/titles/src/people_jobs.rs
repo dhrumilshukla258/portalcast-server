@@ -158,6 +158,11 @@ fn decide(c: &Connection, now: u64, share: &Share) -> rusqlite::Result<Option<i6
     }
 }
 
+/// Whether `content_meta` is empty or down by over a tenth since it held `titles`.
+fn is_down(titles: i64, now: i64) -> bool {
+    now == 0 || (titles - now) * 10 > titles
+}
+
 /// Deletes the rows `ids` (rowids) of `from` that still meet `cond`, `CHUNK` at a time with one statement
 /// each, in its own short write. With a `guard` (the titles `content_meta` had when it was decided) it stops
 /// when `content_meta` is empty or down by over a tenth since.
@@ -172,8 +177,7 @@ fn drop_rows(
     for chunk in ids.chunks(CHUNK) {
         let t = immediate(c)?;
         if let Some(titles) = guard {
-            let now = count_titles(&t)?;
-            if now == 0 || (titles - now) * 10 > titles {
+            if is_down(titles, count_titles(&t)?) {
                 break;
             }
         }
@@ -226,7 +230,14 @@ pub fn tidy_at(c: &mut Connection, now: u64) -> rusqlite::Result<(usize, usize)>
     let persons = ids_of(c, &format!("SELECT id FROM people WHERE {no_list}"))?;
     let gone = drop_rows(c, "people", no_list, &persons, None)?;
     let t = immediate(c)?;
-    write_record(&t, Some(count_titles(&t)?), None)?;
+    // A catalog that shrank while this ran is not the new size: the next run is held against the one decided on.
+    let after = count_titles(&t)?;
+    let size = if is_down(titles, after) {
+        titles
+    } else {
+        after
+    };
+    write_record(&t, Some(size), None)?;
     t.commit()?;
     Ok((removed, gone))
 }
@@ -1273,6 +1284,31 @@ mod tests {
         );
         let (lists, persons) = tidy_at(&mut conn, 1_800_000_000_000).unwrap();
         assert_eq!((lists, persons), (0, 1199));
+    }
+
+    #[test]
+    fn a_catalog_that_shrinks_during_a_run_is_not_taken_as_its_new_size() {
+        let mut tables = titles_of_people(10);
+        tables["content_meta"] = (1..=10)
+            .map(|i| {
+                json!({
+                    "id": format!("movie_{i}"), "type": "movie", "name": "A", "source": "tmdb", "tmdbId": i,
+                    "createdAt": "", "updatedAt": "",
+                })
+            })
+            .collect();
+        let db = TempDb::new(&tables);
+        let mut conn = db.open();
+        write_record(&conn, Some(10), None).unwrap();
+        // One list's title is gone, and as it is deleted the catalog is lost.
+        conn.execute_batch(
+            "UPDATE title_people SET titleKey = 'movie:999' WHERE personId = 1;
+             CREATE TRIGGER lose AFTER DELETE ON title_people
+             BEGIN DELETE FROM content_meta WHERE id != 'movie_1'; END",
+        )
+        .unwrap();
+        assert_eq!(tidy_at(&mut conn, 1_800_000_000_000).unwrap().0, 1);
+        assert_eq!(record_of(&conn), (10, None, None));
     }
 
     // ── what the recording does not reach ──────────────────────────────────────
