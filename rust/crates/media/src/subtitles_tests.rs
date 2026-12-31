@@ -568,6 +568,50 @@ async fn set_up(folder: &Path) -> (Arc<Subtitles>, Arc<Stub>, Connection, With) 
     (subtitles, stub, conn, with)
 }
 
+/// A disk that did not answer in time says nothing about its files.
+#[tokio::test]
+async fn a_file_that_was_away_has_its_hash_when_it_is_back() {
+    let folder = TempFolder::new("subtitles-away");
+    let (subtitles, _stub, conn, with) = set_up(&folder.0).await;
+    let (method, headers) = (Method::GET, HeaderMap::new());
+    let (stamp, facts, tokens) = (api::Stamp::default(), facts(), StreamTokens::default());
+    let ctx = Ctx {
+        request: api::Asked {
+            method: &method,
+            headers: &headers,
+            secure: false,
+        },
+        path: SEARCH,
+        query: None,
+        ip: "127.0.0.1",
+        agent: None,
+        stamp: &stamp,
+        facts: &facts,
+        config: &with.config,
+        home_network: true,
+        secret: &with.secret,
+        tokens: &tokens,
+        server_keys: ServerKeys {
+            open_subtitles: ServerKey::None,
+            subdl: ServerKey::None,
+        },
+        user: 1,
+        viewer: "u1@example.invalid",
+    };
+    let file = FileRow::of(&conn, 8).unwrap().unwrap();
+    let films = folder.0.join("tree/films");
+    let (here, away) = (films.join("long.mkv"), films.join("away.mkv"));
+    let hash = || subtitles.hash_of("local:8", Some(&file), &ctx);
+    std::fs::rename(&here, &away).unwrap();
+    assert_eq!(hash().await, Ok(None));
+    std::fs::rename(&away, &here).unwrap();
+    let known = hash().await;
+    assert!(matches!(known, Ok(Some(_))), "{known:?}");
+    // And that is kept.
+    std::fs::rename(&here, &away).unwrap();
+    assert_eq!(hash().await, known);
+}
+
 const COUNTED: &str = "api.gestdown.info/subtitles/download/s1s1s1s1s1";
 const ID: &str = "gd:s1s1s1s1s1";
 
