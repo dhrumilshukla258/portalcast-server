@@ -10,7 +10,8 @@
 //! caller leaves such a message to Node (`exact`).
 //!
 //! Sizes are cut by UTF-16 units as JS does (`slice(0, 160)`); a cut through a pair of units gives
-//! text no Rust string can hold: those answers are left to Node (`exact` false).
+//! text no Rust string can hold: those answers are left to Node (`exact` false). Without Node the half character
+//! is shown as a replacement sign: one long name must not take all of Sports with it.
 
 use regex::Regex;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -160,6 +161,14 @@ pub fn slice160(s: &str) -> Option<String> {
         return Some(s.to_string());
     }
     String::from_utf16(&units[..160]).ok()
+}
+
+/// `slice160`; `is_alone`: nobody else answers, so a half character becomes a replacement sign.
+fn programme_name(s: &str, is_alone: bool) -> Option<String> {
+    slice160(s).or_else(|| {
+        let units: Vec<u16> = s.encode_utf16().take(160).collect();
+        is_alone.then(|| String::from_utf16_lossy(&units))
+    })
 }
 
 // ---- Needles --------------------------------------------------------------------------------
@@ -344,7 +353,7 @@ pub fn match_games<G: GuideWalk>(
                 }
                 let list = set.by_game.entry(games[*i].id.clone()).or_default();
                 if list.len() < MAX_CHANNELS && !list.iter().any(|m| m.channel_id == channel) {
-                    match slice160(name) {
+                    match programme_name(name, crate::rust_switch::is_on()) {
                         Some(programme) => list.push(GameMatch {
                             channel_id: channel.to_string(),
                             programme,
@@ -846,7 +855,7 @@ pub fn guide_games_from(
         for a in &at {
             let m = GameMatch {
                 channel_id: a.channel_id.clone(),
-                programme: slice160(&a.name)?,
+                programme: programme_name(&a.name, crate::rust_switch::is_on())?,
             };
             match channels.iter_mut().find(|c| c.channel_id == m.channel_id) {
                 Some(c) => *c = m,
@@ -963,6 +972,15 @@ mod tests {
             .iter()
             .map(|s| s.as_str().unwrap().to_string())
             .collect()
+    }
+
+    #[test]
+    fn a_name_cut_inside_a_character_is_shown_without_node() {
+        let long = format!("{}\u{1F3CF} final", "a".repeat(159));
+        assert_eq!(programme_name(&long, false), None);
+        let shown = format!("{}\u{FFFD}", "a".repeat(159));
+        assert_eq!(programme_name(&long, true), Some(shown));
+        assert_eq!(programme_name("short", true), Some("short".into()));
     }
 
     #[test]
