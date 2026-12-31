@@ -139,6 +139,24 @@ impl NodeJobs for JobsInNode {
     }
 }
 
+/// Ends the links of these names of a viewer and what is open on them: here at once, then in Node.
+pub fn end_streams(
+    tokens: Arc<StreamTokens>,
+    news: Arc<NodeNews>,
+    viewers: Vec<String>,
+) -> impl Future<Output = ()> + Send + 'static {
+    let at = now_ms();
+    let (links, open) = tokens.end_viewer(&viewers, at);
+    crate::front::log(json!({ "event": "viewer_streams_ended", "links": links, "open": open }));
+    async move {
+        let message = json!({ "viewers": viewers, "at": at });
+        news.tell("/__front/viewer-ended", message, NODE_KNOWS)
+            .await;
+        // What Node had made by then and only just handed over.
+        tokens.end_viewer(&viewers, at);
+    }
+}
+
 impl Desk {
     /// `is_left`: whether `RUST_LEAVE` names an area; `settings`: why the settings' page is Node's.
     pub fn new(
@@ -420,18 +438,7 @@ impl Desk {
                 }
             }
             After::StreamsEnd(viewers) => {
-                let at = now_ms();
-                let (links, open) = given.tokens.end_viewer(&viewers, at);
-                crate::front::log(
-                    json!({ "event": "viewer_streams_ended", "links": links, "open": open }),
-                );
-                let message = json!({ "viewers": viewers, "at": at });
-                given
-                    .news
-                    .tell("/__front/viewer-ended", message, NODE_KNOWS)
-                    .await;
-                // What Node had made by then and only just handed over.
-                given.tokens.end_viewer(&viewers, at);
+                end_streams(given.tokens.clone(), given.news.clone(), viewers).await;
             }
             After::HistoryGone {
                 user,

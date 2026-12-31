@@ -40,6 +40,8 @@ test("the live connection tells and does nothing before sign-in", async () => {
   const { User } = await import("../src/models/User");
   const { createJWT } = await import("../src/auth/jwt");
   const { forgetAccountStatus } = await import("../src/auth/accountStatus");
+  const { accessTokenFor } = await import("../src/auth/accessToken");
+  const { revokeAllForUser } = await import("../src/services/RefreshTokens");
   const { SocketService } = await import("../src/services/SocketService");
   await initDB();
   await loadSettings();
@@ -106,4 +108,28 @@ test("the live connection tells and does nothing before sign-in", async () => {
   assert.deepEqual(phone.last("receivers_list"), []);
   assert.equal(desk.last("config_changed").hash, "other");
   assert.equal(service.getActiveDeviceCount(), 0);
+
+  // Signed out everywhere: what an older token opened ends, a feed asked for without signing in too; a newer one goes on.
+  await viewer.update({ isActive: true } as any);
+  await admin.update({ role: "admin" } as any);
+  const again = async (u: any) => { await u.reload(); forgetAccountStatus(u.id); return { token: accessTokenFor(u) }; };
+  const [tablet, logs, off] = [open("tablet"), open("logs"), open("off")];
+  await tablet.send("join_user_room", await again(viewer));
+  await logs.send("start_logging", await again(admin));
+  await off.send("start_logging", await again(admin));
+  await off.send("stop_logging");
+  const heard = () => {
+    service.broadcastConfigChange("x");
+    service.broadcastLog("info", "line", "now");
+    return [tablet, logs, off].map((s) => s.heard().filter((e: string) => e === "config_changed" || e === "server_log").length);
+  };
+  await service.recheck();
+  assert.deepEqual(heard(), [1, 1, 0]);
+  for (const u of [viewer, admin]) await revokeAllForUser(u.id, "test");
+  await service.recheck();
+  assert.deepEqual(heard(), [1, 1, 0]);
+  await tablet.send("join_user_room", await again(viewer));
+  await logs.send("start_logging", await again(admin));
+  await service.recheck();
+  assert.deepEqual(heard(), [2, 2, 0]);
 });

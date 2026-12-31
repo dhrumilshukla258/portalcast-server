@@ -12,6 +12,7 @@ test("a password reset ends the account's sessions, and nobody else's", async ()
   const { User } = await import("../src/models/User");
   const { issueRefreshToken, activeSessions } = await import("../src/services/RefreshTokens");
   const { hashPassword } = await import("../src/auth/password");
+  const { mintStreamToken, resolveStreamToken } = await import("../src/services/StreamTokens");
   const account = async (email: string) => {
     const { hash, salt } = hashPassword("Old-pass1!");
     return User.create({ email, name: "Someone", role: "user", isActive: true, passwordHash: hash, salt } as any);
@@ -25,11 +26,14 @@ test("a password reset ends the account's sessions, and nobody else's", async ()
   const server = Hapi.server();
   server.route(authRoutes);
   const reset = (password: string) => server.inject({ method: "POST", url: "/api/auth/reset-password", payload: { token, password } });
+  const link = (viewer: string) => mintStreamToken("http://provider.example/film.mkv", viewer);
+  const [theirs, byNumber, other] = [link("one@example.com"), link(`user:${one.id}`), link("two@example.com")];
   assert.equal((await reset("weak")).statusCode, 400);
   assert.equal((await activeSessions(one.id)).length, 2, "a refused password changes nothing");
   assert.equal((await reset("New-pass1!")).statusCode, 200);
   assert.equal((await activeSessions(one.id)).length, 0);
   assert.equal((await activeSessions(two.id)).length, 1);
+  assert.deepEqual([theirs, byNumber, other].map((token) => !!resolveStreamToken(token)), [false, false, true], "their stream links end too");
 });
 
 test("a reset mail names the configured public address, whatever the request says", async () => {

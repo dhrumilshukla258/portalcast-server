@@ -402,8 +402,10 @@ fn a_new_password_ends_sign_ins_and_pairings() {
     assert_eq!(left(&db), (3, 3), "asking alone ends nothing");
     let token = token_of(&made.letters[0]).unwrap();
     let body = json!({ "token": token, "password": GOOD });
-    post(RESET, &db, &config(), now, &body);
+    let reset = post(RESET, &db, &config(), now, &body);
     assert_eq!(left(&db), (2, 2));
+    let names = viewer_labels(1, Some("anna@example.org"));
+    assert_eq!(reset.streams_end, names, "its stream links end too");
 
     // The first set-up with the address of an ordinary account, which has a reset link too.
     let db = fill();
@@ -414,6 +416,7 @@ fn a_new_password_ends_sign_ins_and_pairings() {
     let set_up = post(SETUP, &db, &config(), now, &body);
     assert_eq!(set_up.outcome.status, StatusCode::OK);
     assert_eq!(set_up.changed, Some(1));
+    assert_eq!(set_up.streams_end, names);
     assert_eq!(left(&db), (2, 2));
     let body = json!({ "token": token, "password": GOOD });
     let late = post(RESET, &db, &config(), now, &body);
@@ -618,7 +621,9 @@ fn a_new_password_ends_access_tokens() {
         ip: IP,
     };
     let body = json!({ "email": "anna@example.org", "password": GOOD });
-    let answer = crate::auth::login(db_ref, &ctx, &login, &body).unwrap();
+    let answer = crate::auth::login(db_ref, &ctx, &login, &body)
+        .unwrap()
+        .outcome;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.json);
     let answer: Value = serde_json::from_str(&answer.json).unwrap();
     let new = answer["accessToken"].as_str().unwrap();

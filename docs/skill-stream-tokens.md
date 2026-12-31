@@ -86,6 +86,8 @@ All of these call `streamTokenFromRequest(request)` (or `resolveStreamToken(toke
 
 No exceptions remain — every stream-adjacent route requires a per-request token resolving to the exact resource being served.
 
+**When links end with their viewer** (`endStreamsOf`, `src/services/viewerStreams.ts`; Rust: `end_streams`, `rust/src/admin_desk.rs`): the account is switched off or deleted, gets a new password (Admin, a reset link, the first set-up) or is signed out everywhere by an admin. What is open on them ends too. An ordinary sign-out ends none.
+
 **Where a relay may connect** (`src/infra/upstreamGuard.ts`): the provider's own host anywhere; any other host when it is public, or on the home network while Admin › Settings › "Allow streams from the home network" is on (the default) or the provider is at home itself; this machine never. With `HTTP_PROXY`/`HTTPS_PROXY` set, the proxy makes the connections and this check only sees the proxy. ffprobe and ffmpeg (`/api/media/*`) get the address left after redirects (`src/streaming/finalAddress.ts`), but open a playlist's entries themselves, unchecked.
 
 ## Sealed upstream links (`src/infra/sealedCmd.ts`, Rust: `rust/crates/base/src/sealed_cmd.rs`)

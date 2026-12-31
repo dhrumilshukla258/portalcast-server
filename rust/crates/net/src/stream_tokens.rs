@@ -21,8 +21,8 @@
 //! - An older Node never puts anything: `header_for_node` then adds nothing. With an older front
 //!   door, RUST_LEAVE=tokens, or no front door, Node keeps all tokens as before.
 //!
-//! - A viewer an admin switches off, deletes or gives a new password loses their links and what is open on them
-//!   (`end_viewer`, `hold`), in both processes; an ordinary sign-out ends none. A link names its viewer by email, or by
+//! - A viewer who is switched off, deleted, given a new password or signed out everywhere by an admin loses their links
+//!   and what is open on them (`end_viewer`, `hold`), in both processes; an ordinary sign-out ends none. A link names its viewer by email, or by
 //!   number without one (outcome.rs `viewer_labels`).
 //!
 //! The half that answers a request records its security events (`stream_events::refusal` for routes

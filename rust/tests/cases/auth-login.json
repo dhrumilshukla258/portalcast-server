@@ -1338,7 +1338,7 @@
        "role": "admin"
       },
       "jti": "undefined",
-      "expiresIn": 3600
+      "expiresIn": 3601
      },
      "refreshToken": {
       "signed": true,
@@ -1383,8 +1383,8 @@
      "role": "admin",
      "isActive": 1,
      "preferences": null,
-     "passwordHash": "set",
-     "salt": "5a1t8",
+     "passwordHash": null,
+     "salt": null,
      "avatarUrl": null,
      "lastLogin": "now",
      "createdAt": "before",

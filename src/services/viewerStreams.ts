@@ -1,5 +1,5 @@
-// An account an admin switches off, deletes or gives a new password loses its stream links, and what is open on them ends;
-// an ordinary sign-out ends neither. The rules are in rust/crates/net/src/stream_tokens.rs (`end_viewer`). Whatever this server
+// An account that is switched off or deleted, gets a new password (from an admin, by a reset link, in the first set-up) or is
+// signed out everywhere by an admin loses its stream links, and what is open on them ends; an ordinary sign-out ends neither. The rules are in rust/crates/net/src/stream_tokens.rs (`end_viewer`). Whatever this server
 // sends through the front door is ended there too; without it, or with RUST_LEAVE=tokens, an open stream runs to its
 // end here and only its link is gone.
 
@@ -14,7 +14,7 @@ export function endLinksHere(viewers: string[], at: number): void {
   dropChannelResponses();
 }
 
-/** After Admin > Users changed `user` here: every name their links can have (streamUserLabel). */
+/** After `user` was changed here: every name their links can have (streamUserLabel). */
 export async function endStreamsOf(user: { id: number; email?: string | null }): Promise<void> {
   const viewers = [...(user.email ? [user.email] : []), `user:${user.id}`];
   const at = Date.now();

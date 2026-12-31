@@ -1042,62 +1042,12 @@
     "name": "Anna G"
    },
    "answer": {
-    "status": 200,
+    "status": 403,
     "body": {
      "keys": [
-      "accessToken",
-      "refreshToken",
-      "user"
+      "error"
      ],
-     "accessToken": {
-      "signed": true,
-      "keys": [
-       "userId",
-       "email",
-       "role",
-       "exp"
-      ],
-      "payload": {
-       "userId": 1,
-       "email": "anna@example.org",
-       "role": "admin"
-      },
-      "jti": "undefined",
-      "expiresIn": 3600
-     },
-     "refreshToken": {
-      "signed": true,
-      "keys": [
-       "userId",
-       "type",
-       "clientType",
-       "jti",
-       "fam",
-       "exp"
-      ],
-      "payload": {
-       "userId": 1,
-       "type": "refresh",
-       "clientType": "web",
-       "fam": "new"
-      },
-      "jti": "string",
-      "expiresIn": 2592000
-     },
-     "user": {
-      "keys": [
-       "id",
-       "email",
-       "name",
-       "role",
-       "avatarUrl"
-      ],
-      "id": 1,
-      "email": "anna@example.org",
-      "name": "Anna",
-      "role": "admin",
-      "avatarUrl": "https://img.example.org/old.png"
-     }
+     "error": "Your account is disabled. Please contact the administrator."
     }
    },
    "usersAfter": [
@@ -1109,19 +1059,12 @@
      "isActive": 0,
      "preferences": null,
      "avatarUrl": "https://img.example.org/old.png",
-     "lastLogin": "now",
+     "lastLogin": null,
      "createdAt": "before",
-     "updatedAt": "now"
+     "updatedAt": "before"
     }
    ],
-   "tokensAfter": [
-    {
-     "userId": 1,
-     "clientType": "web",
-     "ip": "127.0.0.1",
-     "expiresIn": 2592000
-    }
-   ],
+   "tokensAfter": [],
    "events": []
   },
   {

@@ -15,9 +15,11 @@
 //! - A reset letter goes to an account that is switched on and has a password of its own, at most
 //!   every ten minutes; the answer is always the same.
 //! - A new password ends the account's sign-ins in the same transaction: its refresh tokens, its
-//!   access tokens (`signInsEndedAt`, route_gate.rs is_over) and the pairing codes it approved.
+//!   access tokens (`signInsEndedAt`, route_gate.rs is_over) and the pairing codes it approved. Its
+//!   stream links end right after (`Made::streams_end`).
 //! - Set-up looks for an admin and makes one in one transaction, so two at once give one. An account
-//!   it takes over loses its sign-ins, pairing codes and reset link.
+//!   it takes over loses its sign-ins, pairing codes, stream links and reset link.
+//! - An account that is not switched on and becomes an admin's by a sign-in starts over (`start_over`).
 //!
 //! Hashing a password takes a fifth of a second of one core. TURNS lets three at a time have a thread,
 //! here or in Node, so that no flood of them takes the threads the database needs or Node's only one.
@@ -36,6 +38,7 @@ use crate::settings::{Settings, js_string, js_trim};
 use crate::sign_in_page::{MIN_PASSWORD, mark_set_up, needs_set_up};
 use crate::time::{parse_sequelize_date, sequelize_date};
 use hyper::StatusCode;
+use portalcast_net::outcome::viewer_labels;
 use rusqlite::types::Value as Stored;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::Value;
@@ -165,6 +168,8 @@ pub struct Made {
     pub is_setting_saved: bool,
     /// This account's role changed or its sign-ins ended: the gate forgets what it knows of it.
     pub changed: Option<i64>,
+    /// The links of these names of a viewer end, with what is open on them (stream_tokens.rs `end_viewer`).
+    pub streams_end: Vec<String>,
 }
 
 impl From<Outcome> for Made {
@@ -174,6 +179,7 @@ impl From<Outcome> for Made {
             letters: Vec::new(),
             is_setting_saved: false,
             changed: None,
+            streams_end: Vec::new(),
         }
     }
 }
@@ -366,11 +372,11 @@ fn new_password(
         return Some(refused(WEAK).into());
     }
     let hash = token_hash(token);
-    let found: rusqlite::Result<Option<(i64, Stored)>> = lock(db)
+    let found: rusqlite::Result<Option<(i64, Option<String>, Stored)>> = lock(db)
         .query_row(
-            "SELECT id, resetTokenExpires FROM users WHERE resetToken = ?1",
+            "SELECT id, email, resetTokenExpires FROM users WHERE resetToken = ?1",
             [&hash],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional();
     let invalid = || {
@@ -379,14 +385,14 @@ fn new_password(
             ..refused("Invalid or expired reset token")
         })
     };
-    let user = match found {
+    let (user, email) = match found {
         Err(e) => return Some(broken("reset-password", &e.to_string()).into()),
-        Ok(None | Some((_, Stored::Null))) => return Some(invalid()),
-        Ok(Some((user, Stored::Text(ends)))) => {
+        Ok(None | Some((_, _, Stored::Null))) => return Some(invalid()),
+        Ok(Some((user, email, Stored::Text(ends)))) => {
             if ctx.now_ms > parse_sequelize_date(&ends)? {
                 return Some(invalid());
             }
-            user
+            (user, email)
         }
         Ok(Some(_)) => return None,
     };
@@ -412,6 +418,7 @@ fn new_password(
             log_ended(user, ended, "password reset");
             Made {
                 changed: Some(user),
+                streams_end: viewer_labels(user, email.as_deref()),
                 ..Made::from(done("Password reset successfully. You can now log in."))
             }
         }
@@ -439,6 +446,21 @@ fn end_sign_ins(
         "UPDATE refresh_tokens SET revokedAt = ?1, revokedReason = ?2, updatedAt = ?1 WHERE userId = ?3 AND revokedAt IS NULL",
         params![sequelize_date(ctx.now_ms), reason, user],
     )
+}
+
+/// An account nobody has let in, or that was switched off, becomes an admin's: whatever was set up on it before ends,
+/// its password and reset link too. How many sign-ins ended.
+pub(crate) fn start_over(
+    tx: &Transaction,
+    ctx: &Context,
+    user: i64,
+    reason: &str,
+) -> rusqlite::Result<usize> {
+    tx.execute(
+        "UPDATE users SET passwordHash = NULL, salt = NULL, resetToken = NULL, resetTokenExpires = NULL WHERE id = ?1",
+        [user],
+    )?;
+    end_sign_ins(tx, ctx, user, reason)
 }
 
 pub fn log_ended(user: i64, count: usize, reason: &str) {
@@ -558,6 +580,7 @@ fn set_up(db: &Mutex<Connection>, ctx: &Context, config: &Config, body: &Value) 
             letters: Vec::new(),
             is_setting_saved,
             changed: Some(user.id),
+            streams_end: known.map_or_else(Vec::new, |id| viewer_labels(id, Some(&email))),
         }))
     };
     Some(match run() {

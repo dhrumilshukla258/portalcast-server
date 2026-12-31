@@ -22,6 +22,7 @@
 //! Anything these do not handle exactly as Node does (a user id that is not a whole number, a
 //! token whose expiry is not a whole number, a password that is not text) is left to Node (`None`).
 
+use crate::accounts_write::{Made, log_ended, start_over};
 use crate::api::{error, object};
 use crate::route_gate::{ACCESS_S, ended_second, is_over, js_truthy};
 use crate::secret::Secret;
@@ -502,6 +503,12 @@ pub(crate) fn signed_in(
     format!("{},\"user\":{user_json}}}", &tokens[..tokens.len() - 1])
 }
 
+/// The same words in src/routes/account/auth.ts.
+const DISABLED: &str = "Your account is disabled. Please contact the administrator.";
+
+/// Why the sign-ins of an account that was switched off end when its admin signs in (`start_over`).
+const ADMIN_SIGN_IN: &str = "admin sign-in";
+
 /// Whether this body of a sign-in holds an admin's email (any, while none is configured) and the admin
 /// password: such a sign-in hashes nothing.
 pub fn is_admin_sign_in(config: &LoginConfig, body: &Value) -> bool {
@@ -528,15 +535,13 @@ pub fn login(
     ctx: &Context,
     config: &LoginConfig,
     body: &Value,
-) -> Option<Outcome> {
+) -> Option<Made> {
     let lock = || db.lock().unwrap_or_else(|e| e.into_inner());
     let email = body.get("email").unwrap_or(&Value::Null);
     let password = body.get("password").unwrap_or(&Value::Null);
     if !truthy(email) || !truthy(password) {
-        return Some(reply(
-            StatusCode::BAD_REQUEST,
-            error("Missing email or password"),
-        ));
+        let missing = error("Missing email or password");
+        return Some(reply(StatusCode::BAD_REQUEST, missing).into());
     }
     let email = normalized_email(email.as_str()?);
     let password = password.as_str()?;
@@ -556,46 +561,58 @@ pub fn login(
     let now = sequelize_date(ctx.now_ms);
 
     if is_admin_sign_in(config, body) {
-        let conn = lock();
-        let run = || -> rusqlite::Result<String> {
-            let (user, created) = match account_by_email(&conn, &email)? {
+        let mut conn = lock();
+        let mut run = || -> rusqlite::Result<(String, Option<i64>)> {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let mut changed = None;
+            let mut ended = 0;
+            let (user, created) = match account_by_email(&tx, &email)? {
                 None => {
-                    conn.execute(
+                    tx.execute(
                         "INSERT INTO users (email, name, role, isActive, preferences, createdAt, updatedAt) VALUES (?1, 'Administrator', 'admin', 1, ?2, ?3, ?3)",
                         params![email, r#"{"preferredContentType":"movie","favorites":[],"recentChannels":[]}"#, now],
                     )?;
                     (
-                        account_by_email(&conn, &email)?
+                        account_by_email(&tx, &email)?
                             .ok_or(rusqlite::Error::QueryReturnedNoRows)?,
                         true,
                     )
                 }
                 Some(mut user) => {
                     if json_of(user.role.clone()) != "admin" || !user.active {
-                        conn.execute("UPDATE users SET role = 'admin', isActive = 1, updatedAt = ?1 WHERE id = ?2", params![now, user.id])?;
-                        user.role = rusqlite::types::Value::Text("admin".into());
-                        user.active = true;
+                        tx.execute("UPDATE users SET role = 'admin', isActive = 1, updatedAt = ?1 WHERE id = ?2", params![now, user.id])?;
+                        changed = Some(user.id);
+                        if !user.active {
+                            ended = start_over(&tx, ctx, user.id, ADMIN_SIGN_IN)?;
+                        }
+                        user = account_by_email(&tx, &email)?
+                            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
                     }
                     (user, false)
                 }
             };
-            conn.execute(
+            tx.execute(
                 "UPDATE users SET lastLogin = ?1, updatedAt = ?1 WHERE id = ?2",
                 params![now, user.id],
             )?;
-            crate::sign_in_page::mark_set_up(&conn, &now)?;
-            let refresh = issue_refresh_token(&conn, ctx, user.id, &client_type)?;
-            Ok(signed_in(ctx, &user, refresh, !created))
+            crate::sign_in_page::mark_set_up(&tx, &now)?;
+            let refresh = issue_refresh_token(&tx, ctx, user.id, &client_type)?;
+            tx.commit()?;
+            log_ended(user.id, ended, ADMIN_SIGN_IN);
+            Ok((signed_in(ctx, &user, refresh, !created), changed))
         };
         return Some(match run() {
-            Ok(json) => reply(StatusCode::OK, json),
-            Err(e) => failed(e),
+            Ok((json, changed)) => Made {
+                changed,
+                ..Made::from(reply(StatusCode::OK, json))
+            },
+            Err(e) => failed(e).into(),
         });
     }
 
     let user = match account_by_email(&lock(), &email) {
         Ok(user) => user,
-        Err(e) => return Some(failed(e)),
+        Err(e) => return Some(failed(e).into()),
     };
     // The password first, and as much work whatever is stored: until it is right, the answer and its time
     // say nothing about the account.
@@ -613,7 +630,7 @@ pub fn login(
             .chars()
             .take("unknown account ".len() + 80)
             .collect();
-        return Some(refused(detail, None));
+        return Some(refused(detail, None).into());
     };
     if !is_right {
         let detail = if user.password_hash.is_some() && user.salt.is_some() {
@@ -621,14 +638,15 @@ pub fn login(
         } else {
             "no password set"
         };
-        return Some(refused(detail.into(), Some(user.id)));
+        return Some(refused(detail.into(), Some(user.id)).into());
     }
     if !user.active {
-        return Some(Outcome {
+        let disabled = Outcome {
             status: StatusCode::FORBIDDEN,
-            json: error("Your account is disabled. Please contact the administrator."),
+            json: error(DISABLED),
             event: Some(("login_disabled", None, Some(user.id))),
-        });
+        };
+        return Some(disabled.into());
     }
     let mut conn = lock();
     let mut run = || -> rusqlite::Result<Option<String>> {
@@ -645,30 +663,31 @@ pub fn login(
         tx.commit()?;
         Ok(Some(signed_in(ctx, &user, refresh, true)))
     };
-    Some(match run() {
+    let outcome = match run() {
         Ok(Some(json)) => reply(StatusCode::OK, json),
         Ok(None) => refused("wrong password".into(), Some(user.id)),
         Err(e) => failed(e),
-    })
+    };
+    Some(outcome.into())
 }
 
 /// An address that Google has not confirmed (src/routes/account/auth.ts has the same words).
 pub(crate) const UNCONFIRMED_EMAIL: &str = "Google has not confirmed this account's email address yet. Confirm it with Google, then sign in again.";
 
 /// POST /api/auth/google with this JSON body; `verify` judges the ID token (google.rs). An
-/// admin email makes or promotes its admin account; anyone else needs an approved account. A
-/// first sign-in by anyone else is left to Node: it asks the admin by email.
+/// admin email makes or promotes its admin account, but an admin who was switched off stays off; anyone else needs an
+/// approved account. A first sign-in by anyone else is left to Node: it asks the admin by email.
 pub fn google(
     db: &std::sync::Mutex<Connection>,
     ctx: &Context,
     config: &LoginConfig,
     body: &Value,
     verify: &dyn Fn(&str) -> crate::google::Verdict,
-) -> Option<Outcome> {
+) -> Option<Made> {
     use crate::google::Verdict;
     let id_token = body.get("idToken").unwrap_or(&Value::Null);
     if !truthy(id_token) {
-        return Some(reply(StatusCode::BAD_REQUEST, error("Missing ID Token")));
+        return Some(reply(StatusCode::BAD_REQUEST, error("Missing ID Token")).into());
     }
     let id_token = id_token.as_str()?;
     let client_type = match body.get("clientType") {
@@ -679,33 +698,32 @@ pub fn google(
         Verdict::Valid(claims) => claims,
         Verdict::Unsure => return None,
         Verdict::Invalid => {
-            return Some(Outcome {
+            let invalid = Outcome {
                 status: StatusCode::UNAUTHORIZED,
                 json: error("Invalid Google ID Token"),
                 event: Some(("google_token_invalid", None, None)),
-            });
+            };
+            return Some(invalid.into());
         }
+    };
+    let unreadable = || -> Option<Made> {
+        let message = error("Failed to parse Google user payload");
+        Some(reply(StatusCode::BAD_REQUEST, message).into())
     };
     let raw_email = claims.get("email").unwrap_or(&Value::Null);
     if !truthy(raw_email) {
-        return Some(reply(
-            StatusCode::BAD_REQUEST,
-            error("Failed to parse Google user payload"),
-        ));
+        return unreadable();
     }
     // The address says whose account it is: only one that Google has confirmed counts.
     if claims.get("email_verified") != Some(&Value::Bool(true)) {
-        return Some(reply(StatusCode::FORBIDDEN, error(UNCONFIRMED_EMAIL)));
+        return Some(reply(StatusCode::FORBIDDEN, error(UNCONFIRMED_EMAIL)).into());
     }
     let raw_email = raw_email.as_str()?;
     let email = raw_email.to_lowercase();
     // Not as Node: a letter that only becomes a plain one here (the Kelvin sign, a "k") is another address, and
     // must not open the account of the plain one.
     if email.is_ascii() && !raw_email.is_ascii() {
-        return Some(reply(
-            StatusCode::BAD_REQUEST,
-            error("Failed to parse Google user payload"),
-        ));
+        return unreadable();
     }
     // A claim's text when it is truthy text; None (left to Node) when truthy but not text.
     let text_or = |key: &str| -> Option<Option<String>> {
@@ -731,13 +749,22 @@ pub fn google(
         .ok()?;
     let now = sequelize_date(ctx.now_ms);
     let found = account_by_email(&conn, &email).ok()?;
+    let mut ended = 0;
     let mut user = match (found, is_admin) {
         (None, false) => return None,
         (Some(user), false) if !user.active => {
-            return Some(reply(
-                StatusCode::FORBIDDEN,
-                error("Access Denied. Your account is pending administrator approval."),
-            ));
+            let message = error("Access Denied. Your account is pending administrator approval.");
+            return Some(reply(StatusCode::FORBIDDEN, message).into());
+        }
+        // Another admin did that; ADMIN_PASSWORD is the way back.
+        (Some(user), true) if !user.active && json_of(user.role.clone()) == "admin" => {
+            return Some(reply(StatusCode::FORBIDDEN, error(DISABLED)).into());
+        }
+        (Some(user), true) if !user.active => {
+            ended = start_over(&conn, ctx, user.id, ADMIN_SIGN_IN).ok()?;
+            conn.execute("UPDATE users SET isActive = 1 WHERE id = ?1", [user.id])
+                .ok()?;
+            account_by_email(&conn, &email).ok()??
         }
         (Some(user), _) => user,
         (None, true) => {
@@ -749,6 +776,7 @@ pub fn google(
             account_by_email(&conn, &email).ok()??
         }
     };
+    let changed = (is_admin && json_of(user.role.clone()) != "admin").then_some(user.id);
     if is_admin {
         user.role = rusqlite::types::Value::Text("admin".into());
     }
@@ -766,15 +794,19 @@ pub fn google(
     };
     let made = run().and_then(|json| conn.commit().map(|()| json));
     Some(match made {
-        Ok(json) => reply(StatusCode::OK, json),
+        Ok(json) => {
+            log_ended(user.id, ended, ADMIN_SIGN_IN);
+            Made {
+                changed,
+                ..Made::from(reply(StatusCode::OK, json))
+            }
+        }
         Err(e) => {
             crate::log(
                 serde_json::json!({ "event": "google_sign_in_failed_internally", "error": e.to_string() }),
             );
-            reply(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                error("Internal Server Error"),
-            )
+            let message = error("Internal Server Error");
+            reply(StatusCode::INTERNAL_SERVER_ERROR, message).into()
         }
     })
 }
@@ -1206,12 +1238,17 @@ mod tests {
         let mut payload: serde_json::Map<String, Value> = serde_json::from_str(&text).unwrap();
         let jti = payload.remove("jti").map_or("undefined", |_| "string");
         let exp = payload.remove("exp").unwrap().as_i64().unwrap();
+        // Counted from the second after the older sign-ins ended (`made_at`): by the clock, so one more at times.
+        let left = match exp - now_s as i64 {
+            3602..=3610 => 3601,
+            left => left,
+        };
         if let Some(Value::String(fam)) = payload.get_mut("fam")
             && !(fam.len() == 4 && fam.starts_with("fam"))
         {
             *fam = "new".into();
         }
-        serde_json::json!({ "signed": signed, "keys": keys, "payload": payload, "jti": jti, "expiresIn": exp - now_s as i64 })
+        serde_json::json!({ "signed": signed, "keys": keys, "payload": payload, "jti": jti, "expiresIn": left })
     }
 
     /// The successors Node made (gen-auth-refresh.ts): the same bytes.
@@ -1501,7 +1538,9 @@ mod tests {
                 now_ms,
                 ip,
             };
-            let outcome = login(&db, &ctx, &config, &case["body"]).expect(name);
+            let outcome = login(&db, &ctx, &config, &case["body"])
+                .expect(name)
+                .outcome;
             let want = &case["answer"];
             assert_eq!(
                 outcome.status.as_u16() as u64,
@@ -1631,7 +1670,7 @@ mod tests {
         };
         let body =
             serde_json::json!({ "email": " ZO\u{cb}@Example.org ", "password": "Right-horse9" });
-        let said = login(&db, &ctx, &config, &body).unwrap();
+        let said = login(&db, &ctx, &config, &body).unwrap().outcome;
         assert_eq!(said.status, StatusCode::OK, "{}", said.json);
 
         let with_google = |email: &str| {
@@ -1639,7 +1678,7 @@ mod tests {
             let verify =
                 move |_: &str| crate::google::Verdict::Valid(claims.as_object().unwrap().clone());
             let body = serde_json::json!({ "idToken": "one" });
-            google(&db, &ctx, &config, &body, &verify).map(|said| said.status)
+            google(&db, &ctx, &config, &body, &verify).map(|said| said.outcome.status)
         };
         assert_eq!(with_google("Zo\u{cb}@example.org"), Some(StatusCode::OK));
         // Somebody new: first_sign_in.rs, or Node.
@@ -1647,6 +1686,98 @@ mod tests {
         // The Kelvin sign is no k.
         let other = with_google("\u{212a}im@example.org");
         assert_eq!(other, Some(StatusCode::BAD_REQUEST));
+    }
+
+    /// Whatever was set up on an account that nobody had let in ends when it becomes an admin's; an account in use keeps
+    /// its password.
+    #[test]
+    fn an_account_that_becomes_an_admins_starts_over() {
+        const OWN: &str = "Right-horse9";
+        const ADMIN: &str = "the admin password";
+        let hash = crate::password::pbkdf2_sha512(OWN.as_bytes(), b"5a17", 1000);
+        let hash: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+        let secret = Secret::from_value("a secret of the tests");
+        let ctx = Context {
+            secret: &secret,
+            now_ms: crate::time::now_ms(),
+            ip: "203.0.113.5",
+        };
+        let config = LoginConfig {
+            admin_email: "boss@example.org".into(),
+            admin_emails: Vec::new(),
+            admin_password: Some(ADMIN.into()),
+            google_client_id: String::new(),
+        };
+        for (is_google, role, is_active) in [
+            (false, "user", false),
+            (false, "admin", false),
+            (false, "user", true),
+            (true, "user", false),
+            (true, "admin", false),
+            (true, "user", true),
+        ] {
+            let name = format!("google {is_google}, {role}, active {is_active}");
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(include_str!("../../../schema/schema.sql"))
+                .unwrap();
+            conn.execute(
+                "INSERT INTO users (id, email, name, role, isActive, passwordHash, salt, resetToken, createdAt, updatedAt) VALUES (1, 'boss@example.org', 'B', ?1, ?2, ?3, '5a17', 'r', '', '')",
+                params![role, is_active, format!("1000${hash}")],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO refresh_tokens (tokenHash, userId, family, expiresAt, createdAt, updatedAt) VALUES ('old', 1, 'f', '2099-01-01 00:00:00.000 +00:00', '', '')",
+                [],
+            )
+            .unwrap();
+            let db = std::sync::Mutex::new(conn);
+            let sign_in = |password: &str| {
+                let body = serde_json::json!({ "email": "boss@example.org", "password": password });
+                login(&db, &ctx, &config, &body).unwrap()
+            };
+            let made = if is_google {
+                let verify = |_: &str| {
+                    let claims =
+                        serde_json::json!({ "email": "boss@example.org", "email_verified": true });
+                    crate::google::Verdict::Valid(claims.as_object().unwrap().clone())
+                };
+                let body = serde_json::json!({ "idToken": "one" });
+                google(&db, &ctx, &config, &body, &verify).unwrap()
+            } else {
+                sign_in(ADMIN)
+            };
+            let left: (i64, bool, bool, bool) = db
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT isActive, passwordHash IS NOT NULL, resetToken IS NOT NULL, (SELECT revokedAt IS NULL FROM refresh_tokens WHERE tokenHash = 'old') FROM users",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap();
+            // Another admin switched this one off: Google does not undo that.
+            if is_google && role == "admin" {
+                assert_eq!(made.outcome.status, StatusCode::FORBIDDEN, "{name}");
+                assert_eq!(left, (0, true, true, true), "{name}");
+                continue;
+            }
+            assert_eq!(made.outcome.status, StatusCode::OK, "{name}");
+            assert_eq!(made.changed, Some(1), "{name}");
+            assert_eq!(left, (1, is_active, is_active, is_active), "{name}");
+            let own = sign_in(OWN).outcome.status;
+            assert_eq!(own == StatusCode::OK, is_active, "{name}");
+            // The answer's token counts, though the older ones end in the same second.
+            let answer: Value = serde_json::from_str(&made.outcome.json).unwrap();
+            let token = answer["accessToken"].as_str().unwrap();
+            let ended: Option<String> = db
+                .lock()
+                .unwrap()
+                .query_row("SELECT signInsEndedAt FROM users", [], |r| r.get(0))
+                .unwrap();
+            let ended = ended.map_or(rusqlite::types::Value::Null, Into::into);
+            let payload = secret.verify(token, ctx.now_ms / 1000).unwrap();
+            assert!(!is_over(&payload, ended_second(&ended)), "{name}");
+        }
     }
 
     #[test]
@@ -1860,7 +1991,9 @@ mod tests {
                 now_ms: crate::time::now_ms(),
                 ip,
             };
-            let out = google(&db, &ctx, &config_of(&Value::Null), &early["body"], &never).unwrap();
+            let out = google(&db, &ctx, &config_of(&Value::Null), &early["body"], &never)
+                .unwrap()
+                .outcome;
             assert_eq!(
                 out.status.as_u16() as u64,
                 early["answer"]["status"].as_u64().unwrap()
@@ -1884,7 +2017,8 @@ mod tests {
                 &serde_json::json!({ "idToken": "x.y.z" }),
                 &|_| Verdict::Invalid,
             )
-            .unwrap();
+            .unwrap()
+            .outcome;
             let want = &data["refused"];
             assert_eq!(
                 out.status.as_u16() as u64,
@@ -1942,7 +2076,7 @@ mod tests {
                 );
                 continue;
             }
-            let outcome = outcome.expect(name);
+            let outcome = outcome.expect(name).outcome;
             let want = &case["answer"];
             assert_eq!(
                 outcome.status.as_u16() as u64,
@@ -2186,7 +2320,7 @@ mod tests {
                     google_client_id: String::new(),
                 };
                 let body = serde_json::json!({ "email": "anna@example.org", "password": PASSWORD });
-                login(db, ctx, &config, &body)
+                login(db, ctx, &config, &body).map(|made| made.outcome)
             }),
             ("google", |db, ctx| {
                 let config = LoginConfig {
@@ -2202,7 +2336,7 @@ mod tests {
                     crate::google::Verdict::Valid(claims)
                 };
                 let body = serde_json::json!({ "idToken": "one" });
-                google(db, ctx, &config, &body, &verify)
+                google(db, ctx, &config, &body, &verify).map(|made| made.outcome)
             }),
             ("jellyfin", |db, ctx| {
                 let config = JellyfinConfig {

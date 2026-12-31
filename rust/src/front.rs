@@ -118,6 +118,8 @@ struct State {
     /// The links streams are played through (stream_tokens.rs).
     tokens: Arc<crate::stream_tokens::StreamTokens>,
     calls: NodeCalls,
+    /// What Node is told until it knows (node_news.rs).
+    news: Arc<crate::node_news::NodeNews>,
     /// The provider's lists (list_side.rs), when they are kept here; None: Node keeps them.
     lists: Option<Arc<crate::list_side::Lists>>,
     /// The online lists of Home and the leagues of Sports, when they are fetched here.
@@ -429,7 +431,7 @@ async fn serve() -> ExitCode {
             settings_changed: settings_changed.clone(),
             built_in_key: built_in_key.clone(),
             node,
-            news,
+            news: news.clone(),
             tokens: tokens.clone(),
             figures: figures.clone(),
             overrides,
@@ -638,6 +640,7 @@ async fn serve() -> ExitCode {
         sports,
         tokens: tokens.clone(),
         calls,
+        news,
         lists: lists.clone(),
         fetched,
         images,
@@ -3757,6 +3760,29 @@ fn is_account_route(path: &str) -> bool {
     crate::accounts_write::ROUTES.contains(&path) && !left_to_node("accounts")
 }
 
+/// What an answer to a sign-in or an account route leaves to do.
+#[derive(Default)]
+struct Follows {
+    letters: Vec<crate::mail::Letter>,
+    is_setting_saved: bool,
+    /// This account is another than the route gate remembers.
+    changed: Option<i64>,
+    /// These names of a viewer lose their stream links.
+    streams_end: Vec<String>,
+}
+
+impl Follows {
+    fn of(made: crate::accounts_write::Made) -> (crate::auth::Outcome, Follows) {
+        let follows = Follows {
+            letters: made.letters,
+            is_setting_saved: made.is_setting_saved,
+            changed: made.changed,
+            streams_end: made.streams_end,
+        };
+        (made.outcome, follows)
+    }
+}
+
 /// What is left to do once a route answered here is done. It runs on the thread that did the work: whoever
 /// asked may have hung up by then, and with that the request's own future is gone.
 struct Afterwards {
@@ -3764,6 +3790,8 @@ struct Afterwards {
     accounts: Arc<Accounts>,
     live: Option<Arc<LiveConnection>>,
     calls: NodeCalls,
+    tokens: Arc<crate::stream_tokens::StreamTokens>,
+    news: Arc<crate::node_news::NodeNews>,
     /// For letters.
     settings: Option<Settings>,
     ip: String,
@@ -3783,25 +3811,24 @@ impl Afterwards {
         });
     }
 
-    /// After one of the account routes.
-    fn account(
-        &self,
-        letters: Vec<crate::mail::Letter>,
-        is_setting_saved: bool,
-        changed: Option<i64>,
-    ) {
-        if let Some(id) = changed {
+    fn account(&self, follows: Follows) {
+        if let Some(id) = follows.changed {
             self.accounts.forget(id);
             if let Some(live) = self.live.clone() {
                 tokio::spawn(async move { live.recheck().await });
             }
         }
-        for letter in letters {
+        if !follows.streams_end.is_empty() {
+            let (tokens, news) = (self.tokens.clone(), self.news.clone());
+            let told = crate::admin_desk::end_streams(tokens, news, follows.streams_end);
+            tokio::spawn(told);
+        }
+        for letter in follows.letters {
             if let Some(settings) = &self.settings {
                 crate::mail::send_later(settings, letter);
             }
         }
-        if is_setting_saved {
+        if follows.is_setting_saved {
             // Node reads it again and then says so (`POST /settings/changed`).
             let calls = self.calls.clone();
             tokio::spawn(async move {
@@ -4319,6 +4346,8 @@ async fn answer_here(
         accounts: state.accounts.clone(),
         live: state.live_connection.clone(),
         calls: state.calls.clone(),
+        tokens: state.tokens.clone(),
+        news: state.news.clone(),
         settings: mail_settings,
         ip: seen.ip.clone(),
         path: seen.path.clone(),
@@ -4406,12 +4435,16 @@ async fn answer_here(
             if let Some(config) = &account {
                 // It locks the database itself, and not while a password is hashed.
                 let made = crate::accounts_write::answer(&path, &db, &ctx, config, &body, size)?;
-                after = Some((made.letters, made.is_setting_saved, made.changed));
-                return Some(made.outcome);
+                let (outcome, follows) = Follows::of(made);
+                after = Some(follows);
+                return Some(outcome);
             }
             if path == "/api/auth/login" {
                 // It locks the database itself, and not while the password is checked.
-                return crate::auth::login(&db, &ctx, &login_config, &body);
+                let made = crate::auth::login(&db, &ctx, &login_config, &body)?;
+                let (outcome, follows) = Follows::of(made);
+                after = Some(follows);
+                return Some(outcome);
             }
             if let Some(jellyfin) = jellyfin {
                 let (start, answer) = match jellyfin {
@@ -4426,18 +4459,28 @@ async fn answer_here(
                 }
                 let admins = &login_config.admin_email;
                 let first = crate::first_sign_in::jellyfin(&db, &ctx, config, admins, &known?)?;
-                after = Some((first.letters, false, None));
+                after = Some(Follows {
+                    letters: first.letters,
+                    ..Follows::default()
+                });
                 return Some(first.outcome);
             }
             if let Some(keys) = &google_keys {
                 let audience = login_config.google_client_id.clone();
                 let verify = |token: &str| crate::google::verify(token, keys, &audience, now_ms);
-                let made = crate::auth::google(&db, &ctx, &login_config, &body, &verify);
-                if made.is_some() || !crate::alone::is_on() {
-                    return made;
+                if let Some(made) = crate::auth::google(&db, &ctx, &login_config, &body, &verify) {
+                    let (outcome, follows) = Follows::of(made);
+                    after = Some(follows);
+                    return Some(outcome);
+                }
+                if !crate::alone::is_on() {
+                    return None;
                 }
                 let first = crate::first_sign_in::google(&db, &ctx, &login_config, &body, &verify)?;
-                after = Some((first.letters, false, None));
+                after = Some(Follows {
+                    letters: first.letters,
+                    ..Follows::default()
+                });
                 return Some(first.outcome);
             }
             if open_get.is_some() {
@@ -4473,8 +4516,8 @@ async fn answer_here(
         if let Some(event) = outcome.as_mut().and_then(|outcome| outcome.event.take()) {
             afterwards.record(event);
         }
-        if let Some((letters, is_setting_saved, changed)) = after {
-            afterwards.account(letters, is_setting_saved, changed);
+        if let Some(follows) = after {
+            afterwards.account(follows);
         }
         (outcome, reason)
     })

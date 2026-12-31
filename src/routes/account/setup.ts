@@ -6,6 +6,7 @@ import { accessTokenFor } from "@/auth/accessToken";
 import { forgetAccountStatus } from "@/auth/accountStatus";
 import { SystemConfig } from "@/models/SystemConfig";
 import { issueRefreshToken, revokeAllForUser } from "@/services/RefreshTokens";
+import { endStreamsOf } from "@/services/viewerStreams";
 import { clientIp } from "@/infra/clientIp";
 import { saveSetting, setting } from "@/config/settings";
 import { logger } from "@/infra/logger";
@@ -62,6 +63,7 @@ export const setupRoutes: ServerRoute[] = [
 
       const { hash, salt } = hashPassword(password);
       // Looks for an admin and makes one in one go: two at once give one.
+      let isKnown = false;
       const user = await User.sequelize!.transaction({ type: Transaction.TYPES.IMMEDIATE }, async (transaction) => {
         if (!(await needsSetup(transaction))) return null;
         const known = await User.findOne({ where: { email }, transaction });
@@ -71,6 +73,7 @@ export const setupRoutes: ServerRoute[] = [
         await user.save({ transaction });
         // Theirs were an ordinary account's sign-ins, not an admin's.
         if (known) {
+          isKnown = true;
           await revokeAllForUser(user.id, "first set-up", transaction);
           await user.reload({ transaction });
         }
@@ -79,6 +82,7 @@ export const setupRoutes: ServerRoute[] = [
       });
       if (!user) return h.response({ error: "Setup is already done. Sign in instead." }).code(409);
       forgetAccountStatus(user.id);
+      if (isKnown) await endStreamsOf(user);
       // The admin email also receives account-approval mails; keep it unless one is set.
       if (!setting<string>("adminEmail")) await saveSetting("adminEmail", email);
       logger.info(`[setup] first admin account created (${email}) from ${clientIp(request)}`);

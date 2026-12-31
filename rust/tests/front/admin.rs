@@ -184,6 +184,57 @@ fn what_is_open_ends_with_the_account() {
     assert!(again.starts_with("HTTP/1.1 401"), "{again}");
 }
 
+/// A new password by a reset link, and an admin who signs somebody out everywhere: the links made until then are none.
+#[test]
+fn stream_links_end_with_the_sign_ins() {
+    let secret = random_text();
+    let front = start_with(&[("JWT_SECRET", secret.as_str())]);
+    stamped(&front);
+    with_accounts(&front);
+    let (port, _gone) = super::provider::provider_of_files();
+    let status = |link: &str| {
+        let answer = exchange(front.port, &format!("GET {link} HTTP/1.1\r\n"), "");
+        answer[9..12].parse::<u16>().unwrap()
+    };
+    let link_of = |viewer: &str| {
+        let link = super::provider::download_link_of(viewer, &front, port, "film.mp4");
+        assert_eq!(status(&link), 200);
+        link
+    };
+    let reset = {
+        use sha2::Digest;
+        let hash = sha2::Sha256::digest(b"the letter's token");
+        hash.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    };
+    let conn = rusqlite::Connection::open(front.data.join("database.db")).unwrap();
+    conn.execute(
+        "UPDATE users SET resetToken = ?1, resetTokenExpires = '2099-01-01 00:00:00.000 +00:00' WHERE id = 2",
+        [reset],
+    )
+    .unwrap();
+
+    let others = link_of("a@example.com");
+    let ways = [
+        (
+            "POST /api/auth/reset-password",
+            "Content-Type: application/json\r\n".to_string(),
+            r#"{"token":"the letter's token","password":"New-pass1!"}"#,
+        ),
+        (
+            "POST /api/admin/security/sessions/2/revoke",
+            as_admin(&secret, r#""userId":1,"#),
+            "{}",
+        ),
+    ];
+    for (request, head, body) in ways {
+        let links = [link_of("u@example.com"), link_of("user:2")];
+        let (answered, said) = asked_here(&front, request, &head, body);
+        assert_eq!(answered, 200, "{request}: {said}");
+        assert_eq!(links.map(|link| status(&link)), [401, 401], "{request}");
+    }
+    assert_eq!(status(&others), 200, "nobody else's");
+}
+
 /// The hand-overs one after the other, with the owner's settings: at each step the areas so far are answered here and the
 /// others by Node, and Node knows of a change of the new one when its answer is there.
 #[test]
