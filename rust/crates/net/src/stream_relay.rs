@@ -758,6 +758,12 @@ impl Relays {
         }
     }
 
+    /// It answered with something else.
+    pub fn forget_film(&self, url: &Url) {
+        let mut films = self.films.lock().unwrap_or_else(PoisonError::into_inner);
+        films.remove(url.as_str());
+    }
+
     pub fn is_film(&self, url: &Url) -> bool {
         let films = self.films.lock().unwrap_or_else(PoisonError::into_inner);
         !films.is_empty()
@@ -1276,6 +1282,10 @@ mod tests {
         let (mut whole, mut open) = (film.clone(), film.clone());
         whole["when"] = Value::Null;
         open["frame"] = "chunked".into();
+        let mut small = open.clone();
+        small["n"] = 3000.into();
+        let mut untold = open.clone();
+        untold["headers"] = serde_json::json!([]);
         for (at, (page, range, size, starts)) in [
             (&film, "", FILM, 0),
             (&film, "bytes=0-99", 100, 0),
@@ -1284,6 +1294,11 @@ mod tests {
             (&whole, "bytes=1000-1099", 100, 247),
             // No length: known by its first bytes.
             (&open, "", FILM, 0),
+            (&small, "", 3000, 0),
+            // It knows no range for this one, and says nothing of its length.
+            (&open, "bytes=5000-5099", FILM, 0),
+            // Nor its type: known by its size.
+            (&untold, "", FILM, 0),
         ]
         .into_iter()
         .enumerate()
@@ -1304,6 +1319,32 @@ mod tests {
             assert!(body.collect().await.is_ok(), "{at}");
             assert_eq!(asked_of(&setup), opened[1..], "{at}: a seek");
         }
+
+        // HEAD is refused by closing the connection. Later the address leads to a playlist.
+        let address = "cdn.invalid/play/closed";
+        let mut page = film.clone();
+        page["head"] = serde_json::json!({ "frame": "none" });
+        let provider = &setup.provider;
+        *provider.pages.lock().unwrap() = serde_json::json!({ address: page });
+        let (meta, own) = (Arc::new(Meta::default()), Own::default());
+        let link = format!("http://{address}");
+        let token = tokens.mint(&link, "v", None, &meta, own, now_ms());
+        let get = async |range: &str| {
+            let body = play_by("/api/proxy", &setup, &tokens, &token, range).await;
+            body.collect().await.unwrap().to_bytes()
+        };
+        assert_eq!(get("bytes=1000-1099").await.len(), 100);
+        let asked = asked_of(&setup);
+        assert_eq!(asked.iter().filter(|a| a.starts_with("GET")).count(), 1);
+        *provider.pages.lock().unwrap() = serde_json::json!({ address: {
+            "headers": [["Content-Type", "application/x-mpegURL"]], "text": "#EXTM3U\nhttp://cdn.invalid/a.ts\n",
+        } });
+        get("").await;
+        let list = get("").await;
+        assert!(
+            list.starts_with(b"#EXTM3U\n/api/proxy/stream?t="),
+            "{list:?}"
+        );
     }
 
     /// What is large or a part, and yet no film.
@@ -1335,6 +1376,16 @@ mod tests {
                 );
             }
         }
+        // Types that say a film, and no length: the first bytes say what it is.
+        *setup.provider.pages.lock().unwrap() = serde_json::json!({ "cdn.invalid/called": {
+            "headers": [["Content-Type", "video/mp2t"]], "text": "#EXTM3U\nhttp://cdn.invalid/secret.ts\n",
+            "head": refused, "frame": "chunked",
+        } });
+        let (meta, own) = (Arc::new(Meta::default()), Own::default());
+        let token = tokens.mint("http://cdn.invalid/called", "v", None, &meta, own, now_ms());
+        let body = play_by("/api/proxy", &setup, &tokens, &token, "").await;
+        let got = body.collect().await.unwrap().to_bytes();
+        assert!(got.starts_with(b"#EXTM3U\n/api/proxy/stream?t="), "{got:?}");
         // A part of a small one is cut out of the whole, whose addresses are links here.
         *setup.provider.pages.lock().unwrap() = serde_json::json!({ "cdn.invalid/list": {
             "headers": [["Content-Type", "video/mp4"]], "text": "#EXTM3U\nhttp://cdn.invalid/secret.ts\n",
