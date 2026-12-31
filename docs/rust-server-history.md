@@ -1584,3 +1584,13 @@ order of questions asked side by side.
 2026-12-31: a request that can be read in more than one way is answered 400 at the first step: a `%` in the path that starts no code, a target that is no path (`*`), a Host that is none. Node reads a request's address
 through `urlOf`, so logging one never throws. `Connection` no longer drops Host, Authorization or X-Forwarded-*. Tests: `a_request_nobody_can_read_goes_no_further`, `requests_nobody_can_read_are_told_apart`,
 test/request-url.test.ts.
+
+2026-12-31: answers that were still Node's, found by reading the discover, accounts, admin, lists and tv crates for what `PORTALCAST_ALONE=1` turns into an error or never does. Now given here, with Node running too:
+numbers, dates and JSON in every form JavaScript reads and writes; one odd programme is that programme only, not the guide; a pairing code typed with other dashes or spaces; "Test" in Broken streams for an
+item without a numeric id; the languages and themes of Home for every code. Only without Node: a person whose details are missing or old is asked of TMDB before their page is made; a season's episodes are asked of
+TMDB when it is opened; changed title words clean the titles again; a saved Jellyfin address or key starts a scan; the lists' version moves at once for a setting, another profile and a measured picture; Home does
+not wait for slow trending; a name cut inside a character does not take Sports away. Sign-ins that wait for the same new key of Google's share one fetch. Tests: `numbers_are_written_as_javascript_writes_them`,
+`values_come_back_as_javascript_writes_them`, `json_of_any_client_is_read_as_javascript_does`, `an_odd_programme_is_one_programme`, `dates_are_read_as_javascript_reads_them`, `every_language_has_a_name`,
+`collation_matches_nodes_locale_compare`, `years_read_as_javascript_does`, `without_node_a_home_does_not_wait_for_slow_trending`, `a_pairing_code_is_read_however_it_was_typed`,
+`a_season_is_kept_as_node_keeps_it`, `without_node_changed_words_and_seasons_are_seen_to_here`, `the_version_moves_for_what_the_log_does_not_show`, `a_name_cut_inside_a_character_is_shown_without_node`.
+Not compiled or run when this was written.

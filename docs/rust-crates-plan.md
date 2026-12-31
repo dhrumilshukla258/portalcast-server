@@ -31,7 +31,7 @@ dependencies; this split was checked against them; what pointed the wrong way is
 | `media` | 19,286 | image_*, local_files, local_images, jellyfin_relay, media_probe, subtitle*, live, live_portal, live_channel, live_segments | net |
 | `play` | 3,783 | title_open, play_link, downloads | catalog, media, provider, net, base |
 | `upkeep` | 5,002 | catalog_keeper, catalog_triggers, cleanup, poster_prefill, storage_steps, jobs | catalog, titles, media, net, base |
-| `portalcast` (the program, `rust/src`) | 11,700 | front, control, launch, small_routes, admin_desk, start_up, alone, title_side: what joins two crates | all |
+| `portalcast` (the program, `rust/src`) | 11,700 | front, control, launch, small_routes, admin_desk, start_up, alone, title_side (title_side_alone: what Node did for it): what joins two crates | all |
 
 `accounts`, `titles`, `provider` and `media` do not know each other; `library` (over titles and media) and `lists` (over provider) sit beside them. What joins two of them stays in the program (`title_side`, `admin_desk`). `catalog` was the largest part; it is now three crates: `discover` and `tv` use `catalog`, not each other.
 
