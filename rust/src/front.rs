@@ -1468,10 +1468,13 @@ impl NodeCalls {
         most: usize,
     ) -> Result<String, String> {
         if let Some(alone) = &self.alone {
-            return alone
-                .answer(path, &message)
-                .await
-                .map(|said| said.to_string());
+            let said = alone.answer(path, &message).await;
+            if let Some(titles) = self.titles.get()
+                && let Some(answer) = titles.without_node(path, &message).await
+            {
+                return Ok(answer);
+            }
+            return said.map(|said| said.to_string());
         }
         let text = message.to_string();
         let request = Request::post(path)

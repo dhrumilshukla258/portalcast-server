@@ -59,6 +59,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, oneshot, watch};
@@ -143,6 +144,8 @@ pub struct TitleSide {
     turn: tokio::sync::Mutex<()>,
     wanted: Mutex<Wanted>,
     words: Mutex<Words>,
+    /// Without Node: how often one of Jellyfin's settings was saved.
+    jellyfin_saves: AtomicU64,
     sweep: tokio::sync::Mutex<()>,
     /// The series that could not be read for new episodes, and when.
     unread: Mutex<HashMap<i64, u64>>,
@@ -183,6 +186,8 @@ struct Words {
     in_pass: bool,
     waiting: BTreeSet<String>,
     after_pass: BTreeSet<String>,
+    /// Without Node: the ones that count since the last change.
+    used: Option<Edits>,
 }
 
 /// What Node does not know yet.
@@ -299,6 +304,7 @@ impl TitleSide {
             turn: tokio::sync::Mutex::default(),
             wanted: Mutex::default(),
             words: Mutex::default(),
+            jellyfin_saves: AtomicU64::new(0),
             sweep: tokio::sync::Mutex::default(),
             unread: Mutex::default(),
             untold: Mutex::default(),
@@ -328,6 +334,9 @@ impl TitleSide {
         if let Some(keeper) = self.keeper.clone() {
             self.go(keeper.run());
         }
+        // What is stored was cleaned with these.
+        let stamp = self.given.stamps.get();
+        locked(&self.words).used = stamp.and_then(|stamp| stamp.title_words.flatten());
         self.go(self.clone().tells());
         self.go(self.clone().logos());
     }
@@ -1292,6 +1301,9 @@ fn is_season(key: &str) -> bool {
     let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     numbers.is_some_and(|(show, season)| is_number(show) && is_number(season))
 }
+
+#[path = "title_side_alone.rs"]
+mod without_node;
 
 #[cfg(test)]
 #[path = "title_side_tests.rs"]
