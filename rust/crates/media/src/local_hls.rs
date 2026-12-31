@@ -53,8 +53,9 @@ use rusqlite::types::Value as Sql;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
+use std::future::Future;
 use std::path::Path;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, ready};
@@ -519,9 +520,11 @@ impl hyper::body::Body for Live {
         let read = ready!(Pin::new(&mut me.stdout).poll_read(cx, &mut piece));
         Poll::Ready(match read {
             Err(error) => Some(Err(error.into())),
-            Ok(()) if piece.filled().is_empty() => match me.child.try_wait() {
-                Ok(Some(status)) if !status.success() => Some(Err("ffmpeg ended badly".into())),
-                _ => None,
+            // The end of what it writes comes before its status: waited for, or a failure
+            // could end the answer as a whole segment.
+            Ok(()) if piece.filled().is_empty() => match ready!(pin!(me.child.wait()).poll(cx)) {
+                Ok(status) if status.success() => None,
+                _ => Some(Err("ffmpeg ended badly".into())),
             },
             Ok(()) => Some(Ok(Frame::data(Bytes::copy_from_slice(piece.filled())))),
         })
@@ -653,7 +656,7 @@ impl Tools {
         let arguments = segment_arguments(&open.path, segment, audio_of(&row.audio)?);
         let busy = || said(ctx, StatusCode::SERVICE_UNAVAILABLE, "Busy", Some("2"));
         // One at a time for a link; the places are taken in this order, so none is held while waiting for another.
-        let Some(_link) = self.link(&token.unwrap_or_default()).await else {
+        let Some(link) = self.link(&token.unwrap_or_default()).await else {
             return busy().await;
         };
         let Some(place) = self.turn(&self.segments).await else {
@@ -662,7 +665,8 @@ impl Tools {
         let Some(shared_place) = shared().viewer(self.bounds.turn).await else {
             return busy().await;
         };
-        let keep: Box<dyn Send> = Box::new((shared_place, place, open));
+        // All held while ffmpeg runs, also by an answer that goes out as it writes.
+        let keep: Box<dyn Send> = Box::new((shared_place, place, link, open));
         let made = match self.segment(&arguments, keep).await {
             Ok(made) => made,
             Err(Cut::Busy) => return busy().await,
