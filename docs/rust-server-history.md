@@ -1577,3 +1577,6 @@ refused in the list tables, expired Xtream answers are let go, a guide title wit
 the channel links of everybody who came after it for old ones. The request limits use the same helper. A playlist whose redirect changes only the query gets the new query in Node too (`beforeRedirect`).
 Tests: `a_request_that_waited_takes_nobodys_links_away`, `a_time_to_come_is_not_recent`, `test/redirected-playlist.test.ts`. Node's answers recorded again: nothing changed but random keys and the
 order of questions asked side by side.
+
+2026-12-31: a request's path is read once, at the first step, as Node's router reads it (codes for plain signs are the signs themselves): every check and every route sees the same path. Recorded from hapi
+(`gen-routed-path.ts`, 185 paths). Tests: `paths_are_read_as_hapi_routes_them`, `a_target_is_routed_by_its_plain_path`, `the_route_gate_decides_with_the_live_account`.
