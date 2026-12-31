@@ -160,6 +160,7 @@ pub fn run(
                         }
                         // A folder that takes nothing is not asked TMDB for all night.
                         Err(error) => {
+                            portalcast_base::disk::PICTURES.not_written(&error);
                             unwritten += 1;
                             if unwritten >= UNWRITTEN_LIMIT {
                                 return Err(format!("the pictures cannot be written: {error}"));
