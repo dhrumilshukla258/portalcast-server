@@ -20,9 +20,10 @@ use crate::sports_leagues::{league_name, sport_of, viewer_choice};
 use crate::sports_match::is_js_space;
 use crate::tmdb_http::{self, whole};
 use crate::upstream::Upstream;
+use portalcast_base::time::is_within;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -41,6 +42,8 @@ const KEEP_PAST_MS: i64 = DAY_MS;
 const KEEP_AHEAD_MS: i64 = 120 * DAY_MS;
 const IN_USE_MS: u64 = 3 * DAY_MS as u64;
 const FIRST_WAIT: Duration = Duration::from_secs(8);
+/// A league that failed is left alone for this long (sports.ts RETRY_FAILED_MS).
+const RETRY_FAILED_MS: u64 = 5 * 60_000;
 pub const FETCH_GAP: Duration = Duration::from_millis(500);
 /// The skipped channels are read again after this long (sportsOnline.ts SKIPPED_MS).
 const SKIPPED_MS: u64 = 30_000;
@@ -346,7 +349,8 @@ struct State {
     /// Leagues viewers chose, and when each was last asked for.
     requested: Vec<(String, u64)>,
     /// Leagues whose file failed in the last load.
-    failed_once: HashSet<String>,
+    /// The leagues the last load could not get, and when.
+    failed_once: HashMap<String, u64>,
     /// The settings' leagues as last looked at (a change counts as `settingsChanged`).
     configured: Option<Vec<String>>,
     sent: String,
@@ -515,8 +519,10 @@ impl SportsFetch {
             state.updated_at == 0
                 || state.settings_changed
                 || slugs.iter().any(|s| {
-                    // One that just failed waits for the hourly job.
-                    !state.leagues.iter().any(|l| l.slug == *s) && !state.failed_once.contains(s)
+                    // One that just failed is left alone for a while.
+                    let failed = state.failed_once.get(s);
+                    !state.leagues.iter().any(|l| l.slug == *s)
+                        && !failed.is_some_and(|at| is_within(now, *at, RETRY_FAILED_MS))
                 })
         };
         if must_load {
@@ -548,7 +554,7 @@ impl SportsFetch {
                         let state = locked(&me.state);
                         wanted.iter().any(|s| {
                             !state.leagues.iter().any(|l| l.slug == *s)
-                                && !state.failed_once.contains(s)
+                                && !state.failed_once.contains_key(s)
                         })
                     };
                     if !more {
@@ -583,7 +589,8 @@ impl SportsFetch {
                     }
                 }
                 Err(why) => {
-                    locked(&self.state).failed_once.insert(slug.clone());
+                    let at = self.now();
+                    locked(&self.state).failed_once.insert(slug.clone(), at);
                     log(
                         "sports_league_failed",
                         json!({ "league": slug, "error": why }),
@@ -937,6 +944,10 @@ mod fetch_tests {
             r.fetch.note_wanted(&slugs()).await;
             assert_eq!(r.stub.times(PAGE), 1, "{name}");
             assert!(locked(&r.fetch.state).leagues.is_empty(), "{name}");
+            // Five minutes on, a visit asks again.
+            r.clock.store(T0 + RETRY_FAILED_MS, Ordering::SeqCst);
+            r.fetch.note_wanted(&slugs()).await;
+            assert_eq!(r.stub.times(PAGE), 2, "{name}");
         }
     }
 
