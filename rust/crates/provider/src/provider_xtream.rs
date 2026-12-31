@@ -419,6 +419,8 @@ impl Account {
                             && is_kept
                             && let Some(for_ms) = kept_for(action, json)
                         {
+                            // One that is never asked for again would stay for good.
+                            state.kept.retain(|_, (_, until)| *until >= now);
                             state.kept.insert(key, (json.clone(), now + for_ms));
                         }
                         state.in_flight.remove(&its_place);
@@ -1365,7 +1367,8 @@ fn title_of(title: Js<'_>) -> String {
 }
 
 fn opened(title: &str) -> Option<String> {
-    let text = title.strip_prefix('"')?.strip_suffix('"')?;
+    // The text as it is meant: PHP writes a `/` as `\/`.
+    let text = text_of(Some(title)).ok()?;
     let letters = text.trim_end_matches('=');
     let is_base64 = !letters.is_empty()
         && text.len() - letters.len() <= 2
@@ -1376,7 +1379,7 @@ fn opened(title: &str) -> Option<String> {
     if !is_base64 {
         return None;
     }
-    let bytes = crate::crypto::base64_decode(text)?;
+    let bytes = crate::crypto::base64_decode(&text)?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     // `/^[\x20-\x7E\s -�]+$/`, which halves of a pair pass too.
     let is_readable = |c: char| matches!(c, '\t'..='\r' | ' '..='~' | '\u{a0}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}');

@@ -654,6 +654,10 @@ impl StreamTokens {
     }
 
     fn take(held: &mut Held, new: FromNode) {
+        // A message sent again, or still on its way, does not bring back a link that ended.
+        if held.ended.contains(&new.token) {
+            return;
+        }
         let first_ip = new.first_ip.map(|ip| held.text(&ip));
         if new.stable {
             let key = reuse_key(&new.resource, &new.user, &new.own);
@@ -1181,6 +1185,18 @@ mod tests {
     fn put(tokens: &StreamTokens, new: &[Value], seen: &Value) -> Value {
         let message = serde_json::json!({"tokens": new, "seen": seen});
         tokens.put(&message).unwrap()
+    }
+
+    #[test]
+    fn a_link_that_ended_is_not_taken_again() {
+        let tokens = StreamTokens::default();
+        let id = Token::random();
+        let new = [new_token(id, &serde_json::json!({}))];
+        put(&tokens, &new, &serde_json::json!({}));
+        assert_eq!(tokens.end_viewer(&["v".to_string()], 2000).0, 1);
+        put(&tokens, &new, &serde_json::json!({}));
+        assert!(matches!(tokens.resolve(&id, "", 1001), Found::Ended));
+        assert_eq!(tokens.counts().tokens, 0);
     }
 
     #[test]

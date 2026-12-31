@@ -684,20 +684,24 @@ impl Search {
             Some((user, account)) => self.session(user, account, secret, key).await,
             None => None,
         };
-        let status = match self.ask_link(file, session.as_deref(), key).await {
+        let mut status = match self.ask_link(file, session.as_deref(), key).await {
             Ok(link) => return link,
             Err(status) => status,
         };
+        let mut is_shared = session.is_none();
         if let (Some(401), Some(_), Some((user, _))) = (status, &session, login) {
             // It ended early, or was taken back: once more without it.
             self.sessions.forget(&user.to_string());
-            if let Ok(link) = self.ask_link(file, None, key).await {
-                return link;
+            match self.ask_link(file, None, key).await {
+                Ok(link) => return link,
+                // What the pool all share answered counts against it.
+                Err(Some(again)) => (status, is_shared) = (Some(again), true),
+                Err(None) => {}
             }
         }
         if status.is_some() {
             let now = crate::time::now_ms();
-            locked(&self.down).note(status, session.is_none(), now);
+            locked(&self.down).note(status, is_shared, now);
         }
         None
     }
@@ -829,7 +833,9 @@ impl Search {
             if !is_gestdown_id(&id) {
                 continue;
             }
-            let name = show["name"].as_str()?;
+            let Some(name) = show["name"].as_str() else {
+                continue;
+            };
             if plain_name(name, rules) == title {
                 shows.push((id, name));
             }
@@ -1184,6 +1190,45 @@ mod tests {
             let noted = refused_keys::is_refused(OPEN_SUBTITLES_KEY, KEY);
             assert_eq!(noted, is_refused, "{status}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_shared_pool_is_noted_after_an_ended_session() {
+        const VIP_LOGIN: &str = r#"{"token":"yes","base_url":"vip-api.opensubtitles.com"}"#;
+        const VIP: &str = "vip-api.opensubtitles.com/api/v1/download";
+        let (stub, search) = search().await;
+        stub.show(json!({
+            LOGIN: { "text": VIP_LOGIN },
+            VIP: { "status": 401, "text": "{}" },
+            DOWNLOAD: { "status": 429, "text": "{}" },
+        }));
+        let mut with = with(1);
+        with.key = Some("key-of-a-busy-pool".into());
+        let fetched = search.download(Id::OpenSubtitles(1), &with).await;
+        assert!(matches!(fetched, Fetched::NoLink));
+        assert!(search.is_down(crate::time::now_ms()));
+    }
+
+    #[tokio::test]
+    async fn a_show_without_a_name_is_passed_over() {
+        let (stub, search) = search().await;
+        let shows =
+            r#"{"shows":[{"id":"abcdefghij","name":null},{"id":"klmnopqrst","name":"Amber"}]}"#;
+        let rows = r#"{"matchingSubtitles":[{"subtitleId":"s1s1s1s1s1","completed":true}]}"#;
+        stub.show(json!({
+            "api.gestdown.info/shows/search/Amber": { "text": shows },
+            "api.gestdown.info/subtitles/get/klmnopqrst/1/2/English": { "text": rows },
+        }));
+        let wanted = Wanted {
+            title: "Amber".into(),
+            year: None,
+            season: Some(1),
+            episode: Some(2),
+            language: None,
+            hash: None,
+        };
+        let rules = crate::title_clean::RulesCache::new().get(None);
+        assert_eq!(search.in_gestdown(&wanted, &rules).await.len(), 1);
     }
 
     #[tokio::test]

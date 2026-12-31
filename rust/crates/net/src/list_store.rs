@@ -234,7 +234,7 @@ fn cell(v: Option<&Value>) -> Result<Sql, Odd> {
         None | Some(Value::Null) => Sql::Null,
         Some(Value::Bool(b)) => Sql::Integer(i64::from(*b)),
         Some(Value::Number(n)) => match n.as_i64() {
-            Some(i) if i.abs() <= SAFE => Sql::Integer(i),
+            Some(i) if i.unsigned_abs() <= SAFE.unsigned_abs() => Sql::Integer(i),
             Some(_) => return Err(Odd("a number past 2^53")),
             None => match n.as_f64() {
                 // JavaScript has one kind of number: 2.0 is 2.
@@ -559,7 +559,8 @@ pub fn remember_episodes(c: &mut Connection, rows: &[(i64, i64, i64)]) -> rusqli
             "INSERT OR REPLACE INTO episode_index (episodeId, seriesId, episode) VALUES (?1, ?2, ?3)",
         )?;
         for &(episode, series, number) in rows {
-            if episode.abs() >= SAFE || series.abs() >= SAFE {
+            let safe = SAFE.unsigned_abs();
+            if episode.unsigned_abs() >= safe || series.unsigned_abs() >= safe {
                 continue;
             }
             statement.execute(params![episode, series, number])?;
@@ -618,6 +619,14 @@ mod tests {
             conn.execute_batch(trigger.as_str().unwrap()).unwrap();
         }
         conn
+    }
+
+    #[test]
+    fn the_lowest_number_is_past_2_53_too() {
+        assert!(cell(Some(&json!(i64::MIN))).is_err());
+        let mut conn = database(&recorded());
+        remember_episodes(&mut conn, &[(i64::MIN, 1, 1), (1, i64::MIN, 1)]).unwrap();
+        assert!(rows(&conn, "SELECT episodeId FROM episode_index").is_empty());
     }
 
     /// Rows as the recording holds them: whole numbers without a fraction.

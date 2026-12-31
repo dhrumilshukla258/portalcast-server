@@ -320,8 +320,8 @@ struct Hops {
 }
 
 impl Hops {
-    /// The answer at the end of the redirects.
-    async fn follow(&self, from: &Url, headers: &HeaderMap) -> Result<Got, Lost> {
+    /// The answer at the end of the redirects, and its address.
+    async fn follow(&self, from: &Url, headers: &HeaderMap) -> Result<(Got, Url), Lost> {
         let mut url = from.clone();
         for _ in 0..=REDIRECTS {
             let ask = Ask {
@@ -342,7 +342,7 @@ impl Hops {
                 .then_some(&got.headers)
                 .and_then(location);
             let Some(next) = next else {
-                return Ok(got);
+                return Ok((got, url));
             };
             // Dropped before the next hop: its connection closes.
             drop(got);
@@ -405,8 +405,8 @@ async fn pour(hops: Hops, list: Vec<String>, pipe: mpsc::Sender<Result<Bytes, Bo
             () = pipe.closed() => return,
         };
         let mut got = match step {
-            Ok(got) if is_file(got.status) => got,
-            Ok(got) => {
+            Ok((got, _)) if is_file(got.status) => got,
+            Ok((got, _)) => {
                 let why = format!("segment: status {}", got.status.as_u16());
                 let _ = pipe.send(Err(why.into())).await;
                 return;
@@ -452,7 +452,7 @@ async fn segments_of(hops: &Hops, start: &Url) -> Result<Vec<String>, Trouble> {
     let headers = player(&HeaderMap::new());
     loop {
         let got = hops.follow(&address, &headers).await;
-        let got = got.map_err(|lost| match lost.for_node() {
+        let (got, from) = got.map_err(|lost| match lost.for_node() {
             Some(why) => Trouble::Node(why),
             None => Trouble::Said(public_reason(&lost)),
         })?;
@@ -466,7 +466,8 @@ async fn segments_of(hops: &Hops, start: &Url) -> Result<Vec<String>, Trouble> {
         let text = Limited::new(got.body, PLAYLIST_BYTES).collect().await;
         let text = text.map_err(|_| Trouble::Said("Unexpected error".into()))?;
         let text = String::from_utf8_lossy(&text.to_bytes()).into_owned();
-        match lines_of(&text, address.as_str()) {
+        // Entries are beside where the list came from, after redirects.
+        match lines_of(&text, from.as_str()) {
             Lines::Segments(list) => return Ok(list),
             Lines::Another(next) if left > 0 => {
                 left -= 1;
@@ -633,14 +634,14 @@ impl Downloads {
         }
         let mut found = hops.follow(&url, &player(resume)).await;
         let is_no_use =
-            matches!(&found, Ok(got) if must_start_over(got.status, &got.headers, resume));
+            matches!(&found, Ok((got, _)) if must_start_over(got.status, &got.headers, resume));
         if is_no_use {
             // Its connection ends before the next begins.
             drop(found);
             found = hops.follow(&url, &player(&HeaderMap::new())).await;
         }
         let got = match found {
-            Ok(got) => got,
+            Ok((got, _)) => got,
             Err(lost) => {
                 if let Some(why) = lost.for_node() {
                     return Err(why);

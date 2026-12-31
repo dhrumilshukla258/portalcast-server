@@ -1684,7 +1684,8 @@ impl<N: PortalCalls> Play<'_, N> {
     /// Looks for a segment that is not known: started again, a channel of the other half's, or one
     /// from long ago.
     async fn find_segment(&self, list: &str, seq: u64) -> Result<bool, &'static str> {
-        let looked = if self.slot.is_known() {
+        // The first look reads only the playlist that plays: a track's is read by itself.
+        let looked = if list != MAIN || self.slot.is_known() {
             self.media(list).await.map(|_| ())
         } else {
             self.look().await

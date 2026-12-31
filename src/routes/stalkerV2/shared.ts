@@ -98,9 +98,13 @@ export const resolveHlsSegmentUrls = async (
   // Many CDNs gate every segment (not just the master playlist) behind the same
   // ?token=...&filter=... query string, which relative segment URIs don't carry on their
   // own — so it has to be forwarded onto each resolved segment/variant URL.
-  const queryIndex = playlistUrl.indexOf("?");
-  const baseNoQuery = queryIndex === -1 ? playlistUrl : playlistUrl.slice(0, queryIndex);
-  const playlistQuery = queryIndex === -1 ? "" : playlistUrl.slice(queryIndex + 1);
+  // Entries are beside where the list came from: after a redirect, not where it was asked for.
+  const final: string = res.request?.res?.responseUrl || playlistUrl;
+  const place = (url: string) => url.split("?")[0];
+  const from = place(final) === place(new URL(playlistUrl).href) ? playlistUrl : final;
+  const queryIndex = from.indexOf("?");
+  const baseNoQuery = queryIndex === -1 ? from : from.slice(0, queryIndex);
+  const playlistQuery = queryIndex === -1 ? "" : from.slice(queryIndex + 1);
   const baseUrl = baseNoQuery.substring(0, baseNoQuery.lastIndexOf("/") + 1);
 
   const resolveUri = (uri: string): string => {

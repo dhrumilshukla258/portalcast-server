@@ -339,6 +339,33 @@ async fn a_segment_is_kept_in_bounded_memory_given_back_when_it_is_gone() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+/// ffmpeg closes what it writes before its status is there.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_segment_sent_as_it_comes_breaks_off_when_ffmpeg_fails() {
+    let code = "head -c 300000 /dev/zero; exec 1>&-; sleep 0.3; exit 1";
+    let programs = Programs {
+        probe: Vec::new(),
+        convert: words(&["sh", "-c", code, "sh"]),
+    };
+    let bounds = Bounds {
+        segment_max: 100_000,
+        ..Bounds::default()
+    };
+    let tools = Tools::with(programs, None, bounds);
+    let Ok(Out::Live(mut live)) = tools.segment(&mode("x"), Box::new(())).await else {
+        panic!("not live");
+    };
+    let mut is_broken = false;
+    while let Some(frame) = live.frame().await {
+        is_broken = frame.is_err();
+        if is_broken {
+            break;
+        }
+    }
+    assert!(is_broken);
+}
+
 #[tokio::test]
 async fn a_slow_ffmpeg_ends_at_its_limit_and_gives_nothing() {
     let folder = folder("limit");

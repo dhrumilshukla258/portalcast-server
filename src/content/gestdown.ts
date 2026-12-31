@@ -32,7 +32,7 @@ export async function searchGestdown(params: { title: string; year?: string; sea
   if (params.season == null || params.episode == null) return [];
   try {
     const found = await axios.get(`${BASE}/shows/search/${encodeURIComponent(stripReleaseNoise(params.title).slice(0, 100))}`, { headers: { "User-Agent": UA }, timeout: 8000 });
-    const shows: { id: string; name: string }[] = (found.data?.shows ?? []).filter((s: any) => ID_RE.test(String(s?.id)));
+    const shows: { id: string; name: string }[] = (found.data?.shows ?? []).filter((s: any) => ID_RE.test(String(s?.id)) && typeof s.name === "string");
     const want = norm(params.title);
     // The show whose name is the title (a year in the name, "Dark (2017)", is ignored).
     const withYear = params.year ? shows.find((s) => norm(s.name) === want && s.name.includes(params.year!)) : undefined;
