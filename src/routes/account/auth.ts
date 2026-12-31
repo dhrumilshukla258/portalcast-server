@@ -46,19 +46,25 @@ function sanitizeCode(code: string): string {
 /** The same words in rust/crates/accounts/src/auth.rs. */
 const DISABLED = "Your account is disabled. Please contact the administrator.";
 
-/** An admin's from now on. When nobody had let the account in, or it was switched off, whatever was set up on it before
+/** An admin's from now on, as the account is at that moment. False: another admin switched this one off, which Google does not
+ *  undo; ADMIN_PASSWORD is the way back. When nobody had let the account in, or it was switched off, whatever was set up on it before
  *  ends, its password and reset link too (rust/crates/accounts/src/accounts_write.rs `start_over`). */
-async function becomeAdmin(user: User): Promise<void> {
-  const startsOver = !user.isActive;
-  await User.sequelize!.transaction({ type: Transaction.TYPES.IMMEDIATE }, async (transaction) => {
+async function becomeAdmin(user: User, isGoogle: boolean): Promise<boolean> {
+  const isDone = await User.sequelize!.transaction({ type: Transaction.TYPES.IMMEDIATE }, async (transaction) => {
+    await user.reload({ transaction });
+    const startsOver = !user.isActive;
+    if (startsOver && isGoogle && user.role === "admin") return false;
     Object.assign(user, { role: "admin", isActive: true });
     if (startsOver) Object.assign(user, { passwordHash: null, salt: null, resetToken: null, resetTokenExpires: null });
     await user.save({ transaction });
     if (startsOver) await revokeAllForUser(user.id, "admin sign-in", transaction);
+    return true;
   });
+  if (!isDone) return false;
   // `signInsEndedAt`: the new tokens count from after it.
   await user.reload();
   forgetAccountStatus(user.id);
+  return true;
 }
 
 export const authRoutes: ServerRoute[] = [
@@ -123,9 +129,8 @@ export const authRoutes: ServerRoute[] = [
               }
             });
           } else {
-            // Another admin switched them off; ADMIN_PASSWORD is the way back.
-            if (user.role === "admin" && !user.isActive) return h.response({ error: DISABLED }).code(403);
-            if (user.role !== "admin") await becomeAdmin(user);
+            const isIn = user.role === "admin" && user.isActive;
+            if (!isIn && !(await becomeAdmin(user, true))) return h.response({ error: DISABLED }).code(403);
             if (avatarUrl && user.avatarUrl !== avatarUrl) {
               user.avatarUrl = avatarUrl;
               await user.save();
@@ -226,7 +231,7 @@ export const authRoutes: ServerRoute[] = [
               }
             });
           } else if (adminUser.role !== "admin" || !adminUser.isActive) {
-            await becomeAdmin(adminUser);
+            await becomeAdmin(adminUser, false);
           }
 
           adminUser.lastLogin = new Date();

@@ -80,3 +80,28 @@ test("somebody signed out everywhere by an admin loses their stream links too", 
   assert.equal(answer.statusCode, 200);
   assert.deepEqual(links.map((token) => !!resolveStreamToken(token)), [false, false, true]);
 });
+
+test("an account that is switched off while its admin signs in starts over too", async () => {
+  const { account, post } = await world();
+  const { User } = await import("../src/models/User");
+  const email = "meanwhile@example.com";
+  process.env.ADMIN_PASSWORD = ADMIN_PASSWORD;
+  process.env.ADMIN_EMAIL = email;
+  const find = User.findOne;
+  try {
+    const user = await account(email, "user", true);
+    (User as any).findOne = async function (...asked: any[]) {
+      User.findOne = find;
+      const found = await (find as any).apply(User, asked);
+      await User.update({ isActive: false }, { where: { id: user.id } });
+      return found;
+    };
+    assert.equal((await post("/api/auth/login", { email, password: ADMIN_PASSWORD })).statusCode, 200);
+    await user.reload();
+    assert.deepEqual([user.role, !!user.isActive, user.passwordHash, user.resetToken], ["admin", true, null, null]);
+  } finally {
+    User.findOne = find;
+    delete process.env.ADMIN_PASSWORD;
+    delete process.env.ADMIN_EMAIL;
+  }
+});

@@ -254,6 +254,13 @@ pub fn refresh(conn: &mut Connection, ctx: &Context, body: &Value) -> Option<Out
                 family
             }
             None if decoded.get("jti").is_none_or(|j| !truthy(j)) => {
+                // No row to revoke: it ended with the sign-ins it was one of (accessToken.ts isMadeBefore).
+                let ttl_s = refresh_ttl_s(client_type.as_deref());
+                let made_s = (expires_ms / 1000).saturating_sub(ttl_s);
+                let ended_s = sign_ins_ended(&tx, user_id)?.flatten();
+                if ended_s.is_some_and(|ended| made_s <= ended) {
+                    return Ok(failed("revoked", Some(user_id)));
+                }
                 // From before tokens were recorded: accepted until it expires, given a family now.
                 let family = random_uuid();
                 tx.execute(
@@ -378,6 +385,14 @@ fn sign_ins_ended(conn: &Connection, user_id: i64) -> rusqlite::Result<Option<Op
 const TV_TTL_S: u64 = 6 * 30 * 24 * 3600;
 const WEB_TTL_S: u64 = 30 * 24 * 3600;
 
+/// RefreshTokens.ts refreshTtlFor.
+fn refresh_ttl_s(client_type: Option<&str>) -> u64 {
+    match client_type {
+        Some("tv") => TV_TTL_S,
+        _ => WEB_TTL_S,
+    }
+}
+
 /// RefreshTokens.ts issueRefreshToken: a new session family. Returns the token.
 pub fn issue_refresh_token(
     conn: &Connection,
@@ -385,11 +400,7 @@ pub fn issue_refresh_token(
     user_id: i64,
     client_type: &str,
 ) -> rusqlite::Result<String> {
-    let ttl = if client_type == "tv" {
-        TV_TTL_S
-    } else {
-        WEB_TTL_S
-    };
+    let ttl = refresh_ttl_s(Some(client_type));
     let family = random_uuid();
     let token = ctx.secret.sign(
         &[
@@ -1777,6 +1788,48 @@ mod tests {
             let ended = ended.map_or(rusqlite::types::Value::Null, Into::into);
             let payload = secret.verify(token, ctx.now_ms / 1000).unwrap();
             assert!(!is_over(&payload, ended_second(&ended)), "{name}");
+        }
+    }
+
+    /// One from before they were recorded has no row that could be revoked.
+    #[test]
+    fn an_unrecorded_refresh_token_ends_with_the_sign_ins() {
+        let secret = Secret::from_value("a secret of the tests");
+        let now_ms = crate::time::now_ms();
+        let ctx = Context {
+            secret: &secret,
+            now_ms,
+            ip: "203.0.113.5",
+        };
+        let hour = 3600;
+        for (kind, ttl) in [("web", WEB_TTL_S), ("tv", TV_TTL_S)] {
+            // Made two hours ago; the sign-ins ended never, before that, and after it.
+            for (ended_ago, is_taken) in [(None, true), (Some(3 * hour), true), (Some(hour), false)]
+            {
+                let mut conn = Connection::open_in_memory().unwrap();
+                conn.execute_batch(include_str!("../../../schema/schema.sql"))
+                    .unwrap();
+                let ended = ended_ago.map(|ago| sequelize_date(now_ms - ago * 1000));
+                conn.execute(
+                    "INSERT INTO users (id, email, role, isActive, createdAt, updatedAt, signInsEndedAt) VALUES (1, 'a@example.org', 'user', 1, '', '', ?1)",
+                    [ended],
+                )
+                .unwrap();
+                let fields = [
+                    ("userId", 1.into()),
+                    ("type", "refresh".into()),
+                    ("clientType", kind.into()),
+                ];
+                let token = secret.sign(&fields, ttl, now_ms / 1000 - 2 * hour);
+                let body = serde_json::json!({ "refreshToken": token });
+                let outcome = refresh(&mut conn, &ctx, &body).unwrap();
+                let name = format!("{kind}, ended {ended_ago:?} s ago");
+                assert_eq!(outcome.status == StatusCode::OK, is_taken, "{name}");
+                let rows: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM refresh_tokens", [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(rows, if is_taken { 2 } else { 0 }, "{name}");
+            }
         }
     }
 
