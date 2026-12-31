@@ -2,7 +2,8 @@
 //!
 //! - `JWT_SECRET` when set; else `secret.key` in the data folder (32+ characters); else 48
 //!   random bytes, base64url, written there (mode 600). Rust resolves it before Node starts,
-//!   so a new install's key is made here and Node reads the same file.
+//!   so a new install's key is made here and Node reads the same file. A key file that is there
+//!   and cannot be read is an error: a new key would make every saved secret unreadable.
 //! - Tokens are HS256 JWTs: `base64url(header).base64url(payload).base64url(hmac)`, valid when
 //!   the signature text matches (compared in constant time) and `exp`, when set, is not past.
 
@@ -78,20 +79,33 @@ impl Secret {
             });
         }
         let file = data_dir.join("secret.key");
-        if let Ok(existing) = std::fs::read_to_string(&file) {
-            let existing = existing.trim();
-            if existing.len() >= 32 {
-                return Ok(Secret {
-                    value: existing.to_string(),
-                    source: Source::File,
-                });
+        let said = |e: std::io::Error| format!("{}: {e}", file.display());
+        match std::fs::read_to_string(&file) {
+            Ok(existing) => {
+                let existing = existing.trim();
+                if existing.len() >= 32 {
+                    return Ok(Secret {
+                        value: existing.to_string(),
+                        source: Source::File,
+                    });
+                }
+                if !existing.is_empty() {
+                    // Too short to be used, but somebody's.
+                    std::fs::copy(&file, data_dir.join("secret.key.short")).map_err(said)?;
+                }
             }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(said(e)),
         }
         let mut bytes = [0u8; 48];
         getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
         let generated = b64url(&bytes);
-        write_private(&file, &format!("{generated}\n"))
-            .map_err(|e| format!("{}: {e}", file.display()))?;
+        write_private(&file, &format!("{generated}\n")).map_err(said)?;
+        #[cfg(unix)]
+        {
+            // Its name in the folder too; some file systems cannot.
+            let _ = std::fs::File::open(data_dir).and_then(|folder| folder.sync_all());
+        }
         Ok(Secret {
             value: generated,
             source: Source::Generated,
@@ -235,6 +249,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// On the disk when this returns: nothing may be encrypted with a key that a power loss can take.
 fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
@@ -244,7 +259,9 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(path)?.write_all(text.as_bytes())
+    let mut file = options.open(path)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
 }
 
 #[cfg(test)]
@@ -341,6 +358,13 @@ mod tests {
         assert_eq!(again.value, first.value);
         std::fs::write(dir.join("secret.key"), "short\n").unwrap();
         assert_eq!(Secret::resolve(&dir).unwrap().source, Source::Generated);
+        let short = std::fs::read_to_string(dir.join("secret.key.short"));
+        assert_eq!(short.unwrap(), "short\n");
+        // One that is there and cannot be read stays as it is.
+        let odd = [0xff; 64];
+        std::fs::write(dir.join("secret.key"), odd).unwrap();
+        assert!(Secret::resolve(&dir).is_err());
+        assert_eq!(std::fs::read(dir.join("secret.key")).unwrap(), odd);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

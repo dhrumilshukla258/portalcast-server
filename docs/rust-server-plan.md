@@ -56,7 +56,7 @@ client --> Rust (public port) --> areas Rust answers
 
 ### Log lines after a deploy
 
-Expected once at start: `{"event":"secret",...}`, `front_listening`, then Node's start-up. Should not appear: `schema_failed` (a schema step failed; Node tries its own), `Migration: added ...` from Node (Rust's schema setup missed something), `secret_failed` (secret.key unreadable; Node decides sign-ins alone), `database_unavailable` (Rust could not open the database), `forward_failed` (a request could not reach Node), `front_waiting_for_node` repeating (Node is not starting). Once an hour a `routes` line counts per route how often Rust answered and why it left the rest to Node.
+Expected once at start: `{"event":"secret",...}`, `front_listening`, then Node's start-up. Should not appear: `schema_failed` (a schema step failed; Node tries its own), `Migration: added ...` from Node (Rust's schema setup missed something), `secret_failed` (secret.key cannot be read or written; the server ends), `database_unavailable` (Rust could not open the database), `forward_failed` (a request could not reach Node), `front_waiting_for_node` repeating (Node is not starting). Once an hour a `routes` line counts per route how often Rust answered and why it left the rest to Node.
 
 ## Choices
 

@@ -19,11 +19,14 @@ function resolveSecret(): { value: string; source: "environment" | "file" | "gen
   try {
     const existing = fs.readFileSync(SECRET_FILE, "utf-8").trim();
     if (existing.length >= 32) return { value: existing, source: "file" };
-  } catch {
-    /* not there yet */
+    // Too short to be used, but somebody's.
+    if (existing) fs.copyFileSync(SECRET_FILE, `${SECRET_FILE}.short`);
+  } catch (e) {
+    // One that is there stays: a new key would make every saved secret unreadable.
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
   const generated = crypto.randomBytes(48).toString("base64url");
-  fs.writeFileSync(SECRET_FILE, generated + "\n", { mode: 0o600 });
+  fs.writeFileSync(SECRET_FILE, generated + "\n", { mode: 0o600, flush: true });
   return { value: generated, source: "generated" };
 }
 
