@@ -39,7 +39,7 @@ for (const name of ["HOME_NETWORK_STREAMS", "API_RETRIES", "API_TIMEOUT", "PORTA
 const cp = createRequire(import.meta.url)("node:child_process");
 let probeSays = "";
 const spawned: [string, string[]][] = [];
-cp.spawn = (name: string, args: string[]) => { spawned.push([name, args]); return { killed: false, stdout: null, stderr: null, kill() {} }; };
+cp.spawn = (name: string, args: string[]) => { spawned.push([name, args]); return { killed: false, stdout: null, stderr: null, on() {}, kill() {} }; };
 cp.execFile = Object.assign(() => { throw new Error("not this way"), 0; }, {
   [promisify.custom]: () => Promise.resolve({ stdout: probeSays, stderr: "" }),
 });

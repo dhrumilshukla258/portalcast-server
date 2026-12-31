@@ -552,7 +552,8 @@ fn device_of(folder: &Path) -> Option<u64> {
 }
 
 /// Whether the pictures are on another disk than the data: the sizes differ, or, as two disks may be of
-/// one size, the devices do.
+/// one size, the devices and the free room do. (Parts of one disk, as btrfs subvolumes, have devices of
+/// their own and the same room.)
 fn is_other_disk(
     (pictures, device_of_pictures): (Option<Space>, impl FnOnce() -> Option<u64>),
     (data, device_of_data): (Option<Space>, impl FnOnce() -> Option<u64>),
@@ -560,7 +561,8 @@ fn is_other_disk(
     if pictures.map(|space| space.total) != data.map(|space| space.total) {
         return true;
     }
-    matches!((device_of_pictures(), device_of_data()), (Some(a), Some(b)) if a != b)
+    pictures.map(|space| space.free) != data.map(|space| space.free)
+        && matches!((device_of_pictures(), device_of_data()), (Some(a), Some(b)) if a != b)
 }
 
 #[cfg(test)]
@@ -574,12 +576,14 @@ mod tests {
 
     #[test]
     fn two_disks_of_one_size_are_two() {
-        let disk = |total| Some(Space { total, free: 1 });
+        let disk = |total, free| Some(Space { total, free });
         let other = |a, on_a, b, on_b| is_other_disk((a, move || on_a), (b, move || on_b));
-        assert!(other(disk(100), Some(1), disk(100), Some(2)));
-        assert!(!other(disk(100), Some(1), disk(100), Some(1)));
-        assert!(!other(disk(100), None, disk(100), Some(1)));
-        assert!(other(disk(200), Some(1), disk(100), Some(1)));
+        assert!(other(disk(100, 1), Some(1), disk(100, 2), Some(2)));
+        // btrfs subvolumes: two devices, one disk.
+        assert!(!other(disk(100, 1), Some(1), disk(100, 1), Some(2)));
+        assert!(!other(disk(100, 1), Some(1), disk(100, 2), Some(1)));
+        assert!(!other(disk(100, 1), None, disk(100, 2), Some(1)));
+        assert!(other(disk(200, 1), Some(1), disk(100, 1), Some(1)));
     }
 
     /// `asks`: Rust asks the provider. `asked`: how often Node was asked for something.

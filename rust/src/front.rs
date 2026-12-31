@@ -762,6 +762,8 @@ async fn serve() -> ExitCode {
         let _ = std::fs::remove_file(path);
         if let Some(dir) = path.parent() {
             let _ = std::fs::remove_file(dir.join("control.sock"));
+            // Only an empty folder goes: one with a new name each start would stay behind.
+            let _ = std::fs::remove_dir(dir);
         }
     }
     // The lock of the data folder goes last.

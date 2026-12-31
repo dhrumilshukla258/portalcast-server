@@ -96,22 +96,26 @@ fn ffmpeg_gets_node_s_arguments_and_a_few_more() {
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        // What Node does not say: no input from the terminal, and nothing to read but files.
+        // No input from the terminal, only checked formats, and nothing to read but files.
         assert_eq!(&got[..2], ["-nostdin", "-v"], "{name}");
-        got.retain(|a| a != "-nostdin");
-        // Only checked formats are opened.
         let at = got.iter().position(|a| a == "-format_whitelist").unwrap();
         assert_eq!(got[at + 1], FORMATS, "{name}");
-        got.drain(at..at + 2);
         let at = got.iter().position(|a| a == "-protocol_whitelist").unwrap();
         assert_eq!(got[at + 1], "file,pipe", "{name}");
-        got.drain(at..at + 2);
         let want: Vec<String> = case["args"]
             .as_array()
             .unwrap()
             .iter()
             .map(|a| a.as_str().unwrap().replace("$FILE", "/library/film.mkv"))
             .collect();
+        // A recording from before Node said these too is compared without them.
+        if !want.iter().any(|a| a == "-protocol_whitelist") {
+            got.retain(|a| a != "-nostdin");
+            for flag in ["-format_whitelist", "-protocol_whitelist"] {
+                let at = got.iter().position(|a| a == flag).unwrap();
+                got.drain(at..at + 2);
+            }
+        }
         assert_eq!(got, want, "{name}");
     }
     // A track that cannot be named is not guessed.
