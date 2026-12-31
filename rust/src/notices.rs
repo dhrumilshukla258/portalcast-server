@@ -561,7 +561,12 @@ fn is_other_disk(
     if pictures.map(|space| space.total) != data.map(|space| space.total) {
         return true;
     }
-    pictures.map(|space| space.free) != data.map(|space| space.free)
+    // Read one after the other, on a disk that is being written to.
+    let is_same_room = match (pictures, data) {
+        (Some(a), Some(b)) => a.free.abs_diff(b.free) <= a.total / 1000,
+        _ => true,
+    };
+    !is_same_room
         && matches!((device_of_pictures(), device_of_data()), (Some(a), Some(b)) if a != b)
 }
 
@@ -578,11 +583,11 @@ mod tests {
     fn two_disks_of_one_size_are_two() {
         let disk = |total, free| Some(Space { total, free });
         let other = |a, on_a, b, on_b| is_other_disk((a, move || on_a), (b, move || on_b));
-        assert!(other(disk(100, 1), Some(1), disk(100, 2), Some(2)));
+        assert!(other(disk(9000, 100), Some(1), disk(9000, 200), Some(2)));
         // btrfs subvolumes: two devices, one disk.
-        assert!(!other(disk(100, 1), Some(1), disk(100, 1), Some(2)));
-        assert!(!other(disk(100, 1), Some(1), disk(100, 2), Some(1)));
-        assert!(!other(disk(100, 1), None, disk(100, 2), Some(1)));
+        assert!(!other(disk(9000, 100), Some(1), disk(9000, 105), Some(2)));
+        assert!(!other(disk(9000, 100), Some(1), disk(9000, 200), Some(1)));
+        assert!(!other(disk(9000, 100), None, disk(9000, 200), Some(1)));
         assert!(other(disk(200, 1), Some(1), disk(100, 1), Some(1)));
     }
 

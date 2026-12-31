@@ -500,8 +500,13 @@
      "duration": 6.006
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "0.000",
      "-i",
@@ -531,8 +536,13 @@
      "duration": 5.5
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "12.012",
      "-i",
@@ -562,8 +572,13 @@
      "duration": 6
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "0.063",
      "-i",
@@ -593,8 +608,13 @@
      "duration": 6.006
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "0.000",
      "-i",
@@ -624,8 +644,13 @@
      "duration": 5.5
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "12.012",
      "-i",
@@ -655,8 +680,13 @@
      "duration": 6
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "0.063",
      "-i",
@@ -691,8 +721,13 @@
      "duration": 6.006
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "0.000",
      "-i",
@@ -735,8 +770,13 @@
      "duration": 5.5
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "12.012",
      "-i",
@@ -779,8 +819,13 @@
      "duration": 6
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "0.063",
      "-i",
@@ -828,8 +873,13 @@
      "duration": 6.006
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "0.000",
      "-i",
@@ -877,8 +927,13 @@
      "duration": 5.5
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "12.012",
      "-i",
@@ -926,8 +981,13 @@
      "duration": 6
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "0.063",
      "-i",
@@ -975,8 +1035,13 @@
      "duration": 6.006
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "0.000",
      "-i",
@@ -1024,8 +1089,13 @@
      "duration": 5.5
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "12.012",
      "-i",
@@ -1073,8 +1143,13 @@
      "duration": 6
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "0.063",
      "-i",
@@ -1121,8 +1196,13 @@
      "duration": 6.006
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "0.000",
      "-i",
@@ -1169,8 +1249,13 @@
      "duration": 5.5
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "12.012",
      "-i",
@@ -1217,8 +1302,13 @@
      "duration": 6
     },
     "args": [
+     "-nostdin",
      "-v",
      "error",
+     "-protocol_whitelist",
+     "file,pipe",
+     "-format_whitelist",
+     "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,mpegvideo,m4v,avi,flv,asf,ogg,rm,nut,wtv,mxf,h264,hevc,srt,ass",
      "-ss",
      "0.063",
      "-i",
@@ -1316,7 +1406,7 @@
      "headers": {
       "content-type": "video/mp4",
       "accept-ranges": "bytes",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "etag": "\"abc\"",
       "set-cookie": "a=b",
       "last-modified": "Tue, 22 Dec 2026 10:00:00 GMT",
@@ -1378,7 +1468,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "3000",
-      "content-disposition": "attachment; filename=\"Harbour S01E02.mp4\"",
+      "content-disposition": "attachment; filename=\"Harbour S01E02.mp4\"; filename*=UTF-8''Harbour%20S01E02.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -1433,7 +1523,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "300",
-      "content-disposition": "attachment; filename=\"movie_7.mp4\"",
+      "content-disposition": "attachment; filename=\"movie_7.mp4\"; filename*=UTF-8''movie_7.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -1489,7 +1579,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "300",
-      "content-disposition": "attachment; filename=\"episode_7.mp4\"",
+      "content-disposition": "attachment; filename=\"episode_7.mp4\"; filename*=UTF-8''episode_7.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -1547,7 +1637,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "300",
-      "content-disposition": "attachment; filename=\"He said hi  b xyz.mp4\"",
+      "content-disposition": "attachment; filename=\"He said hi  b xyz.mp4\"; filename*=UTF-8''He%20said%20hi%20%20b%20xyz.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -1604,7 +1694,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "300",
-      "content-disposition": "attachment; filename=\"movie_7.mp4\"",
+      "content-disposition": "attachment; filename=\"movie_7.mp4\"; filename*=UTF-8''movie_7.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -1658,19 +1748,23 @@
     },
     "rust": "Node cannot write such a header and answers 500; Rust sends the file, the name as filename*=",
     "answer": {
-     "status": 500,
+     "status": 200,
      "headers": {
-      "content-type": "application/json; charset=utf-8",
+      "content-type": "video/mp4",
+      "content-length": "300",
+      "content-disposition": "attachment; filename=\"Zw_lf _ __.mp4\"; filename*=UTF-8''Zw%C3%B6lf%20%E2%80%93%20%E6%98%A0%E7%94%BB.mp4",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
       "vary": "origin",
       "access-control-expose-headers": "WWW-Authenticate,Server-Authorization,ETag",
       "cache-control": "no-cache",
-      "content-length": "96"
+      "accept-ranges": "bytes"
      },
-     "stamped": false,
-     "length": 96,
-     "sha1": "ab6820828c8bc3fdbd7778cfdef2c39169a84636",
-     "whole": true,
-     "text": "{\"statusCode\":500,\"error\":\"Internal Server Error\",\"message\":\"An internal server error occurred\"}"
+     "stamped": true,
+     "length": 300,
+     "sha1": "449c66c5b0f2cacbdb951d0ae9ddc198b5315098",
+     "whole": true
     },
     "asked": [
      {
@@ -1716,7 +1810,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "300",
-      "content-disposition": "attachment; filename=\"100% Wolf.mp4\"",
+      "content-disposition": "attachment; filename=\"100_ Wolf.mp4\"; filename*=UTF-8''100%25%20Wolf.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -1776,7 +1870,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "300",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -1841,7 +1935,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "300",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -1901,7 +1995,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "10",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -1962,7 +2056,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "1000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -2023,7 +2117,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "10",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -2084,7 +2178,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "10",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -2145,7 +2239,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "5000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -2206,7 +2300,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "5000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -2266,7 +2360,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "2",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -2623,7 +2717,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "9000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -2690,7 +2784,7 @@
       "content-type": "video/mp4",
       "etag": "\"abc\"",
       "content-length": "10",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -2751,7 +2845,7 @@
      "status": 200,
      "headers": {
       "content-type": "video/mp4",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -2816,7 +2910,7 @@
       "content-type": "video/mp4",
       "content-range": "bytes 0-4999/5000",
       "content-length": "5000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -2924,7 +3018,7 @@
       "etag": "\"abc\"",
       "last-modified": "Tue, 22 Dec 2026 10:00:00 GMT",
       "content-length": "4000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3034,7 +3128,7 @@
       "etag": "\"abc\"",
       "last-modified": "Tue, 22 Dec 2026 10:00:00 GMT",
       "content-length": "4000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3116,7 +3210,7 @@
       "etag": "\"abc\"",
       "last-modified": "Tue, 22 Dec 2026 10:00:00 GMT",
       "content-length": "4000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3198,7 +3292,7 @@
       "etag": "\"abc\"",
       "last-modified": "Tue, 22 Dec 2026 10:00:00 GMT",
       "content-length": "5000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3311,7 +3405,7 @@
       "etag": "\"abc\"",
       "last-modified": "Tue, 22 Dec 2026 10:00:00 GMT",
       "content-length": "5000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3423,7 +3517,7 @@
       "etag": "\"abc\"",
       "last-modified": "Tue, 22 Dec 2026 10:00:00 GMT",
       "content-length": "4000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3520,7 +3614,7 @@
       "etag": "\"abc\"",
       "last-modified": "Tue, 22 Dec 2026 10:00:00 GMT",
       "content-length": "4000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3583,7 +3677,7 @@
       "content-type": "video/mp4",
       "accept-ranges": "bytes",
       "content-length": "5000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3643,7 +3737,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "5000",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3699,7 +3793,7 @@
      "status": 200,
      "headers": {
       "content-type": "video/mp4",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3755,7 +3849,7 @@
      "status": 200,
      "headers": {
       "content-type": "video/mp4",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3811,7 +3905,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "0",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3868,7 +3962,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "2100",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3918,7 +4012,7 @@
      "status": 200,
      "headers": {
       "content-length": "1500",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -3979,7 +4073,7 @@
      "status": 200,
      "headers": {
       "content-type": "application/octet-stream",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4041,7 +4135,7 @@
      "headers": {
       "content-type": "text/plain; charset=utf-8",
       "content-length": "26",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4100,7 +4194,7 @@
      "headers": {
       "content-type": "text/html; charset=utf-8",
       "content-length": "11",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4158,7 +4252,7 @@
      "headers": {
       "content-type": "text/html; charset=utf-8",
       "content-length": "11",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4216,7 +4310,7 @@
      "headers": {
       "content-type": "text/html; charset=utf-8",
       "content-length": "11",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4274,7 +4368,7 @@
      "headers": {
       "content-type": "text/html; charset=utf-8",
       "content-length": "11",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4332,7 +4426,7 @@
      "headers": {
       "content-type": "text/html; charset=utf-8",
       "content-length": "11",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4390,7 +4484,7 @@
      "headers": {
       "content-type": "text/html; charset=utf-8",
       "content-length": "11",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4445,7 +4539,7 @@
      "headers": {
       "content-type": "text/plain; charset=utf-8",
       "content-length": "1",
-      "content-disposition": "attachment; filename=\"movie_7.mp4\"",
+      "content-disposition": "attachment; filename=\"movie_7.mp4\"; filename*=UTF-8''movie_7.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4503,7 +4597,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "100",
-      "content-disposition": "attachment; filename=\"T.mkv\"",
+      "content-disposition": "attachment; filename=\"T.mkv\"; filename*=UTF-8''T.mkv",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4560,7 +4654,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "100",
-      "content-disposition": "attachment; filename=\"T.mp4\"",
+      "content-disposition": "attachment; filename=\"T.mp4\"; filename*=UTF-8''T.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4617,7 +4711,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "100",
-      "content-disposition": "attachment; filename=\"T.mp4\"",
+      "content-disposition": "attachment; filename=\"T.mp4\"; filename*=UTF-8''T.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4674,7 +4768,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "100",
-      "content-disposition": "attachment; filename=\"T.mp4\"",
+      "content-disposition": "attachment; filename=\"T.mp4\"; filename*=UTF-8''T.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4732,7 +4826,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "100",
-      "content-disposition": "attachment; filename=\"T.b/7\"",
+      "content-disposition": "attachment; filename=\"T.mp4\"; filename*=UTF-8''T.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4789,7 +4883,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "100",
-      "content-disposition": "attachment; filename=\"T.mp4\"",
+      "content-disposition": "attachment; filename=\"T.mp4\"; filename*=UTF-8''T.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4855,7 +4949,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "500",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -4931,7 +5025,7 @@
      "headers": {
       "content-type": "video/mp4",
       "content-length": "500",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -5001,7 +5095,7 @@
      "status": 404,
      "headers": {
       "content-length": "4",
-      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"",
+      "content-disposition": "attachment; filename=\"Amber Tide (2019).mp4\"; filename*=UTF-8''Amber%20Tide%20%282019%29.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -5185,7 +5279,7 @@
      "status": 200,
      "headers": {
       "content-type": "video/mp2t",
-      "content-disposition": "attachment; filename=\"Live Wire.ts\"",
+      "content-disposition": "attachment; filename=\"Live Wire.ts\"; filename*=UTF-8''Live%20Wire.ts",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -5287,7 +5381,7 @@
      "status": 200,
      "headers": {
       "content-type": "video/mp2t",
-      "content-disposition": "attachment; filename=\"episode_7.ts\"",
+      "content-disposition": "attachment; filename=\"episode_7.ts\"; filename*=UTF-8''episode_7.ts",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -5378,7 +5472,7 @@
      "status": 200,
      "headers": {
       "content-type": "video/mp2t",
-      "content-disposition": "attachment; filename=\"movie_7.ts\"",
+      "content-disposition": "attachment; filename=\"movie_7.ts\"; filename*=UTF-8''movie_7.ts",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -5469,7 +5563,7 @@
      "status": 200,
      "headers": {
       "content-type": "video/mp2t",
-      "content-disposition": "attachment; filename=\"movie_7.ts\"",
+      "content-disposition": "attachment; filename=\"movie_7.ts\"; filename*=UTF-8''movie_7.ts",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -5650,7 +5744,7 @@
      "status": 200,
      "headers": {
       "content-type": "video/mp2t",
-      "content-disposition": "attachment; filename=\"movie_7.ts\"",
+      "content-disposition": "attachment; filename=\"movie_7.ts\"; filename*=UTF-8''movie_7.ts",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -5733,7 +5827,7 @@
      "status": 200,
      "headers": {
       "content-type": "video/mp2t",
-      "content-disposition": "attachment; filename=\"movie_7.ts\"",
+      "content-disposition": "attachment; filename=\"movie_7.ts\"; filename*=UTF-8''movie_7.ts",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -5843,7 +5937,7 @@
      "headers": {
       "content-type": "text/plain; charset=utf-8",
       "content-length": "12",
-      "content-disposition": "attachment; filename=\"movie_undefined.mp4\"",
+      "content-disposition": "attachment; filename=\"movie_undefined.mp4\"; filename*=UTF-8''movie_undefined.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
@@ -5890,7 +5984,7 @@
      "headers": {
       "content-type": "text/plain; charset=utf-8",
       "content-length": "12",
-      "content-disposition": "attachment; filename=\"movie_7.mp4\"",
+      "content-disposition": "attachment; filename=\"movie_7.mp4\"; filename*=UTF-8''movie_7.mp4",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",
       "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
