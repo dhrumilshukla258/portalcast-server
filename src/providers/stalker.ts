@@ -580,15 +580,17 @@ export class StalkerAPI implements IProvider {
           if (failureOf(refreshError) === "away") {
             if (!cachedToken) {
               // Tried again when the brake lets go. But some portals say no to a dead token with a page:
-              // answered so a few times in a row, it is given up, and the next try is a handshake.
+              // answered so a few times in a row, it is given up, and the next try is one that was begun, or a handshake.
               if (wasAnswered(refreshError) && ++this.unclearAnswers >= UNCLEAR_ANSWERS) {
                 this.lastKnown = null;
-                this.unfinished = null; // it may be this token
+                if (this.unfinished?.token === currentToken) this.unfinished = null;
               }
               throw refreshError;
             }
             // The session may be as good as before: it is renewed later, without a new one.
-            this.unfinished = { token: currentToken, at: monotonicMs() };
+            // A newer one that was begun stays, as long as it may be used.
+            const begun = this.unfinished;
+            if (!begun || monotonicMs() - begun.at >= UNFINISHED_MS) this.unfinished = { token: currentToken, at: monotonicMs() };
             this.signInFailed(refreshError);
             return currentToken;
           }

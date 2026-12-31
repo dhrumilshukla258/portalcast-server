@@ -1372,19 +1372,35 @@ async fn a_cut_after_the_handshake_costs_no_second_one() {
 /// one does not end it.
 #[tokio::test]
 async fn a_begun_sign_in_outlives_the_session_before_it() {
+    let (world, stalker) = world_with_two(2 * TOKEN_MS, |token, n| match (token, n) {
+        ("begun", 0) => said(10, 502, ""),
+        ("begun", _) => good_profile(),
+        _ => said(10, 403, ""),
+    });
+    assert!(!plays(&world, &stalker, 1000).await);
+    world.clock.pass(31_000).await;
+    assert!(plays(&world, &stalker, 1000).await);
+    assert_eq!(count_of(&world.portal, "action=handshake"), 0);
+    assert_eq!(tokens_of(&world), ["begun", "old", "begun", "begun"]);
+    assert_eq!(world.memory.tokens(), ["begun"]);
+}
+
+/// A world where "old" was signed in `age` ago and "begun" was answered after it but not finished, and a portal that
+/// says of each profile call what `profile` does: which token, and how many calls came before.
+fn world_with_two(
+    age: u64,
+    profile: impl Fn(&str, u64) -> Said + Send + Sync + 'static,
+) -> (World, Stalker) {
     let asked = AtomicU64::new(0);
+    let usual = portal_with(|_| said(10, 200, r#"{"js":{"cmd":"ffmpeg http://cdn.invalid/1"}}"#));
     let says: Says = Box::new(move |heard| {
-        if !heard.1.contains("action=get_profile") {
-            return said(10, 200, r#"{"js":{"cmd":"ffmpeg http://cdn.invalid/1"}}"#);
+        if heard.1.contains("action=get_profile") {
+            return profile(&heard.2, asked.fetch_add(1, Ordering::SeqCst));
         }
-        match (heard.2.as_str(), asked.fetch_add(1, Ordering::SeqCst)) {
-            ("begun", 0) => said(10, 502, ""),
-            ("begun", _) => said(10, 200, r#"{"js":{"id":7}}"#),
-            _ => said(10, 403, ""),
-        }
+        usual(heard)
     });
     let world = world(START, Some("old"), Knobs::default(), says);
-    locked(&world.memory.session).as_mut().unwrap().at = START - 2 * TOKEN_MS;
+    locked(&world.memory.session).as_mut().unwrap().at = START - age;
     let note = SignInNote {
         unfinished: Some(Unfinished {
             token: "begun".into(),
@@ -1396,14 +1412,108 @@ async fn a_begun_sign_in_outlives_the_session_before_it() {
     let device = profile_of(&Value::Null, 0).device();
     *locked(&world.memory.sign_in) = Some((device, note));
     let stalker = started_again(&world);
-    assert!(!plays(&world, &stalker, 1000).await);
-    world.clock.pass(31_000).await;
+    (world, stalker)
+}
+
+/// The tokens the portal saw, one for each request; a handshake has none.
+fn tokens_of(world: &World) -> Vec<String> {
+    let heard = world.portal.heard().into_iter();
+    heard.map(|heard| heard.2).collect()
+}
+
+fn good_profile() -> Said {
+    said(10, 200, r#"{"js":{"id":7}}"#)
+}
+
+/// The older session is answered with a page three times and given up: not the begun one.
+#[tokio::test]
+async fn a_begun_sign_in_outlives_unclear_answers_to_the_older_one() {
+    let (world, stalker) = world_with_two(2 * TOKEN_MS, |token, n| match (token, n) {
+        ("begun", 0) => said(10, 502, ""),
+        ("begun", _) => good_profile(),
+        _ => said(10, 200, "<html>Maintenance</html>"),
+    });
+    for _ in 0..4 {
+        assert!(!plays(&world, &stalker, 1000).await);
+        world.clock.pass(125_000).await;
+    }
     assert!(plays(&world, &stalker, 1000).await);
+    let tokens = tokens_of(&world);
+    assert_eq!(tokens, ["begun", "old", "old", "old", "begun", "begun"]);
     assert_eq!(count_of(&world.portal, "action=handshake"), 0);
-    let tokens = world.portal.heard().into_iter().map(|heard| heard.2);
-    let tokens: Vec<String> = tokens.collect();
-    assert_eq!(tokens, ["begun", "old", "begun", "begun"]);
-    assert_eq!(world.memory.tokens(), ["begun"]);
+}
+
+/// The older session is renewed in its last minutes while the portal is away: the begun one is not forgotten for it.
+#[tokio::test]
+async fn a_begun_sign_in_outlives_a_renewal_that_failed() {
+    let (world, stalker) =
+        world_with_two(TOKEN_MS - NEAR_END_MS / 2, |token, n| match (token, n) {
+            ("old", 0) => said(10, 502, ""),
+            ("old", _) => said(10, 403, ""),
+            _ => good_profile(),
+        });
+    let session = stalker.session().unwrap();
+    let token = tokio::spawn(async move { session.token(false).await });
+    world.clock.pass(1000).await;
+    assert_eq!(token.await.unwrap().ok().as_deref(), Some("old"));
+    world.clock.pass(NEAR_END_MS).await;
+    assert!(plays(&world, &stalker, 1000).await);
+    assert_eq!(tokens_of(&world), ["old", "old", "begun", "begun"]);
+    assert_eq!(count_of(&world.portal, "action=handshake"), 0);
+}
+
+/// The begun one is refused: the older session, which nobody refused, is renewed before there is a handshake.
+#[tokio::test]
+async fn the_older_session_is_renewed_when_the_begun_one_is_refused() {
+    let (world, stalker) = world_with_two(2 * TOKEN_MS, |token, _| match token {
+        "old" => good_profile(),
+        _ => said(10, 403, ""),
+    });
+    assert!(plays(&world, &stalker, 1000).await);
+    assert_eq!(tokens_of(&world), ["begun", "old", "old"]);
+    assert_eq!(count_of(&world.portal, "action=handshake"), 0);
+
+    // The same when the begun one's time is over before anybody asks.
+    let (world, stalker) = world_with_two(2 * TOKEN_MS, |_, _| good_profile());
+    world.clock.pass(UNFINISHED_MS).await;
+    assert!(plays(&world, &stalker, 1000).await);
+    assert_eq!(tokens_of(&world), ["old", "old"]);
+
+    // Both refused: one handshake, and neither is asked with again.
+    let (world, stalker) = world_with_two(2 * TOKEN_MS, |token, _| match token {
+        "begun" | "old" => said(10, 403, ""),
+        _ => good_profile(),
+    });
+    assert!(plays(&world, &stalker, 1000).await);
+    assert_eq!(world.portal.heard().len(), 5);
+    assert_eq!(count_of(&world.portal, "action=get_profile"), 3);
+    assert_eq!(count_of(&world.portal, "action=handshake"), 1);
+    assert_eq!(world.memory.tokens(), ["new 1"]);
+}
+
+/// A clock that is set ahead ends no pause: neither the one after a refused sign-in nor the breaker's.
+#[tokio::test]
+async fn a_clock_set_ahead_ends_no_pause() {
+    let says: Says = Box::new(|_| said(10, 403, ""));
+    let knobs = Knobs {
+        breaker_failures: 1,
+        ..Knobs::default()
+    };
+    let world = world(START, None, knobs.clone(), says);
+    world.stalker.switch(usual_profile());
+    assert!(!plays(&world, &world.stalker, 1000).await);
+    let waits = world.stalker.sign_in_waits();
+    assert!(waits.is_some());
+    world.clock.sleeps(2 * TOKEN_MS);
+    assert_eq!(world.stalker.sign_in_waits(), waits);
+    let session = world.stalker.session().unwrap();
+    let is_open = session.state().breaker.is_open(session.now(), &knobs);
+    assert!(is_open);
+    assert!(!plays(&world, &world.stalker, 1000).await);
+    assert_eq!(world.portal.heard().len(), 1);
+    world.clock.pass(30_000).await;
+    assert!(!plays(&world, &world.stalker, 1000).await);
+    assert_eq!(world.portal.heard().len(), 2);
 }
 
 /// The portal gives no new token while the old one lives: the session goes on, and nothing says that the portal is away.

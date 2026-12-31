@@ -417,6 +417,8 @@ struct State {
     is_taken_sign_in: bool,
     /// The session a refusal ended, until the new one is there: it goes on when the portal is away.
     replaced: Option<Token>,
+    /// `replaced` is one the start put behind a begun sign-in, not one the portal refused; its `random`.
+    set_aside: Option<Param>,
     /// A handshake's token that still needs its profile call, and until when it may be used.
     unfinished: Option<(String, u64)>,
     brake: Brake,
@@ -453,6 +455,7 @@ impl State {
             superseded: None,
             is_taken_sign_in: false,
             replaced: None,
+            set_aside: None,
             unfinished: None,
             brake: Brake::default(),
             is_noted: false,
@@ -513,6 +516,12 @@ impl State {
         self.kept.insert(key.to_string(), Kept { json, until });
     }
 
+    /// The portal does not take `token`: a sign-in that was begun with another one stays.
+    fn give_up(&mut self, token: &str) {
+        let begun = self.unfinished.take();
+        self.unfinished = begun.filter(|(begun, _)| begun != token);
+    }
+
     /// An admin's action: whatever failed before, the next request may sign in, and a sign-in under way
     /// does so for nobody any more.
     fn start_over(&mut self) {
@@ -527,6 +536,7 @@ impl State {
         }
         self.is_taken_sign_in = false;
         self.replaced = None;
+        self.set_aside = None;
         self.unfinished = None;
         self.brake.reset();
         self.breaker.reset();
@@ -796,9 +806,10 @@ impl Session {
         if let Some(begun) = note.unfinished.filter(|begun| begun.until > wall) {
             let left = (begun.until - wall).min(UNFINISHED_MS);
             if state.known.as_ref() != Some(&begun.token) && state.good_token(now).is_none() {
-                // It came in the place of that session, whose hour is over: as `sign_in_after` leaves it.
+                // It came in the place of that session, whose hour is over.
                 state.known = None;
                 state.replaced = state.token.take();
+                state.set_aside = state.replaced.as_ref().map(|_| state.random.clone());
             }
             state.unfinished = Some((begun.token, now + left));
             state.random = begun.random;
@@ -825,8 +836,13 @@ impl Session {
         self.slot.load(Ordering::Acquire)
     }
 
-    /// The clock's, and what the machine slept: only for what this session keeps.
+    /// The clock's: for every pause, which no change of the clock on the wall may end early.
     fn now(&self) -> u64 {
+        self.parts.clock.now()
+    }
+
+    /// The same and what the machine slept: for how old the tokens and the kept answers are.
+    fn aged(&self) -> u64 {
         let (now, wall) = (self.parts.clock.now(), self.parts.clock.wall());
         now + locked(&self.slept).until(now, wall)
     }
@@ -852,10 +868,10 @@ impl Session {
 
     /// Notes for after a restart how far signing in has come, and that `brake` holds.
     fn note_sign_in(&self, state: &mut State, brake: &Brake) -> Later<bool> {
-        let (now, wall) = (self.now(), self.parts.clock.wall());
+        let (now, wall) = (self.aged(), self.parts.clock.wall());
         let unfinished = state.unfinished.as_ref().filter(|(_, until)| *until > now);
         let note = SignInNote {
-            brake: brake.kept(now, wall),
+            brake: brake.kept(self.now(), wall),
             unfinished: unfinished.map(|(token, until)| Unfinished {
                 token: token.clone(),
                 random: state.random.clone(),
@@ -1007,7 +1023,7 @@ impl Session {
 
     /// There is no token to ask with, and nobody is signing in.
     fn is_without_session(&self) -> bool {
-        let now = self.now();
+        let now = self.aged();
         let state = self.state();
         state.good_token(now).is_none() && under_way(state.sign_in.as_ref()).is_none()
     }
@@ -1016,7 +1032,7 @@ impl Session {
     fn offers_no_br(&self) -> bool {
         let mut state = self.state();
         let was_offered = !std::mem::replace(&mut state.packs_as_br, true);
-        let kept = state.stored(self.now(), self.parts.clock.wall());
+        let kept = state.stored(self.aged(), self.parts.clock.wall());
         let kept = kept.filter(|_| was_offered);
         drop(state);
         if let Some(kept) = kept
@@ -1035,7 +1051,7 @@ impl Session {
         let mut refresh = refresh;
         loop {
             self.check_free()?;
-            let now = self.now();
+            let now = self.aged();
             let (told, generation) = {
                 let mut state = self.state();
                 if !refresh
@@ -1080,7 +1096,7 @@ impl Session {
         }
         if let Err(paused) = state.brake.check(self.now()) {
             // One that ends soon still holds.
-            return Err(state.good_token(self.now()).ok_or(paused));
+            return Err(state.good_token(self.aged()).ok_or(paused));
         }
         let current = match std::mem::take(&mut state.wants_new) {
             true => None,
@@ -1118,7 +1134,7 @@ impl Session {
 
     /// Renews the session with `current`, else makes a new one.
     async fn make_session(self: &Arc<Self>, generation: u64, current: Option<String>) -> SignedIn {
-        let good = || self.state().good_token(self.now());
+        let good = || self.state().good_token(self.aged());
         if let Err(quiet) = self.parts.paces.leave_alone(&self.base).await {
             if current.is_none() {
                 self.sign_in_failed(generation, &quiet)?;
@@ -1132,18 +1148,22 @@ impl Session {
                 Err(Trouble::Switched) => return Err(Trouble::Switched),
                 Err(trouble) if trouble.failure() == Failure::Away => {
                     // The session may be as good as before: it is renewed later, without a new one.
-                    let until = self.now() + UNFINISHED_MS;
+                    let until = self.aged() + UNFINISHED_MS;
                     {
                         let mut state = self.wanted(generation)?;
                         if was_good {
-                            state.unfinished = Some((token.clone(), until));
+                            // A newer one that was begun stays, as long as it may be used.
+                            let now = until - UNFINISHED_MS;
+                            let begun = state.unfinished.take();
+                            let begun = begun.filter(|(_, until)| *until > now);
+                            state.unfinished = begun.or_else(|| Some((token.clone(), until)));
                         } else if trouble.was_answered() {
                             state.unclear_answers += 1;
                             if state.unclear_answers >= UNCLEAR_ANSWERS {
-                                // The next try is a handshake.
+                                // The next try is one that was begun, or a handshake.
                                 state.token = None;
                                 state.known = None;
-                                state.unfinished = None;
+                                state.give_up(&token);
                             }
                         }
                     }
@@ -1156,8 +1176,7 @@ impl Session {
                     let mut state = self.wanted(generation)?;
                     state.token = None;
                     state.known = None;
-                    let unfinished = state.unfinished.take();
-                    state.unfinished = unfinished.filter(|(begun, _)| *begun != token);
+                    state.give_up(&token);
                 }
             }
         }
@@ -1203,7 +1222,7 @@ impl Session {
     }
 
     async fn new_session(self: &Arc<Self>, generation: u64) -> SignedIn {
-        let now = self.now();
+        let now = self.aged();
         let unfinished = self.wanted(generation)?.unfinished.clone();
         if let Some((token, _)) = unfinished.filter(|(_, until)| *until > now) {
             match self.renew(generation, &token).await {
@@ -1212,13 +1231,45 @@ impl Session {
                     return Ok(token);
                 }
                 // The portal has forgotten it meanwhile: that is no refusal of the account.
-                Err(trouble) if trouble.failure() == Failure::Refused => {}
+                Err(trouble) if trouble.failure() == Failure::Refused => {
+                    self.wanted(generation)?.give_up(&token);
+                }
                 Err(trouble) => return Err(trouble),
             }
+        }
+        if let Some(older) = self.renew_set_aside(generation).await? {
+            return Ok(older);
         }
         let token = self.shake_hands(generation).await?;
         self.renew(generation, &token).await?;
         Ok(token)
+    }
+
+    /// The session the start put behind the begun one: renewed before there is a handshake. None: there is none, or the
+    /// portal refuses it too.
+    async fn renew_set_aside(self: &Arc<Self>, generation: u64) -> Result<Option<String>, Trouble> {
+        let older = {
+            let mut state = self.wanted(generation)?;
+            let Some(random) = state.set_aside.take() else {
+                return Ok(None);
+            };
+            state.random = random;
+            state.replaced.as_ref().map(|token| token.text.clone())
+        };
+        let Some(older) = older else {
+            return Ok(None);
+        };
+        match self.renew(generation, &older).await {
+            Ok(()) => {
+                log_renewal();
+                Ok(Some(older))
+            }
+            Err(trouble) if trouble.failure() == Failure::Refused => {
+                self.wanted(generation)?.replaced = None;
+                Ok(None)
+            }
+            Err(trouble) => Err(trouble),
+        }
     }
 
     /// `signed_in` with a session there was already.
@@ -1229,17 +1280,18 @@ impl Session {
     }
 
     fn signed_in(&self, generation: u64, token: String) -> SignedIn {
-        let now = self.now();
+        let now = self.aged();
         let kept = {
             let mut state = self.wanted(generation)?;
             state.set_token(token.clone(), now);
             state.known = Some(token.clone());
             state.unclear_answers = 0;
             state.session += 1;
-            state.proven_at = Some(now);
+            state.proven_at = Some(self.now());
             state.refused_question = None;
             state.unfinished = None;
             state.replaced = None;
+            state.set_aside = None;
             if !state.is_taken_sign_in {
                 // What refused before has nothing to do with this session.
                 state.taken_again_ms = TAKEN_AGAIN_MS;
@@ -1279,6 +1331,7 @@ impl Session {
             state.unfinished = None;
         }
         let replaced = state.replaced.take();
+        state.set_aside = None;
         if failure == Failure::Away && state.token.is_none() {
             state.token = replaced;
         }
@@ -1342,7 +1395,7 @@ impl Session {
             Some("null") => Param::Null,
             Some(random) => plain_text(random).map_or(Param::Null, Param::Text),
         };
-        let until = self.now() + UNFINISHED_MS;
+        let until = self.aged() + UNFINISHED_MS;
         let mut state = self.wanted(generation)?;
         state.random = random;
         state.unfinished = Some((token.clone(), until));
@@ -1441,12 +1494,12 @@ impl Session {
     async fn newest_token(self: &Arc<Self>) -> Result<(String, u64), Trouble> {
         self.wait_for_sign_in(false).await?;
         // Within its last minutes too, as in Node: only `token` renews it early.
-        let now = self.now();
+        let now = self.aged();
         let is_over = self.state().good_token(now).is_none();
         if is_over {
             self.token(false).await?;
         }
-        let now = self.now();
+        let now = self.aged();
         let state = self.state();
         let token = state.good_token(now);
         let token = token.ok_or(Trouble::SignIn("the session is gone again"))?;
@@ -1498,7 +1551,7 @@ impl Session {
 
     async fn expiry_date(self: &Arc<Self>) -> Option<Arc<str>> {
         self.check_free().ok()?;
-        let now = self.now();
+        let now = self.aged();
         let current = self.state().good_token(now);
         let token = match current {
             Some(token) => token,
@@ -1532,7 +1585,7 @@ impl Session {
         self: &Arc<Self>,
     ) -> Result<(Vec<(&'static str, String)>, Device), Trouble> {
         self.check_free()?;
-        let now = self.now();
+        let now = self.aged();
         let good = self.state().good_token(now);
         let token = match good {
             Some(token) => token,
@@ -1575,10 +1628,10 @@ impl Session {
         // A person's request answers the background too, but not the other way round.
         let of_person = format!("person|{key}");
         let of_background = format!("background|{key}");
-        let now = self.now();
+        let now = self.aged();
         let told = {
             let mut state = self.state();
-            state.last_asked_at = now;
+            state.last_asked_at = self.now();
             if let Some(json) = state.kept_at(&key, now) {
                 return Ok(json);
             }
@@ -1614,7 +1667,7 @@ impl Session {
         let mut again = None;
         loop {
             self.wait_for_sign_in(attempt > 1).await?;
-            let now = self.now();
+            let now = self.aged();
             let is_over = self.state().good_token(now).is_none();
             if is_over {
                 self.token(false).await?;
@@ -1683,7 +1736,7 @@ impl Session {
     }
 
     fn answered(&self, question: &Question, key: &str, json: &Arc<str>, again: Option<Again>) {
-        let now = self.now();
+        let now = self.aged();
         let mut state = self.state();
         // A page, or nothing, says neither that the portal is well nor what was asked for.
         if is_answer(json) {
@@ -1722,7 +1775,7 @@ impl Session {
         let _turn = self.parts.turns.take().await;
         // It may have opened while this waited for its turn.
         self.check_breaker()?;
-        let now = self.now();
+        let now = self.aged();
         let kept = self.state().kept_at(key, now);
         if background && let Some(kept) = kept {
             // A person has asked for it meanwhile.
@@ -1987,7 +2040,7 @@ impl Session {
     /// clearCache, and an edit of the profile that leaves the device as it is: what is kept is forgotten,
     /// whatever failed before counts no more, the session goes on.
     pub fn forget(&self) {
-        let now = self.now();
+        let now = self.aged();
         let mut state = self.state();
         self.start_over(&mut state);
         state.kept.clear();
