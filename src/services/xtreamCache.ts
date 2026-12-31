@@ -513,7 +513,8 @@ function refreshVodStreamsInBackground(categoryId: string, cached: any[]): void 
   (async () => {
     const provider = serverManager.getProvider();
     const existingMovieIds = new Set(cached.map((m: any) => String(m.stream_id)));
-    const existingSeries = await xtreamCache.get<any[]>(`series_list_${categoryId}`);
+    // Where the portal keeps its series apart, their numbers are no films' (also in the warm-ups below).
+    const existingSeries = (await isNativeSeriesSource()) ? null : await xtreamCache.get<any[]>(`series_list_${categoryId}`);
     const existingSeriesIds = new Set((existingSeries || []).map((s: any) => String(s.series_id)));
     const newRaw = await fetchUntilKnown(
       async (page) => {
@@ -672,7 +673,7 @@ async function warmSeriesCacheNow(): Promise<boolean> {
         try {
           const existing = await xtreamCache.get<any[]>(cacheKey) || [];
           const existingSeriesIds = new Set(existing.map((s: any) => String(s.series_id)));
-          const cachedMovies = (await xtreamCache.get<any[]>(`vod_streams_${genre.id}`)) || [];
+          const cachedMovies = isNativeSeries ? [] : (await xtreamCache.get<any[]>(`vod_streams_${genre.id}`)) || [];
           const existingMovieIds = new Set(cachedMovies.map((m: any) => String(m.stream_id)));
           const isKnown = (item: any) =>
             existingSeriesIds.has(String(item.id)) || existingMovieIds.has(String(item.id));
@@ -1228,6 +1229,8 @@ export async function cleanupGenres(): Promise<void> {
   }
   const movieGenres = await readGenres("movie");
   const seriesGenres = await readGenres("series");
+  // Then one kind's list says nothing of the other's category with the same number.
+  const isNativeSeries = await isNativeSeriesSource();
 
   for (const genre of movieGenres) {
     if (!genre.id || genre.id === "*") continue;
@@ -1235,7 +1238,7 @@ export async function cleanupGenres(): Promise<void> {
     const seriesCached = await xtreamCache.get<any[]>(`series_list_${genre.id}`);
     // Delete if vod cache is explicitly empty, or if vod is missing but series has data (confirmed series-only)
     const shouldDelete = (vodCached !== undefined && vodCached.length === 0) ||
-                         (vodCached === undefined && seriesCached !== undefined && seriesCached.length > 0);
+                         (!isNativeSeries && vodCached === undefined && seriesCached !== undefined && seriesCached.length > 0);
     if (shouldDelete) {
       await deleteGenre(genre, "movie");
       logger.info(`[Cleanup] Removed movie genre ${genre.id} (${genre.title}) from movie genres`);
@@ -1248,7 +1251,7 @@ export async function cleanupGenres(): Promise<void> {
     const vodCached = await xtreamCache.get<any[]>(`vod_streams_${genre.id}`);
     // Delete if series cache is explicitly empty, or if series is missing but vod has data (confirmed movies-only)
     const noSeriesData = (seriesCached !== undefined && seriesCached.length === 0) ||
-                         (seriesCached === undefined && vodCached !== undefined && vodCached.length > 0);
+                         (!isNativeSeries && seriesCached === undefined && vodCached !== undefined && vodCached.length > 0);
     if (noSeriesData) {
       await deleteGenre(genre, "series");
       logger.info(`[Cleanup] Removed series genre ${genre.id} (${genre.title}) from series genres — no series data`);
@@ -1283,6 +1286,7 @@ async function warmVodCacheNow(): Promise<boolean> {
   vodWarmRunning = true;
   let newContentFound = false;
   try {
+    const isNativeSeries = await isNativeSeriesSource();
     const genres = await readGenres("movie");
     const provider = serverManager.getProvider();
 
@@ -1293,7 +1297,7 @@ async function warmVodCacheNow(): Promise<boolean> {
         const cacheKey = `vod_streams_${genre.id}`;
         try {
           const existing = await xtreamCache.get<any[]>(cacheKey) || [];
-          const existingSeries = await xtreamCache.get<any[]>(`series_list_${genre.id}`);
+          const existingSeries = isNativeSeries ? [] : await xtreamCache.get<any[]>(`series_list_${genre.id}`);
           const existingMovieIds  = new Set(existing.map((m: any) => String(m.stream_id)));
           const existingSeriesIds = new Set((existingSeries || []).map((s: any) => String(s.series_id)));
           const isKnown = (item: any) =>

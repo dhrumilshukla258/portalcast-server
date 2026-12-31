@@ -11,7 +11,7 @@ process.env.LOG_LEVEL = "fatal";
 const { initDB } = require("../src/db") as typeof import("../src/db");
 const { serverManager } = require("../src/serverManager") as typeof import("../src/serverManager");
 const { readGenres, upsertGenre } = require("../src/infra/storage") as typeof import("../src/infra/storage");
-const { cleanupGenres, fetchSeriesInfo, xtreamCache } = require("../src/services/xtreamCache") as typeof import("../src/services/xtreamCache");
+const { cleanupGenres, fetchSeriesInfo, invalidateSeriesSourceCache, xtreamCache } = require("../src/services/xtreamCache") as typeof import("../src/services/xtreamCache");
 
 const season = { id: "71", is_season: 1, season_number: 1 };
 const episode = { id: "711", is_episode: 1, name: "One", series_number: 1 };
@@ -42,4 +42,13 @@ test("episodes that are stored outlive an answer without any", async () => {
     await fetchSeriesInfo(7);
     assert.equal(await stored(), 1);
   }
+});
+
+test("where series are kept apart, a film category says nothing of the series category with its number", async () => {
+  await upsertGenre({ id: "20", title: "More shows" }, "series");
+  await xtreamCache.set("portal_series_source", "native");
+  invalidateSeriesSourceCache();
+  await xtreamCache.set("vod_streams_20", [{ stream_id: 5, name: "A film" }]);
+  await cleanupGenres();
+  assert.ok((await readGenres("series")).some((g) => g.id === "20"));
 });
