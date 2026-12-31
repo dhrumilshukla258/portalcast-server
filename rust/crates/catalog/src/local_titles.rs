@@ -24,7 +24,6 @@ use crate::episode_info::{
     Season, apply_tmdb_episodes, plain_episode_names, stored_season, tmdb_id_of,
 };
 use crate::js_json::{JsObject, falsy, restringify};
-use crate::left_to_node::why;
 use crate::local_art::{marker, with_art_urls};
 use crate::settings::js_trim;
 use crate::time::parse_sequelize_date;
