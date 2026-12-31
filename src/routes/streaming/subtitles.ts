@@ -1,6 +1,7 @@
 import { fileForToken } from "@/routes/library/stream";
 import { ServerRoute } from "@hapi/hapi";
-import { spawn, execFile } from "child_process";
+import { execFile } from "child_process";
+import { FILE_INPUT, REMOTE_INPUT, startFfmpeg } from "@/infra/ffmpeg";
 import { promisify } from "util";
 import NodeCache from "node-cache";
 import { logger } from "@/infra/logger";
@@ -66,6 +67,7 @@ async function probeMetadata(url: string): Promise<MediaMetadata> {
   const { stdout } = await execFileAsync("ffprobe", [
     // The user agent is an HTTP option; a local file (library) must not get it.
     ...(remote ? ["-user_agent", "VLC/3.0.16 LibVLC/3.0.16"] : []),
+    ...(remote ? REMOTE_INPUT : FILE_INPUT),
     "-probesize", "5000000",
     "-analyzeduration", "2000000",
     "-v", "quiet",
@@ -194,15 +196,17 @@ export const subtitleRoutes: ServerRoute[] = [
       try {
         const remote = /^https?:/i.test(raw);
         const args = [
+          "-nostdin",
           ...(remote ? ["-user_agent", "VLC/3.0.16 LibVLC/3.0.16"] : []),
+          ...(remote ? REMOTE_INPUT : FILE_INPUT),
           "-i", remote ? await finalAddress(raw) : raw,
           "-map", `0:${idx}`,
           "-f", "webvtt",
           "pipe:1",
         ];
-        const proc = spawn("ffmpeg", args);
+        const proc = startFfmpeg(args);
         request.raw.req.on("close", () => { if (!proc.killed) proc.kill("SIGKILL"); });
-        proc.stderr.on("data", () => {});
+        proc.stderr?.on("data", () => {});
         return h.response(proc.stdout).type("text/vtt").header("Access-Control-Allow-Origin", "*");
       } catch (e: any) {
         logger.error(`[Subtitles] subtitle error: ${e.message}`);

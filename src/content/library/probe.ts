@@ -4,6 +4,7 @@
 import { execFile } from "child_process";
 import { promisify } from "util";
 import type { ProbeTrack } from "@/models/MediaFile";
+import { FILE_INPUT } from "@/infra/ffmpeg";
 
 const execFileAsync = promisify(execFile);
 
@@ -29,7 +30,7 @@ function hdrOf(v: any): string | null {
 export async function probeFile(absPath: string): Promise<ProbeResult> {
   const { stdout } = await execFileAsync(
     "ffprobe",
-    ["-v", "error", "-show_format", "-show_streams", "-of", "json", absPath],
+    ["-v", "error", ...FILE_INPUT, "-show_format", "-show_streams", "-of", "json", absPath],
     { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
   );
   const data = JSON.parse(stdout);

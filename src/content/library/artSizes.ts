@@ -11,6 +11,8 @@ import path from "path";
 import { spawn } from "child_process";
 import { logger } from "@/infra/logger";
 import { imageCacheFolder } from "@/content/imageCache";
+import { pictureInput } from "@/infra/ffmpeg";
+import { SNIFF_BYTES, sniffRasterImage } from "@/infra/sniffImage";
 
 export const ART_WIDTHS = new Set([342, 780, 1280]);
 const MAX_RUNNING = 2;
@@ -30,12 +32,31 @@ async function slot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-function convert(src: string, out: string, width: number): Promise<boolean> {
+/** The ffmpeg reader for a picture, told by its first bytes; null: none that is scaled here. */
+async function readerOf(src: string): Promise<string | null> {
+  const head = Buffer.alloc(SNIFF_BYTES);
+  try {
+    const file = await fs.promises.open(src, "r");
+    try {
+      await file.read(head, 0, head.length, 0);
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return null;
+  }
+  const kind = sniffRasterImage(head);
+  return kind === "jpg" ? "jpeg_pipe" : kind === "png" ? "png_pipe" : kind === "webp" ? "webp_pipe" : null;
+}
+
+async function convert(src: string, out: string, width: number): Promise<boolean> {
+  const format = await readerOf(src);
+  if (!format) return false;
   return new Promise((resolve) => {
     let proc;
     try {
       // Never wider than the original (min), height kept in proportion (even).
-      proc = spawn("ffmpeg", ["-v", "error", "-y", "-i", src, "-vf", `scale='min(${width},iw)':-2`, "-q:v", "4", "-frames:v", "1", out]);
+      proc = spawn("ffmpeg", ["-nostdin", "-v", "error", "-y", ...pictureInput(format), "-i", src, "-vf", `scale='min(${width},iw)':-2`, "-q:v", "4", "-frames:v", "1", out]);
     } catch {
       return resolve(false);
     }

@@ -5,7 +5,7 @@ import { svgHeaders } from "@/infra/sniffImage";
 import { LocalItem } from "@/models/LocalItem";
 import { verifyArt } from "@/content/library/art";
 import { scaledArt, ART_WIDTHS } from "@/content/library/artSizes";
-import { spawn } from "child_process";
+import { ASS_INPUT, startFfmpeg } from "@/infra/ffmpeg";
 import { ServerRoute } from "@hapi/hapi";
 import fs from "fs";
 import path from "path";
@@ -386,9 +386,9 @@ export const localStreamRoutes: ServerRoute[] = [
       if (!subPath) return h.response("Subtitle not readable").code(404);
       if (side.format === "ass" || side.format === "ssa") {
         // Styled subtitles: FFmpeg turns them into plain WebVTT cues.
-        const proc = spawn("ffmpeg", ["-v", "error", "-i", subPath, "-f", "webvtt", "pipe:1"]);
+        const proc = startFfmpeg(["-nostdin", "-v", "error", ...ASS_INPUT, "-i", subPath, "-f", "webvtt", "pipe:1"]);
         request.raw.req.on("close", () => { if (!proc.killed) proc.kill("SIGKILL"); });
-        proc.stderr.on("data", () => {});
+        proc.stderr?.on("data", () => {});
         return h.response(proc.stdout).type("text/vtt").header("Access-Control-Allow-Origin", "*");
       }
       try {
