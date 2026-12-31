@@ -41,8 +41,8 @@ use crate::catalog_page::{
 };
 use crate::catalog_route::{Catalog, decoded};
 use crate::episode_info::{
-    Season, apply_tmdb_episodes, given, number_of, plain_episode_names, read_season,
-    season_number_of, stored_season, tmdb_id_of, truthy, with_episode_video,
+    Season, apply_tmdb_episodes, given, plain_episode_names, read_season, season_number_of,
+    stored_season, tmdb_id_of, truthy, with_episode_video,
 };
 use crate::js_json::{JsObject, falsy};
 use crate::left_to_node::{watched, why};
