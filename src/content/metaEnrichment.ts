@@ -1379,7 +1379,8 @@ export async function backfillCreditsAndOverview(): Promise<void> {
   const needs = rows.filter((r) => !r.overview || (r.tmdbId && (!r.cast || !r.director)));
   // Portal plots for the unmatched ones, from the warmed category lists.
   const plots = new Map<string, string>();
-  if (needs.some((r) => !r.tmdbId)) {
+  // A matched title may have no description at TMDB either.
+  if (needs.some((r) => !r.overview)) {
     for (const [kind, prefix, idKey] of [["movie", "vod_streams_", "stream_id"], ["series", "series_list_", "series_id"]] as const) {
       const genres = await readGenres(kind === "movie" ? "movie" : "series");
       for (const g of genres) {
