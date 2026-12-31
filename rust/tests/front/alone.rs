@@ -237,6 +237,19 @@ fn a_new_install_runs_without_node_and_starts_again() {
     // The catalog's copy is made without a setting for it: soon these answer.
     what_the_apps_ask_first(&front, &head);
     what_only_node_answered(&front, &head);
+    // A person TMDB was never asked about, and cannot be asked about here: what is stored of them.
+    let c = rusqlite::Connection::open(folder.0.join("database.db")).unwrap();
+    c.busy_timeout(Duration::from_secs(5)).unwrap();
+    c.execute(
+        "INSERT INTO people (id, name, tmdbPersonId) VALUES (7, 'Ann Actor', 18)",
+        [],
+    )
+    .unwrap();
+    drop(c);
+    let (status, page) = asked(&front, "GET /api/v2/people/7", &head);
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["person"]["name"], "Ann Actor", "{page}");
+    assert_eq!(page["credits"], json!([]), "{page}");
     // What nobody answers yet says so, at once.
     let (status, said) = asked(&front, "GET /api/v2/debug/epg", &head);
     assert_eq!(status, 501, "{said}");

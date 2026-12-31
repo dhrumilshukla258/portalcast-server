@@ -9,12 +9,13 @@
 //! POST /home/online on the control socket); a source missing or past its TTL gives None from its
 //! accessor, and the request is left to Node, which refreshes it.
 //!
-//! None (leave to Node) also for stored values of unexpected types and for dates JavaScript
-//! would read in ways this does not.
+//! None (leave to Node) also for stored values of unexpected types.
 
 use crate::discover_index::Sorted;
 use crate::similar::Ranks;
 use crate::viewer::sequelize_ms;
+use portalcast_base::channel_order::nearest_key;
+use portalcast_base::settings::js_trim;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Row};
 use serde_json::Value;
@@ -357,19 +358,9 @@ fn fold_ranks(conn: &Connection, idx: &impl Ranks) -> Option<(Sorted, Vec<u32>)>
     Some((folds, ranks))
 }
 
-/// JavaScript's parseInt(s, 10) cut to a year: 0 unless 1900-2100. None: leading characters
-/// this does not know as whitespace or not.
-fn year_of_text(s: &str) -> Option<i16> {
-    let mut chars = s.chars().peekable();
-    while let Some(&c) = chars.peek() {
-        if matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r') {
-            chars.next();
-        } else if !c.is_ascii() && (c.is_whitespace() || c == '\u{feff}') {
-            return None;
-        } else {
-            break;
-        }
-    }
+/// JavaScript's parseInt(s, 10) cut to a year: 0 unless 1900-2100.
+fn year_of_text(s: &str) -> i16 {
+    let mut chars = js_trim(s).chars().peekable();
     let negative = match chars.peek() {
         Some('-') => {
             chars.next();
@@ -386,11 +377,11 @@ fn year_of_text(s: &str) -> Option<i16> {
         n = (n * 10 + i64::from(c as u8 - b'0')).min(1_000_000);
     }
     let n = if negative { -n } else { n };
-    Some(if (1900..=2100).contains(&n) {
+    if (1900..=2100).contains(&n) {
         n as i16
     } else {
         0
-    })
+    }
 }
 
 /// homeThemes.ts yearOf over a row's premiered and year columns.
@@ -400,7 +391,7 @@ fn year_of(row: &Row<'_>, premiered: usize, year: usize) -> Option<i16> {
     let y = if b.len() >= 4 && b[..4].iter().all(u8::is_ascii_digit) {
         i64::from(std::str::from_utf8(&b[..4]).ok()?.parse::<i16>().ok()?)
     } else {
-        i64::from(year_of_text(opt_text(row, year)?.unwrap_or(""))?)
+        i64::from(year_of_text(opt_text(row, year)?.unwrap_or("")))
     };
     Some(if (1900..=2100).contains(&y) {
         y as i16
@@ -796,36 +787,22 @@ pub struct VoteCharts {
     pub series: Vec<String>,
 }
 
-/// An ISO date as Date.parse reads it (ms); Some(None) is NaN. None: a form this leaves to Node.
-fn premiered_ms(s: &str) -> Option<Option<f64>> {
-    let b = s.as_bytes();
-    // No digit in it: not a date. A five-digit year is later than any window, as no date is.
-    let far = b.len() == 5 && b[0] != b'0' && b.iter().all(u8::is_ascii_digit);
-    if far || !b.iter().any(u8::is_ascii_digit) {
-        return Some(None);
-    }
-    let digits = |from: usize, to: usize| -> Option<i64> {
-        let part = b.get(from..to)?;
-        part.iter()
-            .all(u8::is_ascii_digit)
-            .then(|| part.iter().fold(0, |n, d| n * 10 + i64::from(d - b'0')))
+/// `2023-05-07`, `2023-05` or `2023` as Date.parse reads it (ms): a day the month lacks is one of
+/// the next month. None: no date. Nothing stores one written in another way.
+fn premiered_ms(s: &str) -> Option<f64> {
+    let mut parts = s.split('-');
+    let mut next = |len: usize| -> Option<Option<i64>> {
+        let Some(part) = parts.next() else {
+            return Some(None);
+        };
+        let is_number = part.len() == len && part.bytes().all(|b| b.is_ascii_digit());
+        is_number.then(|| part.parse().ok())
     };
-    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
-        return None;
-    }
-    let (year, month, day) = (digits(0, 4)?, digits(5, 7)?, digits(8, 10)?);
-    if !(1..=12).contains(&month) {
-        return Some(None);
-    }
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let last = match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
-    // A day the month lacks is read as the next month's by JavaScript: left to Node.
-    if !(1..=last).contains(&day) {
+    let year = next(4)??;
+    let month = next(2)?.unwrap_or(1);
+    let day = next(2)?.unwrap_or(1);
+    let is_date = (1..=12).contains(&month) && (1..=31).contains(&day);
+    if parts.next().is_some() || !is_date {
         return None;
     }
     let y = if month <= 2 { year - 1 } else { year };
@@ -833,7 +810,7 @@ fn premiered_ms(s: &str) -> Option<Option<f64>> {
     let yoe = y - era * 400;
     let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(Some(((era * 146_097 + doe - 719_468) * 86_400_000) as f64))
+    Some(((era * 146_097 + doe - 719_468) * 86_400_000) as f64)
 }
 
 struct VoteTitle {
@@ -871,14 +848,12 @@ pub fn vote_charts(conn: &Connection, now_ms: f64) -> Option<VoteCharts> {
                 ValueRef::Integer(n) => n != 0,
                 _ => return None,
             };
-            if rep && t.rep.as_deref().is_none_or(|have| id < have) {
-                // JavaScript compares UTF-16 units; the same as bytes below the astral planes.
-                if id.chars().any(|c| c as u32 > 0xFFFF) {
-                    return None;
-                }
+            // JavaScript compares UTF-16 units.
+            let is_first = |have: &str| id.encode_utf16().lt(have.encode_utf16());
+            if rep && t.rep.as_deref().is_none_or(is_first) {
                 t.rep = Some(id.to_string());
             }
-            if let Some(p) = premiered_ms(opt_text(row, 4)?.unwrap_or(""))?
+            if let Some(p) = premiered_ms(opt_text(row, 4)?.unwrap_or(""))
                 && (t.premiered.is_nan() || p < t.premiered)
             {
                 t.premiered = if t.premiered.is_finite() {
@@ -907,35 +882,15 @@ pub fn vote_charts(conn: &Connection, now_ms: f64) -> Option<VoteCharts> {
     };
     for series in [false, true] {
         let votes = |t: &VoteTitle| t.imdb_votes.max(t.rating_count);
-        let mut mine: Vec<&VoteTitle> = titles
+        let mut mine: Vec<(f64, Box<[u8]>, &str)> = titles
             .values()
-            .filter(|t| t.series == series && t.rep.is_some())
+            .filter(|t| t.series == series)
             .filter(|t| t.premiered >= since && t.premiered <= now_ms + DAY && votes(t) >= 20.0)
+            .filter_map(|t| t.rep.as_deref().map(|id| (votes(t), nearest_key(id), id)))
             .collect();
-        let mut odd = false;
-        mine.sort_by(|a, b| {
-            let (ra, rb) = (
-                a.rep.as_deref().unwrap_or(""),
-                b.rep.as_deref().unwrap_or(""),
-            );
-            votes(b)
-                .partial_cmp(&votes(a))
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| {
-                    crate::person::collate(ra, rb).unwrap_or_else(|| {
-                        odd = true;
-                        std::cmp::Ordering::Equal
-                    })
-                })
-        });
-        if odd {
-            return None;
-        }
-        let ids: Vec<String> = mine
-            .iter()
-            .take(CHART_SIZE)
-            .filter_map(|t| t.rep.clone())
-            .collect();
+        mine.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let ids = mine.iter().take(CHART_SIZE);
+        let ids: Vec<String> = ids.map(|(_, _, id)| id.to_string()).collect();
         if series {
             out.series = ids;
         } else {
@@ -1156,7 +1111,7 @@ mod tests {
         assert!(!known.covers(&Online::from_json(&message(&other)).unwrap()));
         assert_eq!(known.rank(&idx, Kind::Movie, "Never Looked Up"), None);
 
-        // The vote-based chart.
+        // The vote-based chart, made of the dates titles come with.
         for c in data["voteCharts"].as_array().unwrap() {
             let got = vote_charts(&conn, c["now"].as_f64().unwrap()).expect("vote charts");
             let strings = |v: &Value| -> Vec<String> {
@@ -1169,6 +1124,28 @@ mod tests {
             assert_eq!(got.movie, strings(&c["movie"]), "movie {}", c["now"]);
             assert_eq!(got.series, strings(&c["series"]), "series {}", c["now"]);
         }
+    }
+
+    #[test]
+    fn dates_are_read_as_javascript_reads_them() {
+        // Recorded from Node: Date.parse.
+        for (text, want) in [
+            ("2023-05-07", Some(1_683_417_600_000.0)),
+            ("2023-02-30", Some(1_677_715_200_000.0)),
+            ("2023-05", Some(1_682_899_200_000.0)),
+            ("2023", Some(1_672_531_200_000.0)),
+            ("2023-05-00", None),
+            ("2023-00-00", None),
+            ("2023-13-01", None),
+            ("2023-05-32", None),
+            ("20201", None),
+            ("N/A", None),
+            ("", None),
+        ] {
+            assert_eq!(premiered_ms(text), want, "{text}");
+        }
+        assert_eq!(year_of_text("\u{a0}2019 (UK)"), 2019);
+        assert_eq!(year_of_text("-2019"), 0);
     }
 
     fn chart(key: &str) -> Value {

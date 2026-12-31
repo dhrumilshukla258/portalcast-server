@@ -1674,3 +1674,13 @@ Tests: `ids_are_normal_as_in_javascript`, `a_title_with_a_long_id_is_measured`, 
 `a_season_is_kept_as_node_keeps_it`, `seasons_are_counted`, `only_a_season_tmdb_was_not_asked_for_is_asked_for`, `what_a_page_asks_of_tmdb_is_answered_here`,
 `a_range_below_its_first_season_needs_tmdbs_count`, `an_answer_that_is_no_list_is_a_failed_one`, `a_title_with_such_a_letter_has_its_key_and_name`, `a_title_with_a_rare_letter_does_not_stop_the_index`,
 `json_keeps_javascripts_key_order`, test/provider-door.test.ts. To be recorded again: gen-catalog-page, gen-catalog-route, gen-local-titles, gen-title-open. Not compiled or run when this was written.
+
+2026-12-31: answers that were still Node's, found by reading the discover, accounts, admin, lists and tv crates for what `PORTALCAST_ALONE=1` turns into an error or never does. Now given here, with Node running too:
+numbers, dates and JSON in every form JavaScript reads and writes; one odd programme is that programme only, not the guide; a pairing code typed with other dashes or spaces; "Test" in Broken streams for an
+item without a numeric id; the languages and themes of Home for every code. Only without Node: a person whose details are missing or old is asked of TMDB before their page is made; a season's episodes are asked of
+TMDB when it is opened; changed title words clean the titles again; a saved Jellyfin address or key starts a scan; the lists' version moves at once for a setting, another profile and a measured picture; Home does
+not wait for slow trending; a name cut inside a character does not take Sports away. Sign-ins that wait for the same new key of Google's share one fetch. Tests: `numbers_are_written_as_javascript_writes_them`,
+`values_come_back_as_javascript_writes_them`, `json_of_any_client_is_read_as_javascript_does`, `an_odd_programme_is_one_programme`, `dates_are_read_as_javascript_reads_them`, `every_language_has_a_name`,
+`collation_matches_nodes_locale_compare`, `years_read_as_javascript_does`, `without_node_a_home_does_not_wait_for_slow_trending`, `a_pairing_code_is_read_however_it_was_typed`,
+`a_season_is_kept_as_node_keeps_it`, `without_node_changed_words_and_seasons_are_seen_to_here`, `the_version_moves_for_what_the_log_does_not_show`, `a_name_cut_inside_a_character_is_shown_without_node`.
+Not compiled or run when this was written.

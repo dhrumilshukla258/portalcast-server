@@ -1148,12 +1148,15 @@ impl Subtitles {
         body: &Bytes,
         event: &mut Option<Event>,
     ) -> Result<Json, Left> {
-        let given = std::str::from_utf8(body).map_err(|_| "shape")?;
-        // hapi refuses it anywhere; `restringify` takes no escape that could spell it.
-        if body.len() > MAX_KEPT_BODY || given.contains("__proto__") {
+        if body.len() > MAX_KEPT_BODY {
             return Err("shape");
         }
+        let given = std::str::from_utf8(body).map_err(|_| "shape")?;
         let given = restringify(given).ok_or("shape")?;
+        // hapi refuses it anywhere, however it was spelt.
+        if given.contains("__proto__") {
+            return Err("shape");
+        }
         let given = JsObject::from_js(&given).ok_or("shape")?;
         let written = |name: &str| given.get(name).filter(|v| *v != "null");
         let string = |raw: &str| serde_json::from_str::<String>(raw).ok();

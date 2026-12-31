@@ -197,6 +197,8 @@ pub struct GoogleKeys {
     held: Mutex<Held>,
     /// When they were last asked for.
     asked_ms: AtomicU64,
+    /// Held while the keys are fetched anew: who comes meanwhile waits for them.
+    renewing: tokio::sync::Mutex<()>,
 }
 
 impl Default for GoogleKeys {
@@ -204,6 +206,7 @@ impl Default for GoogleKeys {
         GoogleKeys {
             held: Mutex::new(Held::None),
             asked_ms: AtomicU64::new(0),
+            renewing: tokio::sync::Mutex::new(()),
         }
     }
 }
@@ -229,8 +232,13 @@ impl GoogleKeys {
         if !names_unknown_key(token, &keys) {
             return Some(keys);
         }
+        let _turn = self.renewing.lock().await;
+        let keys = self.get_at(now, &fetch).await?;
+        if !names_unknown_key(token, &keys) {
+            return Some(keys);
+        }
         let is_due = |asked: u64| (now >= asked.saturating_add(RENEW_AFTER_MS)).then_some(now);
-        // One of those who come at the same moment; what fails leaves the keys that are held.
+        // What fails leaves the keys that are held.
         let order = Ordering::SeqCst;
         self.asked_ms.try_update(order, order, is_due).ok()?;
         match fetch().await {
@@ -400,6 +408,19 @@ mod tests {
             assert!(held.for_token_at(odd, at + later, fails).await.is_some());
         }
         assert_eq!(count(), 3);
+        // Two at the same moment: one asks, and both have the new keys.
+        let at = at + 2 * later;
+        let newer = token("newer");
+        let slow = || async {
+            tokio::task::yield_now().await;
+            gives("newer")().await
+        };
+        let (one, other) = tokio::join!(
+            held.for_token_at(&newer, at, slow),
+            held.for_token_at(&newer, at, slow),
+        );
+        assert!(one.is_some() && other.is_some());
+        assert_eq!(count(), 4);
     }
 
     #[test]

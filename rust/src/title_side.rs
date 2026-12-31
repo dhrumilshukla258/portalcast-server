@@ -35,6 +35,7 @@ use crate::enrich_sources::{Online, Web};
 use crate::imdb_match::ImdbIndex;
 use crate::integrity::{Repair, Repaired};
 use crate::jellyfin_sync::{self, JfCtx};
+use crate::js_json::JsObject;
 use crate::library_probe::{self, Probing};
 use crate::library_scan::{ByTmdb, Disks, ScanCtx, scan};
 use crate::list_side::{Call, Lists};
@@ -61,6 +62,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, oneshot, watch};
@@ -148,6 +150,8 @@ pub struct TitleSide {
     turn: tokio::sync::Mutex<()>,
     wanted: Mutex<Wanted>,
     words: Mutex<Words>,
+    /// Without Node: how often one of Jellyfin's settings was saved.
+    jellyfin_saves: AtomicU64,
     sweep: tokio::sync::Mutex<()>,
     /// The series that could not be read for new episodes, and when.
     unread: Mutex<HashMap<i64, u64>>,
@@ -190,6 +194,8 @@ struct Words {
     in_pass: bool,
     waiting: BTreeSet<String>,
     after_pass: BTreeSet<String>,
+    /// Without Node: the ones that count since the last change.
+    used: Option<Edits>,
 }
 
 /// What Node does not know yet.
@@ -306,6 +312,7 @@ impl TitleSide {
             turn: tokio::sync::Mutex::default(),
             wanted: Mutex::default(),
             words: Mutex::default(),
+            jellyfin_saves: AtomicU64::new(0),
             sweep: tokio::sync::Mutex::default(),
             unread: Mutex::default(),
             counts: Mutex::default(),
@@ -336,6 +343,9 @@ impl TitleSide {
         if let Some(keeper) = self.keeper.clone() {
             self.go(keeper.run());
         }
+        // What is stored was cleaned with these.
+        let stamp = self.given.stamps.get();
+        locked(&self.words).used = stamp.and_then(|stamp| stamp.title_words.flatten());
         self.go(self.clone().tells());
         self.go(self.clone().logos());
     }
@@ -694,6 +704,17 @@ impl TitleSide {
                 log("titles_not_recleaned", why);
             }
         }
+    }
+
+    /// A person as people.ts personDetails gives them: TMDB is asked first when it is time to, and its answer stored.
+    pub async fn refresh_person(self: &Arc<Self>, id: i64) -> Result<Option<JsObject>, String> {
+        let found = self.apart(move |me| {
+            Box::pin(async move {
+                let web = me.web();
+                people_jobs::person_details(&me.given.database, &web, id, now_ms()).await
+            })
+        });
+        found.await.unwrap_or_else(|| Err("the server ends".into()))
     }
 
     // ---- what the lists say -------------------------------------------------------------------------
@@ -1232,24 +1253,10 @@ impl TitleSide {
                 let Some(id) = message["id"].as_i64() else {
                     return bad();
                 };
-                let person = self
-                    .apart(move |me| {
-                        Box::pin(async move {
-                            let web = me.web();
-                            let found =
-                                people_jobs::person_details(&me.given.database, &web, id, now_ms());
-                            found.await
-                        })
-                    })
-                    .await;
-                Some(match person {
-                    Some(Ok(person)) => {
-                        let person = person.map_or("null".to_string(), |person| person.to_json());
-                        Ok(format!("{{\"ok\":{person}}}"))
-                    }
-                    Some(Err(why)) => Err(why),
-                    None => Err("the server ends".into()),
-                })
+                Some(self.refresh_person(id).await.map(|person| {
+                    let person = person.map_or("null".to_string(), |person| person.to_json());
+                    format!("{{\"ok\":{person}}}")
+                }))
             }
             "/titles/note" => {
                 let what = match message["what"].as_str() {
@@ -1351,6 +1358,9 @@ fn is_season(key: &str) -> bool {
     let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     numbers.is_some_and(|(show, season)| is_number(show) && is_number(season))
 }
+
+#[path = "title_side_alone.rs"]
+mod without_node;
 
 #[cfg(test)]
 #[path = "title_side_tests.rs"]

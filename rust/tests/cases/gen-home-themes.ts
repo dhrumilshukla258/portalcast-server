@@ -6,7 +6,7 @@
 //   - dailyThemes (the real function) over a generated catalog of ~600 titles, 60 calls
 //   - viewerCountries (the real function) for 30 inputs
 //   - chartsFor (the real function) after fake fetches filled its lists, asked with every fetch throwing
-//   - the language names (Intl.DisplayNames) Rust may use: home_names.rs
+//   - the two-letter language names (Intl.DisplayNames): home_names.rs
 // Run: node scripts/in-temp.mjs rust/tests/cases/gen-home-themes.ts
 import fs from "fs";
 import os from "os";
@@ -129,7 +129,7 @@ async function main() {
   const COUNTS = [0, 1, 2, 3, 4, 4, 5, 6];
   const MINROWS = [1, 2, 3, 5, 8, 12, 20, 40, 80, 400];
   const themeCases: any[] = [];
-  const nameless = new Set<string>();
+  let longCodes = 0;
   for (let i = 0; i < 60; i++) {
     const day = 20_000 + int(1500);
     const nowYear = pick([2026, 2026, 2026, 2027, 2028, 2025]);
@@ -137,7 +137,7 @@ async function main() {
     const tz = pick(TZS);
     const genres = chance(0.2) ? [] : some([...GENRES, "Nonexistent"], 1 + int(5));
     const langs = chance(0.2) ? [] : some([...Array(LANGS.length).keys()], 1 + int(3));
-    if (i % 9 === 3) langs.unshift(10); // "fil": a name Rust may not have
+    if (i % 9 === 3) langs.unshift(10); // "fil": a code of three letters
     const catalogGenres = chance(0.1) ? [] : some([...GENRES, "Nonexistent"], 4 + int(10));
     const args = {
       seed: `${int(30)}:${int(4)}:${day}:${pick(["all", "movie", "series"])}`,
@@ -147,14 +147,14 @@ async function main() {
     args.hideRem = args.hideMod ? int(args.hideMod) : 0;
     const ok = (r: number) => (args.want === 0 || type[r] === args.want) && !(args.hideMod && r % args.hideMod === args.hideRem);
     const out = at(now, tz, () => themes.dailyThemes({ idx, facts, ok, seed: args.seed, genres, langs, catalogGenres, count: args.count, minRow: args.minRow }));
-    const needsName = out.some((t) => t.key.startsWith("theme:lang:") && !/^[a-z]{2}$/.test(t.key.slice(11)));
-    themeCases.push({ ...args, langIdx: langs, now, tz, themes: out, needsName });
-    if (needsName) nameless.add(String(i));
+    themeCases.push({ ...args, langIdx: langs, now, tz, themes: out });
+    if (out.some((t) => t.key === "theme:lang:fil")) longCodes++;
   }
+  if (!longCodes) throw new Error("no row of a language with three letters");
   const withLang = themeCases.filter((c) => c.themes.some((t: any) => t.key.startsWith("theme:lang:"))).length;
   const withAll = themeCases.filter((c) => c.themes.some((t: any) => t.key === "theme:alltime")).length;
   const full = themeCases.filter((c) => c.themes.length === 4).length;
-  console.log(`themes: ${themeCases.length} cases, ${withLang} with a language row, ${withAll} all-time, ${full} with 4 rows, ${nameless.size} needing a name Rust lacks`);
+  console.log(`themes: ${themeCases.length} cases, ${withLang} with a language row, ${withAll} all-time, ${full} with 4 rows, ${longCodes} with a language of three letters`);
 
   // ---- viewerCountries ------------------------------------------------------------------------------
   const W = (...xs: [string, number][]) => xs.map(([code, weight]) => ({ code, weight }));
@@ -184,7 +184,7 @@ async function main() {
     { chart: "CA", weights: W(["en", 1], ["es", 1], ["it", 1], ["no", 1], ["nb", 1]) },
     { chart: "US", weights: W(["K", 2], ["ko", 1]) }, // Kelvin sign: lower-cases to "k"
     { chart: "US", weights: W(["İ", 2], ["ko", 1]) },
-    { chart: "ß", weights: W(["en", 1]) }, // upper-cases to "SS": Rust leaves it
+    { chart: "ß", weights: W(["en", 1]) }, // upper-cases to "SS"
     { chart: "in", weights: [] },
     { chart: "I", weights: W(["xx", 1]) },
     { chart: "US", weights: W(["ur", 3], ["bn", 2], ["pa", 1], ["gu", 1], ["or", 1], ["as", 1]) },

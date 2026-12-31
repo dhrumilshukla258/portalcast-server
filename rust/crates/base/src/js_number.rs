@@ -1,13 +1,16 @@
 //! Numbers as JavaScript reads and writes them.
 
+use crate::catalog_build_json::push_number;
 use crate::settings::js_trim;
 
-/// JavaScript's text for a number, where it has no exponent (else None).
+/// JavaScript's text for a number, with an exponent where it writes one. None: not finite.
 pub fn js_number(f: f64) -> Option<String> {
-    if f == 0.0 {
-        return Some("0".into());
+    if !f.is_finite() {
+        return None;
     }
-    (f.is_finite() && f.abs() >= 1e-6 && f.abs() < 1e21).then(|| format!("{f}"))
+    let mut text = Vec::new();
+    push_number(f, &mut text);
+    String::from_utf8(text).ok()
 }
 
 /// `String(parseInt(digits, 10))` of a text that is all ASCII digits: past 2^53 JavaScript's rounded
@@ -64,5 +67,29 @@ pub fn number_of(raw: Option<&str>) -> Option<f64> {
             not_one.then_some(f64::NAN)
         }
         _ => raw.parse().ok(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_written_as_javascript_writes_them() {
+        // Recorded from Node: String(n).
+        for (n, want) in [
+            (0.0, "0"),
+            (-0.0, "0"),
+            (1.5, "1.5"),
+            (0.000001, "0.000001"),
+            (5e-7, "5e-7"),
+            (-1.25e-9, "-1.25e-9"),
+            (1e21, "1e+21"),
+            (1.5e300, "1.5e+300"),
+        ] {
+            assert_eq!(js_number(n).as_deref(), Some(want));
+        }
+        assert_eq!(js_number(f64::NAN), None);
+        assert_eq!(js_number(f64::INFINITY), None);
     }
 }

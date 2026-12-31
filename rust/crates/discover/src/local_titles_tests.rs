@@ -110,6 +110,7 @@ impl Recorded {
             home_version: None,
             online: None,
             now_ms,
+            is_person_asked: false,
         };
         let (outcome, current) = discover.answer(&self.catalog, &asked, &ctx)?;
         if !current {
@@ -229,6 +230,7 @@ fn the_lists_titles_are_looked_up_beside_the_viewer() {
             home_version: Some(version),
             online: Some(online.clone()),
             now_ms,
+            is_person_asked: false,
         };
         discover.answer(&recorded.catalog, &asked, &ctx).unwrap().1
     };

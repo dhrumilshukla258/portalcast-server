@@ -309,6 +309,18 @@ pub struct Edits {
 }
 
 impl Edits {
+    /// titleWords.ts wordsOf: every word they touch.
+    pub fn words(&self) -> impl Iterator<Item = &str> {
+        let spellings = self.lang_add.iter().map(|(spelling, _)| spelling);
+        spellings
+            .chain(&self.lang_remove)
+            .chain(&self.tags_add)
+            .chain(&self.tags_remove)
+            .chain(&self.channels_add)
+            .chain(&self.channels_remove)
+            .map(String::as_str)
+    }
+
     /// The stamp's `titleWords`: null is the defaults (Some(None)); None when it is not what
     /// Node writes there.
     pub fn from_stamp(value: &Value) -> Option<Option<Edits>> {

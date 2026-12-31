@@ -528,6 +528,8 @@ pub struct OnlineLists {
     written: Arc<Mutex<u64>>,
     /// How long `want` waits for trending; a field so a test can shorten it.
     wanted_wait: Duration,
+    /// Without Node nobody else makes a Home while trending is still being fetched.
+    is_alone: bool,
     /// The most bytes of Netflix's file (packed or not); a field so a test can lower it.
     netflix_max: usize,
     state: Mutex<State>,
@@ -561,6 +563,7 @@ impl OnlineLists {
             keep: parts.keep,
             written: Arc::default(),
             wanted_wait: WANTED_WAIT,
+            is_alone: portalcast_base::rust_switch::is_on(),
             netflix_max: NETFLIX_MAX,
             state: Mutex::default(),
             changed: watch::channel(0).0,
@@ -773,9 +776,27 @@ impl OnlineLists {
         self.charts_for(&wanted);
         self.ensure_trending();
         self.settled(self.wanted_wait).await;
+        if self.is_alone {
+            self.go_ahead();
+        }
         self.publish();
         let state = locked(&self.state);
         state.trending.shown.is_some() && state.sent.is_some()
+    }
+
+    /// Trending takes too long: Home is made with the list before, or without one, until it comes.
+    fn go_ahead(&self) {
+        let now = self.now();
+        let mut state = locked(&self.state);
+        let Some(since) = state.trending.running else {
+            return;
+        };
+        let is_current = |at: u64| is_within(now, at, TRENDING_TTL_MS as u64);
+        if !state.trending_at().is_some_and(is_current) {
+            let before = state.trending.shown.take().and_then(|(_, list)| list);
+            // Another time than the fetch's own: Home's version moves when that ends.
+            state.trending.shown = Some((since.saturating_sub(1), before));
+        }
     }
 
     /// homeCharts.ts chartsFor, without the lists: marks the countries asked for and starts the
@@ -1613,6 +1634,29 @@ mod fetch_tests {
         })
         .await;
         assert!(r.lists.want(&["IN".to_string()]).await);
+    }
+
+    #[tokio::test]
+    async fn without_node_a_home_does_not_wait_for_slow_trending() {
+        let r = rig("alone", |l| {
+            l.wanted_wait = Duration::from_millis(300);
+            l.is_alone = true;
+        })
+        .await;
+        r.stub
+            .show(json!({ MOVIES: { "wait": 600, "text": ids(&[1])["text"] }, SERIES: ids(&[2]) }));
+        assert!(r.lists.want(&["IN".to_string()]).await);
+        let shown = r.lists.message_now()["trending"].clone();
+        assert_eq!(shown, json!({ "at": T0 - 1, "value": null }));
+        let stamp = r.lists.trending_stamp();
+        let l = r.lists.clone();
+        until("trending arrives", move || {
+            l.message_now()["trending"]["value"].is_object()
+        })
+        .await;
+        r.lists.publish();
+        assert_ne!(r.lists.trending_stamp(), stamp, "Home is made again");
+        assert_eq!(page1(&r.stub, MOVIES), 1, "asked once");
     }
 
     #[tokio::test]

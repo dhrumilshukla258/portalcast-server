@@ -12,6 +12,7 @@
 //! - what Node did by the clock and no job does: the daily clean-up (`clean_up`).
 
 use crate::admin_desk::FiguresHere;
+use crate::answer_version::Input;
 use crate::api::{Stamp, Stamps};
 use crate::catalog_keeper::Keeper;
 use crate::live_connection::LiveConnection;
@@ -34,6 +35,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
+/// Another profile is active, or the active one was changed.
+const PROFILE_CHANGED: &str = "/__front/profile-changed";
 /// How often the stamp is made again without being asked for: the portal's health, the day, the catalog's version.
 const LOOK: Duration = Duration::from_secs(2);
 /// How long until a provider that could not be taken is tried again (serverManager.ts tellFrontDoor).
@@ -368,6 +371,28 @@ impl Alone {
         })
     }
 
+    /// The version of the lists moves for what the change log does not show, before the stamp says it: an app keeps
+    /// what it has of the old one.
+    async fn note(self: &Arc<Self>, path: &str, message: &Value) {
+        let later = self.later.get();
+        let Some(keeper) = later.and_then(|later| later.keeper.as_ref()) else {
+            return;
+        };
+        let mut profile = 0;
+        if path == PROFILE_CHANGED {
+            let me = self.clone();
+            let read = tokio::task::spawn_blocking(move || me.read()).await;
+            profile = read
+                .ok()
+                .and_then(Result::ok)
+                .and_then(|p| p.id)
+                .unwrap_or(0);
+        }
+        if let Some(input) = input_of(path, message, profile) {
+            keeper.note(input);
+        }
+    }
+
     /// What Node answered to a `/__front/...` call. What told it of a change is answered once the stamp has it.
     pub async fn answer(self: &Arc<Self>, path: &str, message: &Value) -> Result<Value, String> {
         if path == "/__front/setting-saved" {
@@ -377,10 +402,11 @@ impl Alone {
             "/__front/setting-saved"
             | "/__front/overrides-changed"
             | "/__front/small-changed"
-            | "/__front/profile-changed"
+            | PROFILE_CHANGED
             | "/__front/titles-changed"
             | "/__front/lists-changed"
             | "/__front/home-stamps" => {
+                self.note(path, message).await;
                 self.renew().await;
                 Ok(json!({ "ok": true }))
             }
@@ -435,6 +461,17 @@ impl Alone {
         if named.len() < NAMED && named.insert(kind.clone()) {
             crate::front::log(json!({ "event": "nobody_answers", "request": kind }));
         }
+    }
+}
+
+/// What a message to Node says about the version (src/infra/answerVersion.ts `bumpAnswerInputs`, profileCalls.ts); a
+/// changed override is noted where it is written.
+fn input_of(path: &str, message: &Value, profile: i64) -> Option<Input> {
+    match path {
+        "/__front/setting-saved" => Some(Input::Setting),
+        "/__front/small-changed" if message["mediaInfo"] == true => Some(Input::MediaInfo),
+        PROFILE_CHANGED => Some(Input::Profile(profile)),
+        _ => None,
     }
 }
 
@@ -648,6 +685,20 @@ mod tests {
             assert_eq!(link["events"], events, "{url}");
             assert_eq!(want["stamped"], path.starts_with("/api/"), "{url}");
         }
+    }
+
+    #[test]
+    fn the_version_moves_for_what_the_log_does_not_show() {
+        let of = |path: &str, message: Value| input_of(path, &message, 4);
+        let setting = of("/__front/setting-saved", json!({ "key": "seriesFlag" }));
+        assert_eq!(setting, Some(Input::Setting));
+        let small = |is_media: bool| json!({ "mediaInfo": is_media, "subtitleUsers": [1] });
+        let picture = of("/__front/small-changed", small(true));
+        assert_eq!(picture, Some(Input::MediaInfo));
+        assert_eq!(of("/__front/small-changed", small(false)), None);
+        let profile = of(PROFILE_CHANGED, json!({ "missing": false }));
+        assert_eq!(profile, Some(Input::Profile(4)));
+        assert_eq!(of("/__front/home-stamps", json!({})), None);
     }
 
     #[test]

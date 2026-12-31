@@ -671,7 +671,8 @@ impl SportsFetch {
 
     /// sportsOnline.ts sportsMessage.
     fn message(state: &State, configured: &[String], skip: &[String]) -> Value {
-        let exact = state.leagues.iter().all(|l| l.exact);
+        // Without Node a half character stays the replacement sign `clip` made of it.
+        let exact = crate::rust_switch::is_on() || state.leagues.iter().all(|l| l.exact);
         let leagues: Vec<Value> = state
             .leagues
             .iter()

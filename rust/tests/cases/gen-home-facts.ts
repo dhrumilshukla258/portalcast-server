@@ -76,6 +76,11 @@ chartRow("movie_c6", 9008, { premiered: day(NOW + 30 * DAY) }); // not out yet
 chartRow("movie_c7", 9009, { premiered: day(NOW + 1 * DAY - 60_000) }); // out tomorrow: counts
 chartRow("movie_c8", 9010, { premiered: null });
 chartRow("movie_c11", 9011, { premiered: "" });
+chartRow("movie_c16", 9016, { premiered: "2026-12-00", imdbVotes: 9000 }); // no day: no date
+chartRow("movie_c17", 9017, { premiered: "2026-11-31", imdbVotes: 170 }); // a day the month lacks: the next one's
+chartRow("movie_c18", 9018, { premiered: "2026-12", imdbVotes: 180 });
+chartRow("movie_c19", 9019, { premiered: "2026", imdbVotes: 9100 }); // January: too old
+chartRow("movie_é1", 9020, { imdbVotes: 500 }); // ties with movie_c9, an id beyond ASCII
 chartRow("movie_c12", 9012, { premiered: day(NOW - 182 * DAY) });
 chartRow("movie_c13", 9013, { premiered: day(NOW - 184 * DAY) });
 add({ id: "movie_c14", tmdbId: 9014, groupKey: "c14", premiered: day(NOW - 5 * DAY), imdbVotes: 300, isRepresentative: 0 }); // no representative: out

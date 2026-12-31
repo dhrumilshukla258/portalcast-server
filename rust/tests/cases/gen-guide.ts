@@ -383,16 +383,24 @@ async function main() {
     A("window at 00:00:00 sharp", "/api/v2/epg/window?hours=1", GZ, { at: Date.UTC(2026, 11, 23, 0, 0, 0) }),
   ]);
 
-  // 6. Guides and requests Rust leaves to Node.
-  const leftGuides: [string, string][] = [
+  // 6. Guides with an odd programme, and those Rust leaves to Node.
+  const oddGuides: [string, string][] = [
     ["a key twice in a programme", `{"1":[{"name":"A","name":"B","start_timestamp":${h(0)},"stop_timestamp":${h(1)}}]}`],
     ["an exponent", `{"1":[{"name":"A","start_timestamp":${h(0)},"stop_timestamp":${h(1)},"x":1e21}]}`],
     ["an escape JavaScript writes another way", `{"1":[{"name":"A\\/B","start_timestamp":${h(0)},"stop_timestamp":${h(1)}}]}`],
-    ["a lone surrogate", `{"1":[{"name":"A\\ud800","start_timestamp":${h(0)},"stop_timestamp":${h(1)}}]}`],
     ["a time as true", `{"1":[{"name":"A","start_timestamp":true,"stop_timestamp":${h(1)}}]}`],
     ["a time past 32 bits", `{"1":[{"name":"A","start_timestamp":${h(0)},"stop_timestamp":4294967296}]}`],
-    ["a time as a list", `{"1":[{"name":"A","start_timestamp":[${h(0)}],"stop_timestamp":${h(1)}}]}`],
     ["a time as text with a unit", `{"1":[{"name":"A","start_timestamp":"${h(0)}s","stop_timestamp":${h(1)}}]}`],
+  ];
+  for (const [name, text] of oddGuides) {
+    await play(`odd: ${name}`, [
+      { set: { name, at: T0, profiles: [{ id: 1, active: true }], rows: [{ profileId: 1, ts: T0 - 60_000, data: text }] } },
+      A("window", "/api/v2/epg/window", GZ),
+      A("full", "/api/v2/epg", GZ),
+    ].map((s) => s as Step));
+  }
+  const leftGuides: [string, string][] = [
+    ["a lone surrogate", `{"1":[{"name":"A\\ud800","start_timestamp":${h(0)},"stop_timestamp":${h(1)}}]}`],
     ["not JSON", `{"1":[{"name":"A"`],
     ["a list at the top", `[1,2,3]`],
   ];

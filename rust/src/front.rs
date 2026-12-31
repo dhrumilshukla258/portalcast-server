@@ -1473,10 +1473,13 @@ impl NodeCalls {
         most: usize,
     ) -> Result<String, String> {
         if let Some(alone) = &self.alone {
-            return alone
-                .answer(path, &message)
-                .await
-                .map(|said| said.to_string());
+            let said = alone.answer(path, &message).await;
+            if let Some(titles) = self.titles.get()
+                && let Some(answer) = titles.without_node(path, &message).await
+            {
+                return Ok(answer);
+            }
+            return said.map(|said| said.to_string());
         }
         let text = message.to_string();
         let request = Request::post(path)
@@ -4357,6 +4360,16 @@ async fn answer_here(
             ))
         }
     };
+    // TMDB's details of a person are stored first, when it is time for them.
+    let titles_here = state.calls.titles.get();
+    let person = discover_page
+        .as_ref()
+        .and_then(|(asked, ..)| asked.person());
+    if let (Some(titles), Some(id)) = (titles_here, person) {
+        // Without TMDB's answer the page shows what is stored.
+        let _ = titles.refresh_person(id).await;
+    }
+    let is_person_asked = titles_here.is_some() || crate::alone::is_on();
     let kept = discover_page
         .as_ref()
         .map(|(asked, ..)| (asked.kept(), asked.personal()));
@@ -4488,6 +4501,7 @@ async fn answer_here(
                     home_version: home_version.as_deref(),
                     online,
                     now_ms,
+                    is_person_asked,
                     wanted: std::cell::RefCell::default(),
                 };
                 let made = discover.answer(&catalog, asked, &ctx);

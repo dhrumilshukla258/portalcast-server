@@ -404,3 +404,38 @@ fn it_is_on_only_when_nothing_is_left_without_a_writer() {
     };
     assert_eq!(is_wanted(asks, |_| true), Ok(false));
 }
+
+#[tokio::test]
+async fn without_node_changed_words_and_seasons_are_seen_to_here() {
+    let world = World::new(false).await;
+    let titles = &world.titles;
+    let set = |tag: &str| {
+        let mut all = json!({ "iptv": "online", "contextPath": "stalker_portal", "channelLogos": {}, "liveChannels": [] });
+        all["titleWords"] = json!({ "tags": { "add": [tag] } });
+        let stamp = crate::api::Stamp::from_json(&all).unwrap();
+        titles.given.stamps.set(stamp);
+    };
+    let waiting = || locked(&titles.words).after_pass.clone();
+    let holds = |all: &[&str]| all.iter().map(|word| word.to_string()).collect();
+    let (path, message) = ("/__front/profile-changed", json!({ "missing": false }));
+    // While a pass runs, they wait for its end too: that is what is looked at here.
+    locked(&titles.words).in_pass = true;
+    assert_eq!(titles.without_node(path, &message).await, None);
+    assert_eq!(waiting(), BTreeSet::new(), "nothing changed");
+    set("amber");
+    titles.without_node(path, &message).await;
+    assert_eq!(waiting(), holds(&["amber"]));
+    locked(&titles.words).after_pass.clear();
+    titles.without_node(path, &message).await;
+    assert_eq!(waiting(), BTreeSet::new(), "the same again");
+    set("copper");
+    titles.without_node(path, &message).await;
+    assert_eq!(waiting(), holds(&["amber", "copper"]));
+    // TMDB cannot be asked here: no names, nothing kept, and the page is shown.
+    let ask = json!({ "op": "tmdb_season", "args": { "tmdbId": 7, "season": 2 } });
+    let said = titles.without_node("/__front/provider", &ask).await;
+    assert_eq!(said.as_deref(), Some(r#"{"ok":null}"#));
+    assert_eq!(world.count("SELECT COUNT(*) FROM xtream_cache"), 0);
+    let other = json!({ "op": "expiry", "args": {} });
+    assert_eq!(titles.without_node("/__front/provider", &other).await, None);
+}
