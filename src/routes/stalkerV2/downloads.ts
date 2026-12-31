@@ -186,13 +186,14 @@ export const downloadRoutes: ServerRoute[] = [
                 responseType: "stream",
                 validateStatus: () => true,
               });
-              const head = await headOf(validateRes.data);
+              const { head, whole } = await headOf(validateRes.data);
 
               // If it's valid, request stream proxy
               if (validateRes.status === 200 || validateRes.status === 206) {
                 // If it returned nothing_to_play in data, skip to play fallback
                 if (!head.includes("nothing_to_play")) {
                   if (resolvedUrl.includes(".m3u8")) {
+                    whole.destroy();
                     // HLS-backed VOD: the playlist alone isn't a playable file, so stream every
                     // media segment through in order, one at a time, without buffering server-side.
                     const segmentUrls = await resolveHlsSegmentUrls(resolvedUrl, config.headers, config.params);
@@ -203,24 +204,16 @@ export const downloadRoutes: ServerRoute[] = [
                       .code(200);
                   }
 
-                  const response = await axios({
-                    ...relayAgents,
-                    method: "get",
-                    url: resolvedUrl,
-                    headers: config.headers,
-                    params: config.params,
-                    responseType: "stream",
-                    validateStatus: () => true,
-                  });
-
-                  const proxyResponse = h.response(response.data);
+                  // The check's own answer is the download: a second request at once is refused by a
+                  // provider that allows one connection.
+                  const proxyResponse = h.response(whole);
                   // Deliberately exclude content-disposition from the upstream
                   // copy — the portal's own filename is often just a
                   // quality/language descriptor (e.g. "Hindi / Excellent
                   // quality (1080)"), not the real title. Always set our own
                   // below, built from `title`.
                   const headersToCopy = ["content-type", "content-length", "accept-ranges", "content-range"];
-                  for (const [key, value] of Object.entries(response.headers)) {
+                  for (const [key, value] of Object.entries(validateRes.headers)) {
                     if (value && headersToCopy.includes(key.toLowerCase())) {
                       proxyResponse.header(key, value.toString());
                     }
@@ -228,10 +221,11 @@ export const downloadRoutes: ServerRoute[] = [
                   const urlExt = resolvedUrl.split("?")[0].split(".").pop();
                   const ext = urlExt && urlExt.length <= 4 ? urlExt : "mp4";
                   proxyResponse.header("Content-Disposition", `attachment; filename="${buildFilename(isSeriesBool, ext)}"`);
-                  proxyResponse.code(response.status);
+                  proxyResponse.code(validateRes.status);
                   return proxyResponse;
                 }
               }
+              whole.destroy();
             }
 
             // Fallback: Try play mode (download=0)
