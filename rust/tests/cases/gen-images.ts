@@ -143,8 +143,25 @@ async function main() {
   let connected: string[] = [];
   const connect = net.connect;
   (net as any).connect = (options: any, callback: any) => {
-    let to = "";
-    (options.lookup ?? dns.lookup)(options.host ?? options.hostname, { all: true }, (err: any, list: any) => { if (!err) to = list[0].address; });
+    let to = "", isKnown = false, isLate = false;
+    const host = options.host ?? options.hostname;
+    const late = (err: any, list: any, cb: any) => {
+      if (err) return cb(err);
+      connected.push(list[0].address);
+      if (DEAD.includes(list[0].address)) return cb(Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }));
+      cb(null, [{ address: "127.0.0.1", family: 4 }]);
+    };
+    let waiting: ((err: any, list: any) => void) | undefined;
+    (options.lookup ?? dns.lookup)(host, { all: true }, (err: any, list: any) => {
+      isKnown = true;
+      if (isLate) return waiting!(err, list);
+      if (!err) to = list[0].address;
+    });
+    if (!isKnown) {
+      // A guard that answers later (upstreamGuard.ts checkedLookup): the socket waits for it.
+      isLate = true;
+      return (connect as any)({ host: "later.invalid", port, lookup: (_h: string, _o: any, cb: any) => { waiting = (err, list) => late(err, list, cb); } }, callback);
+    }
     if (!to) {
       // The name is unknown: the socket fails as a lookup would make it fail.
       return (connect as any)({ host: "missing.invalid", port: 80, lookup: (h: string, _o: any, cb: any) => cb(Object.assign(new Error(`getaddrinfo ENOTFOUND ${h}`), { code: "ENOTFOUND" })) }, callback);

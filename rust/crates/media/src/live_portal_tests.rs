@@ -1154,15 +1154,16 @@ fn segments_from_before_a_restart_are_dropped() {
         known
     };
     let mut list = List::default();
-    list.keep(&lines(50, &["a", "b", "c"]), None);
+    let from = Arc::new(Url::parse("http://cdn.invalid/live.m3u8").unwrap());
+    list.keep(&lines(50, &["a", "b", "c"]), &from);
     // Another server of the CDN's, one behind.
-    list.keep(&lines(49, &["z", "a?t=2", "b"]), None);
+    list.keep(&lines(49, &["z", "a?t=2", "b"]), &from);
     assert_eq!(known(&list), [49, 50, 51, 52]);
     // Started again: from below, and among the same numbers.
-    list.keep(&lines(40, &["q", "r"]), None);
+    list.keep(&lines(40, &["q", "r"]), &from);
     assert_eq!(known(&list), [40, 41]);
-    list.keep(&lines(42, &["s", "t", "u"]), None);
-    list.keep(&lines(42, &["v", "w"]), None);
+    list.keep(&lines(42, &["s", "t", "u"]), &from);
+    list.keep(&lines(42, &["v", "w"]), &from);
     assert_eq!(known(&list), [42, 43]);
 }
 

@@ -1654,3 +1654,12 @@ Tests: `a_channel_is_opened_with_one_request`, `an_error_page_is_no_playlist`, `
 refresh; a page of only such ends the reading), and Rust's refresh of films no longer takes a series' number for a film's. A portal download sends the answer it has just checked instead of asking
 a second time. A sports league that could not be had is asked for again after five minutes. Tests: `a_series_among_the_films_is_left_alone_where_series_are_apart`,
 `bad_answers_give_no_league_and_are_asked_once`, and in `test/`: `series-info-kept`, `download-head`, `sports`. Rust not compiled or run when this was written.
+
+## The recordings of the joined fixes (2026-12-31)
+
+- Portal live TV, Rust: a quality's segments are beside the address its playlist was read at after redirects, as in Node
+  since the same day; before, beside the address the redirect came from (`live-portal.json`, "moved to the CDN").
+- Node: one malformed segment address made the whole channel fail to open, a fault of the same day's change found by
+  recording again; only that segment fails, as before.
+- Node keeps a category of films whose number a category of series has too, as Rust does: the recorded exception is gone.
+- `gen-images.ts` waits for a name looked up later; `images.json` came out unchanged.

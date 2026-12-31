@@ -470,10 +470,6 @@ async fn a_case_that_differs(name: &str, mut after: impl FnMut(&World, usize)) -
             let same = asks.find(|ask| ask["op"] == op && ask["args"] == *args);
             match same.and_then(|ask| ask["ok"].as_str()) {
                 Some(text) => Say::Ok(text.into()),
-                None if op == "movies" && args["category"] == "12" && i >= 3 => {
-                    let shelves = [("movies 12", vec![vec![film(7), film(5)], vec![film(6)]])];
-                    page_of(&shelves, op, args)
-                }
                 None => Say::Down,
             }
         });
@@ -506,22 +502,6 @@ async fn a_title_on_two_pages_is_stored_once() {
         assert_eq!(world.questions().len(), 3, "{i}");
     });
     assert_eq!(nodes_list(&node.await[1], "vod_streams_10"), Some(5));
-}
-
-#[tokio::test]
-async fn films_and_series_with_the_same_number_are_apart() {
-    let name = "a category of films and one of series with the same number";
-    let node = a_case_that_differs(name, |world, i| {
-        assert!(world.is_shown(Kind::Films, "12") && world.is_shown(Kind::Shows, "12"));
-        let films = (i >= 3).then(|| vec![7, 5, 6]);
-        assert_eq!(world.ids(Kind::Films, "12"), films, "{i}");
-        let shows = (i >= 1).then(|| vec![5, 6]);
-        assert_eq!(world.ids(Kind::Shows, "12"), shows, "{i}");
-        if i == 6 {
-            assert_eq!(world.questions(), ["movies 12 p1"]);
-        }
-    });
-    assert_eq!(nodes_list(&node.await[6], "vod_streams_12"), None);
 }
 
 /// Films only, where series have categories of their own: they are not searched for series.

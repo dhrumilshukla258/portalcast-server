@@ -146,7 +146,6 @@ const CASES: Case[] = [
   },
   {
     name: "a category of films and one of series with the same number",
-    differs: "Node takes the films off because the series have a list, and never fills them; Rust keeps the category and fills it",
     genres: [...both(["12"]), ...shelved(["12"])],
     lists: { portal_series_source: "native" },
     portal: { "movies:12": { pages: [], fails: { 1: "down" } }, "series:12": { pages: [[show(5), show(6)]] } },

@@ -144,7 +144,7 @@ async function main() {
   let hourly: (() => void)[] = [];
   const nothing = { unref() { return this; }, ref() { return this; } };
   (globalThis as any).setInterval = (run: () => void, ms: number) => { if (ms === HOUR) hourly.push(run); return nothing; };
-  (globalThis as any).setTimeout = () => nothing;
+  (globalThis as any).setTimeout = () => ({ refresh: () => undefined });
   (globalThis as any).clearTimeout = () => undefined;
   (globalThis as any).clearInterval = () => undefined;
   let pages: Record<string, Page | null> = {};

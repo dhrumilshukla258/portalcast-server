@@ -97,6 +97,11 @@ function prefetchNextSegment(cmd: string, nextSeq: number, record: CacheRecord):
 
 const pendingCommands = new Map<string, Promise<void>>();
 
+/** A segment's whole address. One that is none stays as it is: that segment fails when it is asked for, not the channel. */
+function wholeAddress(name: string, from: string): string {
+  try { return new URL(name, from).href; } catch { return name; }
+}
+
 async function populateCache(cmd: string): Promise<void> {
   const pending = profileKey(cmd);
   if (pendingCommands.has(pending)) {
@@ -144,7 +149,7 @@ async function populateCache(cmd: string): Promise<void> {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith("#")) return;
 
-      segments.set(currentSeq, new URL(trimmed, from).href);
+      segments.set(currentSeq, wholeAddress(trimmed, from));
       currentSeq++;
     });
 
@@ -255,7 +260,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
         if (line.match(".m3u8")) return link(new URL(line.trim(), from).href, "playlist");
 
         const resourceId = `${cmd}<_>${currentSeq}`;
-        record.segments.set(currentSeq, new URL(line.trim(), from).href);
+        record.segments.set(currentSeq, wholeAddress(line.trim(), from));
         currentSeq++;
 
         return generateSignedUrl(resourceId, userLabel, meta, ip);
@@ -295,7 +300,7 @@ async function handleProxy(cmd: string, play: string | undefined, h: any, userLa
         }
 
         const resourceId = `${cmd}<_>${currentSeq}`;
-        record.segments.set(currentSeq, new URL(line.trim(), from).href);
+        record.segments.set(currentSeq, wholeAddress(line.trim(), from));
         currentSeq++;
 
         return generateSignedUrl(resourceId, userLabel, meta, ip);
