@@ -1584,3 +1584,13 @@ order of questions asked side by side.
 2026-12-31: a request that can be read in more than one way is answered 400 at the first step: a `%` in the path that starts no code, a target that is no path (`*`), a Host that is none. Node reads a request's address
 through `urlOf`, so logging one never throws. `Connection` no longer drops Host, Authorization or X-Forwarded-*. Tests: `a_request_nobody_can_read_goes_no_further`, `requests_nobody_can_read_are_told_apart`,
 test/request-url.test.ts.
+2026-12-31: streams, second review (live channels, films, the provider clients). **Live, Xtream and M3U:** a channel that is opened asks for its own playlist once; Node asks twice, and where the address
+redirects to a session of its own each time, that was a second session. A variant playlist that fails, and fails again after the master was read, is answered with its status, in Node too
+(`LiveStreamService.ts`): the error page was sent as a playlist, at which players stop for good, and its lines took the place of the known segments. **Live, portals:** when the playlist behind the link took longer
+than a second, the link's own was asked for again before the app got its first answer. **Both:** a segment that does not tell its length and is larger than 16 MB was thrown away there and asked for again; its room
+grows now, to the 64 MB there are for any segment. **Films:** one whose address has no file name, from a server that refuses HEAD, failed as "larger than any playlist"; an answer that says it is longer than
+any playlist is relayed, on the connection that is open when the app wants it from the start. Left as they are, on purpose: the read-ahead beside the first segment, the second request for a segment that failed,
+the pause after a first link that did not play, no second handshake or play link for a portal that packs as `br`.
+In `live.json` the one answer that changed ("the second try fails too") was set by hand, after the pattern of the step beside it: `gen-live.ts` was not run. Tests: `a_channel_is_opened_with_one_request`,
+`an_error_page_is_no_playlist`, `a_slow_channel_is_opened_with_one_look`, `a_large_segment_of_unknown_length_comes_once`, `a_film_plays_where_head_is_refused`, `test/live-lists.test.ts`. Not compiled or run
+when this was written.
