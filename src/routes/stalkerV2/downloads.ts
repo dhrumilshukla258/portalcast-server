@@ -15,6 +15,7 @@ import { ConfigProfile } from "@/models/ConfigProfile";
 import { ContentCache } from "@/models/ContentCache";
 import { addressAlone, stalkerApi } from "@/providers/stalker";
 import { Readable } from "stream";
+import { headOf } from "@/infra/headOf";
 import { XtreamCache } from "@/models/XtreamCache";
 import { ContentOverride } from "@/models/ContentOverride";
 import { warmVodCache, warmSeriesCache, warmSeriesInfoCache, cleanupGenres, catchupScan, xtreamCache, getOrRefreshVodStreams, getOrRefreshSeriesList } from "@/services/xtreamCache";
@@ -175,21 +176,22 @@ export const downloadRoutes: ServerRoute[] = [
             if (resolvedUrl && !resolvedUrl.includes("error=nothing_to_play") && !(linkData?.js?.error === "nothing_to_play")) {
               const config = stalker._getAxiosRequestConfig({}, token || "");
               
-              // Validate that get_download_link.php doesn't return 404
+              // Validate that get_download_link.php doesn't return 404. Streamed: the answer may be the film.
               const validateRes = await axios({
                 ...relayAgents,
                 method: "get",
                 url: resolvedUrl,
                 headers: config.headers,
                 params: config.params,
+                responseType: "stream",
                 validateStatus: () => true,
               });
+              const head = await headOf(validateRes.data);
 
               // If it's valid, request stream proxy
               if (validateRes.status === 200 || validateRes.status === 206) {
                 // If it returned nothing_to_play in data, skip to play fallback
-                const dataStr = typeof validateRes.data === "string" ? validateRes.data : JSON.stringify(validateRes.data);
-                if (!dataStr.includes("nothing_to_play")) {
+                if (!head.includes("nothing_to_play")) {
                   if (resolvedUrl.includes(".m3u8")) {
                     // HLS-backed VOD: the playlist alone isn't a playable file, so stream every
                     // media segment through in order, one at a time, without buffering server-side.

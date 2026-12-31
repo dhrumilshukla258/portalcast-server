@@ -114,17 +114,14 @@ export async function downloadSubdlText(path: string, apiKey: string = setting<s
 export function extractSubtitleText(zip: Uint8Array): string | null {
   let chosen: Uint8Array | null = null;
   try {
-    const files = unzipSync(zip, {
-      // Decide from the central directory before inflating: text subtitles only, capped.
-      filter: (f) => {
-        if (chosen) return false;
-        const name = f.name.toLowerCase();
-        return (name.endsWith(".srt") || name.endsWith(".vtt")) && f.originalSize > 0 && f.originalSize <= MAX_TEXT_BYTES;
-      },
-    });
-    const names = Object.keys(files).sort();
-    if (names.length === 0) return null;
-    chosen = files[names[0]];
+    // Decide from the central directory before inflating: text subtitles only, capped.
+    const isText = (f: { name: string; originalSize: number }) => /\.(srt|vtt)$/i.test(f.name) && f.originalSize > 0 && f.originalSize <= MAX_TEXT_BYTES;
+    let first: string | null = null;
+    unzipSync(zip, { filter: (f) => { if (isText(f) && (first === null || f.name < first)) first = f.name; return false; } });
+    if (first === null) return null;
+    // That one alone is inflated: a zip of hundreds must not all be in memory at once.
+    let taken = false;
+    chosen = unzipSync(zip, { filter: (f) => !taken && f.name === first && isText(f) && (taken = true) })[first] ?? null;
   } catch {
     return null;
   }

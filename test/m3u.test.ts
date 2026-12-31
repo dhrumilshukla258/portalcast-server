@@ -192,3 +192,21 @@ test("a failed download is a failure, not an empty list, and not every question 
     httpClient.defaults.adapter = real;
   }
 });
+
+test("a packed playlist that breaks off is a failure, not a wait without end", async () => {
+  const { httpClient } = await import("../src/streaming/httpClient");
+  const { M3uProvider } = await import("../src/providers/m3u/provider");
+  const real = httpClient.defaults.adapter;
+  httpClient.defaults.adapter = (async (config: any) => {
+    const data = new Readable({ read() {} });
+    data.push(zlib.gzipSync(PLAYLIST).subarray(0, 40));
+    setImmediate(() => data.destroy(new Error("connection lost")));
+    return { status: 200, statusText: "", headers: {}, config, request: {}, data };
+  }) as any;
+  try {
+    Object.assign(initialConfig, { providerType: "m3u", m3uUrl: "http://lists.invalid/cut.m3u", xmltvUrl: "" });
+    await assert.rejects(new M3uProvider().getChannels(), (e: any) => e.providerDown === true);
+  } finally {
+    httpClient.defaults.adapter = real;
+  }
+});
