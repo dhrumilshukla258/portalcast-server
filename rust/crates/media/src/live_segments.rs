@@ -175,6 +175,15 @@ impl Segments {
         slot.is_some_and(|s| s.since.elapsed() < KEEP && s.path == path)
     }
 
+    /// Whether several wait for this segment.
+    pub fn is_shared(&self, key: &str) -> bool {
+        // One is the slot's own, and each who asks holds one.
+        let slots = self.slots();
+        slots
+            .get(key)
+            .is_some_and(|s| Arc::strong_count(&s.made) > 2)
+    }
+
     /// `ask` for a `fetch` that does not tell why there is none.
     pub async fn get<F>(
         self: &Arc<Self>,

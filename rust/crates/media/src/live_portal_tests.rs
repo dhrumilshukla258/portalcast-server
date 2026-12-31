@@ -1210,6 +1210,35 @@ async fn a_failed_segment_is_asked_for_again_alone() {
     assert_eq!(viewer.segments.room_taken(), 0, "still read ahead");
 }
 
+/// Unless another viewer waits for what is read ahead: that one gets it from the one request.
+#[tokio::test]
+async fn a_read_ahead_others_wait_for_goes_on() {
+    let viewer = a_viewer(Duration::ZERO).await;
+    let mut pages = channel(1);
+    pages["cdn.invalid/a/s1.ts"] = json!({ "status": 403, "text": "no", "wait": 300 });
+    pages["cdn.invalid/a/s2.ts"] = json!({ "n": 1000, "wait": 1500 });
+    viewer.pages(pages);
+    let node = node(links_to(1), 0);
+    let play = format!("{}&play=1", viewer.link(CMD));
+    let (_, text) = text_of(viewer.ask(&node, &play).await).await;
+    viewer.asked();
+    let links = links_in(&text);
+    let other = async {
+        until("the next is read ahead", || {
+            let asked = viewer.setup.provider.asked.lock().unwrap();
+            asked.iter().any(|(asked, _)| asked.ends_with("/s2.ts"))
+        })
+        .await;
+        viewer.ask(&node, &links[1]).await
+    };
+    let (failed, other) = tokio::join!(viewer.ask(&node, &links[0]), other);
+    assert_eq!(text_of(failed).await.0, 502);
+    assert_eq!(text_of(other).await.0, 200);
+    let asked = viewer.asked();
+    let times = |name: &str| asked.iter().filter(|a| a.ends_with(name)).count();
+    assert_eq!((times("/s1.ts"), times("/s2.ts")), (2, 1), "{asked:?}");
+}
+
 /// A segment in chunks that outgrows its room: the viewer gets it while it comes, from one request.
 #[tokio::test]
 async fn a_large_segment_of_unknown_length_comes_once() {
