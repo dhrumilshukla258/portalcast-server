@@ -1867,17 +1867,18 @@ fn without_zone(host: &str) -> std::borrow::Cow<'_, str> {
 /// counts towards a ban, as in a query (hygiene.rs).
 fn unreadable<B>(request: &Request<B>, state: &State, peer: IpAddr) -> Response<Body> {
     let client = client_of(request.headers(), &state.security, peer);
-    let (method, path) = (request.method(), request.uri().path());
+    let (method, sent) = (request.method(), request.uri().path());
+    let path = printable(sent);
     let query = logged_query(request.uri().query());
     state
         .access_log
         .line(format!("{client}: {method} {path}{query} --> 400"));
-    if !crate::query::has_whole_codes(path) {
+    if !crate::query::has_whole_codes(sent) {
         let agent = request.headers().get(header::USER_AGENT);
         state.security.record(crate::security::Event {
             kind: "suspicious_request".into(),
             ip: client,
-            path: Some(path.into()),
+            path: Some(path),
             detail: Some("malformed percent-encoding".into()),
             user_agent: agent.and_then(|v| v.to_str().ok()).map(String::from),
             ..crate::security::Event::default()
@@ -1886,6 +1887,18 @@ fn unreadable<B>(request: &Request<B>, state: &State, peer: IpAddr) -> Response<
     let mut response = Response::new(body::empty());
     *response.status_mut() = StatusCode::BAD_REQUEST;
     response
+}
+
+/// Text for the logs of a request that nobody can read: whatever is not printable ASCII as `%` and its code.
+fn printable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'!'..=b'~' => out.push(char::from(byte)),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 /// Whom a request counts for, in the limits, the bans and the access log: whoever connected, or whom a trusted proxy
@@ -2342,7 +2355,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
             Ok(bytes) => bytes,
             Err(status) => {
                 let message = status.canonical_reason().unwrap_or_default();
-                return sent_away(&parts, state, peer, status, message);
+                return logged_away(&parts, state, peer, status, message);
             }
         };
         parts.headers.remove(header::TRANSFER_ENCODING);
@@ -2823,7 +2836,7 @@ async fn forward(mut request: Request<Incoming>, state: &State, peer: IpAddr) ->
         if state.calls.alone.is_some() {
             if parts.method == hyper::Method::POST && !bytes.is_empty() && !is_json_object(&bytes) {
                 let message = "Invalid request payload JSON format";
-                return sent_away(&parts, state, peer, StatusCode::BAD_REQUEST, message);
+                return logged_away(&parts, state, peer, StatusCode::BAD_REQUEST, message);
             }
             if is_of_catalog(&parts) {
                 wait_for_catalog(state).await;
@@ -3906,6 +3919,25 @@ fn sent_away(
     response
 }
 
+/// `sent_away` with its line in the access log, for a step that nothing comes after.
+fn logged_away(
+    parts: &hyper::http::request::Parts,
+    state: &State,
+    peer: IpAddr,
+    status: StatusCode,
+    message: &str,
+) -> Response<Body> {
+    let client = client_of(&parts.headers, &state.security, peer);
+    state.access_log.line(format!(
+        "{client}: {} {}{} --> {}",
+        parts.method,
+        parts.uri.path(),
+        logged_query(parts.uri.query()),
+        status.as_u16(),
+    ));
+    sent_away(parts, state, peer, status, message)
+}
+
 /// Too many passwords are being hashed.
 fn busy(parts: &hyper::http::request::Parts, state: &State, peer: IpAddr) -> Response<Body> {
     let message = "The server is busy. Please try again in a moment.";
@@ -4984,6 +5016,15 @@ mod tests {
         assert_eq!(read.unwrap().len(), MAX_ANSWERED_BODY);
         let over = whole_body_within(body(MAX_ANSWERED_BODY + 1), MAX_ANSWERED_BODY).await;
         assert_eq!(over.unwrap_err(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
+    fn a_log_line_holds_printable_text_only() {
+        assert_eq!(printable("/%zz~"), "/%zz~");
+        assert_eq!(
+            printable("/a \u{1b}[2J\u{7f}\u{202e}é"),
+            "/a%20%1B[2J%7F%E2%80%AE%C3%A9"
+        );
     }
 
     #[test]

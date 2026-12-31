@@ -78,6 +78,12 @@ const BANNABLE: ReadonlySet<SecurityKind> = new Set([
 // ---- state ------------------------------------------------------------------------
 const pending: SecurityEventInput[] = [];
 const recent: (SecurityEventInput & { at: number })[] = [];
+/** When a hostile request was last stored, by address and reason: once a minute (rust/crates/net/src/security.rs is_noted). */
+const noted = new Map<string, number>();
+const NOTED_EVERY_MS = 60_000;
+const NOTED_MAX = 10_000;
+/** Events that wait for the next write; more are not stored (they still count toward a ban). */
+const PENDING_MAX = 1000;
 const failures = new Map<string, number[]>();          // ip -> failure timestamps (window)
 const bans = new Map<string, { until: number; reason: string }>();
 let flushTimer: NodeJS.Timeout | null = null;
@@ -111,6 +117,16 @@ function isPrivateOrLoopback(ip: string): boolean {
   return n === "127.0.0.1" || n === "::1" || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|f[cd]|fe80)/i.test(n);
 }
 
+/** Whether this one has its row for now; if not, it has from here on. "url length 5000" is one reason, whatever the length. */
+function isNoted(e: SecurityEventInput, at: number): boolean {
+  if (e.kind !== "suspicious_request") return false;
+  const key = `${e.ip} ${String(e.detail ?? "").replace(/\d+$/, "")}`;
+  if (at - (noted.get(key) ?? -Infinity) < NOTED_EVERY_MS) return true;
+  if (noted.size >= NOTED_MAX) noted.clear();
+  noted.set(key, at);
+  return false;
+}
+
 export function record(event: SecurityEventInput): void {
   if (behindFrontDoor) {
     frontDoorCall("POST", "/security/event", { ...event, ip: normalizeIp(event.ip || "unknown") })
@@ -118,11 +134,13 @@ export function record(event: SecurityEventInput): void {
     return;
   }
   const at = Date.now();
-  const e = { ...event, ip: normalizeIp(event.ip || "unknown"), at };
-  pending.push(e);
-  recent.push(e);
-  if (recent.length > MEMORY_RECENT) recent.splice(0, recent.length - MEMORY_RECENT);
-  scheduleFlush();
+  const e = { ...event, ip: normalizeIp(event.ip || "unknown"), path: event.path?.slice(0, 300), at };
+  if (!isNoted(e, at) && pending.length < PENDING_MAX) {
+    pending.push(e);
+    recent.push(e);
+    if (recent.length > MEMORY_RECENT) recent.splice(0, recent.length - MEMORY_RECENT);
+    scheduleFlush();
+  }
 
   if (BANNABLE.has(e.kind) && canBan(e.ip)) {
     const list = (failures.get(e.ip) ?? []).filter((t) => at - t < FAIL_WINDOW_MS);
@@ -204,4 +222,5 @@ setInterval(() => {
   const now = Date.now();
   for (const [ip, list] of failures) { const kept = list.filter((t) => now - t < FAIL_WINDOW_MS); if (kept.length) failures.set(ip, kept); else failures.delete(ip); }
   for (const [ip, b] of bans) if (b.until <= now) bans.delete(ip);
+  for (const [key, at] of noted) if (now - at >= NOTED_EVERY_MS) noted.delete(key);
 }, 60_000).unref();
