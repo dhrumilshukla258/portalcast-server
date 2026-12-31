@@ -602,6 +602,9 @@ async fn a_file_that_was_away_has_its_hash_when_it_is_back() {
     let films = folder.0.join("tree/films");
     let (here, away) = (films.join("long.mkv"), films.join("away.mkv"));
     let hash = || subtitles.hash_of("local:8", Some(&file), &ctx);
+    // Marked missing in the library, then gone from its folder.
+    let missing = subtitles.hash_of("local:8", None, &ctx).await;
+    assert_eq!(missing, Ok(None));
     std::fs::rename(&here, &away).unwrap();
     assert_eq!(hash().await, Ok(None));
     std::fs::rename(&away, &here).unwrap();

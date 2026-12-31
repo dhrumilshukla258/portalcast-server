@@ -815,7 +815,8 @@ impl Subtitles {
                     None => None,
                 },
             };
-            if hash.is_some() || file.is_none() {
+            // Also one marked missing (`file` is None then): it may be back.
+            if hash.is_some() || !resource.starts_with("local:") {
                 let size = hash.as_ref().map_or(0, String::len);
                 self.hashes.put(resource, hash.clone(), size);
             }
