@@ -209,6 +209,10 @@ fn copy(database: &Path, folder: &Path, keep: Option<usize>, day: &str) -> Resul
     quick_check(&temp).map_err(|problem| {
         format!("the copy failed its integrity check, earlier backups kept: {problem}")
     })?;
+    // On the disk before it takes the place of the day's earlier one.
+    let written = std::fs::OpenOptions::new().write(true).open(&temp);
+    let synced = written.and_then(|file| file.sync_all());
+    synced.map_err(|e| e.to_string())?;
     std::fs::rename(&temp, &target).map_err(|e| e.to_string())?;
     let bytes = std::fs::metadata(&target).map_err(|e| e.to_string())?.len();
 

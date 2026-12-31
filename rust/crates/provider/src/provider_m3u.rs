@@ -237,8 +237,8 @@ fn save(library: &Library, file: &Path) -> io::Result<()> {
     let beside = file.with_extension("json.tmp");
     let mut out = io::BufWriter::new(std::fs::File::create(&beside)?);
     library.write(&mut out)?;
-    out.flush()?;
-    drop(out);
+    // On the disk before it has its name: else a power loss may leave an empty file under it.
+    out.into_inner()?.sync_all()?;
     std::fs::rename(beside, file)
 }
 

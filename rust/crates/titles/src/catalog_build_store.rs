@@ -266,6 +266,8 @@ impl Sheet {
         }
         first.resize(self.reserve as usize, 0);
         write_at(&self.file, &first, 0)?;
+        // On the disk before it gets its name: after a power loss the newest file must be a whole one.
+        self.file.sync_all().map_err(said)?;
         Ok(checksum)
     }
 
