@@ -401,6 +401,13 @@ enum Search {
     NoAnswer,
 }
 
+/// How long until the next question may go. A clock that was set back costs one gap, not the whole step.
+fn still_to_wait(last: u64, now: u64) -> u64 {
+    (last + TVMAZE_GAP_MS)
+        .saturating_sub(now)
+        .min(TVMAZE_GAP_MS)
+}
+
 struct Tvmaze<'a, W> {
     web: &'a W,
     /// When the last question went.
@@ -410,7 +417,7 @@ struct Tvmaze<'a, W> {
 impl<W: Web> Tvmaze<'_, W> {
     async fn ask(&mut self, path: &str) -> Said {
         if let Some(last) = self.last {
-            let early = (last + TVMAZE_GAP_MS).saturating_sub(self.web.now_ms());
+            let early = still_to_wait(last, self.web.now_ms());
             if early > 0 {
                 self.web.wait(early).await;
             }
@@ -875,6 +882,13 @@ mod tests {
             assert!(ratings_of(&bytes[..cut], 4096).is_err(), "{cut}");
         }
         assert!(ratings_of(b"<html>", 4096).is_err());
+    }
+
+    #[test]
+    fn a_clock_set_back_costs_one_gap() {
+        assert_eq!(still_to_wait(1_000_000, 1_000_100), TVMAZE_GAP_MS - 100);
+        assert_eq!(still_to_wait(1_000_000, 1_000_000 + TVMAZE_GAP_MS), 0);
+        assert_eq!(still_to_wait(1_000_000, 1_000), TVMAZE_GAP_MS);
     }
 
     #[test]

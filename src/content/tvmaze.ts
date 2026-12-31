@@ -15,7 +15,8 @@ const MIN_GAP_MS = 550; // 20 calls / 10 s with a margin
 let last = 0;
 
 async function get(path: string): Promise<any | null> {
-  const wait = last + MIN_GAP_MS - Date.now();
+  // A clock that was set back costs one gap.
+  const wait = Math.min(last + MIN_GAP_MS - Date.now(), MIN_GAP_MS);
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   last = Date.now();
   try {
