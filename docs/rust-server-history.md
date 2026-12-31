@@ -1580,3 +1580,16 @@ order of questions asked side by side.
 
 2026-12-31: a request's path is read once, at the first step, as Node's router reads it (codes for plain signs are the signs themselves, then dot segments; also for a path that starts with `//`): every check and every route sees the same path. Recorded from hapi
 (`gen-routed-path.ts`, 204 paths). Tests: `paths_are_read_as_hapi_routes_them`, `a_target_is_routed_by_its_plain_path`, `the_route_gate_decides_with_the_live_account`.
+
+2026-12-31: jobs, start-up, titles, sports, notices, and what Node gives ffmpeg. The web app's cache holds a file once on a disk that folds case. New episodes are counted where seasons come as a
+list; a matched title gets its list's description when no title is unmatched; NFO attributes are read whatever their first letter's case. A clock set back no longer stalls TVmaze pacing or the guide
+refresh, and the TV guide is made anew with what it had left out. A people tidy during which the catalog is lost does not note that as its size. A sports load that ends wakes only its own waiters;
+games told by team names alone are found in the guide. A missing IMDb index waits for the start-up unless matching is turned on. A folder of another user's, or a link, under the sockets' usual name
+is not used. A full pictures disk of the data disk's size is told; the poster pre-fill ends when nothing can be written; the first run's settings file is written whole. Node's ffmpeg and ffprobe
+calls name the protocols and formats they may open, and one that cannot be started ends its answer, not the server. Downloads are saved only with a video ending, and Node names them as the front
+door does. Tests: `a_disk_that_folds_case_holds_a_file_once`, `episodes_in_a_list_of_seasons_are_counted_as_those_by_number`,
+`a_matched_title_gets_its_lists_description_when_no_title_is_unmatched`, `a_clock_set_back_costs_one_gap`, `an_id_is_read_whatever_the_case_of_its_attribute`,
+`a_catalog_that_shrinks_during_a_run_is_not_taken_as_its_new_size`, `a_clock_set_back_brings_what_was_left_out`, `the_guide_scan_keeps_a_game_told_by_its_teams_alone`,
+`a_guide_stored_by_a_clock_that_was_ahead_is_due`, `a_missing_index_waits_for_the_start_up_unless_matching_is_turned_on`, `a_folder_of_the_sockets_is_taken_again_but_no_link`,
+`two_disks_of_one_size_are_two`, `a_folder_that_takes_no_picture_ends_the_pass`, `test/ffmpeg.test.ts`, `test/download-name.test.ts`. No test for the sports load's end or for a power loss at the
+first run. Recordings not made again. Not compiled or run when this was written.
