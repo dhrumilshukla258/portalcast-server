@@ -85,10 +85,12 @@ export function fileRequest(url: string, headers: Record<string, any>, params: R
     headers: isOwn ? headers : Object.fromEntries(Object.entries(headers).filter(([name]) => isForAll(name))),
     params: isOwn ? params : {},
     beforeRedirect: (next: Record<string, any>) => {
-      const isOpen = isHttps && next.protocol !== "https:";
-      isHttps = next.protocol === "https:";
-      if (!isOpen && isProviderHost(String(next.hostname))) return;
-      for (const name of Object.keys(next.headers)) if (!isForAll(name)) delete next.headers[name];
+      // By `href`: with an outbound proxy axios has put the proxy into `hostname` and `protocol`, and what the proxy needs into two headers.
+      const to = new URL(next.href);
+      const isOpen = isHttps && to.protocol !== "https:";
+      isHttps = to.protocol === "https:";
+      if (!isOpen && isProviderHost(to.hostname)) return;
+      for (const name of Object.keys(next.headers)) if (!isForAll(name) && !/^(host|proxy-authorization)$/i.test(name)) delete next.headers[name];
     },
   };
 }

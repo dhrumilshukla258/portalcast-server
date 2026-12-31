@@ -5,7 +5,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { initialConfig } from "@/config/server";
 import { relayAgents } from "@/infra/upstreamGuard";
-import { resolveHlsSegmentUrls, streamHlsSegments } from "@/routes/stalkerV2/shared";
+import { fileRequest, resolveHlsSegmentUrls, streamHlsSegments } from "@/routes/stalkerV2/shared";
 import { stubNames } from "./fixtures/names";
 
 test("entries of a redirected playlist", async () => {
@@ -71,4 +71,19 @@ test("the portal's session and a playlist's query stay with their host", async (
     server.closeAllConnections();
     server.close();
   }
+});
+
+test("behind an outbound proxy a redirect is judged by where it leads, and the proxy keeps its own headers", () => {
+  Object.assign(initialConfig, { providerType: "stalker", hostname: "portal.example", port: 80, https: false });
+  const session = { SN: "serial-1", Cookie: "mac=serial-1" };
+  const after = (from: string, href: string) => {
+    // As axios leaves it for the next request through a proxy.
+    const next = { href, hostname: "proxy.example", protocol: "http:", headers: { ...session, Accept: "*/*", host: new URL(href).host, "Proxy-Authorization": "Basic x" } };
+    fileRequest(from, session).beforeRedirect(next);
+    return Object.keys(next.headers).sort();
+  };
+  const all = ["Accept", "Cookie", "Proxy-Authorization", "SN", "host"], open = ["Accept", "Proxy-Authorization", "host"];
+  assert.deepEqual(after("http://portal.example/a", "http://portal.example/b"), all);
+  assert.deepEqual(after("http://portal.example/a", "http://cdn.example/b"), open);
+  assert.deepEqual(after("https://portal.example/a", "http://portal.example/b"), open);
 });

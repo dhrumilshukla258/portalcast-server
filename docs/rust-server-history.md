@@ -1684,3 +1684,5 @@ not wait for slow trending; a name cut inside a character does not take Sports a
 `collation_matches_nodes_locale_compare`, `years_read_as_javascript_does`, `without_node_a_home_does_not_wait_for_slow_trending`, `a_pairing_code_is_read_however_it_was_typed`,
 `a_season_is_kept_as_node_keeps_it`, `without_node_changed_words_and_seasons_are_seen_to_here`, `the_version_moves_for_what_the_log_does_not_show`, `a_name_cut_inside_a_character_is_shown_without_node`.
 Not compiled or run when this was written.
+- Node downloads behind an outbound proxy: a redirect is judged by where it leads, not by the proxy's name, and the proxy's own
+  headers stay (`test/redirected-playlist.test.ts`). Found by the review of the security batch.
