@@ -13,6 +13,7 @@
 
 use crate::discover_index::Sorted;
 use crate::similar::Ranks;
+use crate::stored_rows::{number, opt_text, scan, text};
 use crate::viewer::sequelize_ms;
 use portalcast_base::channel_order::nearest_key;
 use portalcast_base::settings::js_trim;
@@ -260,31 +261,6 @@ impl OnlineSlot {
 
 // ── reading content_meta ────────────────────────────────────────────────────────────
 
-fn text<'a>(row: &'a Row<'_>, i: usize) -> Option<&'a str> {
-    match row.get_ref(i).ok()? {
-        ValueRef::Text(t) => std::str::from_utf8(t).ok(),
-        _ => None,
-    }
-}
-
-fn opt_text<'a>(row: &'a Row<'_>, i: usize) -> Option<Option<&'a str>> {
-    match row.get_ref(i).ok()? {
-        ValueRef::Null => Some(None),
-        ValueRef::Text(t) => Some(Some(std::str::from_utf8(t).ok()?)),
-        _ => None,
-    }
-}
-
-/// `Number(v) || 0`.
-fn number(row: &Row<'_>, i: usize) -> Option<f64> {
-    match row.get_ref(i).ok()? {
-        ValueRef::Null => Some(0.0),
-        ValueRef::Integer(n) => Some(n as f64),
-        ValueRef::Real(f) => Some(if f.is_nan() { 0.0 } else { f }),
-        _ => None,
-    }
-}
-
 /// `r.type === "series"`.
 fn is_series(row: &Row<'_>, i: usize) -> bool {
     matches!(row.get_ref(i), Ok(ValueRef::Text(b"series")))
@@ -329,22 +305,15 @@ fn fold_key(
     })
 }
 
-fn scan(conn: &Connection, sql: &str, mut each: impl FnMut(&Row<'_>) -> Option<()>) -> Option<()> {
-    let mut statement = conn.prepare(sql).ok()?;
-    let mut rows = statement.query(rusqlite::params![]).ok()?;
-    while let Some(row) = rows.next().ok()? {
-        each(row)?;
-    }
-    Some(())
-}
-
 /// Fold key -> rank of the titles in the index (the later row wins), in storage order.
-fn fold_ranks(conn: &Connection, idx: &impl Ranks) -> Option<(Sorted, Vec<u32>)> {
+fn fold_ranks(conn: &Connection, idx: &impl Ranks, is_alone: bool) -> Option<(Sorted, Vec<u32>)> {
     let mut folds = Sorted::new();
     let mut ranks: Vec<u32> = Vec::new();
     scan(
         conn,
+        is_alone,
         "SELECT type, tmdbId, groupKey, id FROM content_meta ORDER BY rowid",
+        [],
         |row| {
             let Some(rank) = idx.rank_of(text(row, 3)?) else {
                 return Some(());
@@ -407,9 +376,9 @@ fn int32(v: f64) -> Option<u32> {
 
 impl Facts {
     /// titleFacts: one pass for the fold keys, one for the facts. None: left to Node.
-    pub fn build(conn: &Connection, idx: &impl Ranks) -> Option<Facts> {
+    pub fn build(conn: &Connection, idx: &impl Ranks, is_alone: bool) -> Option<Facts> {
         let n = idx.count();
-        let (folds, fold_rank) = fold_ranks(conn, idx)?;
+        let (folds, fold_rank) = fold_ranks(conn, idx, is_alone)?;
         let mut facts = Facts {
             year: vec![0; n],
             rating: vec![0.0; n],
@@ -424,7 +393,9 @@ impl Facts {
         let mut first_seen = f64::INFINITY;
         scan(
             conn,
+            is_alone,
             "SELECT type, tmdbId, groupKey, id, year, premiered, imdbRating, imdbVotes, rating, ratingCount, createdAt, providerAddedAt, providerEpisodeAt FROM content_meta ORDER BY rowid",
+            [],
             |row| {
                 let created = match opt_text(row, 10)? {
                     Some(c) => Some(sequelize_ms(c)? as f64),
@@ -675,6 +646,7 @@ pub fn names_to_ranks(
     idx: &impl Ranks,
     facts: &Facts,
     names: &[(Kind, &str)],
+    is_alone: bool,
 ) -> Option<Vec<Option<u32>>> {
     let mut wanted: HashMap<String, usize> = HashMap::new();
     for (i, (kind, name)) in names.iter().enumerate() {
@@ -682,11 +654,13 @@ pub fn names_to_ranks(
             .entry(format!("{}|{}", kind.name(), name_key(name)))
             .or_insert(i);
     }
-    let (folds, fold_rank) = fold_ranks(conn, idx)?;
+    let (folds, fold_rank) = fold_ranks(conn, idx, is_alone)?;
     let mut best: HashMap<String, u32> = HashMap::new();
     scan(
         conn,
+        is_alone,
         "SELECT type, tmdbId, groupKey, id, trimmedName, name, originalTitle FROM content_meta ORDER BY rowid",
+        [],
         |row| {
             let Some(item) = folds.find(&fold_key(row, (0, 1, 2, 3))?) else {
                 return Some(());
@@ -751,7 +725,7 @@ impl Named {
         if names.is_empty() {
             return Some(Named(HashMap::new()));
         }
-        let ranks = names_to_ranks(conn, idx, facts, &names)?;
+        let ranks = names_to_ranks(conn, idx, facts, &names, crate::rust_switch::is_on())?;
         let ids = ranks.iter().map(|rank| rank.map(|rank| idx.id_at(rank)));
         let keys = names.iter().map(|(kind, name)| name_of(*kind, name));
         Some(Named(keys.zip(ids).collect()))
@@ -823,11 +797,13 @@ struct VoteTitle {
 
 /// The vote-based trending chart (home.ts `charts`): titles first shown in the last six months,
 /// most voted first. None: left to Node.
-pub fn vote_charts(conn: &Connection, now_ms: f64) -> Option<VoteCharts> {
+pub fn vote_charts(conn: &Connection, now_ms: f64, is_alone: bool) -> Option<VoteCharts> {
     let mut titles: HashMap<String, VoteTitle> = HashMap::new();
     scan(
         conn,
+        is_alone,
         "SELECT id, type, tmdbId, isRepresentative, premiered, imdbRating, imdbVotes, rating, ratingCount FROM content_meta WHERE tmdbId IS NOT NULL",
+        [],
         |row| {
             let id = text(row, 0)?;
             let series = is_series(row, 1);
@@ -976,7 +952,7 @@ mod tests {
             .map(|(i, s)| (s.clone(), i as u32))
             .collect();
         let idx = Index { ids, rank };
-        let facts = Facts::build(&conn, &idx).expect("facts");
+        let facts = Facts::build(&conn, &idx, false).expect("facts");
         let f = &data["facts"];
         let nums = |key: &str| -> Vec<f64> {
             f[key]
@@ -1088,7 +1064,7 @@ mod tests {
             .iter()
             .map(|c| (kind_of(&c[0]), c[1].as_str().unwrap()))
             .collect();
-        let got = names_to_ranks(&conn, &idx, &facts, &asked).expect("names");
+        let got = names_to_ranks(&conn, &idx, &facts, &asked, false).expect("names");
         for (i, c) in data["byName"].as_array().unwrap().iter().enumerate() {
             assert_eq!(got[i], c[2].as_u64().map(|r| r as u32), "byName {}", c[1]);
         }
@@ -1113,7 +1089,7 @@ mod tests {
 
         // The vote-based chart, made of the dates titles come with.
         for c in data["voteCharts"].as_array().unwrap() {
-            let got = vote_charts(&conn, c["now"].as_f64().unwrap()).expect("vote charts");
+            let got = vote_charts(&conn, c["now"].as_f64().unwrap(), false).expect("vote charts");
             let strings = |v: &Value| -> Vec<String> {
                 v.as_array()
                     .unwrap()

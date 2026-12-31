@@ -773,7 +773,7 @@ pub fn make(
     }
     if trend_rows.is_empty() {
         // No TMDB key or no answer: the vote-based chart (recent titles, most voted first).
-        let ch = vote_charts(conn, now)?;
+        let ch = vote_charts(conn, now, crate::rust_switch::is_on())?;
         let kinds: &[Kind] = match want_kind {
             None => &[Kind::Movie, Kind::Series],
             Some(Kind::Movie) => &[Kind::Movie],
@@ -1057,7 +1057,7 @@ mod tests {
         fill_columns(&conn, &data["tables"]);
         let rules = Rules::new(None);
         let profile = data["profile"].as_i64().unwrap();
-        let idx = crate::discover_index::build(&conn, &rules, None).expect("index");
+        let idx = crate::discover_index::build(&conn, &rules, None, false).expect("index");
         let ids: Vec<String> = data["ids"]
             .as_array()
             .unwrap()
@@ -1068,7 +1068,7 @@ mod tests {
         for (r, id) in ids.iter().enumerate() {
             assert_eq!(idx.id_at(r), id);
         }
-        let facts = Facts::build(&conn, &idx).expect("facts");
+        let facts = Facts::build(&conn, &idx, false).expect("facts");
         let (mut answered, mut left, mut wanted) = (0, 0, 0);
         // Homes that have a title of a chart that gives names.
         let mut by_name = 0;

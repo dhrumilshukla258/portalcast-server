@@ -13,8 +13,9 @@
 //! returns. Held for 95k representative titles with 330k tags: about 4 MB.
 
 use crate::catalog_groups::strip_id;
+use crate::stored_rows::{flag, number, opt_text, scan, text};
 use crate::title_clean::Rules;
-use rusqlite::{Connection, Row, types::ValueRef};
+use rusqlite::{Connection, Row};
 use std::collections::{HashMap, HashSet};
 
 const TYPE_MOVIE: u8 = 1;
@@ -248,56 +249,6 @@ pub struct DiscoverIndex {
     category_counts: HashMap<String, u32>,
 }
 
-fn text<'a>(row: &'a Row<'_>, i: usize) -> Option<&'a str> {
-    match row.get_ref(i).ok()? {
-        ValueRef::Text(t) => std::str::from_utf8(t).ok(),
-        _ => None,
-    }
-}
-
-/// Null is Some(None).
-fn opt_text<'a>(row: &'a Row<'_>, i: usize) -> Option<Option<&'a str>> {
-    match row.get_ref(i).ok()? {
-        ValueRef::Null => Some(None),
-        ValueRef::Text(t) => Some(Some(std::str::from_utf8(t).ok()?)),
-        _ => None,
-    }
-}
-
-/// `Number(v) || 0` for a stored number.
-fn number(row: &Row, i: usize) -> Option<f64> {
-    match row.get_ref(i).ok()? {
-        ValueRef::Null => Some(0.0),
-        ValueRef::Integer(n) => Some(n as f64),
-        ValueRef::Real(f) => Some(if f.is_nan() { 0.0 } else { f }),
-        _ => None,
-    }
-}
-
-/// Truthiness of a stored 0/1 flag.
-fn flag(row: &Row, i: usize) -> Option<bool> {
-    match row.get_ref(i).ok()? {
-        ValueRef::Null => Some(false),
-        ValueRef::Integer(n) => Some(n != 0),
-        _ => None,
-    }
-}
-
-/// Every row of a query, streamed.
-fn scan(
-    conn: &Connection,
-    sql: &str,
-    params: impl rusqlite::Params,
-    mut each: impl FnMut(&Row) -> Option<()>,
-) -> Option<()> {
-    let mut statement = conn.prepare(sql).ok()?;
-    let mut rows = statement.query(params).ok()?;
-    while let Some(row) = rows.next().ok()? {
-        each(row)?;
-    }
-    Some(())
-}
-
 /// discoverIndex.ts imdbScore: 7.5 -> 75; 0 when there is none (Math.round: half up).
 fn imdb_score(rating: f64) -> u8 {
     if rating > 0.0 && rating <= 10.0 {
@@ -334,7 +285,12 @@ struct Categories {
     titles: HashMap<String, String>,
 }
 
-fn categories(conn: &Connection, rules: &Rules, profile: Option<i64>) -> Option<Categories> {
+fn categories(
+    conn: &Connection,
+    rules: &Rules,
+    profile: Option<i64>,
+    is_alone: bool,
+) -> Option<Categories> {
     let mut langs = HashMap::new();
     let mut titles: HashMap<String, String> = HashMap::new();
     let mut any: HashMap<String, Option<String>> = HashMap::new();
@@ -360,12 +316,14 @@ fn categories(conn: &Connection, rules: &Rules, profile: Option<i64>) -> Option<
         match profile {
             Some(p) => scan(
                 conn,
+                is_alone,
                 "SELECT id, title FROM genres WHERE type = ?1 AND profileId = ?2 ORDER BY rowid",
                 rusqlite::params![kind, p],
                 &mut each,
             ),
             None => scan(
                 conn,
+                is_alone,
                 "SELECT id, title FROM genres WHERE type = ?1 ORDER BY rowid",
                 rusqlite::params![kind],
                 &mut each,
@@ -401,8 +359,13 @@ fn facet_list(p: &Postings, want: Option<u8>, kinds: &[u8]) -> Vec<Facet> {
 }
 
 /// Builds the index. `profile`: the active profile (None: none active, every profile's
-/// categories count). None: leave Discover to Node.
-pub fn build(conn: &Connection, rules: &Rules, profile: Option<i64>) -> Option<DiscoverIndex> {
+/// categories count). None: leave Discover to Node, which `is_alone` says is not there.
+pub fn build(
+    conn: &Connection,
+    rules: &Rules,
+    profile: Option<i64>,
+    is_alone: bool,
+) -> Option<DiscoverIndex> {
     // Served from idx_content_meta_discover, pre-sorted: rank = place in newest-enriched-first.
     let mut ids = Sorted::new();
     let mut kind: Vec<u8> = Vec::new();
@@ -411,19 +374,23 @@ pub fn build(conn: &Connection, rules: &Rules, profile: Option<i64>) -> Option<D
     let mut lang_map: HashMap<String, u16> = HashMap::new();
     scan(
         conn,
+        is_alone,
         "SELECT id, type, originalLanguage FROM content_meta WHERE isRepresentative = 1 ORDER BY enrichedAt DESC, id ASC",
         rusqlite::params![],
         |row| {
-            ids.strings.push(text(row, 0)?)?;
-            kind.push(match text(row, 1)? {
+            // All of a row is read before any of it is kept.
+            let (id, t) = (text(row, 0)?, text(row, 1)?);
+            let l = match opt_text(row, 2)? {
+                Some(l) if !l.is_empty() => lang_index(&mut langs, &mut lang_map, l)?,
+                _ => NO_LANG,
+            };
+            ids.strings.push(id)?;
+            kind.push(match t {
                 "movie" => TYPE_MOVIE,
                 "series" => TYPE_SERIES,
                 _ => 0,
             });
-            lang.push(match opt_text(row, 2)? {
-                Some(l) if !l.is_empty() => lang_index(&mut langs, &mut lang_map, l)?,
-                _ => NO_LANG,
-            });
+            lang.push(l);
             Some(())
         },
     )?;
@@ -434,10 +401,11 @@ pub fn build(conn: &Connection, rules: &Rules, profile: Option<i64>) -> Option<D
     let mut audio = Collector::new();
 
     // Titles TMDB has no language for take their provider category's; TMDB's own is never replaced.
-    let cats = categories(conn, rules, profile)?;
+    let cats = categories(conn, rules, profile, is_alone)?;
     if !cats.langs.is_empty() {
         scan(
             conn,
+            is_alone,
             "SELECT id, type, portalCategoryId FROM content_meta WHERE isRepresentative = 1 AND (originalLanguage IS NULL OR originalLanguage = '') AND portalCategoryId IS NOT NULL",
             rusqlite::params![],
             |row| {
@@ -467,7 +435,7 @@ pub fn build(conn: &Connection, rules: &Rules, profile: Option<i64>) -> Option<D
         let mut reps = Sorted::new();
         let mut rep_ranks: Vec<u32> = Vec::new();
         let mut key = String::new();
-        scan(conn, COPIES, rusqlite::params![], |row| {
+        scan(conn, is_alone, COPIES, rusqlite::params![], |row| {
             if !flag(row, 5)? {
                 return Some(());
             }
@@ -484,7 +452,7 @@ pub fn build(conn: &Connection, rules: &Rules, profile: Option<i64>) -> Option<D
             Some(())
         })?;
         reps.sort();
-        scan(conn, COPIES, rusqlite::params![], |row| {
+        scan(conn, is_alone, COPIES, rusqlite::params![], |row| {
             let (t, g) = (text(row, 1)?, text(row, 2)?);
             let category = opt_text(row, 4)?.filter(|c| !c.is_empty() && *c != "local");
             if let Some(c) = category {
@@ -540,6 +508,7 @@ pub fn build(conn: &Connection, rules: &Rules, profile: Option<i64>) -> Option<D
         let mut c = Collector::new();
         scan(
             conn,
+            is_alone,
             &format!("SELECT contentId, value FROM {table} WHERE isRepresentative = 1"),
             rusqlite::params![],
             |row| {
@@ -558,6 +527,7 @@ pub fn build(conn: &Connection, rules: &Rules, profile: Option<i64>) -> Option<D
     let mut c = Collector::new();
     scan(
         conn,
+        is_alone,
         "SELECT id, name FROM content_meta WHERE isRepresentative = 1 AND (instr(name, ':') > 0 OR instr(name, '|') > 0 OR instr(name, ' - ') > 0)",
         rusqlite::params![],
         |row| {
@@ -953,6 +923,33 @@ mod tests {
             .collect()
     }
 
+    /// Without Node, a damaged row costs that title and no other.
+    #[test]
+    fn without_node_only_the_odd_row_is_left_out() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../../../schema/schema.sql"))
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO content_meta (id, type, name, originalLanguage, groupKey, isRepresentative, imdbRating, imdbVotes, createdAt, updatedAt) VALUES
+                 ('movie_1', 'movie', 'Glass Orchard', 'en', 'movie:a', 1, 7.5, 90000, '2026-01-01 00:00:00.000 +00:00', ''),
+                 ('movie_2', 'movie', 'Paper Harbour', X'FF', 'movie:b', 1, 8.5, 90000, '2026-01-01 00:00:00.000 +00:00', ''),
+                 ('movie_3', NULL, 'Tin Meadow', 'en', 'movie:c', 1, 8.5, 90000, '2026-01-01 00:00:00.000 +00:00', ''),
+                 ('movie_4', 'movie', 'Salt Lantern', 'ta', 'movie:d', 1, 8.5, 'many', '2026-01-01 00:00:00.000 +00:00', '')",
+        )
+        .unwrap();
+        let rules = Rules::new(None);
+        assert!(build(&conn, &rules, Some(1), false).is_none());
+        let index = build(&conn, &rules, Some(1), true).expect("built");
+        assert_eq!(index.len(), 2);
+        let first = index.ids.find("movie_1").unwrap() as usize;
+        let last = index.ids.find("movie_4").unwrap() as usize;
+        assert_eq!((index.imdb[first], index.imdb[last]), (75, 0));
+        assert_eq!(index.langs[index.lang[last] as usize], "ta");
+        let facts = crate::home_facts::Facts::build(&conn, &index, true).expect("facts");
+        assert_eq!(facts.len(), 2);
+        assert!(crate::home_facts::Facts::build(&conn, &index, false).is_none());
+    }
+
     /// One name with a letter whose case JavaScript folds another way is a title like the others.
     #[test]
     fn a_title_with_a_rare_letter_does_not_stop_the_index() {
@@ -968,7 +965,7 @@ mod tests {
                  ('movie_3', 'movie', 'Glass Orchard', 'movie:c', NULL, 1, '', '')",
         )
         .unwrap();
-        let index = build(&conn, &Rules::new(None), Some(1)).expect("built");
+        let index = build(&conn, &Rules::new(None), Some(1), false).expect("built");
         assert_eq!(index.len(), 3);
         assert_eq!(index.facets(None).networks.len(), 1);
     }
@@ -988,7 +985,7 @@ mod tests {
         }
         fill(&conn, &data["tables"]);
         let rules = Rules::new(None);
-        let idx = build(&conn, &rules, data["profile"].as_i64()).expect("built");
+        let idx = build(&conn, &rules, data["profile"].as_i64(), false).expect("built");
 
         let ids = strings(&data["ids"]);
         assert_eq!(idx.len(), ids.len());

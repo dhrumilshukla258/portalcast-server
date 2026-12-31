@@ -587,10 +587,12 @@ impl Discover {
         let (built, titles) = {
             let tx = conn.unchecked_transaction().ok()?;
             let titles = latest_change(&tx, "'title'")?;
-            let built = crate::discover_index::build(&tx, &rules, from.profile).map(|index| {
-                let facts = Facts::build(&tx, &index);
-                (index, facts)
-            });
+            let is_alone = crate::rust_switch::is_on();
+            let built =
+                crate::discover_index::build(&tx, &rules, from.profile, is_alone).map(|index| {
+                    let facts = Facts::build(&tx, &index, is_alone);
+                    (index, facts)
+                });
             (built, titles)
         };
         *self.tried.write().unwrap_or_else(PoisonError::into_inner) =
