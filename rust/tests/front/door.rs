@@ -240,6 +240,23 @@ X-Forwarded-For: 198.51.100.4
 }
 
 #[test]
+fn a_request_nobody_can_read_goes_no_further() {
+    let front = start();
+    for request in [
+        "OPTIONS * HTTP/1.1\r\n",
+        "GET /api/v2/movies HTTP/1.1\r\nHost: [\r\n",
+        "POST /\\[/%%32e%%32e/api/auth/login HTTP/1.1\r\n",
+    ] {
+        let answer = exchange(front.port, request, "");
+        assert!(answer.starts_with("HTTP/1.1 400"), "{request}: {answer}");
+        assert!(!answer.contains("fake-node"), "{request}: {answer}");
+    }
+    let echo = "GET /api/v2/echo HTTP/1.1\r\nX-Forwarded-For: 198.51.100.7\r\nConnection: x-forwarded-for\r\n";
+    let echo = json_body(&exchange(front.port, echo, ""));
+    assert_eq!(echo["headers"]["x-forwarded-for"], "198.51.100.7");
+}
+
+#[test]
 fn a_client_cannot_send_its_own_gate_decision() {
     let front = start();
     let answer = exchange(

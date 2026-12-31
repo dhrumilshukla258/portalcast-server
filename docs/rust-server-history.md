@@ -1539,3 +1539,7 @@ name any more. Test: `test/version-label.test.ts`. Not compiled or run in Rust w
 
 2026-12-31: a request's path is read once, at the first step, as Node's router reads it (codes for plain signs are the signs themselves, then dot segments; also for a path that starts with `//`): every check and every route sees the same path. Recorded from hapi
 (`gen-routed-path.ts`, 204 paths). Tests: `paths_are_read_as_hapi_routes_them`, `a_target_is_routed_by_its_plain_path`, `the_route_gate_decides_with_the_live_account`.
+
+2026-12-31: a request that can be read in more than one way is answered 400 at the first step: a `%` in the path that starts no code, a target that is no path (`*`), a Host that is none. Node reads a request's address
+through `urlOf`, so logging one never throws. `Connection` no longer drops Host, Authorization or X-Forwarded-*. Tests: `a_request_nobody_can_read_goes_no_further`, `requests_nobody_can_read_are_told_apart`,
+test/request-url.test.ts.

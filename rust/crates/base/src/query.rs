@@ -21,6 +21,14 @@ pub fn routed_path(path: &str) -> Cow<'_, str> {
     }
 }
 
+/// Whether every `%` starts a code. Read twice, a path where one does not gives two answers.
+pub fn has_whole_codes(path: &str) -> bool {
+    path.split('%').skip(1).all(|rest| {
+        let code = rest.as_bytes().get(..2);
+        code.is_some_and(|code| code.iter().all(u8::is_ascii_hexdigit))
+    })
+}
+
 fn without_codes(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     let mut rest = path;
@@ -129,6 +137,10 @@ mod tests {
             assert_eq!(routed_path(&sent), routed, "{sent}");
             assert_eq!(routed_path(&routed), routed, "again: {sent}");
         }
+        for (path, whole) in [("/a%20b%2F", true), ("/a", true), ("/a%", false)] {
+            assert_eq!(has_whole_codes(path), whole, "{path}");
+        }
+        assert!(!has_whole_codes("/%%32e/x") && !has_whole_codes("/a%2"));
         assert_eq!(routed_path("/a%4"), "/a%4");
         assert_eq!(routed_path("/a%zz%41"), "/a%zzA");
     }
