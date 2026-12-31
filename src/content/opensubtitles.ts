@@ -228,8 +228,10 @@ export async function resolveSubtitleDownloadUrl(fileId: number, appUserId?: num
         const { data } = await axios.post(`${OS_BASE}/download`, { file_id: fileId }, { headers: openSubtitlesHeaders(undefined, apiKey), timeout: 8000 });
         if (data?.link) noteOpenSubtitlesDownload(null, true);
         return data?.link || null;
-      } catch {
-        // fall through to the error log below
+      } catch (again: any) {
+        // What the pool all share answered counts against it; the error below is the session's.
+        const status = Number(again?.response?.status) || 0;
+        if (status) noteOpenSubtitlesDownload(status, true);
       }
     }
     const status = Number(err?.response?.status) || 0;
