@@ -308,13 +308,12 @@ pub fn proxied_image_url(url: &str, ctx: &ImageCtx) -> Option<String> {
     Some(format!("{}/api/images/proxy?u={u}&s={s}", ctx.origin))
 }
 
-/// proxiedImageUrl of an item's value, as JSON: "" for a falsy one; None for a value that is
-/// not text (Node's call would throw).
-fn proxied_value(raw: Option<&str>, ctx: &PageCtx) -> Option<String> {
-    if !truthy(raw) {
-        return Some("\"\"".into());
+/// proxiedImageUrl of an item's value, as JSON: "" for a falsy one, and for one that is not text.
+fn proxied_value(raw: Option<&str>, images: &ImageCtx) -> Option<String> {
+    match raw.filter(|raw| raw.starts_with('"') && *raw != "\"\"") {
+        None => Some("\"\"".into()),
+        Some(raw) => Some(json_str(&proxied_image_url(&raw_str(raw)?, images)?)),
     }
-    Some(json_str(&proxied_image_url(&raw_str(raw?)?, &ctx.images)?))
 }
 
 fn proxied_cell(cell: &Cell, ctx: &PageCtx) -> Option<String> {
@@ -413,7 +412,7 @@ fn with_stored_details(item: &mut JsObject, meta: Option<&Meta>, ctx: &PageCtx) 
         .filter(|r| r.starts_with('"') && *r != "\"\"")
         .map(String::from);
     let Some(meta) = meta.filter(|m| m.tmdb_id.truthy()) else {
-        let shot = proxied_value(item.get("screenshot_uri"), ctx)?;
+        let shot = proxied_value(item.get("screenshot_uri"), &ctx.images)?;
         item.set("screenshot_uri", Some(shot));
         item.set("backdrop_path", existing_backdrop);
         return Some(());
@@ -421,7 +420,7 @@ fn with_stored_details(item: &mut JsObject, meta: Option<&Meta>, ctx: &PageCtx) 
     let shot = if meta.poster.truthy() {
         proxied_cell(&meta.poster, ctx)?
     } else {
-        proxied_value(item.get("screenshot_uri"), ctx)?
+        proxied_value(item.get("screenshot_uri"), &ctx.images)?
     };
     let backdrop = if meta.backdrop.truthy() {
         Some(proxied_cell(&meta.backdrop, ctx)?)
@@ -1092,6 +1091,18 @@ mod tests {
             let s = secret.image_proxy_signature(&u);
             let want = format!("http://tv.invalid/api/images/proxy?u={u}&s={s}");
             assert_eq!(proxied_image_url(url, &ctx), Some(want), "{url}");
+        }
+        // No text is no picture.
+        for raw in [
+            None,
+            Some("null"),
+            Some("\"\""),
+            Some("[]"),
+            Some("{}"),
+            Some("7"),
+        ] {
+            let shown = proxied_value(raw, &ctx);
+            assert_eq!(shown.as_deref(), Some("\"\""), "{raw:?}");
         }
     }
 

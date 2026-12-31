@@ -89,7 +89,7 @@ const scenarios: Scenario[] = [
   { name: "empty page", kind: "movie", items: [] },
   // Sealed links are recorded opened, after "SEALED ": every seal is different.
   { name: "upstream stream link", kind: "movie", items: [movie(1, "A"), movie(20, "B", { cmd: "http://portal.invalid/play/20.ts" }), movie(22, "C", { cmd: "ffmpeg http://portal.invalid/play/22.ts" }), movie(23, "D", { cmd: `${ORIGIN}/api/proxy?t=23` }), movie(24, "E", { cmd: null })] },
-  { name: "long ids and other letters in addresses", kind: "movie", items: [movie(2533274790395911, "Long"), movie(25, "\u00c9t\u00e9", { screenshot_uri: "http://portal.invalid/\u00e9t\u00e9/\u{1f3ac}.jpg" }), movie(26, "Tab", { screenshot_uri: "http://portal.invalid/a\tb.jpg" }), movie(27, "Scheme", { screenshot_uri: "httpx://portal.invalid/a.jpg" })] },
+  { name: "long ids and other letters in addresses", kind: "movie", items: [movie(2533274790395911, "Long"), movie(25, "\u00c9t\u00e9", { screenshot_uri: "http://portal.invalid/\u00e9t\u00e9/\u{1f3ac}.jpg" }), movie(26, "Tab", { screenshot_uri: "http://portal.invalid/a\tb.jpg" }), movie(27, "Scheme", { screenshot_uri: "httpx://portal.invalid/a.jpg" }), movie(28, "No picture", { screenshot_uri: [] })] },
   { name: "local title", kind: "movie", items: [movie(1, "A"), { ...movie(21, "Local"), is_local: 1 }] },
   // Whose details the items get (enrichArtworkFromTmdb ownerId): not a page, no route changes.
   { name: "a title's files", kind: "movie", items: MOVIES, owner: "1" },
